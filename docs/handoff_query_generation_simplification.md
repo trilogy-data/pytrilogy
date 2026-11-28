@@ -146,9 +146,14 @@ What is left of 2.1:
   FULL kept a `~` model table's row that no extension licenses, so the
   answer changed with the optimizer off. A covered lookup now drops its
   preservation past a left an earlier join thinned. What is left there is
-  3 single shapes and 2 hand-built unit CTEs. The rule now fires 21 times
-  over the whole suite: 11 are its own post-multi-node work and 10 are
-  planner debt, none of them a modeling-suite shape.
+  3 single shapes and 2 hand-built unit CTEs. Seam 41 plans 2 of the 3:
+  a relation's `~` stamped on a scan no longer reads as the scan lacking
+  values (a rowset of the subset side's own key pairs INNER), and a left
+  joined onto the lead need not cover the right itself. The last is q44's
+  `equal join` of two rank rowsets, which needs the EQUAL declaration
+  trusted past a rowset boundary, an equivalence question. The rule now
+  fires 19 times over the whole suite: 11 are its own post-multi-node work
+  and 8 are planner debt, none of them a modeling-suite shape.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
@@ -273,6 +278,6 @@ them.
   ON pairs coalesce (seam 13); the renderer only formats them. These stay
   CTE-level on purpose: the optimizer changes join types after planning,
   and an outer join's key class is a fact about the final joins.
-- **`_narrow_directionally` is measured (seams 39-40)**: the handoff's "448
-  planner FULLs in 59 statements" is stale. Over the whole suite it fires 5
-  times, 2 of them on hand-built CTEs; see 2.1 above.
+- **`_narrow_directionally` is measured (seams 39-41)**: the handoff's "448
+  planner FULLs in 59 statements" is stale. Over the whole suite it fires 3
+  times, 2 of them on hand-built CTEs and the third q44; see 2.1 above.

@@ -3269,6 +3269,75 @@ election, not the padded fallback.
     planner's debt is 10 (7 equivalence firings, seam 38's lists, and the
     3 directional single shapes).
 
+41. **A relation's `~` on a scan, and a left joined onto the lead (landed;
+    seam 2, seam 40's directional single shapes).** Seam 40 left 3
+    directional firings in single shapes. Two were planner debt:
+    - **A relation stamp on a leaf is no coverage fact
+      (`complete_key_domain`).** `test_self_filtered_rowset_anchor_subset_join_narrows`:
+      `rowset members <- select cust as mid where cust < 9`, then
+      `subset join cust = members.mid`. The declaration and the body
+      resolve the pair EQUAL, so each side covers the other, but the
+      planner proved only `cust ⊆ members.mid` and joined LEFT. The other
+      direction needs the sales group to carry every `cust`, and the
+      `sales` scan failed that: the `subset join` stamps a `~` on the scan's
+      `cust` column for the relation. Above the leaves such a stamp was
+      already discounted (`relation_stamps`: a relation's subset end says
+      nothing about the rows a read holds). At the leaf it was not. Now a
+      leaf's stamp is discounted when it is a relation's subset end and no
+      `~` was authored on the column (`column_level_partial_addresses`), so
+      the join plans INNER.
+    - **A left joined onto the lead needs no cover of its own
+      (`_narrow_covered`).** `test_merged_member_partial_stamp_blocks_completeness`:
+      `dim` (complete `k`) LEFT `dsup` (`~k2`, merged into `k`), then the
+      `~k` fact FULL on `coalesce(dim.k, dsup.k)`. Seam 39's `_equated_lead`
+      already reads that ON as `dim.k` (`_joined_onto`: `dsup.k` is NULL or
+      `dim.k` on every row), and `dim` covers the fact. But `_narrow_covered`
+      still asked every other left to cover the right as well, and `dsup`
+      does not. A left joined onto the lead adds no value the ON reads, so
+      it is no longer asked. An INNER-equated left still is, as seam 34
+      planned it. The join plans LEFT and its key reads drop their 3
+      `coalesce`s.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_rowset_of_the_subset_sides_own_key_pairs_inner` and
+    `test_a_join_onto_a_left_joined_pair_reads_its_lead`.
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 21 firings to 19. Directional goes from 5 to 3, and the
+      equivalence upgrade stays at 16. No firing is new. Suite capture
+      (`sqlcap`, `PYTHONHASHSEED=0`, base and new each run once under
+      `-n 4`): 381 tests move, 37 of them with a join type or COALESCE
+      count change. 33 of those 37 compile a different number of statements
+      per worker (the tpc-ds `test_queries` cases, thelook, tpc-h, and the
+      CLI and config bootstraps). The other 3 are real, and none is wider:
+      the merged-member pin (FULL to LEFT, 3 `coalesce` fewer), and filter
+      laws 7277-base (a LEFT and a RIGHT to INNER), 9919-base and
+      9919-summary (a LEFT to INNER). All three law moves come from the
+      joined-onto change, and each matches the raw-row oracle with the
+      upgrade on and off. The other moves are column order. Corpus (206
+      statements, tpc-ds aggregates included): 0 moved.
+
+    Gates, against `7d3a0fb`: corpus 0 moved; fuzzer 522/522; suite: the
+    same 25 credential-bound failures as `main`, and no test changes
+    outcome.
+
+    **What is left.** 3 directional firings:
+    - **tpc-ds q44**: `equal join descending.rnk_d = ascending.rnk_a`
+      between two rank rowsets. The planner holds each side's cover only at
+      its own rowset boundary (`boundary_covered`), which `_covered_sides`
+      refuses on a FULL-declared key on purpose: a handle is complete for
+      itself, not for the domain an EQUAL declaration merges it into. With
+      ties, an ascending and a descending rank do not hold one value set.
+      So the optimizer's INNER rests on trusting the EQUAL declaration, and
+      whether the planner should trust it too is the equivalence class's
+      question, not the directional one.
+    - **No planned merge (2)**: `test_value_set_join_upgrade`'s hand-built
+      CTEs, the rule's own work.
+
+    The rule fires 19 times over the whole suite: 11 of them are the rule's
+    own post-multi-node work (9 equivalence, 2 directional), and the
+    planner's debt is 8 (7 equivalence firings, seam 38's lists, and q44).
+
 ## Gate used
 
 ```
