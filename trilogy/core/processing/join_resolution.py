@@ -1352,7 +1352,7 @@ def _narrow_covered(
     others = [
         set(_covered_sides(other, join.right, other_keys, facts))
         for other, other_keys in join.keys.items()
-        if other != left
+        if other != left and not _joined_onto(left, other, other_keys, joins)
     ]
     whole = _covered_sides(left, join.right, keys, facts)
     kept = keys if others else _grain_keys(left, join.right, keys, facts)
@@ -2044,7 +2044,7 @@ def complete_key_domain(
     stamped = {c.address for c in ds.partial_concepts} & names
     if isinstance(ds, BuildDatasource):
         return (
-            not stamped
+            not stamped - (set(relation_stamps) - ds.column_level_partial_addresses)
             and ds.where is None
             and ds.non_partial_for is None
             and any(c.address in names for c in ds.output_concepts)
