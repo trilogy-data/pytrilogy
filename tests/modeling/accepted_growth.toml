@@ -44,7 +44,7 @@ reason = "Each ratio divides by nullif(divisor, 0): a zero divisor is NULL on ev
 reason = "The window filter on `month_seq` pushes into each channel arm of the sales union, so every arm joins `date_dim` before the regroup that still joins it for `date`: three narrower joins, no added CTE"
 
 ["tpc_ds_duckdb/zquery83.log"]
-reason = "Human CTE names are hashed from the planned source's identifier, which now brackets a join's members so a wrapped join and a join of a wrapped side stay distinct; the plan is unchanged, its names longer (formal/Trilogy/Identity.lean, naive_wrap_of_join_collides)"
+reason = "The return-date filter joins date_dim INNER inside each returns branch instead of a RIGHT OUTER JOIN over the union, which added a NULL row and blocked the pushdown (#1144, formal/Trilogy/Lookup.lean); the filter repeats per branch, and exec drops ~88ms -> ~15ms"
 
 ["tpc_ds_duckdb/zquery58.log"]
 reason = "Human CTE names are hashed from the planned source's identifier, which now brackets a join's members so a wrapped join and a join of a wrapped side stay distinct; the plan is unchanged, its names longer (formal/Trilogy/Identity.lean, naive_wrap_of_join_collides)"
