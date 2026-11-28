@@ -15,8 +15,15 @@ keeps the fact rows whose value passes, so it filters and never adds a row.
   count of one or more (`> 0`, `>= 1`, `= 0`, `!= 0`) reads `count(x)` and
   `count(distinct x)` alike, since both are zero on the same rows;
   `exact_test_reads_repeats`: `= 1` does not.
+- `merged_attribute_on_its_arm`: an attribute merged across two dimensions
+  (`merge`, `union join`, `subset join`) holds a value on a row of either
+  arm alone, so a WHERE on it keeps a dimension row of one arm that passes;
+  `both_arms_reading_drops_padding`: reading it as needing both arms' keys
+  takes it for NULL there and drops the row.
 
-Checked by `tests/discovery/test_dimension_filter_lookup.py`.
+Checked by `tests/discovery/test_dimension_filter_lookup.py` and
+`test_filtered_shared_attribute` in
+`tests/join_matrix/test_shared_attribute_aggregate_matrix.py`.
 -/
 
 namespace Trilogy
@@ -121,6 +128,34 @@ def orders : List (Option Int) := [some 1, some 1]
 
 theorem exact_test_reads_repeats :
     (countDistinct orders == 1) = true ∧ (count orders == 1) = false := by
+  decide
+
+/-- A row's keys on the two arms of a merged attribute, each absent off
+its arm. -/
+abbrev Arms := Option Int × Option Int
+
+/-- The merged attribute: the value of whichever arm the row is of. -/
+def merged (s w : Int → Int) (r : Arms) : Option Int :=
+  match r.1, r.2 with
+  | some k, _ => some (s k)
+  | none, some k => some (w k)
+  | none, none => none
+
+/-- Read as a function of both arms' keys at once. -/
+def bothArms (s : Int → Int) (r : Arms) : Option Int :=
+  match r.1, r.2 with
+  | some k, some _ => some (s k)
+  | _, _ => none
+
+theorem merged_attribute_on_its_arm (s w : Int → Int) (p : Int → Bool) (k : Int) :
+    passes p (merged s w (some k, none)) = p (s k) ∧
+      passes p (merged s w (none, some k)) = p (w k) := by
+  simp [merged]
+
+/-- A store date of 2022 no fact holds, under `where year = 2022`. -/
+theorem both_arms_reading_drops_padding :
+    passes (· = 2022) (merged (fun _ => 2022) (fun _ => 2022) (some 21, none)) = true ∧
+      passes (· = 2022) (bothArms (fun _ => 2022) (some 21, none)) = false := by
   decide
 
 end Lookup

@@ -184,10 +184,10 @@ def _region_is_demanded(
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
     label: str | None = None,
+    arms: bool = False,
 ) -> bool:
-    if region.spans & keyspace.output_demanded_spans and keyspace.carries_output(
-        region
-    ):
+    demanded = keyspace.arm_demanded_spans if arms else keyspace.output_demanded_spans
+    if region.spans & demanded and keyspace.carries_output(region, arms=arms):
         return True
     # a WHERE filters the statement's rows and never adds one: an aggregate
     # of its own counting the region (`where count(customer_id) by
@@ -206,6 +206,7 @@ def undemanded_spans(
     keyspace: Keyspace,
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
+    arms: bool = False,
 ) -> frozenset[str]:
     """The spans of live regions with rows of their own that nothing in the
     statement asks for: no output is a function of what they reach and no
@@ -221,7 +222,9 @@ def undemanded_spans(
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(region, keyspace, concept_attrs, environment):
+        if not _region_is_demanded(
+            region, keyspace, concept_attrs, environment, arms=arms
+        ):
             out |= region.spans
     return frozenset(out)
 

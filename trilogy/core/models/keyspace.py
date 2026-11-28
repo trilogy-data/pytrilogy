@@ -154,6 +154,15 @@ class Keyspace:
 
     @cached_property
     def output_demanded_spans(self) -> frozenset[str]:
+        return self._demanded_spans(arms=False)
+
+    @cached_property
+    def arm_demanded_spans(self) -> frozenset[str]:
+        """`output_demanded_spans`, reading a merged attribute through the arm
+        a span reaches it by (`union join a.year = b.year`, `merge`)."""
+        return self._demanded_spans(arms=True)
+
+    def _demanded_spans(self, arms: bool) -> frozenset[str]:
         """What the extent election asks: the spans whose unmatched members
         carry an OUTPUT, one that is a function of what the span alone reaches,
         or of what a region's spans reach together (`vclass` of `grain (name,
@@ -164,16 +173,16 @@ class Keyspace:
         demanded = {
             span
             for span in in_play
-            if self._output_within(self.span_reach.get(span, frozenset()))
+            if self._output_within(self.span_reach.get(span, frozenset()), arms)
         }
         for region in self.live_regions:
-            if self._output_within(region.reach):
+            if self._output_within(region.reach, arms):
                 demanded |= region.spans
         return frozenset(demanded)
 
-    def carries_output(self, region: Region) -> bool:
+    def carries_output(self, region: Region, arms: bool = False) -> bool:
         """An extension row of ``region`` holds a value for some output."""
-        return self._output_within(region.own_reach)
+        return self._output_within(region.own_reach, arms)
 
     def held_on(self, address: str, region: Region) -> bool:
         """An extension row of ``region`` holds a non-NULL value for
@@ -182,9 +191,16 @@ class Keyspace:
         keys = self.keys_of(address)
         return bool(keys) and keys <= region.own_reach
 
-    def _output_within(self, reach: frozenset[str]) -> bool:
+    def _output_within(self, reach: frozenset[str], arms: bool = False) -> bool:
         return any(
-            self.keys_by_address.get(o) and self.keys_by_address[o] <= reach
+            (
+                keys := (
+                    self._reach_arm_keys(self.keys_of(o), reach)
+                    if arms
+                    else self.keys_of(o)
+                )
+            )
+            and keys <= reach
             for o in self.outputs
         )
 
@@ -241,9 +257,14 @@ class Keyspace:
     def _arm_keys(self, keys: frozenset[str], region: Region) -> frozenset[str]:
         """`keys` without the other arms' keys of a merged attribute `region`
         reaches through one arm."""
+        return self._reach_arm_keys(keys, region.reach)
+
+    def _reach_arm_keys(
+        self, keys: frozenset[str], reach: frozenset[str]
+    ) -> frozenset[str]:
         for arms in self.axis_arms:
-            if arms & region.reach:
-                keys = keys - (arms - region.reach)
+            if arms & reach:
+                keys = keys - (arms - reach)
         return keys
 
     def describe(self) -> str:

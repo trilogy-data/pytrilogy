@@ -146,6 +146,8 @@ class SpanScope:
     # plan: spans of regions nothing in the statement demands; join typing
     # only, bindings on them stay `~` for source planning
     unextended: frozenset[str] = frozenset()
+    # plan: `unextended`, reading a merged attribute through each arm
+    undemanded: frozenset[str] = frozenset()
     # group: spans this group may NOT extend (another group or the plan
     # above owns those extension members)
     extent_free: frozenset[str] = frozenset()

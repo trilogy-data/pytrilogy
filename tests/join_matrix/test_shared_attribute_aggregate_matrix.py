@@ -218,3 +218,64 @@ def test_shared_attribute_aggregates(form, query, returns, tmp_path):
     assert rows == expected, sql
     peak = _peak_rows(engine, sql, tmp_path / "profile.json")
     assert peak <= PEAK_BOUND, f"peak {peak} rows > {PEAK_BOUND}\n{sql}"
+
+
+KEPT_YEARS = (2020, 2022)
+
+
+def _by_item(rows: list[tuple], years: tuple[int, ...]) -> list[tuple]:
+    items: dict = {}
+    for row in rows:
+        if YEARS.get(row[2]) in years:
+            items.setdefault(row[1], set()).add(row[0])
+    return sort_rows([(item, len(keys)) for item, keys in items.items()])
+
+
+# name -> (WHERE given the store year, select body, expected rows)
+FILTERED = {
+    "selected": (
+        "where {s} in (2020, 2022)",
+        "select {s}, count(ticket) as s;",
+        [(y, STORE_COUNT[y]) for y in KEPT_YEARS],
+    ),
+    "selected_web": (
+        "where {s} in (2020, 2022)",
+        "select {s}, count(order_number) as w;",
+        [(y, WEB_COUNT[y]) for y in KEPT_YEARS],
+    ),
+    "selected_both": (
+        "where {s} in (2020, 2022)",
+        "select {s}, count(ticket) as s, count(order_number) as w;",
+        [(y, STORE_COUNT[y], WEB_COUNT[y]) for y in KEPT_YEARS],
+    ),
+    "where_only": (
+        "where {s} in (2020, 2022)",
+        "select s_item, count(ticket) as s;",
+        _by_item(STORE, KEPT_YEARS),
+    ),
+    "where_only_padded_year": (
+        "where {s} = 2022",
+        "select s_item, count(ticket) as s;",
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize("query", list(FILTERED))
+@pytest.mark.parametrize("form", list(FORMS))
+def test_filtered_shared_attribute(form, query):
+    """A WHERE on the year keeps a selected year's dimension padding, and adds
+    no row where the year is only filtered on, whichever arm of a merged year
+    the dimension row is of (`Lookup.merged_attribute_on_its_arm`)."""
+    model, relation, store_year, _ = FORMS[form]
+    store_date, web_date = DATE_KEYS[form]
+    env = Environment()
+    env.parse(model.replace("{facts}", _facts(store_date, web_date, False)))
+    engine = Dialects.DUCK_DB.default_executor(environment=env)
+    where, body, expected = FILTERED[query]
+    text = " ".join(
+        part for part in (where.format(s=store_year), relation.strip(), body) if part
+    ).replace("{s}", store_year)
+    sql = engine.generate_sql(text)[-1]
+    rows = sort_rows([tuple(r) for r in engine.execute_raw_sql(sql).fetchall()])
+    assert rows == expected, sql
