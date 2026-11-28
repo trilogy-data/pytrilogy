@@ -851,7 +851,7 @@ def _uncovered_exposing_output_contributor(
         )
         return row_inputs <= final_exposable and (
             shown_unfiltered
-            or (not suppliers and _aggregate_keys(atom))
+            or (not suppliers and _gate_keys_own_its_rows(atom, environment))
             or not any(build_fd_determines_all(environment, own, keys) for own in held)
         )
     for gid, b in buckets.items():
@@ -865,9 +865,11 @@ def _uncovered_exposing_output_contributor(
         if row_inputs <= members:
             return True
         # a filter shown beside the host read its rows past it
-        # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them
+        # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them,
+        # unless a window numbered them first (240133)
         if (
             gid in unfiltered
+            and _read_by_final_alone(gid, scope)
             and _aggregate_keys(atom)
             and not _pairs_on_host_grain(gid, chosen_groups, scope)
             and row_inputs <= final_exposable
@@ -919,6 +921,15 @@ def _aggregate_keys(atom: BoolExpr) -> set[str]:
         if c.is_aggregate
         for k in pairing_keys(c.grain.components)
     }
+
+
+def _gate_keys_own_its_rows(atom: BoolExpr, environment: BuildEnvironment) -> bool:
+    """FINAL can re-apply `atom` at its aggregates' keys: they determine every
+    row column it reads (`tag in (...) or count(x) by species` is no gate by
+    `species`)."""
+    keys = _aggregate_keys(atom)
+    rows = {c.address for c in atom.row_arguments if not c.is_aggregate}
+    return bool(keys) and build_fd_determines_all(environment, keys, rows)
 
 
 def _filters_the_keys_decide(keys: set[str], environment: BuildEnvironment) -> set[str]:
@@ -981,7 +992,7 @@ def _unfiltered_filter_streams(
             or _read_by_final_alone(gid, scope)
         )
         and not _rows_filtered_by(gid, chosen, scope, memo)
-        and not _content_hosted(b, chosen, scope)
+        and not _content_hosted(b, chosen, keys, scope)
     }
 
 
@@ -1049,7 +1060,10 @@ def _reads_host_beside_rows(
 
 
 def _content_hosted(
-    bucket: GroupBucket, chosen: tuple[str, ...], scope: "_PlacementScope"
+    bucket: GroupBucket,
+    chosen: tuple[str, ...],
+    gate_keys: set[str],
+    scope: "_PlacementScope",
 ) -> bool:
     """Every filtered value's content is a host's own aggregate or key
     (`(sum(x) by fc) ? ...` or `fc ? ...` over a host by `fc`): the filter's
@@ -1068,13 +1082,20 @@ def _content_hosted(
         and isinstance(lineage := c.lineage, BuildFilterItem)
     ]
     keys = set(bucket.grain_components) - set(bucket.primary_members)
+    # a key finer than the content's that the gate pairs on splits the host's
+    # groups into rows FINAL must gate again (360768); one it pairs on not at
+    # all leaves the host's rows as they passed
+    beside_gate = not build_fd_determines_all(scope.environment, keys, gate_keys)
     return bool(contents) and all(
         isinstance(content, BuildConcept)
         and content.is_aggregate
         and content.address in hosted
         and content.grain is not None
-        and build_fd_determines_all(
-            scope.environment, set(pairing_keys(content.grain.components)), keys
+        and (
+            beside_gate
+            or build_fd_determines_all(
+                scope.environment, set(pairing_keys(content.grain.components)), keys
+            )
         )
         for content in contents
     )
