@@ -154,15 +154,6 @@ class Keyspace:
 
     @cached_property
     def output_demanded_spans(self) -> frozenset[str]:
-        return self._demanded_spans(arms=False)
-
-    @cached_property
-    def arm_demanded_spans(self) -> frozenset[str]:
-        """`output_demanded_spans`, reading a merged attribute through the arm
-        a span reaches it by (`union join a.year = b.year`, `merge`)."""
-        return self._demanded_spans(arms=True)
-
-    def _demanded_spans(self, arms: bool) -> frozenset[str]:
         """What the extent election asks: the spans whose unmatched members
         carry an OUTPUT, one that is a function of what the span alone reaches,
         or of what a region's spans reach together (`vclass` of `grain (name,
@@ -173,16 +164,16 @@ class Keyspace:
         demanded = {
             span
             for span in in_play
-            if self._output_within(self.span_reach.get(span, frozenset()), arms)
+            if self._output_within(self.span_reach.get(span, frozenset()))
         }
         for region in self.live_regions:
-            if self._output_within(region.reach, arms):
+            if self._output_within(region.reach):
                 demanded |= region.spans
         return frozenset(demanded)
 
-    def carries_output(self, region: Region, arms: bool = False) -> bool:
+    def carries_output(self, region: Region) -> bool:
         """An extension row of ``region`` holds a value for some output."""
-        return self._output_within(region.own_reach, arms)
+        return self._output_within(region.own_reach)
 
     def held_on(self, address: str, region: Region) -> bool:
         """An extension row of ``region`` holds a non-NULL value for
@@ -191,18 +182,19 @@ class Keyspace:
         keys = self.keys_of(address)
         return bool(keys) and keys <= region.own_reach
 
-    def _output_within(self, reach: frozenset[str], arms: bool = False) -> bool:
+    def _output_within(self, reach: frozenset[str]) -> bool:
+        """Some output is a function of what `reach` reaches: a merged
+        attribute (`merge`, `union join a.year = b.year`) through the arm
+        `reach` holds."""
         return any(
-            (
-                keys := (
-                    self._reach_arm_keys(self.keys_of(o), reach)
-                    if arms
-                    else self.keys_of(o)
-                )
-            )
-            and keys <= reach
+            (keys := self._reach_arm_keys(self.keys_of(o), reach)) and keys <= reach
             for o in self.outputs
         )
+
+    def arm_blind_output_within(self, reach: frozenset[str]) -> bool:
+        """`_output_within`, taking a merged attribute for a function of
+        every arm's key at once."""
+        return any((keys := self.keys_of(o)) and keys <= reach for o in self.outputs)
 
     def binding_is_complete(self, source: str, span: str) -> bool:
         """Does ``source``'s ``~`` on ``span`` cost this plan nothing? The

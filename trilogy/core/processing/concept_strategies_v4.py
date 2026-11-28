@@ -1671,7 +1671,6 @@ def _build_from_graph_traced(
         keyspace=keyspace,
         owned=history.owned_spans,
         unextended=undemanded_spans(keyspace, concept_attrs, environment),
-        undemanded=undemanded_spans(keyspace, concept_attrs, environment, arms=True),
     )
     strategy_node: StrategyNode | None = None
     unbuilt_reason: str | None = None

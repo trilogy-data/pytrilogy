@@ -184,11 +184,21 @@ def _region_is_demanded(
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
     label: str | None = None,
-    arms: bool = False,
 ) -> bool:
-    demanded = keyspace.arm_demanded_spans if arms else keyspace.output_demanded_spans
-    if region.spans & demanded and keyspace.carries_output(region, arms=arms):
+    if region.spans & keyspace.output_demanded_spans and keyspace.carries_output(
+        region
+    ):
         return True
+    return _counted(region, keyspace, concept_attrs, environment, label)
+
+
+def _counted(
+    region: Region,
+    keyspace: Keyspace,
+    concept_attrs: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+    label: str | None,
+) -> bool:
     # a WHERE filters the statement's rows and never adds one: an aggregate
     # of its own counting the region (`where count(customer_id) by
     # customer_id > 0`) asks for no row of it
@@ -206,7 +216,6 @@ def undemanded_spans(
     keyspace: Keyspace,
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
-    arms: bool = False,
 ) -> frozenset[str]:
     """The spans of live regions with rows of their own that nothing in the
     statement asks for: no output is a function of what they reach and no
@@ -222,9 +231,7 @@ def undemanded_spans(
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(
-            region, keyspace, concept_attrs, environment, arms=arms
-        ):
+        if not _region_is_demanded(region, keyspace, concept_attrs, environment):
             out |= region.spans
     return frozenset(out)
 
@@ -389,6 +396,15 @@ def _region_domain(
         region, keyspace, concept_attrs, environment, label
     ):
         return None
+    if not keyspace.arm_blind_output_within(region.own_reach) and not _counted(
+        region, keyspace, concept_attrs, environment, label
+    ):
+        # demanded only through an arm of a merged attribute: a domain of one
+        # arm's rows would join the other arm's facts on it and drop those
+        # keyed on neither, which the padded plan keeps
+        return RegionDomain(
+            region, DomainKind.PADDED, label, carried, note="merged attribute arm"
+        )
     scope = (buckets, label, region, keyspace, environment)
     named, inline = _named_value_on_padding(*scope), _inline_values_on_padding(*scope)
     if carried & rollup_padded and (
