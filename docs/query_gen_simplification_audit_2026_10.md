@@ -3242,7 +3242,7 @@ election, not the padded fallback.
       tests move, 36 of them with a join type or COALESCE count change, and
       33 of those 36 compile a different number of statements per worker
       (the tpc-ds `test_queries` cases, the dashboard batch compile, the
-      CLI and config bootstraps). The other 4 are real, and none is wider:
+      CLI and config bootstraps). The other 3 are real, and none is wider:
       dimension-chain laws 112 and 197 lose their final FULL joins (the
       optimizer had narrowed only some of them), and 193 a `coalesce`.
       Each asserts its rows. Corpus (206
