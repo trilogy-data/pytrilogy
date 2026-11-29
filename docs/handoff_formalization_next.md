@@ -13,11 +13,11 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.548.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.549.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 380,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 420,000; the PR of each
 round holds its sweep totals. `filters` has 3 `OPEN` seeds (area 4b),
 `windows` 14 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
@@ -262,6 +262,9 @@ or fix their planning beyond keeping existing tests green.
   reads" in the global closure cost 2,700 joins over 40,000 queries (a
   filter turned into a lookup read twice); scoped to the pairing test that
   needed it, 29.
+- Key a join on what a side holds rather than narrow what it claims: a
+  filter's identity cut to its node's columns broke 8 seeds where adding
+  the held columns to the pairing's keys broke none (0.3.549).
 - New obligation kinds go into Rust too (`network_search.rs`, its `Kind`
   rank, and the parity cases of `test_v4_network_search.py`).
 
@@ -804,21 +807,40 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   - Fixed in 0.3.548: main's 25 `Missing source map entry` raises (0dc73d5
     dropped the copies that kept a resolution's lists its own), 357526,
     296704, 261807, and `OPEN`'s 5381 and 91381.
-  - Duplicated rows: a filter over `city, species` groups claims the
-    select's `tree_id`, which its node cannot show, and FINAL pairs it on
-    `species` alone (324222, `built_filter_keys_its_groups`; 354330 likewise).
-    Two fixes worked and were dropped: passing `built` to `_merge_plan`
-    broke 57 of 0-20,000 (a side narrowed to its built columns can no longer
-    be widened to a planned key: `Missing source reference to tree_id`), and
-    adding a built filter's ROOT keys to its identity broke 6 more. Fix at
-    the carry: a planned key the side cannot be widened to is dropped from
-    the join silently.
+  - Duplicated rows, 354330: `select tree_id, (sum(height) by city,
+    tree_form) ? max(height) by city, tree_form < 6 as v1, rank() over (order
+    by min(height) by tree_id) as v2` pairs the filter's `(city, tree_form)`
+    rows with the `tree_id` ranks on `city` alone. 0.3.549 keys a pairing on
+    the columns a filter's node holds where it lacks a planned key
+    (`_keyed_on_held`, 324222), but here the other side cannot carry
+    `tree_form`. Narrowing the filter's identity in `_merge_plan` to its
+    node's closure fixed it and broke 8 seeds of 380,000-420,000 (385880,
+    389664, 412117, ...).
   - A set's filter planned alone reads unfiltered rows (281660): under an OR
     WHERE the set's aggregates read the gated rows but its own rows come off
     the ungated scan; the group graph wires it to the gated root, so the
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.549** (seeds 380,000-420,000 on main at a5c6d24: 11
+  wrong, 4 raises, 4 invalid of 80,000; the round leaves 7, 4, 4, each
+  failing on main too):
+  - 399191, reduced: `select species, tree_form, (sum(height) by tree_form)
+    ? tree_form in (tree_form ? sum(height) by species >= 1) as v0 where
+    min(height) by city = 2` keeps Quercus: the filter's `(species,
+    tree_form)` rows come off the ungated scan, and only the aggregates host
+    the gate. Hosting it on the filter group too renders `min(height) by
+    city` as `height` there (the collapse in `AGGREGATE_GRAIN_MATCH_MAP`), so
+    the group must join the gate's CTE instead.
+  - 380776, reduced: `select city ? city = 'B' as v0, min(height) by * as v1
+    where max(height) by tree_form >= 3` raises a keyless join. FINAL
+    restates the gate (`FINAL_UNCOVERED_CONTRIBUTOR`) over the filter, the
+    total and an extra tree scan, but nothing pairs the filter (`city`) with
+    the scan. Adding a built filter's root keys to its identity and widening
+    the scan to them (`_root_lookups`, `_condition_join_plan` given `built`)
+    plans the pairing, but the extra scan's node is never widened to `city`.
+  - Wrong also 382884, 398329, 402349; raises 409042 (`renders no column`);
+    invalid 381187, 391379 (summary), 392700 (nested aggregates).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and
   the branch; each fails on main too: 57 wrong, 57 raises, 16 invalid):
   - Sweep the full range against a full main record before calling a round
