@@ -780,21 +780,25 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     402 gained.
   - Raises: 201703, 204919, 207061, 207567, 208889, 209669, 211780, 212468,
     213174, 213328, 213931, 216560, 217204; 208977 is invalid on the summary.
-- **Left after 0.3.547** (seeds 0-380,000, swept on main at 1641b53 and the
-  branch; each fails on main too: 41 wrong, 58 raises, 17 invalid):
-  - Efficiency, first: on queries main answers, joins +1,116 over 759,841
-    (873 up, mostly by one). Most come from two rules that each add the same
-    joins: the `held` narrowing in `_uncovered_exposing_output_contributor`
-    and its no-supplier gate (89993: 5 to 7 joins, one CTE fewer). The
-    309283 rule (`or not keys` in `shown_unfiltered`) trades a CTE for a join
-    (260810). The 0.3.545 lead (two scans of trees, 9374 and others) stands:
-    `MergeTwinScans._read` rejects a DatasourceCTE with an existence-only
-    parent, and the twin is a plain CTE.
+- **Left after 0.3.547** (seeds 0-380,000, swept on main at 8692e1d and the
+  branch; each fails on main too: 41 wrong, 83 raises, 17 invalid):
+  - Efficiency, first: on queries both answer, joins -1,421 over 759,816,
+    but 598 queries gain some. The gate lands as a WHERE on each reader and
+    again at FINAL where main puts it in the host's HAVING (243526, 9 to 10;
+    4321, 12 to 17; 306141, 11 to 14). The 309283 rule (`or not keys` in
+    `shown_unfiltered`) trades a CTE for a join (260810). 15508's extra join
+    replaces main's `on 1=1` cross join; keep it. The 0.3.545 lead (two scans
+    of trees, 9374 and others) stands: `MergeTwinScans._read` rejects a
+    DatasourceCTE with an existence-only parent, and the twin is a plain CTE.
   - A select filter wired to the WHERE's set where two memberships are
     present (357526); a window or HAVING fanning out (324222, 354330).
   - A filter built over its aggregate's groups, paired on nothing, `FULL
     JOIN on 1=1` (296704, as 204389); a set's filter planned alone reads
     unfiltered rows (281660); 261807 (0.3.545) stands.
+  - Main broke 25 queries between 1641b53 and 8692e1d (`Missing source map
+    entry`, a window or derived key the merge's source map lacks): 56748,
+    109993, 133070, 148003, 179018, 209818, 214459, 241222, 271064, 282954,
+    293096, 337693, 352942, 370184. The branch raises on them too.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and

@@ -3015,10 +3015,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 - **`filters` to 380,000** (0.3.547). On main seeds 320,000-380,000 (120,000
   queries) hold 21 wrong answers, 9 raises and 3 invalid statements; the round
   leaves 7, 7 and 3. Over the full range 0-380,000 (760,000 queries, main swept
-  locally at 1641b53) it fixes 43 (22 seeds) and breaks none: wrong answers 76
-  to 41, raises 66 to 58, invalid 17. On queries main answers, joins +1,116
-  (873 up, mostly by one; 35 down) and CTEs +531; no scan more, summary reads
-  +16, none lost.
+  locally at 8692e1d) it fixes 43 (22 seeds) and breaks none: wrong answers 76
+  to 41, raises 91 to 83, invalid 17. On queries both answer, joins -1,421
+  (598 up, 1,394 down) and CTEs +664; no scan more, summary reads +16, none
+  lost. FINAL holds a gate only on groups no row-keyed reader pins, and a
+  filter whose content its host carries is no unfiltered stream.
   - The set a WHERE reads over every row is not the one a select target reads
     over the kept rows: a CASE elided as implied by the WHERE's twin counted a
     dropped tree (`kept_set_is_no_where_set`, 275116).
