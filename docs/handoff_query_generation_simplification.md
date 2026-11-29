@@ -163,10 +163,15 @@ What is left of 2.1:
   reads its lead, both ways. A filtered read is within an unfiltered read
   of the same table (`_within_stream`), the gap seam 36 named, which
   narrows 24 law and dashboard plans the optimizer never narrowed. The
-  rule now fires 17 times over the whole suite: 10 are its own
-  post-multi-node work (7 hand-built CTEs, 3 optimizer-built joins) and 7
-  are planner debt, all equivalence firings, none of them a
-  modeling-suite shape.
+  rule now fires 17 times over the whole suite. Seam 43 plans law 4104 on
+  both models: a join onto a group of the source's own gated rows drops
+  only rows the gate drops (`_regroups_own_rows`), which also narrows
+  compositions law 30, a LEFT the optimizer never narrowed. The rule now
+  fires 15 times: 10 are its own post-multi-node work (7 hand-built CTEs, 3
+  optimizer-built joins) and 5 are planner debt, all equivalence firings,
+  none of them a modeling-suite shape: 3 different-streams firings (152426
+  on both models, a binder only a semi-join narrows; 185880, an
+  undeclared summary cover; see seam 43) and the 2 split-key gates.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
