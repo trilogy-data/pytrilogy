@@ -1262,6 +1262,23 @@ SHAPES = [
         ),
         [("A", None, None)],
     ),
+    # a node resolved twice handed both resolutions its own output list, so
+    # what it added later renamed the first one's columns (337693, 214459):
+    # no Ulmus (A, unformed) group reaches 5, so the set is empty
+    (
+        (
+            "select height > 2 as big, species ? species = 'Acer' as v0, tree_id ?"
+            " tree_form in (tree_form ? avg(height) by species is null and"
+            " max(height) by city, tree_form = 5) as v1;"
+        ),
+        [
+            (True, "Acer", None),
+            (None, "Acer", None),
+            (True, None, None),
+            (None, None, None),
+            (False, None, None),
+        ],
+    ),
 ]
 
 
