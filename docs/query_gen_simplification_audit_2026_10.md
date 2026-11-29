@@ -3510,6 +3510,107 @@ election, not the padded fallback.
       which the model does not declare.
     - **Split-key gates (2)**, unchanged: the padding-NULL question.
 
+44. **A lookup beside a gated group, under a gate on the group (landed;
+    seam 2, the different-streams class).** Seam 43 traced 152426 to the
+    `tree_form` side: the per-`(city, species)` maxima the WHERE gates
+    (`max(height) by city, species <= 10`), INNER the unfiltered
+    `(city, species)` lookup of `tree_form`, neither matched, under a
+    SELECT applying that gate. It asked for the gate read as facts of the
+    keys. The proof is smaller: the gate is null-rejecting on a column only
+    the gated group provides, so a lookup row the INNER drops would hold a
+    padded NULL there and fail it anyway. Two gaps in `_equated_binders`
+    kept it from saying so:
+    - **A source not emitting the key binds none.** The one-row total
+      beside the rows (`by *`, joined `on 1=1`) emits no `city`, but the
+      walk recursed into it, found `trees`, and refused it as a dropped
+      binder. Its rows hold no value of a key it does not emit; it now
+      binds nothing, as a leaf table not emitting it already did. This
+      alone gave the `(city, tree_form)` group over the gated rows its
+      `city` binders.
+    - **A padding the filter over the rows rejects (`_padding_rejected`).**
+      `_matched_kept` keeps a side a join may thin when a filter `over`
+      the source's own rows (`_equated_binders`' new `over`: the source's
+      own WHERE, and a non-group SELECT's straight above when the source
+      is its only row input, unless either has a LIMIT) is null-rejecting
+      on a column every provider of which is the other side. A row the
+      join drops for want of a partner holds NULL there and fails the
+      filter.
+    - **A thinned side equated with a kept one holds only its values.** An
+      INNER join on the key equates the two sides' values on every row, so
+      a side the join thins (here the gated group, whose `city` the lookup
+      may lack) no longer voids the key: the pair's group is the kept
+      side's tables alone, never the union (the thinned side's tables lost
+      rows). Both thinned still proves nothing.
+    - **A reader that stops pairing on a key keeps the narrowing its other
+      keys give (`consumer_proofs._capped`).** The cover above is sound but
+      moved one plan wider (dimension-chain law 204): a merge narrowed
+      under its consumers' INNER on `id` and on `tail_num` re-resolves the
+      reader over it, which now proves `tail_num` covered and stops pairing
+      on it. `_failing_keys` saw a narrowing whose key went away, and the
+      channel barred the merge outright (FULL and LEFT), though the INNER
+      on `id` rejects the same padding. A failing merge now first narrows
+      again on the join keys its consumers still reject of what it took
+      (each cap only shrinks, so the loop ends; `_failing_keys` still checks
+      the plan that results), and is barred only when no cap shrinks. Law
+      204 plans RIGHT and INNER as on `main`, and its final LEFT onto every
+      tail drops (no row is lost: the law's rows are the flights').
+
+    Pinned (red on `main`): `tests/discovery/test_planned_join_narrowing.py`
+    `test_a_lookup_beside_a_gated_group_pairs_inner_under_a_gate_on_the_group`
+    (152426 reduced to its WHERE; the same shape under `is null or ...`,
+    which passes a NULL, keeps its outer join) and `..._keeps_the_gated_rows`
+    (its rows), and
+    `test_a_reader_proving_a_key_covered_keeps_the_narrowing_its_other_keys_give`
+    (law 204). Unit rows in `tests/core/processing/test_equated_binders.py`:
+    the gate on the lookup's column, a NULL-passing gate, an OR with an atom
+    on the rows' own column, a gate on the rows' column, and the thinned
+    side beside a kept one (which `main`'s
+    `test_an_inner_join_that_may_drop_rows_proves_nothing` had pinned
+    empty: with `trees` matched, every row's species is a `trees` value).
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 15 firings to 13, both of 152426's gone (planned INNER on
+      both models, the final RIGHT too), and no firing is new. Suite capture
+      (`sqlcap`, `PYTHONHASHSEED=0`, distinct SQL per test): 20 tests
+      narrower, none wider. They are the law and shape cases of this class
+      (152426, filters 63406, 120789 and 130215, expressions 321, spellings
+      13164 and 878, compositions 18629, each on both models where both
+      run; sweep filters query74; `test_two_facts_at_one_grain`), a partial
+      key assembly shape (5 outer joins to 4), and law 204 (above). Each
+      outer join goes INNER and some lose a `coalesce`; every one asserts
+      its rows. The `test_dashboard_queries` moves are the `@cache` on
+      `compiled`: which worker compiled a query alone first. The cap fires
+      in 6 dimension-chain laws; in 5 it caps to no key, as the bar did,
+      and their SQL is unchanged. Corpus (206 statements, tpc-ds aggregates
+      included): 0 moved.
+
+    Gates, against `40702c6`: corpus 0 moved; fuzzer 522/522; suite: the
+    same 25 credential-bound failures as `main`, and no test changes
+    outcome.
+
+    **What is left.** The rule fires 13 times. 10 are its own work (7
+    hand-built CTEs in `test_value_set_join_upgrade`, 3 optimizer-built
+    joins: `test_where_clause_inputs` and filters law 260615 on both
+    models, as seams 38 and 42 classed them). The planner's debt is 3,
+    none of them a modeling-suite shape:
+    - **185880 (summary)**: a `tree_summary` read beside a `trees` read on
+      `(city, species)` needs the summary to hold every pair `trees` does,
+      which the model does not declare. Not a planner proof: a modeling
+      fact the optimizer reads off the rendered plan.
+    - **Split-key gates (2)**: one query of
+      `test_derived_key_domain::test_where_aggregate_counting_the_region_by_an_absent_key`
+      (`select customer_id, status, count(customer_id) by status as c where
+      count(customer_id) by status = 1`) on both twins. Seams 35 and 38 put
+      them on the padding-NULL question (the region padding `status` on one
+      side only, `_nulls_pair`); re-measured here, that no longer holds.
+      `status` has no span padding on any side of the planned merge and is
+      value-nullable on all three; on cat's region row it renders
+      `'in-transit'`, the CASE's ELSE. The row stream and the per-status
+      count cover each other both ways (`_covered_keys`). What keeps the
+      LEFT is the walk: the count joins after the gate's INNER thinned the
+      left, and a covered right past a thinned left is not narrowed.
+      Planner work; no semantics decision is open (seam 28 settled it).
+
 ## Gate used
 
 ```

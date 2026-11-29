@@ -167,11 +167,23 @@ What is left of 2.1:
   both models: a join onto a group of the source's own gated rows drops
   only rows the gate drops (`_regroups_own_rows`), which also narrows
   compositions law 30, a LEFT the optimizer never narrowed. The rule now
-  fires 15 times: 10 are its own post-multi-node work (7 hand-built CTEs, 3
-  optimizer-built joins) and 5 are planner debt, all equivalence firings,
-  none of them a modeling-suite shape: 3 different-streams firings (152426
-  on both models, a binder only a semi-join narrows; 185880, an
-  undeclared summary cover; see seam 43) and the 2 split-key gates.
+  fires 15 times. Seam 44 plans 152426 on both models: a lookup INNER a
+  gated group drops no row a filter over the rows keeps when that filter is
+  null-rejecting on a column only the group provides
+  (`_padding_rejected`), and a source not emitting a key binds none of
+  it. A merge whose consumers, re-resolved over it, stop pairing on one key
+  narrows on the keys they still reject instead of being barred from the
+  consumer channel (`consumer_proofs._capped`). The rule fires 13 times: 10 are its own post-multi-node work (7
+  hand-built CTEs, 3 optimizer-built joins) and 3 are planner debt, none
+  of them a modeling-suite shape: 185880 (an undeclared summary cover, a
+  model fact no planner proof supplies; see seam 44) and the two
+  `test_derived_key_domain::test_where_aggregate_counting_the_region_by_an_absent_key`
+  firings (one query, both twins). Those wait on no semantics question:
+  `status` carries no span padding on any side of the planned merge, and
+  the row stream and the per-status count cover each other both ways
+  (re-measured, seam 44). The LEFT left is the walk not narrowing a
+  covered right past the gate's INNER, which thinned the left. Planner
+  work, the next item of 2.1.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
@@ -180,13 +192,15 @@ What is left of 2.1:
   pushdown or a parent collapse put on a CTE after planning. Do not move it
   into the planner.
 - The grain-pin render (seam 28): a pin renders as a bare `(expr)`, so a row
-  whose anchor is NULL shows the computed value where the semantics say
-  NULL. Guarding it with its anchors (`case when anchor is not null then
-  expr end`) rewrites every pinned value's SQL and needs its own A/B. The
-  guard as written is also wrong for an anchor that is NULL as a value (a
-  `?` key's NULL group), which it would blank too: it needs the padding
-  NULL told apart from the value NULL, which a CASE on the anchor cannot do.
-  Decide the semantics first.
+  whose anchor is padding shows the computed value where the semantics say
+  NULL. The semantics are settled (seam 28: a pinned value has no value off
+  its anchors' rows; `docs/partial_bridge_pinning.md`: a `~` padding NULL
+  is absence, a `?` NULL is a value). What is open is the render: a guard
+  on the anchor (`case when anchor is not null then expr end`) would also
+  blank a `?` anchor's value-NULL group, so it needs a presence marker from
+  the anchor's source rather than a CASE on the anchor's column. It
+  rewrites every pinned value's SQL and needs its own A/B: a cost call, not
+  a semantics one.
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 
