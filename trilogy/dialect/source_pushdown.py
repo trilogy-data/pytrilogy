@@ -62,8 +62,10 @@ PUSHABLE_OPERATORS = frozenset(
 )
 
 # Characters that would be mangled by, or could escape, the transport: a SQL
-# string literal, then a shell command line, then shlex.split.
-_UNSAFE_VALUE_CHARACTERS = set("'\"\\`$&|;<>()[]{}*?!#\n\r\t ")
+# string literal, then a shell command line, then shlex.split. ``%`` because
+# cmd.exe expands ``%VAR%`` even inside the double quotes the Windows macro
+# wraps the line in.
+_UNSAFE_VALUE_CHARACTERS = set("'\"\\`$&|;<>()[]{}*?!#%\n\r\t ")
 
 
 def _operator_spelling(operator: ComparisonOperator | str) -> str | None:

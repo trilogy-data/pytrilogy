@@ -73,7 +73,8 @@ def test_transport_safety_rejects_anything_needing_escaping():
     assert is_transport_safe("CA")
     assert is_transport_safe("2026-01-01")
     assert is_transport_safe("-3.5")
-    for unsafe in ("new york", "O'Brien", 'say "hi"', "a|b", "a;b", "$HOME", "a b", ""):
+    unsafe_values = ("new york", "O'Brien", 'say "hi"', "a|b", "a;b", "$HOME", "%PATH%")
+    for unsafe in (*unsafe_values, "a b", ""):
         assert not is_transport_safe(unsafe), unsafe
 
 

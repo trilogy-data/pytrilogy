@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects, Environment
 
 base = Path(__file__).parent
@@ -62,5 +63,5 @@ SELECT
     order_item.total_cost,
     order_item.total_revenue,
 ;""")
-    sql = Dialects.BIGQUERY.default_executor(environment=env).generate_sql(queries[-1])
+    sql = offline_bigquery_executor(environment=env).generate_sql(queries[-1])
     assert "INVALID_REFERENCE_BUG" not in sql, sql

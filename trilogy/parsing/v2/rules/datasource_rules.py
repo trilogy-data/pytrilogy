@@ -404,6 +404,14 @@ def file_args_node(
                 "line: it must be non-empty, with no whitespace, quotes, "
                 "backslashes or shell metacharacters",
             )
+        # A string reading as a flag would reach the program as one, e.g. the
+        # contract's own `--vgi`; a negative number is still just a number.
+        if isinstance(value, str) and value.startswith("-"):
+            raise fail(
+                node,
+                f"`args (...)` value {value!r} would be read as a flag: "
+                "a string argument cannot start with '-'",
+            )
     return FileArgs(values=list(values))
 
 
