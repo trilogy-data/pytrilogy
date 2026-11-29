@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pytest import raises
+from pytest import mark, raises
 
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType
@@ -940,7 +940,7 @@ def test_group_concepts_dedups_outer_join_key_class():
     b = _datasource_cte("b", right)
     join = Join(
         right=b,
-        join_type=JoinType.LEFT_OUTER,
+        join_type=JoinType.FULL,
         pairs=[ConceptPair(left=left, right=right, node=b)],
     )
     cte = _consumer_cte(
@@ -976,11 +976,25 @@ def _outer_key_cte(join_type: JoinType = JoinType.LEFT_OUTER):
 
 
 def test_column_reads_coalesce_an_outer_join_key_class():
-    cte, left, right = _outer_key_cte()
+    cte, left, right = _outer_key_cte(JoinType.FULL)
     assert {s for _, s in cte.column_reads(left)} == {"a", "b"}
     assert set(cte.column_reads(right)) == set(cte.column_reads(left))
     rendered = BaseDialect().render_concept_sql(left, cte, alias=False)
     assert rendered.startswith("coalesce(")
+
+
+@mark.parametrize(
+    "join_type,preserved", [(JoinType.LEFT_OUTER, "a"), (JoinType.RIGHT_OUTER, "b")]
+)
+def test_column_reads_a_directional_key_off_its_preserved_side(
+    join_type: JoinType, preserved: str
+):
+    cte, left, right = _outer_key_cte(join_type)
+    reads = cte.column_reads(left)
+    assert [s for _, s in reads] == [preserved]
+    assert cte.column_reads(right) == reads
+    rendered = BaseDialect().render_concept_sql(left, cte, alias=False)
+    assert not rendered.startswith("coalesce(")
 
 
 def test_column_reads_one_side_of_an_inner_join_key():
@@ -1014,7 +1028,7 @@ def test_column_reads_skip_a_source_outside_the_from_scope():
 def test_filtered_count_reader_follows_column_reads():
     from trilogy.core.optimizations.filtered_aggregate import _reads_source
 
-    cte, left, _ = _outer_key_cte()
+    cte, left, _ = _outer_key_cte(JoinType.FULL)
     assert _reads_source(cte, left, "b")
     inner, left, _ = _outer_key_cte(JoinType.INNER)
     assert not _reads_source(inner, left, "b")
@@ -1022,7 +1036,7 @@ def test_filtered_count_reader_follows_column_reads():
 
 
 def test_column_reads_skip_a_key_class_member_outside_the_from_scope():
-    cte, left, right = _outer_key_cte()
+    cte, left, right = _outer_key_cte(JoinType.FULL)
     cte.source_map[right.address] = ["b", "e"]
     assert {s for _, s in cte.column_reads(left)} == {"a", "b"}
 

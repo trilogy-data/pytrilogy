@@ -679,8 +679,9 @@ class CTE:
         self, concept: BuildConcept, reads: list[tuple[BuildConcept, str]]
     ) -> list[tuple[BuildConcept, str]]:
         """Under a lone LEFT/RIGHT join the preserved side is never padded, and
-        a padded side's key equals it whenever present, so the key reads the
-        preserved side's own column instead of coalescing the class."""
+        a padded side's key equals it whenever present, so the class coalesces
+        to its preserved reads alone: the concept's own column there, else the
+        one preserved read."""
         if len(self.joins) != 1 or not isinstance(self.joins[0], Join):
             return reads
         join = self.joins[0]
@@ -691,13 +692,9 @@ class CTE:
             preserved = self.from_scope_aliases() - {right}
         else:
             return reads
-        for member, source in reads:
-            if (
-                member.address == concept.address
-                and self.source_key_for(source) in preserved
-            ):
-                return [(member, source)]
-        return reads
+        kept = [r for r in reads if self.source_key_for(r[1]) in preserved]
+        own = [r for r in kept if r[0].address == concept.address]
+        return own[:1] or kept or reads
 
     def from_scope_aliases(self) -> set[str]:
         """Alias tokens referenceable in this CTE's rendered FROM clause: the

@@ -116,15 +116,19 @@ def _covered_by_grain(
     seen: set[str],
 ) -> bool:
     """The concept is functionally determined by the ``cover`` addresses:
-    a member, a single-row value (one value for every row), or (transitively)
-    a property/metric whose keys are."""
+    a member, a one-row rowset output (one value for every row, computed
+    apart from this WHERE), or (transitively) a property/metric whose keys are."""
     if address in cover:
         return True
     if address in seen:
         return False
     seen.add(address)
     concept = _resolve_in(address, local, environment)
-    if concept is not None and concept.granularity == Granularity.SINGLE_ROW:
+    if (
+        concept is not None
+        and concept.granularity == Granularity.SINGLE_ROW
+        and concept.derivation == Derivation.ROWSET
+    ):
         return True
     keys = concept.keys if concept is not None else None
     if not keys:
