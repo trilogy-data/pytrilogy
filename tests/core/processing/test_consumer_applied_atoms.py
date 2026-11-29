@@ -25,16 +25,18 @@ BOTH = cast(BoolExpr, _Atom(("year", "hour")))
 
 
 def test_siblings_of_one_row_set_apply_what_either_applies():
-    assert (ConsumerProofs(atoms=(YEAR,)) | ConsumerProofs(atoms=(YEAR, SHOW))).atoms == (
+    assert (
+        ConsumerProofs(atoms=(YEAR,)) | ConsumerProofs(atoms=(YEAR, SHOW))
+    ).atoms == (
         YEAR,
         SHOW,
     )
 
 
 def test_every_consumer_must_apply_an_atom():
-    assert (ConsumerProofs(atoms=(YEAR, SHOW)) & ConsumerProofs(atoms=(SHOW,))).atoms == (
-        SHOW,
-    )
+    assert (
+        ConsumerProofs(atoms=(YEAR, SHOW)) & ConsumerProofs(atoms=(SHOW,))
+    ).atoms == (SHOW,)
 
 
 def test_an_atom_survives_only_where_the_merge_supplies_all_it_reads():

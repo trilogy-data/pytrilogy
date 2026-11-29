@@ -1430,10 +1430,9 @@ def _narrow_gated(
         return
     keys = join.keys[left]
     for sub_is_left in (True, False):
-        if not _gated_keys(
-            left, join.right, keys, sub_is_left, joins, facts
-        ) and not (
-            not sub_is_left and _gated_within(left, join.right, keys, walked, joins, facts)
+        if not _gated_keys(left, join.right, keys, sub_is_left, joins, facts) and not (
+            not sub_is_left
+            and _gated_within(left, join.right, keys, walked, joins, facts)
         ):
             continue
         narrowed = _without_preserving(join.type, sub_is_left)
@@ -3675,17 +3674,26 @@ def _twins(
 def _within_stream(
     key: str, sub: str, sup: str, sides: Mapping[str, SideFacts], carries: _Carries
 ) -> bool:
-    """`sub` reads the key off one table's rows past every filter `sup` reads
-    them through and more (`_one_value_set`), and `sup` holds each of that
-    table's rows its own filters pass (`key_providers`): every value of
-    `sub` is one of `sup`'s. A filtered read beside an unfiltered group of
-    the same table. A NULL key has no partner, whatever `sup` holds."""
-    if key in sides[sub].nullables | sides[sub].rollup_padded | sides[sup].rollup_padded:
+    """Both sides read the key off one table whose every row their filters
+    pass each still holds (`_one_value_set`), and `sub` passed every filter
+    `sup` did: each value of `sub` is one of `sup`'s. A filtered read beside
+    an unfiltered group of the same table. No row is inferred from a complete
+    binding, which a `?` key does not promise
+    (`test_multi_fact_nullable_fk_extent`), and a NULL key has no partner."""
+    if key in (
+        sides[sub].nullables
+        | sides[sup].nullables
+        | sides[sub].rollup_padded
+        | sides[sup].rollup_padded
+    ):
         return False
     if not _passed_all(sides[sub].filters, sides[sup].filters):
         return False
     tables = _one_value_set(carries.nodes[sub], carries.concepts[(sub, key)])
-    return bool(tables & carries.providers(sup, key))
+    return bool(
+        tables
+        and tables & _one_value_set(carries.nodes[sup], carries.concepts[(sup, key)])
+    )
 
 
 def _one_read(

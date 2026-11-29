@@ -731,7 +731,9 @@ def test_a_gated_join_onto_equated_lefts_narrows_on_their_lead(
     gated, expected, monkeypatch
 ):
     monkeypatch.setattr(
-        jr, "_gated_keys", lambda left, right, keys, sub_is_left, *_: gated and sub_is_left
+        jr,
+        "_gated_keys",
+        lambda left, right, keys, sub_is_left, *_: gated and sub_is_left,
     )
     walked, joins, facts = _equated_lead_stream()
     join = JoinOrderOutput(
