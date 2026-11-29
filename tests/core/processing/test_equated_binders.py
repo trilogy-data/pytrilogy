@@ -1,3 +1,7 @@
+import pytest
+
+from tests.helpers.models import CUSTOMERS_DERIVED
+from trilogy import Environment
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
     BooleanOperator,
@@ -17,9 +21,11 @@ from trilogy.core.models.build import (
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import ConceptPair, Join, QueryDatasource
 from trilogy.core.processing.join_resolution import (
+    _determined_within,
     _group_rows,
     _inner_shape,
     _matched_kept,
+    _null_rejecting,
     _one_value_set,
     _regroups_own_rows,
     _row_tables,
@@ -307,3 +313,41 @@ def test_a_filter_passing_a_null_or_reading_the_rows_keeps_nothing():
     )
     assert _one_value_set(_beside_a_lookup(either), _concept(CITY)) == frozenset()
     assert _one_value_set(_beside_a_lookup(GATE_ATOM), _concept(CITY)) == frozenset()
+
+
+def _status_aggregates() -> dict[str, BuildConcept]:
+    env = Environment()
+    env.parse(
+        CUSTOMERS_DERIVED
+        + "auto n <- count(order_id) by status; auto s <- sum(amount) by status;"
+        + "auto t <- count(order_id) by order_id, status;"
+    )
+    return env.materialize_for_select().concepts
+
+
+@pytest.mark.parametrize(
+    "name,operator,value,rejects",
+    [
+        ("n", ComparisonOperator.EQ, 1, True),
+        ("n", ComparisonOperator.GT, 0, True),
+        ("n", ComparisonOperator.EQ, 0, False),
+        ("n", ComparisonOperator.GTE, 0, False),
+        ("s", ComparisonOperator.EQ, 0, True),
+    ],
+)
+def test_a_count_rejects_its_padding_only_where_zero_fails(
+    name: str, operator: ComparisonOperator, value: int, rejects: bool
+):
+    atom = BuildComparison(
+        left=_status_aggregates()[f"local.{name}"], right=value, operator=operator
+    )
+    assert _null_rejecting(atom) is rejects
+
+
+def test_an_aggregate_by_the_rows_keys_is_determined_by_them():
+    concepts = _status_aggregates()
+    spelled = {"local.status": "c~local.status", "local.order_id": "c~local.order_id"}
+    within = frozenset({"c~local.status", "c~local.customer_id"})
+    assert _determined_within(concepts["local.n"], spelled, within)
+    assert not _determined_within(concepts["local.t"], spelled, within)
+    assert not _determined_within(concepts["local.amount"], spelled, within)

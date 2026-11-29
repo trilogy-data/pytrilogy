@@ -3611,6 +3611,83 @@ election, not the padded fallback.
       left, and a covered right past a thinned left is not narrowed.
       Planner work; no semantics decision is open (seam 28 settled it).
 
+45. **A gate by the rows' own keys, and a COUNT's padding (landed; seam 2,
+    the split-key class; `_narrow_late_gated` deleted).** Seam 44 left the
+    two split-key firings on the walk: one query of
+    `test_derived_key_domain::test_where_aggregate_counting_the_region_by_an_absent_key`
+    (`select customer_id, status, count(customer_id) by status as c where
+    count(customer_id) by status = 1`) on both twins. Re-traced, the LEFT
+    the optimizer narrowed is not past the gate's INNER. The walk types the
+    rows (`(customer_id, status)`, the region included) LEFT onto `c`, then
+    INNER onto the per-status count the WHERE gates. `c` is grouped from
+    those rows past the gate, and the merge re-applies the gate. That is
+    `_gated_twins`' shape, and two of its checks refused it:
+    - **An aggregate by the rows' keys is determined by them
+      (`_determined_within`).** The gate reads `count(customer_id) by
+      status`, which the rows do not carry. It has one value per `status`,
+      and `status` is in the rows' grain. So a row passing the gate stands
+      for stream rows that pass it too, as for a column the grain
+      determines. The check needs a non-empty grain, every key of it
+      within the rows' grain or what that grain determines.
+    - **A COUNT's padding is 0, not NULL (`_null_rejecting`).** A padded
+      COUNT reads 0 (`zero_on_empty`), so `non_null_proofs` claims nothing
+      for it. A comparison that 0 fails (`zero_rejections`: `= 1`, `> 0`)
+      rejects the padding just as a null-rejecting atom does; `= 0` and
+      `>= 0` do not. `_gated_twins` is its only caller.
+
+    With both, `(rows, c, status)` is `gated_covered`, and `_narrow_gated`
+    plans the LEFT INNER as it walks. The `coalesce(c, 0)` the outer join
+    had made the source zero-fill goes too.
+
+    **`_narrow_late_gated` is deleted.** Seam 38 added it for law
+    `spellings[11884]`: the row stream LEFT onto a filtered per-species
+    total, with the witnessing INNER walked only after it. That total's
+    gate reads `sum(height) by species`, an aggregate by a key of the rows,
+    so the walk now narrows the join itself, and also narrows the
+    `(city, tree_form)` LEFT beside it, which the late pass never did. Over
+    the whole suite the pass then changed no join type outside its own unit
+    test (a wrapper logging each change, all 54,656 tests). Ablated: corpus
+    0 moved, fuzzer 522/522. Its three unit tests and the trace pin go with
+    it. `test_a_split_key_gate_by_the_rows_keys_pairs_inner_with_its_totals`
+    (renamed from `..._an_inner_walked_later_witnesses_the_key`) now pins
+    the whole plan INNER, which `main` plans with a LEFT.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_count_gated_by_a_count_of_its_key_pairs_inner_with_the_rows`
+    (the absent-key query, and the same shape gated on `count(order_id)`,
+    on both twins), its rows (`..._keeps_the_gated_rows`, non-empty, unlike
+    the absent-key query's), and the 11884 plan above. Unit rows in
+    `tests/core/processing/test_equated_binders.py`: which comparisons
+    reject a COUNT's padding, and an aggregate by the rows' keys against
+    one by a key they lack.
+
+    - **What it moves.** CENSUS_LINE Corpus (206 statements, tpc-ds
+      aggregates included): 1 moved, `tpc_ds/queries.preql#0` (query 1,
+      Snowflake), whose final LEFT onto the per-store average of the
+      gated returns goes INNER. Its gate, `total_returns > 1.2 *
+      avg(total_returns) by store`, reads a column of the rows and an
+      aggregate by `store_id`, and the merge re-applies it. SQLCAP_LINE
+
+    Gates, against `7ac8d15`: corpus as above; fuzzer 522/522; suite: the
+    same credential-bound failures as `main`, and no test changes outcome
+    but the deleted trace pin.
+
+    **What is left of 2.1.** The rule fires REMAINING times. Its own
+    post-multi-node work is the hand-built CTEs in
+    `test_value_set_join_upgrade` and the joins seams 38 and 42 classed as
+    optimizer-built (`test_where_clause_inputs`, filters law 260615 on both
+    models). The planner's debt is:
+    - **185880 (summary)**, unchanged: the model would have to declare that
+      `tree_summary` holds every `(city, species)` pair `trees` does. A
+      modeling fact, not a planner proof.
+    - **Filters law 326039 (both models)**, which earlier censuses missed.
+      It fires on `main` with the same SQL, and is in the base census here.
+      The planner types the final merge's join onto the per-`tree_form`
+      count LEFT, and the optimizer's key-set proof narrows it. The WHERE
+      (`max(height) by city, tree_form >= count(tree_id) by tree_form`)
+      does not reject that count's 0 padding, so this is not the gate
+      class. Not yet traced: the next item of 2.1.
+
 ## Gate used
 
 ```
