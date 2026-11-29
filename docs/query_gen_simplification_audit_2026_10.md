@@ -3358,6 +3358,88 @@ election, not the padded fallback.
     own post-multi-node work (9 equivalence, 2 directional), and the
     planner's debt is 7, all equivalence firings (seam 38's lists).
 
+42. **A gate its consumers apply, and a filtered read within the table it
+    reads (landed; seam 2, the rule's optimizer-built firings and seam 36's
+    named gap).** Seam 41's census put 4 firings at joins "an optimizer
+    rule built or moved". One of them, `hackernews::test_adhoc05`, was a
+    planned merge after all. Its `LEFT` was planner debt with two gaps,
+    and seam 36's "subset the planner trusts only under a `~`" was a third.
+    - **A gate its consumers apply (`ConsumerProofs.atoms`).** adhoc05
+      pairs the per-root count, read past the WHERE on the root's year and
+      title, with the unfiltered root rows. The gated cover holds
+      (`_gated_twins`: every root row passing the WHERE has a count), but
+      `_narrow_gated` read only the filters the merge applies itself
+      (`JoinFacts.applied`), and here a filter node above the merge applies
+      the WHERE. The consumer channel now carries the conjuncts a consumer
+      applies to the merge's rows. Like a NULL rejection, an atom survives
+      only where every consumer applies it, on columns the merge supplies
+      alone, through nodes that pass rows. `group_filter`'s WHERE is
+      applied to no row, so it passes no atoms. The merge hands them to the
+      walk (`JoinFacts.consumer_applied`), and only the gated narrowing
+      reads them: `_nullable_join`'s `_unfiltered_copy` preservation still
+      reads the merge's own WHERE alone. `covers` holds a merge to the
+      atoms it took, so `narrow_for_consumers` backs the narrowing out
+      where a re-resolved consumer stops applying one.
+    - **A gated join onto equated lefts, both ways (`_narrow_gated`,
+      `_gated_within`).** The count joins the root scan and the root rows
+      an INNER already equated on the key, so the walk types it FULL off
+      two lefts, and `_narrow_gated` skipped every multi-left join. It now
+      reads such an ON off its lead (`_equated_lead`, seam 39). The gated
+      fact proves the other direction too: the filtered side reads the
+      unfiltered one's stream past more filters, so its keys are a subset
+      of those rows' keys. Where those rows are all still walked
+      (`_intact`), the filtered side's preservation goes (`_gated_within`).
+      Narrowing one direction alone typed the join RIGHT, which re-seeded
+      the walk (`_preserved_past_inner`) and planned two FULL joins.
+    - **A filtered read within the table it reads (`_within_stream`).**
+      Seam 36 named the gap: one concept bound complete on both sides
+      covered only between twins. A side reading the key off one table's
+      rows past every filter the other read them through, and more, holds
+      only values the other holds. Both reads are `_one_value_set`, which
+      infers no partner from a complete binding. A first version read the
+      covering side through `key_providers`, which does, and a `?` key's
+      side then claimed every group row it lacked: three
+      `test_multi_fact_nullable_fk_extent` cells lost a member. A side
+      NULLing the key, or padding it for a rollup, is no cover either way.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_gate_its_consumer_applies_pairs_inner_with_the_totals_it_gates`
+    (adhoc05's plan, all INNER) and
+    `test_a_filtered_group_pairs_inner_with_the_table_it_reads`. Unit rows:
+    `tests/core/processing/test_consumer_applied_atoms.py` (the atoms'
+    meet, join, restriction and cover) and
+    `tests/core/processing/test_join_walk_plan_order.py` (`_gated_within`
+    through an equated lead, past a thinned witness and on a NULLed key;
+    the multi-left gated narrowing both ways).
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 18 firings to 17. adhoc05 is planned INNER, and no firing
+      is new. `test_where_clause_inputs` fires or not with the run order,
+      on `main` too (it does not fire alone), so it is no evidence either
+      way. Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): 30 tests change a
+      join type or `coalesce` count. 6 of them compile a different number
+      of statements per worker (the dashboard batch compiles and dot maps).
+      The other 24 are real, and none is wider: oracle laws (spellings 100
+      and 141, filters 117002, windows 221, each in both models), 12
+      `test_rollup_resolution_laws` form_null cells (LEFT to INNER, and a
+      count's `coalesce(..., 0)` in two), and two USBOS dashboard answers
+      (LEFT to INNER, 4 and 1 `coalesce` fewer). The optimizer never
+      narrowed those, so their final SQL changes. Each asserts its rows.
+      Corpus (206 statements, tpc-ds aggregates included): only adhoc05
+      moves, whose last ON now reads the lead's key.
+
+    Gates, against `8692e1d`: corpus 1 moved (adhoc05); fuzzer 522/522;
+    suite: the same 25 credential-bound failures as `main`, and no test
+    changes outcome.
+
+    **What is left.** The rule fires 17 times. 10 are its own work: 7
+    hand-built unit CTEs and 3 joins an optimizer rule built or moved
+    (filters law 260615 in both models, and `test_where_clause_inputs`). The planner's debt is 7,
+    unchanged: the 5 different-streams firings, which need a proof over
+    two joins together (in 4104 the gate's input is a column another join
+    of the same merge supplies), and the 2 split-key gates waiting on the
+    padding-NULL question.
+
 ## Gate used
 
 ```
