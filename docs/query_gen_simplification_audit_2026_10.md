@@ -3269,9 +3269,11 @@ election, not the padded fallback.
     planner's debt is 10 (7 equivalence firings, seam 38's lists, and the
     3 directional single shapes).
 
-41. **A relation's `~` on a scan, and a left joined onto the lead (landed;
-    seam 2, seam 40's directional single shapes).** Seam 40 left 3
-    directional firings in single shapes. Two were planner debt:
+41. **A relation's `~` on a scan, a left joined onto the lead, and an
+    EQUAL key no rowset boundary completes (landed; seam 2, seam 40's
+    directional single shapes).** Seam 40 left 3 directional firings in
+    single shapes. Two were planner debt, and the third an optimizer
+    overreach:
     - **A relation stamp on a leaf is no coverage fact
       (`complete_key_domain`).** `test_self_filtered_rowset_anchor_subset_join_narrows`:
       `rowset members <- select cust as mid where cust < 9`, then
@@ -3321,22 +3323,40 @@ election, not the padded fallback.
     same 25 credential-bound failures as `main`, and no test changes
     outcome.
 
-    **What is left.** 3 directional firings:
-    - **tpc-ds q44**: `equal join descending.rnk_d = ascending.rnk_a`
-      between two rank rowsets. The planner holds each side's cover only at
-      its own rowset boundary (`boundary_covered`), which `_covered_sides`
-      refuses on a FULL-declared key on purpose: a handle is complete for
-      itself, not for the domain an EQUAL declaration merges it into. With
-      ties, an ascending and a descending rank do not hold one value set.
-      So the optimizer's INNER rests on trusting the EQUAL declaration, and
-      whether the planner should trust it too is the equivalence class's
-      question, not the directional one.
-    - **No planned merge (2)**: `test_value_set_join_upgrade`'s hand-built
-      CTEs, the rule's own work.
+    - **The optimizer took a rank rowset as complete on an EQUAL key
+      (`_pair_side_fully_matches`).** tpc-ds q44 is `equal join
+      descending.rnk_d = ascending.rnk_a` between two rank rowsets. The
+      planner keeps it RIGHT: each side's cover holds only at its own
+      rowset boundary (`boundary_covered`), and `_covered_sides` refuses
+      that on a FULL-declared key, because a handle is complete for itself,
+      not for the domain an EQUAL declaration merges it into. EQUAL here is
+      `merge a into b`: one identity, not one value set
+      (`yoy_independent_rowsets` keeps the brand only one year has). The
+      optimizer's rowset-boundary shortcut accepted a resolved EQUAL and
+      narrowed anyway, and with ties that changes rows. Profits 10, 10 and
+      20 rank {1, 1, 3} ascending and {1, 2, 2} descending. The FULL the
+      planner plans keeps the ascending rank 3, and the optimizer's LEFT
+      dropped it. The shortcut now stays off a key in an EQUAL or `union
+      join` declaration (`outer_relation_keys`), as the planner's guard
+      does. A `subset join` onto a rowset still takes it. q44 keeps its
+      RIGHT join: same rows at sf=1, a median of 36.7 ms against `main`'s
+      35.3 ms over 25 interleaved runs (within run-to-run noise), and 282
+      characters more SQL (accepted in `tests/modeling/accepted_growth.toml`).
+      The growth is the outer key's `coalesce` read, which also keeps the
+      `rnk < 11` filter above the join. Narrowing that read to the
+      preserved side is a change to `CTE.outer_join_key_class` for every
+      outer join, so it is left for its own A/B. Pinned (red on `main`):
+      `tests/join_matrix/test_predrop_chain_narrowing.py::test_equal_join_of_tied_ranks_keeps_both_sides`.
+      Census 19 to 18, and q44 is the only plan whose joins change (corpus:
+      q44 alone; suite capture: `test_forty_four` alone).
 
-    The rule fires 19 times over the whole suite: 11 of them are the rule's
+    **What is left.** 2 directional firings, both `test_value_set_join_upgrade`'s
+    hand-built CTEs, the rule's own work. The directional half is closed as
+    planner debt.
+
+    The rule fires 18 times over the whole suite: 11 of them are the rule's
     own post-multi-node work (9 equivalence, 2 directional), and the
-    planner's debt is 8 (7 equivalence firings, seam 38's lists, and q44).
+    planner's debt is 7, all equivalence firings (seam 38's lists).
 
 ## Gate used
 

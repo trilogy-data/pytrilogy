@@ -146,14 +146,19 @@ What is left of 2.1:
   FULL kept a `~` model table's row that no extension licenses, so the
   answer changed with the optimizer off. A covered lookup now drops its
   preservation past a left an earlier join thinned. What is left there is
-  3 single shapes and 2 hand-built unit CTEs. Seam 41 plans 2 of the 3:
-  a relation's `~` stamped on a scan no longer reads as the scan lacking
+  3 single shapes and 2 hand-built unit CTEs. Seam 41 closes the 3: a
+  relation's `~` stamped on a scan no longer reads as the scan lacking
   values (a rowset of the subset side's own key pairs INNER), and a left
-  joined onto the lead need not cover the right itself. The last is q44's
-  `equal join` of two rank rowsets, which needs the EQUAL declaration
-  trusted past a rowset boundary, an equivalence question. The rule now
-  fires 19 times over the whole suite: 11 are its own post-multi-node work
-  and 8 are planner debt, none of them a modeling-suite shape.
+  joined onto the lead need not cover the right itself. q44's `equal join`
+  of two rank rowsets was an optimizer overreach: a rowset boundary is
+  complete for its own handle, not for the domain EQUAL merges it into,
+  and under ties the optimizer's narrowing dropped a rank. The optimizer
+  now refuses that shortcut on an EQUAL or `union join` key, as the
+  planner does, and q44 keeps the planner's RIGHT join. The directional
+  half is closed: its 2 remaining firings are hand-built CTEs. The rule now
+  fires 18 times over the whole suite: 11 are its own post-multi-node work
+  and 7 are planner debt, all equivalence firings, none of them a
+  modeling-suite shape.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
@@ -278,6 +283,8 @@ them.
   ON pairs coalesce (seam 13); the renderer only formats them. These stay
   CTE-level on purpose: the optimizer changes join types after planning,
   and an outer join's key class is a fact about the final joins.
-- **`_narrow_directionally` is measured (seams 39-41)**: the handoff's "448
-  planner FULLs in 59 statements" is stale. Over the whole suite it fires 3
-  times, 2 of them on hand-built CTEs and the third q44; see 2.1 above.
+- **`_narrow_directionally` is closed as planner debt (seams 39-41)**: the
+  handoff's "448 planner FULLs in 59 statements" is stale. Over the whole
+  suite it fires twice, both on hand-built CTEs; see 2.1 above. An EQUAL
+  key is one identity, not one value set: no rowset boundary proves it
+  complete (seam 41's tied ranks).
