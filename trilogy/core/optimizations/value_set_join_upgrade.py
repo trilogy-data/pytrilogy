@@ -598,9 +598,16 @@ def _pair_side_fully_matches(
     # each other's pseudonym closure and `_proven_subset_of` would falsely
     # read one sibling as the superset of the other. The own-address relation is UNKNOWN for such siblings and
     # SUBSET only toward the genuine anchor.
-    if _rowset_definition_boundary(sup_concept, sup_cte) and domain_graph.relation(
-        sub_concept.address, sup_concept.address
-    ) in (ResolvedRelation.SUBSET, ResolvedRelation.EQUAL):
+    #
+    # Not on a key an EQUAL or `union join` declaration merges: the handle is
+    # complete for itself, not for the domain the declaration merges it into
+    # (two rank rowsets `equal join`ed hold different ranks under ties).
+    if (
+        _rowset_definition_boundary(sup_concept, sup_cte)
+        and domain_graph.relation(sub_concept.address, sup_concept.address)
+        in (ResolvedRelation.SUBSET, ResolvedRelation.EQUAL)
+        and not _on_keys(sup_concept, domain_graph.outer_relation_keys())
+    ):
         return True
     if not _complete_values(sup_concept, sup_cte, domain_graph):
         return False
