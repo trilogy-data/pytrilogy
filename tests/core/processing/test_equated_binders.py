@@ -9,6 +9,8 @@ from trilogy.core.models.build import (
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import ConceptPair, Join, QueryDatasource
 from trilogy.core.processing.join_resolution import (
+    _group_rows,
+    _inner_shape,
     _matched_kept,
     _one_value_set,
     _regroups_own_rows,
@@ -233,3 +235,19 @@ def test_a_regroup_keeps_both_sides_only_under_its_filters():
         "trees",
         join.right.identifier,
     }
+
+
+def test_a_group_past_a_limit_or_its_own_condition_reads_no_rows():
+    trees, gate = _table("trees", [CITY, SPECIES]), _table("gate", [CITY])
+    rows = _gated(trees, gate)
+    grain = BuildGrain(components={SPECIES})
+    assert _group_rows(_over(rows, SourceType.GROUP, grain=grain)) is not None
+    limited = _over(_over(rows, SourceType.SELECT, limit=1), SourceType.GROUP)
+    assert _group_rows(limited) is None
+    having = _over(rows, SourceType.GROUP, grain=grain, condition=GATE_ATOM)
+    assert _group_rows(having) is None
+
+
+def test_an_outer_join_has_no_inner_shape():
+    assert _inner_shape(_merge(JoinType.INNER).joins) is not None
+    assert _inner_shape(_merge(JoinType.LEFT_OUTER).joins) is None
