@@ -1,7 +1,15 @@
-from trilogy.core.enums import ComparisonOperator, JoinType, Purpose, SourceType
+from trilogy.constants import MagicConstants
+from trilogy.core.enums import (
+    BooleanOperator,
+    ComparisonOperator,
+    JoinType,
+    Purpose,
+    SourceType,
+)
 from trilogy.core.models.build import (
     BuildColumnAssignment,
     BuildComparison,
+    BuildConditional,
     BuildConcept,
     BuildDatasource,
     BuildGrain,
@@ -79,11 +87,16 @@ def test_an_inner_join_with_both_sides_matched_equates_its_key():
     assert _one_value_set(merge, _concept(CITY)) == {"trees"}
 
 
-def test_an_inner_join_that_may_drop_rows_proves_nothing():
+def test_an_inner_join_thinning_one_side_keeps_the_others_values():
     merge = _merge(JoinType.INNER, matched_left=True)
-    assert _one_value_set(merge, _concept(SPECIES)) == frozenset()
+    assert _one_value_set(merge, _concept(SPECIES)) == {"trees"}
     assert _one_value_set(merge, _concept(CITY)) == {"trees"}
-    assert _one_value_set(_merge(JoinType.INNER), _concept(CITY)) == frozenset()
+
+
+def test_an_inner_join_that_may_drop_rows_of_both_proves_nothing():
+    merge = _merge(JoinType.INNER)
+    assert _one_value_set(merge, _concept(SPECIES)) == frozenset()
+    assert _one_value_set(merge, _concept(CITY)) == frozenset()
 
 
 def test_an_outer_join_keeps_rows_but_equates_nothing():
@@ -251,3 +264,46 @@ def test_a_group_past_a_limit_or_its_own_condition_reads_no_rows():
 def test_an_outer_join_has_no_inner_shape():
     assert _inner_shape(_merge(JoinType.INNER).joins) is not None
     assert _inner_shape(_merge(JoinType.LEFT_OUTER).joins) is None
+
+
+FORM = "local.tree_form"
+
+
+def _beside_a_lookup(condition) -> QueryDatasource:
+    """`trees` INNER a per-species lookup of `tree_form`, neither matched,
+    under `condition`."""
+    trees = _table("trees", [CITY, SPECIES])
+    forms = _table("forms", [SPECIES, FORM])
+    rows = QueryDatasource(
+        input_concepts=[],
+        output_concepts=[_concept(CITY), _concept(SPECIES), _concept(FORM)],
+        datasources=[trees, forms],
+        source_map={CITY: {trees}, SPECIES: {trees, forms}, FORM: {forms}},
+        grain=BuildGrain(),
+        joins=[_inner(trees, forms, SPECIES)],
+        source_type=SourceType.MERGE,
+    )
+    return _over(rows, SourceType.SELECT, condition=condition)
+
+
+def _form_is(operator: ComparisonOperator, right) -> BuildComparison:
+    return BuildComparison(left=_concept(FORM), right=right, operator=operator)
+
+
+def test_a_filter_rejecting_the_lookups_padding_keeps_the_rows_beside_it():
+    gated = _beside_a_lookup(_form_is(ComparisonOperator.EQ, "x"))
+    assert _one_value_set(gated, _concept(CITY)) == {"trees"}
+    assert _one_value_set(gated, _concept(SPECIES)) == {"trees"}
+    assert _one_value_set(gated, _concept(FORM)) == frozenset()
+
+
+def test_a_filter_passing_a_null_or_reading_the_rows_keeps_nothing():
+    nulls = _form_is(ComparisonOperator.IS, MagicConstants.NULL)
+    assert _one_value_set(_beside_a_lookup(nulls), _concept(CITY)) == frozenset()
+    either = BuildConditional(
+        left=_form_is(ComparisonOperator.EQ, "x"),
+        right=GATE_ATOM,
+        operator=BooleanOperator.OR,
+    )
+    assert _one_value_set(_beside_a_lookup(either), _concept(CITY)) == frozenset()
+    assert _one_value_set(_beside_a_lookup(GATE_ATOM), _concept(CITY)) == frozenset()

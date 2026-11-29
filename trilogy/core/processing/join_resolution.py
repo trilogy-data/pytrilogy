@@ -3807,29 +3807,68 @@ def _null_rejecting(atom: BoolExpr) -> bool:
     return all(arg.address in proofs for arg in atom.concept_arguments)
 
 
-def _matched_kept(ds: QueryDatasource, regroups: Collection[str] = ()) -> set[str]:
+def _matched_kept(
+    ds: QueryDatasource,
+    regroups: Collection[str] = (),
+    over: Sequence[BoolExpr] = (),
+) -> set[str]:
     """`preserved_sources` on join types and the planner's own matches
     (`matched_left`/`matched_right`) alone: no partner is inferred from a
     complete binding, which a `?` key does not promise. A group of the
     source's own rows (`regroups`, `_regroups_own_rows`) keeps every row of
-    either side its caller's filters pass."""
+    either side its caller's filters pass, as does a join whose padding of
+    the other side the filters `over` this source's rows reject
+    (`_padding_rejected`)."""
     alive = {
         sub.identifier
         for sub in ds.datasources
         if sub.identifier not in joined_right_ids(ds.joins)
     }
+    joined = set(alive)
     for join in ds.joins:
         if not isinstance(join, Join):
             alive = set()
             continue
-        regroup = join.right.identifier in regroups
+        right = join.right.identifier
+        regroup = right in regroups
         if not (
-            join.matched_left or join.join_type in PADS_RIGHT_JOIN_TYPES or regroup
+            join.matched_left
+            or join.join_type in PADS_RIGHT_JOIN_TYPES
+            or regroup
+            or _padding_rejected(ds, {right}, over)
         ):
             alive = set()
-        if join.matched_right or join.join_type in PADS_LEFT_JOIN_TYPES or regroup:
-            alive.add(join.right.identifier)
+        if (
+            join.matched_right
+            or join.join_type in PADS_LEFT_JOIN_TYPES
+            or regroup
+            or _padding_rejected(ds, joined, over)
+        ):
+            alive.add(right)
+        joined.add(right)
     return alive
+
+
+def _padding_rejected(
+    ds: QueryDatasource, padded: Collection[str], over: Sequence[BoolExpr]
+) -> bool:
+    """A filter `over` `ds`'s rows is false where a column only `padded`
+    provides is NULL: a row a join drops for want of a `padded` partner
+    would hold NULL there, so the filter drops it anyway."""
+    # local import: grain_utility imports this module
+    from trilogy.core.processing.grain_utility import non_null_proofs
+
+    for atom in over:
+        for address in non_null_proofs(atom):
+            providers = ds.source_map.get(address, set())
+            if providers and all(
+                not isinstance(p, UnnestJoin)
+                and p.identifier in padded
+                and any(c.address == address for c in p.output_concepts)
+                for p in providers
+            ):
+                return True
+    return False
 
 
 def _regroups_own_rows(
@@ -3962,36 +4001,48 @@ def _inner_shape(
 
 
 def _equated_binders(
-    ds: DataSource, address: str, applied: Sequence[BoolExpr] = ()
+    ds: DataSource,
+    address: str,
+    applied: Sequence[BoolExpr] = (),
+    over: Sequence[BoolExpr] = (),
 ) -> list[frozenset[str]] | None:
     """The leaf tables under `ds` binding `address`, grouped where an INNER
     join on it equates them: every row of the source holds one value of it
     from each table of a group. None when a join drops rows of one, bar
-    rows the row filters `applied` above reject."""
-    if not isinstance(ds, QueryDatasource):
-        if any(c.address == address for c in ds.output_concepts):
-            return [frozenset({ds.identifier})]
+    rows the row filters `applied` above reject. A source not emitting it
+    binds none: its tables' values of it are no column of these rows."""
+    if not any(c.address == address for c in ds.output_concepts):
         return []
+    if not isinstance(ds, QueryDatasource):
+        return [frozenset({ds.identifier})]
     if _computes(ds, address):
         return [frozenset({ds.identifier})]
+    own: tuple[BoolExpr, ...] = ()
     if ds.condition is not None and ds.source_type != SourceType.GROUP:
-        applied = (*applied, *decompose_condition(ds.condition))
+        own = tuple(decompose_condition(ds.condition))
+        applied = (*applied, *own)
+    here = (*over, *own) if ds.source_type != SourceType.GROUP and not ds.limit else ()
     regroups = {
         join.right.identifier
         for join in ds.joins
         if isinstance(join, Join) and _regroups_own_rows(ds, join, applied)
     }
-    kept = _matched_kept(ds, regroups)
+    kept = _matched_kept(ds, regroups, here)
     padded = padded_sources(ds.joins)
     sets = set_sources(ds)
+    fed = [sub for sub in ds.datasources if sub.identifier not in sets]
+    below = here if not ds.joins and len(fed) == 1 else ()
     groups: list[list[frozenset[str]]] = []
-    for sub in ds.datasources:
+    dropped: set[int] = set()
+    for i, sub in enumerate(ds.datasources):
         if sub.identifier in sets:
             groups.append([])
             continue
-        found = _equated_binders(sub, address, applied)
-        if found is None or found and sub.identifier not in kept:
+        found = _equated_binders(sub, address, applied, below)
+        if found is None:
             return None
+        if found and sub.identifier not in kept:
+            dropped.add(i)
         if found and not _computed_unpadded(sub, frozenset().union(*found), padded):
             return None
         groups.append(found)
@@ -4017,9 +4068,16 @@ def _equated_binders(
             if left is None or right is None or left == right:
                 continue
             if len(groups[left]) == 1 and len(groups[right]) == 1:
-                groups[left] = [groups[left][0] | groups[right][0]]
+                # a side the join thins holds only values the other keeps
+                whole = [groups[i][0] for i in (left, right) if i not in dropped]
+                if not whole:
+                    continue
+                groups[left] = [frozenset().union(*whole)]
                 groups[right] = []
+                dropped.discard(left)
                 slot = {k: left if v == right else v for k, v in slot.items()}
+    if any(groups[i] for i in dropped):
+        return None
     return [group for found in groups for group in found]
 
 
