@@ -1091,6 +1091,7 @@ def plan_final_join(
     contracted: dict[str, frozenset[str]] | None = None,
     extras: Sequence[str] = (),
     built: Mapping[str, frozenset[str]] | None = None,
+    columns: Mapping[str, frozenset[str]] | None = None,
 ) -> JoinPlan:
     """The plan for merging `cover` (contributor -> the outputs it supplies).
     A `split` contributor is joined as several projections of its own rows,
@@ -1101,7 +1102,10 @@ def plan_final_join(
     join beside the cover supplying nothing (bridges, filter-argument
     producers): they pair, but fix no grain and ask no ROOT to carry a key.
     `built` are the columns of the filters already built: a filter claims
-    the select's grain, and holds only what its node's columns determine."""
+    the select's grain, and holds only what its node's columns determine.
+    `columns` are those columns of a merge's filter sides, read for their
+    identity and pairings only: a side's carries stay what it can be widened
+    to (`Filters.built_filter_keys_its_groups`)."""
     built = built or {}
 
     def held_by(gid: str, *args: frozenset[str]) -> frozenset[str]:
@@ -1170,6 +1174,11 @@ def plan_final_join(
         | _filter_output_keys(attrs[gid], environment)
         for gid in contributors
     }
+    # a filter claims the select's grain, but its rows are one per value of
+    # what its node holds: a key it cannot show identifies none of them
+    for gid, held in (columns or {}).items():
+        if gid in identity and identity[gid] - held:
+            identity[gid] &= strict_fd_closure(environment, held)
     members = environment.all_scoped_join_group_members()
     carries: dict[str, frozenset[str]] = {}
     for gid in contributors:
@@ -1286,6 +1295,8 @@ def plan_final_join(
         or pairing.implied
         or pairing.kind == PairingKind.SCALAR
     )
+    if columns:
+        pairings = tuple(_keyed_on_held(p, columns, carries) for p in pairings)
     return JoinPlan(
         contributors,
         pins,
@@ -1301,6 +1312,32 @@ def plan_final_join(
             gid for gid in supplying if _over_groups_only(group_graph, attrs, gid)
         ),
     ).with_split(split)
+
+
+def _keyed_on_held(
+    pairing: Pairing,
+    columns: Mapping[str, frozenset[str]],
+    carries: dict[str, frozenset[str]],
+) -> Pairing:
+    """A filter claims the select's grain but holds its groups' keys: where
+    its node lacks a key of the pairing, the columns the keys determine and
+    it holds key it in that key's place, for resolve drops a key a side lacks
+    (`Filters.built_filter_keys_its_groups`)."""
+    promoted = frozenset().union(
+        *(
+            pairing.implied & held & carries[other]
+            for side, other in (
+                (pairing.left, pairing.right),
+                (pairing.right, pairing.left),
+            )
+            if (held := columns.get(side)) is not None and pairing.keys - held
+        )
+    )
+    if not promoted:
+        return pairing
+    return replace(
+        pairing, keys=pairing.keys | promoted, implied=pairing.implied - promoted
+    )
 
 
 def subset_sides(
