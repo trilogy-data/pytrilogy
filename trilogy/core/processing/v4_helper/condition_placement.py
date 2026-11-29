@@ -815,6 +815,22 @@ def _uncovered_exposing_output_contributor(
                 for other in group_graph.predecessors(FINAL_NODE_ID)
             ):
                 delivered |= set(buckets[gid].grain_components)
+        # a covered group FINAL reads keyed on the row identity pins each of
+        # its rows (`tree_id` beside a window over its filters)
+        row_columns = {
+            c.address
+            for c in environment.concepts.values()
+            if c.derivation == Derivation.ROOT and not c.is_aggregate
+        }
+        for gid in covered & set(group_graph.predecessors(FINAL_NODE_ID)):
+            if (
+                gid in buckets
+                and buckets[gid].depth_label not in NESTED_DEPTHS
+                and build_fd_determines_all(
+                    environment, buckets[gid].grain_components, row_columns
+                )
+            ):
+                delivered |= set(buckets[gid].grain_components)
         held = [own & delivered for own in held]
     # every output is the filtered branch's own, a group key it regroups the
     # kept rows by included (`tree_form` of `min(sum(x) by city, species)`):
@@ -923,13 +939,16 @@ def _aggregate_keys(atom: BoolExpr) -> set[str]:
     }
 
 
+def _row_columns(atom: BoolExpr) -> set[str]:
+    return {c.address for c in atom.row_arguments if not c.is_aggregate}
+
+
 def _gate_keys_own_its_rows(atom: BoolExpr, environment: BuildEnvironment) -> bool:
     """FINAL can re-apply `atom` at its aggregates' keys: they determine every
     row column it reads (`tag in (...) or count(x) by species` is no gate by
     `species`)."""
     keys = _aggregate_keys(atom)
-    rows = {c.address for c in atom.row_arguments if not c.is_aggregate}
-    return bool(keys) and build_fd_determines_all(environment, keys, rows)
+    return bool(keys) and build_fd_determines_all(environment, keys, _row_columns(atom))
 
 
 def _filters_the_keys_decide(keys: set[str], environment: BuildEnvironment) -> set[str]:
@@ -992,7 +1011,7 @@ def _unfiltered_filter_streams(
             or _read_by_final_alone(gid, scope)
         )
         and not _rows_filtered_by(gid, chosen, scope, memo)
-        and not _content_hosted(b, chosen, keys, scope)
+        and not _content_hosted(b, chosen, keys | _row_columns(atom), scope)
     }
 
 
@@ -1084,17 +1103,47 @@ def _content_hosted(
     keys = set(bucket.grain_components) - set(bucket.primary_members)
     # a key finer than the content's that the gate pairs on splits the host's
     # groups into rows FINAL must gate again (360768); one it pairs on not at
-    # all leaves the host's rows as they passed
+    # all, or a content keyed on all the gate reads, leaves the host's rows as
+    # they passed (24185)
     beside_gate = not build_fd_determines_all(scope.environment, keys, gate_keys)
+    # a row function of the keys is a value of a host whose groups the keys
+    # name one to one (`tree_form ? ...` keyed by `species` over a by-species
+    # host); keys naming no host's groups name rows that never passed (260615)
+    on_host_groups = any(
+        h in scope.buckets
+        and _emits_group_by(h, scope.buckets)
+        and not _is_global(scope.buckets[h])
+        and build_fd_determines_all(
+            scope.environment, keys, scope.buckets[h].grain_components
+        )
+        and build_fd_determines_all(
+            scope.environment, scope.buckets[h].grain_components, keys
+        )
+        for h in chosen
+    )
     return bool(contents) and all(
         isinstance(content, BuildConcept)
-        and content.is_aggregate
         and content.address in hosted
-        and content.grain is not None
         and (
-            beside_gate
-            or build_fd_determines_all(
-                scope.environment, set(pairing_keys(content.grain.components)), keys
+            (
+                content.is_aggregate
+                and content.grain is not None
+                and (
+                    beside_gate
+                    or any(
+                        build_fd_determines_all(
+                            scope.environment,
+                            set(pairing_keys(content.grain.components)),
+                            target,
+                        )
+                        for target in (keys, gate_keys)
+                    )
+                )
+            )
+            or (
+                not content.is_aggregate
+                and on_host_groups
+                and build_fd_determines_all(scope.environment, keys, {content.address})
             )
         )
         for content in contents
