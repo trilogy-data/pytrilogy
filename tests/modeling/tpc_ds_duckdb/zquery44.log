@@ -1,14 +1,14 @@
 query_id = "44"
-gen_length = 2881
-preql_size = 994
+gen_length = 2371
+preql_size = 954
 comp_size = 1462
 generated_sql = """
 
 WITH 
-thoughtful as (
+cheerful as (
 SELECT
     \"ss_store_sales\".\"SS_ITEM_SK\" as \"ss_item_sk\",
-    avg(\"ss_store_sales\".\"SS_NET_PROFIT\") as \"_virt_agg_avg_7707029941687820_wscope\"
+    avg(\"ss_store_sales\".\"SS_NET_PROFIT\") as \"item_avg_profit\"
 FROM
     \"memory\".\"store_sales\" as \"ss_store_sales\"
 WHERE
@@ -16,7 +16,7 @@ WHERE
 
 GROUP BY
     1),
-highfalutin as (
+quizzical as (
 SELECT
     avg(\"ss_store_sales\".\"SS_NET_PROFIT\") as \"addr_null_threshold_threshold\"
 FROM
@@ -27,68 +27,64 @@ WHERE
 HAVING
     count(*) > 0
 ),
+cooperative as (
+SELECT
+    \"cheerful\".\"item_avg_profit\" as \"item_avg_profit\",
+    \"cheerful\".\"ss_item_sk\" as \"ss_item_sk\"
+FROM
+    \"cheerful\"
+    INNER JOIN \"quizzical\" on 1=1
+WHERE
+    \"cheerful\".\"item_avg_profit\" > 0.9 * \"quizzical\".\"addr_null_threshold_threshold\"
+),
 questionable as (
 SELECT
-    \"ss_store_sales\".\"SS_ITEM_SK\" as \"ss_item_sk\",
-    avg(\"ss_store_sales\".\"SS_NET_PROFIT\") as \"item_avg_profit\"
+    \"cooperative\".\"ss_item_sk\" as \"ss_item_sk\",
+    rank() over (order by \"cooperative\".\"item_avg_profit\" asc ) as \"_ascending_rnk_a\",
+    rank() over (order by \"cooperative\".\"item_avg_profit\" desc ) as \"_descending_rnk_d\"
 FROM
-    \"memory\".\"store_sales\" as \"ss_store_sales\"
-    INNER JOIN \"thoughtful\" on \"ss_store_sales\".\"SS_ITEM_SK\" = \"thoughtful\".\"ss_item_sk\"
-    INNER JOIN \"highfalutin\" on 1=1
-WHERE
-    \"thoughtful\".\"_virt_agg_avg_7707029941687820_wscope\" > 0.9 * \"highfalutin\".\"addr_null_threshold_threshold\" and \"ss_store_sales\".\"SS_STORE_SK\" = 1
-
-GROUP BY
-    1),
-yummy as (
-SELECT
-    \"questionable\".\"ss_item_sk\" as \"ss_item_sk\",
-    rank() over (order by \"questionable\".\"item_avg_profit\" asc ) as \"_ascending_rnk_a\",
-    rank() over (order by \"questionable\".\"item_avg_profit\" desc ) as \"_descending_rnk_d\"
-FROM
-    \"questionable\"),
-abhorrent as (
-SELECT
-    \"ss_item_items\".\"I_PRODUCT_NAME\" as \"descending_worst_performing\",
-    \"yummy\".\"_descending_rnk_d\" as \"descending_rnk_d\"
-FROM
-    \"yummy\"
-    INNER JOIN \"memory\".\"item\" as \"ss_item_items\" on \"yummy\".\"ss_item_sk\" = \"ss_item_items\".\"I_ITEM_SK\"
-GROUP BY
-    1,
-    2),
-concerned as (
-SELECT
-    \"ss_item_items\".\"I_PRODUCT_NAME\" as \"ascending_best_performing\",
-    \"yummy\".\"_ascending_rnk_a\" as \"ascending_rnk_a\"
-FROM
-    \"yummy\"
-    INNER JOIN \"memory\".\"item\" as \"ss_item_items\" on \"yummy\".\"ss_item_sk\" = \"ss_item_items\".\"I_ITEM_SK\"
-GROUP BY
-    1,
-    2),
+    \"cooperative\"),
 sparkling as (
 SELECT
-    \"concerned\".\"ascending_best_performing\" as \"ascending_best_performing\",
-    \"concerned\".\"ascending_rnk_a\" as \"ascending_rnk_a\",
-    \"concerned\".\"ascending_rnk_a\" as \"rnk\"
+    \"questionable\".\"_descending_rnk_d\" as \"descending_rnk_d\",
+    \"ss_item_items\".\"I_PRODUCT_NAME\" as \"descending_worst_performing\"
 FROM
-    \"concerned\"
+    \"questionable\"
+    INNER JOIN \"memory\".\"item\" as \"ss_item_items\" on \"questionable\".\"ss_item_sk\" = \"ss_item_items\".\"I_ITEM_SK\"
+GROUP BY
+    1,
+    2),
+vacuous as (
+SELECT
+    \"questionable\".\"_ascending_rnk_a\" as \"ascending_rnk_a\",
+    \"ss_item_items\".\"I_PRODUCT_NAME\" as \"ascending_best_performing\"
+FROM
+    \"questionable\"
+    INNER JOIN \"memory\".\"item\" as \"ss_item_items\" on \"questionable\".\"ss_item_sk\" = \"ss_item_items\".\"I_ITEM_SK\"
+GROUP BY
+    1,
+    2),
+young as (
+SELECT
+    \"vacuous\".\"ascending_best_performing\" as \"ascending_best_performing\",
+    \"vacuous\".\"ascending_rnk_a\" as \"rnk\"
+FROM
+    \"vacuous\"
 WHERE
-    \"concerned\".\"ascending_rnk_a\" < 11
+    \"vacuous\".\"ascending_rnk_a\" < 11
 )
 SELECT
-    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") as \"rnk\",
-    \"sparkling\".\"ascending_best_performing\" as \"ascending_best_performing\",
-    \"abhorrent\".\"descending_worst_performing\" as \"descending_worst_performing\"
+    \"young\".\"rnk\" as \"rnk\",
+    \"young\".\"ascending_best_performing\" as \"ascending_best_performing\",
+    \"sparkling\".\"descending_worst_performing\" as \"descending_worst_performing\"
 FROM
-    \"abhorrent\"
-    RIGHT OUTER JOIN \"sparkling\" on \"abhorrent\".\"descending_rnk_d\" = \"sparkling\".\"rnk\"
+    \"sparkling\"
+    RIGHT OUTER JOIN \"young\" on \"sparkling\".\"descending_rnk_d\" = \"young\".\"rnk\"
 WHERE
-    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") < 11
+    \"young\".\"rnk\" < 11
 
 ORDER BY 
-    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") asc nulls first,
-    \"sparkling\".\"ascending_best_performing\" desc nulls first,
-    \"abhorrent\".\"descending_worst_performing\" desc nulls first
+    \"young\".\"rnk\" asc nulls first,
+    \"young\".\"ascending_best_performing\" desc nulls first,
+    \"sparkling\".\"descending_worst_performing\" desc nulls first
 LIMIT (100)"""
