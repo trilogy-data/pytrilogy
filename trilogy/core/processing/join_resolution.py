@@ -4136,12 +4136,7 @@ def get_node_joins(
             frozenset(canon_node(span) for span in spans) for spans in keyspace.families
         ),
         demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
-        # an arm of a merged attribute is demanded through it, which the
-        # region demand does not read (`Keyspace.output_demanded_spans`)
-        unextended_keys=frozenset(
-            canon_node(a)
-            for a in unextended_spans - frozenset().union(*keyspace.axis_arms)
-        ),
+        unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
         span_families=span_families,
         pair_keys=pair_nodes,
         seed=f"ds~{seed}" if seed else None,

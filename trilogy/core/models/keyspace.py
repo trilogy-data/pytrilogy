@@ -183,10 +183,18 @@ class Keyspace:
         return bool(keys) and keys <= region.own_reach
 
     def _output_within(self, reach: frozenset[str]) -> bool:
+        """Some output is a function of what `reach` reaches: a merged
+        attribute (`merge`, `union join a.year = b.year`) through the arm
+        `reach` holds."""
         return any(
-            self.keys_by_address.get(o) and self.keys_by_address[o] <= reach
+            (keys := self._reach_arm_keys(self.keys_of(o), reach)) and keys <= reach
             for o in self.outputs
         )
+
+    def arm_blind_output_within(self, reach: frozenset[str]) -> bool:
+        """`_output_within`, taking a merged attribute for a function of
+        every arm's key at once."""
+        return any((keys := self.keys_of(o)) and keys <= reach for o in self.outputs)
 
     def binding_is_complete(self, source: str, span: str) -> bool:
         """Does ``source``'s ``~`` on ``span`` cost this plan nothing? The
@@ -241,9 +249,14 @@ class Keyspace:
     def _arm_keys(self, keys: frozenset[str], region: Region) -> frozenset[str]:
         """`keys` without the other arms' keys of a merged attribute `region`
         reaches through one arm."""
+        return self._reach_arm_keys(keys, region.reach)
+
+    def _reach_arm_keys(
+        self, keys: frozenset[str], reach: frozenset[str]
+    ) -> frozenset[str]:
         for arms in self.axis_arms:
-            if arms & region.reach:
-                keys = keys - (arms - region.reach)
+            if arms & reach:
+                keys = keys - (arms - reach)
         return keys
 
     def describe(self) -> str:

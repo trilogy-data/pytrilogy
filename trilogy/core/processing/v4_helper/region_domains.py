@@ -189,6 +189,16 @@ def _region_is_demanded(
         region
     ):
         return True
+    return _counted(region, keyspace, concept_attrs, environment, label)
+
+
+def _counted(
+    region: Region,
+    keyspace: Keyspace,
+    concept_attrs: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+    label: str | None,
+) -> bool:
     # a WHERE filters the statement's rows and never adds one: an aggregate
     # of its own counting the region (`where count(customer_id) by
     # customer_id > 0`) asks for no row of it
@@ -386,6 +396,15 @@ def _region_domain(
         region, keyspace, concept_attrs, environment, label
     ):
         return None
+    if not keyspace.arm_blind_output_within(region.own_reach) and not _counted(
+        region, keyspace, concept_attrs, environment, label
+    ):
+        # demanded only through an arm of a merged attribute: a domain of one
+        # arm's rows would join the other arm's facts on it and drop those
+        # keyed on neither, which the padded plan keeps
+        return RegionDomain(
+            region, DomainKind.PADDED, label, carried, note="merged attribute arm"
+        )
     scope = (buckets, label, region, keyspace, environment)
     named, inline = _named_value_on_padding(*scope), _inline_values_on_padding(*scope)
     if carried & rollup_padded and (
