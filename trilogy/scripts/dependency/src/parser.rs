@@ -280,8 +280,15 @@ fn extract_datasource(pair: Pair<Rule>) -> Result<Option<DatasourceDeclaration>,
             Rule::query => address_kind = Some(AddressKind::Query),
             Rule::file => {
                 address_kind = Some(AddressKind::File);
-                // Raw spec after the (always 4-byte) `file` keyword.
-                address = Some(child.as_str()[4..].trim().to_string());
+                // Raw spec after the (always 4-byte) `file` keyword, up to any
+                // `args (...)`: those are passed to the program, not part of its path.
+                let start = child.as_span().start();
+                let end = child
+                    .clone()
+                    .into_inner()
+                    .find(|p| p.as_rule() == Rule::file_args)
+                    .map_or(child.as_span().end(), |p| p.as_span().start());
+                address = Some(child.as_str()[4..end - start].trim().to_string());
             }
             Rule::datasource_partition_clause => is_partitioned = true,
             _ => {}
@@ -522,6 +529,21 @@ mod tests {
             ds.address.as_deref(),
             Some("`gcs://bucket/launch_report/launch.parquet`")
         );
+    }
+
+    #[test]
+    fn test_file_datasource_address_stops_before_args() {
+        let content = r#"
+            key id int;
+            datasource probe (
+                id: id
+            )
+            grain (id)
+            file `./ingest.py#n` args ('a', 1);
+        "#;
+        let parsed = parse_file(content).unwrap();
+        let ds = &parsed.datasources[0];
+        assert_eq!(ds.address.as_deref(), Some("`./ingest.py#n`"));
     }
 
     #[test]

@@ -24,9 +24,9 @@ from trilogy.core.models.build import (
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.dialect.source_pushdown import (
-    _is_transport_safe,
     _literal,
     _operator_spelling,
+    is_transport_safe,
     render_args,
     serialize_condition,
     serialize_order_by,
@@ -70,11 +70,11 @@ def test_only_safe_operators_are_pushable():
 
 
 def test_transport_safety_rejects_anything_needing_escaping():
-    assert _is_transport_safe("CA")
-    assert _is_transport_safe("2026-01-01")
-    assert _is_transport_safe("-3.5")
+    assert is_transport_safe("CA")
+    assert is_transport_safe("2026-01-01")
+    assert is_transport_safe("-3.5")
     for unsafe in ("new york", "O'Brien", 'say "hi"', "a|b", "a;b", "$HOME", "a b", ""):
-        assert not _is_transport_safe(unsafe), unsafe
+        assert not is_transport_safe(unsafe), unsafe
 
 
 def test_literal_rendering():
