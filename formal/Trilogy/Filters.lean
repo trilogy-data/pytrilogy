@@ -1159,4 +1159,18 @@ theorem unfiltered_stream_reapplied :
     (trees.filter (· != 2)).length = 5 ∧ trees.length = 6 := by
   decide
 
+/-- `select species ? count_distinct(tag) by species != 1 as v0 where (tag in
+(<set>) or count(tree_id) by species <= 1)`: the atom reads `tag`, which the
+count's key `species` does not determine. Re-applied at FINAL by `species`, it
+has no one value there: an Acer tagged in the set passes and one tagged out
+does not, and the planner joined a row stream onto the species rows on no key
+(`gate_keys_carry_its_row_columns`, 202700, right on main). Trees are
+`(species, tag)`; the set holds tag 0. -/
+theorem gate_keys_carry_its_row_columns :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 1), (1, 0)]
+    let count (s : Nat) := (trees.filter (·.1 == s)).length
+    let atom (r : Nat × Nat) := [0].contains r.2 || count r.1 <= 1
+    ((trees.filter (·.1 == 0)).map atom).eraseDups = [true, false] := by
+  decide
+
 end Trilogy.Filters

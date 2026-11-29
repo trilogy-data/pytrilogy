@@ -18,7 +18,7 @@ History lives elsewhere, so this file stays short:
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
 group key of aggregates and windows, in a HAVING) to 380,000; the PR of each
-round holds its sweep totals. `filters` has 10 `OPEN` seeds (area 4b),
+round holds its sweep totals. `filters` has 5 `OPEN` seeds (area 4b),
 `windows` 14 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
 
@@ -780,6 +780,23 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     402 gained.
   - Raises: 201703, 204919, 207061, 207567, 208889, 209669, 211780, 212468,
     213174, 213328, 213931, 216560, 217204; 208977 is invalid on the summary.
+- **Left after 0.3.547** (seeds 0-380,000, swept on main at 1641b53 and the
+  branch; each fails on main too: 41 wrong, 58 raises, 17 invalid):
+  - Efficiency, first: on queries main answers, joins +1,116 over 759,841
+    (873 up, mostly by one). Most come from two rules that each add the same
+    joins: the `held` narrowing in `_uncovered_exposing_output_contributor`
+    and its no-supplier gate (89993: 5 to 7 joins, one CTE fewer). The
+    309283 rule (`or not keys` in `shown_unfiltered`) trades a CTE for a join
+    (260810). The 0.3.545 lead (two scans of trees, 9374 and others) stands:
+    `MergeTwinScans._read` rejects a DatasourceCTE with an existence-only
+    parent, and the twin is a plain CTE.
+  - A select filter wired to the WHERE's set where two memberships are
+    present (357526); a window or HAVING fanning out (324222, 354330).
+  - A filter built over its aggregate's groups, paired on nothing, `FULL
+    JOIN on 1=1` (296704, as 204389); a set's filter planned alone reads
+    unfiltered rows (281660); 261807 (0.3.545) stands.
+  - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
+    (summary).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and
   the branch; each fails on main too: 57 wrong, 57 raises, 16 invalid):
   - Sweep the full range against a full main record before calling a round
@@ -808,7 +825,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     0.3.546: the cover takes shown row columns off one tuple
     (`shown_properties_key_one_tuple`). It costs 500 CTEs over 776 statements
     and 21 joins net, no scan; whether the extra CTEs can fold is open.
-  - Wrong also 275116, 281660, 296704, 305799, 309283, 313914; raises
+  - Wrong also 281660, 296704 (275116, 305799, 309283, 313914 fixed in
+    0.3.547); raises
     263218, 264891, 297953 (summary), 282488, 288250, 311317; 294499 invalid.
 - **Left after 0.3.544** (seeds 240,000-260,000 and older; each fails on
   main too):
