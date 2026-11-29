@@ -3017,7 +3017,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   round fixes them and 5381, 91381, 261807, 296704 and 357526. Over 0-20,000
   (40,000 queries) it breaks none, joins +29 (25 queries, most a keyed bridge
   where main crossed two filters on `1=1`), CTEs +7, no scan or summary read
-  moved.
+  moved. Over 0-380,000 (760,000 queries) it breaks none: each of its 23
+  wrong, 52 raising and 17 invalid queries fails the same way on main.
   - A `QueryDatasource` and a `CTE` own their concept lists: a node handed
     its own to each resolution and grew them after, rewriting the earlier
     resolutions' outputs (no theorem; `tests/test_plan_list_ownership.py`).

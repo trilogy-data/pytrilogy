@@ -797,6 +797,10 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     replaces main's `on 1=1` cross join; keep it. The 0.3.545 lead (two scans
     of trees, 9374 and others) stands: `MergeTwinScans._read` rejects a
     DatasourceCTE with an existence-only parent, and the twin is a plain CTE.
+  - 0.3.548 over 0-380,000 (760,000 queries): 23 wrong, 52 raises and 17
+    invalid, each failing the same way on main. Main was swept only on
+    0-20,000 and on those 92 queries, so the join delta past 20,000 is
+    unmeasured.
   - Fixed in 0.3.548: main's 25 `Missing source map entry` raises (0dc73d5
     dropped the copies that kept a resolution's lists its own), 357526,
     296704, 261807, and `OPEN`'s 5381 and 91381.
