@@ -3590,15 +3590,26 @@ election, not the padded fallback.
 
     **What is left.** The rule fires 13 times. 10 are its own work (7
     hand-built CTEs in `test_value_set_join_upgrade`, 3 optimizer-built
-    joins: `test_where_clause_inputs` and the two
-    `test_where_aggregate_counting_the_region_by_an_absent_key` cases). The
-    planner's debt is 3, none of them a modeling-suite shape:
+    joins: `test_where_clause_inputs` and filters law 260615 on both
+    models, as seams 38 and 42 classed them). The planner's debt is 3,
+    none of them a modeling-suite shape:
     - **185880 (summary)**: a `tree_summary` read beside a `trees` read on
       `(city, species)` needs the summary to hold every pair `trees` does,
       which the model does not declare. Not a planner proof: a modeling
       fact the optimizer reads off the rendered plan.
-    - **Split-key gates (2, 260615 on both models)**, unchanged: the
-      padding-NULL question (handoff 2.1, the grain-pin render).
+    - **Split-key gates (2)**: one query of
+      `test_derived_key_domain::test_where_aggregate_counting_the_region_by_an_absent_key`
+      (`select customer_id, status, count(customer_id) by status as c where
+      count(customer_id) by status = 1`) on both twins. Seams 35 and 38 put
+      them on the padding-NULL question (the region padding `status` on one
+      side only, `_nulls_pair`); re-measured here, that no longer holds.
+      `status` has no span padding on any side of the planned merge and is
+      value-nullable on all three; on cat's region row it renders
+      `'in-transit'`, the CASE's ELSE. The row stream and the per-status
+      count cover each other both ways (`_covered_keys`). What keeps the
+      LEFT is the walk: the count joins after the gate's INNER thinned the
+      left, and a covered right past a thinned left is not narrowed.
+      Planner work; no semantics decision is open (seam 28 settled it).
 
 ## Gate used
 
