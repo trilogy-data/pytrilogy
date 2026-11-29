@@ -189,3 +189,32 @@ def test_merged_member_partial_stamp_blocks_completeness():
             (3, 3000, None, None),
         ],
     )
+
+
+MODEL_TIED_RANKS = """
+key item int;
+property item.name string;
+property item.profit int;
+datasource items (i: item, n: name, p: profit) grain (item)
+query '''select 1 i, 'a' n, 10 p union all select 2, 'b', 10 union all select 3, 'c', 20''';
+rowset asc_r <- select rank(item) over (order by profit asc) as rnk_a, name as best;
+rowset desc_r <- select rank(item) over (order by profit desc) as rnk_d, name as worst;
+"""
+
+
+def test_equal_join_of_tied_ranks_keeps_both_sides():
+    """Each rank rowset is complete for its own handle, not for the domain the
+    `equal join` merges the two into: tied profits rank {1, 1, 3} ascending
+    and {1, 2, 2} descending, so the ascending rank 3 has no partner."""
+    _assert_cell(
+        MODEL_TIED_RANKS,
+        "equal join desc_r.rnk_d = asc_r.rnk_a "
+        "select asc_r.rnk_a as rnk, asc_r.best, desc_r.worst;",
+        [
+            (1, "a", "c"),
+            (1, "b", "c"),
+            (2, None, "a"),
+            (2, None, "b"),
+            (3, "c", None),
+        ],
+    )

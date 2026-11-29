@@ -23,6 +23,8 @@ from tests.engine.test_unmodelled_regions import (
     TWO_FACT_JOIN_MATERIALIZED,
 )
 from tests.helpers.walk_order import flip_walk_spelling
+from tests.join_matrix.test_filtered_rowset_anchor import MODEL as ANCHOR_MODEL
+from tests.join_matrix.test_predrop_chain_narrowing import MODEL_MERGED_MEMBER
 from tests.optimization.test_multihop_not_null_preserved import NULLABLE_FK_MODEL
 from tests.optimization.test_null_rejection_laws import SPLIT
 from tests.test_three_source_scoped_outer_join import (
@@ -364,3 +366,24 @@ def test_a_covered_lookup_past_a_thinned_left_keeps_none_of_its_own_rows():
         if right.startswith("aircraft_model")
     ]
     assert lookups == [JoinType.LEFT_OUTER]
+
+
+def test_a_rowset_of_the_subset_sides_own_key_pairs_inner():
+    """`members.mid` is `cust` under a filter, so the subset join's two
+    directions resolve EQUAL: each side's rows have a partner. The `~` the
+    `subset join` stamps on the sales scan speaks to the relation, not to the
+    rows the scan holds, so the sales group still carries every `cust`."""
+    planned = _planned(
+        ANCHOR_MODEL,
+        "rowset members <- select cust as mid where cust < 9;\n"
+        "select cust, sum(amount) as total subset join cust = members.mid;",
+    )
+    assert planned == {JoinType.INNER}
+
+
+def test_a_join_onto_a_left_joined_pair_reads_its_lead():
+    """`dsup` is LEFT joined onto the complete `dim`, so the next ON's
+    `coalesce(dim.k, dsup.k)` is `dim.k`: `dim` covering the `~k` fact
+    decides the join, whatever `dsup` holds."""
+    planned = _planned(MODEL_MERGED_MEMBER, "select k, dim_val, fact_val, sup_val;")
+    assert planned == {JoinType.LEFT_OUTER}

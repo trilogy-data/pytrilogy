@@ -1341,7 +1341,9 @@ def _narrow_covered(
     needs the covering left's rows all still in the stream, unless it is a
     lookup (`_lookup`), whose rows an earlier join shed; a subset side
     padded in earlier is kept by `ensure_content_preservation`. Of several
-    lefts, the one holding every key decides (`_equated_lead`). A side the
+    lefts, the one holding every key decides (`_equated_lead`), with each
+    other left covered alike unless it was joined onto the lead
+    (`_joined_onto`), which leaves the ON the lead's key. A side the
     whole ON does not cover may be covered on the keys the right's grain
     keeps of it (`_grain_keys`): the ON is then those keys (`join.on`)."""
     left = _equated_lead(join, joins)
@@ -1352,7 +1354,7 @@ def _narrow_covered(
     others = [
         set(_covered_sides(other, join.right, other_keys, facts))
         for other, other_keys in join.keys.items()
-        if other != left
+        if other != left and not _joined_onto(left, other, other_keys, joins)
     ]
     whole = _covered_sides(left, join.right, keys, facts)
     kept = keys if others else _grain_keys(left, join.right, keys, facts)
@@ -2035,7 +2037,8 @@ def complete_key_domain(
     carries every value of its own handles (`_rowset_boundary`); not of a
     domain an EQUAL declaration merges a handle into. `relation_stamps` are
     the subset ends of declared relations: a read stamps one `~` for the
-    relation, not for the rows it holds, so only its leaves and joins say.
+    relation, not for the rows it holds, so only its leaves and joins say,
+    and a leaf only by a `~` authored on its column.
     `declared_only` keeps a joined source only where its join type or a
     declared subset does (`preserved_sources`). `aliases` are spellings the
     domain graph puts ``address`` within: a read carrying every value of one
@@ -2044,7 +2047,7 @@ def complete_key_domain(
     stamped = {c.address for c in ds.partial_concepts} & names
     if isinstance(ds, BuildDatasource):
         return (
-            not stamped
+            not stamped - (set(relation_stamps) - ds.column_level_partial_addresses)
             and ds.where is None
             and ds.non_partial_for is None
             and any(c.address in names for c in ds.output_concepts)
