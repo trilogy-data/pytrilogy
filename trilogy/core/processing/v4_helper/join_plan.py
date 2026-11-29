@@ -1103,9 +1103,9 @@ def plan_final_join(
     producers): they pair, but fix no grain and ask no ROOT to carry a key.
     `built` are the columns of the filters already built: a filter claims
     the select's grain, and holds only what its node's columns determine.
-    `columns` are those columns of a merge's filter sides, read for their
-    identity and pairings only: a side's carries stay what it can be widened
-    to (`Filters.built_filter_keys_its_groups`)."""
+    `columns` are those columns of a merge's filter sides, read to key their
+    pairings only: a side's carries stay what it can be widened to
+    (`_keyed_on_held`)."""
     built = built or {}
 
     def held_by(gid: str, *args: frozenset[str]) -> frozenset[str]:
@@ -1174,11 +1174,6 @@ def plan_final_join(
         | _filter_output_keys(attrs[gid], environment)
         for gid in contributors
     }
-    # a filter claims the select's grain, but its rows are one per value of
-    # what its node holds: a key it cannot show identifies none of them
-    for gid, held in (columns or {}).items():
-        if gid in identity and identity[gid] - held:
-            identity[gid] &= strict_fd_closure(environment, held)
     members = environment.all_scoped_join_group_members()
     carries: dict[str, frozenset[str]] = {}
     for gid in contributors:

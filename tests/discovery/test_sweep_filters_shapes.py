@@ -1323,23 +1323,6 @@ SHAPES = [
             ("b2", 1, 0),
         ],
     ),
-    # ...and pairs the trees on both (354330): A's broadleaves sum to 8, B's
-    # to 7 with a 7, B's linden to 2
-    (
-        (
-            "select tree_id, (sum(height) by city, tree_form) ? max(height) by"
-            " city, tree_form < 6 as v1, rank() over (order by min(height) by"
-            " tree_id) as v2;"
-        ),
-        [
-            ("a1", 8, 2),
-            ("a2", 8, 5),
-            ("a3", 8, 3),
-            ("a4", None, 5),
-            ("b1", None, 4),
-            ("b2", 2, 1),
-        ],
-    ),
 ]
 
 
