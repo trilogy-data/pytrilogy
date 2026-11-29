@@ -1,11 +1,18 @@
+import json
 from dataclasses import replace
+from typing import cast
 
 import pytest
 
+from tests.discovery.test_oracle_sweep_laws import BASE as SWEEP_MODEL
 from tests.helpers.walk_order import flip_walk_spelling
+from trilogy import Environment
 from trilogy.core.enums import JoinType
+from trilogy.core.processing import join_resolution as jr
+from trilogy.core.processing import plan_trace
 from trilogy.core.processing.join_resolution import (
     JoinFacts,
+    JoinOrderOutput,
     PlannedPairs,
     SideFacts,
     _shape_terms,
@@ -15,6 +22,7 @@ from trilogy.core.processing.join_resolution import (
 )
 from trilogy.core.processing.nodes.merge_node import _forced_seed
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
+from trilogy.core.query_processor import get_query_datasources
 
 
 def test_a_star_ranks_its_hub_first():
@@ -507,3 +515,168 @@ def test_a_pairing_on_a_sides_whole_grain_leaves_nothing_out():
     facts = replace(facts, sides={**facts.sides, "ds~a_facts": a_facts})
     assert not facts.chords
     assert resolve_join_order_v2(facts)[0].right == "ds~b_facts"
+
+
+def _grain_facts(**changes) -> JoinFacts:
+    """Items and orders paired on `(order, user)`: each holds every order,
+    `user` is `~` on both, and an order is one row of `orders`."""
+    return replace(
+        _keyed(
+            {("items", "orders"): {"order", "user"}},
+            items=SideFacts(
+                columns=frozenset({"order", "user"}),
+                partials=frozenset({"user"}),
+                grain=frozenset({"item"}),
+            ),
+            orders=SideFacts(
+                columns=frozenset({"order", "user"}),
+                partials=frozenset({"user"}),
+                grain=frozenset({"order"}),
+            ),
+        ),
+        covered=frozenset({("items", "orders", "order"), ("orders", "items", "order")}),
+        **changes,
+    )
+
+
+def test_a_side_is_covered_on_the_keys_the_rights_grain_keeps():
+    (join,) = resolve_join_order_v2(_grain_facts())
+    assert join.right == "orders"
+    assert join.type == JoinType.INNER
+    assert join.on == frozenset({"order"})
+    assert join.matched_left and join.matched_right
+
+
+def test_a_grain_a_side_nulls_keeps_the_whole_on():
+    facts = _grain_facts()
+    orders = replace(facts.sides["orders"], nullables=frozenset({"order"}))
+    (join,) = resolve_join_order_v2(
+        replace(facts, sides={**facts.sides, "orders": orders})
+    )
+    assert join.type != JoinType.INNER
+    assert join.on is None
+
+
+def test_an_authored_pair_beside_the_grain_keeps_the_whole_on():
+    (join,) = resolve_join_order_v2(_grain_facts(authored_members=frozenset({"user"})))
+    assert join.type != JoinType.INNER
+    assert join.on is None
+
+
+def test_a_grain_the_on_holds_part_of_keeps_the_whole_on():
+    facts = _grain_facts()
+    orders = replace(facts.sides["orders"], grain=frozenset({"order", "line"}))
+    (join,) = resolve_join_order_v2(
+        replace(facts, sides={**facts.sides, "orders": orders})
+    )
+    assert join.type != JoinType.INNER
+    assert join.on is None
+
+
+def _late_gated_joins(*later: JoinOrderOutput) -> list[JoinOrderOutput]:
+    return [
+        JoinOrderOutput(right="total", type=JoinType.LEFT_OUTER, keys={"rows": {"k"}}),
+        *later,
+    ]
+
+
+def _late_gated(joins: list[JoinOrderOutput], monkeypatch) -> list[JoinType]:
+    monkeypatch.setattr(jr, "_gated_keys", lambda *args: True)
+    jr._narrow_late_gated(joins, cast(JoinFacts, None))
+    return [j.type for j in joins]
+
+
+def test_a_later_inner_witness_narrows_a_left_in_an_unpadded_stream(monkeypatch):
+    gate = JoinOrderOutput(right="gate", type=JoinType.INNER, keys={"rows": {"k"}})
+    assert _late_gated(_late_gated_joins(gate), monkeypatch) == [
+        JoinType.INNER,
+        JoinType.INNER,
+    ]
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        JoinOrderOutput(right="pad", type=JoinType.FULL, keys={"rows": {"j"}}),
+        JoinOrderOutput(right="reader", type=JoinType.INNER, keys={"total": {"j"}}),
+        JoinOrderOutput(right="rows", type=JoinType.LEFT_OUTER, keys={"seed": {"j"}}),
+    ],
+    ids=["a_padding_join", "a_later_reader", "a_left_onto_the_rows"],
+)
+def test_a_late_witness_keeps_the_left_past(later, monkeypatch):
+    assert _late_gated(_late_gated_joins(later), monkeypatch)[0] == JoinType.LEFT_OUTER
+
+
+def test_a_late_gated_narrowing_is_traced():
+    env = Environment()
+    env.parse(SWEEP_MODEL)
+    _, statements = env.parse(
+        "select tree_id, max(height) by city, tree_form as v0 "
+        "where sum(height) by species < 30 having count_distinct(tag) by species = 1 "
+        "or max(height) by city, tree_form > 1;"
+    )
+    with plan_trace.recording("late") as trace:
+        get_query_datasources(env, statements[-1])
+    rules = [
+        s["data"].get("rule")
+        for s in json.loads(json.dumps(trace.to_dict()))["steps"]
+        if isinstance(s.get("data"), dict)
+    ]
+    assert "gated_late" in rules
+
+
+def _onto_two(pred_type: JoinType, matched: bool = True) -> list[JoinOrderOutput]:
+    """`catalog` joined onto `web`, then both onto `store` on the same key."""
+    return [
+        JoinOrderOutput(right="catalog", type=pred_type, keys={"web": {"k"}}),
+        JoinOrderOutput(
+            right="store",
+            type=JoinType.RIGHT_OUTER,
+            keys={"web": {"k"}, "catalog": {"k"}},
+            matched_left=matched,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "pred_type, lead",
+    [
+        (JoinType.LEFT_OUTER, "web"),
+        (JoinType.INNER, "web"),
+        (JoinType.RIGHT_OUTER, "catalog"),
+        (JoinType.FULL, None),
+    ],
+)
+def test_a_left_joined_onto_another_alone_is_read_as_it(pred_type, lead):
+    pred, join = _onto_two(pred_type)
+    assert jr._equated_lead(join, [pred]) == lead
+
+
+@pytest.mark.parametrize(
+    "pred_type, widened",
+    [
+        (JoinType.LEFT_OUTER, JoinType.RIGHT_OUTER),
+        (JoinType.FULL, JoinType.RIGHT_OUTER),
+        (JoinType.RIGHT_OUTER, JoinType.RIGHT_OUTER),
+    ],
+    ids=["padding_off_the_lead", "lefts_alone", "padding_before_the_lead"],
+)
+def test_a_matched_stream_keeps_its_padding_without_widening(pred_type, widened):
+    joins = _onto_two(pred_type)
+    jr.ensure_content_preservation(joins)
+    assert joins[1].type == widened
+
+
+def test_an_unmatched_stream_keeps_its_padding_by_widening():
+    joins = _onto_two(JoinType.LEFT_OUTER, matched=False)
+    jr.ensure_content_preservation(joins)
+    assert joins[1].type == JoinType.FULL
+
+
+def test_a_matched_stream_whose_lead_was_padded_widens():
+    joins = [
+        JoinOrderOutput(right="web", type=JoinType.LEFT_OUTER, keys={"seed": {"j"}}),
+        *_onto_two(JoinType.LEFT_OUTER),
+    ]
+    jr.ensure_content_preservation(joins)
+    assert joins[2].type == JoinType.FULL

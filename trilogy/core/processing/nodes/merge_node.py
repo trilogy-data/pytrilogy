@@ -600,6 +600,7 @@ class MergeNode(StrategyNode):
                     demanded_domains=demanded_domains,
                     extent_free_spans=self.span_scope.extent_free,
                     keyspace=self.span_scope.keyspace,
+                    unextended_spans=self.span_scope.unextended,
                     planned_pairs=planned_pairs,
                     side_ranks=side_ranks or {},
                     seed=_forced_seed(self.force_join_type, side_ranks or {}),
@@ -1253,7 +1254,7 @@ class MergeNode(StrategyNode):
                 c for c in extent_free if c.address in self.unfiltered_partials
             ]
         qds = QueryDatasource(
-            input_concepts=unique(self.input_concepts, "address"),
+            input_concepts=self.input_concepts,
             output_concepts=final_output_concepts,
             datasources=final_datasets,
             source_type=self.source_type,

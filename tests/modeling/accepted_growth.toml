@@ -2,7 +2,7 @@
 # Read by .scripts/check_benchmark_growth.py; remove an entry once the plan shrinks back.
 
 ["tpc_ds_duckdb/zquery21.log"]
-reason = "HAVING restates its aggregate instead of the SELECT alias over a raw table: a FROM column of the alias's name binds first (formal/Trilogy/Rewrite.lean, alias_shadowed); and a string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
+reason = "HAVING restates its aggregate instead of the SELECT alias over a raw table: a FROM column of the alias's name binds first (formal/Trilogy/Rewrite.lean, alias_shadowed)"
 
 ["tpc_ds_duckdb/zquery73.log"]
 reason = "HAVING restates its aggregate instead of the SELECT alias over a raw table: a FROM column of the alias's name binds first (formal/Trilogy/Rewrite.lean, alias_shadowed)"
@@ -11,13 +11,13 @@ reason = "HAVING restates its aggregate instead of the SELECT alias over a raw t
 reason = "HAVING restates its aggregate instead of the SELECT alias over a raw table: a FROM column of the alias's name binds first (formal/Trilogy/Rewrite.lean, alias_shadowed)"
 
 ["tpc_ds_duckdb/zquery05.log"]
-reason = "Sales and returns roll up as separate union arms: a return lands on its own entity, which can differ from its sale's (coalescing the two misattributed returns); and a string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
+reason = "Sales and returns roll up as separate union arms: a return lands on its own entity, which can differ from its sale's (coalescing the two misattributed returns)"
 
 ["tpc_ds_duckdb/zquery24.log"]
 reason = "Query gained the reference's ORDER BY; it compared unordered rows by position"
 
 ["tpc_ds_duckdb/zquery23.log"]
-reason = "The select drops a key its aggregate is `by`, so two key tuples can share a projected tuple; the FINAL dedups them to the distinct tuples (formal/Trilogy/SelectGrain.lean, fixed_value_rows_distinct); and a string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
+reason = "The select drops a key its aggregate is `by`, so two key tuples can share a projected tuple; the FINAL dedups them to the distinct tuples (formal/Trilogy/SelectGrain.lean, fixed_value_rows_distinct)"
 
 ["tpc_ds_duckdb/zquery30.log"]
 reason = "The select drops a key its aggregate is `by`, so two key tuples can share a projected tuple; the FINAL dedups them to the distinct tuples (formal/Trilogy/SelectGrain.lean, fixed_value_rows_distinct)"
@@ -40,62 +40,11 @@ reason = "The select drops a key its aggregate is `by`, so two key tuples can sh
 ["tpc_ds_duckdb/zquery04.log"]
 reason = "Each ratio divides by nullif(divisor, 0): a zero divisor is NULL on every dialect (formal/Trilogy/NullReject.lean, guarded_div_strict)"
 
-["tpc_ds_duckdb/zquery12.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery16.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery20.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery32.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery37.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
 ["tpc_ds_duckdb/zquery38.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery40.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery51.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery72.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery77.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery80.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery82.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
+reason = "The window filter on `month_seq` pushes into each channel arm of the sales union, so every arm joins `date_dim` before the regroup that still joins it for `date`: three narrower joins, no added CTE"
 
 ["tpc_ds_duckdb/zquery83.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing); and human CTE names are hashed from the planned source's identifier, which now brackets a join's members so a wrapped join and a join of a wrapped side stay distinct; the plan is unchanged, its names longer (formal/Trilogy/Identity.lean, naive_wrap_of_join_collides)"
-
-["tpc_ds_duckdb/zquery87.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery92.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery94.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery95.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery98.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
-
-["tpc_ds_duckdb/zquery99.log"]
-reason = "A string concept cast to a date (`date.date`, bound to `_date_string`) is read by a guard that is NULL where the string has no reading, repeated at each inlined read (formal/Trilogy/Readings.lean, read_null_introducing)"
+reason = "The return-date filter joins date_dim INNER inside each returns branch instead of a RIGHT OUTER JOIN over the union, which added a NULL row and blocked the pushdown (#1144, formal/Trilogy/Lookup.lean); the filter repeats per branch, and exec drops ~88ms -> ~15ms"
 
 ["tpc_ds_duckdb/zquery58.log"]
 reason = "Human CTE names are hashed from the planned source's identifier, which now brackets a join's members so a wrapped join and a join of a wrapped side stay distinct; the plan is unchanged, its names longer (formal/Trilogy/Identity.lean, naive_wrap_of_join_collides)"
@@ -105,3 +54,6 @@ reason = "The rank over the rollup reads the pass through its TVF handles (the a
 
 ["tpc_ds_duckdb/zquery75.log"]
 reason = "The item join is INNER from planning (the merge's WHERE proves its left stream present), so UnionDimPushdown pushes `category = 'Books'` and the item join into each sales arm; rows identical, faster on sf=1 (docs/query_gen_simplification_audit_2026_10.md, seam 14)"
+
+["tpc_ds_duckdb/zquery44.log"]
+reason = "An `equal join` of two rank rowsets keeps the planner's RIGHT join: each boundary is complete for its own handle, not for the merged domain (ties rank differently), so the optimizer no longer narrows it to INNER. The outer key renders coalesced and the rnk filter re-applies above the join; same rows, runtime within noise"

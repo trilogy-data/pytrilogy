@@ -1,5 +1,5 @@
 query_id = "44"
-gen_length = 2599
+gen_length = 2881
 preql_size = 994
 comp_size = 1462
 generated_sql = """
@@ -70,6 +70,7 @@ GROUP BY
 sparkling as (
 SELECT
     \"concerned\".\"ascending_best_performing\" as \"ascending_best_performing\",
+    \"concerned\".\"ascending_rnk_a\" as \"ascending_rnk_a\",
     \"concerned\".\"ascending_rnk_a\" as \"rnk\"
 FROM
     \"concerned\"
@@ -77,14 +78,17 @@ WHERE
     \"concerned\".\"ascending_rnk_a\" < 11
 )
 SELECT
-    \"abhorrent\".\"descending_rnk_d\" as \"rnk\",
+    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") as \"rnk\",
     \"sparkling\".\"ascending_best_performing\" as \"ascending_best_performing\",
     \"abhorrent\".\"descending_worst_performing\" as \"descending_worst_performing\"
 FROM
     \"abhorrent\"
-    INNER JOIN \"sparkling\" on \"abhorrent\".\"descending_rnk_d\" = \"sparkling\".\"rnk\"
+    RIGHT OUTER JOIN \"sparkling\" on \"abhorrent\".\"descending_rnk_d\" = \"sparkling\".\"rnk\"
+WHERE
+    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") < 11
+
 ORDER BY 
-    \"abhorrent\".\"descending_rnk_d\" asc nulls first,
+    coalesce(\"abhorrent\".\"descending_rnk_d\",\"sparkling\".\"ascending_rnk_a\",\"sparkling\".\"rnk\") asc nulls first,
     \"sparkling\".\"ascending_best_performing\" desc nulls first,
     \"abhorrent\".\"descending_worst_performing\" desc nulls first
 LIMIT (100)"""

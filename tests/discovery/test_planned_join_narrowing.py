@@ -3,24 +3,51 @@ upgrade narrowed before (handoff 2.1 step 4): read off the planned
 `QueryDatasource`, before any optimizer phase runs."""
 
 from decimal import Decimal
+from pathlib import Path
+
+import pytest
 
 from tests.core.processing.test_keyed_class_beside_trees import MODEL as TREES_MODEL
 from tests.core.processing.test_keyed_class_beside_trees import _statement
 from tests.core.processing.test_v4_root_partition import _MODEL as ROOT_MODEL
 from tests.core.processing.test_v4_root_partition import _REV, _REV_KEYS
+from tests.discovery.test_dimension_chain_oracle_laws import UNFLOWN
 from tests.discovery.test_oracle_sweep_laws import BASE as SWEEP_MODEL
+from tests.discovery.test_summary_cover_laws import BASE as SUMMARY_BASE
+from tests.discovery.test_summary_cover_laws import SUMMARY
+from tests.engine.test_duckdb_partial_key_assembly import _FORKED as FORKED_MODEL
 from tests.engine.test_grain_pin_unnest_merge_filter import MERGED_SPECIES
 from tests.engine.test_grain_pin_unnest_merge_filter import MODEL as PIN_MODEL
 from tests.engine.test_unmodelled_regions import (
     TWO_FACT_JOIN_DERIVED,
     TWO_FACT_JOIN_MATERIALIZED,
 )
+from tests.helpers.walk_order import flip_walk_spelling
+from tests.join_matrix.test_filtered_rowset_anchor import MODEL as ANCHOR_MODEL
+from tests.join_matrix.test_predrop_chain_narrowing import MODEL_MERGED_MEMBER
 from tests.optimization.test_multihop_not_null_preserved import NULLABLE_FK_MODEL
 from tests.optimization.test_null_rejection_laws import SPLIT
+from tests.test_three_source_scoped_outer_join import (
+    _CATALOG,
+    _CUSTOMER,
+    _ITEM,
+    _STORE,
+    _WEB,
+    THREE_SOURCE_CHAINED,
+)
 from trilogy import Dialects, Environment
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join, QueryDatasource
 from trilogy.core.query_processor import get_query_datasources
+
+TPC_DS = Path(__file__).parents[1] / "modeling" / "tpc_ds_duckdb"
+THREE_SOURCE_MODELS = {
+    "item": _ITEM,
+    "customer": _CUSTOMER,
+    "store_sales": _STORE,
+    "catalog_sales": _CATALOG,
+    "web_sales": _WEB,
+}
 
 
 def _join_types(ds: QueryDatasource) -> list[tuple[str, JoinType]]:
@@ -225,3 +252,138 @@ def test_twins_of_one_stream_beside_the_set_its_filter_reads():
         .fetchall()
     )
     assert rows == [("A", "broadleaf", 3, 5, 2.5), ("A", None, 1, None, None)]
+
+
+def test_a_side_covered_on_the_rights_grain_pairs_inner_past_a_key_it_prunes():
+    """Items pair orders on `(order_id, user_id)`; `user_id` is `~` on both
+    and covers neither way, but the ON keeps only the orders grain."""
+    query = "select order_id, product_id, total_pair_cost"
+    orders = [
+        jt
+        for right, jt in _joins(FORKED_MODEL, query + ";")
+        if right.startswith("orders")
+    ]
+    assert orders == [JoinType.INNER]
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(FORKED_MODEL))
+        .execute_query(query + " order by order_id nulls last, product_id;")
+        .fetchall()
+    )
+    assert rows == [
+        (100, 10, 100),
+        (100, 20, 150),
+        (101, 10, 120),
+        (102, 20, 210),
+        (None, 30, None),
+    ]
+
+
+def test_a_split_key_gate_an_inner_walked_later_witnesses_the_key():
+    query = (
+        "select tree_id, max(height) by city, tree_form as v0 "
+        "where sum(height) by species < 30 having count_distinct(tag) by species = 1 "
+        "or max(height) by city, tree_form > 1"
+    )
+    species_totals = [
+        jt
+        for ident, jt in _joins(SWEEP_MODEL, query + ";")
+        if "filtered_by" in ident and ident.endswith("_at_local_species")
+    ]
+    assert species_totals == [JoinType.INNER]
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(SWEEP_MODEL))
+        .execute_query(query + " order by tree_id;")
+        .fetchall()
+    )
+    assert rows == [("a1", 5), ("a2", 5), ("a3", 5), ("b1", 7), ("b2", 2)]
+
+
+def test_a_relation_rollup_lookup_pairs_as_the_walk_types_it():
+    """The FULL a merged relation key's pairs join on is the walk's to infer,
+    not a force on the summary's own lookup."""
+    query = "select bucket, biome, count(tree_id) as n"
+    lookups = [
+        jt
+        for right, jt in _joins(SUMMARY_BASE + SUMMARY, query + ";")
+        if right.startswith("enrichment")
+    ]
+    assert lookups == [JoinType.INNER]
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(SUMMARY_BASE + SUMMARY))
+        .execute_query(query + " order by bucket nulls last, biome;")
+        .fetchall()
+    )
+    assert rows == [
+        ("Introduced", "desert", 2),
+        ("Native", "forest", 4),
+        (None, "forest", 1),
+    ]
+
+
+def test_a_widened_lookup_takes_back_its_covered_type_under_the_where():
+    """q64: each dimension the `agg_99` arm joins is covered by it, so the
+    walk types the join to keep only the dimension's rows (RIGHT), widened to
+    FULL past the item lookup's padding. The WHERE on both arms' counts drops
+    that padding and the dimension's own unmatched rows: neither side keeps a
+    row, so the restored join is INNER, not the LEFT the optimizer narrowed."""
+    env = Environment(working_path=TPC_DS)
+    _, statements = env.parse((TPC_DS / "query64.preql").read_text())
+    lookups = [
+        jt
+        for right, jt in _join_types(get_query_datasources(env, statements[-1]))
+        if right.startswith(
+            ("ss.store.", "ss.pos_address.", "ss.customer.current_address.")
+        )
+    ]
+    assert lookups == [JoinType.INNER] * 3
+
+
+def test_a_stream_of_lefts_each_covered_pairs_without_padding_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Walked web first, the chain `catalog ⊆ web ⊆ store` joins catalog LEFT
+    onto web, then both onto store: every row is one of web's, which store
+    covers, so the store join keeps only store's rows."""
+    flip_walk_spelling(monkeypatch, "shape_flipped")
+    for name, text in THREE_SOURCE_MODELS.items():
+        (tmp_path / f"{name}.preql").write_text(text)
+    env = Environment(working_path=tmp_path)
+    _, statements = env.parse(THREE_SOURCE_CHAINED)
+    planned = {jt for _, jt in _join_types(get_query_datasources(env, statements[-1]))}
+    assert JoinType.FULL not in planned
+
+
+def test_a_covered_lookup_past_a_thinned_left_keeps_none_of_its_own_rows():
+    """The aircraft cover the `~` model table, but the RIGHT join to the
+    flights dropped the aircraft no flight flew. A model only those name is
+    no extension member, so the lookup joins LEFT, as the optimizer narrowed
+    it, not FULL."""
+    lookups = [
+        jt
+        for right, jt in _joins(
+            UNFLOWN.format(model="~"), "select model_maker, count(id) as n;"
+        )
+        if right.startswith("aircraft_model")
+    ]
+    assert lookups == [JoinType.LEFT_OUTER]
+
+
+def test_a_rowset_of_the_subset_sides_own_key_pairs_inner():
+    """`members.mid` is `cust` under a filter, so the subset join's two
+    directions resolve EQUAL: each side's rows have a partner. The `~` the
+    `subset join` stamps on the sales scan speaks to the relation, not to the
+    rows the scan holds, so the sales group still carries every `cust`."""
+    planned = _planned(
+        ANCHOR_MODEL,
+        "rowset members <- select cust as mid where cust < 9;\n"
+        "select cust, sum(amount) as total subset join cust = members.mid;",
+    )
+    assert planned == {JoinType.INNER}
+
+
+def test_a_join_onto_a_left_joined_pair_reads_its_lead():
+    """`dsup` is LEFT joined onto the complete `dim`, so the next ON's
+    `coalesce(dim.k, dsup.k)` is `dim.k`: `dim` covering the `~k` fact
+    decides the join, whatever `dsup` holds."""
+    planned = _planned(MODEL_MERGED_MEMBER, "select k, dim_val, fact_val, sup_val;")
+    assert planned == {JoinType.LEFT_OUTER}

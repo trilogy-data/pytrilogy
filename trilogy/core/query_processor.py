@@ -134,7 +134,7 @@ from trilogy.core.statements.execute import (
     ProcessedQueryPersist,
 )
 from trilogy.hooks.base_hook import BaseHook
-from trilogy.utility import gc_paused, unique
+from trilogy.utility import assume_unique, gc_paused, unique
 
 LOGGER_PREFIX = "[QUERY BUILD]"
 
@@ -375,31 +375,53 @@ def _referenced_parents(
 
 
 def datasource_to_cte(
-    query_datasource: QueryDatasource, name_map: dict[str, str]
+    query_datasource: QueryDatasource,
+    name_map: dict[str, str],
+    built: dict[int, CTE | UnionCTE] | None = None,
+) -> CTE | UnionCTE:
+    """`built` holds the CTE of each source of this plan already converted,
+    by object: a source several consumers read is one CTE, where converting
+    it per consumer made copies for the caller to merge back."""
+    built = {} if built is None else built
+    held = built.get(id(query_datasource))
+    if held is None:
+        held = _datasource_to_cte(query_datasource, name_map, built)
+        built[id(query_datasource)] = held
+    return held
+
+
+def _datasource_to_cte(
+    query_datasource: QueryDatasource,
+    name_map: dict[str, str],
+    built: dict[int, CTE | UnionCTE],
 ) -> CTE | UnionCTE:
     parents: list[CTE | UnionCTE] = []
     if query_datasource.source_type == SourceType.UNION:
         direct_parents: list[CTE | UnionCTE] = []
         for child in query_datasource.datasources:
             assert isinstance(child, QueryDatasource)
-            child_cte = datasource_to_cte(child, name_map=name_map)
+            child_cte = datasource_to_cte(child, name_map, built)
             direct_parents.append(child_cte)
             parents += child_cte.parent_ctes
         human_id = generate_cte_name(query_datasource.identifier, name_map)
         final = UnionCTE(
             name=human_id,
             source=query_datasource,
-            parent_ctes=parents,
+            # same-name copies stay until `_process_query`'s dedupe merges them
+            parent_ctes=assume_unique(parents),
             internal_ctes=direct_parents,
-            output_columns=[
-                c.with_grain(query_datasource.grain)
-                for c in query_datasource.output_concepts
-                + (
-                    [query_datasource.presence_marker]
-                    if query_datasource.presence_marker is not None
-                    else []
-                )
-            ],
+            output_columns=unique(
+                [
+                    c.with_grain(query_datasource.grain)
+                    for c in query_datasource.output_concepts
+                    + (
+                        [query_datasource.presence_marker]
+                        if query_datasource.presence_marker is not None
+                        else []
+                    )
+                ],
+                "address",
+            ),
             grain=direct_parents[0].grain,
             operator=query_datasource.set_operator.value,
             order_by=query_datasource.ordering,
@@ -422,7 +444,7 @@ def datasource_to_cte(
             else:
                 sub_datasource = datasource_to_query_datasource(datasource)
 
-            sub_cte = datasource_to_cte(sub_datasource, name_map)
+            sub_cte = datasource_to_cte(sub_datasource, name_map, built)
             parents.append(sub_cte)
             all_new_ctes.append(sub_cte)
         source_map, existence_map = generate_source_map(query_datasource, all_new_ctes)
@@ -494,20 +516,24 @@ def datasource_to_cte(
         name=human_id,
         source=query_datasource,
         # output columns are what are selected/grouped by
-        output_columns=[
-            c.with_grain(query_datasource.grain)
-            for c in query_datasource.output_concepts
-            + passthrough_columns
-            + ([marker] if marker is not None else [])
-        ],
+        output_columns=unique(
+            [
+                c.with_grain(query_datasource.grain)
+                for c in query_datasource.output_concepts
+                + passthrough_columns
+                + ([marker] if marker is not None else [])
+            ],
+            "address",
+        ),
         source_map=source_map,
         existence_source_map=existence_map,
         joins=final_joins,
         grain=query_datasource.grain,
         group_to_grain=query_datasource.group_required,
         # we restrict parent_ctes to one level
-        # as this set is used as the base for rendering the query
-        parent_ctes=parents,
+        # as this set is used as the base for rendering the query; same-name
+        # copies stay until `_process_query`'s dedupe merges them
+        parent_ctes=assume_unique(parents),
         condition=query_datasource.condition,
         partial_concepts=query_datasource.partial_concepts,
         rollup_concepts=query_datasource.rollup_concepts,
@@ -676,7 +702,7 @@ def _demand_order_by_leaves(ds: StrategyNode, order_by: BuildOrderBy) -> None:
         if unhide and {c.address for c in parent.output_concepts} & unhide:
             parent.hidden_concepts = parent_hidden - unhide
             parent.rebuild_cache()
-    ds.input_concepts.extend(carry)
+    ds.input_concepts = assume_unique(ds.input_concepts + carry)
 
 
 def _scalar_order_leaves(
@@ -1703,17 +1729,22 @@ def _process_query(
         hook.process_root_cte(root_cte)
     flattened = flatten_ctes(root_cte)
     raw_ctes: list[CTE | UnionCTE] = list(reversed(flattened))
-    seen = {}
+    seen: dict[str, CTE | UnionCTE] = {}
     # we can have duplicate CTEs at this point
     # so merge them together
     for cte in raw_ctes:
-        if cte.name not in seen:
+        held = seen.get(cte.name)
+        if held is None:
             seen[cte.name] = cte
-        else:
-            # merge them up
-            seen[cte.name] = seen[cte.name] + cte
+        elif held is not cte:
+            # merge them up; every parent is in raw_ctes, so merged here too
+            seen[cte.name] = (
+                held.merge(cte, merge_parents=False)
+                if isinstance(held, CTE)
+                else held + cte
+            )
     for cte in raw_ctes:
-        cte.parent_ctes = [seen[x.name] for x in cte.parent_ctes]
+        cte.parent_ctes = unique([seen[x.name] for x in cte.parent_ctes], "name")
     deduped_ctes: list[CTE | UnionCTE] = list(seen.values())
     if plan_trace.active():
         plan_trace.record(

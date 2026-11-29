@@ -2954,6 +2954,410 @@ election, not the padded fallback.
     - **No planned merge (8)**: 5 are `test_value_set_join_upgrade`'s
       hand-built CTEs. And the pair whose addresses differ (1).
 
+37. **A side covered on the keys the right's grain keeps (landed; seam 2,
+    the planner's twin proof).** Seam 36's "proved, not narrowed" keys.
+    `test_pair_grain_aggregate` pairs the items group with `orders` on
+    `(order_id, user_id)`. Both hold every order; `user_id` is `~` on both
+    and covers neither way, so `_covered_sides` refused the pair and the
+    walk kept the join outer. `reduce_concept_pairs` then kept only the
+    orders grain's pair, `order_id`: the cover was judged on a key the ON
+    never had, and the optimizer narrowed the join on the ON as rendered.
+    - **The keys the ON keeps (`_grain_keys`).** An ON holding the right's
+      whole grain pairs each left row with at most one right row, and that
+      row decides every other pair. So the walk judges a side the whole ON
+      does not cover on the grain keys alone. Only of one left, only where
+      neither side NULLs a grain key (a null-safe grain pair decides
+      nothing, as in the reduction), and never past a pair an author
+      declared (`JoinFacts.authored_members`).
+    - **The walk states the ON it judged (`JoinOrderOutput.on`).** When the
+      grain keys are what narrowed the join, `get_node_joins` builds the
+      join's pairs from those keys only. The ON cannot hold a key the cover
+      was not judged on, whatever the reduction would have kept. Where the
+      whole ON already covers a side, nothing changes.
+    - **What it moves.** Census (`twins_census_plugin`, whole suite,
+      tpc-ds and tpc-h included this time, which adds one firing,
+      `test_where_clause_inputs`; re-measured on `287f32e`: 23 firings in
+      21 tests, 26 keys): the equivalence upgrade falls to 20 firings in 19
+      tests (LEFT 14 to 11, FULL 9 unchanged), 23 keys. The three are
+      `test_pair_grain_aggregate` and two
+      `test_two_families_with_attributes_on_both_streams` cells; no firing
+      is new. Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): 23 outer joins
+      in 18 tests are INNER, and in 3 more tests a LEFT join is gone (the
+      narrowed group is now the same CTE as an INNER one beside it, and the
+      two share). None is wider. They are the partial-key suites
+      (`test_duckdb_partial_key_assembly` 7, `test_region_dimension_attributes`
+      5, the field report 2, `test_bigquery_full_join_keys` 2), two
+      dimension-chain laws, windows law 9668 and
+      `test_a_narrowing_that_widens_a_consumer_is_backed_out`. The optimizer
+      never narrowed any of those, so their final SQL changes; the three
+      census firings render the same SQL, now planned. Every one
+      passes its rows. `test_forked_full_column_set` pinned 6 joins and now
+      asserts 5.
+    - **Reading the capture.** 653 other tests moved between the two suite
+      runs with no join type changing (column and ON-pair order, a
+      `MATERIALIZED`). Re-run alone on both trees, in one process and the
+      same order, all but 7 are byte-identical, and those 7 are ports and
+      temp names. The law executors are module-scoped, so a plan's spelling
+      depends on which tests a worker ran before it, and five new tests
+      shift the xdist split. Confirm a moved law this way before reading it.
+
+    Pinned (red on `main`):
+    `test_planned_join_narrowing::test_a_side_covered_on_the_rights_grain_pairs_inner_past_a_key_it_prunes`.
+    Unit rows: `tests/core/processing/test_join_walk_plan_order.py` (the
+    grain keeps the ON; a NULLed grain, an authored pair and a part-held
+    grain each keep the whole ON).
+
+    Gates, against `287f32e`: corpus (204 statements) 0 moved; fuzzer
+    522/522; suite: the same 25 credential-bound failures as `main`, and no
+    test changes outcome.
+
+    **What is left.** 20 equivalence firings, 23 keys:
+    - **Different streams (6 keys in 5 firings)**, unchanged from seam 36.
+      Traced on 4104: one side groups `thoughtful` (the filtered rows INNER
+      the city gate), the other the filtered rows INNER a per-species group
+      of `thoughtful` INNER the same gate. They are one row set only because
+      the gate join restores what the species join could have dropped, a
+      proof about two joins together that no per-join flag carries. These are
+      single fuzz shapes; none is a shape a modeling suite plans.
+    - **Split-key gates (4)**, unchanged from seam 35.
+    - **Proved, not narrowed (1).**
+      `test_relation_keyed_on_the_grain[beside_property-none]`: the walk
+      plans the summary INNER `enrichment` (matched both ways), and the
+      merge's `force_join_type` then re-types every join FULL. A forced
+      type could keep a first join the walk matched on both sides.
+    - **No planned merge (9)**: 5 are `test_value_set_join_upgrade`'s
+      hand-built CTEs; the others are filters law 260615 (2),
+      `hackernews::test_adhoc05` and tpc-ds `test_where_clause_inputs`,
+      joins an optimizer rule built or moved. These are the rule's
+      post-multi-node work and stay with it. And the pair whose addresses
+      differ (1).
+
+38. **A relation rollup's joins are the walk's, and a split-key gate's
+    witness may come after the join it proves (landed; seam 2, the
+    planner's twin proof).** Two of seam 37's planner-debt classes.
+    - **No forced FULL on a relation rollup (`_plan_relation_rollup`).**
+      The summary's star merge forced every join FULL unless every related
+      target was an unnest, on the premise that the tree plan joins a
+      merged key's pairs FULL. It does not. Under the force, the walk had
+      typed 668 of the 669 joins it overwrote LEFT and the other INNER (the
+      `beside_property` lookup onto `enrichment`, matched both ways), so a
+      later stage narrowed each one back. Every one of those plans now keeps
+      the walk's type: the 448 relation-law tests render the same SQL, and
+      `beside_property` plans its lookup INNER and drops a padded count's
+      `coalesce(..., 0)`. The forced LEFT of an all-unnest relation stays:
+      it seeds the walk at the scan (`_forced_seed`), and without it the
+      `shape_flipped` laws render the same join as a RIGHT OUTER.
+    - **A later witness (`_narrow_late_gated`).** Law `spellings[11884]`
+      (both models): the walk joins the row stream LEFT to the filtered
+      per-species total, and only after that INNER to the unfiltered gate
+      group on `species`. `_narrow_gated` reads only INNER joins walked
+      before, so the join stayed LEFT until `OrderInnerJoinsFirst` moved
+      the gate first for the optimizer. The new pass runs once the walk and
+      `ensure_content_preservation` are done, and reuses `_gated_keys` over
+      every join. It narrows only where a row the LEFT would have kept
+      reaches every later join and then fails the WHERE:
+      - nothing pads the stream: no RIGHT or FULL join, and no LEFT onto
+        the rows;
+      - the join is a LEFT no widening made (`own_type`), of one left;
+      - no later join reads its right, so every other join keeps the type
+        `ensure_content_preservation` gave it (0.3.503's seed 38273: a
+        widening kept past a LEFT that narrowed);
+      - the key is one the rows never NULL, as for an earlier witness.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_split_key_gate_an_inner_walked_later_witnesses_the_key` and
+    `test_a_relation_rollup_lookup_pairs_as_the_walk_types_it`.
+
+    - **What it moves.** Census (`twins_census_plugin`, whole suite, tpc-ds
+      and tpc-h included): the equivalence upgrade falls from 20 firings in
+      19 tests to 17 in 16 (LEFT 11 to 9, FULL 9 to 8), and from 23 keys to
+      20. The three are `beside_property` and 11884 on both models; no
+      firing is new. Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): those
+      three are the only tests whose joins or COALESCEs change. Each plans
+      the join INNER that the optimizer narrowed before, so the final join
+      types are the same, and each drops a padded count's `coalesce(..., 0)`
+      the planned outer join had made the source zero-fill. The other 650
+      moves are seam 37's capture noise (column and ON-pair order, and the
+      tpc files compiling one statement a different number of times per
+      worker: same distinct SQL).
+
+    Gates, against `b3078f4`: corpus (206 statements, tpc-ds aggregates
+    included) 0 moved; fuzzer 522/522; suite: the same 25 credential-bound
+    failures as `main`, and no test changes outcome.
+
+    **What is left.** 17 equivalence firings, 20 keys:
+    - **Different streams (6 keys in 5 firings)**, unchanged from seam 36:
+      a proof over two joins together (seam 37's trace of 4104).
+    - **Split-key gates (2)**: `test_derived_key_domain`'s absent-key
+      region, where the region pads `status` NULL on one side only
+      (`_nulls_pair`). It needs the padding NULL told apart from the value
+      NULL, the same question the grain-pin render (seam 28) is waiting on.
+    - **No planned merge (9)**, unchanged: the rule's post-multi-node work.
+      And the pair whose addresses differ (1).
+
+    The planner's debt is now 8 firings (9 keys), and none is a shape a
+    modeling suite plans.
+
+39. **The planner owns the directional narrowings a merge plans (landed;
+    seam 2, the directional half of `UpgradeOuterFromKeySetEquivalence`).**
+    Seams 33 to 38 traced the rule's equivalence upgrade. Its directional
+    half (`_narrow_directionally`) had not been re-measured since the
+    handoff's "448 FULLs in 59 statements". Census (`upgrade_census_plugin`,
+    whole suite, laws and tpc included, on `5378f8c`): 42 firings, 17 of
+    them the equivalence upgrade and 25 directional. Of the 25, 15 were
+    joins the walk had already proved but then typed wider: two gaps.
+    - **A restored join keeps a side only if both its types keep it
+      (`restore_unpadded_joins`).** q64 (and its two plan-only twins, 9
+      firings): `agg_99` joins the item, store and two address lookups.
+      Each lookup covers it (rule B: the `union join` veto yields to the
+      graph's proof), so the walk types each join RIGHT, keeping only the
+      dimension's rows. The item join pads the stream first, so
+      `ensure_content_preservation` widens the other three to FULL. The
+      WHERE on both arms' counts rejects every padded row: item narrows to
+      INNER and the other three only to LEFT. The restore took a join back
+      to its own type only when that type was narrower than the current
+      one, and RIGHT is not narrower than LEFT, so the three stayed LEFT
+      until the optimizer narrowed them. Their meet keeps a side only
+      where both keep it, which is INNER. Each was a FULL widened from a
+      RIGHT, so the planned outer join had also put 8 `coalesce` key reads
+      in the final CTE: they go.
+    - **A stream of lefts read as one (`_equated_lead`, `_narrow_covered`,
+      `ensure_content_preservation`).** Six firings were multi-left joins
+      under the `shape_flipped` walk: `{web, catalog} -> store` on keys
+      store covers on each. `_narrow_covered` reads a multi-left ON only
+      off a lead an earlier INNER equated with every other left, so it
+      typed these FULL. Three more cases now read as one stream:
+      - `b` LEFT joined onto `a` alone, or `a` RIGHT joined onto `b`, on
+        every key (`_joined_onto`): a row holds `b` only beside the `a` row
+        it matched, so `coalesce(a.k, b.k)` is `a.k`;
+      - lefts that are every side walked, each joining on the same keys it
+        never NULLs and each covered by the right (`_narrow_lefts_alone`,
+        trace rule `covered_lefts`): every row holds one of them, and the
+        coalesce is that left's key;
+      - and the widening that followed: `ensure_content_preservation`
+        widened the narrowed join back to FULL to keep the earlier LEFT's
+        padding. A join whose left stream is matched keeps every stream
+        row, padded ones included, unless an earlier join padded a row the
+        proof does not hold for (`_stream_matched`: the lead padded by a
+        LEFT onto it or a RIGHT or FULL after it, or a side beyond the
+        lefts). The widening now adds only the preservation it still needs
+        (an authored axis's right relation still widens).
+    - **What it moves.** Census: 26 firings (directional 25 to 10, and the
+      equivalence upgrade 17 to 16: a grain-pin row,
+      `test_pinned_filter_beside_species_grain_outputs[...expected4-merged]`,
+      now plans its INNER). No firing is new. Suite capture (`sqlcap`,
+      `PYTHONHASHSEED=0`, base and new each run once under `-n 4`): 628
+      tests move, 27 of them with a join type or COALESCE count change, and
+      20 of those 27 are `tpc_ds_duckdb/test_queries.py` cases whose counts
+      move in multiples of 3 (the file compiles one statement a different
+      number of times per worker). The other 7 are real and none is wider:
+      q64's three tests (8 `coalesce` fewer each, and in
+      `test_a_union_join_member_read_off_its_lookup_is_covered` 3 LEFT joins
+      INNER), `test_join_merge_parity::test_chained_equality_join_matches_pairwise[shape_flipped]`
+      (2 FULL to INNER), `test_three_source_star_outer_join_anchor_preserved[shape_flipped]`
+      (a FULL the optimizer never narrowed, now RIGHT) and
+      `test_a_second_subset_member_is_not_padded_whichever_is_walked_first[shape_flipped]`
+      (a `coalesce` fewer). Each asserts its rows. Corpus (204 statements):
+      only q64 moves, 362 characters smaller with the same CTE and join
+      counts; `test_sixty_four` checks its rows.
+
+    Pinned (red on `main`): in `tests/discovery/test_planned_join_narrowing.py`,
+    `test_a_widened_lookup_takes_back_its_covered_type_under_the_where`
+    (q64's lookups planned INNER) and
+    `test_a_stream_of_lefts_each_covered_pairs_without_padding_them`. Unit
+    rows: `tests/generators/test_utility.py::test_a_restored_join_keeps_a_side_only_both_its_types_keep`;
+    `tests/core/processing/test_join_walk_plan_order.py` (the lead a LEFT,
+    RIGHT, INNER or FULL makes; a matched stream kept without widening, and
+    widened when its lead was padded or it is not matched).
+
+    Gates, against `5378f8c`: corpus 1 moved (q64); fuzzer 522/522; suite:
+    the same 25 credential-bound failures as `main`, and no test changes
+    outcome but the Rust-binary one (skipped on the base run).
+
+    **What is left.** 10 directional firings in 10 tests:
+    - **The dimension-chain laws (5)**, `test_dimension_chain_select_matches_raw_rows`
+      58, 112, 126, 193 and 197: aircraft RIGHT JOIN flight, then FULL to
+      the `~`-bound model dimension, which the optimizer narrows to LEFT on
+      the aircraft scan's completeness. The planner rightly does not claim
+      that cover: the RIGHT join already dropped every aircraft no flight
+      flew, so the stream need not hold every model an aircraft names. The
+      optimizer's `_null_extended_before` asks only whether the subset
+      side was padded, not whether the superset side lost rows. The law's
+      data references every dimension row, so it cannot tell the two
+      apart. This needs a row test (a model only an unflown aircraft names)
+      before either stage changes, and may be an optimizer defect rather
+      than planner debt.
+    - **Single shapes (3)**: tpc-ds q44 (RIGHT to INNER at a rowset
+      boundary), `test_self_filtered_rowset_anchor_subset_join_narrows` and
+      `test_merged_member_partial_stamp_blocks_completeness`.
+    - **No planned merge (2)**: `test_value_set_join_upgrade`'s hand-built
+      CTEs, the rule's own work.
+
+40. **A covered lookup past a thinned left keeps none of its own rows
+    (landed; seam 2, seam 39's dimension-chain laws).** Seam 39 left 5
+    directional firings in `test_dimension_chain_select_matches_raw_rows`
+    (58, 112, 126, 193, 197) as a possible optimizer overreach: aircraft
+    RIGHT JOIN flight, then FULL to the `~`-bound model table, which the
+    optimizer narrows to LEFT on the aircraft scan's completeness although
+    the RIGHT join had already dropped every aircraft no flight flew. The
+    row test it asked for (`UNFLOWN`: a model only an unflown aircraft
+    names) settles it the other way. The planner was wrong, not the
+    optimizer:
+    - Same data, and every declaration true of it. With both bindings
+      complete the planner joins the model LEFT and the answer has no
+      EMBRAER row. A `~` on the model table alone made the planner join
+      FULL (`partial_domain`) and return `('EMBRAER', 0)` with the
+      optimizer off and none with it on. A rule that changes rows is a
+      defect in one of the two stages, and the docs name which:
+      `docs/extent_ownership.md` licenses an extension row only for a
+      member of the dimension that the fact side lacks. The aircraft carry
+      every model, so the `~` on the model table licenses none. The
+      optimizer's LEFT is the answer, and the planner's FULL is a row
+      nothing licenses.
+    - The planner had the proof (`JoinFacts.covered`: model within
+      aircraft on `model_code`). `_narrow_covered` declined it on `_intact`:
+      the aircraft's rows were no longer all in the stream. That guard
+      protects a claim the narrowing does not need here. Dropping the
+      subset side's preservation needs only that its unmatched rows are no
+      extension rows. For a side keyed by the ON (`_lookup`: its grain
+      within the join's keys), an unmatched row is a member of the key's
+      domain, the cover puts that member in the covering side, and the
+      stream lacks it only because an earlier join shed it. So such a join
+      drops the subset side's preservation whether or not the left is
+      intact. It does not set `matched_right`, because rows of the right
+      are dropped, so the right is not intact for the joins after it.
+      A right with rows of its own (a fact, not a lookup) keeps the guard:
+      its unmatched rows are its own content.
+
+    Pinned (red on `main`): `tests/discovery/test_dimension_chain_oracle_laws.py::test_a_model_only_an_unflown_aircraft_names_is_no_flights_row`
+    (rows, with the upgrade on and off; on `main` the `~` model with the
+    upgrade off returns the EMBRAER row) and
+    `tests/discovery/test_planned_join_narrowing.py::test_a_covered_lookup_past_a_thinned_left_keeps_none_of_its_own_rows`.
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 26 firings to 21. Directional goes from 10 to 5: the five
+      dimension-chain laws plan the LEFT themselves. The equivalence upgrade
+      stays at 16. No firing is new. Suite capture (`sqlcap`,
+      `PYTHONHASHSEED=0`, base and new each run once under `-n 4`): 1,492
+      tests move, 36 of them with a join type or COALESCE count change, and
+      33 of those 36 compile a different number of statements per worker
+      (the tpc-ds `test_queries` cases, the dashboard batch compile, the
+      CLI and config bootstraps). The other 3 are real, and none is wider:
+      dimension-chain laws 112 and 197 lose their final FULL joins (the
+      optimizer had narrowed only some of them), and 193 a `coalesce`.
+      Each asserts its rows. Corpus (206
+      statements, tpc-ds aggregates included): 0 moved.
+
+    Gates, against `4f04c77`: corpus 0 moved; fuzzer 522/522; suite:
+    the same 25 credential-bound (BigQuery/GCS) failures as `main`, and no
+    test changes outcome.
+
+    **What is left.** 5 directional firings, all of them seam 39's other
+    shapes:
+    - **Single shapes (3)**: tpc-ds q44, an `equal join` of two rank
+      rowsets that the optimizer upgrades RIGHT to INNER on the EQUAL
+      declaration (`_complete_values` on both sides), which is the
+      equivalence class's question more than the directional one;
+      `test_self_filtered_rowset_anchor_subset_join_narrows` (LEFT to
+      INNER) and `test_merged_member_partial_stamp_blocks_completeness`
+      (FULL to LEFT).
+    - **No planned merge (2)**: `test_value_set_join_upgrade`'s hand-built
+      CTEs, the rule's own work.
+
+    The rule fires 21 times over the whole suite: 11 of them are the rule's
+    own post-multi-node work (9 equivalence, 2 directional), and the
+    planner's debt is 10 (7 equivalence firings, seam 38's lists, and the
+    3 directional single shapes).
+
+41. **A relation's `~` on a scan, a left joined onto the lead, and an
+    EQUAL key no rowset boundary completes (landed; seam 2, seam 40's
+    directional single shapes).** Seam 40 left 3 directional firings in
+    single shapes. Two were planner debt, and the third an optimizer
+    overreach:
+    - **A relation stamp on a leaf is no coverage fact
+      (`complete_key_domain`).** `test_self_filtered_rowset_anchor_subset_join_narrows`:
+      `rowset members <- select cust as mid where cust < 9`, then
+      `subset join cust = members.mid`. The declaration and the body
+      resolve the pair EQUAL, so each side covers the other, but the
+      planner proved only `cust ⊆ members.mid` and joined LEFT. The other
+      direction needs the sales group to carry every `cust`, and the
+      `sales` scan failed that: the `subset join` stamps a `~` on the scan's
+      `cust` column for the relation. Above the leaves such a stamp was
+      already discounted (`relation_stamps`: a relation's subset end says
+      nothing about the rows a read holds). At the leaf it was not. Now a
+      leaf's stamp is discounted when it is a relation's subset end and no
+      `~` was authored on the column (`column_level_partial_addresses`), so
+      the join plans INNER.
+    - **A left joined onto the lead needs no cover of its own
+      (`_narrow_covered`).** `test_merged_member_partial_stamp_blocks_completeness`:
+      `dim` (complete `k`) LEFT `dsup` (`~k2`, merged into `k`), then the
+      `~k` fact FULL on `coalesce(dim.k, dsup.k)`. Seam 39's `_equated_lead`
+      already reads that ON as `dim.k` (`_joined_onto`: `dsup.k` is NULL or
+      `dim.k` on every row), and `dim` covers the fact. But `_narrow_covered`
+      still asked every other left to cover the right as well, and `dsup`
+      does not. A left joined onto the lead adds no value the ON reads, so
+      it is no longer asked. An INNER-equated left still is, as seam 34
+      planned it. The join plans LEFT and its key reads drop their 3
+      `coalesce`s.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_rowset_of_the_subset_sides_own_key_pairs_inner` and
+    `test_a_join_onto_a_left_joined_pair_reads_its_lead`.
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 21 firings to 19. Directional goes from 5 to 3, and the
+      equivalence upgrade stays at 16. No firing is new. Suite capture
+      (`sqlcap`, `PYTHONHASHSEED=0`, base and new each run once under
+      `-n 4`): 381 tests move, 37 of them with a join type or COALESCE
+      count change. 33 of those 37 compile a different number of statements
+      per worker (the tpc-ds `test_queries` cases, thelook, tpc-h, and the
+      CLI and config bootstraps). The other 4 are real, and none is wider:
+      the merged-member pin (FULL to LEFT, 3 `coalesce` fewer), and filter
+      laws 7277-base (a LEFT and a RIGHT to INNER), 9919-base and
+      9919-summary (a LEFT to INNER). All three law moves come from the
+      joined-onto change, and each matches the raw-row oracle with the
+      upgrade on and off. The other moves are column order. Corpus (206
+      statements, tpc-ds aggregates included): 0 moved.
+
+    Gates, against `7d3a0fb`: corpus 0 moved; fuzzer 522/522; suite: the
+    same 25 credential-bound failures as `main`, and no test changes
+    outcome.
+
+    - **The optimizer took a rank rowset as complete on an EQUAL key
+      (`_pair_side_fully_matches`).** tpc-ds q44 is `equal join
+      descending.rnk_d = ascending.rnk_a` between two rank rowsets. The
+      planner keeps it RIGHT: each side's cover holds only at its own
+      rowset boundary (`boundary_covered`), and `_covered_sides` refuses
+      that on a FULL-declared key, because a handle is complete for itself,
+      not for the domain an EQUAL declaration merges it into. EQUAL here is
+      `merge a into b`: one identity, not one value set
+      (`yoy_independent_rowsets` keeps the brand only one year has). The
+      optimizer's rowset-boundary shortcut accepted a resolved EQUAL and
+      narrowed anyway, and with ties that changes rows. Profits 10, 10 and
+      20 rank {1, 1, 3} ascending and {1, 2, 2} descending. The FULL the
+      planner plans keeps the ascending rank 3, and the optimizer's LEFT
+      dropped it. The shortcut now stays off a key in an EQUAL or `union
+      join` declaration (`outer_relation_keys`), as the planner's guard
+      does. A `subset join` onto a rowset still takes it. q44 keeps its
+      RIGHT join: same rows at sf=1, a median of 36.7 ms against `main`'s
+      35.3 ms over 25 interleaved runs (within run-to-run noise), and 282
+      characters more SQL (accepted in `tests/modeling/accepted_growth.toml`).
+      The growth is the outer key's `coalesce` read, which also keeps the
+      `rnk < 11` filter above the join. Narrowing that read to the
+      preserved side is a change to `CTE.outer_join_key_class` for every
+      outer join, so it is left for its own A/B. Pinned (red on `main`):
+      `tests/join_matrix/test_predrop_chain_narrowing.py::test_equal_join_of_tied_ranks_keeps_both_sides`.
+      Census 19 to 18, and q44 is the only plan whose joins change (corpus:
+      q44 alone; suite capture: `test_forty_four` alone).
+
+    **What is left.** 2 directional firings, both `test_value_set_join_upgrade`'s
+    hand-built CTEs, the rule's own work. The directional half is closed as
+    planner debt.
+
+    The rule fires 18 times over the whole suite: 11 of them are the rule's
+    own post-multi-node work (9 equivalence, 2 directional), and the
+    planner's debt is 7, all equivalence firings (seam 38's lists).
+
 ## Gate used
 
 ```

@@ -109,7 +109,7 @@ from trilogy.core.processing.v4_helper.network_model import (
 )
 from trilogy.core.processing.v4_helper.network_search import search_sources
 from trilogy.core.processing.v4_helper.projection import inline_scalar, widen_projection
-from trilogy.utility import unique
+from trilogy.utility import UniqueList, unique
 
 
 @dataclass(frozen=True)
@@ -212,14 +212,14 @@ def _concept_node_grain_addresses(node: str) -> set[str]:
     return {address for address in grain.split(",") if address}
 
 
-def _requested_concepts(request: SourceRequest) -> list[BuildConcept]:
+def _requested_concepts(request: SourceRequest) -> UniqueList[BuildConcept]:
     return unique(
         request.outputs + condition_row_args(request.conditions),
         "address",
     )
 
 
-def _usable_outputs(parents: Iterable[StrategyNode]) -> list[BuildConcept]:
+def _usable_outputs(parents: Iterable[StrategyNode]) -> UniqueList[BuildConcept]:
     return unique([c for parent in parents for c in parent.usable_outputs], "address")
 
 
@@ -359,7 +359,7 @@ def _concepts_with_grain_keys(
     concepts: list[BuildConcept],
     environment: BuildEnvironment,
     datasources: Sequence[BuildDatasource],
-) -> list[BuildConcept]:
+) -> UniqueList[BuildConcept]:
     expanded: list[BuildConcept] = []
     requested_addresses = {concept.address for concept in concepts}
     # A grain key is expanded so the request can REACH a concept living on
@@ -2224,8 +2224,9 @@ def _plan_relation_rollup(request: SourceRequest) -> StrategyNode | None:
     the targets it relates them to, then summed to the requested grain
     (`Cover.distinct_pairs_resum_exact`). LEFT, as the tree plan joins an
     unnest: a key whose list is empty or NULL keeps its rows under a NULL
-    target. FULL for a merged key, as the tree plan joins its pairs: a value
-    only a key with no rows lists answers an empty group."""
+    target, and the scan seeds the walk. Otherwise the walk types each join,
+    a merged key's pairs and the lookup on the summary's grain alike: a
+    forced FULL re-typed joins the walk had planned narrower."""
     match = _relation_rollup_source(request)
     if match is None:
         return None
@@ -2272,7 +2273,7 @@ def _plan_relation_rollup(request: SourceRequest) -> StrategyNode | None:
         force_join_type=(
             JoinType.LEFT_OUTER
             if all(c.derivation == Derivation.UNNEST for c in related.values())
-            else JoinType.FULL
+            else None
         ),
     )
     return _resummed(joined, outputs, environment, request.depth)

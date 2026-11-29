@@ -825,6 +825,16 @@ def build_keyspace(
     rejected = null_rejected(conditions)
     rejected_roots = frozenset(canonical.get(a, a) for a in rejected)
 
+    axis_arms = tuple(
+        arms
+        for address in sorted(declared)
+        if len(
+            arms := frozenset(
+                canonical.get(k, k) for k in axis_member_keys(address, environment)
+            )
+        )
+        > 1
+    )
     base_sources = witnesses.get(entities, [])
     # a coalescing relation's member is valued on every row, from whichever
     # side the row has
@@ -868,7 +878,10 @@ def build_keyspace(
                 emptied_by=frozenset(
                     a
                     for a in rejected
-                    if not keys_by_address.get(a, frozenset()) <= full
+                    if not _arm_keys(
+                        keys_by_address.get(a, frozenset()), full, axis_arms
+                    )
+                    <= full
                     and not _counts_the_rows(
                         a, reach, declared, identifying, canonical, environment
                     )
@@ -903,17 +916,21 @@ def build_keyspace(
         unread_spans=unread,
         value_null_spans=_value_null_spans(scope.datasources, canonical)
         & spans_in_play(regions),
-        axis_arms=tuple(
-            arms
-            for address in sorted(declared)
-            if len(
-                arms := frozenset(
-                    canonical.get(k, k) for k in axis_member_keys(address, environment)
-                )
-            )
-            > 1
-        ),
+        axis_arms=axis_arms,
     )
+
+
+def _arm_keys(
+    keys: frozenset[str],
+    held: frozenset[str],
+    axis_arms: tuple[frozenset[str], ...],
+) -> frozenset[str]:
+    """`keys` read through the arm of each merged attribute `held` holds:
+    on a row of one arm the attribute is that arm's value."""
+    for arms in axis_arms:
+        if arms & held:
+            keys = keys - (arms - held)
+    return keys
 
 
 def _counts_the_rows(

@@ -122,11 +122,43 @@ What is left of 2.1:
   firings in 26 tests, 34 keys. Seam 36 plans 11 more keys of the
   different-streams class (twins of one stream each beside the one-row
   total over it, or beside the set a subselect of its filter reads): 22
-  equivalence firings in 20 tests, 25 keys. The rest are the lead: see seam
-  36's "What is left". Of them, the 4 proved-but-not-narrowed keys look the
-  most tractable: the walk judges coverage on keys `reduce_concept_pairs`
-  later prunes. Of the 4 split-key keys, 2 need a witness INNER joined after
-  the join it proves.
+  equivalence firings in 20 tests, 25 keys. Seam 37 plans 3 of the 4
+  proved-but-not-narrowed keys (a side covered on the keys the right's
+  grain keeps of the ON, which the walk now states): 20 firings in 19 tests,
+  23 keys, counting the tpc-ds file's one firing. Seam 38 plans 3 more: a
+  relation rollup's joins left to the walk (its forced FULL had overwritten
+  668 joins the walk typed LEFT, and one INNER), and a split-key gate whose
+  witnessing INNER is walked after the join it proves. 17 firings in 16
+  tests, 20 keys. 9 are joins no planned merge holds (5 hand-built unit
+  CTEs, 4 an optimizer rule built or moved), which is the rule's own
+  post-multi-node work. The planner's debt is the other 8 firings (9 keys),
+  none of them a modeling-suite shape: 6 different-streams keys in single
+  fuzz shapes, which need a proof over two joins together; 2 split-key keys
+  that need the padding NULL told apart from the value NULL (the grain-pin
+  question below); and the pair whose addresses differ. See seam 38's
+  "What is left". The rule's directional half (`_narrow_directionally`),
+  re-measured in seam 39 at 25 firings, fell to 10: a restored join keeps
+  a side only where its own and its narrowed type both keep it (q64), and
+  a multi-left ON reads as one stream when a LEFT or RIGHT joined one left
+  onto the other, or when the lefts are the whole stream and each is
+  covered. The 5 dimension-chain laws seam 39 suspected of an optimizer
+  overreach were planner debt (seam 40): a row test shows the planner's
+  FULL kept a `~` model table's row that no extension licenses, so the
+  answer changed with the optimizer off. A covered lookup now drops its
+  preservation past a left an earlier join thinned. What is left there is
+  3 single shapes and 2 hand-built unit CTEs. Seam 41 closes the 3: a
+  relation's `~` stamped on a scan no longer reads as the scan lacking
+  values (a rowset of the subset side's own key pairs INNER), and a left
+  joined onto the lead need not cover the right itself. q44's `equal join`
+  of two rank rowsets was an optimizer overreach: a rowset boundary is
+  complete for its own handle, not for the domain EQUAL merges it into,
+  and under ties the optimizer's narrowing dropped a rank. The optimizer
+  now refuses that shortcut on an EQUAL or `union join` key, as the
+  planner does, and q44 keeps the planner's RIGHT join. The directional
+  half is closed: its 2 remaining firings are hand-built CTEs. The rule now
+  fires 18 times over the whole suite: 11 are its own post-multi-node work
+  and 7 are planner debt, all equivalence firings, none of them a
+  modeling-suite shape.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
@@ -251,9 +283,8 @@ them.
   ON pairs coalesce (seam 13); the renderer only formats them. These stay
   CTE-level on purpose: the optimizer changes join types after planning,
   and an outer join's key class is a fact about the final joins.
-- **Design-level note, not a handoff**: 448 planner FULLs "because partial" are
-  narrowed by `_narrow_directionally` in 59 statements. That is the documented
-  preserving-render contract (`docs/subset_union_join_design.md`) and conflicts
-  with planner-owns-joins only in letter, since the planner has the same inputs.
-  Moving `_pair_side_fully_matches` / `_complete_values` to node level is
-  unmeasured.
+- **`_narrow_directionally` is closed as planner debt (seams 39-41)**: the
+  handoff's "448 planner FULLs in 59 statements" is stale. Over the whole
+  suite it fires twice, both on hand-built CTEs; see 2.1 above. An EQUAL
+  key is one identity, not one value set: no rowset boundary proves it
+  complete (seam 41's tied ranks).
