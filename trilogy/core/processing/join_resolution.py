@@ -3547,7 +3547,9 @@ def _covered_keys(
                     key not in sub_facts.partials
                     and sub_concept.address == sup_concept.address
                 ):
-                    if _twins(key, sub, sup, sides, carries, related):
+                    if _twins(key, sub, sup, sides, carries, related) or _within_stream(
+                        key, sub, sup, sides, carries
+                    ):
                         out.add((sub, sup, key))
                     elif _gated_twins(key, sub, sup, sides, carries):
                         gated.add((sub, sup, key))
@@ -3668,6 +3670,22 @@ def _twins(
         and carries(a, key)
         and carries(b, key)
     )
+
+
+def _within_stream(
+    key: str, sub: str, sup: str, sides: Mapping[str, SideFacts], carries: _Carries
+) -> bool:
+    """`sub` reads the key off one table's rows past every filter `sup` reads
+    them through and more (`_one_value_set`), and `sup` holds each of that
+    table's rows its own filters pass (`key_providers`): every value of
+    `sub` is one of `sup`'s. A filtered read beside an unfiltered group of
+    the same table. A NULL key has no partner, whatever `sup` holds."""
+    if key in sides[sub].nullables | sides[sub].rollup_padded | sides[sup].rollup_padded:
+        return False
+    if not _passed_all(sides[sub].filters, sides[sup].filters):
+        return False
+    tables = _one_value_set(carries.nodes[sub], carries.concepts[(sub, key)])
+    return bool(tables & carries.providers(sup, key))
 
 
 def _one_read(

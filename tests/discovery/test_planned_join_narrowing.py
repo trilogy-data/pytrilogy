@@ -387,3 +387,17 @@ def test_a_join_onto_a_left_joined_pair_reads_its_lead():
     decides the join, whatever `dsup` holds."""
     planned = _planned(MODEL_MERGED_MEMBER, "select k, dim_val, fact_val, sup_val;")
     assert planned == {JoinType.LEFT_OUTER}
+
+
+HACKERNEWS = Path(__file__).parents[1] / "modeling" / "hackernews"
+
+
+def test_a_gate_its_consumer_applies_pairs_inner_with_the_totals_it_gates():
+    """The per-root count reads the posts the WHERE on the root's year and
+    title passes; the root rows beside it are unfiltered, and a filter node
+    above the merge applies that WHERE. Each root row passing it has a
+    count, and each count is a root's, so the merge pairs them INNER."""
+    env = Environment(working_path=HACKERNEWS)
+    _, statements = env.parse((HACKERNEWS / "adhoc05.preql").read_text())
+    planned = {jt for _, jt in _join_types(get_query_datasources(env, statements[-1]))}
+    assert planned == {JoinType.INNER}
