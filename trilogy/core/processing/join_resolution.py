@@ -414,6 +414,9 @@ class JoinFacts:
     seed: str | None = None
     # the filter atoms the merge applies over its joined rows
     applied: tuple[BoolExpr, ...] = ()
+    # the ones every consumer applies to the merge's rows instead
+    # (`ConsumerProofs.atoms`): a gated join narrows on them as on its own
+    consumer_applied: tuple[BoolExpr, ...] = ()
     # (sub, sup, key): `sub` holds `key` within what `sup` carries every
     # value of, so every `sub` row has a `sup` partner on it
     covered: frozenset[tuple[str, str, str]] = frozenset()
@@ -1409,24 +1412,58 @@ def _narrow_lefts_alone(
 
 
 def _narrow_gated(
-    join: JoinOrderOutput, joins: list[JoinOrderOutput], facts: JoinFacts
+    join: JoinOrderOutput,
+    walked: list[str],
+    joins: list[JoinOrderOutput],
+    facts: JoinFacts,
 ) -> None:
     """A join keeping the unfiltered side of a pair whose filtered side holds
     the key of each unfiltered row its extra filters pass
     (`JoinFacts.gated_covered`), read off it or a side an earlier INNER
-    equated it with on the key: the merge re-applies those filters after its
-    joins (`_unfiltered_copy`), so INNER drops only rows its WHERE drops. Of
-    one left only: several coalesce their keys."""
-    if len(join.keys) != 1:
+    equated it with on the key: the merge or every consumer re-applies those
+    filters after its joins (`_unfiltered_copy`), so INNER drops only rows a
+    WHERE drops. Several lefts only where the ON reads as one
+    (`_equated_lead`): otherwise they coalesce their keys. A filtered right
+    is within its unfiltered rows besides (`_gated_within`)."""
+    left = _equated_lead(join, joins)
+    if left is None:
         return
-    ((left, keys),) = join.keys.items()
+    keys = join.keys[left]
     for sub_is_left in (True, False):
-        if not _gated_keys(left, join.right, keys, sub_is_left, joins, facts):
+        if not _gated_keys(
+            left, join.right, keys, sub_is_left, joins, facts
+        ) and not (
+            not sub_is_left and _gated_within(left, join.right, keys, walked, joins, facts)
+        ):
             continue
         narrowed = _without_preserving(join.type, sub_is_left)
         if narrowed != join.type and plan_trace.active():
             _trace_join_type(left, join.right, keys, facts, [], narrowed, "gated")
         join.type = narrowed
+
+
+def _gated_within(
+    left: str,
+    right: str,
+    keys: set[str],
+    walked: list[str],
+    joins: list[JoinOrderOutput],
+    facts: JoinFacts,
+) -> bool:
+    """`right` reads the stream of a side whose every row is still walked past
+    extra filters (`JoinFacts.gated_covered`), so each key of it is one of
+    that side's: read off `left`, or a side an INNER equated `left` with on
+    it. A key `right` NULLs may pair null-safely, which proves nothing."""
+    return bool(keys) and all(
+        key not in facts.side(right).nullables
+        and any(
+            (witness, right, key) in facts.gated_covered
+            and _intact(witness, walked, joins)
+            and (witness == left or _inner_equated(left, witness, {key}, joins))
+            for witness in facts.sides
+        )
+        for key in keys
+    )
 
 
 def _gated_keys(
@@ -1445,7 +1482,9 @@ def _gated_keys(
         any(
             (witness, filtered, key) in facts.gated_covered
             and _unfiltered_copy(
-                facts.side(witness), facts.side(filtered), facts.applied
+                facts.side(witness),
+                facts.side(filtered),
+                facts.applied + facts.consumer_applied,
             )
             is True
             for witness in facts.sides
@@ -1679,7 +1718,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
             if facts.covered:
                 _narrow_covered(join, walked, output, facts)
             if facts.gated_covered:
-                _narrow_gated(join, output, facts)
+                _narrow_gated(join, walked, output, facts)
             output.append(join)
         elif eligible_left:
             # a second island: its seed joins on nothing and the keyless-join
@@ -4001,6 +4040,7 @@ def get_node_joins(
     side_ranks: Mapping[str, int] | None = None,
     seed: str | None = None,
     applied: Sequence[BoolExpr] = (),
+    consumer_applied: Sequence[BoolExpr] = (),
 ) -> list[SourceJoin]:
     """`keyspace` is the plan's, for the spans it can pad for, the spellings a
     rowset body pads them under and its region partition. `planned_pairs` is
@@ -4144,6 +4184,7 @@ def get_node_joins(
         pair_keys=pair_nodes,
         seed=f"ds~{seed}" if seed else None,
         applied=tuple(applied),
+        consumer_applied=tuple(consumer_applied),
         covered=covered,
         boundary_covered=boundary_covered,
         proven_covered=proven_covered,

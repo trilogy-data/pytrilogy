@@ -607,6 +607,13 @@ class MergeNode(StrategyNode):
                     applied=(
                         decompose_condition(self.conditions) if self.conditions else ()
                     ),
+                    consumer_applied=(
+                        self.consumer_proofs.restrict(
+                            self._row_reads(dataset_list)
+                        ).atoms
+                        if self.consumer_proofs
+                        else ()
+                    ),
                 )
         elif final_joins:
             logger.info(
