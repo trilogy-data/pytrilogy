@@ -516,6 +516,21 @@ def _host_election_graph(
     return host_graph
 
 
+def _reads_every_producer(
+    gid: str, producers: set[str], scope: "_PlacementScope"
+) -> bool:
+    """`gid` reads each producer's value: by lineage, or as its own constraint
+    feeder. A feeder joined onto a group upstream is not passed on, so a host
+    reaching it only through that group never sees its value."""
+    feeders = {
+        u for u, v in edges_of_kind(scope.group_edges, EdgeKind.CONSTRAINT) if v == gid
+    }
+    reach = (
+        nx.ancestors(scope.lineage_only, gid) if gid in scope.lineage_only else set()
+    )
+    return all(p in reach or p in feeders for p in producers)
+
+
 def _upstream_most(
     candidates: list[str],
     lineage_ancestors_graph: nx.DiGraph,
@@ -2034,7 +2049,11 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # a group producing a row column the atom reads beside them (the
         # `height` of `height > 3 or ...`) is the row stream itself
         producers = set(_producer_groups(agg_outputs, buckets, scope.group_outputs))
-        restricted = [gid for gid in restricted if gid not in producers]
+        restricted = [
+            gid
+            for gid in restricted
+            if gid not in producers and _reads_every_producer(gid, producers, scope)
+        ]
         if not restricted:
             return [_at_final(atom, PlacementReason.FINAL_CROSS_GRAIN_AGGREGATE)]
     # Drop hosts sitting downstream of a d0 row-shape barrier the

@@ -707,10 +707,19 @@ def test_a_rejoin_retried_without_its_correlation_keys_without_it(monkeypatch):
 
 
 def test_single_row_peer_in_group_gate_keeps_single_instance():
-    # A one-row rowset value is constant across every group, so the gate keeps
-    # or drops whole x groups and the population and select sums coincide:
-    # no twin, one `sum(z) by x`.
+    # A one-row value is constant across every group, so the gate keeps or
+    # drops whole x groups and the population and select sums coincide: no
+    # twin, one `sum(z) by x` beside the total.
     model = AGG_SCHEMA + "rowset t <- select sum(z) as total;\n"
     query = "where sx > 0.01 * t.total select x, sum(z) by x as sx;"
     assert _rows(model, query) == [(1, 12), (2, 100)]
+    assert _sql(model, query).count("sum(") == 2
+
+
+def test_global_aggregate_peer_in_group_gate_keeps_single_instance():
+    # The same gate over a `by *` aggregate of the same rows, its output
+    # renamed: the gate hosts where the total is joined in, not on the rename.
+    model = AGG_SCHEMA + "auto tot <- sum(z) by *;\nauto sx <- sum(z) by x;\n"
+    query = "where sx > 0.2 * tot select x, sx -> shown;"
+    assert _rows(model, query) == [(2, 100)]
     assert _sql(model, query).count("sum(") == 2
