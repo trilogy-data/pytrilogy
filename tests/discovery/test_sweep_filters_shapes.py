@@ -1149,6 +1149,119 @@ SHAPES = [
         ),
         [("A", "x", None, 2.0), ("A", "y", None, 1.0), ("B", "y", None, 1.0)],
     ),
+    # a filtered aggregate's step built per row is a lookup on its keys
+    # (305799): A's broadleaf trees are a1, a2 and a3, two of them Acers
+    (
+        (
+            "select city, tree_form, (sum(height) by tree_form) ? avg(height) by "
+            "city = 1 as v0, count(tree_id ? species in (species ? species = 'Acer'))"
+            " as v2;"
+        ),
+        [
+            ("A", "broadleaf", None, 2),
+            ("A", None, None, 0),
+            ("B", "broadleaf", None, 1),
+            ("B", "linden", None, 0),
+        ],
+    ),
+    # a literal list beside a total is no set (313914): B's Acer is over 6,
+    # its Tilia is not
+    (
+        (
+            "select tree_form, tree_form ? not (species in (species ? sum(height) by"
+            " species < 6)) as v0 where (count_distinct(tag) by * != 2 or city in "
+            "('B'));"
+        ),
+        [("broadleaf", "broadleaf"), ("linden", None)],
+    ),
+    # a filter beside the gate's host never passed it (309283): only the
+    # Tilia sums to 2
+    (
+        (
+            "select tree_form, tree_form ? tree_form in (tree_form ? min(height) by "
+            "species < 2) as v0, min(height) by * as v1 where sum(height) by species"
+            " = 2;"
+        ),
+        [("linden", None, 2)],
+    ),
+    # the WHERE's set is not the select's (275116): a4 alone is kept, and it
+    # has no height
+    (
+        (
+            "select tree_form, count(tree_id ? tag in (tag ? height > 2)) as v2 "
+            "where tree_id = 'a4' and tag in (tag ? height > 2);"
+        ),
+        [(None, 0)],
+    ),
+    # a filter's rows finer than its hosted content never passed the gate
+    # (360768): the Ulmus has no height and the Tilia's is 2
+    (
+        (
+            "select city, species, (sum(height) by city) ? city in (city ? "
+            "sum(height) by city, species = 1) as v0 where max(height) by species > 2;"
+        ),
+        [("A", "Acer", None), ("A", "Quercus", None), ("B", "Acer", None)],
+    ),
+    # a host regrouped past a shown key pins none of its rows (326039)
+    (
+        (
+            "select city, species, city ? city = 'B' as v0, min(count(tree_id) by "
+            "city, species, v0) over (partition by city, v0) as v1 where max(height)"
+            " by species > 2;"
+        ),
+        [("A", "Acer", None, 1), ("A", "Quercus", None, 1), ("B", "Acer", "B", 1)],
+    ),
+    # ...nor does one no shown column comes off (367969): only Tilia's 2 and
+    # the Ulmus fail `2 != max(height) by city, species`
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, species ? tree_form in "
+            "(tree_form ? max(height) by city, species = 5) as v0 where not (city in"
+            " (city ? height <= 5)) or count_distinct(tag) by * != max(height) by "
+            "city, species;"
+        ),
+        [("broadleaf", "Acer"), ("broadleaf", "Quercus")],
+    ),
+    # a filter read beside a host its set reads is gated at FINAL (333300):
+    # the formless Ulmus a4 has no minimum
+    (
+        (
+            "select tree_id ? tag = 'x' as v0, city ? city in (city ? count(tree_id)"
+            " by * - max(height) by tree_form > 3) as v1, count_distinct(tag) by * as"
+            " v2 where min(height) by tree_form is not null;"
+        ),
+        [("a1", None, 2), ("a3", None, 2), ("b2", None, 2), (None, None, 2)],
+    ),
+    # ...and so is one read through a derived key (366506): only a Acer in B
+    # reaches 7
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, tree_form ? sum(height) by"
+            " * < 0 as v0 where max(height) by city, tree_form >= 7;"
+        ),
+        [("broadleaf", None)],
+    ),
+    # a host whose keys only its own inputs show shows them itself: no gate
+    # is re-applied at FINAL (320174, right on main, broken by a first fix)
+    (
+        (
+            "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc, "
+            "tag ? not (city in (city ? count(tree_id) by city >= 8)) and species in "
+            "(species ? count_distinct(tag) by city, tree_form != 5) as v0, "
+            "avg(min(height)) over (partition by fc) as v1 where max(height) by city"
+            " is not null;"
+        ),
+        [("b", "x", 5), ("b", "y", 5), ("o", "x", 2)],
+    ),
+    # a row gate is no aggregate's to re-apply (363929, likewise): only the
+    # formless Ulmus is kept
+    (
+        (
+            "select city, height > 2 as big, tree_form ? count(tree_id) by species ="
+            " 10 as v0 where coalesce(tree_form, 'none') = 'none';"
+        ),
+        [("A", None, None)],
+    ),
 ]
 
 

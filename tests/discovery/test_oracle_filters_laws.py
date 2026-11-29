@@ -388,6 +388,15 @@ FOUND_SEEDS = [
     110957, 177741, 178520, 219659, 244567,
     # 0.3.546: shown properties without their key are keys of one tuple
     287310,
+    # 0.3.547
+    18629, 275116, 305799, 309283, 313914, 326039, 333300, 339324, 360768,
+    366506, 367871, 367969, 371180,
+    # 0.3.547: right on main, broken by this round's first versions
+    320174, 337508, 360794, 363929, 366732,
+    # 0.3.547: fixed (25496), and broken by this round's first versions
+    25496, 202700,
+    # 0.3.547: wrong or raising on main, right since
+    24710, 61769, 71700, 79635, 145514, 155908, 183765, 198442,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last
@@ -397,18 +406,12 @@ OPEN: dict[tuple[int, str], str | None] = {
     (5381, "summary"): None,
     (12425, "base"): "renders no column",
     (12425, "summary"): "renders no column",
-    (18629, "base"): None,
-    (18629, "summary"): None,
     (112517, "base"): None,
     # right on main, raised since 0.3.537 (area 4b)
     (91381, "base"): "keyless join",
     (91381, "summary"): "keyless join",
     # 0.3.538 fixed the other model only
     (60364, "base"): None,
-    # right on main, broken since 0.3.538: main's stray WHERE row beside a
-    # window, which a limit used to hide
-    (25496, "base"): None,
-    (25496, "summary"): None,
 }
 
 

@@ -799,6 +799,54 @@ def _uncovered_exposing_output_contributor(
             own |= set(buckets[gid].grain_components)
             regrouped |= set(buckets[gid].grain_components)
         held.append(own)
+    # a host's keys pin FINAL's rows only as far as a group showing an output
+    # carries them on: one regrouped past (`min(count(x) by city, species)
+    # over city`) leaves the finer key to an unfiltered stream
+    # (one-row totals alone beside no unfiltered stream leave them as they were)
+    suppliers = [
+        gid
+        for gid in covered
+        if gid in buckets and set(buckets[gid].primary_members) & mandatory_addrs
+    ]
+    if unfiltered or any(not _is_global(buckets[gid]) for gid in suppliers):
+        delivered = set().union(
+            *(
+                set(buckets[gid].primary_members)
+                | set(buckets[gid].grain_components)
+                | carried[gid]
+                for gid in suppliers
+            )
+        )
+        # a host shows its own keys when every other stream showing an output
+        # is one of its inputs (`fc` and `v0` of a min by `fc, v0`)
+        for gid in chosen_groups:
+            inputs = nx.ancestors(group_graph, gid)
+            if gid in buckets and not any(
+                other not in covered
+                and other not in inputs
+                and other in buckets
+                and buckets[other].depth_label not in NESTED_DEPTHS
+                and set(buckets[other].primary_members) & mandatory_addrs
+                for other in group_graph.predecessors(FINAL_NODE_ID)
+            ):
+                delivered |= set(buckets[gid].grain_components)
+        # a covered group FINAL reads keyed on the row identity pins each of
+        # its rows (`tree_id` beside a window over its filters)
+        row_columns = {
+            c.address
+            for c in environment.concepts.values()
+            if c.derivation == Derivation.ROOT and not c.is_aggregate
+        }
+        for gid in covered & set(group_graph.predecessors(FINAL_NODE_ID)):
+            if (
+                gid in buckets
+                and buckets[gid].depth_label not in NESTED_DEPTHS
+                and build_fd_determines_all(
+                    environment, buckets[gid].grain_components, row_columns
+                )
+            ):
+                delivered |= set(buckets[gid].grain_components)
+        held = [own & delivered for own in held]
     # every output is the filtered branch's own, a group key it regroups the
     # kept rows by included (`tree_form` of `min(sum(x) by city, species)`):
     # FINAL reads nothing an unfiltered row stream adds. Keys split over two
@@ -821,17 +869,20 @@ def _uncovered_exposing_output_contributor(
         # a filter stream shown beside the host never passed the atom: at the
         # select grain and read by FINAL alone, its rows are FINAL's (a
         # regrouped or windowed one's are not), which hold the row values the
-        # atom reads (`tag` of a set gate is no column of them)
+        # atom reads (`tag` of a set gate is no column of them); so are they
+        # where the filtered branch keys no shown column, which then pins none
+        # (`Filters.filter_beside_host_owes_gate`)
         shown_unfiltered = {
             c.address for c in atom.row_arguments if not c.is_aggregate
         } <= mandatory_addrs and any(
-            set(buckets[gid].grain_components) <= mandatory_addrs
+            (set(buckets[gid].grain_components) <= mandatory_addrs or not keys)
             and set(group_graph.successors(gid)) == {FINAL_NODE_ID}
             for gid in unfiltered
             if gid in buckets
         )
         return row_inputs <= final_exposable and (
             shown_unfiltered
+            or (not suppliers and _gate_keys_own_its_rows(atom, environment))
             or not any(build_fd_determines_all(environment, own, keys) for own in held)
         )
     for gid, b in buckets.items():
@@ -843,6 +894,17 @@ def _uncovered_exposing_output_contributor(
         if not (members & mandatory_addrs):
             continue
         if row_inputs <= members:
+            return True
+        # a filter shown beside the host read its rows past it
+        # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them,
+        # unless a window numbered them first (240133)
+        if (
+            gid in unfiltered
+            and _read_by_final_alone(gid, scope)
+            and _aggregate_keys(atom)
+            and not _pairs_on_host_grain(gid, chosen_groups, scope)
+            and row_inputs <= final_exposable
+        ):
             return True
         # The atom is hosted at an aggregate as a pre-aggregation filter, and
         # that filter reaches this contributor's rows only through a join on
@@ -879,6 +941,29 @@ def _uncovered_exposing_output_contributor(
         ):
             return True
     return False
+
+
+def _aggregate_keys(atom: BoolExpr) -> set[str]:
+    """The keys of the aggregates `atom` reads: what FINAL pairs a re-applied
+    gate on, none for totals alone."""
+    return {
+        k
+        for c in atom.row_arguments
+        if c.is_aggregate
+        for k in pairing_keys(c.grain.components)
+    }
+
+
+def _row_columns(atom: BoolExpr) -> set[str]:
+    return {c.address for c in atom.row_arguments if not c.is_aggregate}
+
+
+def _gate_keys_own_its_rows(atom: BoolExpr, environment: BuildEnvironment) -> bool:
+    """FINAL can re-apply `atom` at its aggregates' keys: they determine every
+    row column it reads (`tag in (...) or count(x) by species` is no gate by
+    `species`)."""
+    keys = _aggregate_keys(atom)
+    return bool(keys) and build_fd_determines_all(environment, keys, _row_columns(atom))
 
 
 def _filters_the_keys_decide(keys: set[str], environment: BuildEnvironment) -> set[str]:
@@ -926,12 +1011,7 @@ def _unfiltered_filter_streams(
     memo: dict[str, bool] = {}
     shown = {c.address for c in scope.mandatory_list}
     # FINAL re-applies the atom on the filter's rows: they hold its keys
-    keys = {
-        k
-        for c in atom.row_arguments
-        if c.is_aggregate
-        for k in pairing_keys(c.grain.components)
-    }
+    keys = _aggregate_keys(atom)
     return {
         gid
         for gid in covered
@@ -943,11 +1023,54 @@ def _unfiltered_filter_streams(
         and _reads_host_beside_rows(gid, chosen, shown, scope)
         and (
             build_fd_determines_all(scope.environment, b.grain_components, keys)
-            or set(scope.group_graph.successors(gid)) == {FINAL_NODE_ID}
+            or _read_by_final_alone(gid, scope)
         )
         and not _rows_filtered_by(gid, chosen, scope, memo)
-        and not _content_hosted(b, chosen, scope)
+        and not _content_hosted(b, chosen, keys | _row_columns(atom), scope)
     }
+
+
+def _pairs_on_host_grain(
+    gid: str, chosen: tuple[str, ...], scope: "_PlacementScope"
+) -> bool:
+    """`gid` reads a host's rows: a row stream's directly, or a keyed
+    group's INNER on its whole grain, every aggregate its condition reads
+    being the group's own. Either way its rows passed the atom."""
+    buckets = scope.buckets
+    reads = {
+        c.address
+        for m in buckets[gid].primary_members
+        if isinstance(lineage := scope.environment.concepts[m].lineage, BuildFilterItem)
+        for c in lineage.where.row_arguments
+        if c.is_aggregate
+    }
+    for h in scope.group_graph.predecessors(gid):
+        if h not in chosen or h not in buckets:
+            continue
+        if not _emits_group_by(h, buckets):
+            return True
+        if (
+            reads
+            and not _is_global(buckets[h])
+            and reads <= set(buckets[h].primary_members)
+        ):
+            return True
+    return False
+
+
+def _read_by_final_alone(gid: str, scope: "_PlacementScope") -> bool:
+    """FINAL reads `gid`'s rows, directly or through a row value derived off
+    them (`coalesce(tree_form, 'none')` beside `tree_form ? c`)."""
+    graph, buckets = scope.group_graph, scope.buckets
+    return all(
+        succ == FINAL_NODE_ID
+        or (
+            (b := buckets.get(succ)) is not None
+            and b.derivation == Derivation.BASIC
+            and set(graph.successors(succ)) == {FINAL_NODE_ID}
+        )
+        for succ in graph.successors(gid)
+    )
 
 
 def _reads_host_beside_rows(
@@ -971,7 +1094,10 @@ def _reads_host_beside_rows(
 
 
 def _content_hosted(
-    bucket: GroupBucket, chosen: tuple[str, ...], scope: "_PlacementScope"
+    bucket: GroupBucket,
+    chosen: tuple[str, ...],
+    gate_keys: set[str],
+    scope: "_PlacementScope",
 ) -> bool:
     """Every filtered value's content is a host's own aggregate or key
     (`(sum(x) by fc) ? ...` or `fc ? ...` over a host by `fc`): the filter's
@@ -989,10 +1115,52 @@ def _content_hosted(
         if (c := scope.environment.concepts.get(m)) is not None
         and isinstance(lineage := c.lineage, BuildFilterItem)
     ]
+    keys = set(bucket.grain_components) - set(bucket.primary_members)
+    # a key finer than the content's that the gate pairs on splits the host's
+    # groups into rows FINAL must gate again (360768); one it pairs on not at
+    # all, or a content keyed on all the gate reads, leaves the host's rows as
+    # they passed (24185)
+    beside_gate = not build_fd_determines_all(scope.environment, keys, gate_keys)
+    # a row function of the keys is a value of a host whose groups the keys
+    # name one to one (`tree_form ? ...` keyed by `species` over a by-species
+    # host); keys naming no host's groups name rows that never passed (260615)
+    on_host_groups = any(
+        h in scope.buckets
+        and _emits_group_by(h, scope.buckets)
+        and not _is_global(scope.buckets[h])
+        and build_fd_determines_all(
+            scope.environment, keys, scope.buckets[h].grain_components
+        )
+        and build_fd_determines_all(
+            scope.environment, scope.buckets[h].grain_components, keys
+        )
+        for h in chosen
+    )
     return bool(contents) and all(
         isinstance(content, BuildConcept)
-        and content.is_aggregate
         and content.address in hosted
+        and (
+            (
+                content.is_aggregate
+                and content.grain is not None
+                and (
+                    beside_gate
+                    or any(
+                        build_fd_determines_all(
+                            scope.environment,
+                            set(pairing_keys(content.grain.components)),
+                            target,
+                        )
+                        for target in (keys, gate_keys)
+                    )
+                )
+            )
+            or (
+                not content.is_aggregate
+                and on_host_groups
+                and build_fd_determines_all(scope.environment, keys, {content.address})
+            )
+        )
         for content in contents
     )
 
