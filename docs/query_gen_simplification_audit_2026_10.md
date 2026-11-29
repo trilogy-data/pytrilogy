@@ -3510,6 +3510,70 @@ election, not the padded fallback.
       which the model does not declare.
     - **Split-key gates (2)**, unchanged: the padding-NULL question.
 
+44. **A lookup beside a gated group, under a gate on the group (landed;
+    seam 2, the different-streams class).** Seam 43 traced 152426 to the
+    `tree_form` side: the per-`(city, species)` maxima the WHERE gates
+    (`max(height) by city, species <= 10`), INNER the unfiltered
+    `(city, species)` lookup of `tree_form`, neither matched, under a
+    SELECT applying that gate. It asked for the gate read as facts of the
+    keys. The proof is smaller: the gate is null-rejecting on a column only
+    the gated group provides, so a lookup row the INNER drops would hold a
+    padded NULL there and fail it anyway. Two gaps in `_equated_binders`
+    kept it from saying so:
+    - **A source not emitting the key binds none.** The one-row total
+      beside the rows (`by *`, joined `on 1=1`) emits no `city`, but the
+      walk recursed into it, found `trees`, and refused it as a dropped
+      binder. Its rows hold no value of a key it does not emit; it now
+      binds nothing, as a leaf table not emitting it already did. This
+      alone gave the `(city, tree_form)` group over the gated rows its
+      `city` binders.
+    - **A padding the filter over the rows rejects (`_padding_rejected`).**
+      `_matched_kept` keeps a side a join may thin when a filter `over`
+      the source's own rows (`_equated_binders`' new `over`: the source's
+      own WHERE, and a non-group SELECT's straight above when the source
+      is its only row input, unless either has a LIMIT) is null-rejecting
+      on a column every provider of which is the other side. A row the
+      join drops for want of a partner holds NULL there and fails the
+      filter.
+    - **A thinned side equated with a kept one holds only its values.** An
+      INNER join on the key equates the two sides' values on every row, so
+      a side the join thins (here the gated group, whose `city` the lookup
+      may lack) no longer voids the key: the pair's group is the kept
+      side's tables alone, never the union (the thinned side's tables lost
+      rows). Both thinned still proves nothing.
+
+    Pinned (red on `main`): `tests/discovery/test_planned_join_narrowing.py`
+    `test_a_lookup_beside_a_gated_group_pairs_inner_under_a_gate_on_the_group`
+    (152426 reduced to its WHERE; the same shape under `is null or ...`,
+    which passes a NULL, keeps its outer join) and `..._keeps_the_gated_rows`
+    (its rows). Unit rows in `tests/core/processing/test_equated_binders.py`:
+    the gate on the lookup's column, a NULL-passing gate, an OR with an atom
+    on the rows' own column, a gate on the rows' column, and the thinned
+    side beside a kept one (which `main`'s
+    `test_an_inner_join_that_may_drop_rows_proves_nothing` had pinned
+    empty: with `trees` matched, every row's species is a `trees` value).
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 15 firings to 13, both of 152426's gone (planned INNER on
+      both models, the final RIGHT too), and no firing is new. SQLCAP_SUMMARY
+      Corpus (206 statements, tpc-ds aggregates included): 0 moved.
+
+    Gates, against `40702c6`: corpus 0 moved; fuzzer 522/522; suite: the
+    same 25 credential-bound failures as `main` (54,574 passed), and no
+    test changes outcome.
+
+    **What is left.** The rule fires 13 times. 10 are its own work (7
+    hand-built CTEs in `test_value_set_join_upgrade`, 3 optimizer-built
+    joins: `test_where_clause_inputs` and the two
+    `test_where_aggregate_counting_the_region_by_an_absent_key` cases). The
+    planner's debt is 3, none of them a modeling-suite shape:
+    - **185880 (summary)**: a `tree_summary` read beside a `trees` read on
+      `(city, species)` needs the summary to hold every pair `trees` does,
+      which the model does not declare. Not a planner proof: a modeling
+      fact the optimizer reads off the rendered plan.
+    - **Split-key gates (2, 260615 on both models)**, unchanged: the
+      padding-NULL question (handoff 2.1, the grain-pin render).
+
 ## Gate used
 
 ```

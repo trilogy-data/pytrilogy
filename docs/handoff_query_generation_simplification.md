@@ -167,11 +167,16 @@ What is left of 2.1:
   both models: a join onto a group of the source's own gated rows drops
   only rows the gate drops (`_regroups_own_rows`), which also narrows
   compositions law 30, a LEFT the optimizer never narrowed. The rule now
-  fires 15 times: 10 are its own post-multi-node work (7 hand-built CTEs, 3
-  optimizer-built joins) and 5 are planner debt, all equivalence firings,
-  none of them a modeling-suite shape: 3 different-streams firings (152426
-  on both models, a binder only a semi-join narrows; 185880, an
-  undeclared summary cover; see seam 43) and the 2 split-key gates.
+  fires 15 times. Seam 44 plans 152426 on both models: a lookup INNER a
+  gated group drops no row a filter over the rows keeps when that filter is
+  null-rejecting on a column only the group provides
+  (`_padding_rejected`), and a source not emitting a key binds none of
+  it. The rule fires 13 times: 10 are its own post-multi-node work (7
+  hand-built CTEs, 3 optimizer-built joins) and 3 are planner debt, none
+  of them a modeling-suite shape: 185880 (an undeclared summary cover, a
+  model fact no planner proof supplies; see seam 44) and the 2 split-key
+  gates, which wait on the padding-NULL decision below. The planner half
+  of 2.1 is closed but for that decision.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys

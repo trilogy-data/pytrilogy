@@ -9,8 +9,8 @@ from trilogy.core.enums import (
 from trilogy.core.models.build import (
     BuildColumnAssignment,
     BuildComparison,
-    BuildConditional,
     BuildConcept,
+    BuildConditional,
     BuildDatasource,
     BuildGrain,
 )
