@@ -115,7 +115,7 @@ class File:
         exists: bool = True,
         additional_paths: list[str] | None = None,
         source_name: str | None = None,
-        script_args: list[str] | None = None,
+        script_args: list[str | int | float] | None = None,
     ):
         self.path = path
         self.write_path = write_path
@@ -133,7 +133,7 @@ class FilePathList:
 
 @dataclass
 class FileArgs:
-    values: list[str]
+    values: list[str | int | float]
 
 
 @dataclass
@@ -393,7 +393,18 @@ def file_args_node(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> FileArgs:
-    return FileArgs(values=[str(a) for a in hydrated_children(node, hydrate)])
+    from trilogy.dialect.source_pushdown import is_transport_safe
+
+    values = hydrated_children(node, hydrate)
+    for value in values:
+        if not is_transport_safe(str(value)):
+            raise fail(
+                node,
+                f"`args (...)` value {str(value)!r} cannot be passed on a command "
+                "line: it must be non-empty, with no whitespace, quotes, "
+                "backslashes or shell metacharacters",
+            )
+    return FileArgs(values=list(values))
 
 
 def file_const_ref_node(
@@ -513,13 +524,16 @@ def file_node(
     hydrate: HydrateFunction,
 ) -> File:
     args = hydrated_children(node, hydrate)
-    script_args: list[str] = []
+    script_args: list[str | int | float] = []
     if isinstance(args[-1], FileArgs):
         script_args = args.pop().values
 
     # Array form: file [ `a.parquet`, `b.parquet`, ... ]
     if script_args and isinstance(args[0], (FilePathList, FileConstRef)):
-        raise fail(node, "`args (...)` applies to a single program, not a file list")
+        raise fail(
+            node,
+            "`args (...)` needs a literal program path, not a file list or constant",
+        )
     if len(args) == 1 and isinstance(args[0], FilePathList):
         if not args[0].paths:
             raise fail(node, "file [...] requires at least one path")

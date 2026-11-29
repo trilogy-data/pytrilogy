@@ -2838,7 +2838,7 @@ def merge_ctes(ctes: list[CTE | UnionCTE]) -> list[CTE | UnionCTE]:
 def _collect_datasource_addresses(
     source: QueryDatasource,
     seen_sources: set[int],
-    found: dict[tuple[str, str], Address],
+    found: dict[tuple[str, str, str], Address],
 ) -> None:
     if id(source) in seen_sources:
         return
@@ -2848,7 +2848,8 @@ def _collect_datasource_addresses(
             _collect_datasource_addresses(datasource, seen_sources, found)
         elif isinstance(datasource.address, Address):
             address = datasource.address
-            found.setdefault((address.location, address.type.value), address)
+            key = (address.location, address.type.value, address.source_args)
+            found.setdefault(key, address)
 
 
 def collect_source_addresses(ctes: Sequence[CTE | UnionCTE]) -> list[Address]:
@@ -2857,7 +2858,7 @@ def collect_source_addresses(ctes: Sequence[CTE | UnionCTE]) -> list[Address]:
     Used to give the dialect a chance to materialize sources the generated SQL
     can only reference by name (see ``BaseDialect.prepare_sources``).
     """
-    found: dict[tuple[str, str], Address] = {}
+    found: dict[tuple[str, str, str], Address] = {}
     seen_sources: set[int] = set()
     for cte in ctes:
         _collect_datasource_addresses(cte.source, seen_sources, found)

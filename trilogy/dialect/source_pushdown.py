@@ -71,7 +71,7 @@ def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
     return spelling if spelling in PUSHABLE_OPERATORS else None
 
 
-def _is_transport_safe(rendered: str) -> bool:
+def is_transport_safe(rendered: str) -> bool:
     """Whether a rendered filter survives SQL-literal + shell + shlex intact.
 
     ``args`` is embedded in a SQL string literal, concatenated into a shell
@@ -136,10 +136,10 @@ def _filter_from(
     if not isinstance(left, BuildConcept) or isinstance(right, BuildConcept):
         return None
     column = _column_for(datasource, left)
-    if column is None or not _is_transport_safe(column):
+    if column is None or not is_transport_safe(column):
         return None
     rendered = _literal(right)
-    if rendered is None or not _is_transport_safe(rendered):
+    if rendered is None or not is_transport_safe(rendered):
         return None
     return Filter(column, operator, right)
 
@@ -184,7 +184,7 @@ def serialize_order_by(
         if not isinstance(item.expr, BuildConcept):
             return (), False
         column = _column_for(datasource, item.expr)
-        if column is None or not _is_transport_safe(column):
+        if column is None or not is_transport_safe(column):
             return (), False
         descending = item.order in DESCENDING_ORDERS
         if not descending and item.order not in ASCENDING_ORDERS:

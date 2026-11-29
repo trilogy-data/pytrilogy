@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.engine.scripts.test_script_source import STATIC_ARGS_MODEL
 from tests.vgi_support import (  # noqa: F401
     flush_vgi_workers,
     require_vgi,
@@ -203,7 +204,7 @@ def test_prepare_sources_skips_what_is_already_decided():
             enable_python_datasources=True, python_datasource_transport="vgi"
         )
     )
-    dialect._not_resident["/w/raw.py"] = resident_alias("/w/raw.py")
+    dialect._not_resident[("/w/raw.py", ())] = resident_alias("/w/raw.py")
     dialect._bridge_attached = True
     addresses = [
         Address(location="/w/raw.py", type=AddressType.PYTHON_SCRIPT),
@@ -223,14 +224,16 @@ def test_an_edited_source_that_failed_to_start_is_retried(monkeypatch):
             enable_python_datasources=True, python_datasource_transport="vgi"
         )
     )
-    dialect._not_resident["/w/raw.py"] = "trilogy_src_before_the_edit"
+    dialect._not_resident[("/w/raw.py", ())] = "trilogy_src_before_the_edit"
     dialect._bridge_attached = True
-    monkeypatch.setattr(duckdb, "attach_resident", lambda conn, loc: "trilogy_src_x")
+    monkeypatch.setattr(
+        duckdb, "attach_resident", lambda conn, loc, args: "trilogy_src_x"
+    )
     executor = type("Stub", (), {"connection": None})()
 
     address = Address(location="/w/raw.py", type=AddressType.PYTHON_SCRIPT)
     dialect.prepare_sources([address], executor=executor)  # type: ignore[arg-type]
-    assert dialect._residents == {"/w/raw.py": "trilogy_src_x"}
+    assert dialect._residents == {("/w/raw.py", ()): "trilogy_src_x"}
     assert not dialect._not_resident
 
 
@@ -278,8 +281,32 @@ def test_a_trilogy_io_source_runs_resident(vgi_executor):
 
     assert rows.fetchall()
     resident = vgi_executor.generator._residents
-    assert [Path(location).name for location in resident] == ["pushdown_source.py"]
+    assert [Path(location).name for location, _ in resident] == ["pushdown_source.py"]
     assert not vgi_executor.generator._bridge_attached
+
+
+def test_static_args_go_on_the_resident_command_line():
+    command = resident_command("/w/bin/landmarks", "abc", ("USBEL", "3"))
+    assert command[1:] == ["USBEL", "3", "--vgi", "--vgi-version", "abc"]
+    assert resident_alias("/w/src.py", ("a",)) != resident_alias("/w/src.py", ("b",))
+
+
+@pytest.mark.parametrize("bridge", [False, True], ids=["resident", "bridge"])
+def test_vgi_passes_each_datasource_its_static_args(vgi_executor, bridge: bool):
+    vgi_executor.parse_text(STATIC_ARGS_MODEL)
+    generator = vgi_executor.generator
+    if bridge:
+        path = vgi_executor.environment.datasources["belfast"].address.location
+        for city in ("USBEL", "USBOS"):
+            key = (path, (city,))
+            generator._not_resident[key] = resident_alias(*key)
+    rows = vgi_executor.execute_text(
+        "select max(belfast_city) -> a, max(boston_city) -> b;"
+    )[-1].fetchall()
+
+    assert rows == [("USBEL", "USBOS")]
+    assert len(generator._residents) == (0 if bridge else 2)
+    assert generator._bridge_attached is bridge
 
 
 def test_a_raw_script_falls_back_to_the_bridge(vgi_executor):

@@ -1,6 +1,5 @@
 import copy
 import glob as glob_module
-import shlex
 from collections.abc import ItemsView, ValuesView
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -198,6 +197,11 @@ class AddressArgument:
     name: str | None = None
 
 
+# Splits a program's static arguments off its path in ``safe_address``. ``|`` is
+# rejected in arguments and illegal in Windows file names.
+SCRIPT_ARGS_SEPARATOR = " | "
+
+
 @dataclass
 class Address:
     location: str
@@ -221,7 +225,7 @@ class Address:
     source_name: str | None = None
     # Static arguments a program is run with (``file `x.py` args ('a')``),
     # ahead of ``--source`` and pushed-down filters.
-    script_args: list[str] = field(default_factory=list)
+    script_args: list[str | int | float] = field(default_factory=list)
     # Set for a table-function address (``address fn(col, k := 'v')``).
     arguments: list[AddressArgument] | None = None
 
@@ -234,10 +238,20 @@ class Address:
         return [str(a.value) for a in self.arguments or [] if a.bound]
 
     @property
+    def static_args(self) -> tuple[str, ...]:
+        """``script_args`` as command-line tokens. Parsing admits only values
+        that need no quoting (``source_pushdown.is_transport_safe``)."""
+        return tuple(str(a) for a in self.script_args)
+
+    @property
+    def source_selector(self) -> str:
+        """The flag choosing this address's source of a multi-source program."""
+        return f"--source {self.source_name}" if self.source_name else ""
+
+    @property
     def source_args(self) -> str:
-        """The command line that selects this address's source of its program."""
-        selector = ["--source", self.source_name] if self.source_name else []
-        return shlex.join([*self.script_args, *selector])
+        """The command line this address runs its program with."""
+        return " ".join(filter(None, [*self.static_args, self.source_selector]))
 
     @property
     def is_query(self):
@@ -584,7 +598,8 @@ class Datasource(HasUUID, Namespaced):
             if self.address.source_name:
                 address = f"{address}#{self.address.source_name}"
             if self.address.script_args:
-                address = f"{address} {shlex.join(self.address.script_args)}"
+                args = " ".join(self.address.static_args)
+                address = f"{address}{SCRIPT_ARGS_SEPARATOR}{args}"
             return address
         return self.address
 

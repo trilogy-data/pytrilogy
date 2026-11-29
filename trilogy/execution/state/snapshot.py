@@ -114,6 +114,7 @@ from pydantic import BaseModel, Field
 from trilogy.core.enums import AddressType
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import (
+    SCRIPT_ARGS_SEPARATOR,
     Address,
     Datasource,
     UpdateKey,
@@ -422,9 +423,12 @@ def stable_asset_key(
     """
     if address_type == AddressType.QUERY:
         return f"{QUERY_KEY_SCHEME}{KEY_SCHEME_SEPARATOR}{query_digest(address)}"
-    if address_type not in FILE_ADDRESS_TYPES or is_remote_address(address):
+    # A program's static args are not part of its path: neither an argument that
+    # is a URL nor one with a slash may change how the path is keyed.
+    path, separator, args = address.partition(SCRIPT_ARGS_SEPARATOR)
+    if address_type not in FILE_ADDRESS_TYPES or is_remote_address(path):
         return address
-    relative = project_relative_path(address, project_root)
+    relative = f"{project_relative_path(path, project_root)}{separator}{args}"
     if address_type.is_program:
         return f"{SCRIPT_KEY_SCHEME}{KEY_SCHEME_SEPARATOR}{relative}"
     return relative

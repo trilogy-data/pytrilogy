@@ -267,7 +267,7 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
     executor.parse_text(SCRIPT_ARGS_MODEL)
     belfast = executor.environment.datasources["belfast"]
     boston = executor.environment.datasources["boston"]
-    assert belfast.address.script_args == ["USBEL", "3"]
+    assert belfast.address.script_args == ["USBEL", 3]
     assert belfast.address.source_args == "USBEL 3 --source regions"
 
     sql = executor.generate_sql("select city;")[-1]
@@ -278,12 +278,82 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
         stable_asset_key(ds.safe_address, address_type_of(ds), root)
         for ds in (belfast, boston)
     } == {
-        "script::multi_source.py#regions USBEL 3",
-        "script::multi_source.py#regions USBOS 3",
+        "script::multi_source.py#regions | USBEL 3",
+        "script::multi_source.py#regions | USBOS 3",
     }
-    assert "multi_source.py#regions` args ('USBOS', '3');" in Renderer().to_string(
-        boston
+    assert "multi_source.py#regions` args ('USBOS', 3);" in Renderer().to_string(boston)
+
+
+STATIC_ARGS_MODEL = """
+key belfast_city string;
+key boston_city string;
+
+datasource belfast (city: belfast_city)
+grain (belfast_city)
+file `./static_args_source.py#cities` args ('USBEL');
+
+datasource boston (city: boston_city)
+grain (boston_city)
+file `./static_args_source.py#cities` args ('USBOS');
+"""
+
+
+def test_each_datasource_receives_its_own_static_args():
+    executor = python_source_executor()
+    executor.parse_text(STATIC_ARGS_MODEL)
+    rows = executor.execute_text(
+        "select max(belfast_city) -> a, max(boston_city) -> b;"
+    )[-1].fetchall()
+    assert rows == [("USBEL", "USBOS")]
+
+
+@pytest.mark.parametrize(
+    "literal",
+    ["''", "'a b'", '"it\'s"', """'x" & whoami & "'""", "'a|b'", "'$HOME'"],
+)
+def test_file_args_needing_quoting_are_rejected(literal: str):
+    from trilogy.parsing.v2.model import HydrationError
+
+    executor = python_source_executor()
+    with pytest.raises(HydrationError, match="cannot be passed on a command line"):
+        executor.parse_text(
+            "key id int;\ndatasource d (id: id) grain (id) "
+            f"file `./fib.py` args ({literal});"
+        )
+
+
+def test_a_url_argument_leaves_the_asset_key_project_relative():
+    from trilogy.execution.state.snapshot import address_type_of, stable_asset_key
+
+    executor = python_source_executor()
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        "file `./fib.py` args ('https://example.com/x');"
     )
+    ds = executor.environment.datasources["d"]
+    root = Path(executor.environment.working_path)
+    assert (
+        stable_asset_key(ds.safe_address, address_type_of(ds), root)
+        == "script::fib.py | https://example.com/x"
+    )
+
+
+@pytest.mark.parametrize("target", ["`./fib.py`", "`./fib.py`:`./out.parquet`"])
+def test_file_args_survive_a_render_round_trip(target: str):
+    from trilogy.parsing.render import Renderer
+
+    header = "key id int;\n"
+    executor = python_source_executor()
+    executor.parse_text(
+        f"{header}datasource d (id: id) grain (id) file {target} args ('a', 3, 1.5);"
+    )
+    rendered = Renderer().to_string(executor.environment.datasources["d"])
+    assert "args ('a', 3, 1.5)" in rendered
+
+    reparsed = python_source_executor()
+    reparsed.parse_text(header + rendered)
+    address = reparsed.environment.datasources["d"].address
+    assert address.script_args == ["a", 3, 1.5]
 
 
 def test_file_args_on_a_data_file_are_rejected():

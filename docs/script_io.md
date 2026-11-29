@@ -141,7 +141,10 @@ datasource belfast_probe (updated_through: updated_through)
 file `../osm_probe.py` args ('USBEL');
 ```
 
-The program reads them as positional arguments and hands the rest to `run`:
+Values are literals that need no shell quoting: non-empty, with no whitespace,
+quotes, backslashes or shell metacharacters. The program reads them as
+positional arguments and hands the rest to `run`. A resident VGI worker gets
+them when it starts, so each set of arguments is a worker of its own:
 
 ```python
 city, *rest = sys.argv[1:]

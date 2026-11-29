@@ -532,6 +532,21 @@ mod tests {
     }
 
     #[test]
+    fn test_file_datasource_address_stops_before_args() {
+        let content = r#"
+            key id int;
+            datasource probe (
+                id: id
+            )
+            grain (id)
+            file `./ingest.py#n` args ('a', 1);
+        "#;
+        let parsed = parse_file(content).unwrap();
+        let ds = &parsed.datasources[0];
+        assert_eq!(ds.address.as_deref(), Some("`./ingest.py#n`"));
+    }
+
+    #[test]
     fn test_file_datasource_read_write_pair() {
         let content = r#"
             key launch_id int;

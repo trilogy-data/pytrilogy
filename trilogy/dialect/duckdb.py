@@ -432,8 +432,13 @@ def vgi_python_requirement() -> str:
         return "vgi-python"
 
 
-def resident_command(location: str, version: str | None = None) -> list[str]:
+def resident_command(
+    location: str, version: str | None = None, static_args: tuple[str, ...] = ()
+) -> list[str]:
     """How to start a source as its own VGI worker (``--vgi``).
+
+    ``static_args`` come first, as in a one-shot run: the program reads them
+    once, at startup.
 
     vgi pools worker processes by their command line, so ``version`` goes on it
     (after ``--vgi``, which is all a served source reads): otherwise a worker for
@@ -442,7 +447,8 @@ def resident_command(location: str, version: str | None = None) -> list[str]:
     from trilogy.dialect.python_source import UV_RUN_PREFIX
     from trilogy.io.errors import VGI_FLAG
 
-    tail = [VGI_FLAG, "--vgi-version", version] if version else [VGI_FLAG]
+    flags = [VGI_FLAG, "--vgi-version", version] if version else [VGI_FLAG]
+    tail = [*static_args, *flags]
     if Path(location).suffix == ".py":
         # The script's own dependencies need not include vgi.
         return [*UV_RUN_PREFIX, "--with", vgi_python_requirement(), location, *tail]
@@ -466,11 +472,12 @@ def source_version(location: str) -> str:
     return "|".join(stamps)
 
 
-def resident_alias(location: str) -> str:
-    """A catalog alias per source *version*: an edited or rebuilt source gets a
-    fresh worker rather than the pooled one still running the old code."""
-    version = source_version(location)
-    digest = hashlib.md5(f"{location}|{version}".encode()).hexdigest()[:12]
+def resident_alias(location: str, static_args: tuple[str, ...] = ()) -> str:
+    """A catalog alias per source *version* and static arguments: an edited or
+    rebuilt source gets a fresh worker rather than the pooled one still running
+    the old code, and each set of arguments is a worker of its own."""
+    identity = "|".join([location, source_version(location), *static_args])
+    digest = hashlib.md5(identity.encode()).hexdigest()[:12]
     return f"{RESIDENT_ALIAS_PREFIX}{digest}"
 
 
@@ -493,7 +500,9 @@ def detach_resident(connection: Any, alias: str) -> None:
 RESIDENT_IDLE_SECONDS = 3600
 
 
-def attach_resident(connection: Any, location: str) -> str | None:
+def attach_resident(
+    connection: Any, location: str, static_args: tuple[str, ...] = ()
+) -> str | None:
     """Attach ``location`` as a pooled worker; its alias, or None if it cannot serve.
 
     Runs on its own side cursor: an attach is database-wide, a failed one must
@@ -503,9 +512,11 @@ def attach_resident(connection: Any, location: str) -> str | None:
     side = duckdb_side_cursor(connection)
     if side is None:
         return None
-    alias = resident_alias(location)
+    alias = resident_alias(location, static_args)
     version = alias.removeprefix(RESIDENT_ALIAS_PREFIX)
-    command = vgi_location(resident_command(location, version), sys.platform == "win32")
+    command = vgi_location(
+        resident_command(location, version, static_args), sys.platform == "win32"
+    )
     escaped = command.replace("'", "''")
     try:
         side.execute(
@@ -812,10 +823,11 @@ class DuckDBDialect(BaseDialect):
             and config.python_datasource_transport == PythonDatasourceTransport.VGI
         )
         # Sources prepare_sources started as their own pooled worker, by
-        # location -> attached alias. Anything absent renders via the bridge.
-        self._residents: dict[str, str] = {}
-        # location -> the version alias that failed to attach; an edit retries.
-        self._not_resident: dict[str, str] = {}
+        # (location, static args) -> attached alias. Anything absent renders via
+        # the bridge.
+        self._residents: dict[tuple[str, tuple[str, ...]], str] = {}
+        # same key -> the version alias that failed to attach; an edit retries.
+        self._not_resident: dict[tuple[str, tuple[str, ...]], str] = {}
         self._bridge_attached = False
         # Resident workers have to be attached before a query references them.
         self.REQUIRES_SOURCE_PREPARATION = self._vgi
@@ -842,11 +854,13 @@ class DuckDBDialect(BaseDialect):
         which is itself attached only once a query needs it.
         """
         programs = list(
-            dict.fromkeys(a.location for a in addresses if a.type.is_program)
+            dict.fromkeys(
+                (a.location, a.static_args) for a in addresses if a.type.is_program
+            )
         )
         # Re-checked per query, so a source edited under a running server is
         # served by a fresh worker (or retried, if it failed) from the next query on.
-        versions = {p: resident_alias(p) for p in programs}
+        versions = {p: resident_alias(*p) for p in programs}
         pending = [
             p
             for p in programs
@@ -854,16 +868,15 @@ class DuckDBDialect(BaseDialect):
         ]
         if pending:
             with ThreadPoolExecutor(max_workers=min(len(pending), 8)) as pool:
-                aliases = list(
-                    pool.map(partial(attach_resident, executor.connection), pending)
-                )
-            for location, alias in zip(pending, aliases):
-                superseded = self._residents.pop(location, None)
-                self._not_resident.pop(location, None)
+                attach = partial(attach_resident, executor.connection)
+                aliases = list(pool.map(attach, *zip(*pending)))
+            for program, alias in zip(pending, aliases):
+                superseded = self._residents.pop(program, None)
+                self._not_resident.pop(program, None)
                 if alias is None:
-                    self._not_resident[location] = versions[location]
+                    self._not_resident[program] = versions[program]
                 else:
-                    self._residents[location] = alias
+                    self._residents[program] = alias
                 if superseded is not None and superseded != alias:
                     detach_resident(executor.connection, superseded)
         if not self._bridge_attached and any(p in self._not_resident for p in programs):
@@ -951,19 +964,23 @@ class DuckDBDialect(BaseDialect):
                 self.staging.prepare_executor_subdir(self.instance_id)
             from trilogy.dialect.source_pushdown import render_args
 
-            args = " ".join(filter(None, [address.source_args, render_args(request)]))
+            pushdown = render_args(request)
+            args = " ".join(filter(None, [address.source_args, pushdown]))
             if self._vgi:
-                escaped = args.replace("'", "''")
-                alias = self._residents.get(address.location)
+                alias = self._residents.get((address.location, address.static_args))
                 if alias is not None:
+                    # A resident got its static args when it was launched.
+                    call = " ".join(filter(None, [address.source_selector, pushdown]))
+                    escaped = call.replace("'", "''")
                     return f"{alias}.main.source('{escaped}')"
+                escaped = args.replace("'", "''")
                 return f"{VGI_CATALOG}.main.script('{address.location}', '{escaped}')"
             if not args:
                 return f"uv_run('{address.location}')"
             # Filter tokens are single-quoted for the shell (see
             # source_pushdown.render_args), so the SQL literal doubles them.
             # Everything else render_args emits is already SQL-safe; see
-            # source_pushdown._is_transport_safe.
+            # source_pushdown.is_transport_safe.
             escaped = args.replace("'", "''")
             return f"uv_run('{address.location}', args := '{escaped}')"
         if address.type == AddressType.SQL:
