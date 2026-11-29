@@ -171,7 +171,9 @@ What is left of 2.1:
   gated group drops no row a filter over the rows keeps when that filter is
   null-rejecting on a column only the group provides
   (`_padding_rejected`), and a source not emitting a key binds none of
-  it. The rule fires 13 times: 10 are its own post-multi-node work (7
+  it. A merge whose consumers, re-resolved over it, stop pairing on one key
+  narrows on the keys they still reject instead of being barred from the
+  consumer channel (`consumer_proofs._capped`). The rule fires 13 times: 10 are its own post-multi-node work (7
   hand-built CTEs, 3 optimizer-built joins) and 3 are planner debt, none
   of them a modeling-suite shape: 185880 (an undeclared summary cover, a
   model fact no planner proof supplies; see seam 44) and the 2 split-key

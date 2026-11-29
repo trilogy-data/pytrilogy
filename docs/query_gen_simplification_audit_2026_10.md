@@ -3570,12 +3570,23 @@ election, not the padded fallback.
 
     - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
       included): 15 firings to 13, both of 152426's gone (planned INNER on
-      both models, the final RIGHT too), and no firing is new. SQLCAP_SUMMARY
-      Corpus (206 statements, tpc-ds aggregates included): 0 moved.
+      both models, the final RIGHT too), and no firing is new. Suite capture
+      (`sqlcap`, `PYTHONHASHSEED=0`, distinct SQL per test): 20 tests
+      narrower, none wider. They are the law and shape cases of this class
+      (152426, filters 63406, 120789 and 130215, expressions 321, spellings
+      13164 and 878, compositions 18629, each on both models where both
+      run; sweep filters query74; `test_two_facts_at_one_grain`), a partial
+      key assembly shape (5 outer joins to 4), and law 204 (above). Each
+      outer join goes INNER and some lose a `coalesce`; every one asserts
+      its rows. The `test_dashboard_queries` moves are the `@cache` on
+      `compiled`: which worker compiled a query alone first. The cap fires
+      in 6 dimension-chain laws; in 5 it caps to no key, as the bar did,
+      and their SQL is unchanged. Corpus (206 statements, tpc-ds aggregates
+      included): 0 moved.
 
     Gates, against `40702c6`: corpus 0 moved; fuzzer 522/522; suite: the
-    same 25 credential-bound failures as `main` (54,574 passed), and no
-    test changes outcome.
+    same 25 credential-bound failures as `main`, and no test changes
+    outcome.
 
     **What is left.** The rule fires 13 times. 10 are its own work (7
     hand-built CTEs in `test_value_set_join_upgrade`, 3 optimizer-built
