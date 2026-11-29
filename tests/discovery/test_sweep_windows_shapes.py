@@ -255,6 +255,16 @@ SHAPES = [
         ),
         [("A", "b", 1), ("B", "b", 2), ("B", "o", 1)],
     ),
+    # a window beside the WHERE's host, not below it, numbers the kept rows
+    # (415104): only A's Ulmus averages to NULL
+    (
+        (
+            "select tree_id, max(height) by city, tree_form as v1, row_number()"
+            " over (order by tree_id) as v2 where avg(height) by city, species"
+            " is null;"
+        ),
+        [("a4", None, 1)],
+    ),
 ]
 
 
