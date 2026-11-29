@@ -4,6 +4,8 @@ name: WASM wheel (experimental)
 on:
   push:
     branches: [main]
+  pull_request:
+    paths: ['.github/workflows/wasm-wheel.yml']
 
 jobs:
   build-pyemscripten:
@@ -59,10 +61,14 @@ jobs:
     - name: Create Pyodide venv and install wheel
       run: |
         pyodide venv .venv-pyodide
-        .venv-pyodide/bin/pip install --find-links dist pytrilogy
+        # Install the built file: PyPI carries a same-named wheel for the released
+        # version, which pip would otherwise pick over --find-links.
+        .venv-pyodide/bin/pip install dist/pytrilogy-*.whl
     - name: Smoke test - import and parse
+      # Outside the checkout, so trilogy imports from the installed wheel.
+      working-directory: ${{ runner.temp }}
       run: |
-        .venv-pyodide/bin/python -c "
+        "$GITHUB_WORKSPACE/.venv-pyodide/bin/python" -c "
         import _preql_import_resolver
         from trilogy import parse
         env, stmts = parse('const x <- 5; select x + 1 -> y;')
@@ -70,8 +76,10 @@ jobs:
         print('parse ok')
         "
     - name: Smoke test - execute against duckdb
+      # Outside the checkout, so trilogy imports from the installed wheel.
+      working-directory: ${{ runner.temp }}
       run: |
-        .venv-pyodide/bin/python -c "
+        "$GITHUB_WORKSPACE/.venv-pyodide/bin/python" -c "
         from trilogy import Dialects
         exec = Dialects.DUCK_DB.default_executor()
         rows = exec.execute_text('select 1+1 -> two;')[0].fetchall()
