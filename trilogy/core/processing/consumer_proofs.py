@@ -58,6 +58,7 @@ from trilogy.core.models.execute import (
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     concepts_implied_non_null,
+    decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
     opaque_binding_addresses,
@@ -100,13 +101,15 @@ class ConsumerProofs:
     columns its consumers read off it alone; ``keys``, the columns a
     consumer's join equality reads (`join_rejections`), each True where it
     matches only the concept's own values; ``nonzero``, the columns it rejects
-    at 0 (`zero_rejections`)."""
+    at 0 (`zero_rejections`); ``atoms``, the filter atoms it applies to the
+    merge's rows themselves, which a gated join narrows on (`_gated_keys`)."""
 
     proofs: frozenset[str] = frozenset()
     side_proofs: frozenset[str] = frozenset()
     or_groups: OrGroups = ()
     keys: Mapping[str, bool] = field(default_factory=dict)
     nonzero: frozenset[str] = frozenset()
+    atoms: tuple[BoolExpr, ...] = ()
 
     @classmethod
     def of(cls, condition: BoolExpr | None) -> ConsumerProofs:
@@ -118,6 +121,7 @@ class ConsumerProofs:
             frozenset(gather_non_null_proofs(condition)),
             tuple(tuple(frozenset(d) for d in group) for group in groups),
             nonzero=frozenset(zero_rejections(condition)),
+            atoms=tuple(decompose_condition(condition)),
         )
 
     def __bool__(self) -> bool:
@@ -127,6 +131,7 @@ class ConsumerProofs:
             or self.or_groups
             or self.keys
             or self.nonzero
+            or self.atoms
         )
 
     def __or__(self, other: ConsumerProofs) -> ConsumerProofs:
@@ -140,6 +145,7 @@ class ConsumerProofs:
                 for k in self.keys.keys() | other.keys.keys()
             },
             self.nonzero | other.nonzero,
+            self.atoms + tuple(a for a in other.atoms if a not in self.atoms),
         )
 
     def __and__(self, other: ConsumerProofs) -> ConsumerProofs:
@@ -152,6 +158,7 @@ class ConsumerProofs:
                 for k in self.keys.keys() & other.keys.keys()
             },
             self.nonzero & other.nonzero,
+            tuple(a for a in self.atoms if a in other.atoms),
         )
 
     def restrict(self, addresses: set[str]) -> ConsumerProofs:
@@ -163,14 +170,20 @@ class ConsumerProofs:
             tuple(g for g in groups if all(g)),
             {k: own for k, own in self.keys.items() if k in addresses},
             self.nonzero & addresses,
+            tuple(
+                a
+                for a in self.atoms
+                if {c.address for c in a.concept_arguments} <= addresses
+            ),
         )
 
     def covers(self, other: ConsumerProofs) -> bool:
-        """Every key ``other`` rejects, this rejects at least as strictly."""
+        """Every key ``other`` rejects, this rejects at least as strictly, and
+        every atom it applies, this applies too."""
         return all(
             k in self.keys and (self.keys[k] or not own)
             for k, own in other.keys.items()
-        )
+        ) and all(a in self.atoms for a in other.atoms)
 
 
 def _passes_rows(node: StrategyNode) -> bool:
@@ -764,7 +777,10 @@ def _propagate(
                         own | computed_inputs(parent, own)
                     )
                 if passed and (where := group_filter(node, forward)) is not None:
-                    given |= ConsumerProofs.of(where).restrict(readable)
+                    # rejects as a WHERE, but no node applies it to the rows
+                    given |= replace(ConsumerProofs.of(where), atoms=()).restrict(
+                        readable
+                    )
                 if barred is not None:
                     given |= ConsumerProofs(keys=join_rejections(node, parent))
                 prior = gives.get(pident)

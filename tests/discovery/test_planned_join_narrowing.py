@@ -387,3 +387,34 @@ def test_a_join_onto_a_left_joined_pair_reads_its_lead():
     decides the join, whatever `dsup` holds."""
     planned = _planned(MODEL_MERGED_MEMBER, "select k, dim_val, fact_val, sup_val;")
     assert planned == {JoinType.LEFT_OUTER}
+
+
+HACKERNEWS = Path(__file__).parents[1] / "modeling" / "hackernews"
+
+
+def test_a_gate_its_consumer_applies_pairs_inner_with_the_totals_it_gates():
+    """The per-root count reads the posts the WHERE on the root's year and
+    title passes; the root rows beside it are unfiltered, and a filter node
+    above the merge applies that WHERE. Each root row passing it has a
+    count, and each count is a root's, so the merge pairs them INNER."""
+    env = Environment(working_path=HACKERNEWS)
+    _, statements = env.parse((HACKERNEWS / "adhoc05.preql").read_text())
+    planned = {jt for _, jt in _join_types(get_query_datasources(env, statements[-1]))}
+    assert planned == {JoinType.INNER}
+
+
+def test_a_filtered_group_pairs_inner_with_the_table_it_reads():
+    """The per-species averages read the species off `enrichment` past the
+    WHERE; the lookup of each species' `tree_form` reads every `enrichment`
+    row. Each average's species is a lookup row, so it joins INNER."""
+    query = (
+        "select species, sum(height) by tree_form as v0, avg(height) as v1 "
+        "where coalesce(tree_form, 'none') = 'none'"
+    )
+    assert _planned(SWEEP_MODEL, query + ";") == {JoinType.INNER}
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(SWEEP_MODEL))
+        .execute_query(query + " order by species;")
+        .fetchall()
+    )
+    assert rows == [("Ulmus", None, None)]

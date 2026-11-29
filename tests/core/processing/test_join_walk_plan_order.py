@@ -680,3 +680,64 @@ def test_a_matched_stream_whose_lead_was_padded_widens():
     ]
     jr.ensure_content_preservation(joins)
     assert joins[2].type == JoinType.FULL
+
+
+def _equated_lead_stream(
+    matched: bool = True, **filtered
+) -> tuple[list[str], list[JoinOrderOutput], JoinFacts]:
+    """`rows` INNER joined onto `scan` on `k`, then `filtered`, a copy of
+    `rows` past filters it skipped, joined onto both on `k`."""
+    joins = [
+        JoinOrderOutput(
+            right="rows",
+            type=JoinType.INNER,
+            keys={"scan": {"k"}},
+            matched_left=matched,
+            matched_right=matched,
+        )
+    ]
+    facts = JoinFacts(
+        sides={
+            "scan": SideFacts(),
+            "rows": SideFacts(),
+            "filtered": SideFacts(**filtered),
+        },
+        gated_covered=frozenset({("rows", "filtered", "k")}),
+    )
+    return ["scan", "rows"], joins, facts
+
+
+def test_a_filtered_copy_is_within_its_intact_rows_through_an_equated_lead():
+    walked, joins, facts = _equated_lead_stream()
+    assert jr._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+
+
+def test_a_filtered_copy_is_not_within_rows_a_join_thinned():
+    walked, joins, facts = _equated_lead_stream(matched=False)
+    assert not jr._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+
+
+def test_a_filtered_copy_nulling_the_key_is_not_within_its_rows():
+    walked, joins, facts = _equated_lead_stream(nullables=frozenset({"k"}))
+    assert not jr._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+
+
+@pytest.mark.parametrize(
+    "gated, expected",
+    [(True, JoinType.INNER), (False, JoinType.LEFT_OUTER)],
+    ids=["gated_both_ways", "within_only"],
+)
+def test_a_gated_join_onto_equated_lefts_narrows_on_their_lead(
+    gated, expected, monkeypatch
+):
+    monkeypatch.setattr(
+        jr,
+        "_gated_keys",
+        lambda left, right, keys, sub_is_left, *_: gated and sub_is_left,
+    )
+    walked, joins, facts = _equated_lead_stream()
+    join = JoinOrderOutput(
+        right="filtered", type=JoinType.FULL, keys={"scan": {"k"}, "rows": {"k"}}
+    )
+    jr._narrow_gated(join, walked, joins, facts)
+    assert join.type == expected

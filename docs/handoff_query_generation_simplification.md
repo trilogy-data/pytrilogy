@@ -155,9 +155,17 @@ What is left of 2.1:
   and under ties the optimizer's narrowing dropped a rank. The optimizer
   now refuses that shortcut on an EQUAL or `union join` key, as the
   planner does, and q44 keeps the planner's RIGHT join. The directional
-  half is closed: its 2 remaining firings are hand-built CTEs. The rule now
-  fires 18 times over the whole suite: 11 are its own post-multi-node work
-  and 7 are planner debt, all equivalence firings, none of them a
+  half is closed: its 2 remaining firings are hand-built CTEs. Seam 42
+  plans hackernews adhoc05, which the census had put among the
+  optimizer-built joins: a gate a consumer applies above the merge now
+  narrows the gated join as the merge's own WHERE does
+  (`ConsumerProofs.atoms`), and a gated join onto INNER-equated lefts
+  reads its lead, both ways. A filtered read is within an unfiltered read
+  of the same table (`_within_stream`), the gap seam 36 named, which
+  narrows 24 law and dashboard plans the optimizer never narrowed. The
+  rule now fires 17 times over the whole suite: 10 are its own
+  post-multi-node work (7 hand-built CTEs, 3 optimizer-built joins) and 7
+  are planner debt, all equivalence firings, none of them a
   modeling-suite shape.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
