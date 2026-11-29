@@ -294,6 +294,9 @@ class CTE:
             raise NotImplementedError(
                 "Multiple join derived concepts not yet supported."
             )
+        # Own the list: callers pass a node's or a source's, which the
+        # optimizers grow in place.
+        self.output_columns = assume_unique(list(self.output_columns))
 
     @classmethod
     def from_datasource(cls, datasource: BuildDatasource) -> DatasourceCTE:
@@ -1774,6 +1777,10 @@ class QueryDatasource:
             if pairing in unique_pairs:
                 raise SyntaxError(f"Duplicate join {join!s}")
             unique_pairs.add(pairing)
+        # Own the lists: a node hands over its own on every resolve and keeps
+        # growing them, which would rewrite every earlier resolution.
+        self.input_concepts = assume_unique(list(self.input_concepts))
+        self.output_concepts = assume_unique(list(self.output_concepts))
         self._fold_inferred_nullables()
         self.zero_filled = zero_filled_counts(
             self.output_concepts,

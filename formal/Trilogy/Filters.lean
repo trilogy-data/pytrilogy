@@ -1173,4 +1173,58 @@ theorem gate_keys_carry_its_row_columns :
     ((trees.filter (·.1 == 0)).map atom).eraseDups = [true, false] := by
   decide
 
+/-- `select species, height ? city in (city ? tree_form = 'linden') as v0,
+max(height ? tree_id in (<set>)) as v2 where tree_form = 'broadleaf' and city
+in (city ? tree_form = 'linden')`: B has the linden, so the WHERE keeps its
+broadleaf b1 alone, and over the kept rows no city holds a linden: `v0` is
+NULL. The planner carried `v0` as a join key onto the `v2` filter's rows,
+which probe the WHERE's set by the same address, and showed b1's 7
+(`carried_key_reads_kept_set`, 357526). Trees are `(city, form)`: A 0, B 1;
+broadleaf 0, linden 1, none 2. -/
+theorem carried_key_reads_kept_set :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 0), (0, 2), (1, 0), (1, 1)]
+    let lindens (rows : List (Nat × Nat)) := ((rows.filter (·.2 == 1)).map (·.1)).eraseDups
+    let kept := trees.filter fun r => r.2 == 0 && (lindens trees).contains r.1
+    kept = [(1, 0)] ∧ lindens trees = [1] ∧ lindens kept = [] := by
+  decide
+
+/-- `select tree_id, (count(tree_id) by tree_form) ? (sum(height) by city,
+species <= 6) as v0, count(tree_id ? species != 'Tilia') as v2 where
+max(height) by tree_form is not null`: the filter is a value of the `city,
+species` groups, and B's Acer sums to 7, so b1's `v0` is NULL where A's Acers
+show 4. The filter's node held both keys, but its group claimed the select's
+`tree_id`, which it cannot show, so the rows were paired on `species` alone and
+b1 showed twice (`built_filter_keys_its_groups`, 324222). Trees are `(city,
+species, height)`: A 0, B 1; Acer 0, Quercus 1, Ulmus 2, Tilia 3; 0 for no
+height. -/
+theorem built_filter_keys_its_groups :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let sum (c s : Nat) :=
+      ((trees.filter fun t => t.1 == c && t.2.1 == s).map (·.2.2)).foldl (· + ·) 0
+    let groups := (trees.map fun t => (t.1, t.2.1)).eraseDups
+    let b1 := (1, 0)
+    sum 1 0 = 7 ∧ sum 0 0 = 3 ∧
+      (groups.filter fun g => g.2 == b1.2).length = 2 ∧
+      (groups.filter fun g => g == b1).length = 1 := by
+  decide
+
+/-- `select height > 2 as big, (count(tree_id) by big) ? avg(height) by * > 1
+as v0, tree_form ? min(height) by species < max(height) by species as v1`: the
+first filter is a value of the `big` groups (its condition is a total), the
+second of the species. Only the Acers' heights differ, so only they show
+broadleaf, and the one tree not over 2, the Tilia, shows none. Nothing told
+the planner `big` determines `v0`, so the tree rows that pair both were no
+lookup, no bridge was elected, and the filters were crossed on nothing: `(false,
+broadleaf)` showed (`filter_value_keyed_by_reads`, 296704; 261807). Trees are
+`(big, broadleaf shown)`, `big` 0 false, 1 true, 2 unknown. -/
+theorem filter_value_keyed_by_reads :
+    let trees : List (Nat × Bool) :=
+      [(1, true), (2, true), (1, false), (2, false), (1, true), (0, false)]
+    let bigs := (trees.map (·.1)).eraseDups
+    let shown := (trees.map (·.2)).eraseDups
+    let crossed := bigs.flatMap fun b => shown.map fun v => (b, v)
+    crossed.contains (0, true) ∧ !(trees.contains (0, true)) := by
+  decide
+
 end Trilogy.Filters
