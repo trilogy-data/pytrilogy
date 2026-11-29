@@ -3541,12 +3541,27 @@ election, not the padded fallback.
       may lack) no longer voids the key: the pair's group is the kept
       side's tables alone, never the union (the thinned side's tables lost
       rows). Both thinned still proves nothing.
+    - **A reader that stops pairing on a key keeps the narrowing its other
+      keys give (`consumer_proofs._capped`).** The cover above is sound but
+      moved one plan wider (dimension-chain law 204): a merge narrowed
+      under its consumers' INNER on `id` and on `tail_num` re-resolves the
+      reader over it, which now proves `tail_num` covered and stops pairing
+      on it. `_failing_keys` saw a narrowing whose key went away, and the
+      channel barred the merge outright (FULL and LEFT), though the INNER
+      on `id` rejects the same padding. A failing merge now first narrows
+      again on the join keys its consumers still reject of what it took
+      (each cap only shrinks, so the loop ends; `_failing_keys` still checks
+      the plan that results), and is barred only when no cap shrinks. Law
+      204 plans RIGHT and INNER as on `main`, and its final LEFT onto every
+      tail drops (no row is lost: the law's rows are the flights').
 
     Pinned (red on `main`): `tests/discovery/test_planned_join_narrowing.py`
     `test_a_lookup_beside_a_gated_group_pairs_inner_under_a_gate_on_the_group`
     (152426 reduced to its WHERE; the same shape under `is null or ...`,
     which passes a NULL, keeps its outer join) and `..._keeps_the_gated_rows`
-    (its rows). Unit rows in `tests/core/processing/test_equated_binders.py`:
+    (its rows), and
+    `test_a_reader_proving_a_key_covered_keeps_the_narrowing_its_other_keys_give`
+    (law 204). Unit rows in `tests/core/processing/test_equated_binders.py`:
     the gate on the lookup's column, a NULL-passing gate, an OR with an atom
     on the rows' own column, a gate on the rows' column, and the thinned
     side beside a kept one (which `main`'s

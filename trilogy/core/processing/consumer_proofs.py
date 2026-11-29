@@ -544,8 +544,10 @@ def narrow_for_consumers(root: StrategyNode) -> None:
     what it took from them, or a re-resolved node keeps a parent's rows it
     dropped before (`_widened`), each merge whose joins grew is held to the
     types it planned (`_pin_join_types`) and the plan narrowed again. Where
-    none can be held, the merges to blame are barred from the channel; if no
-    keyed merge is to blame, the channel is dropped wholesale."""
+    none can be held, a merge whose consumers still reject part of what it
+    took narrows on that part alone (`_capped`), and failing that the merges
+    to blame are barred from the channel; if no keyed merge is to blame, the
+    channel is dropped wholesale."""
     nodes = _walk(root)
     order = _consumers_first(nodes)
     if order is None:
@@ -559,15 +561,19 @@ def narrow_for_consumers(root: StrategyNode) -> None:
     kept = {id(node): _Kept.of(node) for node in nodes}
     planned = {id(node): _join_sequence(node) for node in nodes}
     barred: set[int] = set()
+    caps: dict[int, dict[str, bool]] = {}
     while True:
-        _narrow(nodes, order, by_ident, ident_of, barred, saved)
+        _narrow(nodes, order, by_ident, ident_of, barred, saved, caps)
         grown = [n for n in nodes if _Kept.of(n).typed - kept[id(n)].typed]
-        failing = _failing_keys(order, by_ident, ident_of) | _widened(nodes, kept)
+        still = _failing_keys(order, by_ident, ident_of)
+        failing = set(still) | _widened(nodes, kept)
         if not failing:
             return
         for state in saved:
             state.restore()
         if _pin_join_types(grown, planned):
+            continue
+        if failing == set(still) and _capped(caps, still):
             continue
         if failing <= barred:
             break
@@ -674,15 +680,17 @@ def _narrow(
     ident_of: dict[int, str],
     barred: set[int] | None,
     saved: list[_State],
+    caps: Mapping[int, Mapping[str, bool]] | None = None,
 ) -> None:
     """Narrow to a fixpoint; with ``barred`` None, on WHERE proofs alone,
-    else on join keys too, but for the merges it names. Consumers are read before the merges under them
+    else on join keys too, but for the merges it names, and each merge
+    ``caps`` names on no join key but those it caps. Consumers are read before the merges under them
     narrow, and a narrowing can make a consumer reject more: a key its other
     side no longer pads pairs on plain ``=``, which rejects the NULL a merge
     below pads it with."""
     for _ in range(len(nodes)):
         narrowed: set[int] = set()
-        _propagate(order, by_ident, ident_of, barred, narrowed)
+        _propagate(order, by_ident, ident_of, barred, narrowed, caps)
         if not narrowed:
             return
         _rebuild(nodes, narrowed, saved)
@@ -724,6 +732,7 @@ def _propagate(
     ident_of: dict[int, str],
     barred: set[int] | None,
     narrowed: set[int] | None,
+    caps: Mapping[int, Mapping[str, bool]] | None = None,
 ) -> dict[str, ConsumerProofs]:
     """What every consumer of each relation rejects, consumers first; join
     keys only with ``barred`` given. With ``narrowed``, each outer-joining
@@ -743,6 +752,13 @@ def _propagate(
             take = (
                 replace(here, keys={}) if barred is None or id(node) in barred else here
             )
+            if caps and (cap := caps.get(id(node))) is not None:
+                take = replace(
+                    take,
+                    keys={
+                        k: own and cap[k] for k, own in take.keys.items() if k in cap
+                    },
+                )
             if (
                 narrowed is not None
                 and take
@@ -807,17 +823,38 @@ def _failing_keys(
     order: list[str],
     by_ident: dict[str, list[StrategyNode]],
     ident_of: dict[int, str],
-) -> set[int]:
+) -> dict[int, ConsumerProofs]:
     """The narrowed merges whose consumers, as rebuilt, stopped rejecting a
-    key they took."""
+    key they took, each with what they still reject of it."""
     received = _propagate(order, by_ident, ident_of, set(), None)
-    out: set[int] = set()
+    out: dict[int, ConsumerProofs] = {}
     for ident, group in by_ident.items():
         now = received.get(ident, ConsumerProofs())
         for node in group:
             took = node.consumer_proofs if isinstance(node, MergeNode) else None
             if took is not None and not now.covers(took):
-                out.add(id(node))
+                out[id(node)] = now & took
+    return out
+
+
+def _capped(
+    caps: dict[int, dict[str, bool]], still: Mapping[int, ConsumerProofs]
+) -> bool:
+    """Cap each failing merge's join keys at those its consumers still
+    reject of what it took: a re-resolved reader can stop pairing on a key
+    the narrowing made it prove covered, while the keys it still pairs on
+    reject the same padding. Whether any cap shrank; caps only shrink, so
+    this ends."""
+    out = False
+    for node, now in still.items():
+        cap = dict(now.keys)
+        if node in caps:
+            cap = {
+                k: own and caps[node][k] for k, own in cap.items() if k in caps[node]
+            }
+        if caps.get(node) != cap:
+            caps[node] = cap
+            out = True
     return out
 
 

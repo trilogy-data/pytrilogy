@@ -2,6 +2,7 @@
 upgrade narrowed before (handoff 2.1 step 4): read off the planned
 `QueryDatasource`, before any optimizer phase runs."""
 
+import random
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from tests.core.processing.test_keyed_class_beside_trees import MODEL as TREES_M
 from tests.core.processing.test_keyed_class_beside_trees import _statement
 from tests.core.processing.test_v4_root_partition import _MODEL as ROOT_MODEL
 from tests.core.processing.test_v4_root_partition import _REV, _REV_KEYS
-from tests.discovery.test_dimension_chain_oracle_laws import UNFLOWN
+from tests.discovery.test_dimension_chain_oracle_laws import UNFLOWN, _draw
 from tests.discovery.test_oracle_sweep_laws import BASE as SWEEP_MODEL
 from tests.discovery.test_summary_cover_laws import BASE as SUMMARY_BASE
 from tests.discovery.test_summary_cover_laws import SUMMARY
@@ -488,3 +489,14 @@ def test_a_lookup_beside_a_gated_group_keeps_the_gated_rows():
         ("B", "broadleaf", None),
         ("B", "linden", None),
     ]
+
+
+def test_a_reader_proving_a_key_covered_keeps_the_narrowing_its_other_keys_give():
+    """Narrowed under the INNER on `id` and on `tail_num`, the merge below
+    re-resolves the reader over it, which now proves `tail_num` covered and
+    stops pairing on it. The INNER on `id` still rejects the same padding, so
+    the merge keeps its narrowing (RIGHT, INNER) on `id` alone instead of
+    planning FULL and LEFT."""
+    text, _ = _draw(random.Random(204))
+    query = "select airport_name, tail_num, sum(group(seats) by id) as s;"
+    assert _planned(text, query) == {JoinType.RIGHT_OUTER, JoinType.INNER}
