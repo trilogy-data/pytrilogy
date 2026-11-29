@@ -13,12 +13,12 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.547.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.548.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
 group key of aggregates and windows, in a HAVING) to 380,000; the PR of each
-round holds its sweep totals. `filters` has 5 `OPEN` seeds (area 4b),
+round holds its sweep totals. `filters` has 3 `OPEN` seeds (area 4b),
 `windows` 14 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
 
@@ -255,6 +255,13 @@ or fix their planning beyond keeping existing tests green.
 - A refusal can be load-bearing, and a validation that rejects a shape hides
   the plans behind it: probe the explicit spelling of what a rewrite outputs.
 - Helper names collide in `strategy_builder.py`; grep before naming.
+- A dedupe is also a copy: dropping a "redundant" `unique()` in a
+  constructor shared a node's lists with every resolution of it (0dc73d5).
+  Bisect a regression by commit, then by file, before reading the planner.
+- A true fact is not a free one: the FD "a filter is a value of what it
+  reads" in the global closure cost 2,700 joins over 40,000 queries (a
+  filter turned into a lookup read twice); scoped to the pairing test that
+  needed it, 29.
 - New obligation kinds go into Rust too (`network_search.rs`, its `Kind`
   rank, and the parity cases of `test_v4_network_search.py`).
 
@@ -790,15 +797,22 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     replaces main's `on 1=1` cross join; keep it. The 0.3.545 lead (two scans
     of trees, 9374 and others) stands: `MergeTwinScans._read` rejects a
     DatasourceCTE with an existence-only parent, and the twin is a plain CTE.
-  - A select filter wired to the WHERE's set where two memberships are
-    present (357526); a window or HAVING fanning out (324222, 354330).
-  - A filter built over its aggregate's groups, paired on nothing, `FULL
-    JOIN on 1=1` (296704, as 204389); a set's filter planned alone reads
-    unfiltered rows (281660); 261807 (0.3.545) stands.
-  - Main broke 25 queries between 1641b53 and 8692e1d (`Missing source map
-    entry`, a window or derived key the merge's source map lacks): 56748,
-    109993, 133070, 148003, 179018, 209818, 214459, 241222, 271064, 282954,
-    293096, 337693, 352942, 370184. The branch raises on them too.
+  - Fixed in 0.3.548: main's 25 `Missing source map entry` raises (0dc73d5
+    dropped the copies that kept a resolution's lists its own), 357526,
+    296704, 261807, and `OPEN`'s 5381 and 91381.
+  - Duplicated rows: a filter over `city, species` groups claims the
+    select's `tree_id`, which its node cannot show, and FINAL pairs it on
+    `species` alone (324222, `built_filter_keys_its_groups`; 354330 likewise).
+    Two fixes worked and were dropped: passing `built` to `_merge_plan`
+    broke 57 of 0-20,000 (a side narrowed to its built columns can no longer
+    be widened to a planned key: `Missing source reference to tree_id`), and
+    adding a built filter's ROOT keys to its identity broke 6 more. Fix at
+    the carry: a planned key the side cannot be widened to is dropped from
+    the join silently.
+  - A set's filter planned alone reads unfiltered rows (281660): under an OR
+    WHERE the set's aggregates read the gated rows but its own rows come off
+    the ungated scan; the group graph wires it to the gated root, so the
+    re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and
