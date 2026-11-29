@@ -3440,6 +3440,76 @@ election, not the padded fallback.
     of the same merge supplies), and the 2 split-key gates waiting on the
     padding-NULL question.
 
+43. **A group of the gated rows beside them (landed; seam 2, the
+    different-streams class).** Seam 37 traced 4104: one side groups the
+    gated rows by `tree_form`; the other joins those same rows to their own
+    per-species counts (`count(tree_id)` grouped below `by tree_form`) and
+    then to the city gate. The species join may drop a row the gate keeps,
+    unless the gate restores it: "a proof about two joins together that no
+    per-join flag carries". It is one fact about the source, not the two
+    joins: the counts are a group of the very rows beside them.
+    - **A group of the source's own rows (`_regroups_own_rows`).** A join
+      INNER onto a group whose input (`_group_rows`: past SELECT filters
+      only, never a group's own condition, which may read its aggregates)
+      is the source's other sides joined the same way, all INNER
+      (`_inner_shape`), on the group's keys read off the same side. A row
+      of the source passing the group's filters is a row the group read,
+      so its key is the group's; and each group row is the key of such a
+      row. Neither side's rows are dropped but by those filters. So the
+      claim holds only under them: `_equated_binders` carries the row
+      filters a SELECT above applies (`applied`) down to the merge, and
+      the group's filters must all be among them. A NULL key pairs only
+      null-safely.
+    - **Lookups that keep every row (`_row_aliases`).** Without the WHERE on
+      `tree_form`, the rows beside the counts are `trees` INNER
+      `enrichment` (matched both ways), the counts' rows bare `trees`. A
+      merge of the group's own side with lookups that keep each of its
+      rows and filter none stands for that side. Sides are compared by
+      `QueryDatasource.shape`, not `identifier`, which omits join types.
+    - **The group binds nothing new.** The counts read `tree_form` off the
+      same tables as the rows beside them, through a join on `species`, so
+      `_equated_binders` saw two binder groups. A regroup's binders that the
+      other sides already hold are dropped. `_matched_kept` takes the
+      regroups as matched both ways.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_a_group_of_the_gated_rows_beside_them_drops_no_row_the_gate_keeps`
+    (4104's shape, and one without the WHERE on `tree_form` that `main`
+    planned FULL and LEFT and the optimizer never narrowed) and
+    `..._keeps_the_gated_rows` (its rows). Unit rows:
+    `tests/core/processing/test_equated_binders.py` (the regroup under and
+    without its filters; a group of other rows).
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 17 firings to 15. 4104 is planned INNER on both models, and
+      no firing is new. Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): 4
+      tests change a join type or `coalesce` count, none wider: expressions
+      law 4104 and compositions law 30, each in both models (a LEFT to
+      INNER, and in 4104 a count's `coalesce(..., 0)` fewer). The optimizer
+      never narrowed the final LEFT in either, so their final SQL changes;
+      each asserts its rows. Another 15 tpc-ds tests compile a different
+      number of statements per worker (same distinct SQL); the other moves
+      are seam 37's capture noise. Corpus (204 statements, tpc-ds
+      aggregates included): 0 moved.
+
+    Gates, against `d8ff777`: corpus 0 moved; fuzzer 522/522; suite: the
+    same 25 credential-bound failures as `main`, and no test changes
+    outcome.
+
+    **What is left.** The rule fires 15 times. 10 are its own work, as in
+    seam 42. The planner's debt is 5:
+    - **Different streams (3 firings)**: 152426 (both models) and 185880
+      (summary). Traced on 152426: the `tree_form` side is the filtered
+      `(city, species)` group INNER the unfiltered `(city, species)` lookup
+      of `tree_form`, so the lookup, the only binder, drops rows; its
+      surviving rows are those whose keys the filtered group holds. A proof
+      needs the filters read as facts of those keys (each atom a function of
+      `(city, species)` or a total), which no binder group carries.
+      185880 pairs a `tree_summary` read with a `trees` read on `(city,
+      species)`: it needs the summary to hold every pair `trees` does,
+      which the model does not declare.
+    - **Split-key gates (2)**, unchanged: the padding-NULL question.
+
 ## Gate used
 
 ```
