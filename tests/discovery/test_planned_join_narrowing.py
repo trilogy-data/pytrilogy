@@ -418,3 +418,43 @@ def test_a_filtered_group_pairs_inner_with_the_table_it_reads():
         .fetchall()
     )
     assert rows == [("Ulmus", None, None)]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "count(tree_id) by city > 2",
+        "count_distinct(tag) by city >= 2 and coalesce(tree_form, 'none') = 'none'",
+    ],
+)
+def test_a_group_of_the_gated_rows_beside_them_drops_no_row_the_gate_keeps(
+    where: str,
+):
+    """`count(tree_id) by tree_form` reads the gated rows joined to their own
+    per-species counts: a gated row's species is one the counts were grouped
+    from, so that join drops only rows the gate drops, and its `tree_form`s
+    are those of the gated rows `sum(height) by tree_form` reads. The two
+    pair INNER, as do the species rows beside them."""
+    query = (
+        "select species, sum(height) by tree_form / count(tree_id) by tree_form "
+        f"as v0, min(height) / count(tree_id) as v1 where {where}"
+    )
+    assert _planned(SWEEP_MODEL, query + ";") == {JoinType.INNER}
+
+
+def test_a_group_of_the_gated_rows_beside_them_keeps_the_gated_rows():
+    query = (
+        "select species, sum(height) by tree_form / count(tree_id) by tree_form "
+        "as v0, min(height) / count(tree_id) as v1 where count(tree_id) by city > 2 "
+        "order by species;"
+    )
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(SWEEP_MODEL))
+        .execute_query(query)
+        .fetchall()
+    )
+    assert rows == [
+        ("Acer", 8 / 3, 1.5),
+        ("Quercus", 8 / 3, 5.0),
+        ("Ulmus", None, None),
+    ]

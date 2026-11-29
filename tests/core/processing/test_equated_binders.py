@@ -1,6 +1,7 @@
-from trilogy.core.enums import JoinType, Purpose, SourceType
+from trilogy.core.enums import ComparisonOperator, JoinType, Purpose, SourceType
 from trilogy.core.models.build import (
     BuildColumnAssignment,
+    BuildComparison,
     BuildConcept,
     BuildDatasource,
     BuildGrain,
@@ -8,7 +9,9 @@ from trilogy.core.models.build import (
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import ConceptPair, Join, QueryDatasource
 from trilogy.core.processing.join_resolution import (
+    _matched_kept,
     _one_value_set,
+    _regroups_own_rows,
     _row_tables,
     _total_input,
     key_providers,
@@ -143,3 +146,90 @@ def test_a_total_reads_its_table_bare_or_not_at_all():
     )
     assert _total_input(total) == "trees"
     assert _total_input(_merge(JoinType.INNER)) is None
+
+
+def _inner(left, right, key: str, **matched: bool) -> Join:
+    pair = ConceptPair(left=_concept(key), right=_concept(key), node=left)
+    return Join(
+        left=left, right=right, join_type=JoinType.INNER, pairs=[pair], **matched
+    )
+
+
+def _over(source, source_type: SourceType, **kwargs) -> QueryDatasource:
+    return QueryDatasource(
+        input_concepts=[],
+        output_concepts=list(source.output_concepts),
+        datasources=[source],
+        source_map={c.address: {source} for c in source.output_concepts},
+        joins=[],
+        source_type=source_type,
+        **{"grain": BuildGrain(), **kwargs},
+    )
+
+
+GATE_ATOM = BuildComparison(
+    left=_concept(CITY), right="A", operator=ComparisonOperator.EQ
+)
+
+
+def _gated(trees: BuildDatasource, gate: BuildDatasource, extra=()) -> QueryDatasource:
+    """`trees` and `gate` joined on city, under the gate's filter."""
+    rows = QueryDatasource(
+        input_concepts=[],
+        output_concepts=[_concept(CITY), _concept(SPECIES)],
+        datasources=[trees, gate, *extra],
+        source_map={CITY: {trees, gate}, SPECIES: {trees}},
+        grain=BuildGrain(),
+        joins=[_inner(trees, gate, CITY, matched_left=True)],
+        source_type=SourceType.MERGE,
+    )
+    return _over(rows, SourceType.SELECT, condition=GATE_ATOM)
+
+
+def _beside_its_group(filtered: bool, extra=()) -> QueryDatasource:
+    """The gated rows' per-species group, joined back onto the rows."""
+    trees = _table("trees", [CITY, SPECIES])
+    gate = _table("gate", [CITY])
+    group = _over(
+        _gated(trees, gate, extra),
+        SourceType.GROUP,
+        grain=BuildGrain(components={SPECIES}),
+    )
+    stream = QueryDatasource(
+        input_concepts=[],
+        output_concepts=[_concept(CITY), _concept(SPECIES)],
+        datasources=[trees, group, gate],
+        source_map={CITY: {trees, gate}, SPECIES: {trees, group}},
+        grain=BuildGrain(),
+        joins=[
+            _inner(trees, group, SPECIES),
+            _inner(trees, gate, CITY, matched_left=True),
+        ],
+        source_type=SourceType.MERGE,
+    )
+    if not filtered:
+        return stream
+    return _over(stream, SourceType.SELECT, condition=GATE_ATOM)
+
+
+def test_a_group_of_the_gated_rows_drops_only_rows_the_gate_drops():
+    assert _one_value_set(_beside_its_group(True), _concept(SPECIES)) == {"trees"}
+    assert _one_value_set(_beside_its_group(False), _concept(SPECIES)) == frozenset()
+
+
+def test_a_group_of_other_rows_drops_rows_of_the_stream():
+    other = [_table("enrichment", [SPECIES])]
+    merged = _beside_its_group(True, other)
+    assert _one_value_set(merged, _concept(SPECIES)) == frozenset()
+
+
+def test_a_regroup_keeps_both_sides_only_under_its_filters():
+    stream = _beside_its_group(False)
+    join = stream.joins[0]
+    assert isinstance(join, Join)
+    assert _regroups_own_rows(stream, join, [GATE_ATOM])
+    assert not _regroups_own_rows(stream, join, [])
+    assert _matched_kept(stream, {join.right.identifier}) == {
+        "trees",
+        join.right.identifier,
+    }
