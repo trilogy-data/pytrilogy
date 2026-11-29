@@ -182,7 +182,7 @@ What is left of 2.1:
   and a COUNT, whose padding reads 0, not NULL (`_null_rejecting` now
   takes `zero_rejections`). That also subsumes seam 38's
   `_narrow_late_gated`, which is deleted: it changed no join over the whole
-  suite once the walk narrows 11884 itself. The rule fires REMAINING_HANDOFF
+  suite once the walk narrows 11884 itself. The rule fires 13
   times. Most is its own post-multi-node work (hand-built CTEs, and the
   optimizer-built joins of `test_where_clause_inputs` and 260615). The
   planner's debt is 185880 (an undeclared summary cover, a model fact no

@@ -3661,18 +3661,31 @@ election, not the padded fallback.
     reject a COUNT's padding, and an aggregate by the rows' keys against
     one by a key they lack.
 
-    - **What it moves.** CENSUS_LINE Corpus (206 statements, tpc-ds
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included, both trees measured here): 15 firings to 13. Both split-key
+      firings are gone, and no firing is new. Corpus (206 statements, tpc-ds
       aggregates included): 1 moved, `tpc_ds/queries.preql#0` (query 1,
       Snowflake), whose final LEFT onto the per-store average of the
       gated returns goes INNER. Its gate, `total_returns > 1.2 *
       avg(total_returns) by store`, reads a column of the rows and an
-      aggregate by `store_id`, and the merge re-applies it. SQLCAP_LINE
+      aggregate by `store_id`, and the merge re-applies it.
+      Suite capture (`sqlcap`, `PYTHONHASHSEED=0`, distinct SQL per test):
+      41 tests narrower, none wider. 40 plan fewer outer joins, and one
+      drops a `coalesce`. They are oracle-law and sweep-shape cases (15 of
+      spellings, 4 each of sweep, expressions and windows, and the split-key
+      gate shapes among them), plus `test_derived_key_domain`, tpc-ds query
+      1 and the pins above; every one asserts its rows. The other moves
+      (about 1,950, nearly all law tests) keep their join and `coalesce`
+      counts. They are capture noise: CTE column order follows which xdist
+      worker compiled a shape first. A sampled law run alone renders the
+      same SQL on both trees. 27 more tests compile a different number of
+      statements per worker.
 
     Gates, against `7ac8d15`: corpus as above; fuzzer 522/522; suite: the
     same credential-bound failures as `main`, and no test changes outcome
     but the deleted trace pin.
 
-    **What is left of 2.1.** The rule fires REMAINING times. Its own
+    **What is left of 2.1.** The rule fires 13 times. Its own
     post-multi-node work is the hand-built CTEs in
     `test_value_set_join_upgrade` and the joins seams 38 and 42 classed as
     optimizer-built (`test_where_clause_inputs`, filters law 260615 on both
