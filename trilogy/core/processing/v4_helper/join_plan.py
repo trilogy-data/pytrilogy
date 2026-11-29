@@ -15,9 +15,11 @@ from functools import partial
 from itertools import combinations
 
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildConcept,
+    BuildFilterItem,
     BuildRowsetItem,
     get_concept_row_arguments,
 )
@@ -25,7 +27,11 @@ from trilogy.core.models.build_environment import BuildEnvironment
 
 from .concept_graph import _scope_and_phase, _statement_scoped_relation_members
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
-from .functional_dependency import build_fd_determines_all, strict_fd_closure
+from .functional_dependency import (
+    build_fd_closure,
+    build_fd_determines_all,
+    strict_fd_closure,
+)
 from .models import GroupAttrs, InputChannel, pairing_keys
 
 
@@ -972,13 +978,43 @@ def _pair(
         kind = PairingKind.LOOKUP
     elif any(
         (named_by := pairing_keys(identity[gid]))
-        and build_fd_determines_all(environment, keys, named_by)
+        and build_fd_determines_all(
+            environment, keys, named_by - _filters_read_off(named_by, keys, environment)
+        )
         for gid in (left, right)
     ):
         kind = PairingKind.LOOKUP
     else:
         kind = PairingKind.BLEND
     return Pairing(left, right, frozenset(keys), kind, frozenset(implied))
+
+
+def _filters_read_off(
+    named: frozenset[str], keys: Collection[str], environment: BuildEnvironment
+) -> frozenset[str]:
+    """The filters of `named` the `keys` determine: a filter is a value of
+    its content's grain and its condition's arguments', a total's all-rows
+    marker aside (`Filters.filter_value_keyed_by_reads`)."""
+    closure = build_fd_closure(environment, keys) | {ALL_ROWS_ADDRESS}
+    return frozenset(
+        a
+        for a in named
+        if (c := environment.concepts.get(a)) is not None
+        and isinstance(c.lineage, BuildFilterItem)
+        and a not in (read := _filter_reads(c.lineage))
+        and read <= closure
+    )
+
+
+def _filter_reads(lineage: BuildFilterItem) -> frozenset[str]:
+    return frozenset().union(
+        *(_grain(arg) for arg in lineage.content_concept_arguments),
+        *(_grain(arg) for arg in lineage.where.row_arguments),
+    )
+
+
+def _grain(concept: BuildConcept) -> frozenset[str]:
+    return frozenset(concept.grain.components) if concept.grain else frozenset()
 
 
 def _filtered_row_keys(

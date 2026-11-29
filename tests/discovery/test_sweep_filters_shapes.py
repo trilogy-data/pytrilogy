@@ -1279,6 +1279,33 @@ SHAPES = [
             (False, None, None),
         ],
     ),
+    # a carried join key probes the set its new host reads, which can be the
+    # WHERE's (357526): only B's broadleaf b1 is kept, and among the kept rows
+    # no city has a linden
+    (
+        (
+            "select species, height ? city in (city ? tree_form = 'linden') as v0,"
+            " max(height ? tree_id in (tree_id ? height > 100)) as v2 where"
+            " tree_form = 'broadleaf' and city in (city ? tree_form = 'linden');"
+        ),
+        [("Acer", None, None)],
+    ),
+    # a filter is a value of what it reads (296704): `v0` of the `big` groups
+    # beside `v1` of the species, which no false tree shows
+    (
+        (
+            "select height > 2 as big, (count(tree_id) by big) ? avg(height) by *"
+            " > 1 as v0, tree_form ? min(height) by species < max(height) by"
+            " species as v1;"
+        ),
+        [
+            (True, 3, "broadleaf"),
+            (None, 2, "broadleaf"),
+            (True, 3, None),
+            (None, 2, None),
+            (False, 1, None),
+        ],
+    ),
 ]
 
 

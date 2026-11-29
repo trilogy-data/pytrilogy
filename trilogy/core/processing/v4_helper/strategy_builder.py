@@ -188,6 +188,7 @@ from .projection import (
     filter_row_predicate,
     iter_row_lineage,
     lineage_crosses_row_shape_barrier,
+    lineage_existence_parts,
     literal_producible,
     parent_output_addresses,
     renderable_addresses,
@@ -2969,6 +2970,38 @@ def _carry_needs_own_node(
     return False
 
 
+def _carry_reads_a_set(concept: BuildConcept, parent: StrategyNode) -> bool:
+    """Synthesizing ``concept`` on ``parent`` probes a set by address, and the
+    rows the parent reads passed a condition probing a set of that address. A
+    set's text is two sets where a WHERE reads every row and a select target
+    the rows it kept (`Filters.kept_set_is_no_where_set`): the probe would read
+    the WHERE's (`Filters.carried_key_reads_kept_set`)."""
+    probed = set().union(
+        *(lineage_existence_parts(c)[0] for c in iter_row_lineage(concept))
+    )
+    return bool(probed) and not probed.isdisjoint(_ancestor_sets(parent))
+
+
+def _ancestor_sets(node: StrategyNode) -> set[str]:
+    """The sets a condition gating the rows `node` reads probes."""
+    out: set[str] = set()
+    seen: set[int] = set()
+    stack = list(node.parents)
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.conditions is not None:
+            out |= {
+                c.address
+                for group in current.conditions.existence_arguments
+                for c in group
+            }
+        stack.extend(current.parents)
+    return out
+
+
 def _join_key_concepts(
     parents: list[StrategyNode], environment: BuildEnvironment, addresses: set[str]
 ) -> list[BuildConcept]:
@@ -3341,6 +3374,8 @@ def _carry_join_keys(
             # so widening a plain scan onto one emits a column nothing can
             # source (`avg(amount) by part` asked of the bare `rows` scan).
             if _carry_needs_own_node(concept, available):
+                continue
+            if _carry_reads_a_set(concept, parent):
                 continue
             if _reads_pending_partial(parent, concept):
                 continue
