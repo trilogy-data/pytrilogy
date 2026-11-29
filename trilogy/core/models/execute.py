@@ -663,7 +663,7 @@ class CTE:
                     column = key if isinstance(alias, str) else ""
                     reads.setdefault((column, str(alias)), (member, source))
             if len(reads) > 1:
-                return list(reads.values())
+                return self._preserved_own_read(concept, list(reads.values()))
         sources = list(self.source_map.get(concept.address, []))
         if len(sources) > 1:
             # An existence-only parent (the HAVING semijoin CTE) can leak into
@@ -674,6 +674,30 @@ class CTE:
         ):
             sources = sorted(sources)[:1]
         return [(concept, source) for source in sources]
+
+    def _preserved_own_read(
+        self, concept: BuildConcept, reads: list[tuple[BuildConcept, str]]
+    ) -> list[tuple[BuildConcept, str]]:
+        """Under a lone LEFT/RIGHT join the preserved side is never padded, and
+        a padded side's key equals it whenever present, so the key reads the
+        preserved side's own column instead of coalescing the class."""
+        if len(self.joins) != 1 or not isinstance(self.joins[0], Join):
+            return reads
+        join = self.joins[0]
+        right = join.name_for(self, join.right)
+        if join.join_type is JoinType.RIGHT_OUTER:
+            preserved = {right}
+        elif join.join_type is JoinType.LEFT_OUTER:
+            preserved = self.from_scope_aliases() - {right}
+        else:
+            return reads
+        for member, source in reads:
+            if (
+                member.address == concept.address
+                and self.source_key_for(source) in preserved
+            ):
+                return [(member, source)]
+        return reads
 
     def from_scope_aliases(self) -> set[str]:
         """Alias tokens referenceable in this CTE's rendered FROM clause: the

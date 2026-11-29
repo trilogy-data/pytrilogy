@@ -704,3 +704,13 @@ def test_a_rejoin_retried_without_its_correlation_keys_without_it(monkeypatch):
     assert row_node is found
     assert "local.other" in searches[0] and "local.other" not in searches[1]
     assert keys == {"local.id"}
+
+
+def test_single_row_peer_in_group_gate_keeps_single_instance():
+    # A one-row rowset value is constant across every group, so the gate keeps
+    # or drops whole x groups and the population and select sums coincide:
+    # no twin, one `sum(z) by x`.
+    model = AGG_SCHEMA + "rowset t <- select sum(z) as total;\n"
+    query = "where sx > 0.01 * t.total select x, sum(z) by x as sx;"
+    assert _rows(model, query) == [(1, 12), (2, 100)]
+    assert _sql(model, query).count("sum(") == 2

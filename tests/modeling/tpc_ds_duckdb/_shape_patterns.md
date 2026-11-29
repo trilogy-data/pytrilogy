@@ -37,7 +37,7 @@ metric implied.
 | **RC-E** | Disjoint constant buckets → CASE-WHEN over one loose scan; `count(DISTINCT)` runs over the loose superset, not a tight per-bucket WHERE | q28 | open |
 | **RC-F** | `UNION ALL` lowered to a FULL-JOIN-on-all-output-columns tower; scalar branch cross-joined N× | q77 (4 FULL JOINs, 3 `ON 1=1`), q76 (also doubles every fact scan) | open |
 | **RC-G** | Null-safe `IS NOT DISTINCT FROM` key join (FK provably non-null) — defeats hash joins; often paired with an unfiltered dim cross-section, post-join-only selectivity filter, or dead trailing GROUP BY | q50 residue; the cost half of every RC-A re-merge | **strip LANDED + validated** — q65 1.02x, q68 1.01x (parity, no longer losses). Only q50 residue remains, RC-A-dominant |
-| RC-B | Leading unfiltered key-extraction CTE + re-scan for enrichment | q44 (residue) | resolved for q73/q81/q30 (single filtered scan now); q44 keeps an RC-B-adjacent 3rd store_sales scan |
+| RC-B | Leading unfiltered key-extraction CTE + re-scan for enrichment | q44 (residue) | resolved for q73/q81/q30 (single filtered scan now); q44 resolved: a one-row rowset peer is group-constant, so the item gate keeps one aggregate scan (2 store_sales scans, as the reference) |
 
 ## Targets (current, main, ref ≥ 15ms, by ratio)
 
@@ -96,8 +96,7 @@ flips with ref above the measurement floor.
 Secondary, larger rewrites: **q78/q05 (RC-D)** per-channel
 pre-aggregate-then-join, keeping the returns anti-join per-channel +
 date-filtered; **q76/q77 (RC-F)** keep `UNION ALL` as `UNION ALL`, no
-FULL-JOIN tower, no N× scalar cross-join; **q44** drop the redundant 3rd
-store_sales scan + the `1=1` scalar cross-join.
+FULL-JOIN tower, no N× scalar cross-join.
 
 All fixes are generator-side *except RC-A* (see Findings below); the
 remaining `.preql` intent files already express the reference-equivalent

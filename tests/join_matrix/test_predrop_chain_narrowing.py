@@ -218,3 +218,22 @@ def test_equal_join_of_tied_ranks_keeps_both_sides():
             (3, "c", None),
         ],
     )
+
+
+def test_directional_equal_join_key_reads_the_preserved_side():
+    """The ascending filter plans the merge RIGHT onto asc_r, which no row pads:
+    the key reads asc_r's own column, keeping the unpartnered rank 3."""
+    query = (
+        "equal join desc_r.rnk_d = asc_r.rnk_a "
+        "select asc_r.rnk_a as rnk, asc_r.best, desc_r.worst having rnk < 4;"
+    )
+    _assert_cell(
+        MODEL_TIED_RANKS,
+        query,
+        [(1, "a", "c"), (1, "b", "c"), (3, "c", None)],
+    )
+    engine = Dialects.DUCK_DB.default_executor()
+    engine.parse_text(MODEL_TIED_RANKS)
+    sql = engine.generate_sql(query)[-1]
+    assert "RIGHT OUTER JOIN" in sql, sql
+    assert "coalesce" not in sql, sql
