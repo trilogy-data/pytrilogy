@@ -54,3 +54,6 @@ reason = "The rank over the rollup reads the pass through its TVF handles (the a
 
 ["tpc_ds_duckdb/zquery75.log"]
 reason = "The item join is INNER from planning (the merge's WHERE proves its left stream present), so UnionDimPushdown pushes `category = 'Books'` and the item join into each sales arm; rows identical, faster on sf=1 (docs/query_gen_simplification_audit_2026_10.md, seam 14)"
+
+["tpc_ds_duckdb/zquery44.log"]
+reason = "An `equal join` of two rank rowsets keeps the planner's RIGHT join: each boundary is complete for its own handle, not for the merged domain (ties rank differently), so the optimizer no longer narrows it to INNER. The outer key renders coalesced and the rnk filter re-applies above the join; same rows, runtime within noise"
