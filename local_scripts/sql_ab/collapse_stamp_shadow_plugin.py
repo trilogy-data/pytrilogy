@@ -165,6 +165,9 @@ def pytest_configure(config) -> None:
                                 "stamped": stamped,
                                 "has_stamp": stamp is not None,
                                 "full": result,
+                                "reshaped": sorted(
+                                    set(self.__dict__.get("_reshaped", []))
+                                ),
                                 "group": self.group_to_grain,
                                 "grain": sorted(self.grain.components),
                                 "keys": sorted(c.keys or ()),

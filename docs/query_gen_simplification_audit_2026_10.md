@@ -3766,39 +3766,47 @@ election, not the padded fallback.
     (seams 38 and 42). The planner half of 2.1 is closed but for the
     grain-pin render (seam 28), a cost call.
 
-47. **The filter collapse is the CTE's on purpose (measured, closed;
-    handoff 2.3(b)).** The handoff's open half of 2.3(b) was to move the
-    collapse (`MAX(CASE ...)` for a filter virtual whose keys a grouping
-    CTE's grain holds but whose predicate it does not) from the CTE into
-    the plan. Seam 11 found a birth-time stamp disagreed with the live
-    answer, and named `CollapseSingleParent` folding the per-row CTE into
-    its group as one cause. Seam 12 has since given the optimizer a
-    re-decision hook (`CTE.regroup`) for a source-stamped fact, which made
-    a retry worth measuring.
+47. **A stamped filter collapse goes stale where the optimizer reshapes
+    groups (measured; handoff 2.3(b) re-scoped).** The handoff's open half
+    of 2.3(b) was to move the collapse (`MAX(CASE ...)` for a filter virtual
+    whose keys a grouping CTE's grain holds but whose predicate it does not)
+    from the CTE into the plan. Seam 11 found a birth-time stamp disagreed
+    with the live answer, and named `CollapseSingleParent` folding the
+    per-row CTE into its group as one cause. Seam 12 has since given the
+    optimizer a re-decision hook (`CTE.regroup`) for a source-stamped fact,
+    which made a retry worth measuring.
     - **Where the collapse is decided.** A census
       (`local_scripts/sql_ab/collapse_census_plugin.py`, whole suite) counts
-      2,415 decisions in 442 tests. In 2,096 of them the filter is read from
+      2,417 decisions in 443 tests. In 2,096 of them the filter is read from
       a parent's per-row CASE; in 319 it is computed here. The rendered
       MAX, the GROUP BY exclusion, the HAVING placement and the one-row
-      formula of an aggregate over it all read that one answer.
-      843 of the decisions fall in a CTE that was born not grouping and
-      became a group in the optimizer. The planner hosts of the rest are
-      `gen_filter`'s grouped `FilterNode`, the aggregate's input-dedup
-      `GroupNode` (`strategy_builder._build_group`), and the aggregate's
-      own group.
-    - **A source stamp goes stale where the optimizer re-grains.** The
-      stamp took the rule's grain half (keys within the grain, predicate
-      outside it) over the filters a CTE renders. It was decided at the
-      CTE's birth, re-decided by `regroup`, and unioned by
-      `carry_child_state` and the CTE merge
+      formula of an aggregate over it all read that one answer. The planned
+      hosts are `gen_filter`'s grouped `FilterNode`, the aggregate's
+      input-dedup `GroupNode` (`strategy_builder._build_group`), and the
+      aggregate's own group.
+    - **Which optimizer rules reshape the hosts.** The census records, per
+      CTE, the module that regrouped it or reassigned its grain.
+      - 1,570 decisions are in a CTE the optimizer never reshaped.
+      - 844, in 389 CTEs of 296 tests, are in a CTE born not grouping that
+        `CollapseSingleParent`'s aggregate merge turned into the group: the
+        per-row CTE computing the filter, with the aggregate folded into it.
+      - 6, in 6 tests, are in a group `MergeIrrelevantGroupBy` re-grained.
+    - **A source stamp goes stale there.** The stamp took the rule's grain
+      half (keys within the grain, predicate outside it) over the filters a
+      CTE renders. It was decided at the CTE's birth, re-decided by
+      `regroup`, and unioned by `carry_child_state` and the CTE merge
       (`collapse_stamp_shadow_plugin.py`). It disagrees with the live check
-      on 1,120 decisions. In 913 of them it claims a collapse at a grain the
-      CTE no longer has: `MergeIrrelevantGroupBy` sets a parent's grain to
-      its child's with no regroup (`union_dim_pushdown` also reassigns a
-      grain). In
-      the other 207, the stamp misses a filter the CTE reads only after a
-      later rewrite. In every one, the live WHERE / elided-CASE half vetoed
-      the collapse, so the shadow moved no SQL.
+      on 1,121 decisions.
+      - 914 claim a collapse at a grain the CTE no longer has. Every one is
+        in a CTE `MergeIrrelevantGroupBy` re-grained (913 CTEs, 832 tests),
+        608 of them after a `CollapseSingleParent` merge as well. That rule
+        sets a parent's grain to its child's with no regroup.
+      - 207 miss a filter the live check collapses: 71 after a
+        `CollapseSingleParent` merge, 3 after `MergeIrrelevantGroupBy`, and
+        133 in a CTE neither reshaped, which reads the filter only after a
+        later rewrite adds it.
+      - In every one, the live WHERE / elided-CASE half vetoed the
+        collapse, so the shadow moved no SQL.
     - **Answering with it changes rows.** With the stamp in place of the
       live grain half (`STAMP_SWAP=1`), 151 tests fail that pass on `main`:
       compositions (82), filters (39) and windows (19) oracle laws, 7 sweep
@@ -3809,19 +3817,24 @@ election, not the padded fallback.
       collapse decided at the dedup's grain counts each ecoregion as one
       flagged tree. `tests/discovery/test_filter_collapse_final_grain.py`
       pins it (green on `main`, red under the stamp).
-    - **Why no planner form owns it.** The collapse is a fact about a CTE's
-      final grain, and a third of the decisions are in a group the planner
-      never built. A lineage substitution at the hosting node (the
-      handoff's other idea) covers only the planned hosts. The optimizer's
-      groups would still need the CTE-level rule, so it would be a second
-      owner, not a replacement.
 
-    Verdict: the rule stays CTE-level, as seam 13's coalesced key reads do,
-    and for the same reason: the optimizer changes the fact after planning.
-    It already has one owner (`CTE.filter_collapses_to_grain`, with
+    Verdict: a stamp cannot replace the CTE's rule while the planner's
+    grouping shape is not final. That is a narrower finding than "the
+    planner cannot own the collapse". The groups the optimizer reshapes are
+    groups the planner built: an aggregate with the per-row CTE beneath it,
+    and an input dedup the aggregate makes irrelevant. 2.3(b) is re-scoped
+    to the planner emitting the final grouping shape. The filter would be
+    computed inside the aggregate's group, with no dedup group the
+    aggregate makes irrelevant, so these two merges never fire on a planned
+    collapse host and the planner's decision is the final one. That also
+    fits the house rule that optimizer rules are for post-multi-node state
+    only. The census sizes it (296 tests for `CollapseSingleParent`'s
+    aggregate merge, 832 for `MergeIrrelevantGroupBy`). Whether the planner
+    can avoid each of those merges is not measured. Until then the rule
+    stays CTE-level (`CTE.filter_collapses_to_grain`, with
     `execute.filter_case_elided` for its CASE half). The only code change
-    is docstrings that named the renderer or a stale `source_map` condition
-    as the owner.
+    here is docstrings that named the renderer or a stale `source_map`
+    condition as the owner.
 
     Gates: suite under the census, with the shadow off and on, fails the
     same 25 credential-bound tests as `main`, and 176 with the stamp

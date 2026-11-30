@@ -3,6 +3,10 @@ returning True) with the site that asked and the shape that held.
 
     COLLAPSE_CENSUS=/tmp/c.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p collapse_census_plugin tests ...
+
+Each CTE also records the optimizer modules that regrouped it or reassigned
+its grain after planning (`reshaped`), so a decision in a CTE whose shape the
+optimizer changed is attributed to the rule that changed it.
 """
 
 from __future__ import annotations
@@ -14,6 +18,39 @@ import sys
 import pytest
 
 _current: list[str] = [""]
+
+
+def _caller_module() -> str:
+    frame = sys._getframe(2)
+    while frame is not None and (
+        frame.f_code.co_filename.endswith("models/execute.py")
+        or "sql_ab" in frame.f_code.co_filename
+    ):
+        frame = frame.f_back
+    if frame is None:
+        return "?"
+    return os.path.splitext(os.path.basename(frame.f_code.co_filename))[0]
+
+
+def _track_reshapes(m) -> None:
+    """Record on each CTE which module regrouped or re-grained it."""
+    setattr_ = m.CTE.__setattr__
+
+    def tracked(self, name, value):
+        if name in ("grain", "group_to_grain") and name in self.__dict__:
+            old = self.__dict__[name]
+            changed = (
+                set(old.components) != set(value.components)
+                if name == "grain"
+                else bool(old) != bool(value)
+            )
+            if changed:
+                self.__dict__.setdefault("_reshaped", []).append(
+                    f"{_caller_module()}:{name}"
+                )
+        setattr_(self, name, value)
+
+    m.CTE.__setattr__ = tracked
 
 
 def pytest_configure(config) -> None:
@@ -34,6 +71,7 @@ def pytest_configure(config) -> None:
         return qds
 
     StrategyNode.resolve = tagged
+    _track_reshapes(m)
     original = m.CTE.filter_collapses_to_grain
     seen: set[tuple] = set()
 
@@ -58,6 +96,9 @@ def pytest_configure(config) -> None:
                                 "keys": sorted(c.keys or ()),
                                 "grain": sorted(self.grain.components),
                                 "origin": self.source.__dict__.get("_origin"),
+                                "reshaped": sorted(
+                                    set(self.__dict__.get("_reshaped", []))
+                                ),
                                 "born_group": bool(self.source.group_required),
                                 "born_grain": set(self.source.grain.components)
                                 == set(self.grain.components),

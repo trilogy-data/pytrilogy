@@ -170,8 +170,8 @@ DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest 
 `collapse_census_plugin.py` records each filter collapse
 (`CTE.filter_collapses_to_grain` true): the site that asked (render, GROUP BY,
 HAVING placement, an aggregate over it), whether the filter is computed here or
-read from a parent, and whether the CTE was born grouping at its grain or was
-re-grained by the optimizer. `collapse_stamp_shadow_plugin.py` shadows a
+read from a parent, whether the CTE was born grouping at its grain, and the
+optimizer module that regrouped or re-grained it (`reshaped`). `collapse_stamp_shadow_plugin.py` shadows a
 source-stamped grain check against the live one; `STAMP_SWAP=1` answers with
 the stamp instead (seam 47).
 
