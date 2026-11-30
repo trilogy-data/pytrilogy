@@ -681,6 +681,7 @@ def _hosts_reading_unfiltered_rows(
     candidates: list[str],
     scope: "_PlacementScope",
     windows: bool = False,
+    atom: BoolExpr | None = None,
 ) -> tuple[str, ...]:
     """Aggregates below a GROUP BY host that read rows the host never filtered.
 
@@ -732,7 +733,7 @@ def _hosts_reading_unfiltered_rows(
                 root
                 for gid in set_filters
                 if not _rows_filtered_by(gid, hosts, scope, memo)
-                and not _pairs_on_gated_group(gid, hosts, scope)
+                and not _pairs_on_gated_group(gid, hosts, atom, scope)
                 for root in _row_scans(gid, scope) or [gid]
                 if root not in hosts
             ]
@@ -1093,14 +1094,17 @@ def _pairs_on_host_grain(
 
 
 def _pairs_on_gated_group(
-    gid: str, chosen: tuple[str, ...], scope: "_PlacementScope"
+    gid: str, chosen: tuple[str, ...], atom: BoolExpr | None, scope: "_PlacementScope"
 ) -> bool:
     """A set's filter reads a host's rows, or its condition's aggregates off
     one group whose rows passed a host and whose grain decides what it shows
     (`species ? sum(height) by species < 6`): its rows passed too. Read off
     two (`sum(height) by tree_form - min(height) by species`), or off a group
     finer than none of its rows (`species ? sum(height) by city = 2`), its
-    rows are the ungated scan's (`Filters.set_rows_pass_a_row_gate`)."""
+    rows are the ungated scan's (`Filters.set_rows_pass_a_row_gate`). So are
+    they paired on a gated group whose grain decides the gate itself (`max(height)
+    by city, tree_form > 3` beside the `city, tree_form` maxima): a kept group
+    keeps every row of it."""
     buckets, environment = scope.buckets, scope.environment
     lineages = [
         lineage
@@ -1119,19 +1123,29 @@ def _pairs_on_gated_group(
         for c in [lineage.content]
         if isinstance(c, BuildConcept)
     }
+    gate_keys = (
+        _aggregate_keys(atom) if atom is not None and not _row_columns(atom) else None
+    )
     memo: dict[str, bool] = {}
     for h in scope.group_graph.predecessors(gid):
         if h not in buckets:
             continue
         if h in chosen and not _emits_group_by(h, buckets):
             return True
-        if (
-            reads
+        if not (
+            reads & set(buckets[h].primary_members)
             and _emits_group_by(h, buckets)
             and not _is_global(buckets[h])
-            and reads <= set(buckets[h].primary_members)
             and _rows_filtered_by(h, chosen, scope, memo)
-            and build_fd_determines_all(environment, buckets[h].grain_components, shown)
+        ):
+            continue
+        grain = buckets[h].grain_components
+        if (
+            reads <= set(buckets[h].primary_members)
+            and build_fd_determines_all(environment, grain, shown)
+        ) or (
+            gate_keys is not None
+            and build_fd_determines_all(environment, grain, gate_keys)
         ):
             return True
     return False
@@ -2388,6 +2402,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         unbarred,
         scope,
         windows=not any(atom.existence_arguments),
+        atom=atom,
     )
     out = [
         ConditionPlacement(
