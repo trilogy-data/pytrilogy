@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 import pyarrow as pa
 import pytest
 
@@ -10,13 +12,17 @@ from trilogy.io.contract import (
     apply,
     bind,
     decode_b64,
+    decode_request,
     effective_pushdown,
     encode_b64,
+    encode_request,
     pushdown_parameters,
+    read_typed_value,
     request_from_strings,
     split_list,
     split_pair,
     split_static_args,
+    typed_value,
 )
 from trilogy.io.errors import ContractError
 
@@ -308,25 +314,64 @@ def test_request_from_strings_defaults_to_an_empty_request():
     assert request_from_strings() == SourceRequest()
 
 
-@pytest.mark.parametrize(
-    "value", ["north side", 'it\'s "quoted" & 50%', "", "123", ["CA", 1, None], 2.5]
+FULL_REQUEST = SourceRequest(
+    limit=5,
+    columns=("id", "first name"),
+    filters=(
+        Filter("first name", "not in", ["north side", "123"]),
+        Filter("day", ">=", date(2026, 1, 2)),
+        Filter("seen", "<", datetime(2026, 1, 2, 3, 4)),
+        Filter("score", "=", 2.5),
+        Filter("flag", "=", True),
+    ),
+    order_by=(Sort("id", True),),
+    since="2026-01-01 00:00:00",
+    partition={"day": "a=b c"},
+    args=("it's", "", "-x"),
 )
-def test_b64_round_trips_any_json_value(value):
-    token = encode_b64(value)
+
+
+def test_a_request_round_trips_exactly():
+    token = encode_request(FULL_REQUEST)
     assert set(token) <= set(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     )
-    assert decode_b64(token, "--x") == value
+    assert decode_request(token) == FULL_REQUEST
 
 
-def test_an_encoded_filter_round_trips_exactly():
-    original = Filter("first name", "not in", ["north side", "123"])
-    assert Filter.decode(original.encode()) == original
+def test_an_encoded_request_states_each_value_type():
+    payload = decode_b64(encode_request(FULL_REQUEST))
+    assert payload["v"] == 2
+    assert [f["value"] for f in payload["filters"]] == [
+        {"type": "string", "value": ["north side", "123"]},
+        {"type": "date", "value": "2026-01-02"},
+        {"type": "datetime", "value": "2026-01-02T03:04:00"},
+        {"type": "float", "value": 2.5},
+        {"type": "bool", "value": True},
+    ]
 
 
-def test_an_encoded_filter_never_starts_like_a_flag():
-    assert Filter("a", "=", "x").encode()[0] != "-"
-    assert encode_b64("-x")[0] != "-"
+def test_an_empty_request_encodes_only_its_version():
+    assert decode_b64(encode_request(SourceRequest())) == {"v": 2}
+
+
+@pytest.mark.parametrize("value", [["CA", 1], [], None, [None], object()])
+def test_a_value_without_exactly_one_type_cannot_be_typed(value):
+    with pytest.raises(ContractError):
+        typed_value(value)
+
+
+def test_a_float_written_as_a_json_integer_reads_as_a_float():
+    value = read_typed_value({"type": "float", "value": 2})
+    assert value == 2.0 and isinstance(value, float)
+
+
+def envelope(**fields) -> str:
+    return encode_b64({"v": 2, **fields})
+
+
+def wire_filter(value: object, op: str = "=", column: str = "a") -> dict:
+    return {"column": column, "op": op, "value": value}
 
 
 @pytest.mark.parametrize(
@@ -334,35 +379,73 @@ def test_an_encoded_filter_never_starts_like_a_flag():
     [
         "not*base64",
         encode_b64([1]),
-        encode_b64({"column": "a", "op": "=", "value": 1, "extra": 1}),
-        encode_b64({"column": "a", "op": "~", "value": 1}),
-        encode_b64({"column": "", "op": "=", "value": 1}),
+        encode_b64({"limit": 1}),
+        encode_b64({"v": True}),
+        encode_b64({"v": 3}),
+        envelope(from_a_later_contract=1),
+        envelope(limit=-1),
+        envelope(limit=True),
+        envelope(args=["a", 1]),
+        envelope(columns="a"),
+        envelope(since=5),
+        envelope(partition={"day": 1}),
+        envelope(filters={}),
+        envelope(order_by=[{"column": "a"}]),
+        envelope(order_by=[{"column": "a", "descending": "yes"}]),
+        envelope(filters=[wire_filter(1)]),
+        envelope(filters=[wire_filter({"type": "int", "value": 1}, op="~")]),
+        envelope(filters=[wire_filter({"type": "int", "value": 1}, column="")]),
+        envelope(filters=[wire_filter({"type": "int", "value": "1"})]),
+        envelope(filters=[wire_filter({"type": "int", "value": True})]),
+        envelope(filters=[wire_filter({"type": "uuid", "value": "x"})]),
+        envelope(filters=[wire_filter({"type": "date", "value": "tuesday"})]),
+        envelope(filters=[{**wire_filter({"type": "int", "value": 1}), "extra": 1}]),
     ],
 )
-def test_a_malformed_encoded_filter_is_a_contract_error(token):
+def test_a_malformed_request_is_a_contract_error(token):
     with pytest.raises(ContractError):
-        Filter.decode(token)
+        decode_request(token)
 
 
-def test_encoded_filters_join_the_plain_ones():
-    request = request_from_strings(
-        filters=["i > 2"], encoded_filters=[Filter("state", "=", "CA").encode()]
-    )
+def test_an_encoded_request_joins_the_plain_flags():
+    token = encode_request(SourceRequest(filters=(Filter("state", "=", "CA"),)))
+    request = request_from_strings(filters=["i > 2"], limit=3, requests=[token])
     assert request.filters == (Filter("i", ">", 2), Filter("state", "=", "CA"))
+    assert request.limit == 3
+
+
+def test_requests_merge_and_refuse_a_field_given_twice():
+    args = encode_request(SourceRequest(args=("a b",)))
+    pushed = encode_request(SourceRequest(limit=2))
+    merged = request_from_strings(requests=[args, pushed])
+    assert merged == SourceRequest(args=("a b",), limit=2)
+    with pytest.raises(ContractError, match="limit is given more than once"):
+        request_from_strings(limit=1, requests=[pushed])
+    with pytest.raises(ContractError, match="args is given more than once"):
+        request_from_strings(args=["x"], requests=[args])
 
 
 def test_static_args_lead_until_the_first_flag():
-    argv = ["USBEL", "--arg-b64", encode_b64("it's"), "-1", "-h", "--limit", "2"]
-    assert split_static_args(argv) == (
-        ("USBEL", "it's", "-1"),
-        ["-h", "--limit", "2"],
-    )
+    argv = ["USBEL", "-1", "-h", "--limit", "2"]
+    assert split_static_args(argv) == (("USBEL", "-1"), ["-h", "--limit", "2"])
 
 
-@pytest.mark.parametrize("argv", [["--arg-b64"], ["--arg-b64", encode_b64(1)]])
-def test_a_malformed_static_arg_is_a_contract_error(argv):
-    with pytest.raises(ContractError):
-        split_static_args(argv)
+def test_a_plain_date_filter_reads_as_the_column_type():
+    days = pa.table({"day": [date(2026, 1, d) for d in (1, 2, 3)]})
+    request = SourceRequest(filters=(Filter.parse("day >= 2026-01-02"),))
+    kept = apply(days.to_reader(), request, ()).read_all()
+    assert kept.column("day").to_pylist() == [date(2026, 1, 2), date(2026, 1, 3)]
+    listed = SourceRequest(filters=(Filter("day", "in", ["2026-01-03"]),))
+    assert apply(days.to_reader(), listed, ()).read_all().num_rows == 1
+    bad = SourceRequest(filters=(Filter("day", "=", "tuesday"),))
+    with pytest.raises(ContractError, match="not comparable"):
+        apply(days.to_reader(), bad, ()).read_all()
+
+
+def test_a_typed_date_filter_compares_as_a_date():
+    days = pa.table({"day": [date(2026, 1, d) for d in (1, 2, 3)]})
+    request = SourceRequest(filters=(Filter("day", "<", date(2026, 1, 2)),))
+    assert apply(days.to_reader(), request, ()).read_all().num_rows == 1
 
 
 def test_static_args_are_not_a_pushdown_field():

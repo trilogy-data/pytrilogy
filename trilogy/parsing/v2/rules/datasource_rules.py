@@ -393,7 +393,7 @@ def file_args_node(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> FileArgs:
-    # Any literal: one that no shell passes through intact travels as --arg-b64.
+    # Any literal: one that no shell passes through intact travels in --request.
     return FileArgs(values=list(hydrated_children(node, hydrate)))
 
 

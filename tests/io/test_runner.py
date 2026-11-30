@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from trilogy.io import emit, run, source
-from trilogy.io.contract import CONTRACT_VERSION
+from trilogy.io.contract import CONTRACT_VERSION, Filter, SourceRequest, encode_request
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE
 from trilogy.io.runner import parse_args, stamp
 
@@ -298,6 +298,29 @@ def test_static_args_reach_a_source_that_declares_them(out: Path):
 def test_static_args_to_a_source_that_takes_none_fail_loudly(capsys):
     assert run(lambda: [{"a": 1}], argv=["USBEL"]) == SCRIPT_ERROR_EXIT_CODE
     assert "takes no static arguments" in capsys.readouterr().err
+
+
+def test_an_encoded_request_carries_args_and_narrowing(out: Path):
+    seen: list[tuple[str, ...]] = []
+
+    def probe(args: tuple[str, ...]) -> list[dict]:
+        seen.append(args)
+        return [{"id": i, "city": args[0]} for i in range(5)]
+
+    token = encode_request(
+        SourceRequest(args=("north side",), filters=(Filter("id", ">=", 3),))
+    )
+    assert run(probe, argv=["--request", token, "--output", str(out)]) == 0
+    assert seen == [("north side",)]
+    assert pa.ipc.open_stream(out).read_all().column("id").to_pylist() == [3, 4]
+
+
+def test_contract_is_answered_without_running_or_choosing_a_source(capsys):
+    def never() -> list[dict]:
+        raise AssertionError("ran")
+
+    assert run({"a": never, "b": never}, argv=["--contract"]) == 0
+    assert capsys.readouterr().out == f'{{"contract":{CONTRACT_VERSION}}}\n'
 
 
 def test_an_unknown_flag_exits_2_rather_than_being_ignored(capsys):

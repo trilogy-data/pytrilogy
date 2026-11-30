@@ -47,8 +47,8 @@ pub mod vgi;
 pub use adapters::{BatchReader, IntoBatchReader};
 pub use cli::{Cli, Invocation};
 pub use contract::{
-    effective_pushdown, Field, Filter, Op, Sort, SourceRequest, ARG_B64_FLAG, CONTRACT_VERSION,
-    FILTER_B64_FLAG,
+    effective_pushdown, Field, Filter, Op, Sort, SourceRequest, ValueType, CONTRACT_FLAG,
+    CONTRACT_VERSION, REQUEST_FLAG,
 };
 pub use error::{Error, Result, ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE};
 pub use sinks::Format;
@@ -291,8 +291,9 @@ impl Program {
     fn run(self) -> ExitCode {
         if std::env::args().any(|arg| arg == VGI_FLAG) {
             // A resident gets its static arguments once, ahead of --vgi.
-            return match contract::split_static_args(std::env::args().skip(1).collect()) {
-                Ok((args, _)) => self.serve(args),
+            let launch = std::env::args().skip(1).take_while(|arg| arg != VGI_FLAG);
+            return match cli::parse_command_line("source".into(), launch.collect()) {
+                Ok(invocation) => self.serve(invocation.request.args),
                 Err(e) => {
                     report(&e);
                     ExitCode::from(SCRIPT_ERROR_EXIT_CODE)
@@ -323,6 +324,12 @@ impl Program {
     fn execute(&self, program: &str) -> Result<()> {
         let invocation =
             cli::parse_command_line(program.to_string(), std::env::args().skip(1).collect())?;
+        if invocation.contract {
+            // Answered before a source is chosen or run: a consumer asks this
+            // to learn what it may send.
+            println!("{}", serde_json::json!({ "contract": CONTRACT_VERSION }));
+            return Ok(());
+        }
         let selected = self.select(invocation.source.as_deref())?;
         if invocation.describe {
             // Deliberately the unnarrowed request: describe reports what the
@@ -336,6 +343,7 @@ impl Program {
                 output: None,
                 describe: true,
                 source: invocation.source.clone(),
+                contract: false,
             };
             let reader = selected.read(&plain)?;
             let payload = describe::payload(

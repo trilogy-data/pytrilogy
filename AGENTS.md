@@ -73,8 +73,10 @@ Three constraints that are easy to break:
   are held byte-identical by `tests/io/test_conformance.py`; change one side and
   that suite must change with it. Served (`--vgi`) answers are held to
   the one-shot ones by `tests/io/test_vgi_conformance.py`.
-- **The contract only grows.** A new flag bumps `CONTRACT_VERSION` on both
-  sides, a source must exit 2 on a flag it does not know (never ignore it), and
-  the flag goes in `EVOLVED_FLAGS` (`trilogy/dialect/python_source.py`) as
-  droppable (trilogy re-renders without it when an older source refuses it) or
-  required. See "Evolving the contract" in `docs/script_io.md`.
+- **The contract only grows, and a source is never sent what it cannot read.**
+  A new flag or `--request` key bumps `CONTRACT_VERSION` on both sides; a source
+  must fail on one it does not know (never ignore it); and trilogy sends it only
+  to a source whose contract has it, learned from the script's `[tool.trilogy]`
+  metadata or its `--contract` answer (`trilogy/dialect/python_source.py`),
+  never from how a failure reads. See "Evolving the contract" in
+  `docs/script_io.md`.

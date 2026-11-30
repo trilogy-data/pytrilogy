@@ -57,18 +57,20 @@ not OSI open source, so it is never a default feature. It needs Rust 1.97+.
 ## What you get
 
 ```
-[STATIC ARG | --arg-b64 TOKEN]...           (leading)
+[STATIC ARG]...                             (leading)
 --limit N            --columns a,b,c        --filter 'col op value'  (repeatable)
---filter-b64 TOKEN   (repeatable)
 --order-by k:desc,k2 --since VALUE          --partition k=v          (repeatable)
+--request TOKEN      (repeatable)
 --format arrow|parquet|csv|json            --output URI
---describe           --source NAME
+--describe           --contract             --source NAME
 ```
 
-Output is an Arrow IPC stream on stdout by default. The `-b64` flags carry
-values a plain flag cannot (spaces, quotes, lists) as base64url JSON; they
-decode into the same `request.filters` and `request.args`. A source receives
-static arguments only after calling `.takes_args()`.
+Output is an Arrow IPC stream on stdout by default. `--request` carries a whole
+request as base64url JSON, for values a plain flag cannot spell (spaces, quotes,
+lists, dates); it decodes into the same `SourceRequest`, and each filter keeps
+the type its value was sent as in `Filter::value_type`. `--contract` prints
+`{"contract":2}`, which is how Trilogy learns it may send `--request` at all. A
+source receives static arguments only after calling `.takes_args()`.
 
 ## Pushdown is an optimization, never a requirement
 

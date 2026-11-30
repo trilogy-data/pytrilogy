@@ -9,8 +9,8 @@
 # ///
 """A source built against contract 1: it knows only that contract's flags.
 
-argparse refuses anything newer (``--filter-b64``, ``--arg-b64``) with exit 2,
-which is how every source predating a flag answers it. Each invocation is
+argparse refuses anything newer (``--request``, ``--contract``) with exit 2,
+which is how a source predating a flag answers it. Each invocation is
 appended to ``$TRILOGY_TEST_INVOCATION_LOG`` when set, so a test can count runs.
 """
 

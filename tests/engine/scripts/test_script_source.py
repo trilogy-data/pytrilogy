@@ -340,7 +340,8 @@ def test_static_args_no_shell_passes_intact_reach_the_script():
 def test_file_args_no_shell_passes_intact_travel_encoded(value: str):
     import json
 
-    from trilogy.io.contract import encode_b64, split_static_args
+    from trilogy.io.contract import SourceRequest, encode_request
+    from trilogy.io.runner import parse_args
 
     executor = python_source_executor()
     executor.parse_text(
@@ -348,8 +349,9 @@ def test_file_args_no_shell_passes_intact_travel_encoded(value: str):
         f"file `./fib.py` args ({json.dumps(value)});"
     )
     address = executor.environment.datasources["d"].address
-    assert address.static_arg_tokens == ("--arg-b64", encode_b64(value))
-    assert split_static_args(shlex.split(address.source_args))[0] == (value,)
+    token = encode_request(SourceRequest(args=(value,)))
+    assert address.static_arg_tokens == ("--request", token)
+    assert parse_args(shlex.split(address.source_args)).request.args == (value,)
 
 
 def test_args_that_join_alike_are_still_distinct_assets():

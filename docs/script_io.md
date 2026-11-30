@@ -25,6 +25,9 @@ the contract is the command line, and any executable that honors it works.
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["pandas", "pytrilogy"]
+#
+# [tool.trilogy]
+# contract = 2
 # ///
 import pandas as pd
 from trilogy.io import run
@@ -141,12 +144,12 @@ datasource belfast_probe (updated_through: updated_through)
 file `../osm_probe.py` args ('USBEL');
 ```
 
-Any string, int or float literal works. A value that survives every
-platform's shell as-is goes plain; anything else (spaces, quotes, `%`, `$`, an
-empty string, a string starting with `-`) travels as `--arg-b64 <token>` in its
-place (see [Encoded values](#encoded-values)). The source receives the decoded
-strings, in order, by declaring an `args` parameter -- in rust, by calling
-`.takes_args()` and reading `request.args`:
+Any string, int or float literal works. Values that survive every platform's
+shell as-is go plain, as leading tokens; if any does not (spaces, quotes, `%`,
+`$`, an empty string, a string starting with `-`) they all travel in one
+`--request` (see [The encoded request](#the-encoded-request)). The source
+receives the strings, in order, by declaring an `args` parameter -- in rust, by
+calling `.takes_args()` and reading `request.args`:
 
 ```python
 def probe(args: tuple[str, ...]) -> pa.Table:
@@ -162,21 +165,23 @@ gets them when it starts, so each set of arguments is a worker of its own.
 
 Contract 1 sources read them from `sys.argv` themselves
 (`city, *rest = sys.argv[1:]`); that still works for plain values, but cannot
-decode `--arg-b64`.
+read `--request`.
 
 ## The contract
 
 ```
-[STATIC ARG | --arg-b64 TOKEN]...           (leading; a plain one starts with `-`
-                                             only as a negative number)
+[STATIC ARG]...                             (leading; starts with `-` only as a
+                                             negative number)
 --limit N            --columns a,b,c        --filter 'col op value'  (repeatable)
---filter-b64 TOKEN   (repeatable)
 --order-by k:desc,k2 --since VALUE          --partition k=v          (repeatable)
+--request TOKEN      (repeatable)
 --format arrow|parquet|csv|json            --output URI
---describe           --source NAME
+--describe           --contract             --source NAME
 ```
 
-This is contract **2**: `--filter-b64` and static arguments are new since 1.
+This is contract **2**: `--request`, `--contract` and static arguments are new
+since 1. The first three rows are the interface for a person at a terminal;
+`--request` says the same things for a program.
 
 `--source` selects one source of a program that serves several:
 
@@ -196,24 +201,53 @@ Operators: `=` `!=` `<` `<=` `>` `>=` `in` `not in` `like`. Values parse as JSON
 first, so `--filter 'state in ["CA","NY"]'` and `--filter 'id >= 90'` both work;
 a bare word stays a string.
 
-### Encoded values
+### The encoded request
 
-A value a plain flag cannot carry exactly -- a string with spaces or quotes, a
-string that would parse as a number, a list -- travels encoded instead: JSON,
-then unpadded base64url.
+A plain flag cannot carry every value exactly: a string with spaces or quotes
+has to survive a SQL literal and a shell, `--filter 'code = 123'` cannot say
+whether `123` is a string, and nothing says a value is a date. `--request`
+carries the request as one JSON object, encoded as unpadded base64url:
 
-- `--filter-b64` carries `{"column": ..., "op": ..., "value": ...}`, exactly
-  those keys. It joins the plain `--filter`s; the value keeps its JSON type, so a
-  string `"123"` stays a string.
-- `--arg-b64` carries one JSON string: a static argument.
+```json
+{
+  "v": 2,
+  "args": ["north side"],
+  "limit": 5,
+  "columns": ["id", "day"],
+  "filters": [
+    {"column": "day", "op": ">=", "value": {"type": "date", "value": "2026-01-02"}},
+    {"column": "state", "op": "in", "value": {"type": "string", "value": ["CA", "NY"]}}
+  ],
+  "order_by": [{"column": "id", "descending": true}],
+  "since": "2026-01-01",
+  "partition": {"day": "2026-01-01"}
+}
+```
+
+- **`v`** is required: the lowest contract that reads this object. Every other
+  key is optional and is the request field of the same name.
+- **A filter value states its type** beside it. The types are `string`, `int`,
+  `float`, `bool`, `date` and `datetime` (the last two as ISO 8601 strings). A
+  list -- for `in` and `not in` -- is of one type. A value that does not match
+  its stated type is an error.
+- **Nothing is skipped.** A key the source does not know, or a `v` above its own
+  contract, fails the request (exit 65, `ContractError`). A consumer never needs
+  that to happen: it learns the source's contract first (see
+  [Evolving the contract](#evolving-the-contract)).
+- **`--request` may repeat and may sit beside plain flags.** Filters accumulate,
+  as repeated `--filter` does; any other field may be given once, and twice is an
+  error. This is how a resident VGI worker gets its static arguments at launch
+  and each call's narrowing later.
 
 base64url's alphabet, `[A-Za-z0-9_-]`, needs no escaping in a SQL string
-literal, a POSIX shell, `cmd.exe` or `shlex`, so the encoded form is the one
-spelling that is safe on every transport. It is also the densest encoding that
-is: hex costs 2x, base32 1.6x, base64url 1.33x, while denser ones (Ascii85, Z85)
-use characters some layer would mangle. The size hardly matters -- a request is
-tens of bytes beside a process launch -- which is why trilogy still sends the
-plain form whenever it is exact: the SQL stays readable.
+literal, a POSIX shell, `cmd.exe` or `shlex`, so one spelling is safe on every
+transport. It is also the densest encoding that is: hex costs 2x, base32 1.6x,
+base64url 1.33x, while denser ones (Ascii85, Z85) use characters some layer
+would mangle.
+
+A plain `--filter` still implies its type from its JSON spelling, and against a
+date or timestamp column a bare string is read as that column's type, so
+`--filter 'day >= 2026-01-02'` works by hand in both libraries.
 
 ### Pushdown is an optimization, never a requirement
 
@@ -314,39 +348,61 @@ sorts stably and arrow-rs does not, and SQL does not specify it either.
 
 That is why the engine does not need to know what language a source is written
 in, and why extending the contract is additive: a new field means a new flag
-plus a fallback, after which existing sources keep working and silently gain it.
+and envelope key plus a fallback, after which existing sources keep working and
+silently gain it.
 
 ### Evolving the contract
 
-Trilogy never asks a source its version before running it: that would cost a
-launch per script. Instead it sends a newer flag only when a query needs it,
-and lets the source refuse:
+A consumer finds out what a source speaks before sending it anything newer, so
+a source never has to guess at, skip, or be probed with something it cannot
+read. There are two ways to say it:
 
-1. **Only add.** A flag never changes meaning; new behaviour is a new flag, and
-   `CONTRACT_VERSION` (in `trilogy/io/contract.py` and the crate) goes up.
-2. **A source never ignores a flag it does not know.** argparse, clap and click
-   all exit 2 naming it, and `test_both_reject_an_unknown_flag_with_exit_2`
-   holds both libraries to that. Ignoring one would be worse than failing: a
-   required flag silently dropped returns the wrong rows.
-3. **Every new flag is droppable or required** (`EVOLVED_FLAGS` in
-   `trilogy/dialect/python_source.py`):
+- **Declare it** (python). A `[tool.trilogy]` table in the script's inline
+  metadata, beside its dependencies, is read from the file without running it:
 
-   | flag | kind | when refused |
-   | --- | --- | --- |
-   | `--filter-b64` | droppable: it only narrows, and SQL re-applies the predicate | re-render without it and run again |
-   | `--arg-b64` | required: it changes which rows exist | fail, saying the source predates it |
+  ```python
+  # /// script
+  # dependencies = ["pytrilogy"]
+  #
+  # [tool.trilogy]
+  # contract = 2
+  # ///
+  ```
 
-4. **The fallback runs once per script.** `Executor.execute_query` sees the
-   refusal (the pipe's stderr sidecar, the VGI bridge's failure payload, or a
-   resident's `invalid source arguments`), records it against the script's file
-   stamp, and re-renders the statement: the filters that needed encoding stay in
-   SQL, and a limit that rode on them comes home too. Later statements skip the
-   flag for that script; editing the script (the likely upgrade) offers it again.
-   The rerun is safe for writes: a source refuses during argument parsing,
-   before it emits a row, and the statement fails whole.
+- **Answer it** (anything). `--contract` prints `{"contract":2}` and exits 0,
+  before a source is chosen or run. Both libraries answer it; a source that
+  predates the flag refuses it or prints something else, and either reads as
+  contract 1.
 
-A query that needs no new flag renders exactly as it did under contract 1, so a
-source that never upgrades never pays anything.
+What trilogy does with that:
+
+| the source | a request plain flags carry exactly | one they cannot |
+| --- | --- | --- |
+| declares contract 2 | `--request`, always | `--request` |
+| declares nothing | plain flags, and is not asked | asked once per version of its file, then `--request` |
+| answers contract 1 | plain flags | only the plain part; the rest stays in SQL, and a limit that rode on it stays with it |
+
+So a declared source renders the same SQL whatever the values or the platform,
+a source that never upgrades is never sent anything it cannot read, and the only
+cost is one `--contract` launch for a source that neither declares nor has been
+asked since it last changed.
+
+Static arguments are the exception to asking: nothing else can carry a value no
+shell passes intact, so they go in `--request` unasked, and a contract 1 source
+fails on the flag with an error saying it predates it.
+
+The rules for changing the contract:
+
+1. **Only add.** A flag or envelope key never changes meaning; new behaviour is
+   a new one, and `CONTRACT_VERSION` (in `trilogy/io/contract.py` and the crate)
+   goes up.
+2. **A source never ignores what it does not know.** An unknown flag exits 2
+   (`test_both_reject_an_unknown_flag_with_exit_2`) and an unknown envelope key
+   exits 65. Ignoring either would answer a different question than the one
+   asked.
+3. **A consumer sends a newer key only to a source whose contract has it**, and
+   writes `v` as the lowest contract that reads what it sent, so an older source
+   keeps receiving requests it can read from a newer trilogy.
 
 ## Where things live
 
@@ -397,13 +453,20 @@ would have kept. So a predicate is pushed only when it is:
   pyarrow semantics match SQL's for non-null operands. A `like` pattern with a
   backslash is not pushed (pyarrow reads `\` as an escape, DuckDB does not), and
   a NULL literal never qualifies
-- **plain when exact, encoded otherwise**: `args` is embedded in a SQL string
-  literal, concatenated into a shell command (`shellfs` pipe, or a `cmd.exe`
-  call on Windows) and then `shlex.split`. A filter whose `col<op>value` token
-  needs no escaping in any of those, and parses back to the same typed value,
-  travels as `--filter`; anything else (`state = 'new york'`, `like`, `in`, a
-  string `'123'`) as `--filter-b64`. `%` counts as needing escaping only on
-  Windows, where `cmd.exe` expands it
+- **short enough for a command line**: `cmd.exe` stops at 8191 characters, so
+  filters travel until they total 2 KB of JSON; a long `in` list past that stays
+  in SQL alone
+
+How it travels is a separate question from whether it does. `args` is embedded
+in a SQL string literal, concatenated into a shell command (`shellfs` pipe, or
+a `cmd.exe` call on Windows) and then `shlex.split`. A request is *plain* when
+every filter's `col<op>value` token needs no escaping in any of those and
+parses back to the same typed value; `state = 'new york'`, `like`, `in`, a
+string `'123'` and a date are not (`%` counts only on Windows, where `cmd.exe`
+expands it). A plain request goes as `--filter`/`--order-by`/`--limit` unless
+the source declares contract 2; anything else goes whole in one `--request`, or
+not at all to a contract 1 source (see
+[Evolving the contract](#evolving-the-contract)).
 
 Anything not pushed is simply filtered by SQL as before. `tests/engine/scripts/test_source_pushdown.py`
 runs each case with pushdown on and off and requires identical rows.

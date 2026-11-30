@@ -45,8 +45,10 @@ fn invocation(args: &str, static_args: &[String]) -> Result<Invocation> {
         .ok_or_else(|| Error::contract(format!("unparseable source arguments: {args:?}")))?;
     let cli = Cli::try_parse_from(std::iter::once("source".to_string()).chain(argv))
         .map_err(|e| Error::contract(e.to_string()))?;
-    let mut invocation = cli.into_invocation()?;
-    invocation.request.args = static_args.to_vec();
+    let mut invocation = cli.into_invocation(Vec::new())?;
+    if invocation.request.args.is_empty() {
+        invocation.request.args = static_args.to_vec();
+    }
     Ok(invocation)
 }
 

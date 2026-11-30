@@ -25,16 +25,24 @@ from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.dialect.source_pushdown import (
     _UNSPELLABLE,
+    MAX_FILTER_BYTES,
     _filter_value,
     _literal,
     _operator_spelling,
     is_transport_safe,
     plain_filter,
     render_args,
+    request_is_plain,
     serialize_condition,
     serialize_order_by,
 )
-from trilogy.io.contract import Filter, Sort, SourceRequest
+from trilogy.io.contract import (
+    Filter,
+    Sort,
+    SourceRequest,
+    decode_request,
+    encode_request,
+)
 
 SCRIPT = Path(__file__).parent / "pushdown_source.py"
 
@@ -80,12 +88,15 @@ def test_only_contract_operators_are_pushable():
         Filter("state", "in", ["CA", "NY"]),
         Filter("name", "like", "C%"),
         Filter("first name", "=", "x"),
+        Filter("day", ">=", date(2026, 1, 2)),
     ],
 )
 def test_a_filter_a_plain_flag_cannot_carry_exactly_is_encoded(predicate):
-    args = shlex.split(render_args(SourceRequest(filters=(predicate,))))
-    assert args[0] == "--filter-b64"
-    assert Filter.decode(args[1]) == predicate
+    request = SourceRequest(filters=(predicate,))
+    assert not request_is_plain(request)
+    args = shlex.split(render_args(request))
+    assert args[0] == "--request"
+    assert decode_request(args[1]) == request
 
 
 @pytest.mark.parametrize(
@@ -93,12 +104,14 @@ def test_a_filter_a_plain_flag_cannot_carry_exactly_is_encoded(predicate):
     [
         ("=", float("inf"), None),
         ("=", float("nan"), None),
-        ("=", date(2026, 1, 2), "2026-01-02"),
-        ("=", datetime(2026, 1, 2, 3, 4), "2026-01-02T03:04:00"),
+        ("=", date(2026, 1, 2), date(2026, 1, 2)),
+        ("=", datetime(2026, 1, 2, 3, 4), datetime(2026, 1, 2, 3, 4)),
         ("=", object(), None),
         ("in", "CA", None),
         ("in", ("CA", object()), None),
-        ("in", ("CA", 1), ["CA", 1]),
+        ("in", ("CA", 1), None),
+        ("in", (), None),
+        ("in", ("CA", "NY"), ["CA", "NY"]),
         ("like", "a\\_b", None),
         ("like", 5, None),
         ("like", "C%", "C%"),
@@ -181,8 +194,26 @@ def test_render_args_encodes_what_it_cannot_spell_plainly():
     request = SourceRequest(
         filters=(Filter("tags", "=", [1, 2]), Filter("state", "=", "CA"))
     )
-    encoded = Filter("tags", "=", [1, 2]).encode()
-    assert render_args(request) == f"--filter-b64 {encoded} --filter 'state=CA'"
+    assert render_args(request) == f"--request {encode_request(request)}"
+
+
+PLAIN_REQUEST = SourceRequest(filters=(Filter("state", "=", "CA"),), limit=5)
+
+
+def test_a_source_declaring_the_envelope_always_gets_one(monkeypatch):
+    from trilogy.dialect import source_pushdown
+
+    monkeypatch.setattr(source_pushdown, "declared_contract", lambda location: 2)
+    args = render_args(PLAIN_REQUEST, "x.py")
+    assert args == f"--request {encode_request(PLAIN_REQUEST)}"
+
+
+@pytest.mark.parametrize("declared", [None, 1])
+def test_a_source_not_declaring_it_gets_plain_flags_while_exact(monkeypatch, declared):
+    from trilogy.dialect import source_pushdown
+
+    monkeypatch.setattr(source_pushdown, "declared_contract", lambda location: declared)
+    assert render_args(PLAIN_REQUEST, "x.py") == "--filter 'state=CA' --limit 5"
 
 
 # --- serialization ----------------------------------------------------------
@@ -288,6 +319,15 @@ def test_an_incomplete_conjunct_leaves_the_rest_pushable(datasource, state, buil
     filters, complete = serialize_condition(condition, datasource)
     assert filters == (Filter("state", "=", "CA"),)
     assert complete is False
+
+
+def test_a_filter_too_long_for_a_command_line_stays_in_sql(datasource, state):
+    short = equals(state, "CA")
+    long = equals(state, "x" * MAX_FILTER_BYTES)
+    condition = BuildConditional(left=long, right=short, operator=BooleanOperator.AND)
+    filters, complete = serialize_condition(condition, datasource)
+    assert filters == (Filter("state", "=", "CA"),)
+    assert not complete
 
 
 def test_no_ordering_serializes_completely(datasource):
@@ -449,6 +489,10 @@ def pushed_args(sql: str) -> str:
     return " ".join(shlex.split("".join(decoded)))
 
 
+def encoded(**fields) -> str:
+    return f"--request {encode_request(SourceRequest(**fields))}"
+
+
 CASES = [
     # A limit only travels with the ordering that decides which rows it keeps.
     ("select id order by id desc limit 5;", "--order-by id:desc --limit 5"),
@@ -463,9 +507,10 @@ CASES = [
     # The encoded filter completes the condition, so the limit can ride.
     (
         "where label = 'north side' select id order by id desc limit 5;",
-        (
-            f"--filter-b64 {Filter('label', '=', 'north side').encode()} "
-            "--order-by id:desc --limit 5"
+        encoded(
+            filters=(Filter("label", "=", "north side"),),
+            order_by=(Sort("id", True),),
+            limit=5,
         ),
     ),
     # Condition does not serialize completely, so the limit stays home.
@@ -483,19 +528,19 @@ CASES = [
     ("where state = 'CA' or id > 30 select id, state order by id asc;", None),
     (
         "where label = 'north side' select id, label order by id asc;",
-        f"--filter-b64 {Filter('label', '=', 'north side').encode()}",
+        encoded(filters=(Filter("label", "=", "north side"),)),
     ),
     (
         "where state like 'C%' select id, state order by id asc;",
-        f"--filter-b64 {Filter('state', 'like', 'C%').encode()}",
+        encoded(filters=(Filter("state", "like", "C%"),)),
     ),
     (
         "where state in ('CA', 'NY') select id, state order by id asc;",
-        f"--filter-b64 {Filter('state', 'in', ['CA', 'NY']).encode()}",
+        encoded(filters=(Filter("state", "in", ["CA", "NY"]),)),
     ),
     (
         "where state not in ('CA',) select id, state order by id asc;",
-        f"--filter-b64 {Filter('state', 'not in', ['CA']).encode()}",
+        encoded(filters=(Filter("state", "not in", ["CA"]),)),
     ),
     ("select id, state order by id asc;", None),
     ("where score >= 30.0 select id, score order by id asc;", "--filter score>=30.0"),
@@ -541,8 +586,8 @@ def test_ordered_limit_returns_the_top_rows_not_arbitrary_ones(executor):
 def test_a_value_needing_quoting_travels_encoded_and_still_filters(executor):
     """'north side' has a space, so only the encoded form survives the shell."""
     query = "where label = 'north side' select id, label order by id asc;"
-    encoded = Filter("label", "=", "north side").encode()
-    assert f"--filter-b64 {encoded}" in pushed_args(sql_for(executor, query))
+    expected = encoded(filters=(Filter("label", "=", "north side"),))
+    assert expected in pushed_args(sql_for(executor, query))
     rows = rows_for(executor, query, pushdown=True)
     assert rows == rows_for(executor, query, pushdown=False)
     assert {row[1] for row in rows} == {"north side"}
@@ -561,15 +606,42 @@ def test_a_percent_value_is_pushed_unless_cmd_exe_runs_the_script(
     assert pushed is not cmd_exe
 
 
-def test_partial_pushdown_leaves_the_rest_to_sql(executor):
-    """One conjunct is pushable and one is not; the answer is still exact."""
+def test_a_request_with_one_unspellable_filter_travels_whole(executor):
+    """One conjunct is plain and one is not: both ride in the one envelope."""
     query = (
         "where state = 'CA' and label = 'north side' "
         "select id, state, label order by id asc;"
     )
-    sql = sql_for(executor, query)
-    assert "--filter state=CA" in pushed_args(sql)
-    assert "label" not in pushed_args(sql)
+    expected = encoded(
+        filters=(Filter("state", "=", "CA"), Filter("label", "=", "north side"))
+    )
+    assert expected in pushed_args(sql_for(executor, query))
     rows = rows_for(executor, query, pushdown=True)
     assert rows == rows_for(executor, query, pushdown=False)
     assert all(row[1] == "CA" and row[2] == "north side" for row in rows)
+
+
+def test_a_contract_1_source_is_sent_only_what_plain_flags_carry(executor, monkeypatch):
+    """The unspellable conjunct stays in SQL, and the limit stays with it."""
+    from trilogy.dialect import source_pushdown
+
+    monkeypatch.setattr(source_pushdown, "source_contract", lambda location: 1)
+    query = (
+        "where state = 'CA' and label = 'north side' "
+        "select id order by id desc limit 3;"
+    )
+    assert pushed_args(sql_for(executor, query)) == "--filter state=CA"
+    rows = rows_for(executor, query, pushdown=True)
+    assert rows == rows_for(executor, query, pushdown=False)
+    assert len(rows) == 3
+
+
+def test_a_source_is_not_asked_its_contract_for_a_plain_request(executor, monkeypatch):
+    from trilogy.dialect import source_pushdown
+
+    def asked(location: str) -> int:
+        raise AssertionError("asked")
+
+    monkeypatch.setattr(source_pushdown, "source_contract", asked)
+    sql = sql_for(executor, "where state = 'CA' select id order by id asc limit 3;")
+    assert "--filter state=CA" in pushed_args(sql)

@@ -244,8 +244,8 @@ class Address:
 
     @property
     def static_arg_tokens(self) -> tuple[str, ...]:
-        """``static_args`` on the command line: plain, or ``--arg-b64`` for a
-        value no shell would pass through intact."""
+        """``static_args`` on the command line: plain, or one ``--request``
+        when a value is one no shell would pass through intact."""
         from trilogy.dialect.source_pushdown import static_arg_tokens
 
         return static_arg_tokens(self.script_args)

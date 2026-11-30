@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from trilogy.io.contract import ARG_B64_FLAG, CONTRACT_VERSION, FILTER_B64_FLAG
+from trilogy.io.contract import CONTRACT_FLAG, CONTRACT_VERSION, REQUEST_FLAG
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE, VGI_FAILURE_MARKER
 from trilogy.io.runner import METADATA_PREFIX
 from trilogy.io.sinks import normalize_object_uri, open_uri_sink
@@ -62,21 +62,6 @@ RETRYABLE_UV_ERROR_MARKERS = (
 
 UV_RUN_PREFIX = ("uv", "run", "--no-project", "--quiet")
 
-# How each parser refuses a flag it does not know: argparse, clap, click, and a
-# python VGI resident relaying an argparse failure for one call.
-UNKNOWN_FLAG_MARKERS = (
-    "unrecognized arguments",
-    "unexpected argument",
-    "No such option",
-    "invalid source arguments",
-)
-
-# Flags added after contract 1, and whether a source that predates one can
-# simply not be sent it. A droppable flag only ever narrows what the source
-# returns -- SQL applies the same predicate again -- so the statement re-renders
-# without it. A required one changes the answer, so its rejection is the error.
-EVOLVED_FLAGS: dict[str, bool] = {FILTER_B64_FLAG: True, ARG_B64_FLAG: False}
-
 # Identifier-safe stem for generated staging table names.
 _UNSAFE_IDENTIFIER = re.compile(r"[^A-Za-z0-9_]")
 _MAX_STEM_LENGTH = 32
@@ -96,7 +81,6 @@ class PythonDatasourceError(RuntimeError):
         self.return_code = return_code
         self.stderr = stderr
         self.reported = parse_script_error(stderr)
-        self.rejected_flag = rejected_flag(stderr)
         # A script using trilogy.io states its own failure on one line. Anything
         # else leads with the traceback's final line, then the full stderr.
         context = ""
@@ -108,9 +92,11 @@ class PythonDatasourceError(RuntimeError):
                 context = f"\n\nScript output:\n{stderr.strip()}"
         else:
             detail = str(cause) if cause else "no output"
-        if any(marker in stderr for marker in UNKNOWN_FLAG_MARKERS):
+        if REQUEST_FLAG in stderr and not self.reported:
+            # Only wording: static arguments no plain token carries are sent in
+            # --request without asking first, as nothing else could carry them.
             context += (
-                f"\n\nThe script refused a flag it does not know: it may be built "
+                f"\n\nThe script did not accept {REQUEST_FLAG}: it may be built "
                 f"against an older trilogy.io (or trilogy-io crate) than contract "
                 f"{CONTRACT_VERSION}. Upgrade it, or read static arguments through "
                 f"run()'s `args` rather than sys.argv."
@@ -121,14 +107,6 @@ class PythonDatasourceError(RuntimeError):
         )
 
 
-def rejected_flag(stderr: str) -> str | None:
-    """The post-contract-1 flag a script refused as unknown, if that is why it
-    failed; see ``EVOLVED_FLAGS``."""
-    if not any(marker in stderr for marker in UNKNOWN_FLAG_MARKERS):
-        return None
-    return next((flag for flag in EVOLVED_FLAGS if flag in stderr), None)
-
-
 def _file_stamp(location: str) -> tuple[int, int] | None:
     try:
         stat = Path(location).stat()
@@ -137,30 +115,74 @@ def _file_stamp(location: str) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
-# (script, flag) -> the script's stamp when it refused the flag. Process-wide,
-# so every executor stops offering the flag; an edited script is offered it
-# again, since the edit may be the upgrade.
-_REFUSED: dict[tuple[str, str], tuple[int, int] | None] = {}
+_Stamped = dict[str, tuple[tuple[int, int] | None, int | None]]
+# What each source file said its contract was, as of the stamp it had then: an
+# edited source is read (or asked) again, since the edit may be the upgrade.
+_DECLARED: _Stamped = {}
+_ANSWERED: _Stamped = {}
 
 
-def _script_key(location: str) -> str:
-    return str(Path(location).resolve())
+def _remembered(
+    cache: _Stamped, location: str, find: Callable[[str], int | None]
+) -> int | None:
+    key, stamp = str(Path(location).resolve()), _file_stamp(location)
+    known = cache.get(key)
+    if known is None or known[0] != stamp:
+        known = cache[key] = (stamp, find(location))
+    return known[1]
 
 
-def flag_refused(location: str, flag: str) -> bool:
-    key = (_script_key(location), flag)
-    return key in _REFUSED and _REFUSED[key] == _file_stamp(location)
+# PEP 723's own reference pattern for an inline metadata block.
+_SCRIPT_METADATA = re.compile(r"(?m)^# /// script$\s(?P<content>(^#(| .*)$\s)+)^# ///$")
 
 
-def stop_offering(error: PythonDatasourceError) -> bool:
-    """Record a droppable flag ``error`` shows was refused, so the statement can
-    re-render without it. False when there is nothing to fall back to: the flag
-    is required, or was already withdrawn and the script failed anyway."""
-    flag = error.rejected_flag
-    if flag is None or not EVOLVED_FLAGS[flag] or flag_refused(error.script, flag):
-        return False
-    _REFUSED[(_script_key(error.script), flag)] = _file_stamp(error.script)
-    return True
+def _read_declared_contract(location: str) -> int | None:
+    import tomllib
+
+    if Path(location).suffix != ".py":
+        return None
+    try:
+        block = _SCRIPT_METADATA.search(Path(location).read_text(encoding="utf-8"))
+        lines = block.group("content").splitlines() if block else []
+        metadata = tomllib.loads("\n".join(line[2:] for line in lines))
+    except (OSError, ValueError):
+        return None
+    declared = metadata.get("tool", {}).get("trilogy", {}).get("contract")
+    return declared if isinstance(declared, int) else None
+
+
+def declared_contract(location: str) -> int | None:
+    """The contract a python script states in its inline metadata
+    (``[tool.trilogy] contract = N``): known without running it."""
+    return _remembered(_DECLARED, location, _read_declared_contract)
+
+
+def ask_contract(location: str) -> int:
+    """Run a source with ``--contract``. Anything but the answer is contract 1,
+    which predates the question."""
+    try:
+        result = subprocess.run(
+            build_script_command(location, CONTRACT_FLAG),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        answer = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, ValueError):
+        return 1
+    version = answer.get("contract") if isinstance(answer, dict) else None
+    return version if isinstance(version, int) else 1
+
+
+def source_contract(location: str) -> int:
+    """The contract a source speaks: declared if it says, else asked once per
+    version of the file."""
+    return (
+        declared_contract(location)
+        or _remembered(_ANSWERED, location, ask_contract)
+        or 1
+    )
 
 
 def final_error_line(stderr: str) -> str:

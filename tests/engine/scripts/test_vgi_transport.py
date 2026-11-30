@@ -328,13 +328,13 @@ def test_vgi_passes_encoded_static_args(vgi_executor, bridge: bool):
     assert rows == [UNSAFE_ARGS]
 
 
-def test_vgi_falls_back_for_a_source_predating_encoded_filters(
+def test_vgi_sends_a_source_predating_the_envelope_plain_flags_only(
     vgi_executor, monkeypatch
 ):
-    from tests.engine.scripts.test_contract_fallback import MODEL, NORTH
+    from tests.engine.scripts.test_contract_discovery import MODEL, NORTH
     from trilogy.dialect import python_source
 
-    monkeypatch.setattr(python_source, "_REFUSED", {})
+    monkeypatch.setattr(python_source, "_ANSWERED", {})
     vgi_executor.parse_text(MODEL)
     rows = vgi_executor.execute_text(NORTH)[-1].fetchall()
     assert rows == [(i, "north side") for i in range(0, 40, 2)]

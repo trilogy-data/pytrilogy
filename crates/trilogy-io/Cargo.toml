@@ -2,7 +2,7 @@
 name = "trilogy-io"
 # Synced from the python __init__ by the same release flow as trilogy-parser;
 # a published crate version always corresponds to a real pytrilogy release.
-version = "0.3.522"
+version = "0.3.549"
 edition = "2021"
 description = "Write a program that is a Trilogy data source: Arrow out, contract flags in."
 license = "MIT"
@@ -13,6 +13,7 @@ readme = "README.md"
 
 [dependencies]
 arrow = { version = "60", features = ["ipc", "csv", "json", "ffi"] }
+arrow-cast = "60"
 parquet = { version = "60", features = ["arrow"] }
 clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }

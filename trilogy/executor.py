@@ -772,44 +772,27 @@ class Executor:
 
         return self.execute_query(statement)
 
-    def execute_query(self, query) -> ResultProtocol | None:
-        """Run a statement. A script that refuses a contract flag it predates
-        (see ``python_source.EVOLVED_FLAGS``) fails in argument parsing, before
-        it emits a row, so the statement re-renders without that flag and runs
-        again -- once per script, since the refusal is remembered."""
-        from trilogy.dialect.python_source import PythonDatasourceError, stop_offering
-
-        while True:
-            try:
-                return self._dispatch_query(query)
-            except PythonDatasourceError as e:
-                if not stop_offering(e):
-                    raise
-                self.logger.info(
-                    "%s refused %s; re-rendering without it", e.script, e.rejected_flag
-                )
-
     @singledispatchmethod
-    def _dispatch_query(self, query) -> ResultProtocol | None:
+    def execute_query(self, query) -> ResultProtocol | None:
         raise NotImplementedError(f"Cannot execute type {type(query)}")
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: Comment) -> ResultProtocol | None:
         return None
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ConceptDeclarationStatement) -> ResultProtocol | None:
         return handle_concept_declaration(query)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: Datasource) -> ResultProtocol | None:
         return handle_datasource(query)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: DatasourceTemplate) -> ResultProtocol | None:
         return MockResult([{"name": query.name}], ["name"])
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: str) -> ResultProtocol | None:
         results = self.execute_text(query)
         if results:
@@ -818,11 +801,11 @@ class Executor:
 
     # Author statements with a SQL form: generate, then execute the processed
     # statement the generator produced.
-    @_dispatch_query.register(SelectStatement)
-    @_dispatch_query.register(PersistStatement)
-    @_dispatch_query.register(ShowStatement)
-    @_dispatch_query.register(ValidateNaturalStatement)
-    @_dispatch_query.register(NaturalSelectStatement)
+    @execute_query.register(SelectStatement)
+    @execute_query.register(PersistStatement)
+    @execute_query.register(ShowStatement)
+    @execute_query.register(ValidateNaturalStatement)
+    @execute_query.register(NaturalSelectStatement)
     def _(
         self,
         query: (
@@ -835,11 +818,11 @@ class Executor:
     ) -> ResultProtocol | None:
         return self.execute_query(self._generate([query])[0])
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: RawSQLStatement) -> ResultProtocol | None:
         return self.execute_write_sql(query.text)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedShowStatement) -> ResultProtocol | None:
         return handle_processed_show_statement(
             query,
@@ -850,13 +833,13 @@ class Executor:
             ],
         )
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedValidateStatement) -> ResultProtocol | None:
         return handle_processed_validate_statement(
             query, self.generator, self.validate_environment
         )
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedValidateNaturalStatement) -> ResultProtocol | None:
         # The expected select was compiled at generate time (the free tier);
         # the LLM loop only runs under `trilogy unit/integration --include-type
@@ -875,34 +858,34 @@ class Executor:
             columns=["label", "question", "status"],
         )
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedNaturalSelectStatement) -> ResultProtocol | None:
         from trilogy.scripts.validate_agent import execute_natural_select
 
         return execute_natural_select(self, query.question)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedMockStatement) -> ResultProtocol | None:
 
         return handle_processed_mock_statement(query, self.environment, self)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedCreateStatement) -> ResultProtocol | None:
         return self.execute_write_statements(self.generator.compile_statements(query))
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedPublishStatement) -> ResultProtocol | None:
         return handle_publish_statement(query, self.environment)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ImportStatement) -> ResultProtocol | None:
         return handle_import_statement(query)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: MergeStatementV2) -> ResultProtocol | None:
         return handle_merge_statement(query, self.environment)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedRawSQLStatement) -> ResultProtocol | None:
         return self.execute_write_sql(query.text)
 
@@ -930,7 +913,7 @@ class Executor:
         self._prepare_query_sources(query)
         return self.generator.compile_statement(query)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedQuery) -> ResultProtocol | None:
         sql = self.compile_for_execution(query)
         output = self.execute_raw_sql(sql, local_concepts=query.local_concepts)
@@ -943,7 +926,7 @@ class Executor:
             return IOType.CSV
         raise NotImplementedError(f"File persist not supported for type {addr_type}")
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedQueryPersist) -> ResultProtocol | None:
         # Check if target is a file - convert to CopyStatement
         addr = query.output_to.address
@@ -1243,7 +1226,7 @@ class Executor:
             f"SELECT * FROM ({sql}) as _trilogy_appended"
         )
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedCopyStatement) -> ResultProtocol | None:
         return self._execute_copy(query, verify=None)
 
@@ -1405,7 +1388,7 @@ class Executor:
             )
         return f"SELECT * FROM {reader}"
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedCallStatement) -> ResultProtocol | None:
         from trilogy.dialect.python_source import build_script_command
         from trilogy.execution.outputs import (
@@ -1506,7 +1489,7 @@ class Executor:
 
         return get_theme(override or self.chart_theme or DEFAULT_THEME.name)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedChartStatement) -> ResultProtocol | None:
         from trilogy.rendering.altair_renderer import ALTAIR_AVAILABLE, AltairRenderer
 
@@ -1518,7 +1501,7 @@ class Executor:
 
         return ChartResult(chart=chart, data=layer_data, statement=query)
 
-    @_dispatch_query.register
+    @execute_query.register
     def _(self, query: ProcessedChartCopyStatement) -> ResultProtocol | None:
         from trilogy.rendering.altair_renderer import (
             ALTAIR_AVAILABLE,

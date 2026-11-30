@@ -966,7 +966,7 @@ class DuckDBDialect(BaseDialect):
                 self.staging.prepare_executor_subdir(self.instance_id)
             from trilogy.dialect.source_pushdown import render_args
 
-            pushdown = render_args(request)
+            pushdown = render_args(request, address.location)
             args = " ".join(filter(None, [address.source_args, pushdown]))
             if self._vgi:
                 program = (address.location, address.static_arg_tokens)

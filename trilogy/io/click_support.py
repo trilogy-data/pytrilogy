@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from trilogy.io.contract import FILTER_B64_FLAG, SourceRequest, request_from_strings
+from trilogy.io.contract import REQUEST_FLAG, SourceRequest, request_from_strings
 from trilogy.io.sinks import Format
 
 
@@ -19,8 +19,10 @@ def click_options(fn: Callable) -> Callable:
     The flag set mirrors :func:`trilogy.io.runner.build_parser`; a source is
     still expected to answer ``--describe``, which stays the author's to wire up
     because it is a mode rather than a request field. So is ``--source``: a click
-    group already chooses which function runs. Static arguments are not
-    collected either; read them from ``sys.argv`` ahead of the group.
+    group already chooses which function runs, and ``--contract``
+    (print ``trilogy.io.runner.contract_report()``). Static arguments spelled
+    plainly are not collected either; read them from ``sys.argv`` ahead of the
+    group. Encoded ones arrive in ``--request`` as the request's ``args``.
     """
     import click
 
@@ -31,10 +33,10 @@ def click_options(fn: Callable) -> Callable:
             "--filter", "filters", multiple=True, help="row predicate, repeatable"
         ),
         click.option(
-            FILTER_B64_FLAG,
-            "encoded_filters",
+            REQUEST_FLAG,
+            "requests",
             multiple=True,
-            help="a filter as base64url JSON, repeatable",
+            help="a request as base64url JSON, repeatable",
         ),
         click.option(
             "--order-by",
@@ -65,7 +67,7 @@ def request_from_kwargs(**kwargs: Any) -> SourceRequest:
         limit=kwargs.get("limit"),
         columns=kwargs.get("columns"),
         filters=kwargs.get("filters") or (),
-        encoded_filters=kwargs.get("encoded_filters") or (),
+        requests=kwargs.get("requests") or (),
         order_by=kwargs.get("order_by"),
         since=kwargs.get("since"),
         partition=kwargs.get("partition") or (),

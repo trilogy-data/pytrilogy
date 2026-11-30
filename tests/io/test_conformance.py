@@ -18,7 +18,14 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 
-from trilogy.io.contract import encode_b64
+from trilogy.io.contract import (
+    CONTRACT_VERSION,
+    Filter,
+    Sort,
+    SourceRequest,
+    encode_b64,
+    encode_request,
+)
 
 ROOT = Path(__file__).parents[2]
 CRATE = ROOT / "crates" / "trilogy-io"
@@ -324,32 +331,61 @@ def test_both_describe_a_selected_source_identically(rust_catalog: str):
     assert py["datasource"].split("file `")[0] == rs["datasource"].split("file `")[0]
 
 
-def encoded_filter(column: str, op: str, value: object) -> list[str]:
-    return ["--filter-b64", encode_b64({"column": column, "op": op, "value": value})]
+def request(**fields) -> list[str]:
+    return ["--request", encode_request(SourceRequest(**fields))]
+
+
+def filtered(*filters: Filter) -> list[str]:
+    return request(filters=filters)
 
 
 ENCODED_CASES = [
-    encoded_filter("state", "=", "CA"),
-    encoded_filter("name", "like", "landmark-1%"),
-    encoded_filter("state", "not in", ["CA", "north side"]),
-    encoded_filter("id", ">=", 90) + ["--filter", "state = CA"],
-    encoded_filter("name", "=", 'it\'s "quoted" & 50%'),
-    ["--limit", "3"] + encoded_filter("state", "in", ["NY", "TX"]),
+    filtered(Filter("state", "=", "CA")),
+    filtered(Filter("name", "like", "landmark-1%")),
+    filtered(Filter("state", "not in", ["CA", "north side"])),
+    filtered(Filter("id", ">=", 90)) + ["--filter", "state = CA"],
+    filtered(Filter("name", "=", 'it\'s "quoted" & 50%')),
+    filtered(Filter("id", ">=", 90), Filter("state", "in", ["NY", "TX"])),
+    request(
+        filters=(Filter("state", "in", ["NY", "TX"]),),
+        order_by=(Sort("id", True),),
+        limit=3,
+        columns=("id", "state"),
+    ),
+    filtered(Filter("id", "<", 5)) + request(limit=2),
 ]
 
 
 @pytest.mark.parametrize("args", ENCODED_CASES, ids=lambda a: " ".join(a))
-def test_both_decode_encoded_filters_alike(rust_binary: str, args: list[str]):
+def test_both_decode_an_encoded_request_alike(rust_binary: str, args: list[str]):
     py, rs = run_python(args), run_rust(rust_binary, args)
     assert py.returncode == 0, py.stderr.decode(errors="replace")
     assert rs.returncode == 0, rs.stderr.decode(errors="replace")
     assert rows(py.stdout) == rows(rs.stdout)
+    assert rows(py.stdout)
 
 
-def test_an_encoded_filter_matches_its_plain_twin(rust_binary: str):
-    plain = rows(run_rust(rust_binary, ["--filter", 'state in ["CA","NY"]']).stdout)
-    encoded = encoded_filter("state", "in", ["CA", "NY"])
-    assert rows(run_python(encoded).stdout) == plain
+def test_an_encoded_request_matches_its_plain_twin(rust_binary: str):
+    plain = [
+        "--filter",
+        'state in ["CA","NY"]',
+        "--order-by",
+        "id:desc",
+        "--limit",
+        "4",
+    ]
+    encoded = request(
+        filters=(Filter("state", "in", ["CA", "NY"]),),
+        order_by=(Sort("id", True),),
+        limit=4,
+    )
+    expected = rows(run_rust(rust_binary, plain).stdout)
+    assert rows(run_python(encoded).stdout) == expected
+    assert rows(run_rust(rust_binary, encoded).stdout) == expected
+
+
+def typed(kind: str, value: object) -> dict:
+    return {"column": "id", "op": "=", "value": {"type": kind, "value": value}}
 
 
 @pytest.mark.parametrize(
@@ -357,33 +393,60 @@ def test_an_encoded_filter_matches_its_plain_twin(rust_binary: str):
     [
         "not*base64",
         encode_b64([1, 2]),
-        encode_b64({"column": "id", "op": "~", "value": 1}),
+        encode_b64({"limit": 1}),
+        encode_b64({"v": CONTRACT_VERSION + 1}),
+        encode_b64({"v": 2, "from_a_later_contract": 1}),
+        encode_b64({"v": 2, "limit": -1}),
+        encode_b64({"v": 2, "filters": [{"column": "id", "op": "=", "value": 1}]}),
+        encode_b64({"v": 2, "filters": [{**typed("int", 1), "op": "~"}]}),
+        encode_b64({"v": 2, "filters": [typed("int", "1")]}),
+        encode_b64({"v": 2, "filters": [typed("uuid", "x")]}),
+        encode_b64({"v": 2, "filters": [typed("date", "tuesday")]}),
     ],
 )
-def test_both_refuse_a_malformed_encoded_filter(rust_binary: str, token: str):
-    args = ["--filter-b64", token]
+def test_both_refuse_a_malformed_request(rust_binary: str, token: str):
+    args = ["--request", token]
     py, rs = run_python(args), run_rust(rust_binary, args)
     assert py.returncode == rs.returncode == 65
     assert reported_error(py)["type"] == reported_error(rs)["type"] == "ContractError"
 
 
-STATIC_ARGS = [
-    "USBEL",
-    "--arg-b64",
-    encode_b64("north side"),
-    "-1",
-    "--arg-b64",
-    encode_b64(""),
-]
+def test_both_refuse_a_field_given_twice(rust_binary: str):
+    args = ["--limit", "1", *request(limit=2)]
+    py, rs = run_python(args), run_rust(rust_binary, args)
+    assert py.returncode == rs.returncode == 65
+    for result in (py, rs):
+        assert reported_error(result)["message"] == "limit is given more than once"
 
 
-def test_both_hand_static_args_to_the_source_alike(rust_catalog: str):
-    args = [*STATIC_ARGS, "--source", "arguments"]
+def test_both_answer_contract_with_the_same_bytes(rust_catalog: str):
+    """No ``--source``: the question is answered before one is chosen."""
+    py, rs = run_python(["--contract"], PY_CATALOG), run_rust(
+        rust_catalog, ["--contract"]
+    )
+    assert py.returncode == rs.returncode == 0
+    assert py.stdout.split() == rs.stdout.split()
+    assert json.loads(py.stdout) == {"contract": CONTRACT_VERSION}
+
+
+STATIC_ARGS = ["USBEL", "north side", "-x", ""]
+
+
+@pytest.mark.parametrize(
+    "leading",
+    [["USBEL", "-1"], request(args=tuple(STATIC_ARGS))],
+    ids=["plain", "encoded"],
+)
+def test_both_hand_static_args_to_the_source_alike(
+    rust_catalog: str, leading: list[str]
+):
+    args = [*leading, "--source", "arguments"]
     py, rs = run_python(args, PY_CATALOG), run_rust(rust_catalog, args)
     assert py.returncode == 0, py.stderr.decode(errors="replace")
     assert rs.returncode == 0, rs.stderr.decode(errors="replace")
     assert rows(py.stdout) == rows(rs.stdout)
-    assert [r["value"] for r in rows(py.stdout)] == ["USBEL", "north side", "-1", ""]
+    expected = STATIC_ARGS if leading[0] == "--request" else leading
+    assert [r["value"] for r in rows(py.stdout)] == expected
 
 
 def test_both_describe_a_source_with_its_static_args(rust_catalog: str):
@@ -404,8 +467,8 @@ def test_a_source_that_takes_no_static_args_refuses_them(rust_binary: str):
 
 
 def test_both_reject_an_unknown_flag_with_exit_2(rust_binary: str):
-    """The consumer reads this as "the source predates the flag" and falls
-    back, so neither side may ever ignore a flag it does not know."""
+    """Neither side may ever ignore a flag it does not know: a consumer that
+    sent one would get an answer to a different question."""
     args = ["--from-a-future-contract", "x"]
     py, rs = run_python(args), run_rust(rust_binary, args)
     assert py.returncode == rs.returncode == 2
