@@ -1395,4 +1395,65 @@ theorem membership_reads_its_value :
     crossed.length = 4 ∧ acers.length = 2 ∧ crossed.contains (0, 1) := by
   decide
 
+/-- `select city, species, species ? avg(height) by * is not null as v0,
+sum(count(tree_id)) over (partition by city) as v2 where max(height) by city,
+tree_form != 1`: A's Ulmus is unmeasured and its form is NULL, so its `(A,
+NULL)` group has no maximum and the WHERE drops it, leaving four `(city,
+species)` pairs. The gate was hosted on the counts by `city, species`, whose
+groups name the filter's rows one to one, so the filter was excused; but the
+window regrouped those counts by `city` before FINAL, and FINAL paired the
+filter's ungated pairs with the per-city sums on `city` alone, showing A's
+Ulmus (`regrouped_host_pins_no_row`). Trees are `(city, species, height)`,
+0 for NULL; the Ulmus is species 2, the only formless one. -/
+theorem regrouped_host_pins_no_row :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let form (s : Nat) := if s == 2 then 0 else if s == 3 then 2 else 1
+    let groupMax (t : Nat × Nat × Nat) :=
+      ((trees.filter fun u => u.1 == t.1 && form u.2.1 == form t.2.1).map (·.2.2)).foldl max 0
+    let kept := trees.filter fun t => groupMax t != 0 && groupMax t != 1
+    let pairs (rows : List (Nat × Nat × Nat)) := (rows.map fun t => (t.1, t.2.1)).eraseDups
+    let cities := (kept.map (·.1)).eraseDups
+    let paired := (pairs trees).filter fun p => cities.contains p.1
+    (pairs kept).length = 4 ∧ paired.length = 5 ∧ paired.contains (0, 2) := by
+  decide
+
+/-- `select city, species where tree_form in (tree_form ? tag = 'x' or species
+!= 'Tilia')`: every tree is tagged x or is no linden, so the set is every
+form, the Ulmus's NULL included, and every `(city, species)` shows. The set's
+dedup by its value was folded into the scan that collapses the filter per
+species (`MAX(CASE ...)`), whose WHERE was the condition, so the CASE read as
+elided and the fold went ahead; pushdown then moved that WHERE below, the
+collapse came back at the dedup's grain, which is the filter itself, and one
+row answered for the set: the maximum form, the linden
+(`set_dedup_keeps_its_group`, 539591). Forms are 0 NULL, 1 broadleaf, 2
+linden, per tree. -/
+theorem set_dedup_keeps_its_group :
+    let forms : List Nat := [1, 1, 1, 0, 1, 2]
+    let set := forms.eraseDups
+    let collapsed := [forms.foldl max 0]
+    set.length = 3 ∧ collapsed = [2] ∧ (forms.filter (! collapsed.contains ·)).length = 5 := by
+  decide
+
+/-- `select tall, tag ? max(height) by city, tree_form <= sum(height) by
+species as v0 where min(height) by city != min(height) by species`: A's
+shortest tree is 3 and B's 2; the Acers' is 3, the Quercus's 5, the linden's
+2. A tree passes where its city's and its species' minimums differ: A's
+Quercus and B's Acer. The gate was applied to the rows the `(city, tree_form)`
+maximums and the `species` sums read, and FINAL read the trees beside both;
+pushdown then dropped FINAL's restatement, as every column the gate reads
+came off a gated group. But A's Acer a2 met A's minimum (3) off one group and
+the Acers' (3) off the other, a pair neither group tested
+(`paired_values_passed_apart`, 529221). Trees are `(city, species)` with the
+two minimums. -/
+theorem paired_values_passed_apart :
+    let cityMin : Nat → Nat := fun c => if c == 0 then 3 else 2
+    let speciesMin : Nat → Nat := fun s => if s == 0 then 3 else if s == 1 then 5 else 2
+    let a2 := (0, 0)
+    let gatedCities := [0, 1]
+    let gatedSpecies := [0, 1]
+    gatedCities.contains a2.1 ∧ gatedSpecies.contains a2.2 ∧
+      cityMin a2.1 = speciesMin a2.2 := by
+  decide
+
 end Trilogy.Filters

@@ -128,7 +128,9 @@ def _parent_covers_condition(parent: CTE | UnionCTE, condition) -> bool:
     # Transitive hop: the parent may merely pass through rows an ancestor
     # already filtered (a join CTE reading a HAVING-filtered group). Every
     # source of every referenced column must be a covering, non-NULL-padded
-    # ancestor.
+    # ancestor, and one: values read off two ancestors met on a row neither
+    # tested (`min(x) by city` off one group, `min(x) by species` off another,
+    # paired by an ungated row stream: `Filters.paired_values_passed_apart`).
     if not isinstance(condition, BuildConceptArgs):
         return False
     grandparents = {p.name: p for p in parent.dependency_nodes()}
@@ -138,7 +140,7 @@ def _parent_covers_condition(parent: CTE | UnionCTE, condition) -> bool:
         if not sources or not all(s in grandparents for s in sources):
             return False
         needed.update(sources)
-    if not needed:
+    if len(needed) != 1:
         return False
     return all(
         not _parent_nullable_in_cte(parent, name)

@@ -77,6 +77,22 @@ def _drops_planned_collapse(cte: CTE, parent: CTE) -> bool:
     )
 
 
+def _restamped_collapses(cte: CTE, parent: CTE) -> frozenset[str]:
+    """The merged CTE's collapses at the child's grain: the child's own, and
+    the parent's that still collapse there. One that does not passed
+    `_drops_planned_collapse` elided, every row passing its predicate, so it is
+    a group key; kept, the stamp outlived the WHERE that elided it, which
+    pushdown can move below, and the filter collapsed at its own grain to one
+    row (`Filters.set_dedup_keeps_its_group`, 539591)."""
+    grain = set(cte.grain.components)
+    kept = {
+        c.address
+        for c in parent.output_columns
+        if c.address in parent.collapsed and collapses_at(c, grain)
+    }
+    return frozenset(kept) | cte.collapsed
+
+
 def _is_child_ineligible(concept: BuildConcept, cte: CTE, parent: CTE) -> bool:
     if concept.derivation not in CHILD_INELIGIBLE_DERIVATIONS:
         return False
@@ -250,7 +266,9 @@ class MergeIrrelevantGroupBy(OptimizationRule):
             if x.address not in parent.source_map:
                 parent.source_map[x.address] = []
 
+        collapsed = _restamped_collapses(cte, parent)
         carry_child_state(parent, cte)
+        parent.collapsed_filters = collapsed
 
         # The child's output_columns already carry the hidden group-by keys,
         # so the GROUP BY survives the swap.
