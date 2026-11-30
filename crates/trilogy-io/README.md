@@ -57,13 +57,18 @@ not OSI open source, so it is never a default feature. It needs Rust 1.97+.
 ## What you get
 
 ```
+[STATIC ARG | --arg-b64 TOKEN]...           (leading)
 --limit N            --columns a,b,c        --filter 'col op value'  (repeatable)
+--filter-b64 TOKEN   (repeatable)
 --order-by k:desc,k2 --since VALUE          --partition k=v          (repeatable)
 --format arrow|parquet|csv|json            --output URI
---describe
+--describe           --source NAME
 ```
 
-Output is an Arrow IPC stream on stdout by default.
+Output is an Arrow IPC stream on stdout by default. The `-b64` flags carry
+values a plain flag cannot (spaces, quotes, lists) as base64url JSON; they
+decode into the same `request.filters` and `request.args`. A source receives
+static arguments only after calling `.takes_args()`.
 
 ## Pushdown is an optimization, never a requirement
 
@@ -95,7 +100,7 @@ not care which language a source is written in.
 Failures exit **65** with a machine-readable line on stderr:
 
 ```
-trilogy-io-error: {"type":"ContractError","message":"...","contract":1,"retryable":false}
+trilogy-io-error: {"type":"ContractError","message":"...","contract":2,"retryable":false}
 ```
 
 ## Versioning

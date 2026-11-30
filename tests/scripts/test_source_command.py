@@ -5,6 +5,7 @@ import pytest
 from click.testing import CliRunner
 
 from trilogy.dialect.python_source import PythonDatasourceError
+from trilogy.io.contract import CONTRACT_VERSION
 from trilogy.io.errors import SCRIPT_ERROR_EXIT_CODE
 from trilogy.scripts.source import invoke, source, source_command
 
@@ -90,7 +91,7 @@ def test_source_command_uses_uv_for_python_and_exec_otherwise():
 def test_describe_prints_a_datasource_block(runner: CliRunner, script: str):
     result = runner.invoke(source, ["describe", script])
     assert result.exit_code == 0, result.output
-    assert "contract v1" in result.output
+    assert f"contract v{CONTRACT_VERSION}" in result.output
     assert "pushdown: limit" in result.output
     assert "datasource landmarks(" in result.output
     assert "id: id" in result.output
@@ -106,7 +107,7 @@ def test_describe_json(runner: CliRunner, script: str):
 def test_check_accepts_a_contract_script(runner: CliRunner, script: str):
     result = runner.invoke(source, ["check", script])
     assert result.exit_code == 0, result.output
-    assert "implements contract v1" in result.output
+    assert f"implements contract v{CONTRACT_VERSION}" in result.output
 
 
 def test_check_explains_a_script_that_predates_the_contract(

@@ -279,7 +279,7 @@ have to be transcribed by hand:
 
 ```
 $ trilogy source describe ./landmarks.py
-contract v1
+contract v2
 
 columns:
   id     bigint

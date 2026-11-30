@@ -18,6 +18,7 @@ require_vgi()
 
 from trilogy.dialect import duckdb_vgi
 from trilogy.io import vgi as io_vgi
+from trilogy.io.contract import CONTRACT_VERSION
 
 SCHEMA = pa.schema([("id", pa.int64()), ("name", pa.string())])
 TABLE = pa.table({"id": [1, 2], "name": ["a", "b"]}, schema=SCHEMA)
@@ -160,7 +161,7 @@ def test_resident_reports_a_failure_to_start_a_scan(monkeypatch):
     assert error.reported == {
         "type": "ConnectionError",
         "message": "upstream down",
-        "contract": 1,
+        "contract": CONTRACT_VERSION,
         "retryable": True,
     }
 
