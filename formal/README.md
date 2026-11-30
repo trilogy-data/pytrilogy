@@ -3012,6 +3012,21 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`filters` to 420,000** (0.3.549). On main seeds 380,000-420,000 (80,000
+  queries) hold 11 wrong answers, 4 raises and 4 invalid statements; the
+  round fixes 4 (399347, 415104) and breaks none, joins -7, CTEs +19, no scan
+  or summary read moved. Over 0-380,000 it fixes 6 more (324222, 51436,
+  216029, 365745) and breaks none: 17 wrong, 52 raising and 17 invalid left,
+  each failing the same way on main.
+  - A filter claims the select's grain but holds its groups' keys: where its
+    node lacks a pairing's key, the columns that key determines and the
+    filter holds key the join in its place (`built_filter_keys_its_groups`,
+    324222). Narrowing what the filter claims instead broke 8 seeds right on
+    main (382064, 385880, 386754, 389664, 398665, 412117, 418930, 419148).
+  - A window numbering rows beside the WHERE's host, not only below it, reads
+    the gated rows (`window_beside_host_counts_ungated_rows`, 415104).
+  - Not fixed: 354330, 380776, 399191 (reduced, in the handoff), and 381187,
+    382884, 391379, 392700, 398329, 402349, 409042.
 - **`filters`: main's regressions and three leads** (0.3.548). Main raised
   `Missing source map entry` on 25 queries (14 seeds) since 0dc73d5; the
   round fixes them and 5381, 91381, 261807, 296704 and 357526. Over 0-20,000
