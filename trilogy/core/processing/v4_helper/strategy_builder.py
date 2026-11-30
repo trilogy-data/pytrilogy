@@ -8921,7 +8921,7 @@ def build_strategy_node(
     )
 
     order = _topological_order(group_graph, group_edges)
-    record_twin_reuse(order, attrs)
+    record_twin_reuse(group_graph, order, attrs)
     readers = _Plan(
         group_graph.copy(),
         dict(group_edges),

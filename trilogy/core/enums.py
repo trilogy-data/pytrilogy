@@ -502,8 +502,10 @@ NULL_STRICT_FUNCTIONS: frozenset[FunctionType] = frozenset(
     {
         FunctionType.ALIAS,
         FunctionType.PARENTHETICAL,
-        # a value grouped by or pinned to its anchors exists on their rows only
+        # a value grouped by its anchors exists on their rows only
         FunctionType.GROUP,
+        # strict in its expression; its anchors say where it is evaluated
+        # (`condition_utility._strict_arguments`)
         FunctionType.GRAIN_PIN,
         FunctionType.CAST,
         FunctionType.CONCAT_STRICT,

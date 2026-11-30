@@ -1,13 +1,14 @@
 # Query-generation simplification: remaining work
 
 What is left of the 2026-08 simplification audit. Everything that landed has
-been removed from this file; the git history is the record of that. No
-correctness item remains open: 2.3(b) closed with seam 49 (the planner stamps
-the filter collapse's grain half). 2.1 step 4 landed but for the grain-pin
-render, a cost call, and the key-set join rule's planner debt is one
-model-fact firing. 2.7 is optional with 0 firings. The grouping-set TVF (4)
-is done but for one plan-size lead, and 2.3(b) leaves one plan-size lead (a
-rowset boundary). A set of verdicts exists to stop them being re-opened.
+been removed from this file; the git history is the record of that. One
+correctness item is open, found and mostly closed by seam 50: a WHERE over a
+pinned value read a pin as NULL-strict on its anchors. What is left of it is
+one region shape (2, the grain-pin item). 2.3(b) closed with seam 49 (the
+planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
+key-set join rule's planner debt is one model-fact firing. 2.7 is optional
+with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
+and 2.3(b) leaves one plan-size lead (a rowset boundary). A set of verdicts exists to stop them being re-opened.
 
 Pipeline stages as used below:
 
@@ -193,7 +194,7 @@ What is left of 2.1:
   `test_value_set_join_upgrade`, `test_where_clause_inputs`, and 260615 on
   both models). The one planner firing left is 185880 (summary): an
   undeclared summary cover, a model fact no planner proof supplies. The
-  planner half of 2.1 is closed but for the grain-pin render below.
+  planner half of 2.1 is closed (the grain-pin item below is seam 50).
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys
@@ -201,16 +202,20 @@ What is left of 2.1:
   merge's own WHERE held the proof. The rest read a WHERE that predicate
   pushdown or a parent collapse put on a CTE after planning. Do not move it
   into the planner.
-- The grain-pin render (seam 28): a pin renders as a bare `(expr)`, so a row
-  whose anchor is padding shows the computed value where the semantics say
-  NULL. The semantics are settled (seam 28: a pinned value has no value off
-  its anchors' rows; `docs/partial_bridge_pinning.md`: a `~` padding NULL
-  is absence, a `?` NULL is a value). What is open is the render: a guard
-  on the anchor (`case when anchor is not null then expr end`) would also
-  blank a `?` anchor's value-NULL group, so it needs a presence marker from
-  the anchor's source rather than a CASE on the anchor's column. It
-  rewrites every pinned value's SQL and needs its own A/B: a cost call, not
-  a semantics one.
+- The grain-pin render is settled by seam 50: the render was right and the
+  planner was not. A pinned value is evaluated on the select's row, so its
+  fallback fires on a row padded on its anchors (the `grain_pin` docstring,
+  and the row pins `test_grain_pin`, `test_two_fact_derivations` and
+  `test_forked_with_status`). Seam 28 had read it as NULL-strict on its
+  anchors, and a WHERE over a pin then dropped rows the unfiltered select
+  shows it on. The planner now reads a pin's NULL-strictness through its
+  expression only. One residual is open, and `main` has it too: a pin over an
+  aggregate, filtered, on a region its anchors are absent on. The forked
+  model's user-3 row, `where order_status is not null`, falls to the padded
+  plan ("no host filters its rows by order_status", `region_domains`).
+  Letting the WHERE restate there applies the atom to the aggregate's input
+  rows (`min(amount) by user_id` over filtered rows), so it needs the atom
+  placed above the aggregate, not below it.
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 

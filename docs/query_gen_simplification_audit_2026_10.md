@@ -4019,6 +4019,65 @@ election, not the padded fallback.
     suite: the same 17 credential-bound failures as `main`, whose run also
     failed the timing test `test_copy_perf`.
 
+50. **A pinned value proves none of its anchors (landed; handoff 2.1, the
+    grain-pin item).** Seam 28 called the semantics settled ("a pinned value
+    has no value off its anchors' rows") and left the render, a bare
+    `(expr)`, as the open half. A census of every `GRAIN_PIN` render over
+    `tests/engine` and `tests/discovery` found 222 pin/anchor pairs, 39 of
+    them on a CTE where the anchor can be padding. Guarding those
+    (`CASE WHEN anchor IS NOT NULL THEN expr END`) broke row pins that state
+    the opposite:
+    - `test_two_fact_derivations`: `amt_label` is pinned on `ticket_id`,
+      the other fact's identity. Order 100 has no ticket, and its label is
+      still `'small'`: the label's own reads exist. A guard makes it NULL.
+    - `test_forked_with_status`: the user-3 extension row shows
+      `order_status = 'LATER'`, its ELSE.
+    - The `grain_pin` module docstring: "evaluated on the select's row the
+      fallback fires".
+
+    So the render was right and the planner over-claimed. On `main` the
+    two-fact select shows three rows with `amt_label = 'small'`, and
+    `where amt_label = 'small'` returns none. `where amt_label is not null`
+    keeps one of five. Decided with the owner: the ELSE is row-level; the
+    planner may use the pin only for what its expression proves. Three
+    readers claimed more:
+    - **`concepts_implied_non_null`** descended into every `GRAIN_PIN`
+      argument, the anchors included (`NULL_STRICT_FUNCTIONS`). It now reads
+      the expression only (`_strict_arguments`). `lineage_proofs` and the
+      WHERE harvest no longer force an anchor's side.
+    - **`keyspace.null_rejected`** counted a pinned value as absent on a
+      region missing an anchor, so a null-rejecting WHERE emptied it
+      (`emptied_by`). This was the two-fact INNER join. A pinned value is
+      left out: it is evaluated on every select row.
+    - **`extent_ownership.null_on_padding`** read the same strictness to
+      let a pin read a region's rows (`solid_groups`). That answer is right,
+      and dropping the strictness had pushed the pin below the customer
+      LEFT JOIN (customer 4 lost its ELSE). It now says so directly: a pin
+      reads a region its anchors are padded on, as they do.
+
+    Doing so exposed one more defect, present on `main`:
+    `record_twin_reuse` marked an aggregate as reading a same-grain twin
+    built before it, whether or not the twin is upstream. In the forked
+    model under `where order_status = 'LATER' or order_status is null`, the
+    condition phase's copy of `min(amount) by user_id` was marked as reusing
+    the select phase's copy. It never joins that copy, so it dropped its own
+    inputs, and `min(amount)` rendered as `amount` (`"amount" = "amount"`,
+    every row FIRST). The twin must now be an ancestor.
+
+    - **What it moves.** Corpus (206 statements, tpc-ds aggregates
+      included): 0.
+    - **Residual (on `main` too).** A pin over an aggregate, filtered, on a
+      region its anchors are absent on: the forked user-3 row under
+      `where order_status is not null`. `region_domains` keeps the padded
+      plan ("no host filters its rows by order_status"), which never builds
+      the region's rows. Letting the WHERE restate at the join-back
+      (a pin is evaluated there) placed the atom on the aggregate's input
+      rows, and `min(amount) by user_id` changed. The atom needs to sit
+      above the aggregate.
+    - **Pin.** `test_grain_pin_filter_agrees.py`: each two-fact filter keeps
+      exactly the rows the unfiltered select shows, and the condition twin
+      computes its own aggregate. 5 of 6 are red on `main`.
+
 ## Gate used
 
 ```

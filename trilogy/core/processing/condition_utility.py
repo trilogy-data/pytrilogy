@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -35,6 +35,7 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildWhereClause,
     BuildWindowItem,
+    is_grain_pinned,
 )
 from trilogy.core.models.core import (
     ArrayType,
@@ -1140,10 +1141,18 @@ def concepts_implied_non_null(value: object, per_group: bool = False) -> set[str
         ):
             return set()
         addresses: set[str] = set()
-        for arg in value.arguments:
+        for arg in _strict_arguments(value):
             addresses |= concepts_implied_non_null(arg, per_group)
         return addresses
     return set()
+
+
+def _strict_arguments(value: BuildFunction) -> Sequence[object]:
+    """A pinned value is its expression evaluated on the select's row: its
+    anchors say where, and a row padded on one still evaluates it (`grain_pin`)."""
+    if is_grain_pinned(value):
+        return value.arguments[:1]
+    return value.arguments
 
 
 def _non_null_or_disjuncts(
