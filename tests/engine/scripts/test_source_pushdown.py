@@ -345,7 +345,7 @@ def test_one_untravellable_key_grounds_the_whole_ordering(datasource, state, bui
     assert serialize_order_by(order_by, datasource) == ((), False)
 
 
-def test_render_args_survives_a_posix_shell():
+def test_render_args_survives_a_posix_shell(monkeypatch):
     """The shellfs pipe is a shell command line, so `<` and `>` are redirects.
 
     shlex alone does not model that layer: it was green while the DuckDB
@@ -354,9 +354,13 @@ def test_render_args_survives_a_posix_shell():
     import shutil
     import subprocess
 
+    from trilogy.dialect import source_pushdown
+
     sh = shutil.which("sh")
     if sh is None:
         pytest.skip("no POSIX shell")
+    # The POSIX transport's rendering; Windows runners have an `sh` too.
+    monkeypatch.setattr(source_pushdown, "runs_through_cmd_exe", lambda: False)
     filters = (
         Filter("id", ">", 30),
         Filter("state", "=", "CA"),
