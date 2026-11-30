@@ -3,6 +3,7 @@ from contextlib import contextmanager
 
 import pytest
 
+from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend, Rendering
 from trilogy.core.models.core import ArrayType, DataType, ListWrapper
@@ -39,12 +40,13 @@ def test_date_diff_rendering():
     select today
     where date_add(current_date() , day, -30) < today;
     """)
-    executor = Dialects.BIGQUERY.default_executor(environment=environment)
+    executor = offline_bigquery_executor(environment=environment)
     sql = executor.generate_sql(queries[-1])
 
     assert "DATE_ADD(current_date(), INTERVAL (-30) day)" in sql[0]
 
 
+@pytest.mark.gcp_credentials
 @pytest.mark.skipif(
     sys.version_info >= UNSUPPORTED_TUPLE, reason="BigQuery not supported on 3.13"
 )
@@ -108,7 +110,7 @@ select 'the lazy dog jumps over the quick brown fox' as sentences
 
 select sentences, unnest(split(sentences, ' ')) as words;
     """)
-    executor = Dialects.BIGQUERY.default_executor(environment=environment)
+    executor = offline_bigquery_executor(environment=environment)
     sql = executor.generate_sql(queries[-1])
 
     assert "CROSS JOIN unnest(split(" in sql[0], sql[0]
@@ -131,7 +133,7 @@ select
     rows;
     
     """)
-    executor = Dialects.BIGQUERY.default_executor(
+    executor = offline_bigquery_executor(
         environment=environment, rendering=Rendering(parameters=False)
     )
     sql = executor.generate_sql(queries[-1])
@@ -163,7 +165,7 @@ select
     two;
 
     """)
-    executor = Dialects.BIGQUERY.default_executor(
+    executor = offline_bigquery_executor(
         environment=environment, rendering=Rendering(parameters=False)
     )
     sql = executor.generate_sql(queries[-1])[0]
@@ -176,6 +178,7 @@ select
     assert "in [" not in sql, sql
 
 
+@pytest.mark.gcp_credentials
 def test_datetime_functions():
     environment = Environment()
     _, queries = environment.parse("""
@@ -281,6 +284,7 @@ def test_datetime_functions():
     assert row.order_timestamp_parse is not None
 
 
+@pytest.mark.gcp_credentials
 def test_date_functions():
     environment = Environment()
     _, queries = environment.parse("""
@@ -362,6 +366,7 @@ def test_date_functions():
     assert isinstance(row.order_day_name, str) and len(row.order_day_name) > 0
 
 
+@pytest.mark.gcp_credentials
 def test_string_functions(test_environment):
     environment = Environment()
     _, queries = environment.parse("""
@@ -402,6 +407,7 @@ def test_string_functions(test_environment):
     executor.execute_query(queries[-1])
 
 
+@pytest.mark.gcp_credentials
 def test_math_functions():
     environment = Environment()
     _, queries = environment.parse("""
@@ -448,6 +454,7 @@ def test_math_functions():
     assert list_results[0].floor == 102
 
 
+@pytest.mark.gcp_credentials
 def test_aggregate_functions():
     exec = Dialects.BIGQUERY.default_executor()
 
@@ -518,6 +525,7 @@ select
     assert len(result.revenue_array) == 5
 
 
+@pytest.mark.gcp_credentials
 def test_array():
     test_executor = Dialects.BIGQUERY.default_executor()
     test_select = """
@@ -537,6 +545,7 @@ def test_array():
     assert results[0][3] == [1, 2, 3, 3, 4, 5]  # sorted_values
 
 
+@pytest.mark.gcp_credentials
 def test_array_agg():
     test_executor = Dialects.BIGQUERY.default_executor()
     test_select = """
@@ -669,6 +678,7 @@ def _normalize_grouping_rows(rows):
     return sorted(((row[0], row[1], int(row[2])) for row in rows), key=key)
 
 
+@pytest.mark.gcp_credentials
 def test_aggregate_grouping_modes_bigquery():
     environment = Environment()
     executor = Dialects.BIGQUERY.default_executor(

@@ -2,6 +2,8 @@ import re
 from contextlib import contextmanager
 from decimal import Decimal
 
+import pytest
+
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend, Rendering
 from trilogy.core.models.environment import Environment
@@ -187,6 +189,7 @@ def test_datetime_functions(snowflake_engine):
     assert isinstance(row.order_day_name, str) and len(row.order_day_name) > 0
 
 
+@pytest.mark.gcp_credentials
 def test_date_functions():
     environment = Environment()
     _, queries = environment.parse("""
@@ -230,6 +233,7 @@ def test_date_functions():
     executor.execute_query(queries[-1])
 
 
+@pytest.mark.gcp_credentials
 def test_string_functions(test_environment):
     environment = Environment()
     _, queries = environment.parse("""
@@ -270,6 +274,7 @@ def test_string_functions(test_environment):
     executor.execute_query(queries[-1])
 
 
+@pytest.mark.gcp_credentials
 def test_math_functions():
     environment = Environment()
     _, queries = environment.parse("""
@@ -311,6 +316,7 @@ def test_math_functions():
     executor.execute_query(queries[-1])
 
 
+@pytest.mark.gcp_credentials
 def test_array():
     test_executor = Dialects.BIGQUERY.default_executor()
     test_select = """
@@ -330,6 +336,7 @@ def test_array():
     assert results[0][3] == [1, 2, 3, 3, 4, 5]  # sorted_values
 
 
+@pytest.mark.gcp_credentials
 def test_array_agg():
     test_executor = Dialects.BIGQUERY.default_executor()
     test_select = """

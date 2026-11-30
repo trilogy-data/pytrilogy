@@ -309,7 +309,7 @@ def test_each_datasource_receives_its_own_static_args():
 
 @pytest.mark.parametrize(
     "literal",
-    ["''", "'a b'", '"it\'s"', """'x" & whoami & "'""", "'a|b'", "'$HOME'"],
+    ["''", "'a b'", '"it\'s"', """'x" & whoami & "'""", "'a|b'", "'$HOME'", "'%PATH%'"],
 )
 def test_file_args_needing_quoting_are_rejected(literal: str):
     from trilogy.parsing.v2.model import HydrationError
@@ -320,6 +320,26 @@ def test_file_args_needing_quoting_are_rejected(literal: str):
             "key id int;\ndatasource d (id: id) grain (id) "
             f"file `./fib.py` args ({literal});"
         )
+
+
+@pytest.mark.parametrize("literal", ["'--vgi'", "'-x'"])
+def test_file_args_reading_as_flags_are_rejected(literal: str):
+    from trilogy.parsing.v2.model import HydrationError
+
+    executor = python_source_executor()
+    with pytest.raises(HydrationError, match="would be read as a flag"):
+        executor.parse_text(
+            "key id int;\ndatasource d (id: id) grain (id) "
+            f"file `./fib.py` args ({literal});"
+        )
+
+
+def test_negative_numbers_are_valid_file_args():
+    executor = python_source_executor()
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) file `./fib.py` args (-1, -2.5);"
+    )
+    assert executor.environment.datasources["d"].address.static_args == ("-1", "-2.5")
 
 
 def test_a_url_argument_leaves_the_asset_key_project_relative():

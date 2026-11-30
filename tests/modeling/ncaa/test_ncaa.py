@@ -3,6 +3,7 @@ from pathlib import Path
 
 from pytest import raises
 
+from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects, Executor
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.models.build import BuildUnionDatasource, Factory
@@ -78,7 +79,7 @@ def test_adhoc03():
     with open(working_path / "adhoc03.preql") as f:
         text = f.read()
 
-    engine: Executor = Dialects.BIGQUERY.default_executor(environment=env, hooks=[])
+    engine: Executor = offline_bigquery_executor(environment=env, hooks=[])
     env, queries = env.parse(text)
 
     select = queries[-1]

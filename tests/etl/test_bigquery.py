@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects, Environment
 
 
@@ -20,7 +21,7 @@ def test_bigquery_etl_sql():
     env = Environment(working_path=Path(__file__).parent)
     # load 10 days ago isoformat
     env.set_parameters(load_date=date.today() - timedelta(days=10))
-    executor = Dialects.BIGQUERY.default_executor(environment=env)
+    executor = offline_bigquery_executor(environment=env)
     assert env is not None
     cmds = executor.parse_file("bq_funnel.preql")
     for cmd in cmds:
@@ -30,7 +31,7 @@ def test_bigquery_etl_sql():
 
 def test_resolution_post_materialization():
     env = Environment(working_path=Path(__file__).parent)
-    executor = Dialects.BIGQUERY.default_executor(environment=env)
+    executor = offline_bigquery_executor(environment=env)
     result = executor.generate_sql("""
  import sales_reporting;
  import order_product_items;

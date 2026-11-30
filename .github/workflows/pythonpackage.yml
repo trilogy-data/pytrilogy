@@ -53,6 +53,10 @@ jobs:
       # references the binary instead of shelling out to cargo. Unset locally,
       # where the fixture builds on demand.
       TRILOGY_IO_PREBUILT: '1'
+      # A fork's pull request gets no Google Cloud credentials (the auth step
+      # below is skipped and secrets are empty), so tests marked gcp_credentials
+      # skip there instead of failing; everywhere else they must run.
+      TRILOGY_SKIP_GCP_CREDENTIAL_TESTS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       # The extension is built three times per job: the editable install, the
       # editable install uv makes for pushdown_source.py's script environment,
       # and the packaged-CLI wheel. pyo3's build config is keyed on the
@@ -286,6 +290,10 @@ jobs:
         run: |
           python -m local_scripts.fuzzer
       - name: Test after installing rich
+        # Still run, and still upload below, when an earlier test step failed:
+        # otherwise one failure drops this job's whole coverage upload and the
+        # patch report reads every line it covers as missing.
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           # install rich and rerun CLI tests. One invocation, not three: the -k
@@ -293,7 +301,7 @@ jobs:
           uv pip install --system rich
           python -m pytest tests/ $PYTEST_COV ${PYTEST_COV:+--cov-append} --durations=30 -m "not adventureworks_execution" -k "test_trilogy or test_display or test_refresh" $GRID_IGNORES
       - name: Upload coverage to Codecov
-        if: matrix.python-version != '3.11' && matrix.duckdb == '2.x'
+        if: ${{ !cancelled() && matrix.python-version != '3.11' && matrix.duckdb == '2.x' }}
         uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2  # v6.0.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -380,6 +388,7 @@ jobs:
           # across workers: 28 CPU-minutes run in under 10 on four cores.
           python -m pytest $files ${{ matrix.shard.args }} -n auto --cov=trilogy --durations=40 -m "not adventureworks_execution and not cloud_live"
       - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
         uses: codecov/codecov-action@57e3a136b779b570ffcdbf80b3bdc90e7fab3de2  # v6.0.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

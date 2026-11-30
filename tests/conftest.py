@@ -78,6 +78,21 @@ def pytest_runtest_makereport(item, call):
 _SHOW_PASSED_OUTPUT = frozenset("PAa")
 
 
+#: Set by CI where no Google Cloud credentials are available (a fork's pull
+#: request). Explicit rather than detected, so a run that should have them and
+#: lost them fails instead of skipping.
+_SKIP_GCP_CREDENTIAL_TESTS = bool(os.environ.get("TRILOGY_SKIP_GCP_CREDENTIAL_TESTS"))
+
+
+def pytest_collection_modifyitems(config, items):
+    if not _SKIP_GCP_CREDENTIAL_TESTS:
+        return
+    skip = pytest.mark.skip(reason="no Google Cloud credentials in this CI run")
+    for item in items:
+        if "gcp_credentials" in item.keywords:
+            item.add_marker(skip)
+
+
 @fixture(autouse=True)
 def _pin_console_to_ci_defaults(monkeypatch):
     """Contain ambient terminal state leaking into CLI output assertions.
