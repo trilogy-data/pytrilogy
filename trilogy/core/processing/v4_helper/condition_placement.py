@@ -708,11 +708,31 @@ def _hosts_reading_unfiltered_rows(
             and _window_over_rows(gid, scope)
         )
     ]
+    # a set's own rows pass the gate too, once the groups they read are hosted
+    set_filters = (
+        [
+            gid
+            for gid in candidates
+            if gid in below
+            and gid in scope.main_lineage
+            and buckets[gid].derivation == Derivation.FILTER
+        ]
+        if IN_SET_PLAN.get()
+        else []
+    )
     hosts = tuple(chosen)
     # an added host filters only what reads through it: re-check the rest
     while True:
         memo: dict[str, bool] = {}
         extra = [gid for gid in pool if not _rows_filtered_by(gid, hosts, scope, memo)]
+        if not extra:
+            extra = [
+                gid
+                for gid in set_filters
+                if not _rows_filtered_by(gid, hosts, scope, memo)
+                and not _pairs_on_gated_group(gid, hosts, scope)
+            ]
+            set_filters = []
         if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
@@ -1058,6 +1078,34 @@ def _pairs_on_host_grain(
         ):
             return True
     return False
+
+
+def _pairs_on_gated_group(
+    gid: str, chosen: tuple[str, ...], scope: "_PlacementScope"
+) -> bool:
+    """A set's filter reads its condition's aggregates off one group whose
+    rows passed a host, INNER on that group's grain: its rows passed too. Read
+    off two (`sum(height) by tree_form - min(height) by species`), its rows
+    are the ungated scan's (`Filters.set_rows_pass_a_row_gate`)."""
+    if _pairs_on_host_grain(gid, chosen, scope):
+        return True
+    buckets = scope.buckets
+    reads = {
+        c.address
+        for m in buckets[gid].primary_members
+        if isinstance(lineage := scope.environment.concepts[m].lineage, BuildFilterItem)
+        for c in lineage.where.row_arguments
+        if c.is_aggregate
+    }
+    memo: dict[str, bool] = {}
+    return bool(reads) and any(
+        h in buckets
+        and _emits_group_by(h, buckets)
+        and not _is_global(buckets[h])
+        and reads <= set(buckets[h].primary_members)
+        and _rows_filtered_by(h, chosen, scope, memo)
+        for h in scope.group_graph.predecessors(gid)
+    )
 
 
 def _read_by_final_alone(gid: str, scope: "_PlacementScope") -> bool:

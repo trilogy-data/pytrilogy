@@ -1299,4 +1299,30 @@ theorem window_off_gate_keys_reads_gated_rows :
     (kept.map v0).eraseDups = [some 0] ∧ (trees.map v0).eraseDups.length = 3 := by
   decide
 
+/-- `select city, (max(height) by city) ? not (city in (city ? sum(height) by
+tree_form - min(height) by species > 1)) as v0 where sum(height) by species <=
+6 or tag = 'x'`: the WHERE keeps a1, a3, a4 and b2, so B's one kept tree is the
+linden b2, whose form sums to its own minimum, and B shows 2. The set's
+aggregates read the kept rows, but its `(city, species)` rows came off the
+ungated scan: B's Acer b1, which the WHERE drops, met the kept Acers' minimum
+3 and the broadleaf sum 8 and put B in the set (`set_rows_pass_a_row_gate`,
+452943). Trees are `(city, species, tag, height)`: A 0, B 1; Acer 0, Quercus
+1, Ulmus 2, Tilia 3; x 0, y 1; 0 for no height. -/
+theorem set_rows_pass_a_row_gate :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(0, 0, 0, 3), (0, 0, 1, 0), (0, 1, 0, 5), (0, 2, 0, 0), (1, 0, 1, 7),
+        (1, 3, 0, 2)]
+    let form (s : Nat) := if s ≤ 1 then 0 else if s == 3 then 1 else 2
+    let total (rows : List (Nat × Nat × Nat × Nat)) := (rows.map (·.2.2.2)).foldl (· + ·) 0
+    let kept := trees.filter fun t =>
+      total (trees.filter (·.2.1 == t.2.1)) ≤ 6 || t.2.2.1 == 0
+    let least (s : Nat) :=
+      (((kept.filter (·.2.1 == s)).map (·.2.2.2)).filter (· != 0)).foldl min 100
+    let passes (t : Nat × Nat × Nat × Nat) :=
+      least t.2.1 < 100 &&
+        total (kept.filter fun k => form k.2.1 == form t.2.1) > least t.2.1 + 1
+    let set (rows : List (Nat × Nat × Nat × Nat)) := ((rows.filter passes).map (·.1)).eraseDups
+    kept.length = 4 ∧ set kept = [0] ∧ set trees = [0, 1] := by
+  decide
+
 end Trilogy.Filters

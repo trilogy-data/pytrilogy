@@ -1402,6 +1402,25 @@ SHAPES = [
         ),
         [("b", "broadleaf", 3, 1)],
     ),
+    # a set's rows pass the row gate its aggregates read past (452943): the
+    # WHERE drops B's Acer, so B keeps only the linden, whose form sums to its
+    # own minimum
+    (
+        (
+            "select city, (max(height) by city) ? not (city in (city ? sum(height)"
+            " by tree_form - min(height) by species > 1)) as v0 where sum(height) by"
+            " species <= 6 or tag = 'x';"
+        ),
+        [("A", None), ("B", 2)],
+    ),
+    (
+        (
+            "select city, (max(height) by city) ? not (city in (city ? sum(height)"
+            " by tree_form - min(height) by species > 1)) as v0 where sum(height) by"
+            " species <= 6 or tag in (tag ? avg(height) by city, species is null);"
+        ),
+        [("A", None), ("B", 2)],
+    ),
 ]
 
 
