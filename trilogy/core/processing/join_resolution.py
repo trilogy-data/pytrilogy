@@ -56,6 +56,7 @@ from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     is_scalar_condition,
+    zero_rejections,
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
 from trilogy.core.processing.null_provenance import (
@@ -1642,37 +1643,8 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
         facts.demanded_domains,
         {node: side.grain for node, side in facts.sides.items()},
     )
-    if facts.gated_covered:
-        _narrow_late_gated(output, facts)
     restore_full_join_providers(output)
     return output
-
-
-def _narrow_late_gated(joins: list[JoinOrderOutput], facts: JoinFacts) -> None:
-    """`_narrow_gated` with a witness an INNER walked after the join: on every
-    row that INNER keeps, the key is the witness's. Only in a stream nothing
-    pads (no RIGHT or FULL join, no LEFT onto the rows), where a row the
-    narrowed join drops would reach every later join only to fail the WHERE.
-    Only a LEFT no widening made and no later join reads: narrowing it leaves
-    every other join's type as `ensure_content_preservation` decided."""
-    if any(j.type in PADS_LEFT_JOIN_TYPES for j in joins):
-        return
-    for join in joins:
-        if join.type != JoinType.LEFT_OUTER or join.own_type or len(join.keys) != 1:
-            continue
-        ((rows, keys),) = join.keys.items()
-        if any(
-            join.right in j.lefts or j.right == rows and j.type in PADS_RIGHT_JOIN_TYPES
-            for j in joins
-            if j is not join
-        ):
-            continue
-        if _gated_keys(rows, join.right, keys, True, joins, facts):
-            if plan_trace.active():
-                _trace_join_type(
-                    rows, join.right, keys, facts, [], JoinType.INNER, "gated_late"
-                )
-            join.type = JoinType.INNER
 
 
 def _stitched(facts: JoinFacts, sides: Iterable[str], walked: set[str]) -> list[str]:
@@ -3775,7 +3747,7 @@ def _gated_twins(
     }
     within = unfiltered.grain | unfiltered.determined
     if not all(map(_null_rejecting, extra)) or not all(
-        spelled.get(arg.address) in within
+        _determined_within(arg, spelled, within)
         for atom in extra
         for arg in atom.concept_arguments
     ):
@@ -3796,14 +3768,31 @@ def _gated_twins(
     return _nulls_pair(key, rows, filtered, sides, carries)
 
 
+def _determined_within(
+    arg: BuildConcept, spelled: Mapping[str, str], within: frozenset[str]
+) -> bool:
+    """`arg` is a function of columns in `within`: one of them, or an
+    aggregate by keys each of which is (`count(x) by status` beside rows of
+    `status`), whose one value per key the rows need not carry."""
+    if spelled.get(arg.address) in within:
+        return True
+    keys = arg.grain.components
+    return (
+        arg.derivation == Derivation.AGGREGATE
+        and bool(keys)
+        and all(spelled.get(k) in within for k in keys)
+    )
+
+
 def _null_rejecting(atom: BoolExpr) -> bool:
     """`atom` is false wherever an input it reads is NULL, padding included:
     a later join padding the rows INNER dropped cannot pass it (`amount is
-    null` beside an outer region would)."""
+    null` beside an outer region would). A padded COUNT reads 0, so a
+    comparison 0 fails rejects its padding too (`count(x) by k = 1`)."""
     # local import: grain_utility imports this module
     from trilogy.core.processing.grain_utility import non_null_proofs
 
-    proofs = non_null_proofs(atom)
+    proofs = non_null_proofs(atom) | zero_rejections(atom)
     return all(arg.address in proofs for arg in atom.concept_arguments)
 
 

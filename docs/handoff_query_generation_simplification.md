@@ -173,17 +173,23 @@ What is left of 2.1:
   (`_padding_rejected`), and a source not emitting a key binds none of
   it. A merge whose consumers, re-resolved over it, stop pairing on one key
   narrows on the keys they still reject instead of being barred from the
-  consumer channel (`consumer_proofs._capped`). The rule fires 13 times: 10 are its own post-multi-node work (7
-  hand-built CTEs, 3 optimizer-built joins) and 3 are planner debt, none
-  of them a modeling-suite shape: 185880 (an undeclared summary cover, a
-  model fact no planner proof supplies; see seam 44) and the two
-  `test_derived_key_domain::test_where_aggregate_counting_the_region_by_an_absent_key`
-  firings (one query, both twins). Those wait on no semantics question:
-  `status` carries no span padding on any side of the planned merge, and
-  the row stream and the per-status count cover each other both ways
-  (re-measured, seam 44). The LEFT left is the walk not narrowing a
-  covered right past the gate's INNER, which thinned the left. Planner
-  work, the next item of 2.1.
+  consumer channel (`consumer_proofs._capped`). Seam 45 plans the two
+  split-key firings (`test_derived_key_domain`'s absent-key query, both
+  twins). Re-traced, the LEFT was never past the gate's INNER. The walk
+  joins the rows LEFT onto a count grouped from the rows the gate keeps,
+  and `_gated_twins` refused two things: a gate reading an aggregate by
+  the rows' own key (`count(customer_id) by status`, `_determined_within`),
+  and a COUNT, whose padding reads 0, not NULL (`_null_rejecting` now
+  takes `zero_rejections`). That also subsumes seam 38's
+  `_narrow_late_gated`, which is deleted: it changed no join over the whole
+  suite once the walk narrows 11884 itself. The rule fires 13
+  times. Most is its own post-multi-node work (hand-built CTEs, and the
+  optimizer-built joins of `test_where_clause_inputs` and 260615). The
+  planner's debt is 185880 (an undeclared summary cover, a model fact no
+  planner proof supplies) and filters law 326039 on both models. 326039 is
+  a planned LEFT onto a per-`tree_form` count under a WHERE that passes its
+  0 padding. It fires on `main` too, and earlier censuses missed it. Not
+  yet traced: the next item of 2.1.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys

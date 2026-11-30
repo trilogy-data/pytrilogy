@@ -23,6 +23,8 @@ from tests.engine.test_unmodelled_regions import (
     TWO_FACT_JOIN_DERIVED,
     TWO_FACT_JOIN_MATERIALIZED,
 )
+from tests.helpers.models import CUSTOMERS_DERIVED, CUSTOMERS_MATERIALIZED
+from tests.helpers.rows import twin_rows, twins
 from tests.helpers.walk_order import flip_walk_spelling
 from tests.join_matrix.test_filtered_rowset_anchor import MODEL as ANCHOR_MODEL
 from tests.join_matrix.test_predrop_chain_narrowing import MODEL_MERGED_MEMBER
@@ -279,18 +281,16 @@ def test_a_side_covered_on_the_rights_grain_pairs_inner_past_a_key_it_prunes():
     ]
 
 
-def test_a_split_key_gate_an_inner_walked_later_witnesses_the_key():
+def test_a_split_key_gate_by_the_rows_keys_pairs_inner_with_its_totals():
+    """Law `spellings[11884]`: each filtered total's gate reads an aggregate
+    by `species`, or by `(city, tree_form)`, keys of the rows beside it, so
+    the walk narrows both joins as it types them."""
     query = (
         "select tree_id, max(height) by city, tree_form as v0 "
         "where sum(height) by species < 30 having count_distinct(tag) by species = 1 "
         "or max(height) by city, tree_form > 1"
     )
-    species_totals = [
-        jt
-        for ident, jt in _joins(SWEEP_MODEL, query + ";")
-        if "filtered_by" in ident and ident.endswith("_at_local_species")
-    ]
-    assert species_totals == [JoinType.INNER]
+    assert _planned(SWEEP_MODEL, query + ";") == {JoinType.INNER}
     rows = (
         Dialects.DUCK_DB.default_executor(environment=_env(SWEEP_MODEL))
         .execute_query(query + " order by tree_id;")
@@ -500,3 +500,32 @@ def test_a_reader_proving_a_key_covered_keeps_the_narrowing_its_other_keys_give(
     text, _ = _draw(random.Random(204))
     query = "select airport_name, tail_num, sum(group(seats) by id) as s;"
     assert _planned(text, query) == {JoinType.RIGHT_OUTER, JoinType.INNER}
+
+
+ABSENT_KEY_GATE = (
+    "select customer_id, status, count(customer_id) by status as c "
+    "where count({counted}) by status = 1;"
+)
+
+
+@pytest.mark.parametrize("model", [CUSTOMERS_DERIVED, CUSTOMERS_MATERIALIZED])
+@pytest.mark.parametrize("counted", ["customer_id", "order_id"])
+def test_a_count_gated_by_a_count_of_its_key_pairs_inner_with_the_rows(
+    model: str, counted: str
+):
+    """`c` is grouped from the rows the gate keeps. The gate reads a count by
+    `status`, a function of the rows' own key, and a count reads 0 on
+    padding, which `= 1` rejects: a row with no `c` fails the WHERE anyway.
+    Only the region's LEFT onto `orders` stays outer."""
+    joins = _joins(model, ABSENT_KEY_GATE.format(counted=counted))
+    assert {jt for right, jt in joins if not right.startswith("orders")} == {
+        JoinType.INNER
+    }
+
+
+def test_a_count_gated_by_a_count_of_its_key_keeps_the_gated_rows():
+    query = ABSENT_KEY_GATE.format(counted="order_id")
+    assert twin_rows(*twins(CUSTOMERS_DERIVED, CUSTOMERS_MATERIALIZED), query) == [
+        (1, "in-transit", 2),
+        (3, "in-transit", 2),
+    ]
