@@ -1,11 +1,13 @@
 # Query-generation simplification: remaining work
 
 What is left of the 2026-08 simplification audit. Everything that landed has
-been removed from this file; the git history is the record of that. Two items
-remain open (2.3(b), and 2.7, which is optional); 2.1 step 4 landed but for the
-grain-pin render it lists (the key-set join rule's planner debt is down to one
-model-fact firing), and the grouping-set TVF (4) is done but for
-a short list of pinned readers. A set of verdicts exists to stop them being re-opened.
+been removed from this file; the git history is the record of that. No
+planner-ownership item remains open. 2.3(b) is closed (seam 47: the filter
+collapse is a fact of a CTE's final grain, which the optimizer changes). 2.1
+step 4 landed but for the grain-pin render, a cost call, and the key-set join
+rule's planner debt is one model-fact firing. 2.7 is optional with 0 firings.
+The grouping-set TVF (4) is done but for one plan-size lead. A set of verdicts
+exists to stop them being re-opened.
 
 Pipeline stages as used below:
 
@@ -42,9 +44,10 @@ this stack shipped a silent cross join through a byte-identical corpus and a
 green suite. Any change to what a group's consumers see as their parent needs
 this gate.
 
-## 1. 2.3(b) Filter-virtual wrapping (first slice landed)
+## 1. 2.3(b) Filter-virtual wrapping (closed: CTE-level on purpose)
 
-RENDER decision that should be a planner decision. 2.3(a), the ORDER BY
+Filed as a RENDER decision that should be a planner decision; the collapse
+half turned out to be a CTE fact (below). 2.3(a), the ORDER BY
 `min(leaf)` wrapping, landed; the planner emits it now and
 `query_processor._scalar_order_leaves` is the surviving owner. 2.3(c), the
 passthrough-group gate, landed: `MergeNode._resolve` clears `force_group`
@@ -73,20 +76,19 @@ site was switched off alone against the 357 tests the collapse fires in (and
 the 3,524 the elision fires in); every one fails tests, so all are pinned.
 Detail: seam 11 of `docs/query_gen_simplification_audit_2026_10.md`.
 
-- **Measured, not landed: a stamp from the plan.** The handoff's idea of
-  deciding the collapse once at the hosting node does not hold as stated.
-  The collapse is a fact about a (concept, CTE) pair, and most firings are a
-  concept read only as an aggregate's argument in a CTE that does not output
-  it, often after `CollapseSingleParent` folds the per-row CTE into the
-  group: a birth-time stamp of each CTE's outputs disagreed with the live
-  answer in every firing test file sampled.
-- Still open: build such a filter virtual with a `max(case ...)` aggregate
-  lineage at the hosting GroupNode, so the two agree by construction. The
-  grain that decides it is only known at node resolve, not at concept build,
-  so the substitution changes a concept's identity mid-plan. Pins: q16/q95/q78
-  rows, `tests/test_filtered_count_at_regroup_grain.py`,
-  `tests/test_filter_concept_is_a_value.py`, the filters and windows oracle
-  laws. Risk MEDIUM-HIGH (semantics), confidence MEDIUM.
+- **Closed (seam 47): the collapse stays CTE-level.** A census counts
+  2,415 collapse decisions in 442 tests. 843 of them are in a group the
+  optimizer made from a non-grouping CTE, and `MergeIrrelevantGroupBy`
+  re-grains a group with no regroup hook (`union_dim_pushdown` also
+  reassigns a grain). A source stamp
+  re-decided by `regroup` still disagrees on 1,120 decisions. Answering with
+  it fails 151 row tests (`test_filter_collapse_final_grain.py` is the
+  smallest): a filter collapsed at a dedup's grain is the count's argument
+  once the dedup folds into the count. A lineage substitution at the planned
+  hosts would leave the optimizer's groups on the CTE rule, a second owner.
+  The rule already has one owner (`CTE.filter_collapses_to_grain`,
+  `execute.filter_case_elided`). Do not re-open it without a way for the
+  optimizer to stop re-graining after planning.
 
 ## 2. 2.1 step 4: the planner owns WHERE-driven join narrowing (landed)
 
