@@ -3,7 +3,8 @@
 What is left of the 2026-08 simplification audit. Everything that landed has
 been removed from this file; the git history is the record of that. Two items
 remain open (2.3(b), and 2.7, which is optional); 2.1 step 4 landed but for the
-key-set join rule and the grain-pin render it lists, and the grouping-set TVF (4) is done but for
+grain-pin render it lists (the key-set join rule's planner debt is down to one
+model-fact firing), and the grouping-set TVF (4) is done but for
 a short list of pinned readers. A set of verdicts exists to stop them being re-opened.
 
 Pipeline stages as used below:
@@ -185,11 +186,16 @@ What is left of 2.1:
   suite once the walk narrows 11884 itself. The rule fires 13
   times. Most is its own post-multi-node work (hand-built CTEs, and the
   optimizer-built joins of `test_where_clause_inputs` and 260615). The
-  planner's debt is 185880 (an undeclared summary cover, a model fact no
-  planner proof supplies) and filters law 326039 on both models. 326039 is
-  a planned LEFT onto a per-`tree_form` count under a WHERE that passes its
-  0 padding. It fires on `main` too, and earlier censuses missed it. Not
-  yet traced: the next item of 2.1.
+  planner's debt was 185880 and filters law 326039 on both models. Seam
+  46 plans 326039: the gated rows were grouped from a merge that joined
+  the per-`tree_form` count INNER, null-safely, so each of their keys, the
+  NULL one included, is one it matched (`_joined_within`), though the
+  WHERE passes the count's 0 padding. The rule fires 11 times. 10 are its
+  own post-multi-node work (7 hand-built CTEs in
+  `test_value_set_join_upgrade`, `test_where_clause_inputs`, and 260615 on
+  both models). The one planner firing left is 185880 (summary): an
+  undeclared summary cover, a model fact no planner proof supplies. The
+  planner half of 2.1 is closed but for the grain-pin render below.
 - `SimplifyNullSafeJoins` (`null_safe_join.py`) is closed as a
   post-multi-node rule (seam 32). Its premise, stale `NULLABLE` modifiers
   from join types that change after planning, does not hold: of the 112 keys

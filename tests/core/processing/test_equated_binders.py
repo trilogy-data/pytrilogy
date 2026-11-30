@@ -19,12 +19,19 @@ from trilogy.core.models.build import (
     BuildGrain,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import ConceptPair, Join, QueryDatasource
+from trilogy.core.models.execute import (
+    ConceptPair,
+    Join,
+    QueryDatasource,
+    UnnestJoin,
+)
 from trilogy.core.processing.join_resolution import (
     _determined_within,
+    _equated_on,
     _group_rows,
     _inner_shape,
     _matched_kept,
+    _merged_rows,
     _null_rejecting,
     _one_value_set,
     _regroups_own_rows,
@@ -351,3 +358,42 @@ def test_an_aggregate_by_the_rows_keys_is_determined_by_them():
     assert _determined_within(concepts["local.n"], spelled, within)
     assert not _determined_within(concepts["local.t"], spelled, within)
     assert not _determined_within(concepts["local.amount"], spelled, within)
+
+
+def _joined_to_gate(*later: Join | UnnestJoin) -> QueryDatasource:
+    trees = _table("trees", [CITY, SPECIES])
+    gate = _table("gate", [CITY])
+    rows = _gated(trees, gate).datasources[0]
+    assert isinstance(rows, QueryDatasource)
+    rows.joins = [*rows.joins, *later]
+    return rows
+
+
+def test_a_merge_inner_joining_a_source_equates_it_with_its_partner():
+    assert _equated_on(_joined_to_gate(), CITY, "gate") == {"trees", "gate"}
+    assert _equated_on(_joined_to_gate(), SPECIES, "gate") == frozenset()
+    assert _equated_on(_joined_to_gate(), CITY, "trees") == frozenset()
+
+
+def test_a_join_padding_the_stream_after_it_equates_nothing():
+    trees = _table("trees", [CITY, SPECIES])
+    other = _table("other", [SPECIES])
+    padding = Join(
+        left=trees,
+        right=other,
+        join_type=JoinType.RIGHT_OUTER,
+        pairs=[
+            ConceptPair(left=_concept(SPECIES), right=_concept(SPECIES), node=trees)
+        ],
+    )
+    unnest = UnnestJoin(concepts=[_concept(SPECIES)], parent=None)  # type: ignore[arg-type]
+    assert _equated_on(_joined_to_gate(padding), CITY, "gate") == frozenset()
+    assert _equated_on(_joined_to_gate(unnest), CITY, "gate") == frozenset()
+
+
+def test_rows_read_off_a_merge_through_filters_and_groups():
+    rows = _gated(_table("trees", [CITY, SPECIES]), _table("gate", [CITY]))
+    group = _over(rows, SourceType.GROUP, grain=BuildGrain(components={SPECIES}))
+    assert _merged_rows(group) is rows.datasources[0]
+    assert _merged_rows(_over(group, SourceType.UNION)) is None
+    assert _merged_rows(_table("trees", [CITY])) is None

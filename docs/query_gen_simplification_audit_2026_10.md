@@ -3701,6 +3701,71 @@ election, not the padded fallback.
       does not reject that count's 0 padding, so this is not the gate
       class. Not yet traced: the next item of 2.1.
 
+46. **Rows joined INNER onto a source pair INNER with it again (landed;
+    seam 2, filters law 326039).** Seam 45 left 326039 untraced:
+    `select city, species, city ? city = 'B' as v0, min(count(tree_id) by
+    city, species, v0) over (partition by city, v0) as v1 where max(height)
+    by city, tree_form >= count(tree_id) by tree_form`, on both models.
+    Traced, the final merge joins the per-`(city, species)` counts the WHERE
+    gated (`S0`) LEFT onto the per-`tree_form` count, and LEFT onto the
+    per-`(city, tree_form)` max. The WHERE narrows the second, since a NULL
+    max fails `>=`; it passes the count's 0 padding, so the first stays
+    LEFT and the key-set proof narrows it. It is not the gate class, and no
+    cover held: `S0`'s `tree_form` is nullable, which `_within_stream`
+    refuses, and `S0` is filtered, so it is no twin.
+
+    What does hold is how `S0`'s rows were made: grouped, past the WHERE,
+    from a merge that joined that same count (one datasource identifier)
+    INNER on `tree_form`, null-safely. So every `tree_form` of `S0`, the
+    NULL group included, is one a row of the count matched.
+    **`_joined_within`** states that as a cover in `_covered_keys`:
+    - `sub`'s rows are a merge's through wrappers that only drop or group
+      rows (`_merged_rows`: no union, recursion or join between them);
+    - that merge joined `sup` INNER on the key, and no join after it pads
+      the stream's rows (`_equated_on`), and every provider of the key in
+      it is a side those INNER joins equated with `sup`, so the key `sub`
+      reads is the matched one;
+    - a NULL group pairs only where this join's pair is null-safe too
+      (`_nulls_pair`), and no side's key is partial or rollup-padded.
+
+    `_narrow_covered` then plans both joins INNER as it walks; the per-max
+    one no longer waits for the WHERE.
+
+    Pinned (red on `main`), in `tests/discovery/test_planned_join_narrowing.py`:
+    `test_rows_gated_on_a_count_pair_inner_with_the_count_they_joined` (the
+    law's query on both models, every join INNER) and its rows
+    (`test_rows_gated_on_a_count_keep_the_rows_the_gate_keeps`). The
+    simpler spellings (a bare `count(tree_id)` beside the same WHERE) were
+    already INNER on `main`.
+
+    - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
+      included): 13 firings to 11. Both 326039 firings are gone, and no
+      firing is new. Corpus (206 statements, tpc-ds aggregates included):
+      0 moved.
+      Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): 17 tests narrower,
+      none wider. 13 plan fewer outer joins, 4 drop a `coalesce` (the
+      zero-fill an outer COUNT join had made the source add). They are
+      oracle-law and sweep-shape cases (spellings 89, 21548 and 356401,
+      expressions 361, filters 219659, the 390k sweep, the padded-population
+      gate), all asserting rows. 326039 itself is not among them: the
+      optimizer had already narrowed its final SQL. The other 560 moves
+      `sqldiff` reports keep their join and `coalesce` counts. That is the
+      capture's known column-order noise, and a sampled diff (sweep law
+      100) is a reordered select list.
+
+    Gates, against `7815702`: corpus as above; fuzzer 522/522; suite:
+    the same 25 credential-bound failures as `main`.
+
+    **What is left of 2.1.** The rule fires 11 times, and the planner owes
+    one of them: 185880 (summary), where the model would have to declare
+    that `tree_summary` holds every `(city, species)` pair `trees` does. A
+    modeling fact, not a planner proof. The other 10 are the rule's own
+    post-multi-node work: 7 hand-built CTEs in
+    `test_value_set_join_upgrade`, and the optimizer-built joins of
+    `test_where_clause_inputs` and filters law 260615 on both models
+    (seams 38 and 42). The planner half of 2.1 is closed but for the
+    grain-pin render (seam 28), a cost call.
+
 ## Gate used
 
 ```
