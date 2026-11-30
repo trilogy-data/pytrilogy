@@ -3015,9 +3015,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 - **`filters` to 500,000** (0.3.551). On main seeds 460,000-500,000 (80,000
   queries) hold 11 wrong answers, 3 raises and 7 invalid statements; the
   round fixes 7 (474429, 488901, 495470, 498843) and breaks none, joins
-  +526, CTEs +688, scans -7, summary reads +86. It also fixes 452943, open
+  +518, CTEs +672, scans -7, summary reads +86. It also fixes 452943, open
   since 0.3.550. On a 1-in-8 sample of 0-380,000 (95,000 queries, against
-  main's records at 4719a1e) it fixes 9 and breaks none.
+  main's records at 4719a1e, before 0.3.550) it breaks none: wrong 7 to 2,
+  raises 13 to 9, joins +798.
   - A set's rows pass the WHERE's gate: its aggregates read the kept rows,
     but its own rows came off the ungated scan, so a tuple the WHERE drops
     met the kept rows' aggregates and joined the set
