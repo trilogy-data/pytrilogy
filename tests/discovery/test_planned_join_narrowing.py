@@ -14,6 +14,8 @@ from tests.core.processing.test_v4_root_partition import _MODEL as ROOT_MODEL
 from tests.core.processing.test_v4_root_partition import _REV, _REV_KEYS
 from tests.discovery.test_dimension_chain_oracle_laws import UNFLOWN, _draw
 from tests.discovery.test_oracle_sweep_laws import BASE as SWEEP_MODEL
+from tests.discovery.test_rollup_resolution_laws import BASE as TREES_BASE
+from tests.discovery.test_rollup_resolution_laws import SUMMARY as TREES_SUMMARY
 from tests.discovery.test_summary_cover_laws import BASE as SUMMARY_BASE
 from tests.discovery.test_summary_cover_laws import SUMMARY
 from tests.engine.test_duckdb_partial_key_assembly import _FORKED as FORKED_MODEL
@@ -528,4 +530,34 @@ def test_a_count_gated_by_a_count_of_its_key_keeps_the_gated_rows():
     assert twin_rows(*twins(CUSTOMERS_DERIVED, CUSTOMERS_MATERIALIZED), query) == [
         (1, "in-transit", 2),
         (3, "in-transit", 2),
+    ]
+
+
+ROWS_GATED_ON_A_COUNT = (
+    "select city, species, city ? city = 'B' as v0, "
+    "min(count(tree_id) by city, species, v0) over (partition by city, v0) as v1 "
+    "where max(height) by city, tree_form >= count(tree_id) by tree_form"
+)
+
+
+@pytest.mark.parametrize("model", [TREES_BASE, TREES_BASE + TREES_SUMMARY])
+def test_rows_gated_on_a_count_pair_inner_with_the_count_they_joined(model: str):
+    """The per-species counts are grouped from rows joined INNER, null-safely,
+    onto the per-`tree_form` count, so each of their `tree_form`s, the NULL
+    one included, is a key of it. The gate passes that count's 0 padding,
+    yet the final merge's join onto it drops no row (filters law 326039)."""
+    assert _planned(model, ROWS_GATED_ON_A_COUNT + ";") == {JoinType.INNER}
+
+
+def test_rows_gated_on_a_count_keep_the_rows_the_gate_keeps():
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(TREES_BASE))
+        .execute_query(ROWS_GATED_ON_A_COUNT + " order by city, species;")
+        .fetchall()
+    )
+    assert rows == [
+        ("A", "Acer", None, 1),
+        ("A", "Quercus", None, 1),
+        ("B", "Acer", "B", 1),
+        ("B", "Tilia", "B", 1),
     ]

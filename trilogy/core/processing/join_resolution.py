@@ -3519,8 +3519,10 @@ def _covered_keys(
                     key not in sub_facts.partials
                     and sub_concept.address == sup_concept.address
                 ):
-                    if _twins(key, sub, sup, sides, carries, related) or _within_stream(
-                        key, sub, sup, sides, carries
+                    if (
+                        _twins(key, sub, sup, sides, carries, related)
+                        or _within_stream(key, sub, sup, sides, carries)
+                        or _joined_within(key, sub, sup, sides, carries)
                     ):
                         out.add((sub, sup, key))
                     elif _gated_twins(key, sub, sup, sides, carries):
@@ -3667,6 +3669,85 @@ def _within_stream(
         tables
         and tables & _one_value_set(carries.nodes[sup], carries.concepts[(sup, key)])
     )
+
+
+def _joined_within(
+    key: str, sub: str, sup: str, sides: Mapping[str, SideFacts], carries: _Carries
+) -> bool:
+    """`sub`'s rows are a merge's past row filters and groups (`_merged_rows`),
+    and that merge joined `sup` itself INNER on `key`, padding no row in
+    after: each `sub` key is one a `sup` row matched. Its key reads a side
+    the INNER equated with `sup` (`_equated_on`). A NULL group was matched
+    only null-safely, so it pairs only where this pair is null-safe too
+    (`_nulls_pair`). Law 326039: the gated rows beside the per-`tree_form`
+    count they were gated on."""
+    if key in (
+        sides[sub].rollup_padded
+        | sides[sup].rollup_padded
+        | sides[sub].partials
+        | sides[sup].partials
+    ):
+        return False
+    merge = _merged_rows(carries.nodes[sub])
+    if merge is None:
+        return False
+    address = carries.concepts[(sub, key)].address
+    target = carries.nodes[sup].identifier
+    equated = _equated_on(merge, address, target)
+    providers = merge.source_map.get(address, set())
+    if not equated or not providers:
+        return False
+    return all(
+        not isinstance(p, UnnestJoin) and p.identifier in equated for p in providers
+    ) and _nulls_pair(key, sub, sup, sides, carries)
+
+
+def _merged_rows(ds: DataSource) -> QueryDatasource | None:
+    """The merge `ds` reads its rows off through wrappers that only drop or
+    group rows (a filter, a group, a limit), else None."""
+    while isinstance(ds, QueryDatasource):
+        if ds.source_type in (SourceType.UNION, SourceType.RECURSIVE):
+            return None
+        if ds.joins:
+            return ds if ds.source_type == SourceType.MERGE else None
+        if len(ds.datasources) != 1:
+            return None
+        ds = ds.datasources[0]
+    return None
+
+
+def _equated_on(merge: QueryDatasource, address: str, target: str) -> frozenset[str]:
+    """The sides of `merge` an INNER join equated with `target` on `address`,
+    `target` included, when it was so joined and no join after padded rows
+    of the stream in; empty otherwise."""
+    edges: list[set[str]] = []
+    joined = False
+    for join in merge.joins:
+        if not isinstance(join, Join):
+            return frozenset()
+        if joined and join.join_type in PADS_LEFT_JOIN_TYPES:
+            return frozenset()
+        if join.join_type != JoinType.INNER or join.condition:
+            continue
+        nodes = {
+            p.node.identifier
+            for p in join.pairs
+            if p.left.address == address and p.right.address == address
+        }
+        if nodes:
+            edges.append(nodes | {join.right.identifier})
+            joined = joined or join.right.identifier == target
+    if not joined:
+        return frozenset()
+    equated = {target}
+    grown = True
+    while grown:
+        grown = False
+        for edge in edges:
+            if edge & equated and not edge <= equated:
+                equated |= edge
+                grown = True
+    return frozenset(equated)
 
 
 def _one_read(
