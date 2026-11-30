@@ -726,16 +726,28 @@ def _hosts_reading_unfiltered_rows(
         memo: dict[str, bool] = {}
         extra = [gid for gid in pool if not _rows_filtered_by(gid, hosts, scope, memo)]
         if not extra:
+            # gated on the row scan they read, which joins the atom's
+            # aggregates as columns
             extra = [
-                gid
+                root
                 for gid in set_filters
                 if not _rows_filtered_by(gid, hosts, scope, memo)
                 and not _pairs_on_gated_group(gid, hosts, scope)
+                for root in _row_scans(gid, scope) or [gid]
+                if root not in hosts
             ]
             set_filters = []
         if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
+
+
+def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:
+    return [
+        p
+        for p in scope.host_graph.predecessors(gid)
+        if p in scope.buckets and scope.buckets[p].derivation == Derivation.ROOT
+    ]
 
 
 def _final_pairs_set_gates(atom: BoolExpr, scope: "_PlacementScope") -> bool:
@@ -1083,29 +1095,46 @@ def _pairs_on_host_grain(
 def _pairs_on_gated_group(
     gid: str, chosen: tuple[str, ...], scope: "_PlacementScope"
 ) -> bool:
-    """A set's filter reads its condition's aggregates off one group whose
-    rows passed a host, INNER on that group's grain: its rows passed too. Read
-    off two (`sum(height) by tree_form - min(height) by species`), its rows
-    are the ungated scan's (`Filters.set_rows_pass_a_row_gate`)."""
-    if _pairs_on_host_grain(gid, chosen, scope):
-        return True
-    buckets = scope.buckets
+    """A set's filter reads a host's rows, or its condition's aggregates off
+    one group whose rows passed a host and whose grain decides what it shows
+    (`species ? sum(height) by species < 6`): its rows passed too. Read off
+    two (`sum(height) by tree_form - min(height) by species`), or off a group
+    finer than none of its rows (`species ? sum(height) by city = 2`), its
+    rows are the ungated scan's (`Filters.set_rows_pass_a_row_gate`)."""
+    buckets, environment = scope.buckets, scope.environment
+    lineages = [
+        lineage
+        for m in buckets[gid].primary_members
+        if isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
+    ]
     reads = {
         c.address
-        for m in buckets[gid].primary_members
-        if isinstance(lineage := scope.environment.concepts[m].lineage, BuildFilterItem)
+        for lineage in lineages
         for c in lineage.where.row_arguments
         if c.is_aggregate
     }
+    shown = {
+        c.address
+        for lineage in lineages
+        for c in [lineage.content]
+        if isinstance(c, BuildConcept)
+    }
     memo: dict[str, bool] = {}
-    return bool(reads) and any(
-        h in buckets
-        and _emits_group_by(h, buckets)
-        and not _is_global(buckets[h])
-        and reads <= set(buckets[h].primary_members)
-        and _rows_filtered_by(h, chosen, scope, memo)
-        for h in scope.group_graph.predecessors(gid)
-    )
+    for h in scope.group_graph.predecessors(gid):
+        if h not in buckets:
+            continue
+        if h in chosen and not _emits_group_by(h, buckets):
+            return True
+        if (
+            reads
+            and _emits_group_by(h, buckets)
+            and not _is_global(buckets[h])
+            and reads <= set(buckets[h].primary_members)
+            and _rows_filtered_by(h, chosen, scope, memo)
+            and build_fd_determines_all(environment, buckets[h].grain_components, shown)
+        ):
+            return True
+    return False
 
 
 def _read_by_final_alone(gid: str, scope: "_PlacementScope") -> bool:
