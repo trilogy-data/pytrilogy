@@ -3741,9 +3741,19 @@ election, not the padded fallback.
     - **What it moves.** Census (`upgrade_census_plugin`, whole suite, tpc
       included): 13 firings to 11. Both 326039 firings are gone, and no
       firing is new. Corpus (206 statements, tpc-ds aggregates included):
-      0 moved. CAPTURE_RESULT
+      0 moved.
+      Suite capture (`sqlcap`, `PYTHONHASHSEED=0`): 17 tests narrower,
+      none wider. 13 plan fewer outer joins, 4 drop a `coalesce` (the
+      zero-fill an outer COUNT join had made the source add). They are
+      oracle-law and sweep-shape cases (spellings 89, 21548 and 356401,
+      expressions 361, filters 219659, the 390k sweep, the padded-population
+      gate), all asserting rows. 326039 itself is not among them: the
+      optimizer had already narrowed its final SQL. The other 560 moves
+      `sqldiff` reports keep their join and `coalesce` counts. That is the
+      capture's known column-order noise, and a sampled diff (sweep law
+      100) is a reordered select list.
 
-    Gates, against `7815702`: corpus as above; fuzzer FUZZ_RESULT; suite:
+    Gates, against `7815702`: corpus as above; fuzzer 522/522; suite:
     the same 25 credential-bound failures as `main`.
 
     **What is left of 2.1.** The rule fires 11 times, and the planner owes
