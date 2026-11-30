@@ -179,3 +179,12 @@ the stamp instead (seam 47).
 COLLAPSE_CENSUS=/tmp/c.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p collapse_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 STAMP_SWAP=1 STAMP_SHADOW=/tmp/s.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p collapse_stamp_shadow_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
+
+`migb_census_plugin.py` records each `MergeIrrelevantGroupBy` fusion: the
+branch that licensed it (`identity` or `regroup`), the planner origins of
+both CTEs, including every CTE an earlier rule merged into them, and the
+filters each collapsed before the fusion (seam 48).
+
+```bash
+MIGB_CENSUS=/tmp/m.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p migb_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```

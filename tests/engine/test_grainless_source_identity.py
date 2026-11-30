@@ -190,3 +190,17 @@ def test_padded_key_does_not_fold_the_merge_grain():
         "local.reason",
         "local.pname",
     }
+
+
+# an ungrained `lines` binds line (100, 1) on two products; `qty` is a value of
+# the line, so the dedup at `(order_id, line_no)` before `sum` is no identity
+# (seam 48)
+REPEATED_LINE = UNGRAINED.replace(
+    "select 100, 2, 20, 7 union all",
+    "select 100, 1, 20, 5 union all select 100, 2, 20, 7 union all",
+)
+
+
+def test_an_ungrained_source_line_on_two_products_sums_once():
+    executor = executor_for(REPEATED_LINE)
+    assert sorted_rows(executor, "select line_no, sum(qty) as q") == [(1, 8), (2, 7)]

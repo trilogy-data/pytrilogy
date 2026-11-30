@@ -3840,6 +3840,95 @@ election, not the padded fallback.
     same 25 credential-bound tests as `main`, and 176 with the stamp
     swapped in.
 
+48. **An identity fold is the planner's proof (landed; handoff 2.3(b), first
+    measure).** Seam 47's next step was to measure, per firing of each
+    merge, whether the planner could have built the merged shape. A census
+    of `MergeIrrelevantGroupBy` (`local_scripts/sql_ab/migb_census_plugin.py`,
+    whole suite) records each fusion with the planner origins of both CTEs.
+    On `main` it fuses 2,307 times in 1,843 tests:
+    - **2,283 take the `regroup` branch.** The child is a plain dedup over
+      a grouped parent: a set's distinct over a grouped `FilterNode` (666),
+      a distinct over a merge another rule made grouping (785 plain, 365
+      forced), and smaller stacks of the same kind. No parent in any of them
+      computes an aggregate.
+    - **24, in 19 tests, take the `identity` branch.** The parent's GROUP BY
+      is called an identity and the child's aggregate is fused into it.
+
+    **The identity branch had its own proof, and it was weaker than the
+    planner's.** `_identity_group_single_use_aggregate` refused only a UNION
+    root (`stacks_duplicate_rows`). The planner's `is_identity_group` asks
+    `unique_at_declared_grain`, which also refuses a projection over rows
+    finer than the grain it declares. Two row bugs followed from the
+    difference, both red on `main`:
+    - *A list's repeated element.* `count(tree_id ? rank_v = 1)` by
+      `ecoregion_id` reads trees paired with their species' unnested
+      `native_ecoregions`. The planner forced a dedup of the pairs
+      (`_pairs_repeated_elements`). The rule fused it into the count on the
+      pairs' declared grain, so `[1, 1, 2, 3]` counted each tree of the
+      species twice in ecoregion 1 (4, not 2;
+      `Cover.repeated_element_counts_once` says once).
+      `test_filter_collapse_final_grain.py` now pins both lists by rows.
+    - *An ungrained source.* An abstract grain has no components, so `set()
+      <= target` held and the rule fused the planner's dedup of `lines` at
+      `(order_id, line_no)` into `sum(qty)`. An ungrained source is
+      identified by every key it binds, so a line on two products summed
+      its `qty` twice (13, not 8;
+      `test_grainless_source_identity.py::test_an_ungrained_source_line_on_two_products_sums_once`).
+
+    Both now ask one owner, `grain_utility.rows_identity_at`: the root is
+    unique at a grain the target covers, the grain is not abstract, and the
+    joins are lookups. `is_identity_group` and the rule's identity branch
+    call it, and `stacks_duplicate_rows` is deleted. The rule keeps only
+    its own half: each input is read by one aggregate.
+
+    - **What it moves.** Identity fusions fall from 24 in 19 tests to 2 in
+      1 (`test_unstored_key_derives`, the `scalar` origin: a projection over
+      the `grain (species)` dimension, a real identity); fusions overall,
+      2,307 to 2,285. Corpus (206 statements, tpc-ds aggregates included):
+      0 moved. Suite capture (`sqlcap`): 15 tests gain one CTE, the dedup
+      the rule no longer fuses, and no join count changes:
+      - 10 unnest-pair shapes: 6 in `test_merge_unrelated_global_axes` and
+        4 in `test_summary_cover_laws` (`relation-member*`, the same axis);
+      - 4 over ungrained sources: `test_funnel_analysis` (3) and
+        `test_union_refresh`;
+      - 1 lead, not a bug:
+        `test_rollup_grouping_sets_owner::test_a_folded_group_keeps_its_rollup`
+        reads a projection over the `per_pair` rowset. The boundary renames
+        the group's keys (`active` to `per_pair.a`, through
+        `local._per_pair_a`), so `unique_at_declared_grain` cannot see the
+        group under it, and the plan keeps the dedup (same rows).
+
+      The other moves are capture noise: column order, and
+      `test_batch_compile_answers_like_one_at_a_time`'s statement pairing.
+    - **What it does not move: the stale stamps.** With the stamp swapped
+      in (`STAMP_SWAP=1`, seam 47's shadow, run with the repeated-element
+      half alone), 147 tests fail beyond the suite's own failures, against
+      151 on `main`. Only
+      `test_merge_unrelated_global_axes` (4) leaves the list, and the pin
+      no longer fails. All 147 pass with `MergeIrrelevantGroupBy` off, so
+      the planned grouping shape answers them, and the stamp goes stale only
+      at a `regroup` fusion. They are compositions (82), filters (39) and
+      windows (19) oracle laws and 7 sweep shapes. Compositions law 10082
+      shows the shape. It is a membership set,
+      `tree_form in (tree_form ? count(tree_id) by city < 3)`: the planner
+      collapses the filter per `species` (`MAX(CASE ...)`) and takes the
+      set's distinct over that. The fusion groups the distinct's rows at
+      the filter's value, where the live check no longer collapses, and a
+      stamp from the `species` group then collapses at a grain that holds
+      none of its keys.
+
+    Verdict: the identity branch is the planner's proof now, and its one
+    remaining firing is a real identity. 2.3(b) is down to the `regroup`
+    branch over a collapse host: a set's distinct over the per-key
+    collapse. Either the planner builds that distinct at its final grain,
+    or the fusion refuses a parent whose collapse its child's grain drops.
+    The gate is the same as seam 47's: `STAMP_SWAP=1` fails no test that
+    `main` passes.
+
+    Gates, against `3718fbd`: corpus as above; fuzzer 522/522; suite: the
+    same 17 credential-bound failures as `main` (this container has no GCP
+    credentials).
+
 ## Gate used
 
 ```
