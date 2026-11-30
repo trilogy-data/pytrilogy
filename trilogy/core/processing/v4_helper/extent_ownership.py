@@ -27,7 +27,12 @@ from __future__ import annotations
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildFilterItem
+from trilogy.core.models.build import (
+    BuildConcept,
+    BuildFilterItem,
+    BuildFunction,
+    is_grain_pinned,
+)
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing.condition_utility import concepts_implied_non_null
@@ -178,6 +183,13 @@ def _null_on_padding(
     # `content ? condition` is NULL wherever its content is.
     if isinstance(value, BuildFilterItem):
         return null_on_padding(value.content, region, keyspace, environment)
+    # a pinned value is evaluated on the select's rows (`grain_pin`): it reads
+    # a region its anchors are padded on, as they do
+    if isinstance(value, BuildFunction) and is_grain_pinned(value):
+        return any(
+            null_on_padding(anchor, region, keyspace, environment)
+            for anchor in value.arguments[1:]
+        )
     return any(
         null_on_padding(environment.concepts[address], region, keyspace, environment)
         for address in concepts_implied_non_null(value, per_group=True)

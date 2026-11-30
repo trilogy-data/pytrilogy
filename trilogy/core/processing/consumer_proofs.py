@@ -297,8 +297,8 @@ def lineage_proofs(node: StrategyNode, addresses: frozenset[str]) -> frozenset[s
 def _evaluated_at_a_grain(value: object) -> bool:
     """A grouped value is read at its anchors' grain, not off the row
     computing it: its anchor is not this row's column. A pinned value is
-    (`grain_pin`): it has no value off its anchors' rows, as a property has
-    none without its key, so it is NULL-strict on them."""
+    evaluated on this row (`grain_pin`), and proves what its expression
+    does."""
     if isinstance(value, BuildParenthetical):
         return _evaluated_at_a_grain(value.content)
     if not isinstance(value, BuildFunction):

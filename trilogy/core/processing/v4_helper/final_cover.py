@@ -47,22 +47,28 @@ def exposes(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
     return outputs | group.emitted_grain | (keys & group.row_columns)
 
 
-def record_twin_reuse(order: Sequence[str], attrs: dict[str, GroupAttrs]) -> None:
+def record_twin_reuse(
+    group_graph: nx.DiGraph, order: Sequence[str], attrs: dict[str, GroupAttrs]
+) -> None:
     """Set each aggregate's `twin_reused`: the values a grouping group at the
-    SAME grain, built before it in `order`, already outputs (its pre-condition
-    twin). Grain equality gates out a coarser re-aggregation (avg-of-sum),
-    which genuinely recomputes."""
+    SAME grain, built before it in `order` and upstream of it, already outputs
+    (its pre-condition twin). Grain equality gates out a coarser
+    re-aggregation (avg-of-sum), which genuinely recomputes. A twin it does
+    not read is no source: a condition-phase copy built after its select-phase
+    twin reads only its own rows."""
     earlier: list[str] = []
     for gid in order:
         group = attrs.get(gid)
         if group is None or gid == FINAL_NODE_ID:
             continue
         if group.derivation in AGGREGATING_DERIVATIONS:
+            upstream = nx.ancestors(group_graph, gid)
             group.twin_reused = frozenset(
                 address
                 for address in group.primary_members
                 if any(
-                    attrs[other].grain_components == group.grain_components
+                    other in upstream
+                    and attrs[other].grain_components == group.grain_components
                     and address in attrs[other].output_concepts
                     for other in earlier
                 )

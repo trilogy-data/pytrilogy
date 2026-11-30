@@ -315,6 +315,15 @@ def is_grouping_identity(concept: BuildConcept) -> bool:
     )
 
 
+def is_grain_pinned(value: object) -> bool:
+    """A value evaluated on the select's rows (`grain_pin`): its anchors say
+    where, and a row padded on one still evaluates it, so it proves none of
+    them and no padded row lacks it."""
+    if isinstance(value, BuildConcept):
+        value = value.lineage
+    return isinstance(value, BuildFunction) and value.operator == FunctionType.GRAIN_PIN
+
+
 def concept_is_relevant(
     concept: BuildConcept,
     others: list[BuildConcept],
