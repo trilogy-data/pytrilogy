@@ -379,13 +379,14 @@ What trilogy does with that:
 | the source | a request plain flags carry exactly | one they cannot |
 | --- | --- | --- |
 | declares contract 2 | `--request`, always | `--request` |
-| declares nothing | plain flags, and is not asked | asked once per version of its file, then `--request` |
+| declares nothing | plain flags, and is not asked | asked once, then `--request` |
 | answers contract 1 | plain flags | only the plain part; the rest stays in SQL, and a limit that rode on it stays with it |
 
 So a declared source renders the same SQL whatever the values or the platform,
 a source that never upgrades is never sent anything it cannot read, and the only
-cost is one `--contract` launch for a source that neither declares nor has been
-asked since it last changed.
+cost is one `--contract` launch per process for a source that does not declare:
+the answer is remembered until the file changes, and not across processes, so
+declaring is what makes it free.
 
 Static arguments are the exception to asking: nothing else can carry a value no
 shell passes intact, so they go in `--request` unasked, and a contract 1 source
