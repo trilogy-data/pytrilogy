@@ -495,6 +495,9 @@ class _CleanFeederCache:
         self._history = history
         self._conditions = conditions or []
         self._cache: dict[tuple[tuple[str, ...], bool], StrategyNode | None] = {}
+        # a filtered set a group also reads as a value: its set form, the
+        # group's node being the value (`Filters.set_is_no_filtered_value`)
+        self.sets: dict[str, StrategyNode] = {}
 
     @property
     def gated(self) -> bool:
@@ -591,15 +594,16 @@ def _covering_built_node(
     built: dict[str, StrategyNode],
     skip: StrategyNode | None,
     preferred: Sequence[str],
+    sets: Mapping[str, StrategyNode] | None = None,
 ) -> StrategyNode | None:
     """The first built group able to supply EVERY address of an arg group,
-    the host's existence-edge predecessors first. A composite membership
-    renders as one subselect, so a node covering only part of the tuple is
-    not a candidate."""
+    the host's existence-edge predecessors first, read in its set form where
+    it has one (`sets`). A composite membership renders as one subselect, so
+    a node covering only part of the tuple is not a candidate."""
     ordered = [gid for gid in preferred if gid in built]
     ordered += [gid for gid in built if gid not in preferred]
     for gid in ordered:
-        source_node = built[gid]
+        source_node = (sets or {}).get(gid) or built[gid]
         if skip is not None and source_node is skip:
             continue
         if addresses <= {o.address for o in source_node.output_concepts}:
@@ -652,7 +656,13 @@ def _existence_parents_for(
             if feeder is not None:
                 existence_parents.append(feeder)
                 continue
-        source_node = _covering_built_node(addresses, built, skip, preferred)
+        source_node = _covering_built_node(
+            addresses,
+            built,
+            skip,
+            preferred,
+            feeder_cache.sets if feeder_cache is not None else None,
+        )
         if source_node is None:
             # No built provider: a tuple whose components only exist on
             # separate built groups (each dimension enriched independently;
@@ -4259,7 +4269,7 @@ def _hold_lookup_sides(
         # (`tree_id ? c`) is no value of the keys it pairs on
         lookups = (
             (Derivation.BASIC, Derivation.FILTER)
-            if not parent.existence_concepts
+            if not (parent.existence_concepts and _reads_a_set(group, environment))
             and _filtered_off_keys(group, keys, environment)
             else (Derivation.BASIC,)
         )
@@ -4296,6 +4306,17 @@ def _hold_lookup_sides(
         concepts = [c for address, c in exposed.items() if address in determined]
         held[idx] = _forced_dedup(parent, concepts, environment, determined)
     return held
+
+
+def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
+    """A value of `group` filters on a membership. A set wired below it for
+    another value (the WHERE's, a sibling filter's) is no feeder of its own
+    (`Filters.held_lookup_beside_a_set`)."""
+    return any(
+        isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
+        and any(lineage.where.existence_arguments or ())
+        for m in group.primary_members
+    )
 
 
 def _filtered_off_keys(
@@ -8028,6 +8049,8 @@ class _GroupBuild:
     # columns the FINAL reads through a group off an ancestor
     # (`_FinalCover.passthroughs`): a slice of its parents keeps them
     passthroughs: dict[str, list[BuildConcept]]
+    # filtered sets built a second time as the value other groups read
+    value_forms: set[str] = field(default_factory=set)
 
 
 def _merge_origin_intermediates(
@@ -8521,9 +8544,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 environment,
             ),
             set_filter_pushdown=_shown_by_statement(mandatory_list, environment),
-            existence_source=feeds_existence(
-                unfolded.group_graph, unfolded.group_edges, gid
-            ),
+            existence_source=gid not in ctx.value_forms
+            and feeds_existence(unfolded.group_graph, unfolded.group_edges, gid),
             collapse_to_grain=all(
                 unfolded.attrs[succ].derivation != Derivation.AGGREGATE
                 for succ in unfolded.group_graph.successors(gid)
@@ -9018,6 +9040,12 @@ def build_strategy_node(
             ),
         ):
             node = _build_group(gid, ctx)
+            if node is not None and _set_read_as_value(
+                group_graph, group_edges, attrs, gid
+            ):
+                ctx.feeder_cache.sets[gid] = node
+                ctx.value_forms.add(gid)
+                node = _build_group(gid, ctx) or node
         if node is not None:
             built[gid] = node
 
@@ -9071,6 +9099,25 @@ def build_strategy_node(
             _wire_existence(final, built, ctx.feeder_cache, select_phase=True)
             _drop_stale_resolutions(final, set())
         return final
+
+
+def _set_read_as_value(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+) -> bool:
+    """A filter feeding a set that another group, FINAL included, also reads
+    as a value (`count(tree_id ? c)` beside `tree_id in (tree_id ? c)`): the
+    set is the rows `c` keeps, the value a CASE over every row."""
+    return (
+        attrs[gid].derivation == Derivation.FILTER
+        and feeds_existence(group_graph, group_edges, gid)
+        and any(
+            edge_kind(group_edges, gid, succ) != EdgeKind.EXISTENCE
+            for succ in group_graph.successors(gid)
+        )
+    )
 
 
 def _drop_stale_resolutions(node: StrategyNode, seen: set[int]) -> None:

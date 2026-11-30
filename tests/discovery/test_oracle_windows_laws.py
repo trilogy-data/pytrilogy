@@ -402,8 +402,8 @@ FOUND_SEEDS = [
 OPEN: dict[tuple[int, str], str | None] = {
     (1210, "base"): "Ambiguous reference to table",
     (1210, "summary"): "Ambiguous reference to table",
-    (10318, "base"): "cannot be related to the query outputs",
-    (10318, "summary"): "cannot be related to the query outputs",
+    (10318, "base"): "Could not resolve existence clause",
+    (10318, "summary"): "Could not resolve existence clause",
     (16181, "base"): "Missing source CTE",
     (16181, "summary"): "Missing source CTE",
     (18040, "base"): None,

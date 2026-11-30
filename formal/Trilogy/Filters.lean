@@ -1299,4 +1299,100 @@ theorem window_off_gate_keys_reads_gated_rows :
     (kept.map v0).eraseDups = [some 0] ∧ (trees.map v0).eraseDups.length = 3 := by
   decide
 
+/-- `select city, (max(height) by city) ? not (city in (city ? sum(height) by
+tree_form - min(height) by species > 1)) as v0 where sum(height) by species <=
+6 or tag = 'x'`: the WHERE keeps a1, a3, a4 and b2, so B's one kept tree is the
+linden b2, whose form sums to its own minimum, and B shows 2. The set's
+aggregates read the kept rows, but its `(city, species)` rows came off the
+ungated scan: B's Acer b1, which the WHERE drops, met the kept Acers' minimum
+3 and the broadleaf sum 8 and put B in the set (`set_rows_pass_a_row_gate`,
+452943). Trees are `(city, species, tag, height)`: A 0, B 1; Acer 0, Quercus
+1, Ulmus 2, Tilia 3; x 0, y 1; 0 for no height. -/
+theorem set_rows_pass_a_row_gate :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(0, 0, 0, 3), (0, 0, 1, 0), (0, 1, 0, 5), (0, 2, 0, 0), (1, 0, 1, 7),
+        (1, 3, 0, 2)]
+    let form (s : Nat) := if s ≤ 1 then 0 else if s == 3 then 1 else 2
+    let total (rows : List (Nat × Nat × Nat × Nat)) := (rows.map (·.2.2.2)).foldl (· + ·) 0
+    let kept := trees.filter fun t =>
+      total (trees.filter (·.2.1 == t.2.1)) ≤ 6 || t.2.2.1 == 0
+    let least (s : Nat) :=
+      (((kept.filter (·.2.1 == s)).map (·.2.2.2)).filter (· != 0)).foldl min 100
+    let passes (t : Nat × Nat × Nat × Nat) :=
+      least t.2.1 < 100 &&
+        total (kept.filter fun k => form k.2.1 == form t.2.1) > least t.2.1 + 1
+    let set (rows : List (Nat × Nat × Nat × Nat)) := ((rows.filter passes).map (·.1)).eraseDups
+    kept.length = 4 ∧ set kept = [0] ∧ set trees = [0, 1] := by
+  decide
+
+/-- `select city, tree_form, height ? tree_id in (tree_id ? tree_form = 'linden')
+as v0, count(tree_id ? tree_form = 'linden') as v1`: the count is a value of
+every row, 0 on the three groups with no linden, so four groups show. The set
+`tree_id ? tree_form = 'linden'` is the one row its condition keeps; read as
+the count's argument, it left only B's lindens (`set_is_no_filtered_value`,
+488901). Trees are `(city, form)`: A 0, B 1; broadleaf 0, linden 1, none 2. -/
+theorem set_is_no_filtered_value :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 0), (0, 2), (1, 0), (1, 1)]
+    let set := trees.filter (·.2 == 1)
+    let count (rows : List (Nat × Nat)) (g : Nat × Nat) :=
+      (rows.filter fun t => t == g && t.2 == 1).length
+    let shown (rows : List (Nat × Nat)) := rows.eraseDups.map fun g => (g, count rows g)
+    shown trees = [((0, 0), 0), ((0, 2), 0), ((1, 0), 0), ((1, 1), 1)] ∧
+      shown set = [((1, 1), 1)] := by
+  decide
+
+/-- `select city, tree_form, tree_form ? tree_form in (tree_form ? city = 'A') as
+v0, species ? sum(height) by species <= 10 as v1, sum(height) as v2 where city
+in (city ? city = 'A')`: A's Acers are 3 and unmeasured, so they sum to 3. The
+`v1` step was built per tree and joined to the trees on its keys as a lookup;
+a membership wired below it for the WHERE kept it from being held once per
+key, so each Acer met both and the sum was 6 (`held_lookup_beside_a_set`,
+498843). Trees are `(city, species, height)`: A 0; Acer 0, Quercus 1; 0 for
+no height. -/
+theorem held_lookup_beside_a_set :
+    let trees : List (Nat × Nat × Nat) := [(0, 0, 3), (0, 0, 0), (0, 1, 5)]
+    let key (t : Nat × Nat × Nat) := (t.1, t.2.1)
+    let sumOf (rows : List (Nat × Nat × Nat)) := (rows.map (·.2.2)).foldl (· + ·) 0
+    let paired (side : List (Nat × Nat)) (k : Nat × Nat) :=
+      (trees.filter fun t => key t == k).flatMap fun t =>
+        (side.filter (· == k)).map fun _ => t
+    sumOf (paired (trees.map key) (0, 0)) = 6 ∧
+      sumOf (paired (trees.map key).eraseDups (0, 0)) = 3 := by
+  decide
+
+/-- `select species ? species in (species ? sum(height) by city = 2) as v0 where
+sum(height) by city < 6 or tag = 'x'`: neither city sums under 6, so the WHERE
+keeps the x trees, and B's kept trees, the linden alone, sum to 2. The set's
+condition was read off the gated `by city` sums, but its species rows came
+off the ungated scan: a city decides no species, so B's Acer b1, which the
+WHERE drops, joined B's kept sum and showed (`set_rows_finer_than_their_group`,
+474429). Trees are `(city, species, tag, height)` as in
+`set_rows_pass_a_row_gate`. -/
+theorem set_rows_finer_than_their_group :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(0, 0, 0, 3), (0, 0, 1, 0), (0, 1, 0, 5), (0, 2, 0, 0), (1, 0, 1, 7),
+        (1, 3, 0, 2)]
+    let total (rows : List (Nat × Nat × Nat × Nat)) := (rows.map (·.2.2.2)).foldl (· + ·) 0
+    let kept := trees.filter fun t =>
+      total (trees.filter (·.1 == t.1)) < 6 || t.2.2.1 == 0
+    let passes (t : Nat × Nat × Nat × Nat) := total (kept.filter (·.1 == t.1)) == 2
+    let set (rows : List (Nat × Nat × Nat × Nat)) := ((rows.filter passes).map (·.2.1)).eraseDups
+    set kept = [3] ∧ set trees = [0, 3] := by
+  decide
+
+/-- `select species, tag, (max(height) by species) ? tag in (tag ?
+count_distinct(tag) by tree_form != 1) as v0, tag ? sum(height) by tree_form
+>= 6 as v1, count(count(tree_id) by species, tag, v1) over (partition by
+species, v1) as v2`: the Acers are tagged x and y, and `v1` is each one's own
+tag, so two Acer rows show. FINAL held the `v0` filter by `(species, tag)` and
+the window by `(species, v1)` and paired them on `species` alone, crossing
+each tag with each `v1`. A filter whose membership tests `tag` is a value of
+`tag`, so the counts by `(species, tag, v1)` key both
+(`membership_reads_its_value`, 495470). Acer rows are `(tag, v1)`: x 0, y 1. -/
+theorem membership_reads_its_value :
+    let acers : List (Nat × Nat) := [(0, 0), (1, 1)]
+    let crossed := acers.flatMap fun l => acers.map fun r => (l.1, r.2)
+    crossed.length = 4 ∧ acers.length = 2 ∧ crossed.contains (0, 1) := by
+  decide
+
 end Trilogy.Filters

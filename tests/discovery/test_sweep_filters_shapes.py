@@ -1402,6 +1402,99 @@ SHAPES = [
         ),
         [("b", "broadleaf", 3, 1)],
     ),
+    # a set's rows pass the row gate its aggregates read past (452943): the
+    # WHERE drops B's Acer, so B keeps only the linden, whose form sums to its
+    # own minimum
+    (
+        (
+            "select city, (max(height) by city) ? not (city in (city ? sum(height)"
+            " by tree_form - min(height) by species > 1)) as v0 where sum(height) by"
+            " species <= 6 or tag = 'x';"
+        ),
+        [("A", None), ("B", 2)],
+    ),
+    (
+        (
+            "select city, (max(height) by city) ? not (city in (city ? sum(height)"
+            " by tree_form - min(height) by species > 1)) as v0 where sum(height) by"
+            " species <= 6 or tag in (tag ? avg(height) by city, species is null);"
+        ),
+        [("A", None), ("B", 2)],
+    ),
+    # a filtered set read as a value is a CASE over every row (488901): the
+    # set is the linden alone, the count 0 on every other group
+    (
+        (
+            "select city, tree_form, height ? tree_id in (tree_id ? tree_form ="
+            " 'linden') as v0, count(tree_id ? tree_form = 'linden') as v1;"
+        ),
+        [
+            ("A", "broadleaf", None, 0),
+            ("A", None, None, 0),
+            ("B", "broadleaf", None, 0),
+            ("B", "linden", 2, 1),
+        ],
+    ),
+    # ...and the set still reads the kept rows: B's 7 is dropped, so no city
+    # tops 5
+    (
+        (
+            "select city, height ? tree_id in (tree_id ? max(height) by city > 5) as"
+            " v0, count(tree_id ? max(height) by city > 5) as v1 where tag = 'x';"
+        ),
+        [("A", None, 0), ("B", None, 0)],
+    ),
+    # a lookup step is held once per key though a set is wired below it for
+    # the WHERE (498843): A's Acers sum to 3
+    (
+        (
+            "select city, tree_form, tree_form ? tree_form in (tree_form ? city ="
+            " 'A') as v0, species ? sum(height) by species <= 10 as v1, sum(height)"
+            " as v2 where city in (city ? city = 'A');"
+        ),
+        [
+            ("A", "broadleaf", "broadleaf", "Acer", 3),
+            ("A", "broadleaf", "broadleaf", "Quercus", 5),
+            ("A", None, None, None, None),
+        ],
+    ),
+    # a set's species rows are finer than the gated `by city` sums its
+    # condition reads (474429): B keeps the linden alone
+    (
+        (
+            "select species ? species in (species ? sum(height) by city = 2) as v0"
+            " where sum(height) by city < 6 or tag = 'x';"
+        ),
+        [("Tilia",)],
+    ),
+    # a filter whose membership tests `tag` is a value of `tag`: the counts by
+    # `(species, tag, v1)` key it to the window's `v1` (495470)
+    (
+        (
+            "select species, tag, (max(height) by species) ? tag in (tag ?"
+            " count_distinct(tag) by tree_form != 1) as v0, tag ? sum(height) by"
+            " tree_form >= 6 as v1, count(count(tree_id) by species, tag, v1) over"
+            " (partition by species, v1) as v2;"
+        ),
+        [
+            ("Acer", "x", 7, "x", 1),
+            ("Acer", "y", 7, "y", 1),
+            ("Quercus", "x", 5, "x", 1),
+            ("Tilia", "x", 2, None, 1),
+            ("Ulmus", "x", None, None, 1),
+        ],
+    ),
+    # a set's filter is gated on the scan of its rows, never on a dimension
+    # peel it reads (32380, right on main): the WHERE keeps the Acers and the
+    # Quercus, each measured
+    (
+        (
+            "select species, max(height) ? tree_form in (tree_form ? count(tree_id)"
+            " by city = 1 or avg(height) by species > 0) as v0 where (min(height) by"
+            " city is null or tree_id in (tree_id ? min(height) by species > 2));"
+        ),
+        [("Acer", 7), ("Quercus", 5)],
+    ),
 ]
 
 

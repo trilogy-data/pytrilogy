@@ -25,7 +25,11 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 
-from .concept_graph import _scope_and_phase, _statement_scoped_relation_members
+from .concept_graph import (
+    _memberships,
+    _scope_and_phase,
+    _statement_scoped_relation_members,
+)
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .functional_dependency import (
     build_fd_closure,
@@ -993,23 +997,37 @@ def _filters_read_off(
     named: frozenset[str], keys: Collection[str], environment: BuildEnvironment
 ) -> frozenset[str]:
     """The filters of `named` the `keys` determine: a filter is a value of
-    its content's grain and its condition's arguments', a total's all-rows
-    marker aside (`Filters.filter_value_keyed_by_reads`)."""
+    what it reads, each at its grain, or as a value where a membership tests
+    it (`tag` of `tag in <set>`), a total's all-rows marker aside
+    (`Filters.filter_value_keyed_by_reads`, `Filters.membership_reads_its_value`)."""
     closure = build_fd_closure(environment, keys) | {ALL_ROWS_ADDRESS}
     return frozenset(
         a
         for a in named
         if (c := environment.concepts.get(a)) is not None
-        and isinstance(c.lineage, BuildFilterItem)
-        and a not in (read := _filter_reads(c.lineage))
-        and read <= closure
+        and isinstance(lineage := c.lineage, BuildFilterItem)
+        and all(
+            arg.address != a
+            and (
+                arg.address in closure
+                and arg.address in _tested(lineage)
+                or _grain(arg) <= closure
+            )
+            for arg in [
+                *lineage.content_concept_arguments,
+                *lineage.where.row_arguments,
+            ]
+        )
     )
 
 
-def _filter_reads(lineage: BuildFilterItem) -> frozenset[str]:
-    return frozenset().union(
-        *(_grain(arg) for arg in lineage.content_concept_arguments),
-        *(_grain(arg) for arg in lineage.where.row_arguments),
+def _tested(lineage: BuildFilterItem) -> frozenset[str]:
+    """The row values a filter's memberships test."""
+    return frozenset(
+        c.address
+        for m in _memberships(lineage.where.conditional)
+        for c in m.row_arguments
+        if not c.is_aggregate
     )
 
 
@@ -1461,6 +1479,7 @@ def _underkeyed_blends(
             attrs[g].derivation in GROUPING_DERIVATIONS
             or attrs[g].dim_keys
             or g in plan.over_groups
+            or attrs[g].derivation == Derivation.FILTER
             for g in (p.left, p.right)
         ):
             continue
@@ -1520,10 +1539,11 @@ def _bridges_on_identity(
 ) -> bool:
     """`bridge` pairs with `side` on keys that determine its identity (a value
     the side is also grained by, `v1` beside `tree_id`, is one of them)."""
+    named = frozenset(pairing_keys(plan.identity[side]))
     return any(
         {q.left, q.right} == {bridge, side}
         and q.kind != PairingKind.BLEND
-        and pairing_keys(plan.identity[side])
+        and named - _filters_read_off(named, q.keys | q.implied, environment)
         <= _determined(q.keys | q.implied, environment)
         for q in plan.pairings
     )

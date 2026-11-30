@@ -13,12 +13,12 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.550.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.551.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 460,000; the PR of each
-round holds its sweep totals. `filters` has 3 `OPEN` seeds (area 4b),
+group key of aggregates and windows, in a HAVING) to 500,000; the PR of each
+round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b),
 `windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
 
@@ -630,16 +630,6 @@ host below), 54 wrong answers, 44 keyless joins, 15
 recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 `Ambiguous reference` (below).
 
-- **A set planned under the WHERE reads unfiltered rows** when its condition
-  reads an aggregate the WHERE is hosted on: `select city ? city in (city ?
-  max(height) by * > 0 and height = 5) as f where min(height) by species < 4`
-  returns A (the answer is empty). 0.3.534's re-application of such a gate
-  (`_unfiltered_filter_streams`) is switched off inside `_CleanFeederCache`
-  and a HAVING membership's subselect (`planning_a_set`): there it cost about
-  2,000 joins over 40,000 queries and broke six (a duplicate CTE alias, a
-  keyless join, wrong rows in 49404). Reading the set's rows off the
-  statement's WHERE-kept stream, which the efficiency lead in area 4 asks for
-  anyway, would fix both.
 - **A filter's claimed grain is still the select's.** 0.3.535 has a shown
   filter only FINAL reads ask for the shown keys of it (`_group_needed`),
   not a set's filter, one another group reads (77134) or a filtered
@@ -822,6 +812,43 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.551** (seeds 460,000-500,000 on main at cac0876: 11
+  wrong, 3 raises, 7 invalid of 80,000; the round leaves 4, 3, 7, each
+  failing on main too):
+  - 466642, reduced: `select tall, city ? city in ('B') as v0, tree_form ?
+    not (tree_form in (tree_form ? city in ('B'))) as v1, count(tree_id) as
+    v2 where count_distinct(tag) by city < 1 or (tree_form in (tree_form ?
+    city in ('B')) and tag = 'x')` shows NULL `v1` for A's broadleafs: the
+    select's set is the WHERE's own concept, so `_CleanFeederCache.in_where`
+    keeps it off the WHERE-kept rows and it reads every row (B's broadleaf
+    b1 included). Planning it under the WHERE anyway binds the nested plan's
+    own WHERE membership to the kept set it is computing: the nested plan
+    needs the WHERE's set and the output set as two nodes, as 0.3.551 gives
+    a set read as a value (`_set_read_as_value`). With `city = 'B'` in one
+    of the two it is right.
+  - 472860: a window over an aggregate under a total gate reads ungated
+    rows (the "window over an aggregate is not gated" lead below). Reduced:
+    `select city, tree_form, city ? not (city in (city ? count_distinct(tag)
+    by city, tree_form = count_distinct(tag) by *)) as v0, min(min(height) by
+    city, tree_form, v0) over (partition by tree_form, v0) as v1 where
+    count_distinct(tag) by * <= count(tree_id) by city, species` keeps
+    every city; without the window it is right.
+  - 468556: `Missing source reference to tag` for a set under `tag in
+    <set> or avg(height) by species > 3` beside a derived key
+    (`coalesce(tree_form, 'none') as form0`); with `tree_form` in its place
+    it plans.
+  - Raises 460742 (summary, keyless join); invalid 471484 (a CTE read for
+    a column it lacks), 473047, 495074 (summary; nested aggregates),
+    498324 (a CTE alias read outside its FROM).
+  - Efficiency: gating a set's rows on their scan (`set_rows_pass_a_row_gate`)
+    costs a join where the gate reads row columns or sets in an OR (491120,
+    479013: one to three each); a set paired on a group that decides the
+    gate, or one whose grain decides what it shows, is excused.
+  - `_filters_read_off` reads a filter as a value of its condition's
+    arguments' grains, except a membership's own argument
+    (`membership_reads_its_value`). Taking every row argument as a value
+    broke 302185 (`coalesce(tree_form, 'none')` paired Tilia with Ulmus):
+    retry it with that seed as the check.
 - **Left after 0.3.550** (seeds 420,000-460,000 on main at 7d711bc: 8
   wrong, 9 raises, 4 invalid of 80,000; the round leaves 4, 3, 4, each
   failing on main too):
@@ -832,13 +859,13 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     `v0, v1` window and the `v1` filter); the window's CTE joins the sums in,
     so FINAL renders the window against the filter alone, on the BLEND pairing
     `v1`, and takes `species` off the filter. With `tree_form ? species =
-    'Tilia'` (no set) it is right.
-  - 452943: a set planned under an OR WHERE reads
-    unfiltered rows (the first lead of 4b). Reduced: `select city, (max(height)
-    by city) ? not (city in (city ? sum(height) by tree_form - min(height) by
-    species > 1)) as v0 where sum(height) by species <= 6 or tag in (tag ?
-    avg(height) by city, species is null)` shows `(B, NULL)` for `(B, 2)`: the
-    set's broadleaf sum counts b1, which the WHERE drops.
+    'Tilia'` (no set) it is right. It is `_fold_covered_contributors` that
+    drops the sums: it credits the filter with `v0` by FD (its `tree_id`
+    rows determine it) though the filter's node outputs no `v0` and the plan
+    pairs it with the window on `v1` alone. Keeping the sums (requiring the
+    survivor to render the shared columns) then joins them to the window on
+    `v0` before `v1` is held, as LEFT joins: the merge order needs the sums
+    met with the filter first.
   - Raises 424532 (`renders no column`), 439175 (summary, `Missing source
     reference`); invalid 420028 (nested aggregates), 424947 (a CTE read for a
     column it lacks).

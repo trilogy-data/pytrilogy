@@ -415,6 +415,10 @@ FOUND_SEEDS = [
     # 0.3.550: wrong or raising on main to 380,000, right since
     30677, 41530, 48949, 68765, 71241, 83978, 114821, 141502, 146267, 169058,
     199620, 204389, 207567, 245208, 374328,
+    # 0.3.551: wrong on main, right since
+    452943, 474429, 488901, 495470, 498843, 214459,
+    # 0.3.551: right on main, broken by this round's first versions
+    32380, 302185,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last
@@ -423,8 +427,6 @@ OPEN: dict[tuple[int, str], str | None] = {
     (12425, "base"): "renders no column",
     (12425, "summary"): "renders no column",
     (112517, "base"): None,
-    # 0.3.538 fixed the other model only
-    (60364, "base"): None,
 }
 
 
