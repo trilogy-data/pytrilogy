@@ -12,6 +12,11 @@ on:
       - .scripts/**
       - trilogy/scripts/dependency/Cargo.toml
   workflow_dispatch:
+# Two quick pushes to main can share a version; run publishes one at a time so
+# the later run's already-published checks see the earlier run's uploads.
+concurrency:
+  group: pythonpublish-${{ github.ref }}
+  cancel-in-progress: false
 env:
   # Native wheels are stable-ABI (abi3): one wheel per platform covers every
   # CPython >= ABI3_PYTHON, keeping releases small enough for the PyPI quota.
