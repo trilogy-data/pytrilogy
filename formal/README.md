@@ -3012,6 +3012,38 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`filters` to 500,000** (0.3.551). On main seeds 460,000-500,000 (80,000
+  queries) hold 11 wrong answers, 3 raises and 7 invalid statements; the
+  round fixes 7 (474429, 488901, 495470, 498843) and breaks none, joins
+  +526, CTEs +688, scans -7, summary reads +86. It also fixes 452943, open
+  since 0.3.550. On a 1-in-8 sample of 0-380,000 (95,000 queries, against
+  main's records at 4719a1e) it fixes 9 and breaks none.
+  - A set's rows pass the WHERE's gate: its aggregates read the kept rows,
+    but its own rows came off the ungated scan, so a tuple the WHERE drops
+    met the kept rows' aggregates and joined the set
+    (`set_rows_pass_a_row_gate`, 452943; `set_rows_finer_than_their_group`,
+    474429). Planning a set alone, the gate is hosted on the scan of the
+    set's rows too, unless they pair with a gated group whose grain decides
+    what they show or the gate itself. The first version gated the set's
+    filter itself, which renders an aggregate atom inline at the filter's
+    grain (144447, 95264 invalid), and gated a dimension peel beside the
+    scan (32380 raised); both were right on main and are in `FOUND_SEEDS`.
+  - A filtered set another concept reads as a value (`count(tree_id ? c)`
+    beside `tree_id in (tree_id ? c)`) is one group built twice: the set,
+    the rows `c` keeps, and the value, a CASE over every row; read off the
+    set, the count lost every group with no linden (`set_is_no_filtered_value`,
+    488901). Walking the set under the condition label instead read it over
+    every row, not the kept ones.
+  - A lookup step is held once per key though a set is wired below it for
+    the WHERE: only a filter whose own condition reads a set keeps its
+    feeder's rows (`held_lookup_beside_a_set`, 498843: A's Acers summed to 6).
+  - A membership's filter is a value of what it tests (`tag` of `tag in
+    <set>`), so the counts by `(species, tag, v1)` key a filter by `(species,
+    tag)` to a window by `(species, v1)`, which FINAL had paired on
+    `species` alone (`membership_reads_its_value`, 495470). Reading every
+    condition argument as a value broke 302185.
+  - Not fixed: 436742, 466642, 472860, 468556 (in the handoff), 460742,
+    471484, 473047, 495074, 498324.
 - **`filters` to 460,000** (0.3.550). On main seeds 420,000-460,000 (80,000
   queries) hold 8 wrong answers, 9 raises and 4 invalid statements; the
   round fixes 10 (427448, 438085, 438261, 447252, 447377) and breaks none,
