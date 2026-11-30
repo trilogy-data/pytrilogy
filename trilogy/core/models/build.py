@@ -1295,7 +1295,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
 
     @property
     def is_nullable(self) -> bool:
-        """Intrinsic nullability — a column ``?`` or a nullable derivation."""
+        """Whether NULL is in this concept's value range."""
         return Modifier.NULLABLE in self.modifiers
 
     @cached_property
@@ -4119,10 +4119,9 @@ class Factory:
             return None
         fetched = self._build_concept(concept).with_grain(self.build_grain)
 
-        # A concept declared nullable (`property x type?`) implicitly makes every
-        # binding to it nullable too — column-level NULLABLE is only needed to
-        # mark a non-nullable concept as having nulls in a specific source.
-        modifiers = set(base.modifiers)
+        # Nullability is the concept's: a column reads NULL where its concept
+        # may, whatever this binding spells (a `?` here already widened it).
+        modifiers = set(base.modifiers) - {Modifier.NULLABLE}
         if Modifier.NULLABLE in concept.modifiers:
             modifiers.add(Modifier.NULLABLE)
         # A LEFT in-query join merges this source key into its target only
@@ -4360,8 +4359,8 @@ class Factory:
         )
 
     def _null_free_set(self, member: Any) -> bool:
-        """Whether a membership set holds no NULL member: values of a ROOT
-        column no binding makes nullable, narrowed by filters, under functions
+        """Whether a membership set holds no NULL member: values of a
+        non-nullable ROOT concept, narrowed by filters, under functions
         NULL exactly when an argument is. A filter's padding NULL is no member
         (the set is the values where it holds), so a NULL there only marks a
         row the filter dropped. Membership matches by identity, so only over
@@ -4382,14 +4381,7 @@ class Factory:
                 Derivation.UNNEST,
             ):
                 return self._null_free_set(member.lineage)
-            if member.derivation != Derivation.ROOT or member.is_nullable:
-                return False
-            return not any(
-                col.concept.address == member.address
-                and Modifier.NULLABLE in col.modifiers
-                for ds in self.environment.datasources.values()
-                for col in ds.columns
-            )
+            return member.derivation == Derivation.ROOT and not member.is_nullable
         if isinstance(member, BuildFunction):
             if member.operator == FunctionType.UNNEST:
                 # an array column's elements may be NULL whatever the column
