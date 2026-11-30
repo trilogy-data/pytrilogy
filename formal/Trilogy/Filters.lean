@@ -1360,4 +1360,39 @@ theorem held_lookup_beside_a_set :
       sumOf (paired (trees.map key).eraseDups (0, 0)) = 3 := by
   decide
 
+/-- `select species ? species in (species ? sum(height) by city = 2) as v0 where
+sum(height) by city < 6 or tag = 'x'`: neither city sums under 6, so the WHERE
+keeps the x trees, and B's kept trees, the linden alone, sum to 2. The set's
+condition was read off the gated `by city` sums, but its species rows came
+off the ungated scan: a city decides no species, so B's Acer b1, which the
+WHERE drops, joined B's kept sum and showed (`set_rows_finer_than_their_group`,
+474429). Trees are `(city, species, tag, height)` as in
+`set_rows_pass_a_row_gate`. -/
+theorem set_rows_finer_than_their_group :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(0, 0, 0, 3), (0, 0, 1, 0), (0, 1, 0, 5), (0, 2, 0, 0), (1, 0, 1, 7),
+        (1, 3, 0, 2)]
+    let total (rows : List (Nat × Nat × Nat × Nat)) := (rows.map (·.2.2.2)).foldl (· + ·) 0
+    let kept := trees.filter fun t =>
+      total (trees.filter (·.1 == t.1)) < 6 || t.2.2.1 == 0
+    let passes (t : Nat × Nat × Nat × Nat) := total (kept.filter (·.1 == t.1)) == 2
+    let set (rows : List (Nat × Nat × Nat × Nat)) := ((rows.filter passes).map (·.2.1)).eraseDups
+    set kept = [3] ∧ set trees = [0, 3] := by
+  decide
+
+/-- `select species, tag, (max(height) by species) ? tag in (tag ?
+count_distinct(tag) by tree_form != 1) as v0, tag ? sum(height) by tree_form
+>= 6 as v1, count(count(tree_id) by species, tag, v1) over (partition by
+species, v1) as v2`: the Acers are tagged x and y, and `v1` is each one's own
+tag, so two Acer rows show. FINAL held the `v0` filter by `(species, tag)` and
+the window by `(species, v1)` and paired them on `species` alone, crossing
+each tag with each `v1`. A filter whose membership tests `tag` is a value of
+`tag`, so the counts by `(species, tag, v1)` key both
+(`membership_reads_its_value`, 495470). Acer rows are `(tag, v1)`: x 0, y 1. -/
+theorem membership_reads_its_value :
+    let acers : List (Nat × Nat) := [(0, 0), (1, 1)]
+    let crossed := acers.flatMap fun l => acers.map fun r => (l.1, r.2)
+    crossed.length = 4 ∧ acers.length = 2 ∧ crossed.contains (0, 1) := by
+  decide
+
 end Trilogy.Filters

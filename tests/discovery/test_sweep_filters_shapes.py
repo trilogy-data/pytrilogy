@@ -1458,6 +1458,32 @@ SHAPES = [
             ("A", None, None, None, None),
         ],
     ),
+    # a set's species rows are finer than the gated `by city` sums its
+    # condition reads (474429): B keeps the linden alone
+    (
+        (
+            "select species ? species in (species ? sum(height) by city = 2) as v0"
+            " where sum(height) by city < 6 or tag = 'x';"
+        ),
+        [("Tilia",)],
+    ),
+    # a filter whose membership tests `tag` is a value of `tag`: the counts by
+    # `(species, tag, v1)` key it to the window's `v1` (495470)
+    (
+        (
+            "select species, tag, (max(height) by species) ? tag in (tag ?"
+            " count_distinct(tag) by tree_form != 1) as v0, tag ? sum(height) by"
+            " tree_form >= 6 as v1, count(count(tree_id) by species, tag, v1) over"
+            " (partition by species, v1) as v2;"
+        ),
+        [
+            ("Acer", "x", 7, "x", 1),
+            ("Acer", "y", 7, "y", 1),
+            ("Quercus", "x", 5, "x", 1),
+            ("Tilia", "x", 2, None, 1),
+            ("Ulmus", "x", None, None, 1),
+        ],
+    ),
 ]
 
 
