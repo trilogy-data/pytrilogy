@@ -1775,7 +1775,7 @@ def _reads_an_aggregate(
     stack = lineage_predecessors(graph, edges, node)
     while stack:
         cur = stack.pop()
-        if cur in seen:
+        if cur in seen or cur not in attrs:
             continue
         seen.add(cur)
         if attrs[cur].derivation in AGGREGATING_DERIVATIONS:
@@ -3178,17 +3178,16 @@ def build_concept_graph(
     backfill += sorted(through_condition)
     # a window over the select's own groups, or beside a value read off them,
     # numbers those, not rows
-    grouped_select = any(
-        n in attrs and _groups_rows(graph, edges, attrs, n, environment)
-        for n in mandatory_blank_ids
-    )
-    backfill += sorted(
+    off_gate_keys = [
         src
         for src in eligible
-        if not grouped_select
-        and src not in backfill
-        and _windows_off_gate_keys(graph, edges, attrs, src)
-    )
+        if src not in backfill and _windows_off_gate_keys(graph, edges, attrs, src)
+    ]
+    if off_gate_keys and not any(
+        n in attrs and _groups_rows(graph, edges, attrs, n, environment)
+        for n in mandatory_blank_ids
+    ):
+        backfill += sorted(off_gate_keys)
     # a constant is the same value on every row: the rowed outputs carry a
     # condition its grain has no key for, which it would join on no key (`4`
     # at `big, city` beside `min(height) by species`). Constrained by some of
