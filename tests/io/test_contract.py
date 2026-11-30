@@ -448,6 +448,28 @@ def test_a_typed_date_filter_compares_as_a_date():
     assert apply(days.to_reader(), request, ()).read_all().num_rows == 1
 
 
+def test_a_number_is_compared_without_narrowing_it_to_the_column():
+    table = pa.table(
+        {
+            "n": pa.array([-2, -1, 0, 1, 2], pa.int32()),
+            "f": pa.array([0.1, 2.0, 0.1, 0.1, 0.1], pa.float32()),
+        }
+    )
+    expected = {
+        "n < 1.5": [-2, -1, 0, 1],
+        "n > -1.5": [-1, 0, 1, 2],
+        "n = 1.5": [],
+        "n in [1.5, 2]": [2],
+        "n < 3000000000": [-2, -1, 0, 1, 2],
+        "f = 0.1": [-2, 0, 1, 2],
+        "f in [0.1]": [-2, 0, 1, 2],
+    }
+    for spelled, kept in expected.items():
+        request = SourceRequest(filters=(Filter.parse(spelled),))
+        rows = apply(table.to_reader(), request, ()).read_all()
+        assert rows.column("n").to_pylist() == kept, spelled
+
+
 def test_static_args_are_not_a_pushdown_field():
     def takes(args, limit=None):
         return ROWS

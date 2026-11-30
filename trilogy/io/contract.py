@@ -626,12 +626,15 @@ def _mask(batch: pa.RecordBatch, predicate: Filter) -> pa.Array:
 
 
 def _comparable(value: Any, column_type: pa.DataType) -> Any:
-    """A plain flag spells a date as a bare string (``--filter 'day >= 2026-01-02'``);
-    against a temporal column it is read as that column's type, as the rust
-    twin casts every value."""
+    """The value in the column's type, where comparing it as spelled would differ.
+
+    A plain flag spells a date as a bare string (``--filter 'day >= 2026-01-02'``),
+    and a float32 column holds no 0.1 that equals a float64 one."""
     if isinstance(value, list):
         return [_comparable(item, column_type) for item in value]
-    if not isinstance(value, str) or not pa.types.is_temporal(column_type):
+    dated = isinstance(value, str) and pa.types.is_temporal(column_type)
+    narrowed = isinstance(value, float) and pa.types.is_floating(column_type)
+    if not dated and not narrowed:
         return value
     try:
         return pa.scalar(value).cast(column_type)
