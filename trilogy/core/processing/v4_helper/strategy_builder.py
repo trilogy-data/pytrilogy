@@ -4269,7 +4269,7 @@ def _hold_lookup_sides(
         # (`tree_id ? c`) is no value of the keys it pairs on
         lookups = (
             (Derivation.BASIC, Derivation.FILTER)
-            if not parent.existence_concepts
+            if not (parent.existence_concepts and _reads_a_set(group, environment))
             and _filtered_off_keys(group, keys, environment)
             else (Derivation.BASIC,)
         )
@@ -4306,6 +4306,17 @@ def _hold_lookup_sides(
         concepts = [c for address, c in exposed.items() if address in determined]
         held[idx] = _forced_dedup(parent, concepts, environment, determined)
     return held
+
+
+def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
+    """A value of `group` filters on a membership. A set wired below it for
+    another value (the WHERE's, a sibling filter's) is no feeder of its own
+    (`Filters.held_lookup_beside_a_set`)."""
+    return any(
+        isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
+        and any(lineage.where.existence_arguments or ())
+        for m in group.primary_members
+    )
 
 
 def _filtered_off_keys(

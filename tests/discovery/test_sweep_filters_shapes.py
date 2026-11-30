@@ -1421,6 +1421,43 @@ SHAPES = [
         ),
         [("A", None), ("B", 2)],
     ),
+    # a filtered set read as a value is a CASE over every row (488901): the
+    # set is the linden alone, the count 0 on every other group
+    (
+        (
+            "select city, tree_form, height ? tree_id in (tree_id ? tree_form ="
+            " 'linden') as v0, count(tree_id ? tree_form = 'linden') as v1;"
+        ),
+        [
+            ("A", "broadleaf", None, 0),
+            ("A", None, None, 0),
+            ("B", "broadleaf", None, 0),
+            ("B", "linden", 2, 1),
+        ],
+    ),
+    # ...and the set still reads the kept rows: B's 7 is dropped, so no city
+    # tops 5
+    (
+        (
+            "select city, height ? tree_id in (tree_id ? max(height) by city > 5) as"
+            " v0, count(tree_id ? max(height) by city > 5) as v1 where tag = 'x';"
+        ),
+        [("A", None, 0), ("B", None, 0)],
+    ),
+    # a lookup step is held once per key though a set is wired below it for
+    # the WHERE (498843): A's Acers sum to 3
+    (
+        (
+            "select city, tree_form, tree_form ? tree_form in (tree_form ? city ="
+            " 'A') as v0, species ? sum(height) by species <= 10 as v1, sum(height)"
+            " as v2 where city in (city ? city = 'A');"
+        ),
+        [
+            ("A", "broadleaf", "broadleaf", "Acer", 3),
+            ("A", "broadleaf", "broadleaf", "Quercus", 5),
+            ("A", None, None, None, None),
+        ],
+    ),
 ]
 
 

@@ -1325,4 +1325,39 @@ theorem set_rows_pass_a_row_gate :
     kept.length = 4 ∧ set kept = [0] ∧ set trees = [0, 1] := by
   decide
 
+/-- `select city, tree_form, height ? tree_id in (tree_id ? tree_form = 'linden')
+as v0, count(tree_id ? tree_form = 'linden') as v1`: the count is a value of
+every row, 0 on the three groups with no linden, so four groups show. The set
+`tree_id ? tree_form = 'linden'` is the one row its condition keeps; read as
+the count's argument, it left only B's lindens (`set_is_no_filtered_value`,
+488901). Trees are `(city, form)`: A 0, B 1; broadleaf 0, linden 1, none 2. -/
+theorem set_is_no_filtered_value :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 0), (0, 2), (1, 0), (1, 1)]
+    let set := trees.filter (·.2 == 1)
+    let count (rows : List (Nat × Nat)) (g : Nat × Nat) :=
+      (rows.filter fun t => t == g && t.2 == 1).length
+    let shown (rows : List (Nat × Nat)) := rows.eraseDups.map fun g => (g, count rows g)
+    shown trees = [((0, 0), 0), ((0, 2), 0), ((1, 0), 0), ((1, 1), 1)] ∧
+      shown set = [((1, 1), 1)] := by
+  decide
+
+/-- `select city, tree_form, tree_form ? tree_form in (tree_form ? city = 'A') as
+v0, species ? sum(height) by species <= 10 as v1, sum(height) as v2 where city
+in (city ? city = 'A')`: A's Acers are 3 and unmeasured, so they sum to 3. The
+`v1` step was built per tree and joined to the trees on its keys as a lookup;
+a membership wired below it for the WHERE kept it from being held once per
+key, so each Acer met both and the sum was 6 (`held_lookup_beside_a_set`,
+498843). Trees are `(city, species, height)`: A 0; Acer 0, Quercus 1; 0 for
+no height. -/
+theorem held_lookup_beside_a_set :
+    let trees : List (Nat × Nat × Nat) := [(0, 0, 3), (0, 0, 0), (0, 1, 5)]
+    let key (t : Nat × Nat × Nat) := (t.1, t.2.1)
+    let sumOf (rows : List (Nat × Nat × Nat)) := (rows.map (·.2.2)).foldl (· + ·) 0
+    let paired (side : List (Nat × Nat)) (k : Nat × Nat) :=
+      (trees.filter fun t => key t == k).flatMap fun t =>
+        (side.filter (· == k)).map fun _ => t
+    sumOf (paired (trees.map key) (0, 0)) = 6 ∧
+      sumOf (paired (trees.map key).eraseDups (0, 0)) = 3 := by
+  decide
+
 end Trilogy.Filters
