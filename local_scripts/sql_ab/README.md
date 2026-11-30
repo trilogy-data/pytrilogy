@@ -171,11 +171,20 @@ DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest 
 (`CTE.filter_collapses_to_grain` true): the site that asked (render, GROUP BY,
 HAVING placement, an aggregate over it), whether the filter is computed here or
 read from a parent, whether the CTE was born grouping at its grain, and the
-optimizer module that regrouped or re-grained it (`reshaped`). `collapse_stamp_shadow_plugin.py` shadows a
-source-stamped grain check against the live one; `STAMP_SWAP=1` answers with
-the stamp instead (seam 47).
+optimizer module that regrouped or re-grained it (`reshaped`). `collapse_stamp_shadow_plugin.py` shadows the
+planner's stamp (`CTE.collapsed_filters`, seam 49) against a grain check on
+the CTE's final shape, and records where they disagree.
 
 ```bash
 COLLAPSE_CENSUS=/tmp/c.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p collapse_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
-STAMP_SWAP=1 STAMP_SHADOW=/tmp/s.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p collapse_stamp_shadow_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+STAMP_SHADOW=/tmp/s.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p collapse_stamp_shadow_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```
+
+`migb_census_plugin.py` records each `MergeIrrelevantGroupBy` fusion: the
+branch that licensed it (`identity` or `regroup`), the planner origins of
+both CTEs, including every CTE an earlier rule merged into them, and the
+filters each collapsed before the fusion (seam 48).
+
+```bash
+MIGB_CENSUS=/tmp/m.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p migb_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
