@@ -1484,6 +1484,17 @@ SHAPES = [
             ("Ulmus", "x", None, None, 1),
         ],
     ),
+    # a set's filter is gated on the scan of its rows, never on a dimension
+    # peel it reads (32380, right on main): the WHERE keeps the Acers and the
+    # Quercus, each measured
+    (
+        (
+            "select species, max(height) ? tree_form in (tree_form ? count(tree_id)"
+            " by city = 1 or avg(height) by species > 0) as v0 where (min(height) by"
+            " city is null or tree_id in (tree_id ? min(height) by species > 2));"
+        ),
+        [("Acer", 7), ("Quercus", 5)],
+    ),
 ]
 
 

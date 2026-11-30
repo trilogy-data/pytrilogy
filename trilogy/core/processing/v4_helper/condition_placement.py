@@ -744,11 +744,14 @@ def _hosts_reading_unfiltered_rows(
 
 
 def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:
-    return [
+    """The scans `gid` reads; beside a scan of rows, a dimension peel holds
+    entities the gate reads nothing of."""
+    scans = [
         p
         for p in scope.host_graph.predecessors(gid)
         if p in scope.buckets and scope.buckets[p].derivation == Derivation.ROOT
     ]
+    return [p for p in scans if not scope.buckets[p].anchor_keys] or scans
 
 
 def _final_pairs_set_gates(atom: BoolExpr, scope: "_PlacementScope") -> bool:
