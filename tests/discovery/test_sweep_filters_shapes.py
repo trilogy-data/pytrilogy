@@ -1306,6 +1306,23 @@ SHAPES = [
             (False, 1, None),
         ],
     ),
+    # a built filter is keyed by the groups its node holds (324222): `v0` is
+    # a value of the `city, species` groups, so B's Acer, summing to 7, shows
+    # NULL once where A's Acers show 4
+    (
+        (
+            "select tree_id, (count(tree_id) by tree_form) ? (sum(height) by city,"
+            " species <= 6) as v0, count(tree_id ? species != 'Tilia') as v2 where"
+            " max(height) by tree_form is not null;"
+        ),
+        [
+            ("a1", 4, 1),
+            ("a2", 4, 1),
+            ("a3", 4, 1),
+            ("b1", None, 1),
+            ("b2", 1, 0),
+        ],
+    ),
 ]
 
 

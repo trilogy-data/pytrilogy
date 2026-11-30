@@ -688,8 +688,10 @@ def _hosts_reading_unfiltered_rows(
     aggregate's condition `sum(x) by *` beside the root rows it is evaluated on)
     filters only the rows that value is computed from; the consumer aggregates
     the other stream, so it hosts the atom itself. So does a window numbering
-    that stream (`windows`; `Filters.window_counts_ungated_rows`), unless the
-    atom reads a set, which a window's input filter cannot render (240967)."""
+    rows, below the host or beside it (`windows`;
+    `Filters.window_counts_ungated_rows`, `Filters.window_beside_host_counts_ungated_rows`),
+    unless the atom reads a set, which a window's input filter cannot render
+    (240967)."""
     buckets = scope.buckets
     host_graph = scope.host_graph
     if not any(_emits_group_by(gid, buckets) for gid in chosen):
@@ -698,10 +700,10 @@ def _hosts_reading_unfiltered_rows(
     pool = [
         gid
         for gid in candidates
-        if gid in below
-        and gid in scope.main_lineage
+        if gid in scope.main_lineage
         and (
-            buckets[gid].derivation in _EMITS_GROUP_BY
+            gid in below
+            and buckets[gid].derivation in _EMITS_GROUP_BY
             or windows
             and _window_over_rows(gid, scope)
         )

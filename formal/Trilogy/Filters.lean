@@ -858,6 +858,22 @@ theorem window_counts_ungated_rows :
     (kept.filter (·.1 == 0)).length = 2 ∧ (rows.filter (·.1 == 0)).length = 3 := by
   decide
 
+/-- `select tree_id, max(height) by city, tree_form as v1, row_number() over
+(order by tree_id) as v2 where avg(height) by city, species is null`: only A's
+Ulmus averages to NULL, so the one kept tree is numbered 1. The gate was hosted
+on the `city, tree_form` maximum and re-applied at FINAL; the window was no
+reader of that host but its sibling over the same rows, so it numbered every
+tree and a4 read 4 (`window_beside_host_counts_ungated_rows`, 415104). Trees
+are `(city, species, height)` in `tree_id` order, 0 for NULL. -/
+theorem window_beside_host_counts_ungated_rows :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let unmeasured (t : Nat × Nat × Nat) :=
+      trees.all fun u => !(u.1 == t.1 && u.2.1 == t.2.1) || u.2.2 == 0
+    let a4 := (0, 2, 0)
+    (trees.filter unmeasured) = [a4] ∧ trees.idxOf a4 + 1 = 4 := by
+  decide
+
 /-- `select city, tag, species ? species = 'Ulmus' as v1, min(max(height))
 over (partition by city, tag) as v2, min(sum(height)) over (partition by tag,
 v1) as v3`: five `(city, tag, v1)` groups. Each window was planned as a

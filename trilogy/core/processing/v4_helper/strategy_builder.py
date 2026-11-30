@@ -4347,6 +4347,12 @@ def _merge_plan(
         split=frozenset(gid for gid in sides if sides.count(gid) > 1),
         contracted={gid: carry_demands.get(gid, frozenset()) for gid in sides},
         extras=bridges if len(sides) == len(parents) else (),
+        columns={
+            gid: _filter_built_columns(environment, parent, attrs[gid].grain_components)
+            for parent in parents
+            if (gid := _origin_group(parent, origin)) is not None
+            and attrs[gid].derivation == Derivation.FILTER
+        },
     )
 
 
