@@ -84,7 +84,8 @@ def gen_filter(
 
     Parent outputs pass through so a consumer can reach back through the
     filter. A keyed filter whose predicate reads finer than its outputs'
-    entity grain groups to that grain (the renderer MAX-collapses it), else the
+    entity grain groups to that grain (the group MAX-collapses it,
+    `CTE.filter_collapses_to_grain`), else the
     CASE fans a property into {content, NULL} per input row; not under an
     aggregate consumer (`collapse_to_grain`), which counts the per-row CASE.
     The group's own keys its parents hold (`grain_keys`) survive the collapse.

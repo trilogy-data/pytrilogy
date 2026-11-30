@@ -831,7 +831,13 @@ class CTE:
         computed it per row hands this CTE the same fan-out; MAX of a value the
         grain determines is that value. When the CTE's own condition implies
         the predicate, its own CASE is elided to bare content, which the grain
-        determines, and it stays a group key."""
+        determines, and it stays a group key.
+
+        Decided on the CTE's final shape, not stamped by its source: the
+        optimizer re-grains groups after planning (`CollapseSingleParent`,
+        `MergeIrrelevantGroupBy`), and a filter collapsed at the old grain can
+        be an aggregate's argument at the new one (seam 47 of
+        `docs/query_gen_simplification_audit_2026_10.md`)."""
 
         if not (
             self.group_to_grain
