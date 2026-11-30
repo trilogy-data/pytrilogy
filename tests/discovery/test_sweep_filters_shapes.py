@@ -1366,6 +1366,26 @@ SHAPES = [
         ),
         [("x", 1)],
     ),
+    # a filtered total, or a window over an aggregate, groups the select: its
+    # windows number those groups, which the gate reaches (351815, 218754)
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, (sum(height) by city) ? city = 'A' as v0, row_number() over (order"
+            " by fc, city) as v1 where sum(height) by species != 3;"
+        ),
+        [("A", "b", 8, 1), ("B", "b", None, 2), ("B", "o", None, 3)],
+    ),
+    (
+        (
+            "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc,"
+            " tree_form ? tree_form = 'broadleaf' as v0, sum max(height) over fc"
+            " order by v0 as v1, row_number v0 over fc order by v0 as v2 where"
+            " (avg(height) by species < 1 or count_distinct(tag) by city, species"
+            " >= 2);"
+        ),
+        [("b", "broadleaf", 3, 1)],
+    ),
 ]
 
 

@@ -1761,7 +1761,6 @@ def _windows_off_gate_keys(
         <= concept_attr_fd_closure(
             attrs, attrs[succ].grain_components, include_empty_grain=False
         )
-        and not _reads_an_aggregate(graph, edges, attrs, succ)
         for succ in graph.successors(src)
     )
 
@@ -1806,6 +1805,25 @@ def _barrier_at_gate_grain(
         and grain <= attrs[succ].grain_components
         for succ in graph.successors(src)
     )
+
+
+def _groups_rows(
+    graph: nx.DiGraph,
+    edges: EdgeMap,
+    attrs: dict[str, ConceptAttrs],
+    node: str,
+    environment: BuildEnvironment,
+) -> bool:
+    """An output that is, filters or reads a grouped value (351815, 218754)."""
+    if attrs[node].derivation in AGGREGATING_DERIVATIONS:
+        return True
+    lineage = environment.concepts[attrs[node].address].lineage
+    if isinstance(lineage, BuildFilterItem):
+        return (
+            isinstance(lineage.content, BuildConcept)
+            and lineage.content.derivation in AGGREGATING_DERIVATIONS
+        )
+    return _reads_an_aggregate(graph, edges, attrs, node)
 
 
 def _shown_filter_contents(
@@ -3158,9 +3176,10 @@ def build_concept_graph(
         )
     }
     backfill += sorted(through_condition)
-    # a window over the select's own groups numbers those, not rows
+    # a window over the select's own groups, or beside a value read off them,
+    # numbers those, not rows
     grouped_select = any(
-        n in attrs and attrs[n].derivation in AGGREGATING_DERIVATIONS
+        n in attrs and _groups_rows(graph, edges, attrs, n, environment)
         for n in mandatory_blank_ids
     )
     backfill += sorted(
