@@ -2546,9 +2546,18 @@ def build_group_graph(
     condition_arg_addresses = frozenset(
         arg.address for clause in conditions for arg in clause.row_arguments
     )
+    gate_key_addresses = frozenset(
+        k
+        for clause in conditions
+        for arg in clause.row_arguments
+        if arg.is_aggregate and arg.grain is not None
+        for k in arg.grain.components
+    )
     for node in concept_graph.nodes:
         if concept_attrs[node].address in condition_arg_addresses:
             concept_attrs[node].where_row_arg = True
+        if concept_attrs[node].address in gate_key_addresses:
+            concept_attrs[node].where_gate_key = True
     demand = statement_demand(
         concept_graph, concept_edges, concept_attrs, mandatory_list, environment
     )

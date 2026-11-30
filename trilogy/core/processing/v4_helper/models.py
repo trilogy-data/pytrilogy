@@ -421,6 +421,9 @@ class ConceptAttrs:
     # A row argument of the statement's WHERE: the WHERE filters every scan
     # of the select's rows, so it co-sources with any root bound beside it.
     where_row_arg: bool = False
+    # A key a WHERE aggregate groups by: the gate is paired with the select's
+    # rows on it, so it ties the scans of those rows as a row argument does.
+    where_gate_key: bool = False
 
     @property
     def keys_are_conditional_fd(self) -> bool:

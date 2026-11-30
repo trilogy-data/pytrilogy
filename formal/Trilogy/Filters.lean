@@ -1243,4 +1243,60 @@ theorem filter_value_keyed_by_reads :
     crossed.contains (0, true) ∧ !(trees.contains (0, true)) := by
   decide
 
+/-- `select species, tree_form, (sum(height) by tree_form) ? tree_form in
+(tree_form ? sum(height) by species >= 1) as v0 where min(height) by city = 2`:
+only B's minimum is 2, so the WHERE keeps b1 (Acer) and b2 (Tilia). Broadleaf
+passed as a group of the `by tree_form` host, but A's Quercus is broadleaf
+too and no kept tree is one: the filter's species rows are finer than the
+content's host, and were read off the ungated scan
+(`finer_filter_rows_owe_gate`, 399191). Trees are `(city, species, height)`:
+A 0, B 1; Acer 0, Quercus 1, Ulmus 2, Tilia 3; 0 for no height. Forms: Acer
+and Quercus broadleaf 0, Tilia linden 1, Ulmus none 2. -/
+theorem finer_filter_rows_owe_gate :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let form (s : Nat) := if s ≤ 1 then 0 else if s == 3 then 1 else 2
+    let heights (c : Nat) := ((trees.filter (·.1 == c)).map (·.2.2)).filter (· != 0)
+    let kept := trees.filter fun t => (heights t.1).foldl min 100 == 2
+    let keptForms := (kept.map fun t => form t.2.1).eraseDups
+    (kept.map (·.2.1)) = [0, 3] ∧ keptForms.contains (form 1) ∧
+      !(kept.map (·.2.1)).contains 1 := by
+  decide
+
+/-- `select city ? city = 'A' as v0, count_distinct(tag) by * as v1, min(height)
+by * as v2 where max(height) by species < 1`: no species' maximum is under 1,
+so the answer is empty, though the filter over every tree shows A and NULL.
+The filter's `city` and the totals' rows were sourced as two scans, and only
+the totals' was tied to the gate's `species`, so FINAL had no key to re-apply
+it on (`gate_keys_tie_the_scans`, 427448; 380776, 438261, 447252 raised the
+same way). Trees are `(city, species, height)` as above. -/
+theorem gate_keys_tie_the_scans :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let maxOf (s : Nat) := ((trees.filter (·.2.1 == s)).map (·.2.2)).foldl max 0
+    let kept := trees.filter fun t => maxOf t.2.1 < 1 && t.2.2 != 0
+    let shown := (trees.map fun t => if t.1 == 0 then some 0 else none).eraseDups
+    kept = [] ∧ shown = [some 0, none] := by
+  decide
+
+/-- `select tag ? city = 'B' as v0, row_number() over (order by v0) as v1 where
+sum(height) by tree_form < 6`: only the lindens sum under 6, so the one kept
+tree, b2 tagged x, is numbered 1. The window numbers the `v0` groups, which
+hold no `tree_form` to pair the gate on: hosted there it joined on nothing,
+and x, y and NULL were numbered 1 to 3
+(`window_off_gate_keys_reads_gated_rows`, 447377). Trees are `(city, form,
+tag, height)`: A 0, B 1; broadleaf 0, linden 1, none 2; x 0, y 1; 0 for no
+height. -/
+theorem window_off_gate_keys_reads_gated_rows :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(0, 0, 0, 3), (0, 0, 1, 0), (0, 0, 0, 5), (0, 2, 0, 0), (1, 0, 1, 7),
+        (1, 1, 0, 2)]
+    let sumOf (f : Nat) :=
+      ((trees.filter (·.2.1 == f)).map (·.2.2.2)).foldl (· + ·) 0
+    let measured (f : Nat) := trees.any fun t => t.2.1 == f && t.2.2.2 != 0
+    let kept := trees.filter fun t => measured t.2.1 && sumOf t.2.1 < 6
+    let v0 (t : Nat × Nat × Nat × Nat) := if t.1 == 1 then some t.2.2.1 else none
+    (kept.map v0).eraseDups = [some 0] ∧ (trees.map v0).eraseDups.length = 3 := by
+  decide
+
 end Trilogy.Filters
