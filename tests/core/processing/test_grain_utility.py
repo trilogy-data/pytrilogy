@@ -40,7 +40,6 @@ from trilogy.core.processing.grain_utility import (
     downgrade_join_for_proofs,
     is_identity_group,
     narrow_join_types,
-    stacks_duplicate_rows,
     unique_at_declared_grain,
 )
 from trilogy.core.processing.utility import join_sequence, keep_planned_join_types
@@ -423,7 +422,7 @@ def test_identity_group_rejects_union_stack_and_aggregates(
     datasource = next(iter(env.datasources.values()))
     columns = [column.concept for column in datasource.columns]
     stack = _scan(columns, datasource, datasource.grain, SourceType.UNION)
-    assert stacks_duplicate_rows(stack) is True
+    assert unique_at_declared_grain(stack) is False
     assert is_identity_group([stack], [], datasource.grain, None, columns, []) is False
     total = _concept("total", purpose=Purpose.METRIC, derivation=Derivation.AGGREGATE)
     assert (

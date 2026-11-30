@@ -4,7 +4,8 @@ What is left of the 2026-08 simplification audit. Everything that landed has
 been removed from this file; the git history is the record of that. One
 item remains open: 2.3(b), re-scoped by seam 47 to the planner emitting the
 final grouping shape, so the filter collapse can be stamped where it is
-planned. 2.1 step 4 landed but for the grain-pin render, a cost call, and the
+planned. Seam 48 closed its identity half, so what is left is
+`MergeIrrelevantGroupBy`'s `regroup` branch over a collapse host. 2.1 step 4 landed but for the grain-pin render, a cost call, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional with
 0 firings. The grouping-set TVF (4) is done but for one plan-size lead. A set
 of verdicts exists to stop them being re-opened.
@@ -88,17 +89,37 @@ Detail: seam 11 of `docs/query_gen_simplification_audit_2026_10.md`.
   - `MergeIrrelevantGroupBy` folds the input-dedup group into the aggregate
     and sets the grain with no regroup. Every stale stamp is behind it: 914
     decisions in 832 tests.
-- **Open: the planner emits the final grouping shape.** The planner would
-  compute the filter inside the aggregate's group and build no dedup group
-  the aggregate makes irrelevant. Then neither merge fires on a planned
-  collapse host, the collapse can be stamped at that host, and
-  `CTE.filter_collapses_to_grain`'s grain half is deleted. That fits the
-  house rule that optimizer rules are for post-multi-node state only. The
-  first step is to measure, per firing of each merge, whether the planner
-  could have built the merged shape (the census tags each CTE with the rule
-  that reshaped it). Gate on the swap: `STAMP_SWAP=1` must fail no test
-  `main` passes. Risk MEDIUM-HIGH (both merges touch most plans),
+- **Measured and landed (seam 48): the identity fold is the planner's
+  proof.** `MergeIrrelevantGroupBy` fuses 2,307 times in 1,843 tests
+  (`migb_census_plugin.py`). 24 firings took its identity branch, which had
+  a weaker copy of the planner's `is_identity_group` and dropped two dedups
+  the planner had forced, giving wrong rows on a list's repeated element
+  and on an ungrained source. Both now call `grain_utility.rows_identity_at`.
+  2 identity firings remain, in 1 test, and both are real identities.
+- **Open: the `regroup` branch over a collapse host.** The other 2,283
+  firings are a plain dedup over a grouped parent. With the stamp swapped
+  in, 147 tests still fail (151 on `main`). All 147 pass with the rule off,
+  so the planned shape answers them, and every one is a `regroup` fusion.
+  One example is a membership set (`tree_form in (tree_form ? count(tree_id)
+  by city < 3)`): a distinct over a per-`species` collapse, which the
+  fusion re-grains to the filter's value. Next, take one of two routes.
+  Either the planner builds that distinct at its final grain, so the
+  fusion never fires on a collapse host, or the fusion refuses a parent
+  whose collapse the child's grain drops (that costs a CTE in each
+  affected plan; price it with `sqlcap`). Then stamp the collapse where
+  the plan builds it and delete `CTE.filter_collapses_to_grain`'s grain
+  half. Gate on the swap: `STAMP_SWAP=1` must fail no test `main` passes.
+  `CollapseSingleParent`'s aggregate merge (seam 47's 844 decisions)
+  regroups through `CTE.regroup` and left no stale stamp. Risk MEDIUM,
   confidence MEDIUM.
+- **Lead (seam 48): a rowset boundary hides its uniqueness.** In
+  `test_rollup_grouping_sets_owner::test_a_folded_group_keeps_its_rollup`,
+  `unique_at_declared_grain` refuses a projection over `per_pair`. The
+  boundary renames the group's keys (`active` to `per_pair.a`, through
+  `local._per_pair_a`), so its declared grain never matches the grain
+  below it. The plan keeps one more CTE than on `main`, with the same
+  rows. Widening the proof also reaches the planner's
+  `is_identity_group`, so it needs its own A/B.
 
 ## 2. 2.1 step 4: the planner owns WHERE-driven join narrowing (landed)
 

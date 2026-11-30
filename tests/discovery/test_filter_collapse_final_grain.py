@@ -1,9 +1,13 @@
-"""A filter virtual collapses (`MAX(CASE ...)`) in a grouping CTE only at the
-grain that CTE ends with. `MergeIrrelevantGroupBy` folds the
-`(ecoregion_id, tree_id)` dedup under `count(tree_id ? rank_v = 1)` into the
-aggregate, re-graining it to `ecoregion_id`: there the filter is the count's
-argument, not a value of the grain, so a collapse decided at the dedup's grain
-would count each ecoregion as one flagged tree."""
+"""`count(tree_id ? rank_v = 1)` by `ecoregion_id` reads trees paired with
+the unnested `native_ecoregions` of their species. A list may repeat an
+element, so the planner dedups the pairs at `(ecoregion_id, tree_id)` before
+counting, and the filter collapses (`MAX(CASE ...)`) at that grain.
+`MergeIrrelevantGroupBy` once fused the dedup into the count on the pairs'
+declared grain alone, which counted a tree once per repeat; it now asks the
+planner's identity proof (`rows_identity_at`), so the collapse is decided at
+the grain the plan gave it (seam 48)."""
+
+import pytest
 
 from trilogy import Dialects
 from trilogy.core.models.environment import Environment
@@ -22,16 +26,16 @@ property species.native_ecoregions list<int>;
 auto tree_eco_region <- unnest(native_ecoregions);
 merge tree_eco_region into ecoregion_id;
 datasource enrich (species, native_ecoregions) grain (species)
-query '''select 'a' species, [1, 2, 3] native_ecoregions union all select 'b', [2, 3]
+query '''select 'a' species, A_LIST native_ecoregions union all select 'b', [2, 3]
 union all select 'c', [3] ''';
 """
 
 
-def test_a_filter_regrained_under_its_count_is_counted_not_collapsed():
+@pytest.mark.parametrize("a_list", ["[1, 2, 3]", "[1, 1, 2, 3]"])
+def test_a_filtered_count_over_unnested_pairs_counts_each_tree_once(a_list):
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
-    executor.parse_text(MODEL)
+    executor.parse_text(MODEL.replace("A_LIST", a_list))
     sql = executor.generate_sql(
         "select ecoregion_id, count(tree_id ? rank_v = 1) as m order by ecoregion_id;"
     )[-1]
-    assert "max(CASE" not in sql, sql
     assert executor.execute_raw_sql(sql).fetchall() == [(1, 2), (2, 2), (3, 2)]

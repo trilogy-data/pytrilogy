@@ -24,10 +24,7 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     repoint_consumers,
 )
-from trilogy.core.processing.grain_utility import (
-    join_preserves_left_rows,
-    stacks_duplicate_rows,
-)
+from trilogy.core.processing.grain_utility import rows_identity_at
 from trilogy.utility import append_new, assume_unique
 
 # The child must be pure scalar transforms so its GROUP BY is vacuous
@@ -89,18 +86,9 @@ def _identity_group_single_use_aggregate(cte: CTE, parent: CTE) -> bool:
         for source in parent.source.datasources
         if source.identifier not in right_ids
     ]
-    if len(roots) != 1:
-        return False
-    # The grain check below only proves identity if the root is actually unique
-    # at its declared grain; a union stack is not.
-    if stacks_duplicate_rows(roots[0]):
-        return False
-    if not set(roots[0].grain.components) <= set(parent.grain.components):
-        return False
-    if any(
-        not isinstance(join, Join) or not join_preserves_left_rows(join)
-        for join in parent.joins
-    ):
+    # the planner's identity proof (`is_identity_group`); a declared grain
+    # alone is not one (a list's repeated element pairs its row twice)
+    if len(roots) != 1 or not rows_identity_at(roots[0], parent.joins, parent.grain):
         return False
     parent_outputs = output_addresses(parent)
     input_counts: Counter[str] = Counter()
