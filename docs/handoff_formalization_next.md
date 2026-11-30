@@ -13,13 +13,13 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.549.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.550.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 420,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 460,000; the PR of each
 round holds its sweep totals. `filters` has 3 `OPEN` seeds (area 4b),
-`windows` 14 (area 4); `expressions` 8628 raises on the summary model on main
+`windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
@@ -265,6 +265,9 @@ or fix their planning beyond keeping existing tests green.
 - Key a join on what a side holds rather than narrow what it claims: a
   filter's identity cut to its node's columns broke 8 seeds where adding
   the held columns to the pairing's keys broke none (0.3.549).
+- A rule for windows over rows must skip a window over an aggregate or over
+  the select's own groups: those number groups the gate already reached as
+  a barrier. 0.3.550's window backfill broke 9 queries before it did.
 - New obligation kinds go into Rust too (`network_search.rs`, its `Kind`
   rank, and the parity cases of `test_v4_network_search.py`).
 
@@ -554,9 +557,6 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
   `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
   groups too filtered another shape twice.
-- `select fc, row_number fc order by fc where max(height) by species <= 1 or
-  tag = 'x'`: the atom is hosted on the window, whose parents (the derived
-  key off the species dimension) hold no tree column (3018, 58115).
 - One set written in the WHERE and again in the HAVING or a select target,
   under a WHERE no scan carries: `Missing source CTE` (16181, 58098),
   `Ambiguous reference` (1210), or the select-phase copy's total is unbuilt.
@@ -822,23 +822,35 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.550** (seeds 420,000-460,000 on main at 7d711bc: 8
+  wrong, 9 raises, 4 invalid of 80,000; the round leaves 4, 3, 4, each
+  failing on main too):
+  - 436742, reduced: `select species, city ? city = 'A' as v0, tree_form ?
+    species in (species ? species = 'Tilia') as v1, count(sum(height)) over
+    (partition by v0, v1) as v2` shows `(Acer, NULL, NULL)` beside `(Acer, A,
+    NULL)`. FINAL's plan has three contributors (the `species, v0` sums, the
+    `v0, v1` window and the `v1` filter); the window's CTE joins the sums in,
+    so FINAL renders the window against the filter alone, on the BLEND pairing
+    `v1`, and takes `species` off the filter. With `tree_form ? species =
+    'Tilia'` (no set) it is right.
+  - 452943: a set planned under an OR WHERE reads
+    unfiltered rows (the first lead of 4b). Reduced: `select city, (max(height)
+    by city) ? not (city in (city ? sum(height) by tree_form - min(height) by
+    species > 1)) as v0 where sum(height) by species <= 6 or tag in (tag ?
+    avg(height) by city, species is null)` shows `(B, NULL)` for `(B, 2)`: the
+    set's broadleaf sum counts b1, which the WHERE drops.
+  - Raises 424532 (`renders no column`), 439175 (summary, `Missing source
+    reference`); invalid 420028 (nested aggregates), 424947 (a CTE read for a
+    column it lacks).
+  - Efficiency: a filter finer than its hosted content now owes FINAL the
+    gate (`finer_filter_rows_owe_gate`), which costs a join where another
+    gated contributor already pins the filter's rows (423025, 426553, 427104,
+    428207: one each). `_content_hosted` excuses rows keyed one to one by a
+    host of an aggregate the condition reads (424050); a contributor FINAL
+    pairs INNER on the filter's keys would excuse these.
 - **Left after 0.3.549** (seeds 380,000-420,000 on main at a5c6d24: 11
   wrong, 4 raises, 4 invalid of 80,000; the round leaves 7, 4, 4, each
-  failing on main too):
-  - 399191, reduced: `select species, tree_form, (sum(height) by tree_form)
-    ? tree_form in (tree_form ? sum(height) by species >= 1) as v0 where
-    min(height) by city = 2` keeps Quercus: the filter's `(species,
-    tree_form)` rows come off the ungated scan, and only the aggregates host
-    the gate. Hosting it on the filter group too renders `min(height) by
-    city` as `height` there (the collapse in `AGGREGATE_GRAIN_MATCH_MAP`), so
-    the group must join the gate's CTE instead.
-  - 380776, reduced: `select city ? city = 'B' as v0, min(height) by * as v1
-    where max(height) by tree_form >= 3` raises a keyless join. FINAL
-    restates the gate (`FINAL_UNCOVERED_CONTRIBUTOR`) over the filter, the
-    total and an extra tree scan, but nothing pairs the filter (`city`) with
-    the scan. Adding a built filter's root keys to its identity and widening
-    the scan to them (`_root_lookups`, `_condition_join_plan` given `built`)
-    plans the pairing, but the extra scan's node is never widened to `city`.
+  failing on main too; 0.3.550 fixed 399191 and 380776):
   - Wrong also 382884, 398329, 402349; raises 409042 (`renders no column`);
     invalid 381187, 391379 (summary), 392700 (nested aggregates).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and

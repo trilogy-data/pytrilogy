@@ -1323,6 +1323,85 @@ SHAPES = [
             ("b2", 1, 0),
         ],
     ),
+    # a filter's species rows are finer than its content's host (399191):
+    # broadleaf passed by `tree_form`, but no kept tree is A's Quercus
+    (
+        (
+            "select species, tree_form, (sum(height) by tree_form) ? tree_form in"
+            " (tree_form ? sum(height) by species >= 1) as v0 where min(height) by"
+            " city = 2;"
+        ),
+        [("Acer", "broadleaf", 7), ("Tilia", "linden", 2)],
+    ),
+    # a WHERE aggregate's keys tie the filter's scan to the gated rows
+    # (427448, 380776, 447252): no species' maximum is under 1
+    (
+        (
+            "select city ? city = 'A' as v0, count_distinct(tag) by * as v1,"
+            " min(height) by * as v2 where max(height) by species < 1;"
+        ),
+        [],
+    ),
+    (
+        (
+            "select city ? city = 'B' as v0, min(height) by * as v1 where"
+            " max(height) by tree_form >= 3;"
+        ),
+        [("B", 3), (None, 3)],
+    ),
+    (
+        (
+            "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc,"
+            " tree_form ? tree_form = 'broadleaf' as v0, count_distinct(tag) by *"
+            " as v1 where max(height) by city < 8;"
+        ),
+        [("b", "broadleaf", 2), ("o", None, 2)],
+    ),
+    # a window over `v0` groups holds no `tree_form` to pair the gate on, so
+    # the gate reaches the rows it reads (447377): b2 alone is kept
+    (
+        (
+            "select tag ? city = 'B' as v0, row_number() over (order by v0 asc"
+            " nulls last) as v1 where sum(height) by tree_form < 6;"
+        ),
+        [("x", 1)],
+    ),
+    # a filtered total, or a window over an aggregate, groups the select: its
+    # windows number those groups, which the gate reaches (351815, 218754)
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, (sum(height) by city) ? city = 'A' as v0, row_number() over (order"
+            " by fc, city) as v1 where sum(height) by species != 3;"
+        ),
+        [("A", "b", 8, 1), ("B", "b", None, 2), ("B", "o", None, 3)],
+    ),
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, sum(height) by city as v0, row_number() over (order by fc, city) as"
+            " v1 where sum(height) by species != 3;"
+        ),
+        [("A", "b", 8, 1), ("B", "b", 9, 2), ("B", "o", 9, 3)],
+    ),
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, fc || city as k, row_number() over (order by k, fc) as v1 where"
+            " sum(height) by species != 3;"
+        ),
+        [("A", "b", "bA", 1), ("B", "b", "bB", 2), ("B", "o", "oB", 3)],
+    ),
+    (
+        (
+            "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc,"
+            " tree_form ? tree_form = 'broadleaf' as v0, sum max(height) over fc"
+            " order by v0 as v1, row_number v0 over fc order by v0 as v2 where"
+            " (avg(height) by species < 1 or count_distinct(tag) by city, species"
+            " >= 2);"
+        ),
+        [("b", "broadleaf", 3, 1)],
+    ),
 ]
 
 
