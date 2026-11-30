@@ -4105,11 +4105,6 @@ class Factory:
     def _(self, base: ColumnAssignment) -> BuildColumnAssignment | None:
         return self._build_column_assignment(base)
 
-    def _identifies_rows(self, address: str) -> bool:
-        """A datasource's sole grain key names each of its rows, so it holds
-        no NULL there whatever the concept's range."""
-        return self.grain is not None and self.grain.components == {address}
-
     def _build_column_assignment(
         self, base: ColumnAssignment
     ) -> BuildColumnAssignment | None:
@@ -4127,9 +4122,7 @@ class Factory:
         # Nullability is the concept's: a column reads NULL where its concept
         # may, whatever this binding spells (a `?` here already widened it).
         modifiers = set(base.modifiers) - {Modifier.NULLABLE}
-        if Modifier.NULLABLE in concept.modifiers and not self._identifies_rows(
-            address
-        ):
+        if Modifier.NULLABLE in concept.modifiers:
             modifiers.add(Modifier.NULLABLE)
         # A LEFT in-query join merges this source key into its target only
         # partially — mark the binding partial so it drives a LEFT-OUTER join.
