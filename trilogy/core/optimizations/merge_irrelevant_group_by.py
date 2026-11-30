@@ -11,6 +11,7 @@ from trilogy.core.models.execute import (
     Join,
     RecursiveCTE,
     UnionCTE,
+    collapses_at,
 )
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
@@ -62,6 +63,18 @@ def _drops_dedup_measure(cte: CTE, parent: CTE) -> bool:
             if arg.address in parent_grain and arg.purpose != Purpose.KEY:
                 return True
     return False
+
+
+def _drops_planned_collapse(cte: CTE, parent: CTE) -> bool:
+    """The parent collapses a filter to its grain (`MAX(CASE ...)`) that the
+    child's grain would not: the fused CTE carries the parent's stamp
+    (`CTE.collapsed_filters`) to a grain that drops the filter's keys, where
+    the collapse answers one value for many rows."""
+    grain = set(cte.grain.components)
+    return any(
+        parent.filter_collapses_to_grain(c) and not collapses_at(c, grain)
+        for c in parent.output_columns
+    )
 
 
 def _is_child_ineligible(concept: BuildConcept, cte: CTE, parent: CTE) -> bool:
@@ -202,6 +215,12 @@ class MergeIrrelevantGroupBy(OptimizationRule):
             self.debug(
                 f"Merging {cte.name} would prune a pseudonym twin {parent.name} "
                 "renders a kept column through, skipping"
+            )
+            return False, None
+
+        if _drops_planned_collapse(cte, parent):
+            self.debug(
+                f"CTE {cte.name}'s grain drops a filter {parent.name} collapses, skipping"
             )
             return False, None
 

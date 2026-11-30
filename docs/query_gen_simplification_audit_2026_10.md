@@ -3931,7 +3931,7 @@ election, not the padded fallback.
 
 49. **The collapse's grain half is the planner's stamp (landed; handoff
     2.3(b)).** Seam 48 left 147 tests that fail with the stamp swapped in,
-    all behind a `regroup` fusion. They were not the fusion's fault. The
+    all behind a `regroup` fusion. Most were not the fusion's fault. The
     swap answers with the stamp's grain half but keeps the live WHERE and
     elision half, and that half went stale under predicate pushdown.
     - **Law 10082.** `tree_form in (tree_form ? count(tree_id) by city < 3)`.
@@ -3949,45 +3949,71 @@ election, not the padded fallback.
       count(tree_id) by species and max(height) by city, tree_form is not
       null`. Pushdown moves one atom into a parent's HAVING and leaves the
       other in the CTE's WHERE. Neither alone implies the whole predicate.
-    - **Fix.** `filter_case_elided` asks per AND-atom: the CTE's own WHERE
-      implies it, or an INNER-joined parent's condition implies it and that
-      parent supplies every column the *atom* reads. The content is not
-      asked for. A guaranteed predicate makes the CASE its content,
-      wherever the content is read from.
-    - **Swap.** With that fix, `STAMP_SWAP=1` fails no test beyond the
-      17 credential-bound ones `main` fails (147 before; 140 over the oracle
-      law files alone, 16 after the first half of the fix). That met the
-      gate, so the stamp landed.
-    - **What landed.** `CTE.collapsed_filters`: the filters a grouping CTE
-      renders whose keys its grain holds and whose predicate reads outside
-      it (`_collapses_at`). It is decided when the CTE is built, on the
-      grain the plan gave it, re-decided by `CTE.regroup` (so
-      `CollapseSingleParent`'s aggregate merge re-stamps), and unioned by
-      `carry_child_state` (so `MergeIrrelevantGroupBy`'s fusion keeps the
-      parent's collapse) and by the merge of two copies of one CTE.
-      `filter_collapses_to_grain` reads the stamp and keeps only the WHERE
-      and elision half, which stays CTE-level because pushdown moves
-      conditions after planning. The grain half's live check is deleted.
-      `collapse_stamp_shadow_plugin.py` now shadows the stamp against a
-      grain check on the final shape.
-    - **What it moves.** Corpus (206 statements): 0. Suite capture
-      (`sqlcap`): 2,543 statements in 51 files, none with a CTE or join
-      count change, and 2,537 smaller. A filter whose CASE pushdown had
-      left behind now renders bare content. The 6 that grew are column
-      order or ON-operand order (spellings law 30670, a row test) and
-      `test_cli_consistency`'s known capture noise. Rows are checked by
-      the oracle laws, which make up 2,156 of the moved statements.
-    - **Pin.** `test_filter_guarantee_after_pushdown.py` covers both laws
-      with `MergeIrrelevantGroupBy` off, so the planned distinct stays over
-      the per-`species` group. It asserts no `MAX(CASE` and the oracle's
-      rows. It is red on `main`, where both collapse once pushdown has run.
+    - **Law 9743** (filters). `avg(height) by city, species < 3` moves to
+      a grandparent's HAVING. A projection joins it INNER and passes `avg`
+      through.
+    - **Fix.** `filter_case_elided` asks per AND-atom (`_atom_holds`). Either
+      the CTE's own condition implies the atom, or, under INNER joins only,
+      every column the *atom* reads comes from parents where it holds,
+      recursively. The content is not asked for. A guaranteed predicate
+      makes the CASE its content, wherever the content is read from.
+    - **Swap.** With the first two halves of the fix, `STAMP_SWAP=1` failed
+      no test beyond the 17 credential-bound ones `main` fails (147 before;
+      140 over the oracle law files alone, 16 after the content half).
+      That met seam 47's gate.
+    - **What the swap did not catch: the fusion is a reshape too.**
+      `MergeIrrelevantGroupBy` unions the parent's stamp into a grain that
+      can drop the filter's keys. A shadow over the landed stamp found 17
+      decisions in 17 tests where the stamp still collapsed and a check on
+      the final grain would not. 9 were the grandparent guarantee above.
+      In law 9743, without the recursive half, the membership set rendered
+      as one `MAX(CASE ...)` over every row. Its rows passed only because
+      the data has one passing value. The other 8 (filters laws 13488,
+      44631, 49997, 57937, both models) are a real collapse,
+      `tree_form ? tree_form = 'linden'` by `species`, fused at the grain
+      `(fc, v0)`. A later merge happened to regroup them before render. So
+      the fusion now refuses a parent whose collapse the child's grain
+      drops (`_drops_planned_collapse`, seam 48's second route). The
+      planned per-`species` collapse stays under the distinct.
+    - **What landed.**
+      - `CTE.collapsed_filters` holds the filters a grouping CTE renders
+        whose keys its grain holds and whose predicate reads outside it
+        (`collapses_at`). It is decided when the CTE is built, on the grain
+        the plan gave it, and re-decided by `CTE.regroup`, so
+        `CollapseSingleParent`'s aggregate merge re-stamps. It is unioned
+        by `carry_child_state` and by the merge of two copies of one CTE.
+      - `filter_collapses_to_grain` reads the stamp and keeps only the
+        WHERE and elision half. That half stays CTE-level because pushdown
+        moves conditions after planning. The grain half's live check is
+        deleted.
+      - `collapse_stamp_shadow_plugin.py` now shadows the stamp against a
+        grain check on the final shape and records both full answers. Over
+        the whole suite it records 1,105 disagreements in 1,003 tests, and
+        in every one both answers are False. The stamp changes no collapse
+        the old rule would have made.
+    - **What it moves.**
+      - Corpus (206 statements): 0.
+      - Suite capture (`sqlcap`): statements in 57 files move. No join
+        count changes. 359 plans lose a CTE: once the CASE is elided, a
+        merge the collapse used to block can fire. 6 gain one, the
+        refusal's three laws on both models. 2,504 keep their CTE count
+        and render bare content where the CASE had been left behind.
+      - The few that grew by length are column order or ON-operand order
+        (spellings law 30670, a row test) and `test_cli_consistency`'s
+        known capture noise.
+      - The oracle laws check the rows and hold most of the moved
+        statements.
+    - **Pin.** `test_filter_guarantee_after_pushdown.py` covers laws 10082,
+      22386 and 9743 with `MergeIrrelevantGroupBy` off, so the planned
+      distinct stays over the per-`species` group. It asserts no
+      `MAX(CASE` and the oracle's rows. All three are red on `main`, where
+      each collapses once pushdown has run.
 
-    Verdict: 2.3(b) is closed. The planner owns the collapse's grain half.
-    The CTE owns its WHERE and elision half, as it owns the join-key
-    COALESCE (seam 13): pushdown changes it after planning. Neither
-    `MergeIrrelevantGroupBy` nor the planner needed to change, so seam 48's
-    two routes (build the distinct at its final grain, or refuse the fusion)
-    are moot.
+    Verdict: 2.3(b) is closed. The planner owns the collapse's grain half,
+    and the one optimizer fusion that could re-grain a planned collapse
+    refuses to. The CTE owns the WHERE and elision half, as it owns the
+    join-key COALESCE (seam 13), because pushdown changes it after
+    planning.
 
     Gates, against `e2fe39e`: corpus and capture as above; fuzzer 522/522;
     suite: the same 17 credential-bound failures as `main`, whose run also

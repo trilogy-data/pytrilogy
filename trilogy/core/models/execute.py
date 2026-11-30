@@ -211,12 +211,10 @@ def _reads_same_sets(
 
 def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
     """A filter's per-row CASE WHEN is redundant, and renders as bare content,
-    when every atom of its predicate is guaranteed: by the CTE's own WHERE, or,
-    under no join that could NULL-pad a row (INNER only), by plain-CTE parents
-    whose conditions imply it and which supply every column it reads (a group
-    parent's HAVING holding the filter's aggregate condition). One predicate
-    may be held partly by each, as when pushdown moves some atoms of the
-    CTE's WHERE into a parent's HAVING."""
+    when every AND-atom of its predicate holds on every row this CTE reads
+    (`_atom_holds`). One predicate may be held partly by the CTE's own WHERE
+    and partly by parents, as when pushdown moves some atoms of the WHERE
+    into a parent's HAVING."""
     from trilogy.core.processing.condition_utility import (
         condition_implies,
         decompose_condition,
@@ -226,48 +224,45 @@ def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
     own = cte.condition
     if own is not None and (own == where_cond or condition_implies(own, where_cond)):
         return True
-    padded = isinstance(cte, CTE) and any(
-        not isinstance(join, Join) or join.join_type != JoinType.INNER
-        for join in cte.joins
-    )
-    parents = (
-        []
-        if padded
-        else [
-            parent
-            for parent in cte.parent_ctes
-            if isinstance(parent, CTE)
-            and parent.condition is not None
-            and _reads_same_sets(cte, parent, lineage)
-        ]
-    )
-
     return all(
-        _atom_guaranteed(cte, own, parents, atom)
-        for atom in decompose_condition(where_cond)
+        _atom_holds(cte, atom, lineage) for atom in decompose_condition(where_cond)
     )
 
 
-def _atom_guaranteed(
-    cte: CTE | UnionCTE, own: BoolExpr | None, parents: list[CTE], atom: BoolExpr
-) -> bool:
+def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -> bool:
+    """The CTE's own condition implies the atom, or, under no join that could
+    NULL-pad a row (INNER only), every column the atom reads comes from plain
+    CTE parents where it holds: a group parent's HAVING holding the filter's
+    aggregate condition, or a projection passing that column through from
+    one."""
     from trilogy.core.processing.condition_utility import condition_implies
 
-    if own is not None and condition_implies(own, atom):
+    if not isinstance(cte, CTE):
+        return False
+    if cte.condition is not None and (
+        atom == cte.condition or condition_implies(cte.condition, atom)
+    ):
         return True
-    guaranteeing = {
-        parent.name
-        for parent in parents
-        if parent.condition is not None
-        and (atom == parent.condition or condition_implies(parent.condition, atom))
-    }
-    return bool(guaranteeing) and all(
-        (sources := cte.source_map.get(r.address)) and set(sources) <= guaranteeing
-        for r in get_concept_row_arguments(atom)
+    if any(
+        not isinstance(join, Join) or join.join_type != JoinType.INNER
+        for join in cte.joins
+    ):
+        return False
+    parents = {parent.name: parent for parent in cte.parent_ctes}
+    refs = get_concept_row_arguments(atom)
+    return bool(refs) and all(
+        (sources := cte.source_map.get(r.address))
+        and all(
+            isinstance(parent := parents.get(source), CTE)
+            and _reads_same_sets(cte, parent, lineage)
+            and _atom_holds(parent, atom, lineage)
+            for source in sources
+        )
+        for r in refs
     )
 
 
-def _collapses_at(c: BuildConcept, grain: set[str]) -> bool:
+def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
     """A filter whose keys the grain holds but whose predicate reads outside
     it is a property of the grain, not a grouping key: the per-row ``CASE
     WHEN cond THEN content END`` fans a key out into ``{content, NULL}``, so
@@ -286,7 +281,7 @@ def _collapses_at(c: BuildConcept, grain: set[str]) -> bool:
 
 def collapsed_filters(cte: CTE) -> frozenset[str]:
     """The filters a grouping CTE renders (an output, or an argument of one
-    it computes) that collapse at its grain (`_collapses_at`)."""
+    it computes) that collapse at its grain (`collapses_at`)."""
     if not cte.group_to_grain:
         return frozenset()
     grain = set(cte.grain.components)
@@ -298,7 +293,7 @@ def collapsed_filters(cte: CTE) -> frozenset[str]:
         if c.address in seen:
             continue
         seen.add(c.address)
-        if _collapses_at(c, grain):
+        if collapses_at(c, grain):
             found.add(c.address)
         if not cte.source_map.get(c.address) and isinstance(
             c.lineage, BuildConceptArgs

@@ -3,9 +3,9 @@
 
 `CTE.filter_collapses_to_grain` reads the stamp, decided on the grain a CTE is
 born with and re-decided where the optimizer regroups it. Each call whose
-stamp disagrees with `_collapses_at` on the CTE's current grain is recorded,
-with the full answer, so a reshape the stamp did not follow shows up as a
-disagreement whose answer was True (seam 49 of
+stamp disagrees with `collapses_at` on the CTE's current grain is recorded,
+with the full answer under each (`full`, `live_full`); a disagreement where
+the two differ is a plan the stamp moved (seam 49 of
 `docs/query_gen_simplification_audit_2026_10.md`).
 
     STAMP_SHADOW=/tmp/s.jsonl PYTHONPATH=local_scripts/sql_ab \\
@@ -36,9 +36,17 @@ def pytest_configure(config) -> None:
     def wrapper(self, c):
         result = original(self, c)
         stamped = c.address in self.collapsed
-        live = self.group_to_grain and m._collapses_at(c, set(self.grain.components))
+        live = self.group_to_grain and m.collapses_at(c, set(self.grain.components))
         key = (_current[0], self.name, c.address)
         if live != stamped and key not in seen:
+            # the answer with the final grain in place of the stamp
+            stamp, self.collapsed_filters = self.collapsed_filters, (
+                frozenset({c.address}) if live else frozenset()
+            )
+            try:
+                live_full = original(self, c)
+            finally:
+                self.collapsed_filters = stamp
             seen.add(key)
             with open(path, "a") as fh:
                 fh.write(
@@ -50,6 +58,7 @@ def pytest_configure(config) -> None:
                             "live": live,
                             "stamped": stamped,
                             "full": result,
+                            "live_full": live_full,
                             "grain": sorted(self.grain.components),
                             "keys": sorted(c.keys or ()),
                         }

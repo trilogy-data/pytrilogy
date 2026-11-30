@@ -59,13 +59,14 @@ CTE's grain holds but whose predicate reads outside it) has two halves:
   decided when the CTE is built, on the planned grain. It is re-decided where
   the optimizer regroups (`CTE.regroup`) and carried where it folds a child
   in (`carry_child_state`, the copy merge). `CTE.filter_collapses_to_grain`
-  reads it. Seams 47 and 48 measured why a stamp had gone stale. Seam 49
+  reads it. `MergeIrrelevantGroupBy` refuses a fusion whose grain would drop
+  a collapse the parent planned. Seams 47 and 48 measured why a stamp had gone stale. Seam 49
   found the cause in the other half: once pushdown moved a guarantee into a
   parent's HAVING, `filter_case_elided` stopped seeing it.
 - **The WHERE and elision half stays CTE-level on purpose.** Whether the
   CTE's own WHERE reads the filter, and whether its predicate is guaranteed
-  (`execute.filter_case_elided`, per AND-atom: the CTE's WHERE or an
-  INNER-joined parent's condition), are facts about conditions that
+  (`execute.filter_case_elided`, per AND-atom: the CTE's WHERE, or INNER-
+  joined parents where it holds, recursively), are facts about conditions that
   predicate pushdown moves after planning. This is the same verdict as the
   join-key COALESCE (Closed, below).
 
