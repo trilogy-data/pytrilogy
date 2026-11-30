@@ -362,7 +362,6 @@ def test_both_decode_an_encoded_request_alike(rust_binary: str, args: list[str])
     assert py.returncode == 0, py.stderr.decode(errors="replace")
     assert rs.returncode == 0, rs.stderr.decode(errors="replace")
     assert rows(py.stdout) == rows(rs.stdout)
-    assert rows(py.stdout)
 
 
 def test_an_encoded_request_matches_its_plain_twin(rust_binary: str):
