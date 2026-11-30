@@ -373,3 +373,4 @@ def test_static_args_are_not_a_pushdown_field():
     assert accepts_args(takes)
     assert not accepts_args(lambda limit=None: ROWS)
     assert bind(takes, SourceRequest(args=("a",))) == {"args": ("a",)}
+    assert not accepts_args(max)  # no inspectable signature

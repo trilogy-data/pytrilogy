@@ -76,6 +76,12 @@ def test_an_edited_script_is_offered_the_flag_again(refusals, tmp_path: Path):
     assert not flag_refused(str(script), FILTER_B64_FLAG)
 
 
+def test_a_missing_script_is_remembered_by_its_path(refusals, tmp_path: Path):
+    script = tmp_path / "gone.py"
+    assert stop_offering(refusal(script, FILTER_B64_FLAG))
+    assert flag_refused(str(script), FILTER_B64_FLAG)
+
+
 def test_a_required_flag_is_never_withdrawn(refusals, tmp_path: Path):
     script = tmp_path / "s.py"
     script.write_text("")

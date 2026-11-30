@@ -24,6 +24,8 @@ from trilogy.core.models.build import (
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.dialect.source_pushdown import (
+    _UNSPELLABLE,
+    _filter_value,
     _literal,
     _operator_spelling,
     is_transport_safe,
@@ -84,6 +86,31 @@ def test_a_filter_a_plain_flag_cannot_carry_exactly_is_encoded(predicate):
     args = shlex.split(render_args(SourceRequest(filters=(predicate,))))
     assert args[0] == "--filter-b64"
     assert Filter.decode(args[1]) == predicate
+
+
+@pytest.mark.parametrize(
+    "op, right, expected",
+    [
+        ("=", float("inf"), None),
+        ("=", float("nan"), None),
+        ("=", date(2026, 1, 2), "2026-01-02"),
+        ("=", datetime(2026, 1, 2, 3, 4), "2026-01-02T03:04:00"),
+        ("=", object(), None),
+        ("in", "CA", None),
+        ("in", ("CA", object()), None),
+        ("in", ("CA", 1), ["CA", 1]),
+        ("like", "a\\_b", None),
+        ("like", 5, None),
+        ("like", "C%", "C%"),
+    ],
+)
+def test_only_values_a_filter_can_carry_exactly_are_spelled(op, right, expected):
+    value = _filter_value(op, right)
+    assert (None if value is _UNSPELLABLE else value) == expected
+
+
+def test_a_shell_safe_column_the_grammar_cannot_read_is_not_plain():
+    assert plain_filter(Filter("1st", "=", 1)) is None
 
 
 def test_a_string_that_parses_as_a_number_is_not_sent_plain():
