@@ -3031,7 +3031,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     reads (`window_off_gate_keys_reads_gated_rows`, 447377, 438085). The first
     version also took windows over aggregates and over the select's own
     groups, and broke 9 queries right on main (428019, 440994, 452092,
-    452443, 456994), now in `FOUND_SEEDS`.
+    452443, 456994), now in `FOUND_SEEDS`. It also fixes the `windows`
+    family's `OPEN` 3018 and 58115.
   - Not fixed: 436742, 452943 (reduced, in the handoff), 420028, 424532,
     424947, 439175.
 - **`filters` to 420,000** (0.3.549). On main seeds 380,000-420,000 (80,000

@@ -19,7 +19,7 @@ History lives elsewhere, so this file stays short:
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
 group key of aggregates and windows, in a HAVING) to 460,000; the PR of each
 round holds its sweep totals. `filters` has 3 `OPEN` seeds (area 4b),
-`windows` 14 (area 4); `expressions` 8628 raises on the summary model on main
+`windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
@@ -557,9 +557,6 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
   `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
   groups too filtered another shape twice.
-- `select fc, row_number fc order by fc where max(height) by species <= 1 or
-  tag = 'x'`: the atom is hosted on the window, whose parents (the derived
-  key off the species dimension) hold no tree column (3018, 58115).
 - One set written in the WHERE and again in the HAVING or a select target,
   under a WHERE no scan carries: `Missing source CTE` (16181, 58098),
   `Ambiguous reference` (1210), or the select-phase copy's total is unbuilt.
