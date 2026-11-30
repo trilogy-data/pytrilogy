@@ -73,9 +73,13 @@ def test_transport_safety_rejects_anything_needing_escaping():
     assert is_transport_safe("CA")
     assert is_transport_safe("2026-01-01")
     assert is_transport_safe("-3.5")
-    unsafe_values = ("new york", "O'Brien", 'say "hi"', "a|b", "a;b", "$HOME", "%PATH%")
-    for unsafe in (*unsafe_values, "a b", ""):
+    for unsafe in ("new york", "O'Brien", 'say "hi"', "a|b", "a;b", "$HOME", "a b", ""):
         assert not is_transport_safe(unsafe), unsafe
+
+
+def test_percent_is_unsafe_only_through_cmd_exe():
+    assert is_transport_safe("50%", through_cmd_exe=False)
+    assert not is_transport_safe("%PATH%", through_cmd_exe=True)
 
 
 def test_literal_rendering():
@@ -302,16 +306,26 @@ def test_render_args_survives_a_posix_shell():
     sh = shutil.which("sh")
     if sh is None:
         pytest.skip("no POSIX shell")
-    args = render_args(
-        SourceRequest(filters=(Filter("id", ">", 30), Filter("state", "=", "CA")))
+    filters = (
+        Filter("id", ">", 30),
+        Filter("state", "=", "CA"),
+        Filter("pct", "=", "50%"),
     )
+    args = render_args(SourceRequest(filters=filters))
     printed = subprocess.run(
         [sh, "-c", f"for a in {args}; do echo $a; done"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert printed.stdout.split() == ["--filter", "id>30", "--filter", "state=CA"]
+    assert printed.stdout.split() == [
+        "--filter",
+        "id>30",
+        "--filter",
+        "state=CA",
+        "--filter",
+        "pct=50%",
+    ]
 
 
 # --- integration ------------------------------------------------------------
@@ -451,6 +465,19 @@ def test_a_value_needing_quoting_is_not_pushed_but_still_filters(executor):
     rows = rows_for(executor, query, pushdown=True)
     assert rows == rows_for(executor, query, pushdown=False)
     assert {row[1] for row in rows} == {"north side"}
+
+
+@pytest.mark.parametrize("cmd_exe", [False, True], ids=["posix", "windows"])
+def test_a_percent_value_is_pushed_unless_cmd_exe_runs_the_script(
+    executor, monkeypatch, cmd_exe: bool
+):
+    from trilogy.dialect import source_pushdown
+
+    monkeypatch.setattr(source_pushdown, "runs_through_cmd_exe", lambda: cmd_exe)
+    query = "where label = '50%' select id, label order by id asc;"
+    sql = sql_for(executor, query)
+    pushed = "args :=" in sql and "--filter label=50%" in pushed_args(sql)
+    assert pushed is not cmd_exe
 
 
 def test_partial_pushdown_leaves_the_rest_to_sql(executor):

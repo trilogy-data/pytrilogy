@@ -31,6 +31,7 @@ pushdown can change *which* equally-valid rows come back.
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -62,10 +63,16 @@ PUSHABLE_OPERATORS = frozenset(
 )
 
 # Characters that would be mangled by, or could escape, the transport: a SQL
-# string literal, then a shell command line, then shlex.split. ``%`` because
-# cmd.exe expands ``%VAR%`` even inside the double quotes the Windows macro
-# wraps the line in.
-_UNSAFE_VALUE_CHARACTERS = set("'\"\\`$&|;<>()[]{}*?!#%\n\r\t ")
+# string literal, then a shell command line, then shlex.split.
+_UNSAFE_VALUE_CHARACTERS = frozenset("'\"\\`$&|;<>()[]{}*?!#\n\r\t ")
+# cmd.exe expands ``%VAR%`` even inside the double quotes the Windows uv_run
+# macro wraps the line in; a POSIX shell gives ``%`` no meaning.
+_CMD_EXE_UNSAFE_CHARACTERS = _UNSAFE_VALUE_CHARACTERS | {"%"}
+
+
+def runs_through_cmd_exe() -> bool:
+    """Whether scripts here are launched through cmd.exe (see the uv_run macro)."""
+    return sys.platform == "win32"
 
 
 def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
@@ -73,7 +80,7 @@ def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
     return spelling if spelling in PUSHABLE_OPERATORS else None
 
 
-def is_transport_safe(rendered: str) -> bool:
+def is_transport_safe(rendered: str, through_cmd_exe: bool | None = None) -> bool:
     """Whether a rendered filter survives SQL-literal + shell + shlex intact.
 
     ``args`` is embedded in a SQL string literal, concatenated into a shell
@@ -81,8 +88,14 @@ def is_transport_safe(rendered: str) -> bool:
     split with ``shlex``. Rather than escape correctly for all three, push only
     values that need no escaping -- keeping the rendered SQL readable, which is
     worth more here than covering every literal.
+
+    ``through_cmd_exe`` defaults to this platform's transport; pass True for a
+    value that must survive every platform's.
     """
-    return bool(rendered) and not (set(rendered) & _UNSAFE_VALUE_CHARACTERS)
+    if through_cmd_exe is None:
+        through_cmd_exe = runs_through_cmd_exe()
+    unsafe = _CMD_EXE_UNSAFE_CHARACTERS if through_cmd_exe else _UNSAFE_VALUE_CHARACTERS
+    return bool(rendered) and not (set(rendered) & unsafe)
 
 
 def _literal(value: Any) -> str | None:

@@ -397,7 +397,8 @@ def file_args_node(
 
     values = hydrated_children(node, hydrate)
     for value in values:
-        if not is_transport_safe(str(value)):
+        # Every platform's rule, not this one's: a model must parse everywhere.
+        if not is_transport_safe(str(value), through_cmd_exe=True):
             raise fail(
                 node,
                 f"`args (...)` value {str(value)!r} cannot be passed on a command "
