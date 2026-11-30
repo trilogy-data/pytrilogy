@@ -437,8 +437,8 @@ def resident_command(
 ) -> list[str]:
     """How to start a source as its own VGI worker (``--vgi``).
 
-    ``static_args`` come first, as in a one-shot run: the program reads them
-    once, at startup.
+    ``static_args`` (command-line tokens, see ``Address.static_arg_tokens``)
+    come first, as in a one-shot run: the program reads them once, at startup.
 
     vgi pools worker processes by their command line, so ``version`` goes on it
     (after ``--vgi``, which is all a served source reads): otherwise a worker for
@@ -855,7 +855,9 @@ class DuckDBDialect(BaseDialect):
         """
         programs = list(
             dict.fromkeys(
-                (a.location, a.static_args) for a in addresses if a.type.is_program
+                (a.location, a.static_arg_tokens)
+                for a in addresses
+                if a.type.is_program
             )
         )
         # Re-checked per query, so a source edited under a running server is
@@ -967,7 +969,8 @@ class DuckDBDialect(BaseDialect):
             pushdown = render_args(request)
             args = " ".join(filter(None, [address.source_args, pushdown]))
             if self._vgi:
-                alias = self._residents.get((address.location, address.static_args))
+                program = (address.location, address.static_arg_tokens)
+                alias = self._residents.get(program)
                 if alias is not None:
                     # A resident got its static args when it was launched.
                     call = " ".join(filter(None, [address.source_selector, pushdown]))

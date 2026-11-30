@@ -23,7 +23,15 @@ import pyarrow as pa
 
 from trilogy.io.errors import ContractError
 
-CONTRACT_VERSION = 1
+# 2 added ``--filter-b64`` and static arguments (leading positionals, or
+# ``--arg-b64``). Every change is additive: a flag a source does not know makes
+# it exit 2, and the consumer reads that as "this source predates the flag"
+# (see docs/script_io.md, "Evolving the contract").
+CONTRACT_VERSION = 2
+
+#: Values a plain flag cannot carry travel as base64url JSON in these instead.
+FILTER_B64_FLAG = "--filter-b64"
+ARG_B64_FLAG = "--arg-b64"
 
 # Bumping this is a wire-format change; the rust crate parses the same strings.
 OPERATORS = ("!=", ">=", "<=", "=", ">", "<", "not in", "in", "like")
@@ -55,6 +63,50 @@ class Filter:
 
     def render(self) -> str:
         return f"{self.column} {self.op} {json.dumps(self.value, default=str)}"
+
+    @classmethod
+    def decode(cls, token: str) -> Filter:
+        """A ``--filter-b64`` value: ``{"column", "op", "value"}`` as JSON."""
+        payload = decode_b64(token, FILTER_B64_FLAG)
+        if not isinstance(payload, dict) or set(payload) != {"column", "op", "value"}:
+            raise ContractError(
+                f"{FILTER_B64_FLAG} expects a JSON object with exactly column, op "
+                f"and value, got {payload!r}"
+            )
+        column, op = payload["column"], payload["op"]
+        if not isinstance(column, str) or not column:
+            raise ContractError(f"{FILTER_B64_FLAG} column must be a string")
+        normalized = " ".join(str(op).lower().split())
+        if normalized not in OPERATORS:
+            raise ContractError(
+                f"Unsupported filter operator {op!r}; expected one of "
+                f"{', '.join(OPERATORS)}."
+            )
+        return cls(column, normalized, payload["value"])
+
+    def encode(self) -> str:
+        """The ``--filter-b64`` value carrying this filter exactly."""
+        return encode_b64({"column": self.column, "op": self.op, "value": self.value})
+
+
+def encode_b64(value: Any) -> str:
+    """JSON, then unpadded base64url: ``[A-Za-z0-9_-]`` survives a SQL literal,
+    a POSIX shell, cmd.exe and shlex alike, so nothing needs escaping."""
+    import base64
+
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)
+    return base64.urlsafe_b64encode(text.encode()).decode("ascii").rstrip("=")
+
+
+def decode_b64(token: str, flag: str) -> Any:
+    import base64
+    import binascii
+
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        return json.loads(raw.decode())
+    except (binascii.Error, UnicodeDecodeError, ValueError) as e:
+        raise ContractError(f"{flag} value {token!r} is not base64url JSON") from e
 
 
 def _parse_value(raw: str) -> Any:
@@ -93,10 +145,13 @@ class SourceRequest:
     order_by: tuple[Sort, ...] = ()
     since: Any | None = None
     partition: Mapping[str, str] = field(default_factory=dict)
+    # Static arguments (``file `x.py` args (...)``). Not a pushdown: there is
+    # no fallback for them, so a source handed some must declare ``args``.
+    args: tuple[str, ...] = ()
 
 
 #: Parameter names a source function may declare to take ownership of a field.
-PUSHDOWN_PARAMETERS = tuple(f.name for f in fields(SourceRequest))
+PUSHDOWN_PARAMETERS = tuple(f.name for f in fields(SourceRequest) if f.name != "args")
 
 
 # --- command-line decoding ---------------------------------------------------
@@ -126,16 +181,56 @@ def request_from_strings(
     order_by: str | None = None,
     since: str | None = None,
     partition: Sequence[str] = (),
+    encoded_filters: Sequence[str] = (),
+    args: Sequence[str] = (),
 ) -> SourceRequest:
     """Build a request from the raw strings a command line carries."""
     return SourceRequest(
         limit=limit,
         columns=split_list(columns),
-        filters=tuple(Filter.parse(f) for f in filters),
+        filters=(
+            *(Filter.parse(f) for f in filters),
+            *(Filter.decode(f) for f in encoded_filters),
+        ),
         order_by=tuple(Sort.parse(s) for s in split_list(order_by) or ()),
         since=since,
         partition=dict(split_pair(p) for p in partition),
+        args=tuple(args),
     )
+
+
+def _is_static_token(token: str) -> bool:
+    """A leading plain token: anything not shaped like a flag. A negative
+    number is not one; ``-h`` still reaches argparse as a request for help."""
+    return not token.startswith("-") or (len(token) > 1 and token[1] in "0123456789")
+
+
+def split_static_args(argv: Sequence[str]) -> tuple[tuple[str, ...], list[str]]:
+    """``(static args, contract flags)``: the static arguments lead the command
+    line, each a plain token or ``--arg-b64 <value>``, up to the first flag."""
+    args: list[str] = []
+    rest = list(argv)
+    while rest and (rest[0] == ARG_B64_FLAG or _is_static_token(rest[0])):
+        token = rest.pop(0)
+        if token != ARG_B64_FLAG:
+            args.append(token)
+            continue
+        if not rest:
+            raise ContractError(f"{ARG_B64_FLAG} expects a value")
+        value = decode_b64(rest.pop(0), ARG_B64_FLAG)
+        if not isinstance(value, str):
+            raise ContractError(f"{ARG_B64_FLAG} expects a JSON string, got {value!r}")
+        args.append(value)
+    return tuple(args), rest
+
+
+def accepts_args(fn: Callable) -> bool:
+    """Whether ``fn`` can be handed static arguments."""
+    try:
+        signature = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return "args" in signature.parameters or _request_parameter(signature) is not None
 
 
 def pushdown_parameters(fn: Callable) -> tuple[str, ...]:
@@ -197,12 +292,15 @@ def bind(
     if whole is not None:
         return {whole: _withhold(request, allowed)}
     unset = SourceRequest()
-    return {
+    bound = {
         name: getattr(request, name)
         for name in allowed
         if name in signature.parameters
         and getattr(request, name) != getattr(unset, name)
     }
+    if request.args and "args" in signature.parameters:
+        bound["args"] = request.args
+    return bound
 
 
 def _withhold(request: SourceRequest, allowed: tuple[str, ...]) -> SourceRequest:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from trilogy.io.contract import SourceRequest, request_from_strings
+from trilogy.io.contract import FILTER_B64_FLAG, SourceRequest, request_from_strings
 from trilogy.io.sinks import Format
 
 
@@ -19,7 +19,8 @@ def click_options(fn: Callable) -> Callable:
     The flag set mirrors :func:`trilogy.io.runner.build_parser`; a source is
     still expected to answer ``--describe``, which stays the author's to wire up
     because it is a mode rather than a request field. So is ``--source``: a click
-    group already chooses which function runs.
+    group already chooses which function runs. Static arguments are not
+    collected either; read them from ``sys.argv`` ahead of the group.
     """
     import click
 
@@ -28,6 +29,12 @@ def click_options(fn: Callable) -> Callable:
         click.option("--columns", default=None, help="comma-separated projection"),
         click.option(
             "--filter", "filters", multiple=True, help="row predicate, repeatable"
+        ),
+        click.option(
+            FILTER_B64_FLAG,
+            "encoded_filters",
+            multiple=True,
+            help="a filter as base64url JSON, repeatable",
         ),
         click.option(
             "--order-by",
@@ -58,6 +65,7 @@ def request_from_kwargs(**kwargs: Any) -> SourceRequest:
         limit=kwargs.get("limit"),
         columns=kwargs.get("columns"),
         filters=kwargs.get("filters") or (),
+        encoded_filters=kwargs.get("encoded_filters") or (),
         order_by=kwargs.get("order_by"),
         since=kwargs.get("since"),
         partition=kwargs.get("partition") or (),

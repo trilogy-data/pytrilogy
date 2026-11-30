@@ -27,6 +27,7 @@ from trilogy.dialect.source_pushdown import (
     _literal,
     _operator_spelling,
     is_transport_safe,
+    plain_filter,
     render_args,
     serialize_condition,
     serialize_order_by,
@@ -55,18 +56,40 @@ file `./pushdown_source.py`;
 # --- unit -------------------------------------------------------------------
 
 
-def test_only_safe_operators_are_pushable():
+def test_only_contract_operators_are_pushable():
     assert _operator_spelling(ComparisonOperator.EQ) == "="
     assert _operator_spelling(ComparisonOperator.GTE) == ">="
+    assert _operator_spelling(ComparisonOperator.LIKE) == "like"
+    assert _operator_spelling(ComparisonOperator.NOT_IN) == "not in"
     for rejected in (
-        ComparisonOperator.LIKE,
-        ComparisonOperator.IN,
-        ComparisonOperator.NOT_IN,
         ComparisonOperator.IS,
         ComparisonOperator.ILIKE,
         ComparisonOperator.CONTAINS,
     ):
         assert _operator_spelling(rejected) is None
+
+
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        Filter("label", "=", "north side"),
+        Filter("code", "=", "123"),
+        Filter("flag", "=", "true"),
+        Filter("state", "in", ["CA", "NY"]),
+        Filter("name", "like", "C%"),
+        Filter("first name", "=", "x"),
+    ],
+)
+def test_a_filter_a_plain_flag_cannot_carry_exactly_is_encoded(predicate):
+    args = shlex.split(render_args(SourceRequest(filters=(predicate,))))
+    assert args[0] == "--filter-b64"
+    assert Filter.decode(args[1]) == predicate
+
+
+def test_a_string_that_parses_as_a_number_is_not_sent_plain():
+    """``code=123`` would reach the source as the integer 123."""
+    assert plain_filter(Filter("code", "=", "123")) is None
+    assert plain_filter(Filter("code", "=", 123)) == "code=123"
 
 
 def test_transport_safety_rejects_anything_needing_escaping():
@@ -127,11 +150,12 @@ def test_render_args_empty_for_no_request():
     assert render_args(None) == ""
 
 
-def test_render_args_drops_a_filter_whose_value_cannot_be_spelled():
+def test_render_args_encodes_what_it_cannot_spell_plainly():
     request = SourceRequest(
         filters=(Filter("tags", "=", [1, 2]), Filter("state", "=", "CA"))
     )
-    assert render_args(request) == "--filter 'state=CA'"
+    encoded = Filter("tags", "=", [1, 2]).encode()
+    assert render_args(request) == f"--filter-b64 {encoded} --filter 'state=CA'"
 
 
 # --- serialization ----------------------------------------------------------
@@ -405,8 +429,19 @@ CASES = [
     # than the count, which ties across all four states and would make the
     # comparison non-deterministic on its own.
     ("select state, count(id) -> c order by state asc limit 2;", None),
+    # The encoded filter completes the condition, so the limit can ride.
+    (
+        "where label = 'north side' select id order by id desc limit 5;",
+        (
+            f"--filter-b64 {Filter('label', '=', 'north side').encode()} "
+            "--order-by id:desc --limit 5"
+        ),
+    ),
     # Condition does not serialize completely, so the limit stays home.
-    ("where label = 'north side' select id order by id desc limit 5;", None),
+    (
+        "where state = 'CA' or id > 30 select id order by id desc limit 5;",
+        None,
+    ),
     ("where state = 'CA' select id, state order by id asc;", "--filter state=CA"),
     ("where id > 30 select id order by id asc;", "--filter id>30"),
     (
@@ -415,8 +450,22 @@ CASES = [
     ),
     # Not pushable, but must still be correct.
     ("where state = 'CA' or id > 30 select id, state order by id asc;", None),
-    ("where label = 'north side' select id, label order by id asc;", None),
-    ("where state like 'C%' select id, state order by id asc;", None),
+    (
+        "where label = 'north side' select id, label order by id asc;",
+        f"--filter-b64 {Filter('label', '=', 'north side').encode()}",
+    ),
+    (
+        "where state like 'C%' select id, state order by id asc;",
+        f"--filter-b64 {Filter('state', 'like', 'C%').encode()}",
+    ),
+    (
+        "where state in ('CA', 'NY') select id, state order by id asc;",
+        f"--filter-b64 {Filter('state', 'in', ['CA', 'NY']).encode()}",
+    ),
+    (
+        "where state not in ('CA',) select id, state order by id asc;",
+        f"--filter-b64 {Filter('state', 'not in', ['CA']).encode()}",
+    ),
     ("select id, state order by id asc;", None),
     ("where score >= 30.0 select id, score order by id asc;", "--filter score>=30.0"),
 ]
@@ -458,10 +507,11 @@ def test_ordered_limit_returns_the_top_rows_not_arbitrary_ones(executor):
     assert [row[0] for row in rows] == [39, 38, 37, 36, 35]
 
 
-def test_a_value_needing_quoting_is_not_pushed_but_still_filters(executor):
-    """'north side' has a space, so it cannot survive the shell transport."""
+def test_a_value_needing_quoting_travels_encoded_and_still_filters(executor):
+    """'north side' has a space, so only the encoded form survives the shell."""
     query = "where label = 'north side' select id, label order by id asc;"
-    assert "args :=" not in sql_for(executor, query)
+    encoded = Filter("label", "=", "north side").encode()
+    assert f"--filter-b64 {encoded}" in pushed_args(sql_for(executor, query))
     rows = rows_for(executor, query, pushdown=True)
     assert rows == rows_for(executor, query, pushdown=False)
     assert {row[1] for row in rows} == {"north side"}

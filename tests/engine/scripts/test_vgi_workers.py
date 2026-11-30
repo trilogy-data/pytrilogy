@@ -182,11 +182,11 @@ def test_resident_reports_a_failure_mid_scan():
 
 def test_resident_rejects_unparseable_arguments():
     with pytest.raises(ValueError, match="invalid source arguments"):
-        io_vgi.resolve_args(lambda: TABLE, None, None, "--no-such-flag")
+        io_vgi.resolve_args(lambda: TABLE, None, None, (), "--no-such-flag")
 
 
 def test_resident_resolves_like_a_one_shot_run():
-    reader = io_vgi.resolve_args(lambda: TABLE, None, None, "--limit 1")
+    reader = io_vgi.resolve_args(lambda: TABLE, None, None, (), "--limit 1")
     assert reader.read_all().to_pylist() == [{"id": 1, "name": "a"}]
 
 

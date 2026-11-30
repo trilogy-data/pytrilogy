@@ -61,7 +61,7 @@ Arrow-convertible and the wrapper handles the stream, the CLI contract
 (`--limit`/`--filter`/`--columns`/`--describe`), and error reporting. `crates/trilogy-io`
 is the Rust twin. See `docs/script_io.md`.
 
-Two constraints that are easy to break:
+Three constraints that are easy to break:
 
 - **`trilogy/io` must stay leaf-level** - a pyarrow import and nothing else. It must
   never import `trilogy.core`, and the script fast path must stay off `click`
@@ -73,3 +73,8 @@ Two constraints that are easy to break:
   are held byte-identical by `tests/io/test_conformance.py`; change one side and
   that suite must change with it. Served (`--vgi`) answers are held to
   the one-shot ones by `tests/io/test_vgi_conformance.py`.
+- **The contract only grows.** A new flag bumps `CONTRACT_VERSION` on both
+  sides, a source must exit 2 on a flag it does not know (never ignore it), and
+  the flag goes in `EVOLVED_FLAGS` (`trilogy/dialect/python_source.py`) as
+  droppable (trilogy re-renders without it when an older source refuses it) or
+  required. See "Evolving the contract" in `docs/script_io.md`.

@@ -393,27 +393,8 @@ def file_args_node(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> FileArgs:
-    from trilogy.dialect.source_pushdown import is_transport_safe
-
-    values = hydrated_children(node, hydrate)
-    for value in values:
-        # Every platform's rule, not this one's: a model must parse everywhere.
-        if not is_transport_safe(str(value), through_cmd_exe=True):
-            raise fail(
-                node,
-                f"`args (...)` value {str(value)!r} cannot be passed on a command "
-                "line: it must be non-empty, with no whitespace, quotes, "
-                "backslashes or shell metacharacters",
-            )
-        # A string reading as a flag would reach the program as one, e.g. the
-        # contract's own `--vgi`; a negative number is still just a number.
-        if isinstance(value, str) and value.startswith("-"):
-            raise fail(
-                node,
-                f"`args (...)` value {value!r} would be read as a flag: "
-                "a string argument cannot start with '-'",
-            )
-    return FileArgs(values=list(values))
+    # Any literal: one that no shell passes through intact travels as --arg-b64.
+    return FileArgs(values=list(hydrated_children(node, hydrate)))
 
 
 def file_const_ref_node(

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use clap::Parser;
 
-use crate::contract::{Filter, Sort, SourceRequest};
+use crate::contract::{split_static_args, Filter, Sort, SourceRequest};
 use crate::error::{Error, Result};
 use crate::sinks::Format;
 
@@ -26,6 +26,10 @@ pub struct Cli {
     /// Row predicate, repeatable (e.g. --filter 'state in ["CA"]').
     #[arg(long = "filter", value_name = "'col op value'")]
     pub filters: Vec<String>,
+
+    /// A filter as base64url JSON {"column","op","value"}, repeatable.
+    #[arg(long = "filter-b64", value_name = "TOKEN")]
+    pub encoded_filters: Vec<String>,
 
     /// Comma-separated sort keys, e.g. 'score:desc,id'.
     #[arg(long = "order-by")]
@@ -81,6 +85,7 @@ impl Cli {
                     .filters
                     .iter()
                     .map(|f| Filter::parse(f))
+                    .chain(self.encoded_filters.iter().map(|f| Filter::decode(f)))
                     .collect::<Result<Vec<_>>>()?,
                 order_by: self
                     .order_by
@@ -92,6 +97,7 @@ impl Cli {
                     .collect::<Result<Vec<_>>>()?,
                 since: self.since,
                 partition,
+                args: Vec::new(),
             },
             format: self.format,
             output: self.output,
@@ -99,6 +105,15 @@ impl Cli {
             source: self.source,
         })
     }
+}
+
+/// Parse a command line that may lead with static arguments. Clap reports a
+/// flag it does not know and exits 2, exactly as argparse does.
+pub fn parse_command_line(program: String, argv: Vec<String>) -> Result<Invocation> {
+    let (args, rest) = split_static_args(argv)?;
+    let mut invocation = Cli::parse_from(std::iter::once(program).chain(rest)).into_invocation()?;
+    invocation.request.args = args;
+    Ok(invocation)
 }
 
 fn split_columns(raw: &str) -> Vec<String> {

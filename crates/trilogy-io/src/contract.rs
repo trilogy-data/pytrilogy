@@ -12,7 +12,14 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 
-pub const CONTRACT_VERSION: u32 = 1;
+/// 2 added `--filter-b64` and static arguments. Matches
+/// `trilogy.io.contract.CONTRACT_VERSION`; every change is additive, and a flag
+/// a source does not know makes it exit 2 (see docs/script_io.md).
+pub const CONTRACT_VERSION: u32 = 2;
+
+/// Values a plain flag cannot carry travel as base64url JSON in these instead.
+pub const FILTER_B64_FLAG: &str = "--filter-b64";
+pub const ARG_B64_FLAG: &str = "--arg-b64";
 
 /// A contract field a source can take ownership of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -117,6 +124,91 @@ impl Filter {
     }
 }
 
+impl Filter {
+    /// A `--filter-b64` value: `{"column", "op", "value"}` as JSON.
+    pub fn decode(token: &str) -> Result<Filter> {
+        let payload = decode_b64(token, FILTER_B64_FLAG)?;
+        let object = payload.as_object().filter(|o| {
+            o.len() == 3 && ["column", "op", "value"].iter().all(|k| o.contains_key(*k))
+        });
+        let Some(object) = object else {
+            return Err(Error::contract(format!(
+                "{FILTER_B64_FLAG} expects a JSON object with exactly column, op and value, got {payload}"
+            )));
+        };
+        let column = match object["column"].as_str() {
+            Some(column) if !column.is_empty() => column.to_string(),
+            _ => {
+                return Err(Error::contract(format!(
+                    "{FILTER_B64_FLAG} column must be a string"
+                )))
+            }
+        };
+        let op_text = object["op"].as_str().unwrap_or_default();
+        let op = Op::parse(op_text).ok_or_else(|| {
+            Error::contract(format!("Unsupported filter operator {:?}", object["op"]))
+        })?;
+        Ok(Filter {
+            column,
+            op,
+            value: object["value"].clone(),
+        })
+    }
+}
+
+const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Unpadded (or padded) base64url, then JSON: the encoded flags' value form.
+pub fn decode_b64(token: &str, flag: &str) -> Result<Value> {
+    let invalid = || Error::contract(format!("{flag} value {token:?} is not base64url JSON"));
+    let mut bits: u32 = 0;
+    let mut count = 0;
+    let mut bytes = Vec::with_capacity(token.len() * 3 / 4);
+    for c in token.trim_end_matches('=').bytes() {
+        let index = BASE64URL.iter().position(|b| *b == c).ok_or_else(invalid)?;
+        bits = (bits << 6) | index as u32;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    let text = String::from_utf8(bytes).map_err(|_| invalid())?;
+    serde_json::from_str(&text).map_err(|_| invalid())
+}
+
+/// A leading plain token: anything not shaped like a flag. A negative number
+/// is not one; `-h` still reaches clap as a request for help.
+fn is_static_token(token: &str) -> bool {
+    !token.starts_with('-') || token.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+}
+
+/// `(static args, contract flags)`: static arguments lead the command line,
+/// each a plain token or `--arg-b64 <value>`, up to the first flag.
+pub fn split_static_args(argv: Vec<String>) -> Result<(Vec<String>, Vec<String>)> {
+    let mut args = Vec::new();
+    let mut rest = argv.into_iter().peekable();
+    while let Some(token) = rest.next_if(|t| t == ARG_B64_FLAG || is_static_token(t)) {
+        if token != ARG_B64_FLAG {
+            args.push(token);
+            continue;
+        }
+        let encoded = rest
+            .next()
+            .ok_or_else(|| Error::contract(format!("{ARG_B64_FLAG} expects a value")))?;
+        match decode_b64(&encoded, ARG_B64_FLAG)? {
+            Value::String(value) => args.push(value),
+            other => {
+                return Err(Error::contract(format!(
+                    "{ARG_B64_FLAG} expects a JSON string, got {other}"
+                )))
+            }
+        }
+    }
+    Ok((args, rest.collect()))
+}
+
 fn split_identifier(text: &str) -> Option<(&str, &str)> {
     let end = text
         .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
@@ -201,6 +293,10 @@ pub struct SourceRequest {
     pub order_by: Vec<Sort>,
     pub since: Option<String>,
     pub partition: BTreeMap<String, String>,
+    /// Static arguments (`file `x` args (...)`). Not a pushdown field: there
+    /// is no fallback for them, so they are always handed over, and only to a
+    /// source that opted in with [`Source::takes_args`](crate::Source::takes_args).
+    pub args: Vec<String>,
 }
 
 impl SourceRequest {
@@ -290,6 +386,49 @@ mod tests {
             Filter::parse(r#"state in ["CA","NY"]"#).unwrap().value,
             serde_json::json!(["CA", "NY"])
         );
+    }
+
+    #[test]
+    fn decodes_an_encoded_filter_exactly() {
+        // {"column":"label","op":"not in","value":["north side","50%"]}
+        let token =
+            "eyJjb2x1bW4iOiJsYWJlbCIsIm9wIjoibm90IGluIiwidmFsdWUiOlsibm9ydGggc2lkZSIsIjUwJSJdfQ";
+        let filter = Filter::decode(token).unwrap();
+        assert_eq!(filter.column, "label");
+        assert_eq!(filter.op, Op::NotIn);
+        assert_eq!(filter.value, serde_json::json!(["north side", "50%"]));
+    }
+
+    #[test]
+    fn an_encoded_filter_with_extra_keys_is_refused() {
+        // {"column":"a","op":"=","value":1,"x":1}
+        assert!(Filter::decode("eyJjb2x1bW4iOiJhIiwib3AiOiI9IiwidmFsdWUiOjEsIngiOjF9").is_err());
+        assert!(Filter::decode("not*base64").is_err());
+    }
+
+    #[test]
+    fn static_args_lead_until_the_first_flag() {
+        // "it's" as base64url JSON
+        let argv = [
+            "USBEL",
+            "--arg-b64",
+            "Iml0J3Mi",
+            "-1",
+            "-h",
+            "--source",
+            "x",
+        ]
+        .map(String::from)
+        .to_vec();
+        let (args, rest) = split_static_args(argv).unwrap();
+        assert_eq!(args, vec!["USBEL", "it's", "-1"]);
+        assert_eq!(rest, vec!["-h", "--source", "x"]);
+    }
+
+    #[test]
+    fn an_encoded_static_arg_must_be_a_string() {
+        assert!(split_static_args(vec!["--arg-b64".into(), "MQ".into()]).is_err());
+        assert!(split_static_args(vec!["--arg-b64".into()]).is_err());
     }
 
     #[test]

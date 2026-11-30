@@ -141,24 +141,42 @@ datasource belfast_probe (updated_through: updated_through)
 file `../osm_probe.py` args ('USBEL');
 ```
 
-Values are literals that need no shell quoting: non-empty, with no whitespace,
-quotes, backslashes or shell metacharacters. The program reads them as
-positional arguments and hands the rest to `run`. A resident VGI worker gets
-them when it starts, so each set of arguments is a worker of its own:
+Any string, int or float literal works. A value that survives every
+platform's shell as-is goes plain; anything else (spaces, quotes, `%`, `$`, an
+empty string, a string starting with `-`) travels as `--arg-b64 <token>` in its
+place (see [Encoded values](#encoded-values)). The source receives the decoded
+strings, in order, by declaring an `args` parameter -- in rust, by calling
+`.takes_args()` and reading `request.args`:
 
 ```python
-city, *rest = sys.argv[1:]
-raise SystemExit(run(probe_for(city), argv=rest))
+def probe(args: tuple[str, ...]) -> pa.Table:
+    (city,) = args
+    ...
+
+raise SystemExit(run(probe))
 ```
+
+There is no fallback for static arguments, so a source handed some that does not
+declare `args` fails rather than silently ignoring them. A resident VGI worker
+gets them when it starts, so each set of arguments is a worker of its own.
+
+Contract 1 sources read them from `sys.argv` themselves
+(`city, *rest = sys.argv[1:]`); that still works for plain values, but cannot
+decode `--arg-b64`.
 
 ## The contract
 
 ```
+[STATIC ARG | --arg-b64 TOKEN]...           (leading; a plain one starts with `-`
+                                             only as a negative number)
 --limit N            --columns a,b,c        --filter 'col op value'  (repeatable)
+--filter-b64 TOKEN   (repeatable)
 --order-by k:desc,k2 --since VALUE          --partition k=v          (repeatable)
 --format arrow|parquet|csv|json            --output URI
 --describe           --source NAME
 ```
+
+This is contract **2**: `--filter-b64` and static arguments are new since 1.
 
 `--source` selects one source of a program that serves several:
 
@@ -177,6 +195,25 @@ raise SystemExit(run(probe_for(city), argv=rest))
 Operators: `=` `!=` `<` `<=` `>` `>=` `in` `not in` `like`. Values parse as JSON
 first, so `--filter 'state in ["CA","NY"]'` and `--filter 'id >= 90'` both work;
 a bare word stays a string.
+
+### Encoded values
+
+A value a plain flag cannot carry exactly -- a string with spaces or quotes, a
+string that would parse as a number, a list -- travels encoded instead: JSON,
+then unpadded base64url.
+
+- `--filter-b64` carries `{"column": ..., "op": ..., "value": ...}`, exactly
+  those keys. It joins the plain `--filter`s; the value keeps its JSON type, so a
+  string `"123"` stays a string.
+- `--arg-b64` carries one JSON string: a static argument.
+
+base64url's alphabet, `[A-Za-z0-9_-]`, needs no escaping in a SQL string
+literal, a POSIX shell, `cmd.exe` or `shlex`, so the encoded form is the one
+spelling that is safe on every transport. It is also the densest encoding that
+is: hex costs 2x, base32 1.6x, base64url 1.33x, while denser ones (Ascii85, Z85)
+use characters some layer would mangle. The size hardly matters -- a request is
+tens of bytes beside a process launch -- which is why trilogy still sends the
+plain form whenever it is exact: the SQL stays readable.
 
 ### Pushdown is an optimization, never a requirement
 
@@ -222,7 +259,7 @@ A failing source exits **65** and writes one machine-readable line to stderr
 ahead of its traceback:
 
 ```
-trilogy-io-error: {"type":"ValueError","message":"...","contract":1,"retryable":false}
+trilogy-io-error: {"type":"ValueError","message":"...","contract":2,"retryable":false}
 ```
 
 The exit code separates "the source's own logic failed" from "uv could not
@@ -279,6 +316,38 @@ That is why the engine does not need to know what language a source is written
 in, and why extending the contract is additive: a new field means a new flag
 plus a fallback, after which existing sources keep working and silently gain it.
 
+### Evolving the contract
+
+Trilogy never asks a source its version before running it: that would cost a
+launch per script. Instead it sends a newer flag only when a query needs it,
+and lets the source refuse:
+
+1. **Only add.** A flag never changes meaning; new behaviour is a new flag, and
+   `CONTRACT_VERSION` (in `trilogy/io/contract.py` and the crate) goes up.
+2. **A source never ignores a flag it does not know.** argparse, clap and click
+   all exit 2 naming it, and `test_both_reject_an_unknown_flag_with_exit_2`
+   holds both libraries to that. Ignoring one would be worse than failing: a
+   required flag silently dropped returns the wrong rows.
+3. **Every new flag is droppable or required** (`EVOLVED_FLAGS` in
+   `trilogy/dialect/python_source.py`):
+
+   | flag | kind | when refused |
+   | --- | --- | --- |
+   | `--filter-b64` | droppable: it only narrows, and SQL re-applies the predicate | re-render without it and run again |
+   | `--arg-b64` | required: it changes which rows exist | fail, saying the source predates it |
+
+4. **The fallback runs once per script.** `Executor.execute_query` sees the
+   refusal (the pipe's stderr sidecar, the VGI bridge's failure payload, or a
+   resident's `invalid source arguments`), records it against the script's file
+   stamp, and re-renders the statement: the filters that needed encoding stay in
+   SQL, and a limit that rode on them comes home too. Later statements skip the
+   flag for that script; editing the script (the likely upgrade) offers it again.
+   The rerun is safe for writes: a source refuses during argument parsing,
+   before it emits a row, and the statement fails whole.
+
+A query that needs no new flag renders exactly as it did under contract 1, so a
+source that never upgrades never pays anything.
+
 ## Where things live
 
 | | |
@@ -324,14 +393,17 @@ would have kept. So a predicate is pushed only when it is:
 - a conjunct of a top-level `AND` -- a disjunct is not implied by the whole
 - `<column> <op> <literal>`, where the concept is a real column of *this*
   datasource (a derived concept is never pushed)
-- one of `=` `!=` `<` `<=` `>` `>=`, whose pyarrow semantics match SQL's for
-  non-null operands. `like` is excluded (escaping differs), `in` too (the list
-  would have to survive shell splitting), and a NULL literal never qualifies
-- **transport-safe**: `args` is embedded in a SQL string literal, concatenated
-  into a shell command (`shellfs` pipe, or a `cmd.exe` call on Windows) and then
-  `shlex.split`. Rather than escape correctly for three layers, only values
-  needing no escaping at all are pushed -- so `state = 'new york'` is filtered
-  by SQL alone
+- a contract operator, `=` `!=` `<` `<=` `>` `>=` `in` `not in` `like`, whose
+  pyarrow semantics match SQL's for non-null operands. A `like` pattern with a
+  backslash is not pushed (pyarrow reads `\` as an escape, DuckDB does not), and
+  a NULL literal never qualifies
+- **plain when exact, encoded otherwise**: `args` is embedded in a SQL string
+  literal, concatenated into a shell command (`shellfs` pipe, or a `cmd.exe`
+  call on Windows) and then `shlex.split`. A filter whose `col<op>value` token
+  needs no escaping in any of those, and parses back to the same typed value,
+  travels as `--filter`; anything else (`state = 'new york'`, `like`, `in`, a
+  string `'123'`) as `--filter-b64`. `%` counts as needing escaping only on
+  Windows, where `cmd.exe` expands it
 
 Anything not pushed is simply filtered by SQL as before. `tests/engine/scripts/test_source_pushdown.py`
 runs each case with pushdown on and off and requires identical rows.

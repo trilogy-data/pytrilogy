@@ -23,12 +23,15 @@ from trilogy.io import describe as describe_module
 from trilogy.io.adapters import to_reader
 from trilogy.io.contract import (
     CONTRACT_VERSION,
+    FILTER_B64_FLAG,
     SourceRequest,
+    accepts_args,
     apply,
     bind,
     effective_pushdown,
     pushdown_parameters,
     request_from_strings,
+    split_static_args,
 )
 from trilogy.io.errors import (
     ERROR_PREFIX,
@@ -93,6 +96,14 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         help="row predicate, repeatable (e.g. --filter 'state in [\"CA\"]')",
     )
     parser.add_argument(
+        FILTER_B64_FLAG,
+        action="append",
+        default=[],
+        dest="encoded_filters",
+        metavar="TOKEN",
+        help='a filter as base64url JSON {"column","op","value"}, repeatable',
+    )
+    parser.add_argument(
         "--order-by",
         dest="order_by",
         help="comma-separated sort keys, e.g. 'score:desc,id'",
@@ -124,9 +135,14 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
 
 
 def parse_args(
-    argv: Sequence[str] | None = None, prog: str | None = None
+    argv: Sequence[str] | None = None,
+    prog: str | None = None,
+    static_args: Sequence[str] = (),
 ) -> Invocation:
-    parsed = build_parser(prog).parse_args(argv)
+    """``argv`` may lead with static arguments; ``static_args`` supplies them
+    instead for a resident worker, which received them when it started."""
+    leading, rest = split_static_args(sys.argv[1:] if argv is None else argv)
+    parsed = build_parser(prog).parse_args(rest)
     return Invocation(
         request=request_from_strings(
             limit=parsed.limit,
@@ -135,6 +151,8 @@ def parse_args(
             order_by=parsed.order_by,
             since=parsed.since,
             partition=parsed.partition,
+            encoded_filters=parsed.encoded_filters,
+            args=leading or static_args,
         ),
         fmt=Format(parsed.fmt),
         output=parsed.output,
@@ -173,6 +191,11 @@ def resolve(
     watermark: Any | None = None,
 ) -> pa.RecordBatchReader:
     """Call the source function and shape its output to the request."""
+    if invocation.request.args and not accepts_args(fn):
+        raise ContractError(
+            f"this source takes no static arguments, got {list(invocation.request.args)}; "
+            "declare an `args` parameter to receive them"
+        )
     pushdown = effective_pushdown(pushdown_parameters(fn), invocation.request)
     reader = to_reader(fn(**bind(fn, invocation.request, pushdown)), schema)
     reader = apply(reader, invocation.request, pushdown)
@@ -261,7 +284,9 @@ def run(
         # one-shot path must stay as cheap as it is.
         from trilogy.io.vgi import serve
 
-        serve(fn, schema=schema, watermark=watermark)
+        # A resident gets its static arguments once, ahead of --vgi.
+        static = split_static_args(args)[0]
+        serve(fn, schema=schema, watermark=watermark, static_args=static)
         return 0
     try:
         invocation = parse_args(argv)
@@ -270,7 +295,10 @@ def run(
             # Deliberately the unnarrowed request: describe reports what the
             # source produces, not what this particular invocation would return.
             reader = to_reader(
-                selected.fn(**bind(selected.fn, SourceRequest())), selected.schema
+                selected.fn(
+                    **bind(selected.fn, SourceRequest(args=invocation.request.args))
+                ),
+                selected.schema,
             )
             print(
                 json.dumps(

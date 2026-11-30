@@ -1,4 +1,5 @@
-//! Several sources in one program, and the fixture the cross-language
+//! Several sources in one program (one of them, `arguments`, echoing its
+//! static arguments), and the fixture the cross-language
 //! conformance test compares against its python twin
 //! (`tests/io/conformance/catalog.py`).
 //!
@@ -56,6 +57,26 @@ fn states(_request: &SourceRequest) -> Result<Vec<RecordBatch>> {
     )?])
 }
 
+fn arguments_schema() -> Arc<Schema> {
+    Arc::new(Schema::new(vec![
+        Field::new("position", DataType::Int64, false),
+        Field::new("value", DataType::Utf8, false),
+    ]))
+}
+
+/// Echoes the static arguments it was run with, one row each.
+fn arguments(request: &SourceRequest) -> Result<Vec<RecordBatch>> {
+    Ok(vec![RecordBatch::try_new(
+        arguments_schema(),
+        vec![
+            Arc::new(Int64Array::from(
+                (0..request.args.len() as i64).collect::<Vec<_>>(),
+            )),
+            Arc::new(StringArray::from(request.args.clone())),
+        ],
+    )?])
+}
+
 fn main() -> std::process::ExitCode {
     trilogy_io::sources()
         .add(
@@ -65,5 +86,11 @@ fn main() -> std::process::ExitCode {
                 .schema(landmarks_schema()),
         )
         .add("states", trilogy_io::source(states).schema(states_schema()))
+        .add(
+            "arguments",
+            trilogy_io::source(arguments)
+                .schema(arguments_schema())
+                .takes_args(),
+        )
         .run()
 }

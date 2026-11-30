@@ -5,8 +5,9 @@
 # ///
 """The python twin of ``crates/trilogy-io/examples/catalog.rs``.
 
-One program serving two sources, chosen by ``--source``: ``landmarks`` is the
-single-source conformance fixture, ``states`` a small second table.
+One program serving three sources, chosen by ``--source``: ``landmarks`` is the
+single-source conformance fixture, ``states`` a small second table, and
+``arguments`` echoes the static arguments it was run with.
 """
 
 import sys
@@ -35,7 +36,29 @@ def states() -> pa.Table:
     )
 
 
+ARGUMENTS_SCHEMA = pa.schema(
+    [
+        pa.field("position", pa.int64(), nullable=False),
+        pa.field("value", pa.string(), nullable=False),
+    ]
+)
+
+
+@source(schema=ARGUMENTS_SCHEMA)
+def arguments(args: tuple[str, ...] = ()) -> pa.Table:
+    return pa.table(
+        {"position": list(range(len(args))), "value": list(args)},
+        schema=ARGUMENTS_SCHEMA,
+    )
+
+
 if __name__ == "__main__":
     raise SystemExit(
-        run({"landmarks": source(landmarks, schema=SCHEMA), "states": states})
+        run(
+            {
+                "landmarks": source(landmarks, schema=SCHEMA),
+                "states": states,
+                "arguments": arguments,
+            }
+        )
     )

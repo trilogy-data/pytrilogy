@@ -6,13 +6,17 @@ from trilogy.io.contract import (
     Filter,
     Sort,
     SourceRequest,
+    accepts_args,
     apply,
     bind,
+    decode_b64,
     effective_pushdown,
+    encode_b64,
     pushdown_parameters,
     request_from_strings,
     split_list,
     split_pair,
+    split_static_args,
 )
 from trilogy.io.errors import ContractError
 
@@ -302,3 +306,70 @@ def test_request_from_strings_decodes_every_field():
 
 def test_request_from_strings_defaults_to_an_empty_request():
     assert request_from_strings() == SourceRequest()
+
+
+@pytest.mark.parametrize(
+    "value", ["north side", 'it\'s "quoted" & 50%', "", "123", ["CA", 1, None], 2.5]
+)
+def test_b64_round_trips_any_json_value(value):
+    token = encode_b64(value)
+    assert set(token) <= set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    )
+    assert decode_b64(token, "--x") == value
+
+
+def test_an_encoded_filter_round_trips_exactly():
+    original = Filter("first name", "not in", ["north side", "123"])
+    assert Filter.decode(original.encode()) == original
+
+
+def test_an_encoded_filter_never_starts_like_a_flag():
+    assert Filter("a", "=", "x").encode()[0] != "-"
+    assert encode_b64("-x")[0] != "-"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "not*base64",
+        encode_b64([1]),
+        encode_b64({"column": "a", "op": "=", "value": 1, "extra": 1}),
+        encode_b64({"column": "a", "op": "~", "value": 1}),
+        encode_b64({"column": "", "op": "=", "value": 1}),
+    ],
+)
+def test_a_malformed_encoded_filter_is_a_contract_error(token):
+    with pytest.raises(ContractError):
+        Filter.decode(token)
+
+
+def test_encoded_filters_join_the_plain_ones():
+    request = request_from_strings(
+        filters=["i > 2"], encoded_filters=[Filter("state", "=", "CA").encode()]
+    )
+    assert request.filters == (Filter("i", ">", 2), Filter("state", "=", "CA"))
+
+
+def test_static_args_lead_until_the_first_flag():
+    argv = ["USBEL", "--arg-b64", encode_b64("it's"), "-1", "-h", "--limit", "2"]
+    assert split_static_args(argv) == (
+        ("USBEL", "it's", "-1"),
+        ["-h", "--limit", "2"],
+    )
+
+
+@pytest.mark.parametrize("argv", [["--arg-b64"], ["--arg-b64", encode_b64(1)]])
+def test_a_malformed_static_arg_is_a_contract_error(argv):
+    with pytest.raises(ContractError):
+        split_static_args(argv)
+
+
+def test_static_args_are_not_a_pushdown_field():
+    def takes(args, limit=None):
+        return ROWS
+
+    assert "args" not in pushdown_parameters(takes)
+    assert accepts_args(takes)
+    assert not accepts_args(lambda limit=None: ROWS)
+    assert bind(takes, SourceRequest(args=("a",))) == {"args": ("a",)}

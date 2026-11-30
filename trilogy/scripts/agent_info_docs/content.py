@@ -385,7 +385,8 @@ arrow|parquet|csv|json`, `--output`, `--describe`.
 `filters`, `since`, `partition`, or one annotated `SourceRequest`) and your
 function owns it — useful when an API can apply the filter for you. Anything you
 do not declare is applied to your output stream instead, so the flags work
-either way.
+either way. A datasource's ``file `x.py` args ('a', 1)`` reaches a parameter named
+`args`, as a tuple of strings.
 
 **Inspecting a script:**
 ```bash

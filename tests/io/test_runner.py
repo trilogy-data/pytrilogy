@@ -8,6 +8,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from trilogy.io import emit, run, source
+from trilogy.io.contract import CONTRACT_VERSION
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE
 from trilogy.io.runner import parse_args, stamp
 
@@ -117,7 +118,7 @@ def test_formats(out: Path, tmp_path: Path):
 def test_metadata_rides_on_the_schema(out: Path):
     run(pushes, argv=["--output", str(out)])
     metadata = arrow_at(out).schema.metadata
-    assert metadata[b"trilogy.contract"] == b"1"
+    assert metadata[b"trilogy.contract"] == str(CONTRACT_VERSION).encode()
     assert metadata[b"trilogy.pushdown"] == b"limit"
 
 
@@ -141,7 +142,7 @@ def test_stamp_with_nothing_to_say_is_a_noop():
 def test_describe(capsys):
     assert run(pushes, argv=["--describe"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["contract"] == 1
+    assert payload["contract"] == CONTRACT_VERSION
     assert payload["pushdown"] == ["limit"]
     assert payload["schema"][0] == {"name": "i", "type": "bigint", "nullable": True}
     assert payload["datasource"].startswith("datasource ")
@@ -281,3 +282,24 @@ def test_a_program_takes_options_from_source_not_run():
 def test_a_source_name_must_be_an_identifier():
     with pytest.raises(ValueError, match="not an identifier"):
         run({"two words": rows}, argv=[])
+
+
+def test_static_args_reach_a_source_that_declares_them(out: Path):
+    seen: list[tuple[str, ...]] = []
+
+    def probe(args: tuple[str, ...]) -> list[dict]:
+        seen.append(args)
+        return [{"city": args[0]}]
+
+    assert run(probe, argv=["USBEL", "--output", str(out)]) == 0
+    assert seen == [("USBEL",)]
+
+
+def test_static_args_to_a_source_that_takes_none_fail_loudly(capsys):
+    assert run(lambda: [{"a": 1}], argv=["USBEL"]) == SCRIPT_ERROR_EXIT_CODE
+    assert "takes no static arguments" in capsys.readouterr().err
+
+
+def test_an_unknown_flag_exits_2_rather_than_being_ignored(capsys):
+    assert run(lambda: [{"a": 1}], argv=["--from-a-future-contract"]) == 2
+    assert "--from-a-future-contract" in capsys.readouterr().err

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from trilogy.io.contract import ARG_B64_FLAG, CONTRACT_VERSION, FILTER_B64_FLAG
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE, VGI_FAILURE_MARKER
 from trilogy.io.runner import METADATA_PREFIX
 from trilogy.io.sinks import normalize_object_uri, open_uri_sink
@@ -61,6 +62,21 @@ RETRYABLE_UV_ERROR_MARKERS = (
 
 UV_RUN_PREFIX = ("uv", "run", "--no-project", "--quiet")
 
+# How each parser refuses a flag it does not know: argparse, clap, click, and a
+# python VGI resident relaying an argparse failure for one call.
+UNKNOWN_FLAG_MARKERS = (
+    "unrecognized arguments",
+    "unexpected argument",
+    "No such option",
+    "invalid source arguments",
+)
+
+# Flags added after contract 1, and whether a source that predates one can
+# simply not be sent it. A droppable flag only ever narrows what the source
+# returns -- SQL applies the same predicate again -- so the statement re-renders
+# without it. A required one changes the answer, so its rejection is the error.
+EVOLVED_FLAGS: dict[str, bool] = {FILTER_B64_FLAG: True, ARG_B64_FLAG: False}
+
 # Identifier-safe stem for generated staging table names.
 _UNSAFE_IDENTIFIER = re.compile(r"[^A-Za-z0-9_]")
 _MAX_STEM_LENGTH = 32
@@ -80,6 +96,7 @@ class PythonDatasourceError(RuntimeError):
         self.return_code = return_code
         self.stderr = stderr
         self.reported = parse_script_error(stderr)
+        self.rejected_flag = rejected_flag(stderr)
         # A script using trilogy.io states its own failure on one line. Anything
         # else leads with the traceback's final line, then the full stderr.
         context = ""
@@ -91,10 +108,59 @@ class PythonDatasourceError(RuntimeError):
                 context = f"\n\nScript output:\n{stderr.strip()}"
         else:
             detail = str(cause) if cause else "no output"
+        if any(marker in stderr for marker in UNKNOWN_FLAG_MARKERS):
+            context += (
+                f"\n\nThe script refused a flag it does not know: it may be built "
+                f"against an older trilogy.io (or trilogy-io crate) than contract "
+                f"{CONTRACT_VERSION}. Upgrade it, or read static arguments through "
+                f"run()'s `args` rather than sys.argv."
+            )
         super().__init__(
             f"Python datasource script '{script}' failed "
             f"(exit code {return_code}): {detail}{context}"
         )
+
+
+def rejected_flag(stderr: str) -> str | None:
+    """The post-contract-1 flag a script refused as unknown, if that is why it
+    failed; see ``EVOLVED_FLAGS``."""
+    if not any(marker in stderr for marker in UNKNOWN_FLAG_MARKERS):
+        return None
+    return next((flag for flag in EVOLVED_FLAGS if flag in stderr), None)
+
+
+def _file_stamp(location: str) -> tuple[int, int] | None:
+    try:
+        stat = Path(location).stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+# (script, flag) -> the script's stamp when it refused the flag. Process-wide,
+# so every executor stops offering the flag; an edited script is offered it
+# again, since the edit may be the upgrade.
+_REFUSED: dict[tuple[str, str], tuple[int, int] | None] = {}
+
+
+def _script_key(location: str) -> str:
+    return str(Path(location).resolve())
+
+
+def flag_refused(location: str, flag: str) -> bool:
+    key = (_script_key(location), flag)
+    return key in _REFUSED and _REFUSED[key] == _file_stamp(location)
+
+
+def stop_offering(error: PythonDatasourceError) -> bool:
+    """Record a droppable flag ``error`` shows was refused, so the statement can
+    re-render without it. False when there is nothing to fall back to: the flag
+    is required, or was already withdrawn and the script failed anyway."""
+    flag = error.rejected_flag
+    if flag is None or not EVOLVED_FLAGS[flag] or flag_refused(error.script, flag):
+        return False
+    _REFUSED[(_script_key(error.script), flag)] = _file_stamp(error.script)
+    return True
 
 
 def final_error_line(stderr: str) -> str:

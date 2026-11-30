@@ -152,15 +152,19 @@ class SourceWorker(Worker):
 
 
 def resolve_args(
-    program: Program, schema: pa.Schema | None, watermark: Any, args: str
+    program: Program,
+    schema: pa.Schema | None,
+    watermark: Any,
+    static_args: tuple[str, ...],
+    args: str,
 ) -> pa.RecordBatchReader:
     """The reader for one call's command line, exactly as a one-shot run.
 
     ``--source`` rides in ``args``, so one worker serves every source of a
-    program.
+    program; the static arguments came with the worker's own command line.
     """
     try:
-        invocation = parse_args(shlex.split(args))
+        invocation = parse_args(shlex.split(args), static_args=static_args)
     except SystemExit as e:  # argparse already wrote why to stderr
         raise ValueError(f"invalid source arguments: {args!r}") from e
     selected = select(program, invocation.source, schema, watermark)
@@ -197,8 +201,13 @@ def declared_schema(
 
 
 def serve(
-    program: Program, schema: pa.Schema | None = None, watermark: Any = None
+    program: Program,
+    schema: pa.Schema | None = None,
+    watermark: Any = None,
+    static_args: tuple[str, ...] = (),
 ) -> None:
-    Source.resolver = staticmethod(partial(resolve_args, program, schema, watermark))  # type: ignore[assignment]
+    Source.resolver = staticmethod(  # type: ignore[assignment]
+        partial(resolve_args, program, schema, watermark, static_args)
+    )
     Source.declared = staticmethod(partial(declared_schema, program, schema))  # type: ignore[assignment]
     SourceWorker().run()

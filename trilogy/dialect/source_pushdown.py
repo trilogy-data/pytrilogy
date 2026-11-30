@@ -31,7 +31,9 @@ pushdown can change *which* equally-valid rows come back.
 
 from __future__ import annotations
 
+import math
 import sys
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -42,7 +44,16 @@ from trilogy.core.models.build import (
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.io.contract import OPERATORS, Filter, Sort, SourceRequest
+from trilogy.io.contract import (
+    ARG_B64_FLAG,
+    FILTER_B64_FLAG,
+    OPERATORS,
+    ContractError,
+    Filter,
+    Sort,
+    SourceRequest,
+    encode_b64,
+)
 
 # Only the plain directions travel. Every nulls-first/last variant changes which
 # rows survive a LIMIT, and would have to be matched against pyarrow's null
@@ -54,10 +65,9 @@ if TYPE_CHECKING:
     from trilogy.core.models.build import BuildDatasource
     from trilogy.core.models.execute import CTE
 
-# The contract's own operator list, minus the word-spelled ones. A filter is
-# rendered unspaced (``state=CA``) so it survives shell splitting as a single
-# token; ``state like C%`` could not. This is a limit of the wire encoding, not
-# a judgement about which predicates are worth pushing.
+# The operators a plain ``--filter`` can spell. A plain filter is rendered
+# unspaced (``state=CA``) so it survives shell splitting as a single token, which
+# ``state like C%`` could not; the word operators always travel encoded.
 PUSHABLE_OPERATORS = frozenset(
     op for op in OPERATORS if not any(c.isalpha() or c == " " for c in op)
 )
@@ -75,9 +85,13 @@ def runs_through_cmd_exe() -> bool:
     return sys.platform == "win32"
 
 
+# Membership operators take a list; every other operator a single value.
+_LIST_OPERATORS = frozenset({"in", "not in"})
+
+
 def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
     spelling = operator.value if isinstance(operator, ComparisonOperator) else operator
-    return spelling if spelling in PUSHABLE_OPERATORS else None
+    return spelling if spelling in OPERATORS else None
 
 
 def is_transport_safe(rendered: str, through_cmd_exe: bool | None = None) -> bool:
@@ -113,6 +127,55 @@ def _literal(value: Any) -> str | None:
     return None
 
 
+_UNSPELLABLE = object()
+
+
+def _wire_value(value: Any) -> Any:
+    """The JSON value a filter carries, or ``_UNSPELLABLE``. Dates travel as
+    ISO strings, as they always have on the plain wire."""
+    if isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else _UNSPELLABLE
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return _UNSPELLABLE
+
+
+def _filter_value(op: str, right: Any) -> Any:
+    from trilogy.core.models.core import TupleWrapper
+
+    if op in _LIST_OPERATORS:
+        if not isinstance(right, (TupleWrapper, list, tuple)):
+            return _UNSPELLABLE
+        values = [_wire_value(v) for v in right]
+        return _UNSPELLABLE if _UNSPELLABLE in values else values
+    value = _wire_value(right)
+    # pyarrow's match_like reads `\` as an escape and DuckDB's LIKE does not,
+    # so the source could drop a row SQL keeps.
+    if op == "like" and not (isinstance(value, str) and "\\" not in value):
+        return _UNSPELLABLE
+    return value
+
+
+def plain_filter(predicate: Filter) -> str | None:
+    """``col<op>value`` when that token reaches the source as exactly this
+    filter: transport-safe, and parsing back to the same column, operator and
+    typed value (a string ``'123'`` would come back as the number 123)."""
+    if predicate.op not in PUSHABLE_OPERATORS or not is_transport_safe(
+        predicate.column
+    ):
+        return None
+    rendered = _literal(predicate.value)
+    if rendered is None or not is_transport_safe(rendered):
+        return None
+    token = f"{predicate.column}{predicate.op}{rendered}"
+    try:
+        return token if Filter.parse(token) == predicate else None
+    except ContractError:
+        return None
+
+
 def _conjuncts(condition: Any) -> list[Any] | None:
     """Flatten a top-level AND, or None if the shape is not a conjunction.
 
@@ -140,7 +203,7 @@ def _column_for(datasource: BuildDatasource, concept: BuildConcept) -> str | Non
 
 
 def _filter_from(
-    comparison: BuildComparison, datasource: BuildDatasource
+    comparison: BuildComparison, datasource: BuildDatasource, encoded: bool
 ) -> Filter | None:
     operator = _operator_spelling(comparison.operator)
     if operator is None:
@@ -151,19 +214,22 @@ def _filter_from(
     if not isinstance(left, BuildConcept) or isinstance(right, BuildConcept):
         return None
     column = _column_for(datasource, left)
-    if column is None or not is_transport_safe(column):
+    if column is None:
         return None
-    rendered = _literal(right)
-    if rendered is None or not is_transport_safe(rendered):
+    value = _filter_value(operator, right)
+    if value is _UNSPELLABLE:
         return None
-    return Filter(column, operator, right)
+    predicate = Filter(column, operator, value)
+    # A source that predates --filter-b64 gets only what a plain flag carries.
+    return predicate if encoded or plain_filter(predicate) else None
 
 
 def serialize_condition(
-    condition: Any, datasource: BuildDatasource
+    condition: Any, datasource: BuildDatasource, encoded: bool = True
 ) -> tuple[tuple[Filter, ...], bool]:
     """``(filters, complete)`` for a condition. ``complete`` means every part
-    of it is carried by ``filters``, which is what a limit may ride on."""
+    of it is carried by ``filters``, which is what a limit may ride on.
+    ``encoded`` is whether the source takes ``--filter-b64``."""
     if condition is None:
         return (), True
     conjuncts = _conjuncts(condition)
@@ -173,7 +239,7 @@ def serialize_condition(
     complete = True
     for conjunct in conjuncts:
         found = (
-            _filter_from(conjunct, datasource)
+            _filter_from(conjunct, datasource, encoded)
             if isinstance(conjunct, BuildComparison)
             else None
         )
@@ -219,9 +285,13 @@ def _limit_is_safe(cte: CTE, condition_complete: bool, order_complete: bool) -> 
     return not cte.joins and not cte.parent_ctes and not cte.group_to_grain
 
 
-def request_for_cte(cte: CTE, datasource: BuildDatasource) -> SourceRequest | None:
+def request_for_cte(
+    cte: CTE, datasource: BuildDatasource, encoded: bool = True
+) -> SourceRequest | None:
     """The contract request this CTE's own condition, ordering and limit imply."""
-    filters, condition_complete = serialize_condition(cte.condition, datasource)
+    filters, condition_complete = serialize_condition(
+        cte.condition, datasource, encoded
+    )
     sorts, order_complete = serialize_order_by(cte.order_by, datasource)
     if not _limit_is_safe(cte, condition_complete, order_complete):
         # Without the limit an ordering buys the source nothing, and sorting
@@ -240,8 +310,10 @@ def render_args(request: SourceRequest | None) -> str:
         return ""
     parts: list[str] = []
     for predicate in request.filters:
-        rendered = _literal(predicate.value)
-        if rendered is None:
+        token = plain_filter(predicate)
+        if token is None:
+            # Base64url needs no quoting anywhere; see trilogy.io.contract.
+            parts.append(f"{FILTER_B64_FLAG} {predicate.encode()}")
             continue
         # Quoted because the operator glyphs `<` and `>` are redirects to the
         # POSIX shell that runs the shellfs pipe -- unquoted, `--filter id>30`
@@ -249,7 +321,7 @@ def render_args(request: SourceRequest | None) -> str:
         # double: the Windows transport wraps the whole arg string in double
         # quotes for cmd.exe. Column and value are transport-safe, so the token
         # can never carry a quote of its own.
-        parts.append(f"--filter '{predicate.column}{predicate.op}{rendered}'")
+        parts.append(f"--filter '{token}'")
     if request.order_by:
         # Must accompany the limit: without it the source truncates an
         # arbitrary N rows rather than the top N.
@@ -257,3 +329,18 @@ def render_args(request: SourceRequest | None) -> str:
     if request.limit is not None:
         parts.append(f"--limit {request.limit}")
     return " ".join(parts)
+
+
+def static_arg_tokens(values: Sequence[str | int | float]) -> tuple[str, ...]:
+    """Static arguments as command-line tokens: plain where the value survives
+    every platform's transport and cannot read as a flag, else ``--arg-b64``.
+    A negative number stays plain, as a number was never a flag."""
+    tokens: list[str] = []
+    for value in values:
+        text = str(value)
+        flaglike = isinstance(value, str) and text.startswith("-")
+        if is_transport_safe(text, through_cmd_exe=True) and not flaglike:
+            tokens.append(text)
+        else:
+            tokens.extend((ARG_B64_FLAG, encode_b64(text)))
+    return tuple(tokens)

@@ -1,3 +1,4 @@
+import shlex
 from pathlib import Path
 
 import pytest
@@ -307,31 +308,59 @@ def test_each_datasource_receives_its_own_static_args():
     assert rows == [("USBEL", "USBOS")]
 
 
+UNSAFE_ARGS = ("it's 50% & $HOME | x", "--looks-like-a-flag")
+
+UNSAFE_STATIC_ARGS_MODEL = f"""
+key belfast_city string;
+key boston_city string;
+
+datasource belfast (city: belfast_city)
+grain (belfast_city)
+file `./static_args_source.py#cities` args ("{UNSAFE_ARGS[0]}");
+
+datasource boston (city: boston_city)
+grain (boston_city)
+file `./static_args_source.py#cities` args ('{UNSAFE_ARGS[1]}');
+"""
+
+
+def test_static_args_no_shell_passes_intact_reach_the_script():
+    executor = python_source_executor()
+    executor.parse_text(UNSAFE_STATIC_ARGS_MODEL)
+    rows = executor.execute_text(
+        "select max(belfast_city) -> a, max(boston_city) -> b;"
+    )[-1].fetchall()
+    assert rows == [UNSAFE_ARGS]
+
+
 @pytest.mark.parametrize(
-    "literal",
-    ["''", "'a b'", '"it\'s"', """'x" & whoami & "'""", "'a|b'", "'$HOME'", "'%PATH%'"],
+    "value",
+    ["", "a b", "it's", "x' & whoami & '", "a|b", "$HOME", "%PATH%", "--vgi", "-x"],
 )
-def test_file_args_needing_quoting_are_rejected(literal: str):
-    from trilogy.parsing.v2.model import HydrationError
+def test_file_args_no_shell_passes_intact_travel_encoded(value: str):
+    import json
+
+    from trilogy.io.contract import encode_b64, split_static_args
 
     executor = python_source_executor()
-    with pytest.raises(HydrationError, match="cannot be passed on a command line"):
-        executor.parse_text(
-            "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py` args ({literal});"
-        )
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        f"file `./fib.py` args ({json.dumps(value)});"
+    )
+    address = executor.environment.datasources["d"].address
+    assert address.static_arg_tokens == ("--arg-b64", encode_b64(value))
+    assert split_static_args(shlex.split(address.source_args))[0] == (value,)
 
 
-@pytest.mark.parametrize("literal", ["'--vgi'", "'-x'"])
-def test_file_args_reading_as_flags_are_rejected(literal: str):
-    from trilogy.parsing.v2.model import HydrationError
-
+def test_args_that_join_alike_are_still_distinct_assets():
     executor = python_source_executor()
-    with pytest.raises(HydrationError, match="would be read as a flag"):
-        executor.parse_text(
-            "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py` args ({literal});"
-        )
+    executor.parse_text(
+        "key id int;\n"
+        "datasource one (id: id) grain (id) file `./fib.py` args ('a b');\n"
+        "datasource two (id: id) grain (id) file `./fib.py` args ('a', 'b');"
+    )
+    sources = executor.environment.datasources
+    assert sources["one"].safe_address != sources["two"].safe_address
 
 
 def test_negative_numbers_are_valid_file_args():

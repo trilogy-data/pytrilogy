@@ -18,6 +18,8 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 
+from trilogy.io.contract import encode_b64
+
 ROOT = Path(__file__).parents[2]
 CRATE = ROOT / "crates" / "trilogy-io"
 PY_SOURCE = Path(__file__).parent / "conformance" / "landmarks.py"
@@ -241,7 +243,7 @@ def test_text_formats_match(rust_binary: str, fmt: str):
 
 SEVERAL_SOURCES = (
     "this program serves several sources; choose one with --source. "
-    "Available sources: landmarks, states"
+    "Available sources: arguments, landmarks, states"
 )
 
 CATALOG_CASES = [
@@ -281,7 +283,7 @@ def reported_error(result: subprocess.CompletedProcess) -> dict:
         ),
         (
             ["--source", "nope"],
-            "unknown source 'nope'. Available sources: landmarks, states",
+            "unknown source 'nope'. Available sources: arguments, landmarks, states",
         ),
         (
             ["--describe"],
@@ -320,3 +322,92 @@ def test_both_describe_a_selected_source_identically(rust_catalog: str):
     for payload in (py, rs):
         assert payload["datasource"].endswith("#states`;")
     assert py["datasource"].split("file `")[0] == rs["datasource"].split("file `")[0]
+
+
+def encoded_filter(column: str, op: str, value: object) -> list[str]:
+    return ["--filter-b64", encode_b64({"column": column, "op": op, "value": value})]
+
+
+ENCODED_CASES = [
+    encoded_filter("state", "=", "CA"),
+    encoded_filter("name", "like", "landmark-1%"),
+    encoded_filter("state", "not in", ["CA", "north side"]),
+    encoded_filter("id", ">=", 90) + ["--filter", "state = CA"],
+    encoded_filter("name", "=", 'it\'s "quoted" & 50%'),
+    ["--limit", "3"] + encoded_filter("state", "in", ["NY", "TX"]),
+]
+
+
+@pytest.mark.parametrize("args", ENCODED_CASES, ids=lambda a: " ".join(a))
+def test_both_decode_encoded_filters_alike(rust_binary: str, args: list[str]):
+    py, rs = run_python(args), run_rust(rust_binary, args)
+    assert py.returncode == 0, py.stderr.decode(errors="replace")
+    assert rs.returncode == 0, rs.stderr.decode(errors="replace")
+    assert rows(py.stdout) == rows(rs.stdout)
+
+
+def test_an_encoded_filter_matches_its_plain_twin(rust_binary: str):
+    plain = rows(run_rust(rust_binary, ["--filter", 'state in ["CA","NY"]']).stdout)
+    encoded = encoded_filter("state", "in", ["CA", "NY"])
+    assert rows(run_python(encoded).stdout) == plain
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "not*base64",
+        encode_b64([1, 2]),
+        encode_b64({"column": "id", "op": "~", "value": 1}),
+    ],
+)
+def test_both_refuse_a_malformed_encoded_filter(rust_binary: str, token: str):
+    args = ["--filter-b64", token]
+    py, rs = run_python(args), run_rust(rust_binary, args)
+    assert py.returncode == rs.returncode == 65
+    assert reported_error(py)["type"] == reported_error(rs)["type"] == "ContractError"
+
+
+STATIC_ARGS = [
+    "USBEL",
+    "--arg-b64",
+    encode_b64("north side"),
+    "-1",
+    "--arg-b64",
+    encode_b64(""),
+]
+
+
+def test_both_hand_static_args_to_the_source_alike(rust_catalog: str):
+    args = [*STATIC_ARGS, "--source", "arguments"]
+    py, rs = run_python(args, PY_CATALOG), run_rust(rust_catalog, args)
+    assert py.returncode == 0, py.stderr.decode(errors="replace")
+    assert rs.returncode == 0, rs.stderr.decode(errors="replace")
+    assert rows(py.stdout) == rows(rs.stdout)
+    assert [r["value"] for r in rows(py.stdout)] == ["USBEL", "north side", "-1", ""]
+
+
+def test_both_describe_a_source_with_its_static_args(rust_catalog: str):
+    args = ["USBEL", "--describe", "--source", "arguments"]
+    py = json.loads(run_python(args, PY_CATALOG).stdout)
+    rs = json.loads(run_rust(rust_catalog, args).stdout)
+    assert py["schema"] == rs["schema"]
+    assert py["pushdown"] == rs["pushdown"]
+
+
+def test_a_source_that_takes_no_static_args_refuses_them(rust_binary: str):
+    py, rs = run_python(["USBEL"]), run_rust(rust_binary, ["USBEL"])
+    assert py.returncode == rs.returncode == 65
+    for result in (py, rs):
+        detail = reported_error(result)
+        assert detail["type"] == "ContractError"
+        assert "takes no static arguments" in detail["message"]
+
+
+def test_both_reject_an_unknown_flag_with_exit_2(rust_binary: str):
+    """The consumer reads this as "the source predates the flag" and falls
+    back, so neither side may ever ignore a flag it does not know."""
+    args = ["--from-a-future-contract", "x"]
+    py, rs = run_python(args), run_rust(rust_binary, args)
+    assert py.returncode == rs.returncode == 2
+    for result in (py, rs):
+        assert "--from-a-future-contract" in result.stderr.decode(errors="replace")

@@ -40,12 +40,14 @@ fn failure(error: &Error) -> RpcError {
     RpcError::runtime_error(format!("{VGI_FAILURE_MARKER} {payload}"))
 }
 
-fn invocation(args: &str) -> Result<Invocation> {
+fn invocation(args: &str, static_args: &[String]) -> Result<Invocation> {
     let argv = shlex::split(args)
         .ok_or_else(|| Error::contract(format!("unparseable source arguments: {args:?}")))?;
     let cli = Cli::try_parse_from(std::iter::once("source".to_string()).chain(argv))
         .map_err(|e| Error::contract(e.to_string()))?;
-    cli.into_invocation()
+    let mut invocation = cli.into_invocation()?;
+    invocation.request.args = static_args.to_vec();
+    Ok(invocation)
 }
 
 fn plain(schema: &SchemaRef) -> SchemaRef {
@@ -54,6 +56,8 @@ fn plain(schema: &SchemaRef) -> SchemaRef {
 
 struct Served {
     program: Program,
+    // Given once, on the worker's own command line ahead of --vgi.
+    static_args: Vec<String>,
     // Readers resolved at bind (which needs the schema), claimed by the scan
     // that follows; a list per args because one query may scan a request twice.
     pending: Mutex<HashMap<String, Vec<BatchReader>>>,
@@ -61,7 +65,7 @@ struct Served {
 
 impl Served {
     fn resolve(&self, args: &str) -> std::result::Result<BatchReader, RpcError> {
-        invocation(args)
+        invocation(args, &self.static_args)
             .and_then(|invocation| self.program.resolve(&invocation))
             .map_err(|e| failure(&e))
     }
@@ -97,7 +101,7 @@ impl TableFunction for Served {
         let args = Self::args(&params.arguments);
         // Binds run one after another; leaving the source's run to the scan
         // lets two scans of one query run at once, in separate workers.
-        if let Some(declared) = invocation(&args)
+        if let Some(declared) = invocation(&args, &self.static_args)
             .ok()
             .and_then(|invocation| self.program.declared_schema(&invocation))
         {
@@ -161,10 +165,11 @@ impl TableProducer for Scan {
     }
 }
 
-pub(crate) fn serve(program: Program) -> ExitCode {
+pub(crate) fn serve(program: Program, static_args: Vec<String>) -> ExitCode {
     let mut worker = vgi::Worker::new();
     worker.register_table(Served {
         program,
+        static_args,
         pending: Mutex::new(HashMap::new()),
     });
     worker.set_catalog(CatalogModel {

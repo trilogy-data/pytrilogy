@@ -197,8 +197,8 @@ class AddressArgument:
     name: str | None = None
 
 
-# Splits a program's static arguments off its path in ``safe_address``. ``|`` is
-# rejected in arguments and illegal in Windows file names.
+# Splits a program's static arguments off its path in ``safe_address``. No
+# argument token contains ``|`` (it is encoded), and Windows file names cannot.
 SCRIPT_ARGS_SEPARATOR = " | "
 
 
@@ -239,9 +239,16 @@ class Address:
 
     @property
     def static_args(self) -> tuple[str, ...]:
-        """``script_args`` as command-line tokens. Parsing admits only values
-        that need no quoting (``source_pushdown.is_transport_safe``)."""
+        """``script_args`` as the strings the program receives."""
         return tuple(str(a) for a in self.script_args)
+
+    @property
+    def static_arg_tokens(self) -> tuple[str, ...]:
+        """``static_args`` on the command line: plain, or ``--arg-b64`` for a
+        value no shell would pass through intact."""
+        from trilogy.dialect.source_pushdown import static_arg_tokens
+
+        return static_arg_tokens(self.script_args)
 
     @property
     def source_selector(self) -> str:
@@ -251,7 +258,7 @@ class Address:
     @property
     def source_args(self) -> str:
         """The command line this address runs its program with."""
-        return " ".join(filter(None, [*self.static_args, self.source_selector]))
+        return " ".join(filter(None, [*self.static_arg_tokens, self.source_selector]))
 
     @property
     def is_query(self):
@@ -598,7 +605,8 @@ class Datasource(HasUUID, Namespaced):
             if self.address.source_name:
                 address = f"{address}#{self.address.source_name}"
             if self.address.script_args:
-                args = " ".join(self.address.static_args)
+                # Tokens, not the raw values: ('a b') and ('a', 'b') must differ.
+                args = " ".join(self.address.static_arg_tokens)
                 address = f"{address}{SCRIPT_ARGS_SEPARATOR}{args}"
             return address
         return self.address
