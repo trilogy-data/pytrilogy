@@ -3929,6 +3929,70 @@ election, not the padded fallback.
     same 17 credential-bound failures as `main` (this container has no GCP
     credentials).
 
+49. **The collapse's grain half is the planner's stamp (landed; handoff
+    2.3(b)).** Seam 48 left 147 tests that fail with the stamp swapped in,
+    all behind a `regroup` fusion. They were not the fusion's fault. The
+    swap answers with the stamp's grain half but keeps the live WHERE and
+    elision half, and that half went stale under predicate pushdown.
+    - **Law 10082.** `tree_form in (tree_form ? count(tree_id) by city < 3)`.
+      The planner builds the per-`species` group with its own WHERE
+      `count < 3`, so the filter's CASE is elided (`filter_case_elided`),
+      and the set's distinct is fused into it. Pushdown then moves the WHERE
+      into the count's HAVING. The group still joins that count INNER, so
+      the predicate still holds on every row. But the elision asked that
+      the filter's *content* (`tree_form`, from another parent) come from
+      the guaranteeing parent too, and so it stopped holding. The live
+      grain half then refused at the fused grain. The stamp collapsed at
+      the planned one, and `MAX(CASE ...)` grouped by the filter's own
+      value answered one row.
+    - **Law 22386.** The predicate is `min(height) by tree_form >
+      count(tree_id) by species and max(height) by city, tree_form is not
+      null`. Pushdown moves one atom into a parent's HAVING and leaves the
+      other in the CTE's WHERE. Neither alone implies the whole predicate.
+    - **Fix.** `filter_case_elided` asks per AND-atom: the CTE's own WHERE
+      implies it, or an INNER-joined parent's condition implies it and that
+      parent supplies every column the *atom* reads. The content is not
+      asked for. A guaranteed predicate makes the CASE its content,
+      wherever the content is read from.
+    - **Swap.** With that fix, `STAMP_SWAP=1` fails no test beyond the
+      17 credential-bound ones `main` fails (147 before; 140 over the oracle
+      law files alone, 16 after the first half of the fix). That met the
+      gate, so the stamp landed.
+    - **What landed.** `CTE.collapsed_filters`: the filters a grouping CTE
+      renders whose keys its grain holds and whose predicate reads outside
+      it (`_collapses_at`). It is decided when the CTE is built, on the
+      grain the plan gave it, re-decided by `CTE.regroup` (so
+      `CollapseSingleParent`'s aggregate merge re-stamps), and unioned by
+      `carry_child_state` (so `MergeIrrelevantGroupBy`'s fusion keeps the
+      parent's collapse) and by the merge of two copies of one CTE.
+      `filter_collapses_to_grain` reads the stamp and keeps only the WHERE
+      and elision half, which stays CTE-level because pushdown moves
+      conditions after planning. The grain half's live check is deleted.
+      `collapse_stamp_shadow_plugin.py` now shadows the stamp against a
+      grain check on the final shape.
+    - **What it moves.** Corpus (206 statements): 0. Suite capture
+      (`sqlcap`): 2,543 statements in 51 files, none with a CTE or join
+      count change, and 2,537 smaller. A filter whose CASE pushdown had
+      left behind now renders bare content. The 6 that grew are column
+      order or ON-operand order (spellings law 30670, a row test) and
+      `test_cli_consistency`'s known capture noise. Rows are checked by
+      the oracle laws, which make up 2,156 of the moved statements.
+    - **Pin.** `test_filter_guarantee_after_pushdown.py` covers both laws
+      with `MergeIrrelevantGroupBy` off, so the planned distinct stays over
+      the per-`species` group. It asserts no `MAX(CASE` and the oracle's
+      rows. It is red on `main`, where both collapse once pushdown has run.
+
+    Verdict: 2.3(b) is closed. The planner owns the collapse's grain half.
+    The CTE owns its WHERE and elision half, as it owns the join-key
+    COALESCE (seam 13): pushdown changes it after planning. Neither
+    `MergeIrrelevantGroupBy` nor the planner needed to change, so seam 48's
+    two routes (build the distinct at its final grain, or refuse the fusion)
+    are moot.
+
+    Gates, against `e2fe39e`: corpus and capture as above; fuzzer 522/522;
+    suite: the same 17 credential-bound failures as `main`, whose run also
+    failed the timing test `test_copy_perf`.
+
 ## Gate used
 
 ```

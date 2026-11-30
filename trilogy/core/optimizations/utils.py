@@ -100,7 +100,10 @@ def carry_child_state(parent: CTE, cte: CTE) -> None:
     rows, the stream that repeats their counted keys. LIMIT is the last
     logical operation of a SELECT, so the child's limit and ORDER BY apply
     unchanged to the merged CTE. Grouping sets: the child's aggregates now
-    render on the parent, so the pass they run in does too."""
+    render on the parent, so the pass they run in does too. Collapsed
+    filters: the child's columns now render on the parent, collapsed as the
+    child's plan decided (`CTE.collapsed_filters`)."""
+    parent.collapsed_filters = parent.collapsed | cte.collapsed
     if cte.grouping_sets is not None:
         parent.grouping_sets = cte.grouping_sets
     parent.distinct_counts = parent.distinct_counts | cte.distinct_counts

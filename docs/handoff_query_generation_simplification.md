@@ -1,14 +1,13 @@
 # Query-generation simplification: remaining work
 
 What is left of the 2026-08 simplification audit. Everything that landed has
-been removed from this file; the git history is the record of that. One
-item remains open: 2.3(b), re-scoped by seam 47 to the planner emitting the
-final grouping shape, so the filter collapse can be stamped where it is
-planned. Seam 48 closed its identity half, so what is left is
-`MergeIrrelevantGroupBy`'s `regroup` branch over a collapse host. 2.1 step 4 landed but for the grain-pin render, a cost call, and the
-key-set join rule's planner debt is one model-fact firing. 2.7 is optional with
-0 firings. The grouping-set TVF (4) is done but for one plan-size lead. A set
-of verdicts exists to stop them being re-opened.
+been removed from this file; the git history is the record of that. No
+correctness item remains open: 2.3(b) closed with seam 49 (the planner stamps
+the filter collapse's grain half). 2.1 step 4 landed but for the grain-pin
+render, a cost call, and the key-set join rule's planner debt is one
+model-fact firing. 2.7 is optional with 0 firings. The grouping-set TVF (4)
+is done but for one plan-size lead, and 2.3(b) leaves one plan-size lead (a
+rowset boundary). A set of verdicts exists to stop them being re-opened.
 
 Pipeline stages as used below:
 
@@ -45,81 +44,46 @@ this stack shipped a silent cross join through a byte-identical corpus and a
 green suite. Any change to what a group's consumers see as their parent needs
 this gate.
 
-## 1. 2.3(b) Filter-virtual wrapping (re-scoped: the planner emits the final grouping shape)
+## 1. 2.3(b) Filter-virtual wrapping (landed; one plan-size lead)
 
-Filed as a RENDER decision that should be a planner decision. The collapse
-half is a fact of the CTE's final grain, which the optimizer still reshapes
-(below). 2.3(a), the ORDER BY
-`min(leaf)` wrapping, landed; the planner emits it now and
+Filed as a RENDER decision that should be a planner decision. 2.3(a), the
+ORDER BY `min(leaf)` wrapping, landed: the planner emits it, and
 `query_processor._scalar_order_leaves` is the surviving owner. 2.3(c), the
 passthrough-group gate, landed: `MergeNode._resolve` clears `force_group`
-when any output passes a ROLLUP/CUBE/GROUPING SETS row through, and the
-renderer's `_all_grouped_outputs_are_passthrough` / `_has_local_aggregate`
-pair is deleted (0 firings across the full suite, fuzzer and corpus after the
-planner change).
+when any output passes a ROLLUP/CUBE/GROUPING SETS row through.
 
-Filter virtuals are wrapped in `MAX(...)` at render (`dialect/base.py`,
-`render_concept_sql`) in coordination with `execute.CTE.filter_collapses_to_grain`
-and the GROUP BY exclusion in `CTE.group_concepts`, plus
-`_aggregate_over_collapsed_filter` (`dialect/base.py`) and the HAVING
-placement in `CTE.condition_placement`. This is live and
-load-bearing for the `count(<key>)` double-count over a filter virtual whose
-keys sit inside the grain but whose predicate reads non-grain columns.
+The collapse (`MAX(CASE ...)` for a filter virtual whose keys a grouping
+CTE's grain holds but whose predicate reads outside it) has two halves:
 
-**First slice (landed): one owner for the elided CASE.** Whether a filter's
-per-row CASE renders at all is `execute.filter_case_elided`, read by the
-renderer, the collapse and `_has_local_aggregate`. Before, only the renderer
-knew a parent can guarantee the predicate, so the CTE wrapped an elided bare
-column in MAX and grouped by it too
-(`tests/test_filter_guaranteed_by_parent_stays_group_key.py`). The predicate
-arm of `_has_local_aggregate` is deleted: 0 firings over the suite, since
-the planner materializes a filter's predicate inputs in a parent. Each other
-site was switched off alone against the 357 tests the collapse fires in (and
-the 3,524 the elision fires in); every one fails tests, so all are pinned.
-Detail: seam 11 of `docs/query_gen_simplification_audit_2026_10.md`.
+- **The grain half is the planner's (seam 49).** `CTE.collapsed_filters` is
+  decided when the CTE is built, on the planned grain. It is re-decided where
+  the optimizer regroups (`CTE.regroup`) and carried where it folds a child
+  in (`carry_child_state`, the copy merge). `CTE.filter_collapses_to_grain`
+  reads it. Seams 47 and 48 measured why a stamp had gone stale. Seam 49
+  found the cause in the other half: once pushdown moved a guarantee into a
+  parent's HAVING, `filter_case_elided` stopped seeing it.
+- **The WHERE and elision half stays CTE-level on purpose.** Whether the
+  CTE's own WHERE reads the filter, and whether its predicate is guaranteed
+  (`execute.filter_case_elided`, per AND-atom: the CTE's WHERE or an
+  INNER-joined parent's condition), are facts about conditions that
+  predicate pushdown moves after planning. This is the same verdict as the
+  join-key COALESCE (Closed, below).
 
-- **Measured (seam 47): a source stamp goes stale.** A census counts 2,417
-  collapse decisions in 443 tests. A stamp of the rule's grain half,
-  re-decided by `regroup`, disagrees with the live check on 1,121 of them.
-  Answering with it fails 151 row tests
-  (`test_filter_collapse_final_grain.py` is the smallest). Two optimizer
-  rules reshape the planned hosts after planning:
-  - `CollapseSingleParent`'s aggregate merge folds the aggregate into the
-    per-row CTE computing the filter: 844 decisions in 296 tests.
-  - `MergeIrrelevantGroupBy` folds the input-dedup group into the aggregate
-    and sets the grain with no regroup. Every stale stamp is behind it: 914
-    decisions in 832 tests.
-- **Measured and landed (seam 48): the identity fold is the planner's
-  proof.** `MergeIrrelevantGroupBy` fuses 2,307 times in 1,843 tests
-  (`migb_census_plugin.py`). 24 firings took its identity branch, which had
-  a weaker copy of the planner's `is_identity_group` and dropped two dedups
-  the planner had forced, giving wrong rows on a list's repeated element
-  and on an ungrained source. Both now call `grain_utility.rows_identity_at`.
-  2 identity firings remain, in 1 test, and both are real identities.
-- **Open: the `regroup` branch over a collapse host.** The other 2,283
-  firings are a plain dedup over a grouped parent. With the stamp swapped
-  in, 147 tests still fail (151 on `main`). All 147 pass with the rule off,
-  so the planned shape answers them, and every one is a `regroup` fusion.
-  One example is a membership set (`tree_form in (tree_form ? count(tree_id)
-  by city < 3)`): a distinct over a per-`species` collapse, which the
-  fusion re-grains to the filter's value. Next, take one of two routes.
-  Either the planner builds that distinct at its final grain, so the
-  fusion never fires on a collapse host, or the fusion refuses a parent
-  whose collapse the child's grain drops (that costs a CTE in each
-  affected plan; price it with `sqlcap`). Then stamp the collapse where
-  the plan builds it and delete `CTE.filter_collapses_to_grain`'s grain
-  half. Gate on the swap: `STAMP_SWAP=1` must fail no test `main` passes.
-  `CollapseSingleParent`'s aggregate merge (seam 47's 844 decisions)
-  regroups through `CTE.regroup` and left no stale stamp. Risk MEDIUM,
-  confidence MEDIUM.
+The renderer, GROUP BY exclusion (`CTE.group_concepts`), HAVING placement
+(`CTE.condition_placement`) and `_aggregate_over_collapsed_filter` all read
+`filter_collapses_to_grain`. Gate any change to either half with the oracle
+law files (`tests/discovery/test_oracle_*laws.py`): they hold most of the
+collapse decisions in the suite, and `collapse_stamp_shadow_plugin.py`
+shows where the stamp and the final grain disagree.
+
 - **Lead (seam 48): a rowset boundary hides its uniqueness.** In
   `test_rollup_grouping_sets_owner::test_a_folded_group_keeps_its_rollup`,
   `unique_at_declared_grain` refuses a projection over `per_pair`. The
   boundary renames the group's keys (`active` to `per_pair.a`, through
   `local._per_pair_a`), so its declared grain never matches the grain
-  below it. The plan keeps one more CTE than on `main`, with the same
-  rows. Widening the proof also reaches the planner's
-  `is_identity_group`, so it needs its own A/B.
+  below it. The plan keeps one more CTE than before seam 48, with the same
+  rows. Widening the proof also reaches the planner's `is_identity_group`,
+  so it needs its own A/B.
 
 ## 2. 2.1 step 4: the planner owns WHERE-driven join narrowing (landed)
 
