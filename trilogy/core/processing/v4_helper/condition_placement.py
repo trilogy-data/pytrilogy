@@ -1099,8 +1099,8 @@ def _pairs_on_host_grain(
 def _pairs_on_gated_group(
     gid: str, chosen: tuple[str, ...], atom: BoolExpr | None, scope: "_PlacementScope"
 ) -> bool:
-    """A set's filter reads a host's rows, or its condition's aggregates off
-    one group whose rows passed a host and whose grain decides what it shows
+    """A set's filter reads its condition's aggregates off one group whose
+    rows passed a host and whose grain decides what it shows
     (`species ? sum(height) by species < 6`): its rows passed too. Read off
     two (`sum(height) by tree_form - min(height) by species`), or off a group
     finer than none of its rows (`species ? sum(height) by city = 2`), its
@@ -1131,12 +1131,9 @@ def _pairs_on_gated_group(
     )
     memo: dict[str, bool] = {}
     for h in scope.group_graph.predecessors(gid):
-        if h not in buckets:
-            continue
-        if h in chosen and not _emits_group_by(h, buckets):
-            return True
         if not (
-            reads & set(buckets[h].primary_members)
+            h in buckets
+            and reads & set(buckets[h].primary_members)
             and _emits_group_by(h, buckets)
             and not _is_global(buckets[h])
             and _rows_filtered_by(h, chosen, scope, memo)
