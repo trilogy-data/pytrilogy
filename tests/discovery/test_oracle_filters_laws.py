@@ -423,8 +423,6 @@ OPEN: dict[tuple[int, str], str | None] = {
     (12425, "base"): "renders no column",
     (12425, "summary"): "renders no column",
     (112517, "base"): None,
-    # 0.3.538 fixed the other model only
-    (60364, "base"): None,
 }
 
 

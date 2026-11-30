@@ -396,14 +396,14 @@ FOUND_SEEDS = [
     42711,
     # open until 0.3.550: a window off the gate's keys reads gated rows
     3018, 58115,
+    # open until 0.3.551: a set's rows pass the gate its aggregates read past
+    10318,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
     (1210, "base"): "Ambiguous reference to table",
     (1210, "summary"): "Ambiguous reference to table",
-    (10318, "base"): "cannot be related to the query outputs",
-    (10318, "summary"): "cannot be related to the query outputs",
     (16181, "base"): "Missing source CTE",
     (16181, "summary"): "Missing source CTE",
     (18040, "base"): None,
