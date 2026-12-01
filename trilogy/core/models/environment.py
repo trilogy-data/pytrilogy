@@ -6,7 +6,7 @@ import os
 from collections import UserDict, defaultdict
 from collections.abc import ItemsView, Iterable, Iterator, Mapping, ValuesView
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import (
@@ -42,7 +42,6 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.models.author import (
     Concept,
-    ConceptArgs,
     ConceptRef,
     CustomFunctionFactory,
     CustomType,
@@ -919,10 +918,6 @@ def concept_structural_signature(concept: Concept) -> tuple:
             else None
         ),
     )
-
-
-def as_nullable(concept: Concept) -> Concept:
-    return replace(concept, modifiers=[*concept.modifiers, Modifier.NULLABLE])
 
 
 def datasource_structural_signature(datasource: Datasource) -> tuple:
@@ -1813,16 +1808,6 @@ class Environment:
             else None
         )
         signature = concept_structural_signature(concept)
-        if (
-            replaced is not None
-            and replaced != signature
-            and Modifier.NULLABLE not in concept.modifiers
-            and replaced == concept_structural_signature(as_nullable(concept))
-        ):
-            # A binding here already put NULL in this concept's value range;
-            # an import of its declaration cannot take it back out.
-            self.imported.concepts.add(target_key)
-            return
         if replaced is not None and replaced != signature:
             if signature in self.imported.superseded.get(target_key, ()):
                 self.imported.concepts.add(target_key)
@@ -2029,9 +2014,6 @@ class Environment:
             raise FrozenEnvironmentException(
                 "Environment is frozen, cannot add datasource"
             )
-        self.declare_nullable(
-            c.concept.address for c in datasource.columns if c.is_nullable
-        )
         origin = self.declaring_file or self.env_file_path
         if not imported and datasource.declared_in is None and origin:
             datasource.declared_in = str(origin)
@@ -2052,45 +2034,6 @@ class Environment:
             return durable
         self.datasources[datasource.identifier] = datasource
         return datasource
-
-    def _widen_to_nullable(self, address: str) -> bool:
-        concept = self.concepts.data.get(address)
-        if (
-            concept is None
-            or isinstance(concept, UndefinedConcept)
-            or Modifier.NULLABLE in concept.modifiers
-        ):
-            return False
-        self.concepts[address] = as_nullable(concept)
-        origin = self.alias_origin_lookup.get(address)
-        if origin is not None and Modifier.NULLABLE not in origin.modifiers:
-            self.alias_origin_lookup[address] = as_nullable(origin)
-        return True
-
-    def declare_nullable(self, addresses: Iterable[str]) -> None:
-        """Put NULL in each concept's value range, and in the range of every
-        derivation that then can yield it. Nullability is the concept's alone:
-        a `?` column binding is a declaration about its concept, not about
-        the datasource. Concepts are replaced, never mutated - imports share
-        them."""
-        from trilogy.parsing.common import is_nullable_lineage
-
-        pending = [a for a in addresses if self._widen_to_nullable(a)]
-        if not pending:
-            return
-        dependents: dict[str, list[str]] = defaultdict(list)
-        for address, concept in self.concepts.data.items():
-            if isinstance(concept.lineage, ConceptArgs):
-                for ref in concept.lineage.concept_arguments:
-                    dependents[ref.address].append(address)
-        while pending:
-            for address in dependents.get(pending.pop(), ()):
-                derived = self.concepts.data[address]
-                if Modifier.NULLABLE not in derived.modifiers and is_nullable_lineage(
-                    derived.lineage, self
-                ):
-                    self._widen_to_nullable(address)
-                    pending.append(address)
 
     def delete_datasource(
         self,

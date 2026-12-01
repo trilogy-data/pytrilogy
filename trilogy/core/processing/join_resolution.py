@@ -1821,9 +1821,22 @@ def get_modifiers(
     values = provenance(left).values(left_concept)
     if values != provenance(right).values(right_concept):
         return []
+    # NULL is a member only of a concept that declares it. A binding's NULL
+    # on any other is a row with no member, and names nothing to pair.
+    if values and not (
+        left_concept.is_nullable
+        or right_concept.is_nullable
+        or _rollup_key(left_concept, left)
+        or _rollup_key(right_concept, right)
+    ):
+        return []
     if not values and not anchored and not _same_filters(left, right):
         return []
     return [Modifier.NULLABLE]
+
+
+def _rollup_key(concept: BuildConcept, side: DataSource) -> bool:
+    return bool(concept.equivalent_addresses & provenance(side).rollup)
 
 
 def _pairs_solid(

@@ -24,7 +24,7 @@ key customer_id int;
 property customer_id.name string;
 key order_id int;
 property order_id.amount int;
-key bucket string;
+key bucket string?;
 property bucket.target int;
 
 root datasource customers (customer_id: customer_id, name: name)
