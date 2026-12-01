@@ -4055,6 +4055,7 @@ def _pre_merge_parents(
         needed,
         carry_demands or {},
         environment,
+        absorbed,
     )
     if plan is not None and origin is not None:
         _carry_planned_keys(
@@ -4062,8 +4063,9 @@ def _pre_merge_parents(
             origin,
             plan,
             environment,
-            [side_members(parent, origin) or frozenset() for parent in parents],
+            [_held_groups(parent, origin, absorbed) for parent in parents],
         )
+        before = parents
         parents = _project_planned_keys(
             parents,
             origin,
@@ -4071,7 +4073,9 @@ def _pre_merge_parents(
             environment,
             [built[gid] for gid in candidates if built and gid in built],
         )
+        absorbed = _absorbed_by_position(before, parents, absorbed)
         if attrs is not None and rendered is not None:
+            before = parents
             parents = _hold_lookup_sides(
                 parents,
                 attrs,
@@ -4086,6 +4090,7 @@ def _pre_merge_parents(
                     for parent in parents
                 ],
             )
+            absorbed = _absorbed_by_position(before, parents, absorbed)
     # After widening, not before: a parent that has just been handed the join
     # key it was missing needs no bridge.
     if plan is not None and built is not None:
@@ -4109,21 +4114,76 @@ def _pre_merge_parents(
         parents=parents,
         force_join_type=force_join_type,
         preexisting_conditions=preexisting_conditions,
+        gates=(
+            _gate_sides(parents, origin, attrs, absorbed)
+            if origin is not None and attrs is not None
+            else frozenset()
+        ),
         # a region domain hosts its spans' extension rows: preserve it, and
         # the feeder only where it holds a value-NULL key
         host_stitch=any(p.region_spans for p in parents),
         **(
             _planned_join(
                 plan.across(
-                    [side_members(parent, origin) or frozenset() for parent in parents]
+                    [_held_groups(parent, origin, absorbed) for parent in parents]
                 ),
-                {id(parent): side_members(parent, origin) for parent in parents},
+                {
+                    id(parent): (
+                        _held_groups(parent, origin, absorbed)
+                        if side_members(parent, origin) is not None
+                        else None
+                    )
+                    for parent in parents
+                },
             )
             if plan is not None and origin is not None
             else {}
         ),
     )
     return [merged]
+
+
+def _gate_sides(
+    parents: list[StrategyNode],
+    origin: dict[int, str],
+    attrs: dict[str, GroupAttrs],
+    absorbed: Mapping[int, list[StrategyNode]],
+) -> frozenset[int]:
+    """The parents holding only WHERE aggregates' own groups, beside one
+    holding a select-phase group: they gate its rows and add none."""
+    phases = {
+        id(parent): {
+            _gates_alone(attrs[gid]) for gid in _held_groups(parent, origin, absorbed)
+        }
+        for parent in parents
+    }
+    if not any(False in held for held in phases.values()):
+        return frozenset()
+    return frozenset(key for key, held in phases.items() if held == {True})
+
+
+def _gates_alone(group: GroupAttrs) -> bool:
+    """A WHERE aggregate's own group: its rows are every row's groups."""
+    return (
+        _scope_and_phase(group.label)[1] == "condition"
+        and group.derivation in GROUPING_DERIVATIONS
+    )
+
+
+def _absorbed_by_position(
+    before: list[StrategyNode],
+    after: list[StrategyNode],
+    absorbed: dict[int, list[StrategyNode]],
+) -> dict[int, list[StrategyNode]]:
+    """`absorbed` keyed by the nodes a one-for-one rewrite of the parents
+    replaced each survivor with."""
+    if len(before) != len(after):
+        return absorbed
+    return {
+        id(new): absorbed[id(old)]
+        for old, new in zip(before, after)
+        if id(old) in absorbed
+    }
 
 
 def _side_columns(
@@ -4345,18 +4405,21 @@ def _merge_plan(
     needed: set[str] | None,
     carry_demands: Mapping[str, frozenset[str]],
     environment: BuildEnvironment,
+    absorbed: Mapping[int, list[StrategyNode]] | None = None,
 ) -> JoinPlan | None:
     """A consumer's join plan over the groups its row parents came from, with
     the bridges stage 2 elected for it (`GroupAttrs.bridges`) as extras. A
     side merged below the consumer stands for the groups it joins; it takes no
-    bridge, since its own merge joined what pairs them. None when a side is no
-    group's: resolve discovers the keys."""
+    bridge, since its own merge joined what pairs them. A sibling folded into
+    a side is one of its groups: its rows are the side's
+    (`Filters.folded_rows_key_the_side`). None when a side is no group's:
+    resolve discovers the keys."""
     if attrs is None or origin is None or group_graph is None:
         return None
-    member_sets = [side_members(parent, origin) for parent in parents]
-    if any(m is None for m in member_sets):
+    if any(side_members(parent, origin) is None for parent in parents):
         return None
-    sides = [gid for m in member_sets if m is not None for gid in sorted(m)]
+    member_sets = [_held_groups(parent, origin, absorbed or {}) for parent in parents]
+    sides = [gid for m in member_sets for gid in sorted(m)]
     cover = _side_cover(attrs, sides, needed or set(), environment)
     return plan_final_join(
         group_graph,
@@ -7044,6 +7107,15 @@ def _apply_final_conditions(
         + arg_concepts,
         condition_on_merge=bool(arg_nodes),
         combine_existing=False,
+        gates=(
+            frozenset()
+            if _gates_alone(attrs[gid])
+            else frozenset(
+                id(_planned_side(built, g))
+                for g in set(producers.values())
+                if _gates_alone(attrs[g])
+            )
+        ),
         **planned,
     )
 
