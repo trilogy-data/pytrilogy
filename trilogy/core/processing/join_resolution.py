@@ -811,7 +811,10 @@ def _partial_domain_join(
         right_is_dim = bool(right_facts.grain) and right_facts.grain <= keys
         if left_is_dim != right_is_dim:
             fact = right_facts if left_is_dim else left_facts
-            if not keys & fact.value_nullables or partial_keys <= facts.unextended_keys:
+            if (
+                not keys & fact.extent_nullables
+                or partial_keys <= facts.unextended_keys
+            ):
                 return _preserving(right_is_dim)
     return JoinType.FULL
 
