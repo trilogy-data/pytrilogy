@@ -1375,10 +1375,13 @@ class BaseDialect:
         """
         if not address.type.is_program or not isinstance(cte, CTE):
             return None
+        from trilogy.dialect.python_source import speaks_request
         from trilogy.dialect.source_pushdown import request_for_cte
 
         datasource = _cte_datasource(cte)
-        return request_for_cte(cte, datasource) if datasource else None
+        if datasource is None:
+            return None
+        return request_for_cte(cte, datasource, speaks_request(address.location))
 
     def render_table_function(self, address: Address, cte: CTE | None = None) -> str:
         """One call of a table-function address, with each bound column's

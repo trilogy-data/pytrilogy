@@ -33,7 +33,6 @@ use std::sync::Arc;
 
 use arrow::array::RecordBatchReader;
 use arrow::datatypes::{Schema, SchemaRef};
-use clap::Parser;
 
 pub mod adapters;
 pub mod cli;
@@ -47,7 +46,10 @@ pub mod vgi;
 
 pub use adapters::{BatchReader, IntoBatchReader};
 pub use cli::{Cli, Invocation};
-pub use contract::{effective_pushdown, Field, Filter, Op, Sort, SourceRequest, CONTRACT_VERSION};
+pub use contract::{
+    effective_pushdown, Field, Filter, Op, Sort, SourceRequest, ValueType, CONTRACT_FLAG,
+    CONTRACT_VERSION, REQUEST_FLAG,
+};
 pub use error::{Error, Result, ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE};
 pub use sinks::Format;
 
@@ -63,6 +65,7 @@ pub struct Source<F> {
     pushdown: Vec<Field>,
     schema: Option<SchemaRef>,
     watermark: Option<String>,
+    takes_args: bool,
 }
 
 /// Wrap a function so it can be run as a data source.
@@ -76,6 +79,7 @@ where
         pushdown: Vec::new(),
         schema: None,
         watermark: None,
+        takes_args: false,
     }
 }
 
@@ -104,8 +108,22 @@ where
         self
     }
 
+    /// Accept static arguments (`request.args`). Without this, a source handed
+    /// any fails: there is no fallback that could apply them on its behalf.
+    pub fn takes_args(mut self) -> Self {
+        self.takes_args = true;
+        self
+    }
+
     /// Build the reader for an already-parsed invocation, applying the request.
     pub fn resolve(&self, invocation: &Invocation) -> Result<BatchReader> {
+        if !invocation.request.args.is_empty() && !self.takes_args {
+            return Err(Error::contract(format!(
+                "this source takes no static arguments, got {:?}; \
+                 call .takes_args() to receive them",
+                invocation.request.args
+            )));
+        }
         let pushdown = effective_pushdown(&self.pushdown, &invocation.request);
         let handed = invocation.request.withheld(&pushdown);
         let declared = self.schema.clone();
@@ -272,7 +290,15 @@ impl Program {
 
     fn run(self) -> ExitCode {
         if std::env::args().any(|arg| arg == VGI_FLAG) {
-            return self.serve();
+            // A resident gets its static arguments once, ahead of --vgi.
+            let launch = std::env::args().skip(1).take_while(|arg| arg != VGI_FLAG);
+            return match cli::parse_command_line("source".into(), launch.collect()) {
+                Ok(invocation) => self.serve(invocation.request.args),
+                Err(e) => {
+                    report(&e);
+                    ExitCode::from(SCRIPT_ERROR_EXIT_CODE)
+                }
+            };
         }
         let program = std::env::args().next().unwrap_or_else(|| "source".into());
         match self.execute(&program) {
@@ -285,28 +311,39 @@ impl Program {
     }
 
     #[cfg(feature = "vgi")]
-    fn serve(self) -> ExitCode {
-        vgi::serve(self)
+    fn serve(self, args: Vec<String>) -> ExitCode {
+        vgi::serve(self, args)
     }
 
     #[cfg(not(feature = "vgi"))]
-    fn serve(self) -> ExitCode {
+    fn serve(self, _args: Vec<String>) -> ExitCode {
         eprintln!("{VGI_FLAG} needs trilogy-io built with the `vgi` feature");
         ExitCode::from(2)
     }
 
     fn execute(&self, program: &str) -> Result<()> {
-        let invocation = Cli::parse().into_invocation()?;
+        let invocation =
+            cli::parse_command_line(program.to_string(), std::env::args().skip(1).collect())?;
+        if invocation.contract {
+            // Answered before a source is chosen or run: a consumer asks this
+            // to learn what it may send.
+            println!("{}", serde_json::json!({ "contract": CONTRACT_VERSION }));
+            return Ok(());
+        }
         let selected = self.select(invocation.source.as_deref())?;
         if invocation.describe {
             // Deliberately the unnarrowed request: describe reports what the
             // source produces, not what this particular invocation would return.
             let plain = Invocation {
-                request: SourceRequest::default(),
+                request: SourceRequest {
+                    args: invocation.request.args.clone(),
+                    ..SourceRequest::default()
+                },
                 format: invocation.format,
                 output: None,
                 describe: true,
                 source: invocation.source.clone(),
+                contract: false,
             };
             let reader = selected.read(&plain)?;
             let payload = describe::payload(

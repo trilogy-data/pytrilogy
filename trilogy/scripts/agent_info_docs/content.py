@@ -385,7 +385,10 @@ arrow|parquet|csv|json`, `--output`, `--describe`.
 `filters`, `since`, `partition`, or one annotated `SourceRequest`) and your
 function owns it — useful when an API can apply the filter for you. Anything you
 do not declare is applied to your output stream instead, so the flags work
-either way.
+either way. Add `[tool.trilogy]` / `contract = 2` to the script's `# /// script`
+block so Trilogy sends everything in one `--request`: every filter, and the
+datasource's ``file `x.py`('a', 1, mode := 'full')`` arguments, which reach a
+parameter named `args` as `('a', '1', '--mode', 'full')`.
 
 **Inspecting a script:**
 ```bash

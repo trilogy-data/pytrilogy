@@ -21,6 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from trilogy.io.contract import (
+    CONTRACT_FLAG,
+    CONTRACT_VERSION,
+    REQUEST_FLAG,
+    REQUEST_VERSION,
+)
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE, VGI_FAILURE_MARKER
 from trilogy.io.runner import METADATA_PREFIX
 from trilogy.io.sinks import normalize_object_uri, open_uri_sink
@@ -91,10 +97,100 @@ class PythonDatasourceError(RuntimeError):
                 context = f"\n\nScript output:\n{stderr.strip()}"
         else:
             detail = str(cause) if cause else "no output"
+        if REQUEST_FLAG in stderr and not self.reported:
+            # Sent only to a source that declared it reads it, so the
+            # declaration and the trilogy.io the script runs on disagree.
+            context += (
+                f"\n\nThe script did not accept {REQUEST_FLAG}: it declares "
+                f"contract {CONTRACT_VERSION} but runs on an older trilogy.io (or "
+                f"trilogy-io crate). Upgrade it, or remove the declaration."
+            )
         super().__init__(
             f"Python datasource script '{script}' failed "
             f"(exit code {return_code}): {detail}{context}"
         )
+
+
+def _file_stamp(location: str) -> tuple[int, int] | None:
+    try:
+        stat = Path(location).stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+_Stamped = dict[str, tuple[tuple[int, int] | None, int | None]]
+# What each source file said its contract was, as of the stamp it had then: an
+# edited source is read (or asked) again, since the edit may be the upgrade.
+_DECLARED: _Stamped = {}
+_ANSWERED: _Stamped = {}
+
+
+def _remembered(
+    cache: _Stamped, location: str, find: Callable[[str], int | None]
+) -> int | None:
+    key, stamp = str(Path(location).resolve()), _file_stamp(location)
+    known = cache.get(key)
+    if known is None or known[0] != stamp:
+        known = cache[key] = (stamp, find(location))
+    return known[1]
+
+
+# PEP 723's own reference pattern for an inline metadata block.
+_SCRIPT_METADATA = re.compile(r"(?m)^# /// script$\s(?P<content>(^#(| .*)$\s)+)^# ///$")
+
+
+def _read_declared_contract(location: str) -> int | None:
+    import tomllib
+
+    if Path(location).suffix != ".py":
+        return None
+    try:
+        block = _SCRIPT_METADATA.search(Path(location).read_text(encoding="utf-8"))
+        lines = block.group("content").splitlines() if block else []
+        metadata = tomllib.loads("\n".join(line[2:] for line in lines))
+    except (OSError, ValueError):
+        return None
+    declared = metadata.get("tool", {}).get("trilogy", {}).get("contract")
+    return declared if isinstance(declared, int) else None
+
+
+def declared_contract(location: str) -> int | None:
+    """The contract a python script states in its inline metadata
+    (``[tool.trilogy] contract = N``): known without running it."""
+    return _remembered(_DECLARED, location, _read_declared_contract)
+
+
+def ask_contract(location: str) -> int:
+    """Run a source with ``--contract``. Anything but the answer is contract 1,
+    which predates the question."""
+    try:
+        result = subprocess.run(
+            build_script_command(location, CONTRACT_FLAG),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        answer = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, ValueError):
+        return 1
+    version = answer.get("contract") if isinstance(answer, dict) else None
+    return version if isinstance(version, int) else 1
+
+
+def source_contract(location: str) -> int:
+    """The contract a source speaks. A python script declares it, and is never
+    run to ask: one that ignores its arguments would run in full. A binary has
+    no metadata to read, so it is asked, once per version of the file."""
+    if Path(location).suffix == ".py":
+        return declared_contract(location) or 1
+    return _remembered(_ANSWERED, location, ask_contract) or 1
+
+
+def speaks_request(location: str) -> bool:
+    """Whether everything Trilogy sends this source travels in ``--request``."""
+    return source_contract(location) >= REQUEST_VERSION
 
 
 def final_error_line(stderr: str) -> str:

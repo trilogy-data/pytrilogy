@@ -31,7 +31,10 @@ pushdown can change *which* equally-valid rows come back.
 
 from __future__ import annotations
 
+import json
+import math
 import sys
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -42,7 +45,17 @@ from trilogy.core.models.build import (
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.io.contract import OPERATORS, Filter, Sort, SourceRequest
+from trilogy.dialect.python_source import speaks_request
+from trilogy.io.contract import (
+    OPERATORS,
+    REQUEST_FLAG,
+    ContractError,
+    Filter,
+    Sort,
+    SourceRequest,
+    encode_request,
+    typed_value,
+)
 
 # Only the plain directions travel. Every nulls-first/last variant changes which
 # rows survive a LIMIT, and would have to be matched against pyarrow's null
@@ -54,10 +67,9 @@ if TYPE_CHECKING:
     from trilogy.core.models.build import BuildDatasource
     from trilogy.core.models.execute import CTE
 
-# The contract's own operator list, minus the word-spelled ones. A filter is
-# rendered unspaced (``state=CA``) so it survives shell splitting as a single
-# token; ``state like C%`` could not. This is a limit of the wire encoding, not
-# a judgement about which predicates are worth pushing.
+# The operators a plain ``--filter`` can spell. A plain filter is rendered
+# unspaced (``state=CA``) so it survives shell splitting as a single token, which
+# ``state like C%`` could not; the word operators travel only in ``--request``.
 PUSHABLE_OPERATORS = frozenset(
     op for op in OPERATORS if not any(c.isalpha() or c == " " for c in op)
 )
@@ -75,9 +87,13 @@ def runs_through_cmd_exe() -> bool:
     return sys.platform == "win32"
 
 
+# Membership operators take a list; every other operator a single value.
+_LIST_OPERATORS = frozenset({"in", "not in"})
+
+
 def _operator_spelling(operator: ComparisonOperator | str) -> str | None:
     spelling = operator.value if isinstance(operator, ComparisonOperator) else operator
-    return spelling if spelling in PUSHABLE_OPERATORS else None
+    return spelling if spelling in OPERATORS else None
 
 
 def is_transport_safe(rendered: str, through_cmd_exe: bool | None = None) -> bool:
@@ -113,6 +129,73 @@ def _literal(value: Any) -> str | None:
     return None
 
 
+_UNSPELLABLE = object()
+
+
+def _native_value(value: Any) -> Any:
+    """The value a filter carries, or ``_UNSPELLABLE``: one the contract types."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else _UNSPELLABLE
+    if isinstance(value, (bool, int, str, datetime, date)):
+        return value
+    return _UNSPELLABLE
+
+
+def _list_value(right: Any) -> Any:
+    from trilogy.core.models.core import TupleWrapper
+
+    if not isinstance(right, (TupleWrapper, list, tuple)):
+        return _UNSPELLABLE
+    values = [_native_value(v) for v in right]
+    if _UNSPELLABLE in values:
+        return _UNSPELLABLE
+    try:
+        # A list travels under one type; an empty or mixed one has none.
+        typed_value(values)
+    except ContractError:
+        return _UNSPELLABLE
+    return values
+
+
+def _filter_value(op: str, right: Any) -> Any:
+    if op in _LIST_OPERATORS:
+        return _list_value(right)
+    value = _native_value(right)
+    # pyarrow's match_like reads `\` as an escape and DuckDB's LIKE does not,
+    # so the source could drop a row SQL keeps.
+    if op == "like" and not (isinstance(value, str) and "\\" not in value):
+        return _UNSPELLABLE
+    return value
+
+
+def plain_filter(predicate: Filter) -> str | None:
+    """``col<op>value`` when that token reaches the source as exactly this
+    filter: transport-safe, and parsing back to the same column, operator and
+    typed value (a string ``'123'`` would come back as the number 123, a date
+    as a string)."""
+    if predicate.op not in PUSHABLE_OPERATORS or not is_transport_safe(
+        predicate.column
+    ):
+        return None
+    rendered = _literal(predicate.value)
+    if rendered is None or not is_transport_safe(rendered):
+        return None
+    token = f"{predicate.column}{predicate.op}{rendered}"
+    try:
+        return token if Filter.parse(token) == predicate else None
+    except ContractError:
+        return None
+
+
+# A command line is finite: cmd.exe stops at 8191 characters, and base64 adds
+# a third. A filter that does not fit (a long IN list) stays in SQL alone.
+MAX_FILTER_BYTES = 2048
+
+
+def _wire_size(predicate: Filter) -> int:
+    return len(json.dumps(predicate.to_wire()))
+
+
 def _conjuncts(condition: Any) -> list[Any] | None:
     """Flatten a top-level AND, or None if the shape is not a conjunction.
 
@@ -140,7 +223,7 @@ def _column_for(datasource: BuildDatasource, concept: BuildConcept) -> str | Non
 
 
 def _filter_from(
-    comparison: BuildComparison, datasource: BuildDatasource
+    comparison: BuildComparison, datasource: BuildDatasource, encoded: bool
 ) -> Filter | None:
     operator = _operator_spelling(comparison.operator)
     if operator is None:
@@ -151,19 +234,22 @@ def _filter_from(
     if not isinstance(left, BuildConcept) or isinstance(right, BuildConcept):
         return None
     column = _column_for(datasource, left)
-    if column is None or not is_transport_safe(column):
+    if column is None:
         return None
-    rendered = _literal(right)
-    if rendered is None or not is_transport_safe(rendered):
+    value = _filter_value(operator, right)
+    if value is _UNSPELLABLE:
         return None
-    return Filter(column, operator, right)
+    predicate = Filter(column, operator, value)
+    return predicate if encoded or plain_filter(predicate) else None
 
 
 def serialize_condition(
-    condition: Any, datasource: BuildDatasource
+    condition: Any, datasource: BuildDatasource, encoded: bool
 ) -> tuple[tuple[Filter, ...], bool]:
     """``(filters, complete)`` for a condition. ``complete`` means every part
-    of it is carried by ``filters``, which is what a limit may ride on."""
+    of it is carried by ``filters``, which is what a limit may ride on.
+    ``encoded`` is whether the source reads ``--request``; if not, only what a
+    plain flag spells exactly travels."""
     if condition is None:
         return (), True
     conjuncts = _conjuncts(condition)
@@ -171,15 +257,18 @@ def serialize_condition(
         return (), False
     filters: list[Filter] = []
     complete = True
+    budget = MAX_FILTER_BYTES
     for conjunct in conjuncts:
         found = (
-            _filter_from(conjunct, datasource)
+            _filter_from(conjunct, datasource, encoded)
             if isinstance(conjunct, BuildComparison)
             else None
         )
-        if found is None:
+        size = _wire_size(found) if found else 0
+        if found is None or size > budget:
             complete = False
             continue
+        budget -= size
         filters.append(found)
     return tuple(filters), complete
 
@@ -219,9 +308,13 @@ def _limit_is_safe(cte: CTE, condition_complete: bool, order_complete: bool) -> 
     return not cte.joins and not cte.parent_ctes and not cte.group_to_grain
 
 
-def request_for_cte(cte: CTE, datasource: BuildDatasource) -> SourceRequest | None:
+def request_for_cte(
+    cte: CTE, datasource: BuildDatasource, encoded: bool
+) -> SourceRequest | None:
     """The contract request this CTE's own condition, ordering and limit imply."""
-    filters, condition_complete = serialize_condition(cte.condition, datasource)
+    filters, condition_complete = serialize_condition(
+        cte.condition, datasource, encoded
+    )
     sorts, order_complete = serialize_order_by(cte.order_by, datasource)
     if not _limit_is_safe(cte, condition_complete, order_complete):
         # Without the limit an ordering buys the source nothing, and sorting
@@ -234,22 +327,16 @@ def request_for_cte(cte: CTE, datasource: BuildDatasource) -> SourceRequest | No
     return SourceRequest(filters=filters, order_by=sorts, limit=limit)
 
 
-def render_args(request: SourceRequest | None) -> str:
-    """The command line for a request, as the ``uv_run`` macro's ``args``."""
-    if request is None:
-        return ""
+def _plain_args(request: SourceRequest) -> str:
     parts: list[str] = []
     for predicate in request.filters:
-        rendered = _literal(predicate.value)
-        if rendered is None:
-            continue
         # Quoted because the operator glyphs `<` and `>` are redirects to the
         # POSIX shell that runs the shellfs pipe -- unquoted, `--filter id>30`
         # reaches the script as `id` plus a file named `30`. Single quotes, not
         # double: the Windows transport wraps the whole arg string in double
         # quotes for cmd.exe. Column and value are transport-safe, so the token
         # can never carry a quote of its own.
-        parts.append(f"--filter '{predicate.column}{predicate.op}{rendered}'")
+        parts.append(f"--filter '{plain_filter(predicate)}'")
     if request.order_by:
         # Must accompany the limit: without it the source truncates an
         # arbitrary N rows rather than the top N.
@@ -257,3 +344,52 @@ def render_args(request: SourceRequest | None) -> str:
     if request.limit is not None:
         parts.append(f"--limit {request.limit}")
     return " ".join(parts)
+
+
+def render_args(request: SourceRequest | None, encoded: bool) -> str:
+    """The command line for a request, as the ``uv_run`` macro's ``args``:
+    one ``--request`` for a source that reads it, else plain flags (which
+    ``request_for_cte`` limited to what they carry exactly)."""
+    if request is None:
+        return ""
+    if encoded:
+        # Base64url needs no quoting anywhere; see trilogy.io.contract.
+        return f"{REQUEST_FLAG} {encode_request(request)}"
+    return _plain_args(request)
+
+
+def is_plain_arg(token: str) -> bool:
+    """Survives every platform's transport and cannot read as a flag. A
+    negative number stays plain, as a number was never a flag."""
+    flaglike = token.startswith("-") and not _is_number(token)
+    return is_transport_safe(token, through_cmd_exe=True) and not flaglike
+
+
+def _is_number(token: str) -> bool:
+    try:
+        float(token)
+    except ValueError:
+        return False
+    return True
+
+
+def static_arg_tokens(
+    args: Sequence[str], values: Sequence[str], location: str
+) -> tuple[str, ...]:
+    """Static arguments on the command line: in one ``--request`` for a source
+    that reads it, else as plain tokens, whose ``values`` must need no quoting.
+    (``args`` also holds the ``--name`` of each named value.)"""
+    if not args:
+        return ()
+    if speaks_request(location):
+        return (REQUEST_FLAG, encode_request(SourceRequest(args=tuple(args))))
+    unsafe = [value for value in values if not is_plain_arg(value)]
+    if unsafe:
+        raise ContractError(
+            f"Program argument {unsafe[0]!r} for {location} cannot be passed as a "
+            "plain command-line token (it is empty, starts with '-', or holds "
+            "whitespace, quotes, backslashes or shell metacharacters). Declare "
+            "`[tool.trilogy]` `contract = 2` in the script's metadata to send "
+            "it in --request instead."
+        )
+    return tuple(args)

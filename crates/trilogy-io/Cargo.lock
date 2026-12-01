@@ -2015,6 +2015,7 @@ name = "trilogy-io"
 version = "0.3.522"
 dependencies = [
  "arrow",
+ "arrow-cast",
  "clap",
  "parquet",
  "serde",

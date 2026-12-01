@@ -13,6 +13,7 @@ readme = "README.md"
 
 [dependencies]
 arrow = { version = "60", features = ["ipc", "csv", "json", "ffi"] }
+arrow-cast = "60"
 parquet = { version = "60", features = ["arrow"] }
 clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }

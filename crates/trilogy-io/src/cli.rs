@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use clap::Parser;
 
-use crate::contract::{Filter, Sort, SourceRequest};
+use crate::contract::{
+    decode_request, merge_requests, split_static_args, Filter, Sort, SourceRequest,
+};
 use crate::error::{Error, Result};
 use crate::sinks::Format;
 
@@ -26,6 +28,10 @@ pub struct Cli {
     /// Row predicate, repeatable (e.g. --filter 'state in ["CA"]').
     #[arg(long = "filter", value_name = "'col op value'")]
     pub filters: Vec<String>,
+
+    /// A request as base64url JSON, for values a plain flag cannot spell.
+    #[arg(long = "request", value_name = "TOKEN")]
+    pub requests: Vec<String>,
 
     /// Comma-separated sort keys, e.g. 'score:desc,id'.
     #[arg(long = "order-by")]
@@ -50,6 +56,10 @@ pub struct Cli {
     #[arg(long)]
     pub describe: bool,
 
+    /// Print the contract version this source speaks as JSON.
+    #[arg(long)]
+    pub contract: bool,
+
     /// The source to run, for a program that serves several.
     #[arg(long, value_name = "NAME")]
     pub source: Option<String>,
@@ -62,10 +72,13 @@ pub struct Invocation {
     pub output: Option<String>,
     pub describe: bool,
     pub source: Option<String>,
+    pub contract: bool,
 }
 
 impl Cli {
-    pub fn into_invocation(self) -> Result<Invocation> {
+    /// The invocation these flags spell. `args` are static arguments given
+    /// plainly ahead of them.
+    pub fn into_invocation(self, args: Vec<String>) -> Result<Invocation> {
         let mut partition = BTreeMap::new();
         for pair in &self.partition {
             let (key, value) = pair.split_once('=').ok_or_else(|| {
@@ -73,32 +86,46 @@ impl Cli {
             })?;
             partition.insert(key.trim().to_string(), value.trim().to_string());
         }
+        let plain = SourceRequest {
+            limit: self.limit,
+            columns: self.columns.as_deref().map(split_columns),
+            filters: self
+                .filters
+                .iter()
+                .map(|f| Filter::parse(f))
+                .collect::<Result<Vec<_>>>()?,
+            order_by: self
+                .order_by
+                .as_deref()
+                .map(split_columns)
+                .unwrap_or_default()
+                .iter()
+                .map(|s| Sort::parse(s))
+                .collect::<Result<Vec<_>>>()?,
+            since: self.since,
+            partition,
+            args,
+        };
+        let mut parts = vec![plain];
+        for token in &self.requests {
+            parts.push(decode_request(token)?);
+        }
         Ok(Invocation {
-            request: SourceRequest {
-                limit: self.limit,
-                columns: self.columns.as_deref().map(split_columns),
-                filters: self
-                    .filters
-                    .iter()
-                    .map(|f| Filter::parse(f))
-                    .collect::<Result<Vec<_>>>()?,
-                order_by: self
-                    .order_by
-                    .as_deref()
-                    .map(split_columns)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|s| Sort::parse(s))
-                    .collect::<Result<Vec<_>>>()?,
-                since: self.since,
-                partition,
-            },
+            request: merge_requests(parts)?,
             format: self.format,
             output: self.output,
             describe: self.describe,
             source: self.source,
+            contract: self.contract,
         })
     }
+}
+
+/// Parse a command line that may lead with static arguments. Clap reports a
+/// flag it does not know and exits 2, exactly as argparse does.
+pub fn parse_command_line(program: String, argv: Vec<String>) -> Result<Invocation> {
+    let (args, rest) = split_static_args(argv);
+    Cli::parse_from(std::iter::once(program).chain(rest)).into_invocation(args)
 }
 
 fn split_columns(raw: &str) -> Vec<String> {
@@ -116,7 +143,7 @@ mod tests {
     fn parse(args: &[&str]) -> Invocation {
         let mut argv = vec!["source"];
         argv.extend_from_slice(args);
-        Cli::parse_from(argv).into_invocation().unwrap()
+        Cli::parse_from(argv).into_invocation(Vec::new()).unwrap()
     }
 
     #[test]
@@ -163,6 +190,6 @@ mod tests {
     #[test]
     fn rejects_a_partition_without_a_value() {
         let cli = Cli::parse_from(["source", "--partition", "day"]);
-        assert!(cli.into_invocation().is_err());
+        assert!(cli.into_invocation(Vec::new()).is_err());
     }
 }

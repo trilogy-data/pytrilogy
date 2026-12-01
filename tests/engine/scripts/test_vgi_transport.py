@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.engine.scripts.test_script_source import STATIC_ARGS_MODEL
+from tests.engine.scripts.test_script_source import (
+    STATIC_ARGS_MODEL,
+    UNSAFE_ARGS,
+    UNSAFE_STATIC_ARGS_MODEL,
+)
 from tests.vgi_support import (  # noqa: F401
     flush_vgi_workers,
     require_vgi,
@@ -307,6 +311,33 @@ def test_vgi_passes_each_datasource_its_static_args(vgi_executor, bridge: bool):
     assert rows == [("USBEL", "USBOS")]
     assert len(generator._residents) == (0 if bridge else 2)
     assert generator._bridge_attached is bridge
+
+
+@pytest.mark.parametrize("bridge", [False, True], ids=["resident", "bridge"])
+def test_vgi_passes_encoded_static_args(vgi_executor, bridge: bool):
+    vgi_executor.parse_text(UNSAFE_STATIC_ARGS_MODEL)
+    generator = vgi_executor.generator
+    if bridge:
+        for name in ("belfast", "boston"):
+            address = vgi_executor.environment.datasources[name].address
+            key = (address.location, address.static_arg_tokens)
+            generator._not_resident[key] = resident_alias(*key)
+    rows = vgi_executor.execute_text(
+        "select max(belfast_city) -> a, max(boston_city) -> b;"
+    )[-1].fetchall()
+    assert rows == [UNSAFE_ARGS]
+
+
+def test_vgi_sends_a_source_predating_the_envelope_plain_flags_only(
+    vgi_executor, monkeypatch
+):
+    from tests.engine.scripts.test_contract_discovery import MODEL, NORTH
+    from trilogy.dialect import python_source
+
+    monkeypatch.setattr(python_source, "_ANSWERED", {})
+    vgi_executor.parse_text(MODEL)
+    rows = vgi_executor.execute_text(NORTH)[-1].fetchall()
+    assert rows == [(i, "north side") for i in range(0, 40, 2)]
 
 
 def test_a_raw_script_falls_back_to_the_bridge(vgi_executor):

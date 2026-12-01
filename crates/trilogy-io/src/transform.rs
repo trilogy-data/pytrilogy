@@ -251,7 +251,8 @@ fn mask(batch: &RecordBatch, predicate: &Filter) -> Result<BooleanArray> {
             };
             let mut acc: Option<BooleanArray> = None;
             for value in values {
-                let hit = cmp::eq(column, &scalar(&value, column.data_type())?)?;
+                let (column, value) = operands(column, &value)?;
+                let hit = cmp::eq(&column, &value)?;
                 acc = Some(match acc {
                     Some(previous) => or(&previous, &hit)?,
                     None => hit,
@@ -276,18 +277,40 @@ fn mask(batch: &RecordBatch, predicate: &Filter) -> Result<BooleanArray> {
             )?)
         }
         op => {
-            let value = scalar(&predicate.value, column.data_type())?;
+            let (column, value) = operands(column, &predicate.value)?;
             Ok(match op {
-                Op::Eq => cmp::eq(column, &value)?,
-                Op::NotEq => cmp::neq(column, &value)?,
-                Op::Lt => cmp::lt(column, &value)?,
-                Op::LtEq => cmp::lt_eq(column, &value)?,
-                Op::Gt => cmp::gt(column, &value)?,
-                Op::GtEq => cmp::gt_eq(column, &value)?,
+                Op::Eq => cmp::eq(&column, &value)?,
+                Op::NotEq => cmp::neq(&column, &value)?,
+                Op::Lt => cmp::lt(&column, &value)?,
+                Op::LtEq => cmp::lt_eq(&column, &value)?,
+                Op::Gt => cmp::gt(&column, &value)?,
+                Op::GtEq => cmp::gt_eq(&column, &value)?,
                 _ => unreachable!("handled above"),
             })
         }
     }
+}
+
+/// The type a numeric comparison runs in when the column's own would change the
+/// value: `id < 1.5` is not `id < 1`, and 3e9 is not null against an int32.
+fn widened(value: &Value, column: &DataType) -> Option<DataType> {
+    let Value::Number(number) = value else {
+        return None;
+    };
+    if !number.is_i64() {
+        return (column.is_numeric() && !column.is_floating()).then_some(DataType::Float64);
+    }
+    let narrow = column.is_integer() && !matches!(column, DataType::Int64 | DataType::UInt64);
+    narrow.then_some(DataType::Int64)
+}
+
+/// The column and the value in one type, widening the column rather than
+/// narrowing the value.
+fn operands(column: &ArrayRef, value: &Value) -> Result<(ArrayRef, Scalar<ArrayRef>)> {
+    let Some(wide) = widened(value, column.data_type()) else {
+        return Ok((column.clone(), scalar(value, column.data_type())?));
+    };
+    Ok((cast(column, &wide)?, scalar(value, &wide)?))
 }
 
 /// A one-element array of the column's type, built from the JSON value.
@@ -320,4 +343,45 @@ fn scalar(value: &Value, target: &DataType) -> Result<Scalar<ArrayRef>> {
         None => natural,
     };
     Ok(Scalar::new(array))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{Float32Array, Int32Array};
+    use arrow::datatypes::Field;
+
+    fn kept(column: ArrayRef, filter: &str) -> Vec<bool> {
+        let field = Field::new("n", column.data_type().clone(), true);
+        let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![field])), vec![column]).unwrap();
+        let hits = mask(&batch, &Filter::parse(filter).unwrap()).unwrap();
+        hits.iter().map(|hit| hit.unwrap_or(false)).collect()
+    }
+
+    fn ints() -> ArrayRef {
+        Arc::new(Int32Array::from(vec![-2, -1, 0, 1, 2]))
+    }
+
+    #[test]
+    fn a_fractional_value_is_not_truncated_to_an_integer_column() {
+        assert_eq!(kept(ints(), "n < 1.5"), [true, true, true, true, false]);
+        assert_eq!(kept(ints(), "n > -1.5"), [false, true, true, true, true]);
+        assert_eq!(kept(ints(), "n = 1.5"), [false; 5]);
+        assert_eq!(
+            kept(ints(), "n in [1.5, 2]"),
+            [false, false, false, false, true]
+        );
+    }
+
+    #[test]
+    fn a_value_past_the_column_width_still_compares() {
+        assert_eq!(kept(ints(), "n < 3000000000"), [true; 5]);
+        assert_eq!(kept(ints(), "n = 3000000000"), [false; 5]);
+    }
+
+    #[test]
+    fn a_float_column_is_compared_in_its_own_type() {
+        let floats: ArrayRef = Arc::new(Float32Array::from(vec![0.1, 2.0]));
+        assert_eq!(kept(floats, "n = 0.1"), [true, false]);
+    }
 }

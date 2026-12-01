@@ -18,6 +18,7 @@ require_vgi()
 
 from trilogy.dialect import duckdb_vgi
 from trilogy.io import vgi as io_vgi
+from trilogy.io.contract import CONTRACT_VERSION
 
 SCHEMA = pa.schema([("id", pa.int64()), ("name", pa.string())])
 TABLE = pa.table({"id": [1, 2], "name": ["a", "b"]}, schema=SCHEMA)
@@ -160,7 +161,7 @@ def test_resident_reports_a_failure_to_start_a_scan(monkeypatch):
     assert error.reported == {
         "type": "ConnectionError",
         "message": "upstream down",
-        "contract": 1,
+        "contract": CONTRACT_VERSION,
         "retryable": True,
     }
 
@@ -182,11 +183,11 @@ def test_resident_reports_a_failure_mid_scan():
 
 def test_resident_rejects_unparseable_arguments():
     with pytest.raises(ValueError, match="invalid source arguments"):
-        io_vgi.resolve_args(lambda: TABLE, None, None, "--no-such-flag")
+        io_vgi.resolve_args(lambda: TABLE, None, None, (), "--no-such-flag")
 
 
 def test_resident_resolves_like_a_one_shot_run():
-    reader = io_vgi.resolve_args(lambda: TABLE, None, None, "--limit 1")
+    reader = io_vgi.resolve_args(lambda: TABLE, None, None, (), "--limit 1")
     assert reader.read_all().to_pylist() == [{"id": 1, "name": "a"}]
 
 

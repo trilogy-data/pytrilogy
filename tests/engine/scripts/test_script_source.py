@@ -1,3 +1,5 @@
+import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -312,31 +314,77 @@ def test_each_datasource_receives_its_own_static_args():
     assert rows == [("USBEL", "USBOS")]
 
 
-@pytest.mark.parametrize(
-    "literal",
-    ["''", "'a b'", '"it\'s"', """'x" & whoami & "'""", "'a|b'", "'$HOME'", "'%PATH%'"],
-)
-def test_file_args_needing_quoting_are_rejected(literal: str):
-    from trilogy.parsing.v2.model import HydrationError
+UNSAFE_ARGS = ("it's 50% & $HOME | x", "--looks-like-a-flag")
 
+UNSAFE_STATIC_ARGS_MODEL = f"""
+key belfast_city string;
+key boston_city string;
+
+datasource belfast (city: belfast_city)
+grain (belfast_city)
+file `./declared_args_source.py#cities`("{UNSAFE_ARGS[0]}");
+
+datasource boston (city: boston_city)
+grain (boston_city)
+file `./declared_args_source.py#cities`('{UNSAFE_ARGS[1]}');
+"""
+
+
+def test_static_args_no_shell_passes_intact_reach_a_declared_script():
     executor = python_source_executor()
-    with pytest.raises(HydrationError, match="cannot be passed on a command line"):
-        executor.parse_text(
-            "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py`({literal});"
-        )
+    executor.parse_text(UNSAFE_STATIC_ARGS_MODEL)
+    rows = executor.execute_text(
+        "select max(belfast_city) -> a, max(boston_city) -> b;"
+    )[-1].fetchall()
+    assert rows == [UNSAFE_ARGS]
 
 
-@pytest.mark.parametrize("literal", ["'--vgi'", "'-x'"])
-def test_file_args_reading_as_flags_are_rejected(literal: str):
-    from trilogy.parsing.v2.model import HydrationError
+UNSAFE_VALUES = ["", "a b", "it's", "x' & whoami & '", "a|b", "$HOME", "%PATH%", "-x"]
 
+
+def _address(executor, script: str, value: str):
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        f"file `./{script}`({json.dumps(value)}, mode := 'full');"
+    )
+    return executor.environment.datasources["d"].address
+
+
+@pytest.mark.parametrize("value", UNSAFE_VALUES)
+def test_file_args_no_shell_passes_intact_travel_encoded(value: str):
+    from trilogy.io.contract import SourceRequest, encode_request
+    from trilogy.io.runner import parse_args
+
+    address = _address(python_source_executor(), "declared_args_source.py", value)
+    args = (value, "--mode", "full")
+    token = encode_request(SourceRequest(args=args))
+    assert address.static_arg_tokens == ("--request", token)
+    assert parse_args(shlex.split(address.source_args)).request.args == args
+
+
+@pytest.mark.parametrize("value", UNSAFE_VALUES)
+def test_file_args_no_shell_passes_intact_need_a_declared_contract(value: str):
+    from trilogy.io.errors import ContractError
+
+    address = _address(python_source_executor(), "fib.py", value)
+    with pytest.raises(ContractError, match="contract = 2"):
+        _ = address.static_arg_tokens
+
+
+def test_named_file_args_travel_plain_to_an_undeclared_script():
+    address = _address(python_source_executor(), "fib.py", "USBEL")
+    assert address.static_arg_tokens == ("USBEL", "--mode", "full")
+
+
+def test_args_that_join_alike_are_still_distinct_assets():
     executor = python_source_executor()
-    with pytest.raises(HydrationError, match="would be read as a flag"):
-        executor.parse_text(
-            "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py`({literal});"
-        )
+    executor.parse_text(
+        "key id int;\n"
+        "datasource one (id: id) grain (id) file `./fib.py`('a b');\n"
+        "datasource two (id: id) grain (id) file `./fib.py`('a', 'b');"
+    )
+    sources = executor.environment.datasources
+    assert sources["one"].safe_address != sources["two"].safe_address
 
 
 def test_negative_numbers_are_valid_file_args():

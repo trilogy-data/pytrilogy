@@ -1,6 +1,7 @@
 import pyarrow as pa
 import pytest
 
+from trilogy.io.contract import CONTRACT_VERSION
 from trilogy.io.describe import datasource_stub, payload, trilogy_type
 
 TYPES = [
@@ -58,7 +59,7 @@ def test_datasource_stub_of_a_columnless_schema_has_an_empty_grain():
 
 def test_payload_reports_schema_pushdown_and_a_stub():
     result = payload(SCHEMA, ("limit", "filters"), "x.py")
-    assert result["contract"] == 1
+    assert result["contract"] == CONTRACT_VERSION
     assert result["schema"] == [
         {"name": "id", "type": "bigint", "nullable": True},
         {"name": "state", "type": "string", "nullable": True},

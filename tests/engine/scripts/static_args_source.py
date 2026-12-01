@@ -9,14 +9,12 @@
 # ///
 """Fixture echoing its static argument (``file `x.py`('a')``) as a column."""
 
-import sys
-
 from trilogy.io import run
 
+
+def cities(args: tuple[str, ...]) -> list[dict]:
+    return [{"city": args[0]}]
+
+
 if __name__ == "__main__":
-    city, *rest = sys.argv[1:]
-
-    def cities() -> list[dict]:
-        return [{"city": city}]
-
-    raise SystemExit(run({"cities": cities}, argv=rest))
+    raise SystemExit(run({"cities": cities}))

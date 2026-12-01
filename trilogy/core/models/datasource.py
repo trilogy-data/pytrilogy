@@ -1,5 +1,6 @@
 import copy
 import glob as glob_module
+import shlex
 from collections.abc import ItemsView, ValuesView
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -197,8 +198,8 @@ class AddressArgument:
     name: str | None = None
 
 
-# Splits a program's static arguments off its path in ``safe_address``. ``|`` is
-# rejected in arguments and illegal in Windows file names.
+# Splits a program's static arguments off its path in ``safe_address``. No
+# argument token contains ``|`` (it is encoded), and Windows file names cannot.
 SCRIPT_ARGS_SEPARATOR = " | "
 
 
@@ -245,15 +246,23 @@ class Address:
 
     @property
     def static_args(self) -> tuple[str, ...]:
-        """``script_args`` as command-line tokens, a named one as ``--name value``.
-        Parsing admits only values that need no quoting
-        (``source_pushdown.is_transport_safe``)."""
+        """``script_args`` as the strings the program receives, a named one as
+        ``--name value``. Also the source's identity, whatever carries them."""
         tokens: list[str] = []
         for arg in self.script_args:
             if arg.name:
                 tokens.append(f"--{arg.name}")
             tokens.append(self.argument_token(arg.value))
         return tuple(tokens)
+
+    @property
+    def static_arg_tokens(self) -> tuple[str, ...]:
+        """``static_args`` on the command line: in one ``--request`` for a
+        source that reads it, else plain."""
+        from trilogy.dialect.source_pushdown import static_arg_tokens
+
+        values = [self.argument_token(a.value) for a in self.script_args]
+        return static_arg_tokens(self.static_args, values, self.location)
 
     @property
     def source_selector(self) -> str:
@@ -263,7 +272,7 @@ class Address:
     @property
     def source_args(self) -> str:
         """The command line this address runs its program with."""
-        return " ".join(filter(None, [*self.static_args, self.source_selector]))
+        return " ".join(filter(None, [*self.static_arg_tokens, self.source_selector]))
 
     @property
     def is_query(self):
@@ -610,7 +619,9 @@ class Datasource(HasUUID, Namespaced):
             if self.address.source_name:
                 address = f"{address}#{self.address.source_name}"
             if self.address.script_args:
-                args = " ".join(self.address.static_args)
+                # Quoted, so ('a b') and ('a', 'b') differ; plain either way, so
+                # the asset is the same whether its args travel encoded or not.
+                args = shlex.join(self.address.static_args)
                 address = f"{address}{SCRIPT_ARGS_SEPARATOR}{args}"
             return address
         return self.address

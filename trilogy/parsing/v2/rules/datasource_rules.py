@@ -386,15 +386,13 @@ def file_path_list_node(
 # Flags the io contract owns; a named argument cannot shadow one.
 _CONTRACT_FLAGS = frozenset(
     {"limit", "columns", "filter", "order_by", "since", "partition", "format"}
-    | {"output", "describe", "source", "vgi"}
+    | {"output", "describe", "source", "vgi", "request", "contract", "help"}
 )
 
 
 def _script_arguments(
     node: SyntaxNode, hydrate: HydrateFunction
 ) -> list[AddressArgument]:
-    from trilogy.dialect.source_pushdown import is_transport_safe
-
     arguments = [_address_argument(a, hydrate) for a in node.children]
     named = False
     for arg in arguments:
@@ -411,23 +409,6 @@ def _script_arguments(
         if named and arg.name is None:
             raise fail(node, "A positional argument cannot follow a named one")
         named = named or arg.name is not None
-        token = Address.argument_token(arg.value)
-        # Every platform's rule, not this one's: a model must parse everywhere.
-        if not is_transport_safe(token, through_cmd_exe=True):
-            raise fail(
-                node,
-                f"Program argument {token!r} cannot be passed on a command "
-                "line: it must be non-empty, with no whitespace, quotes, "
-                "backslashes or shell metacharacters",
-            )
-        # A string reading as a flag would reach the program as one, e.g. the
-        # contract's own `--vgi`; a negative number is still just a number.
-        if isinstance(arg.value, str) and arg.value.startswith("-"):
-            raise fail(
-                node,
-                f"Program argument {arg.value!r} would be read as a flag: "
-                "a string argument cannot start with '-'",
-            )
     return arguments
 
 

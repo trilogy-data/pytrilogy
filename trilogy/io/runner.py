@@ -14,7 +14,7 @@ import re
 import sys
 import traceback
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pyarrow as pa
@@ -22,13 +22,17 @@ import pyarrow as pa
 from trilogy.io import describe as describe_module
 from trilogy.io.adapters import to_reader
 from trilogy.io.contract import (
+    CONTRACT_FLAG,
     CONTRACT_VERSION,
+    REQUEST_FLAG,
     SourceRequest,
+    accepts_args,
     apply,
     bind,
     effective_pushdown,
     pushdown_parameters,
     request_from_strings,
+    split_static_args,
 )
 from trilogy.io.errors import (
     ERROR_PREFIX,
@@ -76,6 +80,7 @@ class Invocation:
     output: str | None
     describe: bool
     source: str | None = None
+    contract: bool = False
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -91,6 +96,14 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         dest="filters",
         metavar="'col op value'",
         help="row predicate, repeatable (e.g. --filter 'state in [\"CA\"]')",
+    )
+    parser.add_argument(
+        REQUEST_FLAG,
+        action="append",
+        default=[],
+        dest="requests",
+        metavar="TOKEN",
+        help="a request as base64url JSON, for values a plain flag cannot spell",
     )
     parser.add_argument(
         "--order-by",
@@ -118,28 +131,44 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         help="print this source's schema and pushdown support as JSON",
     )
     parser.add_argument(
+        CONTRACT_FLAG,
+        action="store_true",
+        help="print the contract version this source speaks as JSON",
+    )
+    parser.add_argument(
         "--source", help="which source to run, for a program that serves several"
     )
     return parser
 
 
 def parse_args(
-    argv: Sequence[str] | None = None, prog: str | None = None
+    argv: Sequence[str] | None = None,
+    prog: str | None = None,
+    static_args: Sequence[str] = (),
 ) -> Invocation:
-    parsed = build_parser(prog).parse_args(argv)
+    """``argv`` may lead with static arguments; ``static_args`` supplies them
+    instead for a resident worker, which received them when it started."""
+    leading, rest = split_static_args(sys.argv[1:] if argv is None else argv)
+    parsed = build_parser(prog).parse_args(rest)
+    request = request_from_strings(
+        limit=parsed.limit,
+        columns=parsed.columns,
+        filters=parsed.filters,
+        order_by=parsed.order_by,
+        since=parsed.since,
+        partition=parsed.partition,
+        requests=parsed.requests,
+        args=leading,
+    )
+    if not request.args:
+        request = replace(request, args=tuple(static_args))
     return Invocation(
-        request=request_from_strings(
-            limit=parsed.limit,
-            columns=parsed.columns,
-            filters=parsed.filters,
-            order_by=parsed.order_by,
-            since=parsed.since,
-            partition=parsed.partition,
-        ),
+        request=request,
         fmt=Format(parsed.fmt),
         output=parsed.output,
         describe=parsed.describe,
         source=parsed.source,
+        contract=parsed.contract,
     )
 
 
@@ -173,6 +202,11 @@ def resolve(
     watermark: Any | None = None,
 ) -> pa.RecordBatchReader:
     """Call the source function and shape its output to the request."""
+    if invocation.request.args and not accepts_args(fn):
+        raise ContractError(
+            f"this source takes no static arguments, got {list(invocation.request.args)}; "
+            "declare an `args` parameter to receive them"
+        )
     pushdown = effective_pushdown(pushdown_parameters(fn), invocation.request)
     reader = to_reader(fn(**bind(fn, invocation.request, pushdown)), schema)
     reader = apply(reader, invocation.request, pushdown)
@@ -261,16 +295,26 @@ def run(
         # one-shot path must stay as cheap as it is.
         from trilogy.io.vgi import serve
 
-        serve(fn, schema=schema, watermark=watermark)
+        # A resident gets its static arguments once, ahead of --vgi.
+        static = parse_args(args[: args.index(VGI_FLAG)]).request.args
+        serve(fn, schema=schema, watermark=watermark, static_args=static)
         return 0
     try:
         invocation = parse_args(argv)
+        if invocation.contract:
+            # Answered before a source is chosen or run: a consumer asks this
+            # to learn what it may send.
+            print(contract_report())
+            return 0
         selected = select(fn, invocation.source, schema, watermark)
         if invocation.describe:
             # Deliberately the unnarrowed request: describe reports what the
             # source produces, not what this particular invocation would return.
             reader = to_reader(
-                selected.fn(**bind(selected.fn, SourceRequest())), selected.schema
+                selected.fn(
+                    **bind(selected.fn, SourceRequest(args=invocation.request.args))
+                ),
+                selected.schema,
             )
             print(
                 json.dumps(
@@ -295,6 +339,11 @@ def run(
     except BaseException as e:
         _report(e)
         return SCRIPT_ERROR_EXIT_CODE
+
+
+def contract_report() -> str:
+    """What ``--contract`` prints; the rust crate prints the same bytes."""
+    return json.dumps({"contract": CONTRACT_VERSION}, separators=(",", ":"))
 
 
 def error_report(error: BaseException) -> str:
