@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from weakref import ReferenceType, ref
 
-from trilogy.core.enums import Purpose
 from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build import (
     BuildConcept,
@@ -276,19 +275,13 @@ def nulls_are_values(
     concept: BuildConcept,
     side: DataSource,
     _seen: frozenset[str] = frozenset(),
-    members_only: bool = False,
 ) -> bool:
     """Whether the NULLs this side carries for ``concept`` are VALUES (a `?`
     column, a nullable derivation, a nullable input to a null-propagating
     expression, a ROLLUP grouping key) rather than pure outer-join extension.
 
     Outer-join extension means absent: there is no row on that side, so no
-    key. Pairing that against a real NULL group cross-joins the two.
-
-    ``members_only`` asks the narrower question a pairing does: whether the
-    NULL is a member of the concept. A `?` binding of a concept that declares
-    no NULL is a row with no member: a value here (it drives extent), but
-    nothing a NULL on another source equals."""
+    key. Pairing that against a real NULL group cross-joins the two."""
     if concept.is_nullable:
         return True
     # Argument chains on one source can be mutually recursive; a repeat visit
@@ -299,7 +292,7 @@ def nulls_are_values(
     equivalent = concept.equivalent_addresses
     if isinstance(side, BuildDatasource):
         # Column-level `?` is the only value-NULL source on a physical table.
-        return not members_only and side_nullable(concept, side)
+        return side_nullable(concept, side)
     # A grouping-set NULL is padding too, but a twin-rollup partner pads the
     # same key, so it stays pairable here; get_join_type handles the mismatch.
     if equivalent & provenance(side).rollup:
@@ -309,14 +302,7 @@ def nulls_are_values(
         # Nothing upstream to attribute the NULL to; stay conservative rather
         # than call an unexplained nullability extension.
         return True
-    if any(
-        (
-            nulls_are_values(concept, p, members_only=True)
-            if members_only
-            else provenance(p).values(concept)
-        )
-        for p in carriers
-    ):
+    if any(provenance(p).values(concept) for p in carriers):
         return True
     if not propagates_argument_nulls(concept):
         return False
@@ -324,42 +310,8 @@ def nulls_are_values(
     if not args:
         return False
     return any(
-        (args & nc.equivalent_addresses)
-        and nulls_are_values(nc, side, seen, members_only)
+        (args & nc.equivalent_addresses) and nulls_are_values(nc, side, seen)
         for nc in side.nullable_concepts
-    )
-
-
-def _row_identity(table: BuildDatasource) -> frozenset[str]:
-    """What a row of `table` is: its grain, a unique property read as the key
-    it names."""
-    by_address = {c.concept.address: c.concept for c in table.columns}
-    out: set[str] = set()
-    for address in table.grain.components:
-        concept = by_address.get(address)
-        if concept and concept.purpose == Purpose.UNIQUE_PROPERTY and concept.keys:
-            out |= concept.keys
-        else:
-            out.add(address)
-    return frozenset(out)
-
-
-def optional_bindings(
-    concept: BuildConcept, side: DataSource
-) -> frozenset[frozenset[str]]:
-    """The rows under `side` whose `?` binding of `concept` it reads, by what
-    a row is. Their NULLs name no member: the same rows wherever they are
-    read, from one table or from two at one grain."""
-    if isinstance(side, BuildDatasource):
-        if side_nullable(concept, side):
-            return frozenset({_row_identity(side)})
-        return frozenset()
-    return frozenset().union(
-        *(
-            optional_bindings(concept, p)
-            for p in side.datasources
-            if _side_outputs(concept, p)
-        )
     )
 
 

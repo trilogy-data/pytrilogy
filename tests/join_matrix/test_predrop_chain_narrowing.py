@@ -50,7 +50,7 @@ query '''select 3 k, 999 cv''';
 # nullable-key variant: NULL is a valid member; null-safe equality must pair
 # the NULL groups, and narrowing must not drop them.
 MODEL_NULLABLE = """
-key k int?;
+key k int;
 property k.b_val int;
 datasource bsrc (k: k, v: b_val) grain (k)
 query '''select 1 k, 10 v union all select 2, 20 union all select 3, 30''';

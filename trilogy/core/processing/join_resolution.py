@@ -60,8 +60,6 @@ from trilogy.core.processing.condition_utility import (
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
 from trilogy.core.processing.null_provenance import (
-    nulls_are_values,
-    optional_bindings,
     provenance,
     side_nullable,
 )
@@ -1822,17 +1820,6 @@ def get_modifiers(
     assert left is not None and right is not None
     values = provenance(left).values(left_concept)
     if values != provenance(right).values(right_concept):
-        return []
-    # NULL is a member only of a concept that declares it. A binding's NULL
-    # on any other is a row with no member: it pairs with itself (the same
-    # table's rows, read twice), never with another table's.
-    if (
-        values
-        and not nulls_are_values(left_concept, left, members_only=True)
-        and not nulls_are_values(right_concept, right, members_only=True)
-        and optional_bindings(left_concept, left)
-        != optional_bindings(right_concept, right)
-    ):
         return []
     if not values and not anchored and not _same_filters(left, right):
         return []

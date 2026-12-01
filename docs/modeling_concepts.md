@@ -51,7 +51,7 @@ The pin depends only on the select's keys: an order-grain output beside it
 reads already cover, so the customer without an order keeps `false`
 (`Pin.projection_invariant`).
 
-## NULL is a member only where the concept says so
+## Two places to write `?`
 
 Whether NULL is in a concept's range is the concept's to say, once:
 
@@ -60,27 +60,28 @@ key region string?;          # NULL is a region
 key customer_id int;         # no customer is NULL
 ```
 
+A concept that declares `?` may be NULL in every datasource that binds it, a
+dimension's key column included.
+
 A datasource binding says two other things, both about its own rows. `~`
 says the rows hold a subset of the concept's members. `?` says some rows hold
 none: `?customer_id` on a fact of sales with guest checkouts is complete (every
 customer buys) and still has rows naming no customer; `~?customer_id` is a
-subset with such rows. Neither widens the concept. A binding of a concept that
-declares `?` may hold NULL without saying so.
+subset with such rows. Neither widens the concept: `customer_id` stays
+non-null, and so does the customer dimension's key, which is what lets the
+planner join a fact to it with plain `=` and narrow an outer join to it.
 
-The difference shows when two tables are joined on the key. A NULL of a
-concept that declares it is one member, so two tables' NULL groups are the
-same group and pair (`is not distinct from`). A NULL that only a `?` binding
-allows names no member: it pairs with the same table's own rows (one fact
-aggregated twice still lines its NULL group up) and never with another
-table's. With `returns` and `payments` both binding `?customer_id`,
+Rows that name no member are still one group per key. With `returns` and
+`payments` both binding `?customer_id`,
 
 ```
 select customer_id, sum(returns.amount) as returned, sum(payments.amount) as paid;
 ```
 
-gives one row per customer, one row of returns that name no customer, and one
-of payments that name none. Declare `key customer_id int?` and the last two
-are one row: the unknown customer.
+gives one row per customer and one row for the returns and payments that name
+none, as it would if both facts were one table: a select has one row per value
+of its grain, and grouping the stored result again could not keep two NULL
+rows apart.
 
 ## Windows run over their operand's rows
 

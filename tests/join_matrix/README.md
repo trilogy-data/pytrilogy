@@ -55,10 +55,6 @@ those relations keep their preserving FULL.
   than drop. The former derived-LEFT-zip xfails dissolved with the flip (the
   scan-level nullability stamp for computed BASIC keys keeps the zip
   null-safe, so narrowing to INNER stays row-identical).
-- Null-safe binding needs NULLs that are MEMBERS of the key: the concept
-  declares `?` (`key k int?`), or both sides read the same table's `?`
-  binding. Two tables' `?` bindings of a concept that declares no NULL name no
-  member and stay apart (`optional_bindings`, `docs/modeling_concepts.md`).
 - Null-safe binding needs NULLs that are VALUES on both sides. A NULL a side
   carries only because an outer join extended it is absence, not a key, and
   pairing it against a real NULL group cross-joins the two (q30: 311 padded

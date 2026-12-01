@@ -24,7 +24,7 @@ key customer_id int;
 property customer_id.name string;
 key order_id int;
 property order_id.amount int;
-key bucket string?;
+key bucket string;
 property bucket.target int;
 
 root datasource customers (customer_id: customer_id, name: name)
@@ -68,7 +68,7 @@ query '''{_ORDER_ROWS}''';
 """).replace(" union all\nselect 3, 'cat'", "")
 
 _CHANNELS = """
-key channel string?;
+key channel string;
 property channel.fee int;
 
 root datasource channels (channel: ?channel, fee: fee)

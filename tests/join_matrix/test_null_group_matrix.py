@@ -52,7 +52,7 @@ def _source(name: str, rows: list[tuple[int | None, int]]) -> str:
 
 def _model(left: list, right: list, lb: str, rb: str, dimension: bool) -> str:
     model = f"""
-key k int?;
+key k int;
 key l_id int;
 property l_id.l_val int;
 datasource lf (i: l_id, k: {BINDINGS[lb]}, v: l_val) grain (l_id)

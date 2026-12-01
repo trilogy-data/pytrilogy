@@ -1,8 +1,9 @@
-"""NULL is a member of a key only where the concept declares it.
+"""`?` on a concept and `?` on a binding say different things.
 
-A `?` binding says some of a table's rows name no member. Those rows pair
-with the same table's own (one fact aggregated twice), never with another
-table's; a concept that declares `?` makes every NULL the one member."""
+On the concept, NULL is in its range wherever it is bound. On a binding, some
+of that table's rows name no member: the concept and its other bindings stay
+non-null, and the rows naming none are still one group per key, from one table
+or from two."""
 
 import pytest
 
@@ -49,17 +50,11 @@ def _rows(query: str, key_type: str, fact: str, dimension: str = "") -> list[tup
     return sorted_rows(executor, query)
 
 
-@pytest.mark.parametrize("fact", ["?", "~?"])
-def test_two_tables_optional_rows_stay_apart(fact: str):
-    rows = _rows(TWO_FACTS, "int", fact)
-    assert (None, 15, None) in rows and (None, None, 50) in rows
-    assert (1, 5, 100) in rows
-    assert not any(row[0] is None and None not in row[1:] for row in rows)
-
-
-@pytest.mark.parametrize("fact", ["?", "~?", "", "~"])
-def test_a_declared_null_is_one_member_across_tables(fact: str):
-    rows = _rows(TWO_FACTS, "int?", fact)
+@pytest.mark.parametrize(
+    "key_type,fact", [("int", "?"), ("int", "~?"), ("int?", "?"), ("int?", "")]
+)
+def test_rows_naming_no_member_are_one_group_across_tables(key_type: str, fact: str):
+    rows = _rows(TWO_FACTS, key_type, fact)
     assert (None, 15, 50) in rows and (1, 5, 100) in rows
     assert len([row for row in rows if row[0] is None]) == 1
 
@@ -80,3 +75,12 @@ def test_an_optional_binding_does_not_widen_its_concept():
     assert [c.address for c in build.datasources["returns"].nullable_concepts] == [
         "local.customer_id"
     ]
+
+
+def test_a_non_null_key_joins_its_dimension_plainly():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(MODEL.format(key_type="int", fact="?", dimension=""))
+    sql = executor.generate_sql("where name = 'ann' select return_id, returned;")[-1]
+    joins = [line.strip() for line in sql.splitlines() if " JOIN " in line]
+    assert len(joins) == 1 and joins[0].startswith("INNER JOIN"), sql
+    assert "is not distinct from" not in sql

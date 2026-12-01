@@ -38,7 +38,7 @@ select 10 i union all select 20 i
 """
 
 CUSTOMER = """
-key customer_sk int?;
+key customer_sk int;
 datasource customers (c: customer_sk) grain (customer_sk)
 query '''
 select 1 c union all select 2 c union all select 3 c
