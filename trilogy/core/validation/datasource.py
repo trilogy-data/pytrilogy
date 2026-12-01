@@ -548,7 +548,7 @@ def validate_null_member_held(
     datasource: BuildDatasource,
     env: Environment,
     build_env: BuildEnvironment,
-    exec: Executor | None,
+    exec: Executor,
 ) -> list[ValidationTest]:
     """A key that declares `?` has NULL in its domain, and a complete binding
     claims the whole domain: the planner joins two such bindings INNER on that
@@ -571,17 +571,6 @@ def validate_null_member_held(
             condition=null_violation_condition([concept]),
             limit=1,
         )
-        if exec is None:
-            results.append(
-                ValidationTest(
-                    raw_query=query,
-                    check_type=ExpectationType.ROWCOUNT,
-                    expected="1",
-                    result=None,
-                    ran=False,
-                )
-            )
-            continue
         sql = exec.generate_sql(query)[-1]
         error = None
         if not exec.execute_raw_sql(sql).fetchmany(1):
