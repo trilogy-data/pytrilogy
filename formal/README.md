@@ -3012,6 +3012,25 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`filters` to 580,000** (0.3.553). On main seeds 540,000-580,000 (80,000
+  queries) hold 6 wrong answers, 1 raise and 2 invalid; the round fixes the 6
+  (547660, 554244, 570362) and breaks none, joins -1, CTEs +32, scans and
+  summary reads unchanged. On a 1-in-12 sample of 0-540,000 (90,000
+  queries) it fixes 382884 (base) and breaks none, joins unchanged, CTEs +61.
+  - A blend between suppliers that a bridge already pairs on identity is
+    dropped: the by-species and by-form groups met on a filtered value NULL
+    everywhere, every species to every form (`bridged_blend_pairs_through_bridge`,
+    554244).
+  - A sibling folded into a side whose rows are finer than the side's keys
+    counts as the side's own: B's Acer read A's minimum when the fold paired
+    on `species` alone (`folded_rows_key_the_side`, 570362). Counting every
+    folded sibling cost joins on 541084, 541506, 548077 and 576414; only a
+    fold with finer content grain (a filter's, not the select's) counts.
+  - Groups computed only for the WHERE (condition-phase aggregates) never keep
+    a row of their own: outer-joined beside the select's rows, `sum(height)
+    by species is null` held on their padding and brought back a city the
+    WHERE drops (`gate_group_keeps_no_row`, 547660). `_cap_gate_joins` caps
+    RIGHT and FULL joins onto a gate, at aggregate merges and at FINAL.
 - **`filters` to 540,000** (0.3.552). On main seeds 500,000-540,000 (80,000
   queries) hold 19 wrong answers and 4 raises; the round fixes 11 (527117,
   528309, 529221, 531905, 532925, 539591) and breaks none, joins +6, CTEs,

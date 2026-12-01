@@ -1113,9 +1113,7 @@ class MergeNode(StrategyNode):
             f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
         )
         _cap_lookup_joins(joins, lookup_keys - row_keys)
-        _cap_gate_joins(
-            joins, gate_keys - {k for k in row_keys if k not in gate_keys}
-        )
+        _cap_gate_joins(joins, gate_keys - {k for k in row_keys if k not in gate_keys})
         if self.planned_join_types is not None:
             keep_planned_join_types(
                 joins,
