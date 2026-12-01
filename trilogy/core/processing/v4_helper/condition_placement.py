@@ -1218,7 +1218,9 @@ def _content_hosted(
     # name one to one (`tree_form ? ...` keyed by `species` over a by-species
     # host); keys naming no host's groups name rows that never passed (260615)
     on_host_groups = any(
-        h in scope.buckets and _names_groups(keys, scope.buckets[h], scope)
+        h in scope.buckets
+        and _names_groups(keys, scope.buckets[h], scope)
+        and _groups_reach_final(h, scope)
         for h in chosen
     )
     # rows keyed one to one by a host of an aggregate the condition reads are
@@ -1262,6 +1264,35 @@ def _content_hosted(
         )
         for content in contents
     )
+
+
+def _groups_reach_final(gid: str, scope: "_PlacementScope") -> bool:
+    """FINAL reads `gid`'s groups as they are: through a group at least as
+    fine showing an output, `gid` itself included. A window regrouping them by a coarser key (`sum(count(x))
+    over (partition by city)` of the `city, species` counts) pins no row of
+    them (`Filters.regrouped_host_pins_no_row`)."""
+    graph, buckets = scope.group_graph, scope.buckets
+    grain = buckets[gid].grain_components
+    shown = {c.address for c in scope.mandatory_list}
+    stack, seen = [gid], {gid}
+    while stack:
+        current = stack.pop()
+        for succ in graph.successors(current):
+            if succ == FINAL_NODE_ID:
+                if shown & set(buckets[current].primary_members):
+                    return True
+                continue
+            b = buckets.get(succ)
+            if (
+                succ not in seen
+                and b is not None
+                and build_fd_determines_all(
+                    scope.environment, b.grain_components, grain
+                )
+            ):
+                seen.add(succ)
+                stack.append(succ)
+    return False
 
 
 def _names_groups(keys: set[str], host: GroupBucket, scope: "_PlacementScope") -> bool:

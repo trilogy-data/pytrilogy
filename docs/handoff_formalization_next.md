@@ -13,11 +13,11 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.551.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.552.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 500,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 540,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b),
 `windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
@@ -519,16 +519,19 @@ See `docs/handoff_summary_cover_next.md` for the approach.
 
 ### 2. Optimizer rule soundness (`Rewrite.lean`)
 
-- `merge_irrelevant_group_by` fires on no shape found
-  (`collapse_single_parent` seems to pre-empt it). Count firings over TPC-DS;
-  it may be dead. `fold_existence_into_aggregate` fires only under table
+- `merge_irrelevant_group_by` is live: it folds a set's dedup into the
+  scan collapsing its filter (539591, fixed in 0.3.552). Its guards read
+  CTE state pushdown can still change; read the planner's stamps instead.
+  `fold_existence_into_aggregate` fires only under table
   addressing. Query-addressed tables are never inlined, so run both
   addressings.
 - `union_sources` mints a mixed partition cover of different facts in TPC-DS
   `all_sales`; arms of one family should share a fact identity.
 - `PredicatePushdownRemove`'s whole-condition path does not check
   `_parent_nullable_in_cte` (`Rewrite.remove_past_padding`); no shape reaches
-  it yet.
+  it yet. Its transitive hop read a row as passing when each column the atom
+  reads came off some gated ancestor; 0.3.552 asks for one ancestor
+  (`Filters.paired_values_passed_apart`, 529221).
 
 ### 3. Functions and types (`Functions.lean`, `Scalars.lean`, `Types.lean`)
 
@@ -812,6 +815,33 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.552** (seeds 500,000-540,000 on main at 0e10a6a: 19
+  wrong, 4 raises of 80,000; the round leaves 8 and 4, each failing on main
+  too):
+  - 520804, reduced: `select city, species, tree_form, (max(height) by city,
+    tree_form) ? city in ('B') as v0, species ? species in (species ?
+    tree_form is null) as v1, sum(height) by city, tree_form as v2,
+    count(tree_id) as v3` shows 8 rows for 5: the count groups by `(city,
+    species, v0)`, dropping `tree_form`, and FINAL pairs it with the `(city,
+    tree_form)` sums on `(city, v0)`, a filtered key NULL on every A form
+    (`filtered_key_identifies_no_row`). Without `v0` or `v1` it is right.
+  - 534766: the WHERE `count(tree_id) by city, species - count(tree_id) by *
+    = 0 or tree_id in (tree_id ? avg(height) by * is null)` keeps nothing,
+    yet `fc` and a filter over a set with an OR of aggregates at three
+    grains show two rows. It needs the subtraction, the OR and the set; not
+    reduced further.
+  - 508385 (a HAVING on a filtered aggregate under an OR gate, limited),
+    513155 (`row_number() over (partition by v0)` numbers rows the WHERE
+    drops, base only), 538864 (summary only; a `by fc` filter beside a
+    filtered height reads Quercus's 5).
+  - Raises: 502563, 529058 (summary), 530670 (keyless joins).
+  - Efficiency: a host a window regroups no longer excuses a filter
+    (`regrouped_host_pins_no_row`), so the gate is restated at FINAL where an
+    INNER pairing on a gated side already pins the filter's rows (506177,
+    518748, 534567: one join each).
+  - 472860 (below) is the same family with the gate's keys finer than the
+    filter's grain, so FINAL cannot restate it: the filter must be built off
+    the gated rows.
 - **Left after 0.3.551** (seeds 460,000-500,000 on main at cac0876: 11
   wrong, 3 raises, 7 invalid of 80,000; the round leaves 4, 3, 7, each
   failing on main too):
@@ -949,14 +979,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     237588 (keyless joins); invalid 240270 and 228836 (a CTE alias read for a
     column it lacks), 240373, 237225 (nested aggregates on the summary),
     243768 and 250022 (a column outside the GROUP BY on the summary).
-  - A window over an aggregate is not gated: `select city, species, species
-    ? avg(height) by * is not null as v0, sum(count(tree_id)) over
-    (partition by city) as v2 where max(height) by city, tree_form != 1`
-    keeps the formless Ulmus row the WHERE drops, on main too.
-    `_window_over_rows` admits only windows reading row values; the
-    aggregate the window reads is gated, but the window's own row stream
-    (the select's groups) is not.
-  - A derived key off a peel (`_peeled_key_inputs`) pairs a filter on its
+    - A derived key off a peel (`_peeled_key_inputs`) pairs a filter on its
     inputs' keys. 83978, 141488, 146267 and 175744, the older peel leads, are
     still wrong: their key comes off a peel the WHERE gates.
 - Hash order: seed 14276 planned right or wrong by `PYTHONHASHSEED`, on main

@@ -1495,6 +1495,48 @@ SHAPES = [
         ),
         [("Acer", 7), ("Quercus", 5)],
     ),
+    # a gated `city, species` host regrouped by a window pins no filter row
+    # (`regrouped_host_pins_no_row`): the WHERE drops A's formless Ulmus
+    (
+        (
+            "select city, species, species ? avg(height) by * is not null as v0,"
+            " sum(count(tree_id)) over (partition by city) as v2 where max(height)"
+            " by city, tree_form != 1;"
+        ),
+        [
+            ("A", "Acer", "Acer", 3),
+            ("A", "Quercus", "Quercus", 3),
+            ("B", "Acer", "Acer", 2),
+            ("B", "Tilia", "Tilia", 2),
+        ],
+    ),
+    # a set's dedup is no group of the scan whose filter it collapses, though
+    # the WHERE pushed there elided the CASE when they merged
+    # (`set_dedup_keeps_its_group`, 539591): every form has an x tree or a
+    # tree other than the linden
+    (
+        (
+            "select city, species where tree_form in (tree_form ? tag = 'x' or"
+            " species != 'Tilia');"
+        ),
+        [
+            ("A", "Acer"),
+            ("A", "Quercus"),
+            ("A", "Ulmus"),
+            ("B", "Acer"),
+            ("B", "Tilia"),
+        ],
+    ),
+    # values read off two gated groups met on a row neither group tested
+    # (`paired_values_passed_apart`, 529221): only A's Quercus and B's Acer
+    # differ from their city's shortest tree
+    (
+        (
+            "select tall, tag ? max(height) by city, tree_form <= sum(height) by"
+            " species as v0 where min(height) by city != min(height) by species;"
+        ),
+        [(True, "x"), (True, "y")],
+    ),
 ]
 
 
