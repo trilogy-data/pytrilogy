@@ -23,7 +23,7 @@ from trilogy.constants import logger
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build import BuildConcept, BuildConceptArgs, is_grain_pinned
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 
@@ -74,7 +74,8 @@ def _filters_region_domain(
     the statement does not project it: a value carried on the region (a
     scalar over an aggregate by the span, read off the domain), or an absent
     value read from rows alone or off a rowset boundary, NULL on the extension
-    row. So is an aggregate the region's rows do not feed (`sum(amount) by
+    row, or a pinned value (`grain_pin`), whose fallback fires there. So is an
+    aggregate the region's rows do not feed (`sum(amount) by
     status`): it pairs on solid keys and is absent on the extension row."""
     if address in carried:
         return True
@@ -87,6 +88,9 @@ def _filters_region_domain(
     concept = environment.concepts.get(address)
     if concept is None:
         return False
+    # a pinned value is evaluated on every select row, the join-back's included
+    if is_grain_pinned(concept):
+        return True
     if concept.derivation == Derivation.AGGREGATE:
         return True
     return concept.derivation in (
