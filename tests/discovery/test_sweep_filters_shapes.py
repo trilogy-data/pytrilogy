@@ -1646,6 +1646,32 @@ SHAPES = [
             ("b2", 2, 1),
         ],
     ),
+    # a derived key is not regrafted onto the grouping a set reads
+    # (`regraft_keeps_paired_key`, 618120): the set is every tag, and `v1`
+    # holds for B alone
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, height ? tag in (tag ?"
+            " sum(height) by city, tree_form - min(height) by city > 1) as v0, city"
+            " ? sum(height) by city > 8 as v1 having v0 is not null;"
+        ),
+        [
+            ("broadleaf", 3, None),
+            ("broadleaf", 5, None),
+            ("broadleaf", 7, "B"),
+            ("linden", 2, "B"),
+        ],
+    ),
+    # ...beside a WHERE set (141488): the set is the formless Ulmus
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, tag ? tree_id in (tree_id ? min(height) by city, tree_form is null)"
+            " as v0, min(height) by city as v1 where tree_id in (tree_id ? species in"
+            " ('Acer', 'Ulmus'));"
+        ),
+        [("A", "b", None, 3), ("A", "o", "x", 3), ("B", "b", None, 7)],
+    ),
 ]
 
 
