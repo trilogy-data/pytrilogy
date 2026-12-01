@@ -544,6 +544,58 @@ def validate_complete_where_containment(
     ]
 
 
+def validate_null_member_held(
+    datasource: BuildDatasource,
+    env: Environment,
+    build_env: BuildEnvironment,
+    exec: Executor,
+) -> list[ValidationTest]:
+    """A key that declares `?` has NULL in its domain, and a complete binding
+    claims the whole domain: the planner joins two such bindings INNER on that
+    word. A table that binds the key completely and holds no NULL row
+    describes another world than its model; it holds a subset, which is `~`."""
+    results: list[ValidationTest] = []
+    for column in datasource.columns:
+        concept = build_env.concepts.get(column.concept.address)
+        if (
+            concept is None
+            or concept.purpose != Purpose.KEY
+            or not concept.is_nullable
+            or Modifier.PARTIAL in column.modifiers
+        ):
+            continue
+        query = easy_query(
+            concepts=[concept],
+            datasource=datasource,
+            env=env,
+            condition=null_violation_condition([concept]),
+            limit=1,
+        )
+        sql = exec.generate_sql(query)[-1]
+        error = None
+        if not exec.execute_raw_sql(sql).fetchmany(1):
+            error = DatasourceModelValidationError(
+                f"Datasource {datasource.name} ({datasource.safe_location}) failed"
+                f" validation. It binds {concept.address} completely, and"
+                f" {concept.address} declares NULL a member (`?`), but no row"
+                " holds a NULL. The planner trusts a complete binding to hold"
+                " every member, so rows naming the NULL member elsewhere would"
+                f" find no partner here. Bind it as a subset (`~{concept.name}`),"
+                " add the NULL member's row, or drop the `?` from the concept."
+            )
+        results.append(
+            ValidationTest(
+                raw_query=query,
+                generated_query=sql,
+                check_type=ExpectationType.ROWCOUNT,
+                expected="1",
+                result=error,
+                ran=True,
+            )
+        )
+    return results
+
+
 def type_check(
     input: Any,
     expected_type: CONCRETE_TYPES,
@@ -893,6 +945,12 @@ def validate_datasource(
         exec,
     )
     results += validate_complete_where_containment(
+        validation_datasource,
+        env,
+        build_env,
+        exec,
+    )
+    results += validate_null_member_held(
         validation_datasource,
         env,
         build_env,
