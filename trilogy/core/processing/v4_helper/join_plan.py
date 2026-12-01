@@ -1310,7 +1310,7 @@ def plan_final_join(
     )
     if columns:
         pairings = tuple(
-            _keyed_on_held(p, columns, carries, environment) for p in pairings
+            _keyed_on_held(p, columns, carries, pins, environment) for p in pairings
         )
     plan = JoinPlan(
         contributors,
@@ -1334,23 +1334,27 @@ def _keyed_on_held(
     pairing: Pairing,
     columns: Mapping[str, frozenset[str]],
     carries: dict[str, frozenset[str]],
+    pins: Mapping[str, frozenset[str]],
     environment: BuildEnvironment,
 ) -> Pairing:
     """A filter claims the select's grain but holds its groups' keys: where
     its node lacks a key of the pairing, the columns the keys determine and
     it holds key it in that key's place, for resolve drops a key a side lacks
-    (`Filters.built_filter_keys_its_groups`; a claimed `tree_id` the filter's
-    `tree_form` stands in for, `Filters.claimed_key_pairs_on_held`)."""
+    (`Filters.built_filter_keys_its_groups`). A key of its own rows the
+    missing one determines does too: `tree_form` for a claimed `tree_id`
+    (`Filters.claimed_key_pairs_on_held`)."""
     promoted: frozenset[str] = frozenset()
     for side, other in ((pairing.left, pairing.right), (pairing.right, pairing.left)):
         held = columns.get(side)
         if held is None or not (missing := pairing.keys - held):
             continue
         keyed = pairing.implied & held & carries[other]
-        # the other side looks a stored column up off a key it carries
+        # a key of the side's own rows the missing one determines: the other
+        # side looks it up off a key it carries
         looked_up = (
             strict_fd_closure(environment, missing)
             & held
+            & pins[side]
             & strict_fd_closure(environment, carries[other])
         ) - pairing.keys
         carries[other] |= looked_up
