@@ -7668,6 +7668,7 @@ def _assemble_final_node(
         absorbed=absorbed,
         constants=constants,
     )
+    covered: dict[int, list[StrategyNode]] = {}
     parents = _fold_covered_contributors(
         parents,
         environment,
@@ -7676,7 +7677,7 @@ def _assemble_final_node(
         {id(built[gid]) for gid in ownership.owner_by_span.values() if gid in built},
         [side_cols(p) for p in parents],
         _planned_region_reads(group_graph, attrs, parents, origin),
-        covered := {},
+        covered,
     )
     if covered:
         for key, nodes in covered.items():
