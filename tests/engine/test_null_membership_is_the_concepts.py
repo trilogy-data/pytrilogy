@@ -45,9 +45,7 @@ ONE_FACT_TWICE = "select customer_id, sum(returned) as r, sum(fee) as f;"
 
 def _rows(query: str, key_type: str, fact: str, dimension: str = "") -> list[tuple]:
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(
-        MODEL.format(key_type=key_type, fact=fact, dimension=dimension)
-    )
+    executor.parse_text(MODEL.format(key_type=key_type, fact=fact, dimension=dimension))
     return sorted_rows(executor, query)
 
 
