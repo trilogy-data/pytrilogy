@@ -620,8 +620,7 @@ decide. Open in it: `OPEN` in `test_oracle_filters_laws.py` and, at 0.3.539, 553
 failing queries of 0-160,000 (123 wrong, 402 raises, 28 invalid),
 each failing on main too but for 25496, main's stray WHERE row beside a
 window that a limit hid (0.3.538 changed the row order). In 140,000-160,000
-the wrong answers left are the derived key off a peel (141488, 146267),
-windows over filtered keys (141534, 148111, 155908) and 145514, 153350,
+the wrong answers left are windows over filtered keys (141534, 148111, 155908) and 145514, 153350,
 156836, unread. 129123 in full is wrong on main and here: the filter
 cannot expose its grain keys (species, tag), so FINAL pairs on `v0` alone.
 The renderer collapses an aggregate to its argument in a CTE finer than its
@@ -645,19 +644,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   `by city, species` aggregate feeds the set and the `by tree_form` roll-up,
   so it is no set-only input (0.3.536 excludes those from the cover). FINAL
   joins it on `species` and does not group, so Acer shows once per city.
-- **A derived key beside a filtered column off a peel joined on nothing**
-  (83978): `select city, case when tree_form = 'broadleaf' then 'b' else 'o'
-  end as fc, (min(height) by city) ? city in (<set>) as v0 where tag in
-  (<set>)` takes `fc` off the species peel and `city` off the filter's rows,
-  and FINAL joins them `on 1=1`. With `tree_form` in place of `fc` it is
-  right. `_keys_off_one_tuple` reads only KEY-purpose columns. Reduced,
-  `select city, tree_form, (min(height) by city) ? city in (city ?
-  max(height) by tree_form is null) as v0 where tag in (<set>)` reads
-  `tree_form` off the set's `by tree_form` aggregate beside the filter's
-  `city` (`Filters.set_input_supplies_no_output`; 17550 too). Excluding
-  every set-only input from the cover fixed it and broke four seeds right
-  on main (9515: a set's `by city, species` aggregate is the right source of
-  the WHERE-kept pairs).
 - The gate backfill skips a total an atom reads beside a membership
   (`total > x or tag in <set>`): backfilling the OR raised 182674, 185850 and
   186115 with `Could not resolve connections`. 0.3.543 removed a cause of that
@@ -714,14 +700,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   no key (`total_splits_no_key`) turns 91381 into a keyless join, and the
   content-hosted gate with the filtered-key rule (113128) turns 59678 and
   72714 into keyless joins: each beside a window or a derived key.
-- **A derived key regrafted onto a group its FINAL peer pairs with on a
-  coarser key** (112517, base): `select fc, tag ? city in (<set>) as v0,
-  min(height) by * as v1` reads `fc` off the `(city, tree_form)` minimum the
-  total rolls up, and FINAL meets the tags on `city` alone
-  (`Filters.regraft_keeps_paired_key`). Counting FINAL as a pairing reader in
-  `_regraft_candidate` fixed it and broke TPC-DS q25 (a WHERE placed past the
-  aggregates) and q66 (+20% SQL); a peer that shares or determines the
-  dropped key did not separate them either.
 - A filtered total beside rows is one value for the statement: `select
   species, tag, (min(height) by *) ? tag = 'x' as f` shows 2 on the y row
   (the constant twin `1 ? tag = 'x'` is per row). Giving it the condition's
@@ -734,7 +712,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   are 169058, 170854, 172607, 177741, 178181 and 178274 (summary).
 - **Left after 0.3.540** (seeds 160,000-180,000, each failing on main too: 5
   wrong, 43 raises, 6 invalid of 40,000): windows over filtered keys
-  (162928, 174664); the derived key off a peel (175744); nested-aggregate
+  (162928, 174664); nested-aggregate
   statements DuckDB rejects (162190, 164009, 172828, 178097); recursion
   (161496, 171031, 177584; fixed in 0.3.544); `cannot be related` and `Could not resolve
   connections` (163611, 165374, 172055, 173363, 173737). 18629 needs a
@@ -800,44 +778,44 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   - Fixed in 0.3.548: main's 25 `Missing source map entry` raises (0dc73d5
     dropped the copies that kept a resolution's lists its own), 357526,
     296704, 261807, and `OPEN`'s 5381 and 91381.
-  - Duplicated rows, 354330: `select tree_id, (sum(height) by city,
-    tree_form) ? max(height) by city, tree_form < 6 as v1, rank() over (order
-    by min(height) by tree_id) as v2` pairs the filter's `(city, tree_form)`
-    rows with the `tree_id` ranks on `city` alone. 0.3.549 keys a pairing on
-    the columns a filter's node holds where it lacks a planned key
-    (`_keyed_on_held`, 324222), but here the other side cannot carry
-    `tree_form`. Narrowing the filter's identity in `_merge_plan` to its
-    node's closure fixed it and broke 8 seeds of 380,000-420,000 (385880,
-    389664, 412117, ...).
   - A set's filter planned alone reads unfiltered rows (281660): under an OR
     WHERE the set's aggregates read the gated rows but its own rows come off
     the ungated scan; the group graph wires it to the gated root, so the
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.554** (seeds 580,000-620,000 on main at 6ad1487: 2
+  wrong, 2 raises, 3 invalid of 80,000; the round fixes 618120 and leaves
+  the rest, each failing on main too):
+  - 402349, reduced: `select tree_form ? not (tree_form in (tree_form ?
+    min(height) by city, tree_form - count_distinct(tag) by * > 1)) and not
+    (species in (species ? height between 3 and 7)) as v0, city ? city = 'A'
+    as v1, count_distinct(tag) by * as v2 where max(height) by city,
+    tree_form != 5` shows `(NULL, A, 2)`. The `v0` and `v1` sides pair on
+    `species` only, and the gate pairs with both on `(city, tree_form)`.
+    `_join_onto` keeps one left of two on the same key names as redundant,
+    and the renderer reads several lefts of one key as
+    `coalesce(late.city, scrawny.city) = gate.city`
+    (`coalesced_key_groups`, `preserved_key_pairs`, `prune_outer_join_pairs`),
+    so B's gated Acer meets A's `v1`. Both rest on "two lefts of a key agree",
+    which holds only where an earlier join equated them. Making the walk keep
+    both is not enough: the rendering needs each such left to be its own
+    equality.
+  - 613847 (raise, keyless join), 593893 (invalid, both models), 587999
+    (invalid, summary).
+  - Still wrong from older ranges: 281660, 466642, 472860, 508385, 513155,
+    534766, 538864 (summary); 549799 raises (summary).
 - **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
   wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
   raise and the invalid one, each failing on main too):
-  - 576179 (invalid SQL, both models), reduced: `select coalesce(tree_form,
-    'none') as form0, tag ? tree_id in (tree_id ? tree_form is null) as v0,
-    count(tree_id ? tree_form is null) as v1`. The count reads the set's CTE
-    as a row column: `_fold_passthrough_parents` widens a SelectNode whose
-    parent is the set-form existence GroupNode, not the value form.
   - 549799 (summary only): a keyless join raise.
-  - Efficiency: the gate rule (`gate_group_keeps_no_row`) and a fold's rows
+  - Efficiency (0.3.553): the gate rule (`gate_group_keeps_no_row`) and a fold's rows
     keying its side (`folded_rows_key_the_side`) cost +32 CTEs over the range
     and +61 on a 1-in-12 sample of 0-540,000; 576414 keeps one join more
     (a fold finer than its side that a bridge already pairs on identity).
 - **Left after 0.3.552** (seeds 500,000-540,000 on main at 0e10a6a: 19
   wrong, 4 raises of 80,000; the round leaves 8 and 4, each failing on main
   too):
-  - 520804, reduced: `select city, species, tree_form, (max(height) by city,
-    tree_form) ? city in ('B') as v0, species ? species in (species ?
-    tree_form is null) as v1, sum(height) by city, tree_form as v2,
-    count(tree_id) as v3` shows 8 rows for 5: the count groups by `(city,
-    species, v0)`, dropping `tree_form`, and FINAL pairs it with the `(city,
-    tree_form)` sums on `(city, v0)`, a filtered key NULL on every A form
-    (`filtered_key_identifies_no_row`). Without `v0` or `v1` it is right.
   - 534766: the WHERE `count(tree_id) by city, species - count(tree_id) by *
     = 0 or tree_id in (tree_id ? avg(height) by * is null)` keeps nothing,
     yet `fc` and a filter over a set with an OR of aggregates at three
@@ -895,20 +873,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.550** (seeds 420,000-460,000 on main at 7d711bc: 8
   wrong, 9 raises, 4 invalid of 80,000; the round leaves 4, 3, 4, each
   failing on main too):
-  - 436742, reduced: `select species, city ? city = 'A' as v0, tree_form ?
-    species in (species ? species = 'Tilia') as v1, count(sum(height)) over
-    (partition by v0, v1) as v2` shows `(Acer, NULL, NULL)` beside `(Acer, A,
-    NULL)`. FINAL's plan has three contributors (the `species, v0` sums, the
-    `v0, v1` window and the `v1` filter); the window's CTE joins the sums in,
-    so FINAL renders the window against the filter alone, on the BLEND pairing
-    `v1`, and takes `species` off the filter. With `tree_form ? species =
-    'Tilia'` (no set) it is right. It is `_fold_covered_contributors` that
-    drops the sums: it credits the filter with `v0` by FD (its `tree_id`
-    rows determine it) though the filter's node outputs no `v0` and the plan
-    pairs it with the window on `v1` alone. Keeping the sums (requiring the
-    survivor to render the shared columns) then joins them to the window on
-    `v0` before `v1` is held, as LEFT joins: the merge order needs the sums
-    met with the filter first.
   - Raises 424532 (`renders no column`), 439175 (summary, `Missing source
     reference`); invalid 420028 (nested aggregates), 424947 (a CTE read for a
     column it lacks).
@@ -992,9 +956,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     237588 (keyless joins); invalid 240270 and 228836 (a CTE alias read for a
     column it lacks), 240373, 237225 (nested aggregates on the summary),
     243768 and 250022 (a column outside the GROUP BY on the summary).
-    - A derived key off a peel (`_peeled_key_inputs`) pairs a filter on its
-    inputs' keys. 83978, 141488, 146267 and 175744, the older peel leads, are
-    still wrong: their key comes off a peel the WHERE gates.
 - Hash order: seed 14276 planned right or wrong by `PYTHONHASHSEED`, on main
   too (predicate pushdown read a column off a set feeder outside the FROM;
   fixed). It still renders two SQL texts by hash seed, both right: some
