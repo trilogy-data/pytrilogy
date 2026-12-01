@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Environment, Executor
+from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import ValidationScope
 from trilogy.core.validation.environment import validate_environment
 from trilogy.dialect import duckdb_uv
@@ -382,7 +383,9 @@ def test_file_args_survive_a_render_round_trip(target: str):
     assert address.script_args == original.script_args
 
 
-def test_named_file_args_are_flags_after_positionals():
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_named_file_args_are_flags_after_positionals(monkeypatch, backend):
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
     executor = python_source_executor()
     executor.parse_text(
         "key id int;\ndatasource d (id: id) grain (id) "
