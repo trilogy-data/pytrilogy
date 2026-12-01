@@ -878,9 +878,14 @@ def _nullable_join(
         ) and not facts.authored(keys):
             return _preserving(left_value)
         # Off a declared relation, whether each of two sides reading other
-        # rows holds a value NULL group is data: keep both.
+        # rows holds rows naming no member (a `?` binding) is data: keep both.
+        # A NULL the concept declares is a member like any other, which a
+        # complete binding holds: that pairing stays INNER.
         if (
             left_value
+            and bool(
+                keys & (left_facts.extent_nullables | right_facts.extent_nullables)
+            )
             and not facts.authored(keys)
             and _null_groups_unanchored(keys, left_facts, right_facts)
         ):

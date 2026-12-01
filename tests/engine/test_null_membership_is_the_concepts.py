@@ -116,3 +116,15 @@ def test_only_a_bindings_own_mark_is_optional():
     assert [c.address for c in customers.nullable_concepts] == ["local.customer_id"]
     assert not customers.optional_concepts
     assert [c.address for c in returns.optional_concepts] == ["local.customer_id"]
+
+
+@pytest.mark.parametrize("key_type", ["int", "int?"])
+def test_complete_bindings_hold_every_member_null_included(key_type: str):
+    """Both tables bind the key plainly, so each claims the whole domain. A
+    declared NULL is a member like any other: the dimension holds it or is
+    partial, and the join is INNER either way."""
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(MODEL.format(key_type=key_type, fact="", dimension=""))
+    assert sorted_rows(executor, DIMENSION_QUERY) == [("ann", 5)]
+    joins = _joins(executor, DIMENSION_QUERY)
+    assert len(joins) == 1 and joins[0].startswith("INNER JOIN"), joins
