@@ -105,7 +105,7 @@ Default to windows for self-referential queries (period-over-period, running tot
 
 Scalars: `string`, `bytes`, `bool`, `int`, `bigint`, `float`, `double`, `number`, `numeric(p,s)` (alias `decimal`; use for exact money), `date`, `datetime`, `timestamp`, `geography`, `any`. Composites: `array<T>`, `map<K, V>`, `struct<name: T, ...>`, `enum<T>[v1, v2, ...]`. Cast with `::type` or `cast(x as type)`: `"2020-01-01"::date`.
 
-`?` after a type marks it nullable (`property user.middle_name string?;`). `~` prefixing a concept marks the reference as a PARTIAL subset of the concept's domain — on a select item (`~customer.id`) or in `merge a into ~b` (a ⊆ b); it tells the planner this side is not authoritative.
+`?` after a type marks it nullable (`property user.middle_name string?;`): NULL is then a value of the concept, and NULL groups from different tables are one group. `?` on a datasource column (`customer_id: ?customer.id`) only says some of that table's rows have no value; it does not make the concept nullable. `~` prefixing a concept marks the reference as a PARTIAL subset of the concept's domain — on a select item (`~customer.id`) or in `merge a into ~b` (a ⊆ b); it tells the planner this side is not authoritative.
 
 ## Expression gotchas
 
