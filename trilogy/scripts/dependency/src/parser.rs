@@ -281,12 +281,12 @@ fn extract_datasource(pair: Pair<Rule>) -> Result<Option<DatasourceDeclaration>,
             Rule::file => {
                 address_kind = Some(AddressKind::File);
                 // Raw spec after the (always 4-byte) `file` keyword, up to any
-                // `args (...)`: those are passed to the program, not part of its path.
+                // `(...)` arguments: those are passed to the program, not part of its path.
                 let start = child.as_span().start();
                 let end = child
                     .clone()
                     .into_inner()
-                    .find(|p| p.as_rule() == Rule::file_args)
+                    .find(|p| p.as_rule() == Rule::address_arguments)
                     .map_or(child.as_span().end(), |p| p.as_span().start());
                 address = Some(child.as_str()[4..end - start].trim().to_string());
             }
@@ -539,7 +539,7 @@ mod tests {
                 id: id
             )
             grain (id)
-            file `./ingest.py#n` args ('a', 1);
+            file `./ingest.py#n`('a', 1, mode := 'x');
         "#;
         let parsed = parse_file(content).unwrap();
         let ds = &parsed.datasources[0];

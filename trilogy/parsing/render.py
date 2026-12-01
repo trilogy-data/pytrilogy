@@ -83,6 +83,7 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.datasource import (
     Address,
+    AddressArgument,
     ColumnAssignment,
     Datasource,
     DatasourceTemplate,
@@ -950,6 +951,14 @@ class Renderer:
         return arg.value
 
     @to_string.register
+    def _(self, arg: AddressArgument):
+        if arg.bound or isinstance(arg.value, bool):
+            value = Address.argument_token(arg.value)
+        else:
+            value = self.to_string(arg.value)
+        return f"{arg.name} := {value}" if arg.name else value
+
+    @to_string.register
     def _(self, arg: "Address"):
         if arg.is_query:
             if arg.location.startswith("("):
@@ -968,7 +977,7 @@ class Renderer:
                 clause = f"file `{arg.location}{fragment}`"
             if arg.script_args:
                 values = ", ".join(self.to_string(a) for a in arg.script_args)
-                clause = f"{clause} args ({values})"
+                clause = f"{clause}({values})"
             return clause
         # Anything not a bare IDENTIFIER (hyphens, ``-``/``*``/``:``, spaces)
         # only parses back as a backtick-quoted QUOTED_ADDRESS.

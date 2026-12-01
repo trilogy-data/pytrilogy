@@ -115,7 +115,7 @@ class File:
         exists: bool = True,
         additional_paths: list[str] | None = None,
         source_name: str | None = None,
-        script_args: list[str | int | float] | None = None,
+        script_args: list[AddressArgument] | None = None,
     ):
         self.path = path
         self.write_path = write_path
@@ -129,11 +129,6 @@ class File:
 @dataclass
 class FilePathList:
     paths: list[str]
-
-
-@dataclass
-class FileArgs:
-    values: list[str | int | float]
 
 
 @dataclass
@@ -388,32 +383,52 @@ def file_path_list_node(
     return FilePathList(paths=[str(a) for a in args])
 
 
-def file_args_node(
-    node: SyntaxNode,
-    context: RuleContext,
-    hydrate: HydrateFunction,
-) -> FileArgs:
+# Flags the io contract owns; a named argument cannot shadow one.
+_CONTRACT_FLAGS = frozenset(
+    {"limit", "columns", "filter", "order_by", "since", "partition", "format"}
+    | {"output", "describe", "source", "vgi"}
+)
+
+
+def _script_arguments(
+    node: SyntaxNode, hydrate: HydrateFunction
+) -> list[AddressArgument]:
     from trilogy.dialect.source_pushdown import is_transport_safe
 
-    values = hydrated_children(node, hydrate)
-    for value in values:
-        # Every platform's rule, not this one's: a model must parse everywhere.
-        if not is_transport_safe(str(value), through_cmd_exe=True):
+    arguments = [_address_argument(a, hydrate) for a in node.children]
+    named = False
+    for arg in arguments:
+        if arg.bound:
             raise fail(
                 node,
-                f"`args (...)` value {str(value)!r} cannot be passed on a command "
+                f"A program cannot bind column `{arg.value}`; quote it to pass a string",
+            )
+        if arg.name in _CONTRACT_FLAGS:
+            raise fail(
+                node,
+                f"`{arg.name} :=` would shadow the contract's own --{arg.name} flag",
+            )
+        if named and arg.name is None:
+            raise fail(node, "A positional argument cannot follow a named one")
+        named = named or arg.name is not None
+        token = Address.argument_token(arg.value)
+        # Every platform's rule, not this one's: a model must parse everywhere.
+        if not is_transport_safe(token, through_cmd_exe=True):
+            raise fail(
+                node,
+                f"Program argument {token!r} cannot be passed on a command "
                 "line: it must be non-empty, with no whitespace, quotes, "
                 "backslashes or shell metacharacters",
             )
         # A string reading as a flag would reach the program as one, e.g. the
         # contract's own `--vgi`; a negative number is still just a number.
-        if isinstance(value, str) and value.startswith("-"):
+        if isinstance(arg.value, str) and arg.value.startswith("-"):
             raise fail(
                 node,
-                f"`args (...)` value {value!r} would be read as a flag: "
+                f"Program argument {arg.value!r} would be read as a flag: "
                 "a string argument cannot start with '-'",
             )
-    return FileArgs(values=list(values))
+    return arguments
 
 
 def file_const_ref_node(
@@ -532,16 +547,19 @@ def file_node(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> File:
-    args = hydrated_children(node, hydrate)
-    script_args: list[str | int | float] = []
-    if isinstance(args[-1], FileArgs):
-        script_args = args.pop().values
+    children = list(node.children)
+    script_args: list[AddressArgument] = []
+    last = children[-1]
+    if isinstance(last, SyntaxNode) and last.kind == SyntaxNodeKind.ADDRESS_ARGUMENTS:
+        children.pop()
+        script_args = _script_arguments(last, hydrate)
+    args = [hydrate(child) for child in children]
 
     # Array form: file [ `a.parquet`, `b.parquet`, ... ]
     if script_args and isinstance(args[0], (FilePathList, FileConstRef)):
         raise fail(
             node,
-            "`args (...)` needs a literal program path, not a file list or constant",
+            "Program arguments need a literal program path, not a file list or constant",
         )
     if len(args) == 1 and isinstance(args[0], FilePathList):
         if not args[0].paths:
@@ -576,9 +594,7 @@ def file_node(
             f"a {suffix} file has no sources to choose from",
         )
     if script_args and not addr_type.is_program:
-        raise fail(
-            node, f"`args (...)` passes arguments to a program, not a {suffix} file"
-        )
+        raise fail(node, f"Arguments are passed to a program, not a {suffix} file")
     return File(
         path=read_base,
         write_path=write_base,
@@ -1276,7 +1292,6 @@ DATASOURCE_NODE_HYDRATORS: dict[SyntaxNodeKind, NodeHydrator] = {
     SyntaxNodeKind.FILE: file_node,
     SyntaxNodeKind.FILE_PATH_LIST: file_path_list_node,
     SyntaxNodeKind.FILE_CONST_REF: file_const_ref_node,
-    SyntaxNodeKind.FILE_ARGS: file_args_node,
     SyntaxNodeKind.DATASOURCE: datasource_node,
     SyntaxNodeKind.WHOLE_GRAIN_CLAUSE: whole_grain_clause,
     SyntaxNodeKind.RAW_COLUMN_ASSIGNMENT: raw_column_assignment,

@@ -223,9 +223,9 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
-    # Static arguments a program is run with (``file `x.py` args ('a')``),
+    # Static arguments a program is run with (``file `x.py`('a', k := 1)``),
     # ahead of ``--source`` and pushed-down filters.
-    script_args: list[str | int | float] = field(default_factory=list)
+    script_args: list[AddressArgument] = field(default_factory=list)
     # Set for a table-function address (``address fn(col, k := 'v')``).
     arguments: list[AddressArgument] | None = None
 
@@ -237,11 +237,23 @@ class Address:
     def bound_columns(self) -> list[str]:
         return [str(a.value) for a in self.arguments or [] if a.bound]
 
+    @staticmethod
+    def argument_token(value: str | float | bool) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
     @property
     def static_args(self) -> tuple[str, ...]:
-        """``script_args`` as command-line tokens. Parsing admits only values
-        that need no quoting (``source_pushdown.is_transport_safe``)."""
-        return tuple(str(a) for a in self.script_args)
+        """``script_args`` as command-line tokens, a named one as ``--name value``.
+        Parsing admits only values that need no quoting
+        (``source_pushdown.is_transport_safe``)."""
+        tokens: list[str] = []
+        for arg in self.script_args:
+            if arg.name:
+                tokens.append(f"--{arg.name}")
+            tokens.append(self.argument_token(arg.value))
+        return tuple(tokens)
 
     @property
     def source_selector(self) -> str:
