@@ -84,3 +84,35 @@ def test_a_non_null_key_joins_its_dimension_plainly():
     joins = [line.strip() for line in sql.splitlines() if " JOIN " in line]
     assert len(joins) == 1 and joins[0].startswith("INNER JOIN"), sql
     assert "is not distinct from" not in sql
+
+
+DIMENSION_QUERY = "select name, sum(returned) as r;"
+
+
+def _joins(executor, query: str) -> list[str]:
+    sql = executor.generate_sql(query)[-1]
+    return [line.strip() for line in sql.splitlines() if " JOIN " in line]
+
+
+@pytest.mark.parametrize("key_type", ["int", "int?"])
+def test_a_declared_null_weakens_no_tables_claim(key_type: str):
+    """`bob` has no return. A nullable key lets NULL pair; it does not make
+    the dimension a table with rows naming no customer, so the fact's rows
+    are still the ones the select is over."""
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(MODEL.format(key_type=key_type, fact="?", dimension=""))
+    assert sorted_rows(executor, DIMENSION_QUERY) == [("ann", 5), (None, 15)]
+    joins = _joins(executor, DIMENSION_QUERY)
+    assert len(joins) == 1 and joins[0].startswith("LEFT OUTER JOIN"), joins
+    assert ("is not distinct from" in joins[0]) == (key_type == "int?")
+
+
+def test_only_a_bindings_own_mark_is_optional():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(MODEL.format(key_type="int?", fact="?", dimension=""))
+    build = executor.environment.materialize_for_select()
+    customers = build.datasources["customers"]
+    returns = build.datasources["returns"]
+    assert [c.address for c in customers.nullable_concepts] == ["local.customer_id"]
+    assert not customers.optional_concepts
+    assert [c.address for c in returns.optional_concepts] == ["local.customer_id"]

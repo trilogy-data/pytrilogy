@@ -61,7 +61,11 @@ key customer_id int;         # no customer is NULL
 ```
 
 A concept that declares `?` may be NULL in every datasource that binds it, a
-dimension's key column included.
+dimension's key column included, so a join on it pairs NULL with NULL
+(`is not distinct from`). That is all it says. Every row still holds a member,
+NULL being one of them, so no table's claim to its rows is weakened: a fact
+joined to the dimension of a nullable key is still a LEFT join from the fact,
+as it is for a non-null key.
 
 A datasource binding says two other things, both about its own rows. `~`
 says the rows hold a subset of the concept's members. `?` says some rows hold
