@@ -8,9 +8,9 @@ form a real NULL group). `is not distinct from` treated both NULLs as the same
 value and cross-joined them -- 311 padded address rows x 20 unknown-customer
 groups = 6,220 duplicates of 20 distinct rows.
 
-Contract: null-safe equality needs NULLs that are VALUES on BOTH sides. The
-control cell pins that half -- two aggregates over the same nullable key still
-pair their NULL groups exactly once.
+Contract: null-safe equality needs NULLs that are MEMBERS of the key on both
+sides. `cust_sk` declares no NULL, so a fact's `?` rows name no customer: the
+control cell pins that two facts' unknown-customer groups stay apart too.
 """
 
 from pathlib import Path
@@ -159,7 +159,13 @@ def _expected_value_null_rows() -> list[tuple]:
     pay: dict[int | None, int] = {}
     for _, cust, value in PAYMENT_ROWS:
         pay[cust] = pay.get(cust, 0) + value
-    return sort_rows([(c, amt[c], pay[c]) for c in amt.keys() & pay.keys()])
+    # `cust_sk` declares no NULL, so each fact's unknown-customer rows name
+    # no customer and stay that fact's own.
+    known = (amt.keys() & pay.keys()) - {None}
+    return sort_rows(
+        [(c, amt[c], pay[c]) for c in known]
+        + [(None, amt[None], None), (None, None, pay[None])]
+    )
 
 
 def test_padding_null_does_not_pair_with_a_real_null_group(tmp_path: Path):
@@ -167,7 +173,7 @@ def test_padding_null_does_not_pair_with_a_real_null_group(tmp_path: Path):
     assert rows == _expected_padding_rows(), f"{rows}\n{sql}"
 
 
-def test_value_nulls_still_pair_exactly_once(tmp_path: Path):
+def test_two_facts_unknown_customers_stay_apart(tmp_path: Path):
     rows, sql = _run(tmp_path, VALUE_NULL_QUERY)
     assert rows == _expected_value_null_rows(), f"{rows}\n{sql}"
 
@@ -257,7 +263,8 @@ def test_padded_key_does_not_pair_with_a_value_null_group(
                 (3, None, None, None),
                 (4, 11, 9, 70),
                 (5, None, None, None),
-                (None, None, 15, 50),
+                (None, None, 15, None),
+                (None, None, None, 50),
             ],
         ),
         (
