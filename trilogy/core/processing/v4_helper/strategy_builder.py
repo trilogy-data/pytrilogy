@@ -4199,11 +4199,9 @@ def _absorbed_by_position(
 ) -> dict[int, list[StrategyNode]]:
     """`absorbed` keyed by the nodes a one-for-one rewrite of the parents
     replaced each survivor with."""
-    if len(before) != len(after):
-        return absorbed
     return {
         id(new): absorbed[id(old)]
-        for old, new in zip(before, after)
+        for old, new in zip(before, after, strict=True)
         if id(old) in absorbed
     }
 
