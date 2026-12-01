@@ -3215,8 +3215,8 @@ def _planned_pair_nodes(
 ) -> tuple[dict[frozenset[str], frozenset[str]], dict[frozenset[str], frozenset[str]]]:
     """`planned_pairs` (datasource identifiers -> addresses) in the merge's
     spelling: a pair's keys are the columns both sides hold of the classes the
-    plan pairs them on; its gaps, those only one side holds and the keys do
-    not determine."""
+    plan pairs them on; its gaps, those only one side holds, the keys do not
+    determine and a third side holds."""
     held = frozenset().union(*columns.values())
     roots = environment.address_roots(
         {node.removeprefix("c~") for node in held}
@@ -3242,8 +3242,12 @@ def _planned_pair_nodes(
         determined = _fd_closure(
             environment, [node.removeprefix("c~") for node in out[nodes]]
         )
+        # only a third side holding the key can close the gap
+        others = frozenset().union(
+            *(cols for side, cols in columns.items() if side not in nodes)
+        )
         gaps[nodes] = frozenset(
-            node for node in gap if node.removeprefix("c~") not in determined
+            node for node in gap & others if node.removeprefix("c~") not in determined
         )
     return out, gaps
 
