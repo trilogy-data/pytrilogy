@@ -1612,8 +1612,9 @@ SHAPES = [
             ("B", "Tilia", "linden", 2, None, 2, 1),
         ],
     ),
-    # a contributor folds only into a side whose node renders what they share
-    # (`fold_keeps_its_pairing`, 436742): A's Acer and Quercus are measured
+    # a contributor folded into a sibling leaves it holding the contributor's
+    # group, so it pairs as that did (`fold_keeps_its_pairing`, 436742): A's
+    # Acer and Quercus are measured
     (
         (
             "select species, city ? city = 'A' as v0, tree_form ? species in"

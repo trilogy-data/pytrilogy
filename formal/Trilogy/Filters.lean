@@ -1550,6 +1550,7 @@ five `(species, v0, v1)` groups. The `(species, v0)` sums were dropped from
 FINAL as a contributor the `v1` filter could stand in for, since its tree rows
 determine `v0`; the plan paired that filter with the window on `v1` alone, and
 every species met each `v0` of its `v1` (`fold_keeps_its_pairing`, 436742).
+The filter now holds the sums' group, renders `v0` and pairs as they did.
 Groups are `(species, v0)`, `v1` is 0 but for Tilia (3). -/
 theorem fold_keeps_its_pairing :
     let groups : List (Nat × Nat) := [(0, 1), (1, 1), (2, 1), (0, 0), (3, 0)]
