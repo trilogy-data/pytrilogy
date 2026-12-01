@@ -88,8 +88,10 @@ def _filters_region_domain(
     concept = environment.concepts.get(address)
     if concept is None:
         return False
-    # a pinned value is evaluated on every select row, the join-back's included
-    if is_grain_pinned(concept):
+    # a pinned value is evaluated on every select row, the join-back's
+    # included; past a span with a NULL member of its own the join back would
+    # pair the padding with that member's values
+    if is_grain_pinned(concept) and not region.spans & keyspace.value_null_spans:
         return True
     if concept.derivation == Derivation.AGGREGATE:
         return True
