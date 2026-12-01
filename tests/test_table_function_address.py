@@ -68,6 +68,28 @@ address db.main.fn(lat, 'x', -1.5, true, tz := 'auto',);
 
 
 @pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_arguments_survive_a_render_round_trip(monkeypatch, backend: ParserBackend):
+    from trilogy.parsing.render import Renderer
+
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    header = "key lat float;\nkey note string;\n"
+    env = Environment()
+    env.parse(
+        header + "datasource f (lat, note) grain (lat)"
+        " address db.main.fn(lat, 'x', -1.5, true, tz := 'auto');"
+    )
+    original = env.datasources["f"].address
+    rendered = Renderer().to_string(env.datasources["f"])
+    assert rendered.endswith("fn(lat, 'x', -1.5, true, tz := 'auto');")
+
+    reparsed = Environment()
+    reparsed.parse(header + rendered)
+    address = reparsed.datasources["f"].address
+    assert (address.location, address.quoted) == (original.location, original.quoted)
+    assert address.arguments == original.arguments
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
 def test_bound_name_must_be_a_column(monkeypatch, backend: ParserBackend):
     monkeypatch.setattr(CONFIG, "parser_backend", backend)
     with pytest.raises(HydrationError, match="`lat` is not one of its columns"):

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Environment, Executor
+from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import ValidationScope
 from trilogy.core.validation.environment import validate_environment
 from trilogy.dialect import duckdb_uv
@@ -251,15 +252,16 @@ key city string;
 
 datasource belfast (city: city)
 grain (city)
-file `./multi_source.py#regions` args ('USBEL', 3);
+file `./multi_source.py#regions`('USBEL', 3);
 
 datasource boston (city: city)
 grain (city)
-file `./multi_source.py#regions` args ('USBOS', 3);
+file `./multi_source.py#regions`('USBOS', 3);
 """
 
 
 def test_file_args_are_passed_first_and_keep_sources_distinct():
+    from trilogy.core.models.datasource import AddressArgument
     from trilogy.execution.state.snapshot import address_type_of, stable_asset_key
     from trilogy.parsing.render import Renderer
 
@@ -267,7 +269,10 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
     executor.parse_text(SCRIPT_ARGS_MODEL)
     belfast = executor.environment.datasources["belfast"]
     boston = executor.environment.datasources["boston"]
-    assert belfast.address.script_args == ["USBEL", 3]
+    assert belfast.address.script_args == [
+        AddressArgument("USBEL"),
+        AddressArgument(3),
+    ]
     assert belfast.address.source_args == "USBEL 3 --source regions"
 
     sql = executor.generate_sql("select city;")[-1]
@@ -281,7 +286,7 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
         "script::multi_source.py#regions | USBEL 3",
         "script::multi_source.py#regions | USBOS 3",
     }
-    assert "multi_source.py#regions` args ('USBOS', 3);" in Renderer().to_string(boston)
+    assert "multi_source.py#regions`('USBOS', 3);" in Renderer().to_string(boston)
 
 
 STATIC_ARGS_MODEL = """
@@ -290,11 +295,11 @@ key boston_city string;
 
 datasource belfast (city: belfast_city)
 grain (belfast_city)
-file `./static_args_source.py#cities` args ('USBEL');
+file `./static_args_source.py#cities`('USBEL');
 
 datasource boston (city: boston_city)
 grain (boston_city)
-file `./static_args_source.py#cities` args ('USBOS');
+file `./static_args_source.py#cities`('USBOS');
 """
 
 
@@ -318,7 +323,7 @@ def test_file_args_needing_quoting_are_rejected(literal: str):
     with pytest.raises(HydrationError, match="cannot be passed on a command line"):
         executor.parse_text(
             "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py` args ({literal});"
+            f"file `./fib.py`({literal});"
         )
 
 
@@ -330,14 +335,14 @@ def test_file_args_reading_as_flags_are_rejected(literal: str):
     with pytest.raises(HydrationError, match="would be read as a flag"):
         executor.parse_text(
             "key id int;\ndatasource d (id: id) grain (id) "
-            f"file `./fib.py` args ({literal});"
+            f"file `./fib.py`({literal});"
         )
 
 
 def test_negative_numbers_are_valid_file_args():
     executor = python_source_executor()
     executor.parse_text(
-        "key id int;\ndatasource d (id: id) grain (id) file `./fib.py` args (-1, -2.5);"
+        "key id int;\ndatasource d (id: id) grain (id) file `./fib.py`(-1, -2.5);"
     )
     assert executor.environment.datasources["d"].address.static_args == ("-1", "-2.5")
 
@@ -348,7 +353,7 @@ def test_a_url_argument_leaves_the_asset_key_project_relative():
     executor = python_source_executor()
     executor.parse_text(
         "key id int;\ndatasource d (id: id) grain (id) "
-        "file `./fib.py` args ('https://example.com/x');"
+        "file `./fib.py`('https://example.com/x');"
     )
     ds = executor.environment.datasources["d"]
     root = Path(executor.environment.working_path)
@@ -363,26 +368,58 @@ def test_file_args_survive_a_render_round_trip(target: str):
     from trilogy.parsing.render import Renderer
 
     header = "key id int;\n"
+    args = "('a', 3, 1.5, mode := 'fast', dry := true)"
     executor = python_source_executor()
     executor.parse_text(
-        f"{header}datasource d (id: id) grain (id) file {target} args ('a', 3, 1.5);"
+        f"{header}datasource d (id: id) grain (id) file {target}{args};"
     )
+    original = executor.environment.datasources["d"].address
     rendered = Renderer().to_string(executor.environment.datasources["d"])
-    assert "args ('a', 3, 1.5)" in rendered
+    assert rendered.endswith(f"{args};")
 
     reparsed = python_source_executor()
     reparsed.parse_text(header + rendered)
     address = reparsed.environment.datasources["d"].address
-    assert address.script_args == ["a", 3, 1.5]
+    assert address.script_args == original.script_args
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_named_file_args_are_flags_after_positionals(monkeypatch, backend):
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    executor = python_source_executor()
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        "file `./fib.py#n`('USBEL', mode := 'fast', dry := true);"
+    )
+    address = executor.environment.datasources["d"].address
+    assert address.source_args == "USBEL --mode fast --dry true --source n"
+
+
+@pytest.mark.parametrize(
+    "args, match",
+    [
+        ("(mode := 'x', 'a')", "cannot follow a named one"),
+        ("(source := 'x')", "shadow the contract's own --source"),
+        ("(id)", "cannot bind column `id`"),
+    ],
+)
+def test_invalid_file_args_are_rejected(args: str, match: str):
+    from trilogy.parsing.v2.model import HydrationError
+
+    executor = python_source_executor()
+    with pytest.raises(HydrationError, match=match):
+        executor.parse_text(
+            f"key id int;\ndatasource d (id: id) grain (id) file `./fib.py`{args};"
+        )
 
 
 def test_file_args_on_a_data_file_are_rejected():
     from trilogy.parsing.v2.model import HydrationError
 
     executor = python_source_executor()
-    with pytest.raises(HydrationError, match="passes arguments to a program"):
+    with pytest.raises(HydrationError, match="passed to a program, not a .csv file"):
         executor.parse_text(
-            "key id int;\ndatasource d (id: id) grain (id) file `./data.csv` args ('x');"
+            "key id int;\ndatasource d (id: id) grain (id) file `./data.csv`('x');"
         )
 
 
