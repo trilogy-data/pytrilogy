@@ -13,6 +13,7 @@ from trilogy.dialect.python_source import (
     source_contract,
 )
 from trilogy.io.contract import CONTRACT_FLAG, REQUEST_FLAG
+from trilogy.io.errors import ContractError
 
 SCRIPT = Path(__file__).parent / "legacy_contract_source.py"
 
@@ -100,6 +101,13 @@ def test_a_declared_contract_is_never_asked_for(tmp_path: Path, launches):
     assert launches == []
 
 
+def test_an_undeclared_python_script_is_contract_1_and_never_run(
+    tmp_path: Path, launches
+):
+    assert source_contract(script(tmp_path, "print('{\"contract\":2}')")) == 1
+    assert launches == []
+
+
 @pytest.mark.parametrize(
     "body, expected",
     [
@@ -128,11 +136,11 @@ def test_a_source_that_cannot_start_is_contract_1(tmp_path: Path, monkeypatch):
     assert ask_contract(missing) == 1
 
 
-def test_a_source_is_asked_once_per_version_of_its_file(tmp_path: Path, launches):
-    path = script(tmp_path, "print('{\"contract\":2}')")
+def test_a_binary_is_asked_once_per_version_of_its_file(tmp_path: Path, launches):
+    path = script(tmp_path, "print('{\"contract\":2}')", "source")
     assert [source_contract(path), source_contract(path)] == [2, 2]
     assert len(launches) == 1
-    script(tmp_path, "raise SystemExit(2)  # downgraded")
+    script(tmp_path, "raise SystemExit(2)  # downgraded", "source")
     assert source_contract(path) == 1
     assert len(launches) == 2
 
@@ -147,7 +155,7 @@ def executor():
     return built
 
 
-def test_a_source_predating_the_envelope_is_asked_then_sent_plain_flags(
+def test_an_undeclared_source_is_not_asked_and_is_sent_plain_flags(
     executor, tmp_path: Path, monkeypatch
 ):
     log = tmp_path / "runs.log"
@@ -155,12 +163,8 @@ def test_a_source_predating_the_envelope_is_asked_then_sent_plain_flags(
 
     rows = executor.execute_text(NORTH)[-1].fetchall()
     assert rows == [(i, "north side") for i in range(0, 40, 2)]
-    asked, ran = log.read_text().splitlines()
-    assert asked == CONTRACT_FLAG and ran == ""
+    assert log.read_text().splitlines() == [""]
     assert REQUEST_FLAG not in "\n".join(executor.generate_sql(NORTH))
-
-    executor.execute_text(NORTH)
-    assert len(log.read_text().splitlines()) == 3
 
 
 def test_a_limit_that_needed_the_envelope_stays_in_sql_with_its_filter(executor):
@@ -170,12 +174,12 @@ def test_a_limit_that_needed_the_envelope_stays_in_sql_with_its_filter(executor)
     assert "--limit" not in sql and REQUEST_FLAG not in sql
 
 
-def test_a_source_predating_static_args_fails_with_the_reason(executor):
+def test_an_undeclared_source_cannot_take_an_arg_no_shell_passes(executor):
     executor.parse_text(
         "key cid int;\ndatasource needs_args (id: cid) grain (cid) "
-        "file `./legacy_contract_source.py` args ('north side');"
+        "file `./legacy_contract_source.py`('north side');"
     )
-    with pytest.raises(PythonDatasourceError, match="older trilogy.io"):
+    with pytest.raises(ContractError, match="contract = 2"):
         executor.execute_text("select cid;")
 
 

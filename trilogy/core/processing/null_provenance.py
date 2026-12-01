@@ -28,7 +28,6 @@ from trilogy.core.processing.utility import (
     PADS_RIGHT_JOIN_TYPES,
     joined_right_ids,
     left_deep_joins,
-    nullable_addresses_with_pseudonyms,
 )
 
 DataSource = QueryDatasource | BuildDatasource
@@ -90,7 +89,7 @@ class NullProvenance:
             self._extent = frozenset()
             self._extent = _padded_addresses(
                 self.source,
-                nullable_addresses_with_pseudonyms,
+                _optional_leaf_addresses,
                 self.driven,
                 lambda p: p.extent,
             )
@@ -182,6 +181,17 @@ def rollup_padded_addresses(datasource: DataSource) -> set[str]:
     if not isinstance(datasource, QueryDatasource) or datasource.grouping_sets is None:
         return set()
     return set(datasource.grouping_sets.keys)
+
+
+def _optional_leaf_addresses(datasource: BuildDatasource) -> set[str]:
+    """What a table's own `?` bindings let it hold no member of. A column
+    nullable only because its concept declares NULL names a member on every
+    row, so it weakens no claim."""
+    out: set[str] = set()
+    for concept in datasource.optional_concepts:
+        out.add(concept.address)
+        out.update(concept.pseudonyms)
+    return out
 
 
 def _no_leaf_addresses(datasource: BuildDatasource) -> set[str]:

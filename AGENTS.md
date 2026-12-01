@@ -76,7 +76,9 @@ Three constraints that are easy to break:
 - **The contract only grows, and a source is never sent what it cannot read.**
   A new flag or `--request` key bumps `CONTRACT_VERSION` on both sides; a source
   must fail on one it does not know (never ignore it); and trilogy sends it only
-  to a source whose contract has it, learned from the script's `[tool.trilogy]`
-  metadata or its `--contract` answer (`trilogy/dialect/python_source.py`),
-  never from how a failure reads. See "Evolving the contract" in
-  `docs/script_io.md`.
+  to a source whose contract has it, learned from a python script's
+  `[tool.trilogy]` metadata (never by running it) or a binary's `--contract`
+  answer (`trilogy/dialect/python_source.py`), never from how a failure reads.
+  That one answer decides how everything travels: a contract 2 source gets static
+  args and pushdown in `--request`, any other gets plain tokens and flags. See
+  "Evolving the contract" in `docs/script_io.md`.

@@ -406,6 +406,25 @@ FOUND_SEEDS = [
     51436, 216029, 324222, 365745, 399347, 415104,
     # 0.3.549: right on main, broken by this round's first versions
     382064, 385880, 386754, 389664, 398665, 412117, 418930, 419148,
+    # 0.3.550: wrong or raising on main, right since
+    380776, 399191, 427448, 438085, 438261, 447252, 447377,
+    # 0.3.550: right on main, broken by this round's first versions
+    424050, 428019, 440994, 452092, 452443, 456994,
+    # 0.3.550: right on main to 380,000, broken by this round's first versions
+    218754, 351815,
+    # 0.3.550: wrong or raising on main to 380,000, right since
+    30677, 41530, 48949, 68765, 71241, 83978, 114821, 141502, 146267, 169058,
+    199620, 204389, 207567, 245208, 374328,
+    # 0.3.551: wrong on main, right since
+    452943, 474429, 488901, 495470, 498843, 214459,
+    # 0.3.551: right on main, broken by this round's first versions
+    32380, 302185,
+    # 0.3.552: wrong on main, right since
+    323880, 327544, 329184, 527117, 528309, 529221, 531905, 532925, 539591,
+    # 0.3.553: wrong on main, right since
+    382884, 547660, 554244, 570362,
+    # 0.3.553: right on main, extra joins under this round's first versions
+    541084, 541506, 548077, 576414,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last
@@ -414,8 +433,6 @@ OPEN: dict[tuple[int, str], str | None] = {
     (12425, "base"): "renders no column",
     (12425, "summary"): "renders no column",
     (112517, "base"): None,
-    # 0.3.538 fixed the other model only
-    (60364, "base"): None,
 }
 
 

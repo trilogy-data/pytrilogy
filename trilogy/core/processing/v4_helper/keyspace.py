@@ -65,6 +65,7 @@ from trilogy.core.models.build import (
     BuildFunction,
     BuildRowsetItem,
     BuildWhereClause,
+    is_grain_pinned,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Completion, Keyspace, Region, spans_in_play
@@ -822,7 +823,13 @@ def build_keyspace(
     )
     witnesses = _witnesses(entities, facts)
     connected = _connected(entities, facts)
-    rejected = null_rejected(conditions)
+    # a pinned value is evaluated on every select row, padded or not
+    # (`grain_pin`): no region lacks it
+    rejected = {
+        a
+        for a in null_rejected(conditions)
+        if not is_grain_pinned(environment.concepts.get(a))
+    }
     rejected_roots = frozenset(canonical.get(a, a) for a in rejected)
 
     axis_arms = tuple(

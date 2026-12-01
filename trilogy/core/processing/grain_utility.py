@@ -1276,18 +1276,20 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     )
 
 
-def stacks_duplicate_rows(source: GrainSource) -> bool:
-    """Whether ``source`` can emit repeated rows at its own declared grain: a
-    UNION stack does (its grouping establishes the grain rather than
-    restating it), a GROUP never does, anything else passes its inputs'
-    duplicates through."""
-    if not isinstance(source, QueryDatasource):
-        return False
-    if source.source_type == SourceType.UNION:
-        return True
-    if source.source_type == SourceType.GROUP:
-        return False
-    return any(stacks_duplicate_rows(sub) for sub in source.datasources)
+def rows_identity_at(
+    root: GrainSource,
+    joins: Iterable[SourceJoin | UnnestJoin],
+    target_grain: BuildGrain,
+) -> bool:
+    """``root``'s rows, joined only to lookups, are already one per
+    ``target_grain``: grouping them there keeps every row. An abstract grain
+    is no grain: an ungrained source's keys need not be unique together."""
+    return (
+        not root.grain.abstract
+        and unique_at_declared_grain(root)
+        and set(root.grain.components) <= set(target_grain.components)
+        and _only_lookup_joins(joins)
+    )
 
 
 def is_identity_group(
@@ -1308,12 +1310,7 @@ def is_identity_group(
     roots = [source for source in datasets if source.identifier not in right_ids]
     if len(roots) != 1:
         return False
-    root = roots[0]
-    if not unique_at_declared_grain(root):
-        return False
-    if not set(root.grain.components) <= set(target_grain.components):
-        return False
-    if not _only_lookup_joins(joins):
+    if not rows_identity_at(roots[0], joins, target_grain):
         return False
     supplied = {
         concept.address for source in datasets for concept in source.output_concepts

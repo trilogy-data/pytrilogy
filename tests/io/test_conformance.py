@@ -431,7 +431,7 @@ def test_both_answer_contract_with_the_same_bytes(rust_catalog: str):
     assert json.loads(py.stdout) == {"contract": CONTRACT_VERSION}
 
 
-STATIC_ARGS = ["USBEL", "north side", "-x", ""]
+STATIC_ARGS = ["USBEL", "north side", "-x", "", "--mode", "full"]
 
 
 @pytest.mark.parametrize(

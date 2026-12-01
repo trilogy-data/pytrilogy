@@ -45,11 +45,10 @@ from trilogy.core.models.build import (
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.dialect.python_source import declared_contract, source_contract
+from trilogy.dialect.python_source import speaks_request
 from trilogy.io.contract import (
     OPERATORS,
     REQUEST_FLAG,
-    REQUEST_VERSION,
     ContractError,
     Filter,
     Sort,
@@ -241,16 +240,16 @@ def _filter_from(
     if value is _UNSPELLABLE:
         return None
     predicate = Filter(column, operator, value)
-    # A source that predates --request gets only what a plain flag carries.
     return predicate if encoded or plain_filter(predicate) else None
 
 
 def serialize_condition(
-    condition: Any, datasource: BuildDatasource, encoded: bool = True
+    condition: Any, datasource: BuildDatasource, encoded: bool
 ) -> tuple[tuple[Filter, ...], bool]:
     """``(filters, complete)`` for a condition. ``complete`` means every part
     of it is carried by ``filters``, which is what a limit may ride on.
-    ``encoded`` is whether the source takes ``--request``."""
+    ``encoded`` is whether the source reads ``--request``; if not, only what a
+    plain flag spells exactly travels."""
     if condition is None:
         return (), True
     conjuncts = _conjuncts(condition)
@@ -310,7 +309,7 @@ def _limit_is_safe(cte: CTE, condition_complete: bool, order_complete: bool) -> 
 
 
 def request_for_cte(
-    cte: CTE, datasource: BuildDatasource, encoded: bool = True
+    cte: CTE, datasource: BuildDatasource, encoded: bool
 ) -> SourceRequest | None:
     """The contract request this CTE's own condition, ordering and limit imply."""
     filters, condition_complete = serialize_condition(
@@ -326,28 +325,6 @@ def request_for_cte(
     if not filters and limit is None:
         return None
     return SourceRequest(filters=filters, order_by=sorts, limit=limit)
-
-
-def request_is_plain(request: SourceRequest) -> bool:
-    """Whether plain flags carry ``request`` exactly."""
-    return all(plain_filter(predicate) for predicate in request.filters)
-
-
-def request_for_source(
-    cte: CTE, datasource: BuildDatasource, location: str
-) -> SourceRequest | None:
-    """The request to send the source at ``location``: everything the CTE
-    implies if plain flags carry it or the source reads ``--request``, else
-    only the part plain flags carry. The source is asked its contract only
-    when the answer decides something."""
-    request = request_for_cte(cte, datasource)
-    if (
-        request is None
-        or request_is_plain(request)
-        or source_contract(location) >= REQUEST_VERSION
-    ):
-        return request
-    return request_for_cte(cte, datasource, encoded=False)
 
 
 def _plain_args(request: SourceRequest) -> str:
@@ -369,35 +346,50 @@ def _plain_args(request: SourceRequest) -> str:
     return " ".join(parts)
 
 
-def render_args(request: SourceRequest | None, location: str | None = None) -> str:
-    """The command line for a request, as the ``uv_run`` macro's ``args``.
-
-    A source that declares it reads ``--request`` always gets one, so its SQL
-    does not depend on the values or the platform; any other gets plain flags
-    while they are exact. See ``request_for_source`` for what reaches here.
-    """
+def render_args(request: SourceRequest | None, encoded: bool) -> str:
+    """The command line for a request, as the ``uv_run`` macro's ``args``:
+    one ``--request`` for a source that reads it, else plain flags (which
+    ``request_for_cte`` limited to what they carry exactly)."""
     if request is None:
         return ""
-    declared = declared_contract(location) if location else None
-    if (declared or 0) >= REQUEST_VERSION or not request_is_plain(request):
+    if encoded:
         # Base64url needs no quoting anywhere; see trilogy.io.contract.
         return f"{REQUEST_FLAG} {encode_request(request)}"
     return _plain_args(request)
 
 
-def _is_plain_arg(value: str | float) -> bool:
+def is_plain_arg(token: str) -> bool:
     """Survives every platform's transport and cannot read as a flag. A
     negative number stays plain, as a number was never a flag."""
-    text = str(value)
-    flaglike = isinstance(value, str) and text.startswith("-")
-    return is_transport_safe(text, through_cmd_exe=True) and not flaglike
+    flaglike = token.startswith("-") and not _is_number(token)
+    return is_transport_safe(token, through_cmd_exe=True) and not flaglike
 
 
-def static_arg_tokens(values: Sequence[str | int | float]) -> tuple[str, ...]:
-    """Static arguments as command-line tokens: plain where every value is,
-    else all of them in one ``--request``. Decided by the values alone, since
-    these tokens also name the asset and its resident worker."""
-    if all(_is_plain_arg(value) for value in values):
-        return tuple(str(value) for value in values)
-    request = SourceRequest(args=tuple(str(value) for value in values))
-    return (REQUEST_FLAG, encode_request(request))
+def _is_number(token: str) -> bool:
+    try:
+        float(token)
+    except ValueError:
+        return False
+    return True
+
+
+def static_arg_tokens(
+    args: Sequence[str], values: Sequence[str], location: str
+) -> tuple[str, ...]:
+    """Static arguments on the command line: in one ``--request`` for a source
+    that reads it, else as plain tokens, whose ``values`` must need no quoting.
+    (``args`` also holds the ``--name`` of each named value.)"""
+    if not args:
+        return ()
+    if speaks_request(location):
+        return (REQUEST_FLAG, encode_request(SourceRequest(args=tuple(args))))
+    unsafe = [value for value in values if not is_plain_arg(value)]
+    if unsafe:
+        raise ContractError(
+            f"Program argument {unsafe[0]!r} for {location} cannot be passed as a "
+            "plain command-line token (it is empty, starts with '-', or holds "
+            "whitespace, quotes, backslashes or shell metacharacters). Declare "
+            "`[tool.trilogy]` `contract = 2` in the script's metadata to send "
+            "it in --request instead."
+        )
+    return tuple(args)

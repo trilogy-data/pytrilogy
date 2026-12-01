@@ -887,9 +887,14 @@ def _cosource_component_groups(
         # split would read the other scan unfiltered
         # (`Rollup.where_filters_every_scan`). A dimension's column filters
         # every scan binding its key (`tree_form` the trees, through `species`).
+        # So does a WHERE aggregate's key, which pairs the gate with the rows
+        # (`Filters.gate_keys_tie_the_scans`).
         for i in range(n):
             node_i, data_i = main_items[i]
-            if not data_i.where_row_arg or not data_i.datasource_bindings:
+            if (
+                not (data_i.where_row_arg or data_i.where_gate_key)
+                or not data_i.datasource_bindings
+            ):
                 continue
             determinants = data_i.keys | data_i.determining_key_roots
             bindings = data_i.datasource_bindings.union(

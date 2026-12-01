@@ -1023,3 +1023,38 @@ def test_aggregate_rollups_at_different_grains_are_not_an_fd_violation():
     )
     errors = [str(r.result) for r in results if r.result]
     assert not any("claims determines it model-wide" in e for e in errors), errors
+
+
+_NULL_MEMBER_MODEL = """
+key region string?;
+property region.label string;
+datasource regions (region: {binding}region, label: label)
+grain (region)
+query '''
+select 'east' as region, 'East' as label union all
+select 'west', 'West'{null_row}
+''';
+"""
+
+
+@pytest.mark.parametrize(
+    "binding,null_row",
+    [("~", ""), ("", " union all select null, 'Unknown'")],
+)
+def test_a_binding_of_a_nullable_key_matching_its_table_validates(
+    binding: str, null_row: str
+):
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(_NULL_MEMBER_MODEL.format(binding=binding, null_row=null_row))
+    validate_environment(executor.environment, exec=executor)
+
+
+def test_a_complete_binding_of_a_nullable_key_must_hold_the_null_member():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(_NULL_MEMBER_MODEL.format(binding="", null_row=""))
+    with pytest.raises(ModelValidationError) as exc_info:
+        validate_environment(executor.environment, exec=executor)
+    assert any(
+        "declares NULL a member" in child.message and "~region" in child.message
+        for child in exc_info.value.children or []
+    )

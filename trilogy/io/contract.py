@@ -404,7 +404,8 @@ def _is_static_token(token: str) -> bool:
 
 def split_static_args(argv: Sequence[str]) -> tuple[tuple[str, ...], list[str]]:
     """``(static args, contract flags)``: static arguments spelled plainly lead
-    the command line, up to the first flag."""
+    the command line, up to the first flag. A named one (``--mode full``) is a
+    flag here, so it reaches ``args`` only in ``--request``."""
     count = 0
     while count < len(argv) and _is_static_token(argv[count]):
         count += 1

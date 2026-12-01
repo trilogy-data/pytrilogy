@@ -394,16 +394,16 @@ FOUND_SEEDS = [
     24973,
     # open until 0.3.542
     42711,
+    # open until 0.3.550: a window off the gate's keys reads gated rows
+    3018, 58115,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
     (1210, "base"): "Ambiguous reference to table",
     (1210, "summary"): "Ambiguous reference to table",
-    (3018, "base"): "Missing source reference to local.tag",
-    (3018, "summary"): "Missing source reference to local.tag",
-    (10318, "base"): "cannot be related to the query outputs",
-    (10318, "summary"): "cannot be related to the query outputs",
+    (10318, "base"): "Could not resolve existence clause",
+    (10318, "summary"): "Could not resolve existence clause",
     (16181, "base"): "Missing source CTE",
     (16181, "summary"): "Missing source CTE",
     (18040, "base"): None,
@@ -421,8 +421,6 @@ OPEN: dict[tuple[int, str], str | None] = {
     (54409, "summary"): None,
     (58098, "base"): "Missing source CTE",
     (58098, "summary"): "Missing source CTE",
-    (58115, "base"): "Missing source reference to local.tree_id",
-    (58115, "summary"): "Missing source reference to local.tree_id",
 }
 
 

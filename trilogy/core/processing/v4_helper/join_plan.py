@@ -25,7 +25,11 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 
-from .concept_graph import _scope_and_phase, _statement_scoped_relation_members
+from .concept_graph import (
+    _memberships,
+    _scope_and_phase,
+    _statement_scoped_relation_members,
+)
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .functional_dependency import (
     build_fd_closure,
@@ -993,23 +997,37 @@ def _filters_read_off(
     named: frozenset[str], keys: Collection[str], environment: BuildEnvironment
 ) -> frozenset[str]:
     """The filters of `named` the `keys` determine: a filter is a value of
-    its content's grain and its condition's arguments', a total's all-rows
-    marker aside (`Filters.filter_value_keyed_by_reads`)."""
+    what it reads, each at its grain, or as a value where a membership tests
+    it (`tag` of `tag in <set>`), a total's all-rows marker aside
+    (`Filters.filter_value_keyed_by_reads`, `Filters.membership_reads_its_value`)."""
     closure = build_fd_closure(environment, keys) | {ALL_ROWS_ADDRESS}
     return frozenset(
         a
         for a in named
         if (c := environment.concepts.get(a)) is not None
-        and isinstance(c.lineage, BuildFilterItem)
-        and a not in (read := _filter_reads(c.lineage))
-        and read <= closure
+        and isinstance(lineage := c.lineage, BuildFilterItem)
+        and all(
+            arg.address != a
+            and (
+                arg.address in closure
+                and arg.address in _tested(lineage)
+                or _grain(arg) <= closure
+            )
+            for arg in [
+                *lineage.content_concept_arguments,
+                *lineage.where.row_arguments,
+            ]
+        )
     )
 
 
-def _filter_reads(lineage: BuildFilterItem) -> frozenset[str]:
-    return frozenset().union(
-        *(_grain(arg) for arg in lineage.content_concept_arguments),
-        *(_grain(arg) for arg in lineage.where.row_arguments),
+def _tested(lineage: BuildFilterItem) -> frozenset[str]:
+    """The row values a filter's memberships test."""
+    return frozenset(
+        c.address
+        for m in _memberships(lineage.where.conditional)
+        for c in m.row_arguments
+        if not c.is_aggregate
     )
 
 
@@ -1292,7 +1310,7 @@ def plan_final_join(
     )
     if columns:
         pairings = tuple(_keyed_on_held(p, columns, carries) for p in pairings)
-    return JoinPlan(
+    plan = JoinPlan(
         contributors,
         pins,
         identity,
@@ -1306,7 +1324,8 @@ def plan_final_join(
         over_groups=frozenset(
             gid for gid in supplying if _over_groups_only(group_graph, attrs, gid)
         ),
-    ).with_split(split)
+    )
+    return _without_bridged_blends(plan, attrs, environment).with_split(split)
 
 
 def _keyed_on_held(
@@ -1451,7 +1470,20 @@ def _underkeyed_blends(
     determines of the other's (`count(id)` by city, species beside `max(x) by
     city, tree_form`, paired on city alone): the merge needs a side holding
     the determined key too (`SelectGrain.by_property_without_its_key_misjoins`)."""
-    count = 0
+    return sum(
+        not bridged
+        for _, bridged in _blend_gaps(plan, attrs, environment, reader_grain)
+    )
+
+
+def _blend_gaps(
+    plan: JoinPlan,
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    reader_grain: frozenset[str] = frozenset(),
+) -> Iterator[tuple[Pairing, bool]]:
+    """Each underkeyed blend, and whether an extra bridges both its sides on
+    their identities."""
     for p in plan.pairings:
         if p.kind != PairingKind.BLEND or not {p.left, p.right} <= plan.suppliers:
             continue
@@ -1461,6 +1493,7 @@ def _underkeyed_blends(
             attrs[g].derivation in GROUPING_DERIVATIONS
             or attrs[g].dim_keys
             or g in plan.over_groups
+            or attrs[g].derivation == Derivation.FILTER
             for g in (p.left, p.right)
         ):
             continue
@@ -1473,13 +1506,23 @@ def _underkeyed_blends(
             or _reader_pinned(plan, p, reader_grain, environment)
         ):
             continue
-        if not any(
+        yield p, any(
             _bridges_on_identity(plan, extra, p.left, environment)
             and _bridges_on_identity(plan, extra, p.right, environment)
             for extra in plan.extras
-        ):
-            count += 1
-    return count
+        )
+
+
+def _without_bridged_blends(
+    plan: JoinPlan, attrs: dict[str, GroupAttrs], environment: BuildEnvironment
+) -> JoinPlan:
+    """A blend a bridge pairs on both sides' identities is joined through the
+    bridge: its shared keys alone pair every row that shares them, a filtered
+    value's NULL rows included (`Filters.bridged_blend_pairs_through_bridge`)."""
+    bridged = {p for p, through in _blend_gaps(plan, attrs, environment) if through}
+    if not bridged:
+        return plan
+    return replace(plan, pairings=tuple(p for p in plan.pairings if p not in bridged))
 
 
 def _pinned_finer(plan: JoinPlan, p: Pairing, environment: BuildEnvironment) -> bool:
@@ -1520,10 +1563,11 @@ def _bridges_on_identity(
 ) -> bool:
     """`bridge` pairs with `side` on keys that determine its identity (a value
     the side is also grained by, `v1` beside `tree_id`, is one of them)."""
+    named = frozenset(pairing_keys(plan.identity[side]))
     return any(
         {q.left, q.right} == {bridge, side}
         and q.kind != PairingKind.BLEND
-        and pairing_keys(plan.identity[side])
+        and named - _filters_read_off(named, q.keys | q.implied, environment)
         <= _determined(q.keys | q.implied, environment)
         for q in plan.pairings
     )

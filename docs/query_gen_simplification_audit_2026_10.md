@@ -3766,6 +3766,318 @@ election, not the padded fallback.
     (seams 38 and 42). The planner half of 2.1 is closed but for the
     grain-pin render (seam 28), a cost call.
 
+47. **A stamped filter collapse goes stale where the optimizer reshapes
+    groups (measured; handoff 2.3(b) re-scoped).** The handoff's open half
+    of 2.3(b) was to move the collapse (`MAX(CASE ...)` for a filter virtual
+    whose keys a grouping CTE's grain holds but whose predicate it does not)
+    from the CTE into the plan. Seam 11 found a birth-time stamp disagreed
+    with the live answer, and named `CollapseSingleParent` folding the
+    per-row CTE into its group as one cause. Seam 12 has since given the
+    optimizer a re-decision hook (`CTE.regroup`) for a source-stamped fact,
+    which made a retry worth measuring.
+    - **Where the collapse is decided.** A census
+      (`local_scripts/sql_ab/collapse_census_plugin.py`, whole suite) counts
+      2,417 decisions in 443 tests. In 2,096 of them the filter is read from
+      a parent's per-row CASE; in 319 it is computed here. The rendered
+      MAX, the GROUP BY exclusion, the HAVING placement and the one-row
+      formula of an aggregate over it all read that one answer. The planned
+      hosts are `gen_filter`'s grouped `FilterNode`, the aggregate's
+      input-dedup `GroupNode` (`strategy_builder._build_group`), and the
+      aggregate's own group.
+    - **Which optimizer rules reshape the hosts.** The census records, per
+      CTE, the module that regrouped it or reassigned its grain.
+      - 1,570 decisions are in a CTE the optimizer never reshaped.
+      - 844, in 389 CTEs of 296 tests, are in a CTE born not grouping that
+        `CollapseSingleParent`'s aggregate merge turned into the group: the
+        per-row CTE computing the filter, with the aggregate folded into it.
+      - 6, in 6 tests, are in a group `MergeIrrelevantGroupBy` re-grained.
+    - **A source stamp goes stale there.** The stamp took the rule's grain
+      half (keys within the grain, predicate outside it) over the filters a
+      CTE renders. It was decided at the CTE's birth, re-decided by
+      `regroup`, and unioned by `carry_child_state` and the CTE merge
+      (`collapse_stamp_shadow_plugin.py`). It disagrees with the live check
+      on 1,121 decisions.
+      - 914 claim a collapse at a grain the CTE no longer has. Every one is
+        in a CTE `MergeIrrelevantGroupBy` re-grained (913 CTEs, 832 tests),
+        608 of them after a `CollapseSingleParent` merge as well. That rule
+        sets a parent's grain to its child's with no regroup.
+      - 207 miss a filter the live check collapses: 71 after a
+        `CollapseSingleParent` merge, 3 after `MergeIrrelevantGroupBy`, and
+        133 in a CTE neither reshaped, which reads the filter only after a
+        later rewrite adds it.
+      - In every one, the live WHERE / elided-CASE half vetoed the
+        collapse, so the shadow moved no SQL.
+    - **Answering with it changes rows.** With the stamp in place of the
+      live grain half (`STAMP_SWAP=1`), 151 tests fail that pass on `main`:
+      compositions (82), filters (39) and windows (19) oracle laws, 7 sweep
+      shapes, and `test_merge_unrelated_global_axes` (4). The smallest is
+      `count(tree_id ? rank_v = 1)` by `ecoregion_id`. Its dedup at
+      `(ecoregion_id, tree_id)` is folded into the count and re-grained to
+      `ecoregion_id`. There the filter is the count's argument, so a
+      collapse decided at the dedup's grain counts each ecoregion as one
+      flagged tree. `tests/discovery/test_filter_collapse_final_grain.py`
+      pins it (green on `main`, red under the stamp).
+
+    Verdict: a stamp cannot replace the CTE's rule while the planner's
+    grouping shape is not final. That is a narrower finding than "the
+    planner cannot own the collapse". The groups the optimizer reshapes are
+    groups the planner built: an aggregate with the per-row CTE beneath it,
+    and an input dedup the aggregate makes irrelevant. 2.3(b) is re-scoped
+    to the planner emitting the final grouping shape. The filter would be
+    computed inside the aggregate's group, with no dedup group the
+    aggregate makes irrelevant, so these two merges never fire on a planned
+    collapse host and the planner's decision is the final one. That also
+    fits the house rule that optimizer rules are for post-multi-node state
+    only. The census sizes it (296 tests for `CollapseSingleParent`'s
+    aggregate merge, 832 for `MergeIrrelevantGroupBy`). Whether the planner
+    can avoid each of those merges is not measured. Until then the rule
+    stays CTE-level (`CTE.filter_collapses_to_grain`, with
+    `execute.filter_case_elided` for its CASE half). The only code change
+    here is docstrings that named the renderer or a stale `source_map`
+    condition as the owner.
+
+    Gates: suite under the census, with the shadow off and on, fails the
+    same 25 credential-bound tests as `main`, and 176 with the stamp
+    swapped in.
+
+48. **An identity fold is the planner's proof (landed; handoff 2.3(b), first
+    measure).** Seam 47's next step was to measure, per firing of each
+    merge, whether the planner could have built the merged shape. A census
+    of `MergeIrrelevantGroupBy` (`local_scripts/sql_ab/migb_census_plugin.py`,
+    whole suite) records each fusion with the planner origins of both CTEs.
+    On `main` it fuses 2,307 times in 1,843 tests:
+    - **2,283 take the `regroup` branch.** The child is a plain dedup over
+      a grouped parent: a set's distinct over a grouped `FilterNode` (666),
+      a distinct over a merge another rule made grouping (785 plain, 365
+      forced), and smaller stacks of the same kind. No parent in any of them
+      computes an aggregate.
+    - **24, in 19 tests, take the `identity` branch.** The parent's GROUP BY
+      is called an identity and the child's aggregate is fused into it.
+
+    **The identity branch had its own proof, and it was weaker than the
+    planner's.** `_identity_group_single_use_aggregate` refused only a UNION
+    root (`stacks_duplicate_rows`). The planner's `is_identity_group` asks
+    `unique_at_declared_grain`, which also refuses a projection over rows
+    finer than the grain it declares. Two row bugs followed from the
+    difference, both red on `main`:
+    - *A list's repeated element.* `count(tree_id ? rank_v = 1)` by
+      `ecoregion_id` reads trees paired with their species' unnested
+      `native_ecoregions`. The planner forced a dedup of the pairs
+      (`_pairs_repeated_elements`). The rule fused it into the count on the
+      pairs' declared grain, so `[1, 1, 2, 3]` counted each tree of the
+      species twice in ecoregion 1 (4, not 2;
+      `Cover.repeated_element_counts_once` says once).
+      `test_filter_collapse_final_grain.py` now pins both lists by rows.
+    - *An ungrained source.* An abstract grain has no components, so `set()
+      <= target` held and the rule fused the planner's dedup of `lines` at
+      `(order_id, line_no)` into `sum(qty)`. An ungrained source is
+      identified by every key it binds, so a line on two products summed
+      its `qty` twice (13, not 8;
+      `test_grainless_source_identity.py::test_an_ungrained_source_line_on_two_products_sums_once`).
+
+    Both now ask one owner, `grain_utility.rows_identity_at`: the root is
+    unique at a grain the target covers, the grain is not abstract, and the
+    joins are lookups. `is_identity_group` and the rule's identity branch
+    call it, and `stacks_duplicate_rows` is deleted. The rule keeps only
+    its own half: each input is read by one aggregate.
+
+    - **What it moves.** Identity fusions fall from 24 in 19 tests to 2 in
+      1 (`test_unstored_key_derives`, the `scalar` origin: a projection over
+      the `grain (species)` dimension, a real identity); fusions overall,
+      2,307 to 2,285. Corpus (206 statements, tpc-ds aggregates included):
+      0 moved. Suite capture (`sqlcap`): 15 tests gain one CTE, the dedup
+      the rule no longer fuses, and no join count changes:
+      - 10 unnest-pair shapes: 6 in `test_merge_unrelated_global_axes` and
+        4 in `test_summary_cover_laws` (`relation-member*`, the same axis);
+      - 4 over ungrained sources: `test_funnel_analysis` (3) and
+        `test_union_refresh`;
+      - 1 lead, not a bug:
+        `test_rollup_grouping_sets_owner::test_a_folded_group_keeps_its_rollup`
+        reads a projection over the `per_pair` rowset. The boundary renames
+        the group's keys (`active` to `per_pair.a`, through
+        `local._per_pair_a`), so `unique_at_declared_grain` cannot see the
+        group under it, and the plan keeps the dedup (same rows).
+
+      The other moves are capture noise: column order, and
+      `test_batch_compile_answers_like_one_at_a_time`'s statement pairing.
+    - **What it does not move: the stale stamps.** With the stamp swapped
+      in (`STAMP_SWAP=1`, seam 47's shadow, run with the repeated-element
+      half alone), 147 tests fail beyond the suite's own failures, against
+      151 on `main`. Only
+      `test_merge_unrelated_global_axes` (4) leaves the list, and the pin
+      no longer fails. All 147 pass with `MergeIrrelevantGroupBy` off, so
+      the planned grouping shape answers them, and the stamp goes stale only
+      at a `regroup` fusion. They are compositions (82), filters (39) and
+      windows (19) oracle laws and 7 sweep shapes. Compositions law 10082
+      shows the shape. It is a membership set,
+      `tree_form in (tree_form ? count(tree_id) by city < 3)`: the planner
+      collapses the filter per `species` (`MAX(CASE ...)`) and takes the
+      set's distinct over that. The fusion groups the distinct's rows at
+      the filter's value, where the live check no longer collapses, and a
+      stamp from the `species` group then collapses at a grain that holds
+      none of its keys.
+
+    Verdict: the identity branch is the planner's proof now, and its one
+    remaining firing is a real identity. 2.3(b) is down to the `regroup`
+    branch over a collapse host: a set's distinct over the per-key
+    collapse. Either the planner builds that distinct at its final grain,
+    or the fusion refuses a parent whose collapse its child's grain drops.
+    The gate is the same as seam 47's: `STAMP_SWAP=1` fails no test that
+    `main` passes.
+
+    Gates, against `3718fbd`: corpus as above; fuzzer 522/522; suite: the
+    same 17 credential-bound failures as `main` (this container has no GCP
+    credentials).
+
+49. **The collapse's grain half is the planner's stamp (landed; handoff
+    2.3(b)).** Seam 48 left 147 tests that fail with the stamp swapped in,
+    all behind a `regroup` fusion. Most were not the fusion's fault. The
+    swap answers with the stamp's grain half but keeps the live WHERE and
+    elision half, and that half went stale under predicate pushdown.
+    - **Law 10082.** `tree_form in (tree_form ? count(tree_id) by city < 3)`.
+      The planner builds the per-`species` group with its own WHERE
+      `count < 3`, so the filter's CASE is elided (`filter_case_elided`),
+      and the set's distinct is fused into it. Pushdown then moves the WHERE
+      into the count's HAVING. The group still joins that count INNER, so
+      the predicate still holds on every row. But the elision asked that
+      the filter's *content* (`tree_form`, from another parent) come from
+      the guaranteeing parent too, and so it stopped holding. The live
+      grain half then refused at the fused grain. The stamp collapsed at
+      the planned one, and `MAX(CASE ...)` grouped by the filter's own
+      value answered one row.
+    - **Law 22386.** The predicate is `min(height) by tree_form >
+      count(tree_id) by species and max(height) by city, tree_form is not
+      null`. Pushdown moves one atom into a parent's HAVING and leaves the
+      other in the CTE's WHERE. Neither alone implies the whole predicate.
+    - **Law 9743** (filters). `avg(height) by city, species < 3` moves to
+      a grandparent's HAVING. A projection joins it INNER and passes `avg`
+      through.
+    - **Fix.** `filter_case_elided` asks per AND-atom (`_atom_holds`). Either
+      the CTE's own condition implies the atom, or, under INNER joins only,
+      every column the *atom* reads comes from parents where it holds,
+      recursively. The content is not asked for. A guaranteed predicate
+      makes the CASE its content, wherever the content is read from.
+    - **Swap.** With the first two halves of the fix, `STAMP_SWAP=1` failed
+      no test beyond the 17 credential-bound ones `main` fails (147 before;
+      140 over the oracle law files alone, 16 after the content half).
+      That met seam 47's gate.
+    - **What the swap did not catch: the fusion is a reshape too.**
+      `MergeIrrelevantGroupBy` unions the parent's stamp into a grain that
+      can drop the filter's keys. A shadow over the landed stamp found 17
+      decisions in 17 tests where the stamp still collapsed and a check on
+      the final grain would not. 9 were the grandparent guarantee above.
+      In law 9743, without the recursive half, the membership set rendered
+      as one `MAX(CASE ...)` over every row. Its rows passed only because
+      the data has one passing value. The other 8 (filters laws 13488,
+      44631, 49997, 57937, both models) are a real collapse,
+      `tree_form ? tree_form = 'linden'` by `species`, fused at the grain
+      `(fc, v0)`. A later merge happened to regroup them before render. So
+      the fusion now refuses a parent whose collapse the child's grain
+      drops (`_drops_planned_collapse`, seam 48's second route). The
+      planned per-`species` collapse stays under the distinct.
+    - **What landed.**
+      - `CTE.collapsed_filters` holds the filters a grouping CTE renders
+        whose keys its grain holds and whose predicate reads outside it
+        (`collapses_at`). It is decided when the CTE is built, on the grain
+        the plan gave it, and re-decided by `CTE.regroup`, so
+        `CollapseSingleParent`'s aggregate merge re-stamps. It is unioned
+        by `carry_child_state` and by the merge of two copies of one CTE.
+      - `filter_collapses_to_grain` reads the stamp and keeps only the
+        WHERE and elision half. That half stays CTE-level because pushdown
+        moves conditions after planning. The grain half's live check is
+        deleted.
+      - `collapse_stamp_shadow_plugin.py` now shadows the stamp against a
+        grain check on the final shape and records both full answers. Over
+        the whole suite it records 1,105 disagreements in 1,003 tests, and
+        in every one both answers are False. The stamp changes no collapse
+        the old rule would have made.
+    - **What it moves.**
+      - Corpus (206 statements): 0.
+      - Suite capture (`sqlcap`): statements in 57 files move. No join
+        count changes. 359 plans lose a CTE: once the CASE is elided, a
+        merge the collapse used to block can fire. 6 gain one, the
+        refusal's three laws on both models. 2,504 keep their CTE count
+        and render bare content where the CASE had been left behind.
+      - The few that grew by length are column order or ON-operand order
+        (spellings law 30670, a row test) and `test_cli_consistency`'s
+        known capture noise.
+      - The oracle laws check the rows and hold most of the moved
+        statements.
+    - **Pin.** `test_filter_guarantee_after_pushdown.py` covers laws 10082,
+      22386 and 9743 with `MergeIrrelevantGroupBy` off, so the planned
+      distinct stays over the per-`species` group. It asserts no
+      `MAX(CASE` and the oracle's rows. All three are red on `main`, where
+      each collapses once pushdown has run.
+
+    Verdict: 2.3(b) is closed. The planner owns the collapse's grain half,
+    and the one optimizer fusion that could re-grain a planned collapse
+    refuses to. The CTE owns the WHERE and elision half, as it owns the
+    join-key COALESCE (seam 13), because pushdown changes it after
+    planning.
+
+    Gates, against `e2fe39e`: corpus and capture as above; fuzzer 522/522;
+    suite: the same 17 credential-bound failures as `main`, whose run also
+    failed the timing test `test_copy_perf`.
+
+50. **A pinned value proves none of its anchors (landed; handoff 2.1, the
+    grain-pin item).** Seam 28 called the semantics settled ("a pinned value
+    has no value off its anchors' rows") and left the render, a bare
+    `(expr)`, as the open half. A census of every `GRAIN_PIN` render over
+    `tests/engine` and `tests/discovery` found 222 pin/anchor pairs, 39 of
+    them on a CTE where the anchor can be padding. Guarding those
+    (`CASE WHEN anchor IS NOT NULL THEN expr END`) broke row pins that state
+    the opposite:
+    - `test_two_fact_derivations`: `amt_label` is pinned on `ticket_id`,
+      the other fact's identity. Order 100 has no ticket, and its label is
+      still `'small'`: the label's own reads exist. A guard makes it NULL.
+    - `test_forked_with_status`: the user-3 extension row shows
+      `order_status = 'LATER'`, its ELSE.
+    - The `grain_pin` module docstring: "evaluated on the select's row the
+      fallback fires".
+
+    So the render was right and the planner over-claimed. On `main` the
+    two-fact select shows three rows with `amt_label = 'small'`, and
+    `where amt_label = 'small'` returns none. `where amt_label is not null`
+    keeps one of five. Decided with the owner: the ELSE is row-level; the
+    planner may use the pin only for what its expression proves. Three
+    readers claimed more:
+    - **`concepts_implied_non_null`** descended into every `GRAIN_PIN`
+      argument, the anchors included (`NULL_STRICT_FUNCTIONS`). It now reads
+      the expression only (`_strict_arguments`). `lineage_proofs` and the
+      WHERE harvest no longer force an anchor's side.
+    - **`keyspace.null_rejected`** counted a pinned value as absent on a
+      region missing an anchor, so a null-rejecting WHERE emptied it
+      (`emptied_by`). This was the two-fact INNER join. A pinned value is
+      left out: it is evaluated on every select row.
+    - **`extent_ownership.null_on_padding`** read the same strictness to
+      let a pin read a region's rows (`solid_groups`). That answer is right,
+      and dropping the strictness had pushed the pin below the customer
+      LEFT JOIN (customer 4 lost its ELSE). It now says so directly: a pin
+      reads a region its anchors are padded on, as they do.
+
+    Doing so exposed one more defect, present on `main`:
+    `record_twin_reuse` marked an aggregate as reading a same-grain twin
+    built before it, whether or not the twin is upstream. In the forked
+    model under `where order_status = 'LATER' or order_status is null`, the
+    condition phase's copy of `min(amount) by user_id` was marked as reusing
+    the select phase's copy. It never joins that copy, so it dropped its own
+    inputs, and `min(amount)` rendered as `amount` (`"amount" = "amount"`,
+    every row FIRST). The twin must now be an ancestor.
+
+    - **What it moves.** Corpus (206 statements, tpc-ds aggregates
+      included): 0.
+    - **Residual (on `main` too).** A pin over an aggregate, filtered, on a
+      region its anchors are absent on: the forked user-3 row under
+      `where order_status is not null`. `region_domains` keeps the padded
+      plan ("no host filters its rows by order_status"), which never builds
+      the region's rows. Letting the WHERE restate at the join-back
+      (a pin is evaluated there) placed the atom on the aggregate's input
+      rows, and `min(amount) by user_id` changed. The atom needs to sit
+      above the aggregate.
+    - **Pin.** `test_grain_pin_filter_agrees.py`: each two-fact filter keeps
+      exactly the rows the unfiltered select shows, and the condition twin
+      computes its own aggregate. 5 of 6 are red on `main`.
+
 ## Gate used
 
 ```

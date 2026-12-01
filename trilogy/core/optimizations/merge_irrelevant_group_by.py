@@ -11,6 +11,7 @@ from trilogy.core.models.execute import (
     Join,
     RecursiveCTE,
     UnionCTE,
+    collapses_at,
 )
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
@@ -24,10 +25,7 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     repoint_consumers,
 )
-from trilogy.core.processing.grain_utility import (
-    join_preserves_left_rows,
-    stacks_duplicate_rows,
-)
+from trilogy.core.processing.grain_utility import rows_identity_at
 from trilogy.utility import append_new, assume_unique
 
 # The child must be pure scalar transforms so its GROUP BY is vacuous
@@ -67,6 +65,34 @@ def _drops_dedup_measure(cte: CTE, parent: CTE) -> bool:
     return False
 
 
+def _drops_planned_collapse(cte: CTE, parent: CTE) -> bool:
+    """The parent collapses a filter to its grain (`MAX(CASE ...)`) that the
+    child's grain would not: the fused CTE carries the parent's stamp
+    (`CTE.collapsed_filters`) to a grain that drops the filter's keys, where
+    the collapse answers one value for many rows."""
+    grain = set(cte.grain.components)
+    return any(
+        parent.filter_collapses_to_grain(c) and not collapses_at(c, grain)
+        for c in parent.output_columns
+    )
+
+
+def _restamped_collapses(cte: CTE, parent: CTE) -> frozenset[str]:
+    """The merged CTE's collapses at the child's grain: the child's own, and
+    the parent's that still collapse there. One that does not passed
+    `_drops_planned_collapse` elided, every row passing its predicate, so it is
+    a group key; kept, the stamp outlived the WHERE that elided it, which
+    pushdown can move below, and the filter collapsed at its own grain to one
+    row (`Filters.set_dedup_keeps_its_group`, 539591)."""
+    grain = set(cte.grain.components)
+    kept = {
+        c.address
+        for c in parent.output_columns
+        if c.address in parent.collapsed and collapses_at(c, grain)
+    }
+    return frozenset(kept) | cte.collapsed
+
+
 def _is_child_ineligible(concept: BuildConcept, cte: CTE, parent: CTE) -> bool:
     if concept.derivation not in CHILD_INELIGIBLE_DERIVATIONS:
         return False
@@ -89,18 +115,9 @@ def _identity_group_single_use_aggregate(cte: CTE, parent: CTE) -> bool:
         for source in parent.source.datasources
         if source.identifier not in right_ids
     ]
-    if len(roots) != 1:
-        return False
-    # The grain check below only proves identity if the root is actually unique
-    # at its declared grain; a union stack is not.
-    if stacks_duplicate_rows(roots[0]):
-        return False
-    if not set(roots[0].grain.components) <= set(parent.grain.components):
-        return False
-    if any(
-        not isinstance(join, Join) or not join_preserves_left_rows(join)
-        for join in parent.joins
-    ):
+    # the planner's identity proof (`is_identity_group`); a declared grain
+    # alone is not one (a list's repeated element pairs its row twice)
+    if len(roots) != 1 or not rows_identity_at(roots[0], parent.joins, parent.grain):
         return False
     parent_outputs = output_addresses(parent)
     input_counts: Counter[str] = Counter()
@@ -217,6 +234,12 @@ class MergeIrrelevantGroupBy(OptimizationRule):
             )
             return False, None
 
+        if _drops_planned_collapse(cte, parent):
+            self.debug(
+                f"CTE {cte.name}'s grain drops a filter {parent.name} collapses, skipping"
+            )
+            return False, None
+
         if not parent_has_aggregate and _drops_dedup_measure(cte, parent):
             self.debug(
                 f"CTE {cte.name} aggregates a measure {parent.name} deduplicates on, skipping"
@@ -243,7 +266,9 @@ class MergeIrrelevantGroupBy(OptimizationRule):
             if x.address not in parent.source_map:
                 parent.source_map[x.address] = []
 
+        collapsed = _restamped_collapses(cte, parent)
         carry_child_state(parent, cte)
+        parent.collapsed_filters = collapsed
 
         # The child's output_columns already carry the hidden group-by keys,
         # so the GROUP BY survives the swap.

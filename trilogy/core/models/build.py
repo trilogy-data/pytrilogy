@@ -315,6 +315,15 @@ def is_grouping_identity(concept: BuildConcept) -> bool:
     )
 
 
+def is_grain_pinned(value: object) -> bool:
+    """A value evaluated on the select's rows (`grain_pin`): its anchors say
+    where, and a row padded on one still evaluates it, so it proves none of
+    them and no padded row lacks it."""
+    if isinstance(value, BuildConcept):
+        value = value.lineage
+    return isinstance(value, BuildFunction) and value.operator == FunctionType.GRAIN_PIN
+
+
 def concept_is_relevant(
     concept: BuildConcept,
     others: list[BuildConcept],
@@ -2220,6 +2229,10 @@ class BuildColumnAssignment:
     # which relation endpoint each side physically carries. None = no
     # substitution; the concept's own address is its origin.
     origin_address: str | None = None
+    # The binding itself says `?`: some of this table's rows name no member.
+    # A column nullable only because its concept declares NULL holds a member
+    # on every row.
+    optional: bool = False
 
     @property
     def is_complete(self) -> bool:
@@ -2344,6 +2357,10 @@ class BuildDatasource:
     @property
     def nullable_concepts(self) -> list[BuildConcept]:
         return [c.concept for c in self.columns if Modifier.NULLABLE in c.modifiers]
+
+    @property
+    def optional_concepts(self) -> list[BuildConcept]:
+        return [c.concept for c in self.columns if c.optional]
 
     @property
     def hidden_concepts(self) -> list[BuildConcept]:
@@ -4129,6 +4146,7 @@ class Factory:
             ),
             concept=fetched,
             modifiers=modifiers,
+            optional=Modifier.NULLABLE in base.modifiers,
             # a scoped join/merge substituted this binding onto the relation's
             # canonical address — thread the authored origin forward so
             # same-address join-pair rulings can tell the sides apart.

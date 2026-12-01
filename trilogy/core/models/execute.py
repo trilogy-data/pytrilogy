@@ -51,6 +51,7 @@ from trilogy.core.models.build import (
     DataType,
     LooseBuildConceptList,
     RawColumnExpr,
+    get_concept_row_arguments,
 )
 from trilogy.core.models.datasource import Address
 from trilogy.core.utility import safe_quote
@@ -210,43 +211,95 @@ def _reads_same_sets(
 
 def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
     """A filter's per-row CASE WHEN is redundant, and renders as bare content,
-    when the CTE's WHERE implies its predicate, or its parents guarantee it:
-    plain-CTE parents whose conditions imply the predicate supply every column
-    the filter reads, under no join that could NULL-pad a row (INNER only)
-    (a group parent's HAVING holding the filter's aggregate condition)."""
-    from trilogy.core.processing.condition_utility import condition_implies
+    when every AND-atom of its predicate holds on every row this CTE reads
+    (`_atom_holds`). One predicate may be held partly by the CTE's own WHERE
+    and partly by parents, as when pushdown moves some atoms of the WHERE
+    into a parent's HAVING."""
+    from trilogy.core.processing.condition_utility import (
+        condition_implies,
+        decompose_condition,
+    )
 
     where_cond = lineage.where.conditional
+    own = cte.condition
+    if own is not None and (own == where_cond or condition_implies(own, where_cond)):
+        return True
+    return all(
+        _atom_holds(cte, atom, lineage) for atom in decompose_condition(where_cond)
+    )
+
+
+def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -> bool:
+    """The CTE's own condition implies the atom, or, under no join that could
+    NULL-pad a row (INNER only), every column the atom reads comes from plain
+    CTE parents where it holds: a group parent's HAVING holding the filter's
+    aggregate condition, or a projection passing that column through from
+    one."""
+    from trilogy.core.processing.condition_utility import condition_implies
+
+    if not isinstance(cte, CTE):
+        return False
     if cte.condition is not None and (
-        cte.condition == where_cond or condition_implies(cte.condition, where_cond)
+        atom == cte.condition or condition_implies(cte.condition, atom)
     ):
         return True
-    if not cte.parent_ctes:
-        return False
-    if isinstance(cte, CTE) and any(
+    if any(
         not isinstance(join, Join) or join.join_type != JoinType.INNER
         for join in cte.joins
     ):
         return False
-    guaranteeing = {
-        parent.name
-        for parent in cte.parent_ctes
-        if isinstance(parent, CTE)
-        and parent.condition is not None
-        and (
-            where_cond == parent.condition
-            or condition_implies(parent.condition, where_cond)
+    parents = {parent.name: parent for parent in cte.parent_ctes}
+    refs = get_concept_row_arguments(atom)
+    return bool(refs) and all(
+        (sources := cte.source_map.get(r.address))
+        and all(
+            isinstance(parent := parents.get(source), CTE)
+            and _reads_same_sets(cte, parent, lineage)
+            and _atom_holds(parent, atom, lineage)
+            for source in sources
         )
-        and _reads_same_sets(cte, parent, lineage)
-    }
-    if not guaranteeing:
-        return False
-    refs = {a.address for a in lineage.content_concept_arguments}
-    refs |= {a.address for a in lineage.where.row_arguments}
-    return all(
-        (sources := cte.source_map.get(r)) and set(sources) <= guaranteeing
         for r in refs
     )
+
+
+def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
+    """A filter whose keys the grain holds but whose predicate reads outside
+    it is a property of the grain, not a grouping key: the per-row ``CASE
+    WHEN cond THEN content END`` fans a key out into ``{content, NULL}``, so
+    a GROUP BY on it breaks the stream's dedup to the grain. A keyless
+    one-value filter collapses only in a one-row group."""
+    if not isinstance(c.lineage, BuildFilterItem):
+        return False
+    keys = c.keys or set()
+    if keys:
+        if not keys <= grain:
+            return False
+    elif grain or c.granularity != Granularity.SINGLE_ROW:
+        return False
+    return not {a.address for a in c.lineage.where.row_arguments} <= grain
+
+
+def collapsed_filters(cte: CTE) -> frozenset[str]:
+    """The filters a grouping CTE renders (an output, or an argument of one
+    it computes) that collapse at its grain (`collapses_at`)."""
+    if not cte.group_to_grain:
+        return frozenset()
+    grain = set(cte.grain.components)
+    found: set[str] = set()
+    seen: set[str] = set()
+    stack = list(cte.output_columns)
+    while stack:
+        c = stack.pop()
+        if c.address in seen:
+            continue
+        seen.add(c.address)
+        if collapses_at(c, grain):
+            found.add(c.address)
+        if not cte.source_map.get(c.address) and isinstance(
+            c.lineage, BuildConceptArgs
+        ):
+            stack.extend(c.lineage.concept_arguments)
+    return frozenset(found)
 
 
 @dataclass
@@ -280,6 +333,9 @@ class CTE:
     partial_sources: dict[str, BuildConcept] = field(default_factory=dict)
     # See `QueryDatasource.grouping_sets`.
     grouping_sets: BuildGroupingSets | None = None
+    # The filters this CTE collapses to its grain (`collapsed_filters`),
+    # decided on the grain it is born with; None until then.
+    collapsed_filters: frozenset[str] | None = None
     order_by: BuildOrderBy | None = None
     limit: int | None = None
     base_name_override: Address | str | None = None
@@ -297,6 +353,8 @@ class CTE:
         # Own the list: callers pass a node's or a source's, which the
         # optimizers grow in place.
         self.output_columns = assume_unique(list(self.output_columns))
+        if self.collapsed_filters is None:
+            self.collapsed_filters = collapsed_filters(self)
 
     @classmethod
     def from_datasource(cls, datasource: BuildDatasource) -> DatasourceCTE:
@@ -505,6 +563,7 @@ class CTE:
         )
         self.region_zero_filled = self.region_zero_filled | other.region_zero_filled
         self.zero_filled = self.zero_filled | other.zero_filled
+        self.collapsed_filters = self.collapsed | other.collapsed
         self.distinct_counts = self.distinct_counts | other.distinct_counts
         self.partial_sources = {**self.partial_sources, **other.partial_sources}
         self.hidden_concepts = mutually_hidden
@@ -814,6 +873,7 @@ class CTE:
             else self.zero_filled
         )
         self.group_to_grain = group
+        self.collapsed_filters = collapsed_filters(self)
         self.zero_filled = zero_filled_counts(
             self.output_columns,
             self.nullable_concepts,
@@ -821,34 +881,26 @@ class CTE:
             kept,
         )
 
-    def filter_collapses_to_grain(self, c: BuildConcept) -> bool:
-        """A filter virtual whose keys are covered by this grouping CTE's grain
-        but whose predicate reads columns outside it is a property of the grain,
-        not a grouping key: the per-row ``CASE WHEN cond THEN content END`` fans
-        a mixed key out into ``{content, NULL}``, so keeping it in GROUP BY
-        breaks the contract that the stream is deduplicated to the grain. The
-        renderer collapses it with MAX instead (dialect/base.py). A parent that
-        computed it per row hands this CTE the same fan-out; MAX of a value the
-        grain determines is that value. When the CTE's own condition implies
-        the predicate, its own CASE is elided to bare content, which the grain
-        determines, and it stays a group key."""
+    @property
+    def collapsed(self) -> frozenset[str]:
+        return self.collapsed_filters or frozenset()
 
-        if not (
-            self.group_to_grain
-            and c.derivation == Derivation.FILTER
-            and isinstance(c.lineage, BuildFilterItem)
+    def filter_collapses_to_grain(self, c: BuildConcept) -> bool:
+        """A filter virtual this CTE collapses to its grain (`collapsed_filters`)
+        renders as ``MAX(CASE ...)`` and stays out of the GROUP BY, unless its
+        CASE never fans out here: this CTE's own WHERE reads it, or its
+        predicate holds on every row (`filter_case_elided`), so the bare
+        content, which the grain determines, stays a group key.
+
+        The grain half is the planner's: decided on the grain the CTE is born
+        with, re-decided where the optimizer regroups it (`regroup`), and
+        carried where it folds a child in (`carry_child_state`). The WHERE and
+        elision half reads the final CTE, since pushdown moves conditions
+        after planning (seams 47-49 of
+        `docs/query_gen_simplification_audit_2026_10.md`)."""
+        if c.address not in self.collapsed or not isinstance(
+            c.lineage, BuildFilterItem
         ):
-            return False
-        grain_components = set(self.grain.components)
-        keys = c.keys or set()
-        if keys:
-            if not keys <= grain_components:
-                return False
-        elif grain_components or c.granularity != Granularity.SINGLE_ROW:
-            # a keyless one-value filter collapses only in a one-row group
-            return False
-        where_args = {a.address for a in c.lineage.where.row_arguments}
-        if where_args <= grain_components:
             return False
         if self.source_map.get(c.address, []):
             # this CTE's own WHERE runs before the GROUP BY and reads the row

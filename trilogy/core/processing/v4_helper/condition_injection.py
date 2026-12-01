@@ -133,10 +133,12 @@ def inject_condition_at_node(
     combine_existing: bool = True,
     planned_pairs: PlannedPairs | None = None,
     applied: BoolExpr | None = None,
+    gates: frozenset[int] = frozenset(),
 ) -> StrategyNode:
     """`applied` is what the request WHERE already filtered `node` by: the
     merge must not pad that branch, or a feeder's group the scan rejected comes
-    back as a row."""
+    back as a row. `gates` are the feeders that are WHERE aggregates' own
+    groups: they keep no row of their own."""
     if condition_on_merge:
         combined = and_optional(
             node.conditions if combine_existing else None, condition.conditional
@@ -189,6 +191,7 @@ def inject_condition_at_node(
             hidden_concepts=hidden_concepts,
             existence_concepts=sources.existence_concepts,
             planned_pairs=planned_pairs,
+            gates=gates,
         )
 
     base = node

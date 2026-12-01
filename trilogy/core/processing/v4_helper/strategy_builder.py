@@ -495,6 +495,9 @@ class _CleanFeederCache:
         self._history = history
         self._conditions = conditions or []
         self._cache: dict[tuple[tuple[str, ...], bool], StrategyNode | None] = {}
+        # a filtered set a group also reads as a value: its set form, the
+        # group's node being the value (`Filters.set_is_no_filtered_value`)
+        self.sets: dict[str, StrategyNode] = {}
 
     @property
     def gated(self) -> bool:
@@ -591,15 +594,16 @@ def _covering_built_node(
     built: dict[str, StrategyNode],
     skip: StrategyNode | None,
     preferred: Sequence[str],
+    sets: Mapping[str, StrategyNode] | None = None,
 ) -> StrategyNode | None:
     """The first built group able to supply EVERY address of an arg group,
-    the host's existence-edge predecessors first. A composite membership
-    renders as one subselect, so a node covering only part of the tuple is
-    not a candidate."""
+    the host's existence-edge predecessors first, read in its set form where
+    it has one (`sets`). A composite membership renders as one subselect, so
+    a node covering only part of the tuple is not a candidate."""
     ordered = [gid for gid in preferred if gid in built]
     ordered += [gid for gid in built if gid not in preferred]
     for gid in ordered:
-        source_node = built[gid]
+        source_node = (sets or {}).get(gid) or built[gid]
         if skip is not None and source_node is skip:
             continue
         if addresses <= {o.address for o in source_node.output_concepts}:
@@ -652,7 +656,13 @@ def _existence_parents_for(
             if feeder is not None:
                 existence_parents.append(feeder)
                 continue
-        source_node = _covering_built_node(addresses, built, skip, preferred)
+        source_node = _covering_built_node(
+            addresses,
+            built,
+            skip,
+            preferred,
+            feeder_cache.sets if feeder_cache is not None else None,
+        )
         if source_node is None:
             # No built provider: a tuple whose components only exist on
             # separate built groups (each dimension enriched independently;
@@ -4036,6 +4046,11 @@ def _pre_merge_parents(
     parents = _drop_ancestor_parents(parents, reads)
     if len(parents) <= 1:
         return parents
+    rows_absorbed = (
+        _finer_absorbed(absorbed, parents, origin, attrs, environment)
+        if origin is not None and attrs is not None
+        else {}
+    )
     plan = _merge_plan(
         parents,
         attrs,
@@ -4045,6 +4060,7 @@ def _pre_merge_parents(
         needed,
         carry_demands or {},
         environment,
+        rows_absorbed,
     )
     if plan is not None and origin is not None:
         _carry_planned_keys(
@@ -4052,8 +4068,9 @@ def _pre_merge_parents(
             origin,
             plan,
             environment,
-            [side_members(parent, origin) or frozenset() for parent in parents],
+            [_held_groups(parent, origin, rows_absorbed) for parent in parents],
         )
+        before = parents
         parents = _project_planned_keys(
             parents,
             origin,
@@ -4061,7 +4078,9 @@ def _pre_merge_parents(
             environment,
             [built[gid] for gid in candidates if built and gid in built],
         )
+        rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
         if attrs is not None and rendered is not None:
+            before = parents
             parents = _hold_lookup_sides(
                 parents,
                 attrs,
@@ -4076,6 +4095,7 @@ def _pre_merge_parents(
                     for parent in parents
                 ],
             )
+            rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
     # After widening, not before: a parent that has just been handed the join
     # key it was missing needs no bridge.
     if plan is not None and built is not None:
@@ -4099,21 +4119,91 @@ def _pre_merge_parents(
         parents=parents,
         force_join_type=force_join_type,
         preexisting_conditions=preexisting_conditions,
+        gates=(
+            _gate_sides(parents, origin, attrs, rows_absorbed)
+            if origin is not None and attrs is not None
+            else frozenset()
+        ),
         # a region domain hosts its spans' extension rows: preserve it, and
         # the feeder only where it holds a value-NULL key
         host_stitch=any(p.region_spans for p in parents),
         **(
             _planned_join(
                 plan.across(
-                    [side_members(parent, origin) or frozenset() for parent in parents]
+                    [_held_groups(parent, origin, rows_absorbed) for parent in parents]
                 ),
-                {id(parent): side_members(parent, origin) for parent in parents},
+                {
+                    id(parent): (
+                        _held_groups(parent, origin, rows_absorbed)
+                        if side_members(parent, origin) is not None
+                        else None
+                    )
+                    for parent in parents
+                },
             )
             if plan is not None and origin is not None
             else {}
         ),
     )
     return [merged]
+
+
+def _gate_sides(
+    parents: list[StrategyNode],
+    origin: dict[int, str],
+    attrs: dict[str, GroupAttrs],
+    absorbed: Mapping[int, list[StrategyNode]],
+) -> frozenset[int]:
+    """The parents holding only WHERE aggregates' own groups, beside one
+    holding a select-phase group: they gate its rows and add none."""
+    phases = {
+        id(parent): {
+            _gates_alone(attrs[gid]) for gid in _held_groups(parent, origin, absorbed)
+        }
+        for parent in parents
+    }
+    if not any(False in held for held in phases.values()):
+        return frozenset()
+    return frozenset(key for key, held in phases.items() if held == {True})
+
+
+def _gates_alone(group: GroupAttrs) -> bool:
+    """A WHERE aggregate's own group: its rows are every row's groups."""
+    return (
+        _scope_and_phase(group.label)[1] == "condition"
+        and group.derivation in GROUPING_DERIVATIONS
+    )
+
+
+def _row_grain(concepts: Iterable[BuildConcept]) -> frozenset[str]:
+    """The keys of the rows `concepts` are read off: a filtered value's are
+    its content's, as a filter claims the select's grain."""
+    return frozenset().union(
+        *(
+            pairing_keys(source.grain.components if source.grain else ())
+            for c in concepts
+            for source in (
+                [c.lineage.content]
+                if isinstance(c.lineage, BuildFilterItem)
+                and isinstance(c.lineage.content, BuildConcept)
+                else [c]
+            )
+        )
+    )
+
+
+def _absorbed_by_position(
+    before: list[StrategyNode],
+    after: list[StrategyNode],
+    absorbed: dict[int, list[StrategyNode]],
+) -> dict[int, list[StrategyNode]]:
+    """`absorbed` keyed by the nodes a one-for-one rewrite of the parents
+    replaced each survivor with."""
+    return {
+        id(new): absorbed[id(old)]
+        for old, new in zip(before, after, strict=True)
+        if id(old) in absorbed
+    }
 
 
 def _side_columns(
@@ -4259,7 +4349,7 @@ def _hold_lookup_sides(
         # (`tree_id ? c`) is no value of the keys it pairs on
         lookups = (
             (Derivation.BASIC, Derivation.FILTER)
-            if not parent.existence_concepts
+            if not (parent.existence_concepts and _reads_a_set(group, environment))
             and _filtered_off_keys(group, keys, environment)
             else (Derivation.BASIC,)
         )
@@ -4298,6 +4388,17 @@ def _hold_lookup_sides(
     return held
 
 
+def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
+    """A value of `group` filters on a membership. A set wired below it for
+    another value (the WHERE's, a sibling filter's) is no feeder of its own
+    (`Filters.held_lookup_beside_a_set`)."""
+    return any(
+        isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
+        and any(lineage.where.existence_arguments or ())
+        for m in group.primary_members
+    )
+
+
 def _filtered_off_keys(
     group: GroupAttrs, keys: frozenset[str], environment: BuildEnvironment
 ) -> bool:
@@ -4324,18 +4425,23 @@ def _merge_plan(
     needed: set[str] | None,
     carry_demands: Mapping[str, frozenset[str]],
     environment: BuildEnvironment,
+    absorbed: Mapping[int, list[StrategyNode]] | None = None,
 ) -> JoinPlan | None:
     """A consumer's join plan over the groups its row parents came from, with
     the bridges stage 2 elected for it (`GroupAttrs.bridges`) as extras. A
     side merged below the consumer stands for the groups it joins; it takes no
-    bridge, since its own merge joined what pairs them. None when a side is no
-    group's: resolve discovers the keys."""
+    bridge, since its own merge joined what pairs them. A sibling folded into
+    a side is one of its groups: its rows are the side's
+    (`Filters.folded_rows_key_the_side`). None when a side is no group's:
+    resolve discovers the keys."""
     if attrs is None or origin is None or group_graph is None:
         return None
-    member_sets = [side_members(parent, origin) for parent in parents]
-    if any(m is None for m in member_sets):
+    own = [side_members(parent, origin) for parent in parents]
+    if any(m is None for m in own):
         return None
-    sides = [gid for m in member_sets if m is not None for gid in sorted(m)]
+    member_sets = [_held_groups(parent, origin, absorbed or {}) for parent in parents]
+    sides = [gid for m in member_sets for gid in sorted(m)]
+    merged_below = sum(len(m or ()) for m in own) != len(parents)
     cover = _side_cover(attrs, sides, needed or set(), environment)
     return plan_final_join(
         group_graph,
@@ -4346,7 +4452,7 @@ def _merge_plan(
         _required_final_contract(attrs).authored_axes,
         split=frozenset(gid for gid in sides if sides.count(gid) > 1),
         contracted={gid: carry_demands.get(gid, frozenset()) for gid in sides},
-        extras=bridges if len(sides) == len(parents) else (),
+        extras=() if merged_below else bridges,
         columns={
             gid: _filter_built_columns(environment, parent, attrs[gid].grain_components)
             for parent in parents
@@ -4354,6 +4460,38 @@ def _merge_plan(
             and attrs[gid].derivation == Derivation.FILTER
         },
     )
+
+
+def _finer_absorbed(
+    absorbed: Mapping[int, list[StrategyNode]],
+    parents: list[StrategyNode],
+    origin: dict[int, str],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+) -> dict[int, list[StrategyNode]]:
+    """Of the siblings folded into each parent, those whose rows are finer
+    than the parent's own groups: the side holds those rows, keyed by their
+    grain. One its own grain determines adds no row to pair."""
+    out: dict[int, list[StrategyNode]] = {}
+    for parent in parents:
+        grain = strict_fd_closure(
+            environment,
+            frozenset().union(
+                *(
+                    pairing_keys(attrs[g].grain_components)
+                    for g in side_members(parent, origin) or ()
+                )
+            ),
+        )
+        finer = [
+            node
+            for node in absorbed.get(id(parent), [])
+            if _origin_group(node, origin) is not None
+            and not _row_grain(node.output_concepts) <= grain
+        ]
+        if finer:
+            out[id(parent)] = finer
+    return out
 
 
 def _side_cover(
@@ -7023,6 +7161,15 @@ def _apply_final_conditions(
         + arg_concepts,
         condition_on_merge=bool(arg_nodes),
         combine_existing=False,
+        gates=(
+            frozenset()
+            if _gates_alone(attrs[gid])
+            else frozenset(
+                id(_planned_side(built, g))
+                for g in set(producers.values())
+                if _gates_alone(attrs[g])
+            )
+        ),
         **planned,
     )
 
@@ -8028,6 +8175,8 @@ class _GroupBuild:
     # columns the FINAL reads through a group off an ancestor
     # (`_FinalCover.passthroughs`): a slice of its parents keeps them
     passthroughs: dict[str, list[BuildConcept]]
+    # filtered sets built a second time as the value other groups read
+    value_forms: set[str] = field(default_factory=set)
 
 
 def _merge_origin_intermediates(
@@ -8521,9 +8670,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 environment,
             ),
             set_filter_pushdown=_shown_by_statement(mandatory_list, environment),
-            existence_source=feeds_existence(
-                unfolded.group_graph, unfolded.group_edges, gid
-            ),
+            existence_source=gid not in ctx.value_forms
+            and feeds_existence(unfolded.group_graph, unfolded.group_edges, gid),
             collapse_to_grain=all(
                 unfolded.attrs[succ].derivation != Derivation.AGGREGATE
                 for succ in unfolded.group_graph.successors(gid)
@@ -8921,7 +9069,7 @@ def build_strategy_node(
     )
 
     order = _topological_order(group_graph, group_edges)
-    record_twin_reuse(order, attrs)
+    record_twin_reuse(group_graph, order, attrs)
     readers = _Plan(
         group_graph.copy(),
         dict(group_edges),
@@ -9018,6 +9166,12 @@ def build_strategy_node(
             ),
         ):
             node = _build_group(gid, ctx)
+            if node is not None and _set_read_as_value(
+                group_graph, group_edges, attrs, gid
+            ):
+                ctx.feeder_cache.sets[gid] = node
+                ctx.value_forms.add(gid)
+                node = _build_group(gid, ctx) or node
         if node is not None:
             built[gid] = node
 
@@ -9071,6 +9225,25 @@ def build_strategy_node(
             _wire_existence(final, built, ctx.feeder_cache, select_phase=True)
             _drop_stale_resolutions(final, set())
         return final
+
+
+def _set_read_as_value(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+) -> bool:
+    """A filter feeding a set that another group, FINAL included, also reads
+    as a value (`count(tree_id ? c)` beside `tree_id in (tree_id ? c)`): the
+    set is the rows `c` keeps, the value a CASE over every row."""
+    return (
+        attrs[gid].derivation == Derivation.FILTER
+        and feeds_existence(group_graph, group_edges, gid)
+        and any(
+            edge_kind(group_edges, gid, succ) != EdgeKind.EXISTENCE
+            for succ in group_graph.successors(gid)
+        )
+    )
 
 
 def _drop_stale_resolutions(node: StrategyNode, seen: set[int]) -> None:

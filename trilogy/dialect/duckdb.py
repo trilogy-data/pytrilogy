@@ -964,9 +964,10 @@ class DuckDBDialect(BaseDialect):
                 )
             if self.staging and self.instance_id:
                 self.staging.prepare_executor_subdir(self.instance_id)
+            from trilogy.dialect.python_source import speaks_request
             from trilogy.dialect.source_pushdown import render_args
 
-            pushdown = render_args(request, address.location)
+            pushdown = render_args(request, speaks_request(address.location))
             args = " ".join(filter(None, [address.source_args, pushdown]))
             if self._vgi:
                 program = (address.location, address.static_arg_tokens)

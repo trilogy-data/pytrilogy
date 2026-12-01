@@ -134,38 +134,60 @@ anything.
 
 ### Static arguments
 
-An `args (...)` clause passes literals to the program, so one script can back
-many datasources. They come first on its command line, ahead of `--source` and
-the contract flags; each distinct set of arguments is its own source, with its
-own probe, watermark and staged output:
+Arguments after the path pass literals to the program, the way a table
+function's `address` takes them, so one script can back many datasources. They
+come first on its command line, ahead of `--source` and the contract flags; each
+distinct set of arguments is its own source, with its own probe, watermark and
+staged output:
 
 ```
 datasource belfast_probe (updated_through: updated_through)
-file `../osm_probe.py` args ('USBEL');
+file `../osm_probe.py`('USBEL', mode := 'full');
 ```
 
-Any string, int or float literal works. Values that survive every platform's
-shell as-is go plain, as leading tokens; if any does not (spaces, quotes, `%`,
-`$`, an empty string, a string starting with `-`) they all travel in one
-`--request` (see [The encoded request](#the-encoded-request)). The source
-receives the strings, in order, by declaring an `args` parameter -- in rust, by
-calling `.takes_args()` and reading `request.args`:
+runs `osm_probe.py USBEL --mode full`. A positional argument is passed as is; a
+named one, `name := value`, as `--name value`, and must follow every positional
+one. A name cannot be a contract flag (`--source`, `--limit`, ...), and a bare
+column name, which an `address` binds, is refused: quote it to pass a string.
+Values are string, number or boolean literals.
+
+How they travel depends on the script's contract (see
+[Evolving the contract](#evolving-the-contract)):
+
+- **A source declaring contract 2** gets them in one `--request`, so any literal
+  works -- spaces, quotes, `%`, `$`, an empty string, a leading `-`.
+- **Any other source** gets them as plain leading tokens, exactly as above, so
+  every value must need no shell quoting: non-empty, not starting with `-`
+  (a negative number is fine), with no whitespace, quotes, backslashes or shell
+  metacharacters. One that does fails when the query is rendered, naming the
+  declaration that would carry it.
+
+With `trilogy.io` a source receives them by declaring an `args` parameter -- in
+rust, by calling `.takes_args()` and reading `request.args` -- as the strings
+above, in order (`('USBEL', '--mode', 'full')`):
 
 ```python
 def probe(args: tuple[str, ...]) -> pa.Table:
-    (city,) = args
+    city, *options = args
     ...
 
 raise SystemExit(run(probe))
 ```
 
+Spelled plainly, only the leading positional ones reach `args`: the library
+stops at the first flag-shaped token, since it cannot tell a program's
+`--mode` from a contract flag it does not know (which must fail, exit 2). So a
+source taking named arguments either declares contract 2, or reads its own
+`sys.argv` as a contract 1 program does and hands `run` the rest:
+
+```python
+city, *rest = sys.argv[1:]
+raise SystemExit(run(probe_for(city), argv=rest))
+```
+
 There is no fallback for static arguments, so a source handed some that does not
 declare `args` fails rather than silently ignoring them. A resident VGI worker
 gets them when it starts, so each set of arguments is a worker of its own.
-
-Contract 1 sources read them from `sys.argv` themselves
-(`city, *rest = sys.argv[1:]`); that still works for plain values, but cannot
-read `--request`.
 
 ## The contract
 
@@ -353,11 +375,11 @@ silently gain it.
 
 ### Evolving the contract
 
-A consumer finds out what a source speaks before sending it anything newer, so
-a source never has to guess at, skip, or be probed with something it cannot
-read. There are two ways to say it:
+A consumer knows what a source reads before sending it anything newer, so a
+source never has to guess at, skip, or be probed with something it cannot read.
+Contract 2 is everything in one `--request`, and a source opts in:
 
-- **Declare it** (python). A `[tool.trilogy]` table in the script's inline
+- **Python declares it.** A `[tool.trilogy]` table in the script's inline
   metadata, beside its dependencies, is read from the file without running it:
 
   ```python
@@ -369,28 +391,24 @@ read. There are two ways to say it:
   # ///
   ```
 
-- **Answer it** (anything). `--contract` prints `{"contract":2}` and exits 0,
-  before a source is chosen or run. Both libraries answer it; a source that
-  predates the flag refuses it or prints something else, and either reads as
-  contract 1.
+  An undeclared python script is never run to ask: one that ignores its
+  arguments, as many ingest scripts do, would run in full.
+- **A binary answers it.** It has no metadata to read, so it is run once with
+  `--contract`, which prints `{"contract":2}` and exits 0 before a source is
+  chosen or run. A binary that refuses the flag or prints anything else is
+  contract 1. The answer is remembered per version of the file, in-process.
 
-What trilogy does with that:
+What trilogy sends:
 
-| the source | a request plain flags carry exactly | one they cannot |
+| the source | static arguments | pushdown |
 | --- | --- | --- |
-| declares contract 2 | `--request`, always | `--request` |
-| declares nothing | plain flags, and is not asked | asked once, then `--request` |
-| answers contract 1 | plain flags | only the plain part; the rest stays in SQL, and a limit that rode on it stays with it |
+| contract 2 | one `--request`, any literal | one `--request`, whatever the values or the platform |
+| contract 1 (undeclared) | plain tokens; a value needing quoting is an error | plain flags for what they carry exactly; the rest stays in SQL, and so does a limit that rode on it |
 
-So a declared source renders the same SQL whatever the values or the platform,
-a source that never upgrades is never sent anything it cannot read, and the only
-cost is one `--contract` launch per process for a source that does not declare:
-the answer is remembered until the file changes, and not across processes, so
-declaring is what makes it free.
-
-Static arguments are the exception to asking: nothing else can carry a value no
-shell passes intact, so they go in `--request` unasked, and a contract 1 source
-fails on the flag with an error saying it predates it.
+**Migrating** a source is one line: upgrade its `trilogy.io` (or `trilogy-io`
+crate) to contract 2, then add the declaration. Until then it keeps receiving
+exactly what it received before. A source that declares contract 2 but still
+runs an older library fails on `--request`, and the error says so.
 
 The rules for changing the contract:
 
@@ -458,16 +476,15 @@ would have kept. So a predicate is pushed only when it is:
   filters travel until they total 2 KB of JSON; a long `in` list past that stays
   in SQL alone
 
-How it travels is a separate question from whether it does. `args` is embedded
-in a SQL string literal, concatenated into a shell command (`shellfs` pipe, or
-a `cmd.exe` call on Windows) and then `shlex.split`. A request is *plain* when
-every filter's `col<op>value` token needs no escaping in any of those and
-parses back to the same typed value; `state = 'new york'`, `like`, `in`, a
-string `'123'` and a date are not (`%` counts only on Windows, where `cmd.exe`
-expands it). A plain request goes as `--filter`/`--order-by`/`--limit` unless
-the source declares contract 2; anything else goes whole in one `--request`, or
-not at all to a contract 1 source (see
-[Evolving the contract](#evolving-the-contract)).
+How it travels depends only on the source's contract (see
+[Evolving the contract](#evolving-the-contract)). A contract 2 source gets the
+whole request in one `--request`. Any other gets `--filter`/`--order-by`/`--limit`,
+and only the filters a plain flag carries exactly: `args` is embedded in a SQL
+string literal, concatenated into a shell command (`shellfs` pipe, or a
+`cmd.exe` call on Windows) and then `shlex.split`, so a filter's `col<op>value`
+token must need no escaping in any of those and parse back to the same typed
+value. `state = 'new york'`, `like`, `in`, a string `'123'` and a date do not
+(`%` counts only on Windows, where `cmd.exe` expands it); they stay in SQL.
 
 Anything not pushed is simply filtered by SQL as before. `tests/engine/scripts/test_source_pushdown.py`
 runs each case with pushdown on and off and requires identical rows.

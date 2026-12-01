@@ -1,5 +1,6 @@
 import copy
 import glob as glob_module
+import shlex
 from collections.abc import ItemsView, ValuesView
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -223,9 +224,9 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
-    # Static arguments a program is run with (``file `x.py` args ('a')``),
+    # Static arguments a program is run with (``file `x.py`('a', k := 1)``),
     # ahead of ``--source`` and pushed-down filters.
-    script_args: list[str | int | float] = field(default_factory=list)
+    script_args: list[AddressArgument] = field(default_factory=list)
     # Set for a table-function address (``address fn(col, k := 'v')``).
     arguments: list[AddressArgument] | None = None
 
@@ -237,18 +238,31 @@ class Address:
     def bound_columns(self) -> list[str]:
         return [str(a.value) for a in self.arguments or [] if a.bound]
 
+    @staticmethod
+    def argument_token(value: str | float | bool) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
     @property
     def static_args(self) -> tuple[str, ...]:
-        """``script_args`` as the strings the program receives."""
-        return tuple(str(a) for a in self.script_args)
+        """``script_args`` as the strings the program receives, a named one as
+        ``--name value``. Also the source's identity, whatever carries them."""
+        tokens: list[str] = []
+        for arg in self.script_args:
+            if arg.name:
+                tokens.append(f"--{arg.name}")
+            tokens.append(self.argument_token(arg.value))
+        return tuple(tokens)
 
     @property
     def static_arg_tokens(self) -> tuple[str, ...]:
-        """``static_args`` on the command line: plain, or one ``--request``
-        when a value is one no shell would pass through intact."""
+        """``static_args`` on the command line: in one ``--request`` for a
+        source that reads it, else plain."""
         from trilogy.dialect.source_pushdown import static_arg_tokens
 
-        return static_arg_tokens(self.script_args)
+        values = [self.argument_token(a.value) for a in self.script_args]
+        return static_arg_tokens(self.static_args, values, self.location)
 
     @property
     def source_selector(self) -> str:
@@ -605,8 +619,9 @@ class Datasource(HasUUID, Namespaced):
             if self.address.source_name:
                 address = f"{address}#{self.address.source_name}"
             if self.address.script_args:
-                # Tokens, not the raw values: ('a b') and ('a', 'b') must differ.
-                args = " ".join(self.address.static_arg_tokens)
+                # Quoted, so ('a b') and ('a', 'b') differ; plain either way, so
+                # the asset is the same whether its args travel encoded or not.
+                args = shlex.join(self.address.static_args)
                 address = f"{address}{SCRIPT_ARGS_SEPARATOR}{args}"
             return address
         return self.address

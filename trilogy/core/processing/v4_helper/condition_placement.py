@@ -681,6 +681,7 @@ def _hosts_reading_unfiltered_rows(
     candidates: list[str],
     scope: "_PlacementScope",
     windows: bool = False,
+    atom: BoolExpr | None = None,
 ) -> tuple[str, ...]:
     """Aggregates below a GROUP BY host that read rows the host never filtered.
 
@@ -708,14 +709,49 @@ def _hosts_reading_unfiltered_rows(
             and _window_over_rows(gid, scope)
         )
     ]
+    # a set's own rows pass the gate too, once the groups they read are hosted
+    set_filters = (
+        [
+            gid
+            for gid in candidates
+            if gid in below
+            and gid in scope.main_lineage
+            and buckets[gid].derivation == Derivation.FILTER
+        ]
+        if IN_SET_PLAN.get()
+        else []
+    )
     hosts = tuple(chosen)
     # an added host filters only what reads through it: re-check the rest
     while True:
         memo: dict[str, bool] = {}
         extra = [gid for gid in pool if not _rows_filtered_by(gid, hosts, scope, memo)]
         if not extra:
+            # gated on the row scan they read, which joins the atom's
+            # aggregates as columns
+            extra = [
+                root
+                for gid in set_filters
+                if not _rows_filtered_by(gid, hosts, scope, memo)
+                and not _pairs_on_gated_group(gid, hosts, atom, scope)
+                for root in _row_scans(gid, scope) or [gid]
+                if root not in hosts
+            ]
+            set_filters = []
+        if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
+
+
+def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:
+    """The scans `gid` reads; beside a scan of rows, a dimension peel holds
+    entities the gate reads nothing of."""
+    scans = [
+        p
+        for p in scope.host_graph.predecessors(gid)
+        if p in scope.buckets and scope.buckets[p].derivation == Derivation.ROOT
+    ]
+    return [p for p in scans if not scope.buckets[p].anchor_keys] or scans
 
 
 def _final_pairs_set_gates(atom: BoolExpr, scope: "_PlacementScope") -> bool:
@@ -1060,6 +1096,61 @@ def _pairs_on_host_grain(
     return False
 
 
+def _pairs_on_gated_group(
+    gid: str, chosen: tuple[str, ...], atom: BoolExpr | None, scope: "_PlacementScope"
+) -> bool:
+    """A set's filter reads its condition's aggregates off one group whose
+    rows passed a host and whose grain decides what it shows
+    (`species ? sum(height) by species < 6`): its rows passed too. Read off
+    two (`sum(height) by tree_form - min(height) by species`), or off a group
+    finer than none of its rows (`species ? sum(height) by city = 2`), its
+    rows are the ungated scan's (`Filters.set_rows_pass_a_row_gate`). So are
+    they paired on a gated group whose grain decides the gate itself (`max(height)
+    by city, tree_form > 3` beside the `city, tree_form` maxima): a kept group
+    keeps every row of it."""
+    buckets, environment = scope.buckets, scope.environment
+    lineages = [
+        lineage
+        for m in buckets[gid].primary_members
+        if isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
+    ]
+    reads = {
+        c.address
+        for lineage in lineages
+        for c in lineage.where.row_arguments
+        if c.is_aggregate
+    }
+    shown = {
+        c.address
+        for lineage in lineages
+        for c in [lineage.content]
+        if isinstance(c, BuildConcept)
+    }
+    gate_keys = (
+        _aggregate_keys(atom) if atom is not None and not _row_columns(atom) else None
+    )
+    memo: dict[str, bool] = {}
+    for h in scope.group_graph.predecessors(gid):
+        if not (
+            h in buckets
+            and reads & set(buckets[h].primary_members)
+            and _emits_group_by(h, buckets)
+            and not _is_global(buckets[h])
+            and _rows_filtered_by(h, chosen, scope, memo)
+        ):
+            continue
+        grain = buckets[h].grain_components
+        if (
+            reads <= set(buckets[h].primary_members)
+            and build_fd_determines_all(environment, grain, shown)
+        ) or (
+            gate_keys is not None
+            and build_fd_determines_all(environment, grain, gate_keys)
+        ):
+            return True
+    return False
+
+
 def _read_by_final_alone(gid: str, scope: "_PlacementScope") -> bool:
     """FINAL reads `gid`'s rows, directly or through a row value derived off
     them (`coalesce(tree_form, 'none')` beside `tree_form ? c`)."""
@@ -1111,31 +1202,39 @@ def _content_hosted(
         if h in scope.buckets and _emits_group_by(h, scope.buckets)
         for m in (*scope.buckets[h].primary_members, *scope.buckets[h].grain_components)
     }
-    contents = [
-        lineage.content
+    lineages = [
+        lineage
         for m in bucket.primary_members
         if (c := scope.environment.concepts.get(m)) is not None
         and isinstance(lineage := c.lineage, BuildFilterItem)
     ]
+    contents = [lineage.content for lineage in lineages]
     keys = set(bucket.grain_components) - set(bucket.primary_members)
-    # a key finer than the content's that the gate pairs on splits the host's
-    # groups into rows FINAL must gate again (360768); one it pairs on not at
-    # all, or a content keyed on all the gate reads, leaves the host's rows as
-    # they passed (24185)
-    beside_gate = not build_fd_determines_all(scope.environment, keys, gate_keys)
+    # a hosted aggregate passed the gate per its own groups: keys finer than
+    # its grain split them into rows that never met it, unless its grain keys
+    # all the gate reads (24185; 360768, 399191,
+    # `Filters.finer_filter_rows_owe_gate`)
     # a row function of the keys is a value of a host whose groups the keys
     # name one to one (`tree_form ? ...` keyed by `species` over a by-species
     # host); keys naming no host's groups name rows that never passed (260615)
     on_host_groups = any(
         h in scope.buckets
-        and _emits_group_by(h, scope.buckets)
-        and not _is_global(scope.buckets[h])
-        and build_fd_determines_all(
-            scope.environment, keys, scope.buckets[h].grain_components
-        )
-        and build_fd_determines_all(
-            scope.environment, scope.buckets[h].grain_components, keys
-        )
+        and _names_groups(keys, scope.buckets[h], scope)
+        and _groups_reach_final(h, scope)
+        for h in chosen
+    )
+    # rows keyed one to one by a host of an aggregate the condition reads are
+    # that host's groups, which passed (424050)
+    read = {
+        c.address
+        for lineage in lineages
+        for c in lineage.where.row_arguments
+        if c.is_aggregate
+    }
+    on_read_groups = any(
+        h in scope.buckets
+        and read & set(scope.buckets[h].primary_members)
+        and _names_groups(keys, scope.buckets[h], scope)
         for h in chosen
     )
     return bool(contents) and all(
@@ -1146,7 +1245,7 @@ def _content_hosted(
                 content.is_aggregate
                 and content.grain is not None
                 and (
-                    beside_gate
+                    on_read_groups
                     or any(
                         build_fd_determines_all(
                             scope.environment,
@@ -1164,6 +1263,46 @@ def _content_hosted(
             )
         )
         for content in contents
+    )
+
+
+def _groups_reach_final(gid: str, scope: "_PlacementScope") -> bool:
+    """FINAL reads `gid`'s groups as they are: through a group at least as
+    fine showing an output, `gid` itself included. A window regrouping them by a coarser key (`sum(count(x))
+    over (partition by city)` of the `city, species` counts) pins no row of
+    them (`Filters.regrouped_host_pins_no_row`)."""
+    graph, buckets = scope.group_graph, scope.buckets
+    grain = buckets[gid].grain_components
+    shown = {c.address for c in scope.mandatory_list}
+    stack, seen = [gid], {gid}
+    while stack:
+        current = stack.pop()
+        for succ in graph.successors(current):
+            if succ == FINAL_NODE_ID:
+                if shown & set(buckets[current].primary_members):
+                    return True
+                continue
+            b = buckets.get(succ)
+            if (
+                succ not in seen
+                and b is not None
+                and build_fd_determines_all(
+                    scope.environment, b.grain_components, grain
+                )
+            ):
+                seen.add(succ)
+                stack.append(succ)
+    return False
+
+
+def _names_groups(keys: set[str], host: GroupBucket, scope: "_PlacementScope") -> bool:
+    """`keys` name a keyed host's groups one to one."""
+    grain = host.grain_components
+    return (
+        host.derivation in _EMITS_GROUP_BY
+        and not _is_global(host)
+        and build_fd_determines_all(scope.environment, keys, grain)
+        and build_fd_determines_all(scope.environment, grain, keys)
     )
 
 
@@ -2294,6 +2433,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         unbarred,
         scope,
         windows=not any(atom.existence_arguments),
+        atom=atom,
     )
     out = [
         ConditionPlacement(

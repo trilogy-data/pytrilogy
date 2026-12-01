@@ -83,13 +83,12 @@ def _planned(model: str, query: str) -> set[JoinType]:
     return {jt for _, jt in _joins(model, query)}
 
 
-def test_a_later_inner_narrows_a_full_to_right_after_the_merge_orders_sources():
+def test_complete_bindings_of_a_nullable_key_join_inner():
     planned = _planned(
         NULLABLE_FK_MODEL,
         "select state, count(sale_id) as n where address_sk is not null;",
     )
-    assert JoinType.FULL not in planned
-    assert JoinType.RIGHT_OUTER in planned
+    assert planned == {JoinType.INNER}
     rows = (
         Dialects.DUCK_DB.default_executor(environment=_env(NULLABLE_FK_MODEL))
         .execute_query(

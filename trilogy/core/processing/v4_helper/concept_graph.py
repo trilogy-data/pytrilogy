@@ -59,13 +59,20 @@ from trilogy.core.processing.node_generators.select_node import root_is_unsource
 from trilogy.utility import UniqueList, unique
 
 from .constants import (
+    AGGREGATING_DERIVATIONS,
     IN_SET_PLAN,
     REPEAT_BLIND_AGGREGATES,
     ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
     EdgeKind,
 )
-from .edges import EdgeMap, add_edge, edge_kind, lineage_subgraph
+from .edges import (
+    EdgeMap,
+    add_edge,
+    edge_kind,
+    lineage_predecessors,
+    lineage_subgraph,
+)
 from .functional_dependency import (
     concept_attr_fd_closure,
     minimize_build_grain,
@@ -1739,6 +1746,45 @@ def _total_beside_a_set(
     )
 
 
+def _windows_off_gate_keys(
+    graph: nx.DiGraph, edges: EdgeMap, attrs: dict[str, ConceptAttrs], src: str
+) -> bool:
+    """A window the WHERE constrains numbers groups its grain names: where
+    that grain does not determine the gate's keys, nothing pairs the gate
+    with them, so it gates the rows the window reads
+    (`Filters.window_off_gate_keys_reads_gated_rows`)."""
+    keys = attrs[src].grain_components - {ALL_ROWS_ADDRESS}
+    return bool(keys) and any(
+        attrs[succ].derivation == Derivation.WINDOW
+        and edge_kind(edges, src, succ) == EdgeKind.CONSTRAINT
+        and not keys
+        <= concept_attr_fd_closure(
+            attrs, attrs[succ].grain_components, include_empty_grain=False
+        )
+        for succ in graph.successors(src)
+    )
+
+
+def _reads_an_aggregate(
+    graph: nx.DiGraph, edges: EdgeMap, attrs: dict[str, ConceptAttrs], node: str
+) -> bool:
+    """`node` reads a grouped value: its rows are that group's, which the gate
+    reaches as a barrier of its own. A filter is a value of each row, whatever
+    its condition reads."""
+    seen: set[str] = set()
+    stack = lineage_predecessors(graph, edges, node)
+    while stack:
+        cur = stack.pop()
+        if cur in seen or cur not in attrs:
+            continue
+        seen.add(cur)
+        if attrs[cur].derivation in AGGREGATING_DERIVATIONS:
+            return True
+        if attrs[cur].derivation != Derivation.FILTER:
+            stack.extend(lineage_predecessors(graph, edges, cur))
+    return False
+
+
 def _barrier_at_gate_grain(
     graph: nx.DiGraph,
     attrs: dict[str, ConceptAttrs],
@@ -1759,6 +1805,25 @@ def _barrier_at_gate_grain(
         and grain <= attrs[succ].grain_components
         for succ in graph.successors(src)
     )
+
+
+def _groups_rows(
+    graph: nx.DiGraph,
+    edges: EdgeMap,
+    attrs: dict[str, ConceptAttrs],
+    node: str,
+    environment: BuildEnvironment,
+) -> bool:
+    """An output that is, filters or reads a grouped value (351815, 218754)."""
+    if attrs[node].derivation in AGGREGATING_DERIVATIONS:
+        return True
+    lineage = environment.concepts[attrs[node].address].lineage
+    if isinstance(lineage, BuildFilterItem):
+        return (
+            isinstance(lineage.content, BuildConcept)
+            and lineage.content.derivation in AGGREGATING_DERIVATIONS
+        )
+    return _reads_an_aggregate(graph, edges, attrs, node)
 
 
 def _shown_filter_contents(
@@ -3111,6 +3176,18 @@ def build_concept_graph(
         )
     }
     backfill += sorted(through_condition)
+    # a window over the select's own groups, or beside a value read off them,
+    # numbers those, not rows
+    off_gate_keys = [
+        src
+        for src in eligible
+        if src not in backfill and _windows_off_gate_keys(graph, edges, attrs, src)
+    ]
+    if off_gate_keys and not any(
+        n in attrs and _groups_rows(graph, edges, attrs, n, environment)
+        for n in mandatory_blank_ids
+    ):
+        backfill += sorted(off_gate_keys)
     # a constant is the same value on every row: the rowed outputs carry a
     # condition its grain has no key for, which it would join on no key (`4`
     # at `big, city` beside `min(height) by species`). Constrained by some of

@@ -7,7 +7,7 @@
 # [tool.uv.sources]
 # pytrilogy = { path = "../../../", editable = true }
 # ///
-"""Fixture echoing its static argument (``file `x.py` args ('a')``) as a column."""
+"""Fixture echoing its static argument (``file `x.py`('a')``) as a column."""
 
 from trilogy.io import run
 

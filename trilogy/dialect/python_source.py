@@ -21,7 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
-from trilogy.io.contract import CONTRACT_FLAG, CONTRACT_VERSION, REQUEST_FLAG
+from trilogy.io.contract import (
+    CONTRACT_FLAG,
+    CONTRACT_VERSION,
+    REQUEST_FLAG,
+    REQUEST_VERSION,
+)
 from trilogy.io.errors import ERROR_PREFIX, SCRIPT_ERROR_EXIT_CODE, VGI_FAILURE_MARKER
 from trilogy.io.runner import METADATA_PREFIX
 from trilogy.io.sinks import normalize_object_uri, open_uri_sink
@@ -93,13 +98,12 @@ class PythonDatasourceError(RuntimeError):
         else:
             detail = str(cause) if cause else "no output"
         if REQUEST_FLAG in stderr and not self.reported:
-            # Only wording: static arguments no plain token carries are sent in
-            # --request without asking first, as nothing else could carry them.
+            # Sent only to a source that declared it reads it, so the
+            # declaration and the trilogy.io the script runs on disagree.
             context += (
-                f"\n\nThe script did not accept {REQUEST_FLAG}: it may be built "
-                f"against an older trilogy.io (or trilogy-io crate) than contract "
-                f"{CONTRACT_VERSION}. Upgrade it, or read static arguments through "
-                f"run()'s `args` rather than sys.argv."
+                f"\n\nThe script did not accept {REQUEST_FLAG}: it declares "
+                f"contract {CONTRACT_VERSION} but runs on an older trilogy.io (or "
+                f"trilogy-io crate). Upgrade it, or remove the declaration."
             )
         super().__init__(
             f"Python datasource script '{script}' failed "
@@ -176,13 +180,17 @@ def ask_contract(location: str) -> int:
 
 
 def source_contract(location: str) -> int:
-    """The contract a source speaks: declared if it says, else asked once per
-    version of the file."""
-    return (
-        declared_contract(location)
-        or _remembered(_ANSWERED, location, ask_contract)
-        or 1
-    )
+    """The contract a source speaks. A python script declares it, and is never
+    run to ask: one that ignores its arguments would run in full. A binary has
+    no metadata to read, so it is asked, once per version of the file."""
+    if Path(location).suffix == ".py":
+        return declared_contract(location) or 1
+    return _remembered(_ANSWERED, location, ask_contract) or 1
+
+
+def speaks_request(location: str) -> bool:
+    """Whether everything Trilogy sends this source travels in ``--request``."""
+    return source_contract(location) >= REQUEST_VERSION
 
 
 def final_error_line(stderr: str) -> str:

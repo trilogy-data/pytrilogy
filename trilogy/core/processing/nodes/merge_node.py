@@ -375,6 +375,22 @@ def _cap_lookup_joins(
             join.join_type = JoinType.LEFT_OUTER
 
 
+def _cap_gate_joins(
+    joins: list[SourceJoin | UnnestJoin], gates: Collection[str]
+) -> None:
+    """A WHERE aggregate's own group read beside the statement's rows keeps no
+    row of its own: its groups are every row's, never the rows the WHERE kept,
+    and a restated gate that holds on NULL passes its padding
+    (`Filters.gate_group_keeps_no_row`)."""
+    for join in joins:
+        if not isinstance(join, Join) or join.right.identifier not in gates:
+            continue
+        if join.join_type == JoinType.RIGHT_OUTER:
+            join.join_type = JoinType.INNER
+        elif join.join_type == JoinType.FULL:
+            join.join_type = JoinType.LEFT_OUTER
+
+
 def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
     return node.resolve()
 
@@ -407,6 +423,7 @@ class MergeNode(StrategyNode):
         span_scope: SpanScope | None = None,
         planned_pairs: PlannedPairs | None = None,
         lookups: frozenset[int] = frozenset(),
+        gates: frozenset[int] = frozenset(),
     ):
         super().__init__(
             input_concepts=input_concepts,
@@ -447,6 +464,8 @@ class MergeNode(StrategyNode):
         # parents (by id) that only supply values to rows the others hold (a
         # WHERE's argument): a join never preserves a row of theirs
         self.lookups = lookups
+        # parents (by id) holding only a WHERE aggregate's own groups
+        self.gates = gates
         # what every consumer's filter rejects (`consumer_proofs`): narrows
         # the joins like this node's own WHERE, never rendered here. The rows
         # it drops are rows every consumer drops, so an address the merge
@@ -950,12 +969,15 @@ class MergeNode(StrategyNode):
         )
         lookup_keys: set[str] = set()
         row_keys: set[str] = set()
+        gate_keys: set[str] = set()
         for parent, source in zip(self.parents, parent_sources):
             elsewhere = _supplied_elsewhere(source, parent_sources)
             key = source.identifier
             if isinstance(source, QueryDatasource) and key not in merged:
                 key = by_shape.setdefault(source.shape, key)
             (lookup_keys if id(parent) in self.lookups else row_keys).add(key)
+            if id(parent) in self.gates:
+                gate_keys.add(key)
             held[key] = _held_groups(
                 held.get(key, frozenset()),
                 parent,
@@ -1091,6 +1113,7 @@ class MergeNode(StrategyNode):
             f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
         )
         _cap_lookup_joins(joins, lookup_keys - row_keys)
+        _cap_gate_joins(joins, gate_keys - {k for k in row_keys if k not in gate_keys})
         if self.planned_join_types is not None:
             keep_planned_join_types(
                 joins,
@@ -1351,6 +1374,9 @@ class MergeNode(StrategyNode):
         self.lookups = frozenset(
             id(swap[key]) if key in swap else key for key in self.lookups
         )
+        self.gates = frozenset(
+            id(swap[key]) if key in swap else key for key in self.gates
+        )
 
     def copy(self) -> "MergeNode":
         node = type(self)(
@@ -1377,5 +1403,6 @@ class MergeNode(StrategyNode):
             span_scope=self.span_scope,
             planned_pairs=self.planned_pairs,
             lookups=self.lookups,
+            gates=self.gates,
         )
         return self.with_marks(node)

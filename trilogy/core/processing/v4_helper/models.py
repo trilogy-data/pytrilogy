@@ -421,15 +421,18 @@ class ConceptAttrs:
     # A row argument of the statement's WHERE: the WHERE filters every scan
     # of the select's rows, so it co-sources with any root bound beside it.
     where_row_arg: bool = False
+    # A key a WHERE aggregate groups by: the gate is paired with the select's
+    # rows on it, so it ties the scans of those rows as a row argument does.
+    where_gate_key: bool = False
 
     @property
     def keys_are_conditional_fd(self) -> bool:
         """True when `keys` do NOT functionally determine this concept's value.
 
         An empty-grain FILTER virtual renders as `CASE WHEN pred THEN content
-        END`, which varies with predicate inputs the keys never capture, and a
-        parent-sourced copy gets no MAX collapse (`filter_collapses_to_grain`
-        needs an empty source_map). Nothing may be PROVEN through such a
+        END`, which varies with predicate inputs the keys never capture, and
+        collapses only in a one-row group (`filter_collapses_to_grain`).
+        Nothing may be PROVEN through such a
         concept's keys; it can still ride a grouping via the lineage-parents
         rule once its content and predicate inputs are all determined."""
         return not self.grain_components and self.derivation == Derivation.FILTER
