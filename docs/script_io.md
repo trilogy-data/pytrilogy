@@ -131,20 +131,25 @@ anything.
 
 ### Static arguments
 
-An `args (...)` clause passes literals to the program, so one script can back
-many datasources. They come first on its command line, ahead of `--source` and
-the contract flags; each distinct set of arguments is its own source, with its
-own probe, watermark and staged output:
+Arguments after the path pass literals to the program, the way a table
+function's `address` takes them, so one script can back many datasources. They
+come first on its command line, ahead of `--source` and the contract flags; each
+distinct set of arguments is its own source, with its own probe, watermark and
+staged output:
 
 ```
 datasource belfast_probe (updated_through: updated_through)
-file `../osm_probe.py` args ('USBEL');
+file `../osm_probe.py`('USBEL', mode := 'full');
 ```
 
-Values are literals that need no shell quoting: non-empty, with no whitespace,
-quotes, backslashes or shell metacharacters. The program reads them as
-positional arguments and hands the rest to `run`. A resident VGI worker gets
-them when it starts, so each set of arguments is a worker of its own:
+runs `osm_probe.py USBEL --mode full`. A positional argument is passed as is; a
+named one, `name := value`, as `--name value`, and must follow every positional
+one. A name cannot be a contract flag (`--source`, `--limit`, ...), and a bare
+column name, which an `address` binds, is refused: quote it to pass a string.
+Values are string, number or boolean literals that need no shell quoting:
+non-empty, with no whitespace, quotes, backslashes or shell metacharacters. The
+program reads them itself and hands the rest to `run`. A resident VGI worker
+gets them when it starts, so each set of arguments is a worker of its own:
 
 ```python
 city, *rest = sys.argv[1:]
