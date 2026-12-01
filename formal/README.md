@@ -3012,6 +3012,33 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`filters` to 620,000** (0.3.554). On main seeds 580,000-620,000 (80,000
+  queries) hold 2 wrong answers, 2 raises and 3 invalid; the round fixes the
+  2 (618120) and breaks none, joins unchanged, CTEs -4, scans and summary
+  reads unchanged. On a 1-in-12 sample of 0-580,000 (96,720 queries) it
+  fixes 12 (112517, 141488, 175744, 354330, 436742, 520804, 576179) and
+  breaks none, joins +4 (233117, 354330: the lookup that keys the pairing).
+  - A set also read as a row value is computed on the row: the count read
+    the set's subselect feeder as a column outside its FROM
+    (`set_read_as_row_is_computed_on_the_row`, 576179). A node's own source
+    map and a merge of two resolved sources both skip the feeder where one
+    side reads the value as a row.
+  - A pairing that lacks a planned key one side holds waits, in the join
+    walk, for a third side holding it: the count met the `(city, tree_form)`
+    sums on `city, v0` and every A species took both forms
+    (`pairing_waits_for_held_key`, 520804). Waiting on a key no third side
+    holds only reordered the walk and joined a gate FULL (599983).
+  - A FINAL contributor folded into a sibling leaves the sibling holding its
+    group, so the plan widens it to that group's keys and it pairs as the
+    contributor did (`fold_keeps_its_pairing`, 436742).
+  - A filter's own key stands in for a select key it only claims, and the
+    other side looks it up (`claimed_key_pairs_on_held`, 354330). Promoting
+    every column the claimed key determines cost 307 joins over 262 queries;
+    only the filter's pinned keys are promoted.
+  - A derived key is not regrafted onto grouped rows a set reads when they
+    lack its grain: FINAL pairs it on that grain (`regraft_keeps_paired_key`,
+    112517, 141488, 618120). Counting FINAL as a pairing reader everywhere had
+    broken TPC-DS q25 and q66; counting it where the host feeds a set does not.
 - **`filters` to 580,000** (0.3.553). On main seeds 540,000-580,000 (80,000
   queries) hold 6 wrong answers, 1 raise and 2 invalid; the round fixes the 6
   (547660, 554244, 570362) and breaks none, joins -1, CTEs +32, scans and
