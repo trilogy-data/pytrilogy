@@ -1309,7 +1309,9 @@ def plan_final_join(
         or pairing.kind == PairingKind.SCALAR
     )
     if columns:
-        pairings = tuple(_keyed_on_held(p, columns, carries) for p in pairings)
+        pairings = tuple(
+            _keyed_on_held(p, columns, carries, environment) for p in pairings
+        )
     plan = JoinPlan(
         contributors,
         pins,
@@ -1332,21 +1334,27 @@ def _keyed_on_held(
     pairing: Pairing,
     columns: Mapping[str, frozenset[str]],
     carries: dict[str, frozenset[str]],
+    environment: BuildEnvironment,
 ) -> Pairing:
     """A filter claims the select's grain but holds its groups' keys: where
     its node lacks a key of the pairing, the columns the keys determine and
     it holds key it in that key's place, for resolve drops a key a side lacks
-    (`Filters.built_filter_keys_its_groups`)."""
-    promoted = frozenset().union(
-        *(
-            pairing.implied & held & carries[other]
-            for side, other in (
-                (pairing.left, pairing.right),
-                (pairing.right, pairing.left),
-            )
-            if (held := columns.get(side)) is not None and pairing.keys - held
-        )
-    )
+    (`Filters.built_filter_keys_its_groups`; a claimed `tree_id` the filter's
+    `tree_form` stands in for, `Filters.claimed_key_pairs_on_held`)."""
+    promoted: frozenset[str] = frozenset()
+    for side, other in ((pairing.left, pairing.right), (pairing.right, pairing.left)):
+        held = columns.get(side)
+        if held is None or not (missing := pairing.keys - held):
+            continue
+        keyed = pairing.implied & held & carries[other]
+        # the other side looks a stored column up off a key it carries
+        looked_up = (
+            strict_fd_closure(environment, missing)
+            & held
+            & strict_fd_closure(environment, carries[other])
+        ) - pairing.keys
+        carries[other] |= looked_up
+        promoted |= keyed | looked_up
     if not promoted:
         return pairing
     return replace(

@@ -3633,7 +3633,12 @@ def _fold_covered_contributors(
             continue
         # ...on one survivor: split over two, its join is what pairs them
         # (`city` off one, `species` off another, met on a filtered value)
-        if not any(shared <= visible[j] for j in others):
+        # whose node renders them: a column it could derive pairs with nothing
+        # the plan did not pair it on (`Filters.fold_keeps_its_pairing`)
+        if not any(
+            shared <= visible[j] and shared <= _visible_addresses(parents[j])
+            for j in others
+        ):
             continue
         # a survivor sharing none of its columns pairs with it on nothing
         # (a one-row total): its filter restricts no key of these rows

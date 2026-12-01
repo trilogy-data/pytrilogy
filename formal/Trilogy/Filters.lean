@@ -1511,4 +1511,68 @@ theorem gate_group_keeps_no_row :
     kept.map (·.1) = [1] ∧ padded.map (·.1) = [0] := by
   decide
 
+/-- `select coalesce(tree_form, 'none') as form0, tag ? tree_id in (tree_id ?
+tree_form is null) as v0, count(tree_id ? tree_form is null) as v1`: the set
+is the formless Ulmus `a4`, so its group counts 1 and every other group 0. The
+count read the filtered value off the set's subselect as if it were a column
+of the rows, and the SQL named a CTE outside its FROM
+(`set_read_as_row_is_computed_on_the_row`, 576179). Trees are `(form, tag)`,
+form 0 for NULL; `a4` is the fourth. -/
+theorem set_read_as_row_is_computed_on_the_row :
+    let trees : List (Nat × Nat) := [(1, 0), (1, 1), (1, 0), (0, 0), (1, 1), (2, 0)]
+    let inSet (t : Nat × Nat) := t.1 == 0
+    let groups := (trees.map fun t => (t.1, if inSet t then some t.2 else none)).eraseDups
+    let count (g : Nat × Option Nat) :=
+      (trees.filter fun t => t.1 == g.1 && inSet t &&
+        (if inSet t then some t.2 else none) == g.2).length
+    groups.map count = [0, 1, 0] := by
+  decide
+
+/-- `select city, species, tree_form, (max(height) by city, tree_form) ? city
+in ('B') as v0, species ? species in (<set>) as v1, sum(height) by city,
+tree_form as v2, count(tree_id) as v3`: five `(city, species)` rows. The plan
+paired the per-species count with the `(city, tree_form)` sums on `city,
+tree_form, v0`, but the count held no `tree_form`, and the join walked the
+sums before the side that did: met on `city, v0`, a filtered key NULL on every
+A form, each A species took both A forms (`pairing_waits_for_held_key`,
+520804). Rows are `(city, form)`; A has species of forms 1, 1, 0. -/
+theorem pairing_waits_for_held_key :
+    let counts : List (Nat × Nat) := [(0, 1), (0, 1), (0, 0), (1, 1), (1, 2)]
+    let sums : List (Nat × Nat) := [(0, 1), (0, 0), (1, 1), (1, 2)]
+    let v0 (r : Nat × Nat) : Nat := if r.1 == 1 then r.2 + 1 else 0
+    (counts.flatMap fun c => sums.filter fun s => s.1 == c.1 && v0 s == v0 c).length = 8 ∧
+      (counts.flatMap fun c => sums.filter (· == c)).length = 5 := by
+  decide
+
+/-- `select species, city ? city = 'A' as v0, tree_form ? species in (species ?
+species = 'Tilia') as v1, count(sum(height)) over (partition by v0, v1) as v2`:
+five `(species, v0, v1)` groups. The `(species, v0)` sums were dropped from
+FINAL as a contributor the `v1` filter could stand in for, since its tree rows
+determine `v0`; the plan paired that filter with the window on `v1` alone, and
+every species met each `v0` of its `v1` (`fold_keeps_its_pairing`, 436742).
+Groups are `(species, v0)`, `v1` is 0 but for Tilia (3). -/
+theorem fold_keeps_its_pairing :
+    let groups : List (Nat × Nat) := [(0, 1), (1, 1), (2, 1), (0, 0), (3, 0)]
+    let v1 (g : Nat × Nat) : Nat := if g.1 == 3 then 1 else 0
+    let windows := (groups.map fun g => (g.2, v1 g)).eraseDups
+    let onV1 := (groups.flatMap fun g =>
+      (windows.filter (·.2 == v1 g)).map fun w => (g.1, w.1, w.2)).eraseDups
+    onV1.length = 7 ∧ windows.length = 3 := by
+  decide
+
+/-- `select tree_id, (sum(height) by city, tree_form) ? max(height) by city,
+tree_form < 6 as v1, rank() over (order by min(height) by tree_id) as v2`:
+one row per tree. The filter claims the select's `tree_id` but its rows are
+the `(city, tree_form)` sums: missing that key, it was paired with the per-tree
+minimums on `city` alone, and each tree met every form of its city. Its
+`tree_form` keys it in the claimed key's place; the per-tree side looks it up
+(`claimed_key_pairs_on_held`, 354330). Trees are `(city, form)`; A has three
+broadleafs and the formless Ulmus. -/
+theorem claimed_key_pairs_on_held :
+    let trees : List (Nat × Nat) := [(0, 1), (0, 1), (0, 1), (0, 0), (1, 1), (1, 2)]
+    let sums := trees.eraseDups
+    (trees.flatMap fun t => sums.filter (·.1 == t.1)).length = 12 ∧
+      (trees.flatMap fun t => sums.filter (· == t)).length = 6 := by
+  decide
+
 end Trilogy.Filters

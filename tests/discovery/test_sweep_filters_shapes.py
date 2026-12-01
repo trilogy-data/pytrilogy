@@ -1585,6 +1585,66 @@ SHAPES = [
         ),
         [("Acer", "y")],
     ),
+    # a set read as a row value is computed on the row, not read off the
+    # set's subselect (`set_read_as_row_is_computed_on_the_row`, 576179): the
+    # set is the formless Ulmus
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, tag ? tree_id in (tree_id"
+            " ? tree_form is null) as v0, count(tree_id ? tree_form is null) as v1;"
+        ),
+        [("broadleaf", None, 0), ("linden", None, 0), ("none", "x", 1)],
+    ),
+    # a pairing missing a planned key waits for the side that holds it
+    # (`pairing_waits_for_held_key`, 520804): one row per city and species
+    (
+        (
+            "select city, species, tree_form, (max(height) by city, tree_form) ?"
+            " city in ('B') as v0, species ? species in (species ? tree_form is"
+            " null) as v1, sum(height) by city, tree_form as v2, count(tree_id) as"
+            " v3;"
+        ),
+        [
+            ("A", "Acer", "broadleaf", None, None, 8, 2),
+            ("A", "Quercus", "broadleaf", None, None, 8, 1),
+            ("A", "Ulmus", None, None, "Ulmus", None, 1),
+            ("B", "Acer", "broadleaf", 7, None, 7, 1),
+            ("B", "Tilia", "linden", 2, None, 2, 1),
+        ],
+    ),
+    # a contributor folds only into a side whose node renders what they share
+    # (`fold_keeps_its_pairing`, 436742): A's Acer and Quercus are measured
+    (
+        (
+            "select species, city ? city = 'A' as v0, tree_form ? species in"
+            " (species ? species = 'Tilia') as v1, count(sum(height)) over"
+            " (partition by v0, v1) as v2;"
+        ),
+        [
+            ("Acer", "A", None, 2),
+            ("Acer", None, None, 1),
+            ("Quercus", "A", None, 2),
+            ("Tilia", None, "linden", 1),
+            ("Ulmus", "A", None, 2),
+        ],
+    ),
+    # a filter's held key stands in for the select key it only claims
+    # (`claimed_key_pairs_on_held`, 354330): one row per tree
+    (
+        (
+            "select tree_id, (sum(height) by city, tree_form) ? max(height) by city,"
+            " tree_form < 6 as v1, rank() over (order by min(height) by tree_id) as"
+            " v2;"
+        ),
+        [
+            ("a1", 8, 2),
+            ("a2", 8, 5),
+            ("a3", 8, 3),
+            ("a4", None, 5),
+            ("b1", None, 4),
+            ("b2", 2, 1),
+        ],
+    ),
 ]
 
 
