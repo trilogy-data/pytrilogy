@@ -432,7 +432,6 @@ FOUND_SEEDS = [
 OPEN: dict[tuple[int, str], str | None] = {
     (12425, "base"): "renders no column",
     (12425, "summary"): "renders no column",
-    (112517, "base"): None,
 }
 
 

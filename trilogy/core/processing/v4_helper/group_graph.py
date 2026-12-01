@@ -2694,6 +2694,16 @@ class RowProvider:
     minted: GroupBucket | None = None
 
 
+def _feeds_a_set(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> bool:
+    """Some reader of `gid` is a set or feeds only sets."""
+    return any(
+        only_a_set(group_graph, group_edges, reader)
+        or feeds_only_sets(group_graph, group_edges, reader)
+        for reader in group_graph.successors(gid)
+        if reader != FINAL_NODE_ID
+    )
+
+
 def _regraft_candidate(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -2775,9 +2785,11 @@ def _regraft_candidate(
         full = covered >= needed
         # a redirect onto grouped rows keeps only their keys: a reader pairing
         # `gid` with other rows on its own grain finds none of it there
+        # Nor for FINAL off a group a set reads: its keys are the set's
+        # grouping, not `gid`'s (`Filters.regraft_keeps_paired_key`)
         if (
             full
-            and paired_downstream
+            and (paired_downstream or _feeds_a_set(group_graph, group_edges, candidate))
             and cattrs.derivation in GROUPING_DERIVATIONS
             and not pairing_keys(grain) <= sets.outputs_of(candidate)
         ):
