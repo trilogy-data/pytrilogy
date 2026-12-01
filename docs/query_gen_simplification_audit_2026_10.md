@@ -4104,7 +4104,12 @@ election, not the padded fallback.
       null-safely with that member's values
       (`test_padded_null_pairing::test_where_over_the_value_null_group_aggregate_keeps_padding_apart`).
     - **What it moves.** Corpus (206 statements, tpc-ds aggregates
-      included): 0. Suite: SUITE_MOVES.
+      included): 0. Suite (every statement every test compiles, against a
+      second capture of each tree to drop run-to-run noise): 3 tests, all
+      passing. The grain-pin twin keeps user 3, and both
+      `test_derived_key_domain` materialization-invariance gates over
+      `activity` move their atom to FINAL; the carried-scalar one is smaller
+      (6 CTEs and 4 joins to 5 and 2).
     - **Open (on `main` too).** Unpinned, `order_status` is absent on the
       user-3 extension row (NULL unfiltered), but `where ... is null` plans
       the CASE over the padding and its ELSE fires. Strict xfail.
