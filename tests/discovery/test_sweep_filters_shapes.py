@@ -1537,6 +1537,54 @@ SHAPES = [
         ),
         [(True, "x"), (True, "y")],
     ),
+    # a blend an elected bridge pairs on both sides' identities joins through
+    # the bridge, not on the filtered value they share
+    # (`bridged_blend_pairs_through_bridge`, 554244): `v0` is NULL on every form
+    (
+        (
+            "select species, (sum(height) by tree_form) ? tree_form in (tree_form ?"
+            " coalesce(tree_form, 'none') = 'none') as v0, species ? tree_form is"
+            " null as v1, max(height ? city in (city ? max(height) by city < 8)) as"
+            " v2, min(height) by tree_form as v3;"
+        ),
+        [
+            ("Acer", None, None, 7, 3),
+            ("Quercus", None, None, 5, 3),
+            ("Tilia", None, None, 2, 2),
+            ("Ulmus", None, "Ulmus", None, None),
+        ],
+    ),
+    # per-tree values folded into a projection by species key that side by
+    # their rows (`folded_rows_key_the_side`, 570362): B's broadleaf is its
+    # one Acer, 7 tall
+    (
+        (
+            "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc,"
+            " city ? city in (city ? count(tree_id) by city > 1) as v1, min(height"
+            " ? max(height) by species >= 0) as v2 where city in (city ? tag ="
+            " 'x');"
+        ),
+        [("b", "A", 3), ("b", "B", 7), ("o", "A", None), ("o", "B", 2)],
+    ),
+    # a WHERE aggregate's own group joined beside the statement's rows keeps
+    # no row of its own (`gate_group_keeps_no_row`, 547660): A's broadleaf
+    # group, which the gate drops, passed `sum(...) is null` as padding
+    (
+        (
+            "select city, tag ? count(tree_id) by city < 3 as v1, max(height) as v3"
+            " where coalesce(tree_form, 'none') = 'broadleaf' and (sum(height) by"
+            " species is null or max(height) by city, tree_form > 5);"
+        ),
+        [("B", "y", 7)],
+    ),
+    (
+        (
+            "select species, tag ? count(tree_id) by city < 3 as v1 where"
+            " coalesce(tree_form, 'none') = 'broadleaf' and (sum(height) by species"
+            " is null or max(height) by city, tree_form > 5);"
+        ),
+        [("Acer", "y")],
+    ),
 ]
 
 

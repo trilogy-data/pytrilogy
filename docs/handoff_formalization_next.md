@@ -13,11 +13,11 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.552.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.553.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 540,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 580,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b),
 `windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
 (area 1).
@@ -815,6 +815,19 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
+  wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
+  raise and the invalid one, each failing on main too):
+  - 576179 (invalid SQL, both models), reduced: `select coalesce(tree_form,
+    'none') as form0, tag ? tree_id in (tree_id ? tree_form is null) as v0,
+    count(tree_id ? tree_form is null) as v1`. The count reads the set's CTE
+    as a row column: `_fold_passthrough_parents` widens a SelectNode whose
+    parent is the set-form existence GroupNode, not the value form.
+  - 549799 (summary only): a keyless join raise.
+  - Efficiency: the gate rule (`gate_group_keeps_no_row`) and a fold's rows
+    keying its side (`folded_rows_key_the_side`) cost +32 CTEs over the range
+    and +61 on a 1-in-12 sample of 0-540,000; 576414 keeps one join more
+    (a fold finer than its side that a bridge already pairs on identity).
 - **Left after 0.3.552** (seeds 500,000-540,000 on main at 0e10a6a: 19
   wrong, 4 raises of 80,000; the round leaves 8 and 4, each failing on main
   too):

@@ -1310,7 +1310,7 @@ def plan_final_join(
     )
     if columns:
         pairings = tuple(_keyed_on_held(p, columns, carries) for p in pairings)
-    return JoinPlan(
+    plan = JoinPlan(
         contributors,
         pins,
         identity,
@@ -1324,7 +1324,8 @@ def plan_final_join(
         over_groups=frozenset(
             gid for gid in supplying if _over_groups_only(group_graph, attrs, gid)
         ),
-    ).with_split(split)
+    )
+    return _without_bridged_blends(plan, attrs, environment).with_split(split)
 
 
 def _keyed_on_held(
@@ -1469,7 +1470,20 @@ def _underkeyed_blends(
     determines of the other's (`count(id)` by city, species beside `max(x) by
     city, tree_form`, paired on city alone): the merge needs a side holding
     the determined key too (`SelectGrain.by_property_without_its_key_misjoins`)."""
-    count = 0
+    return sum(
+        not bridged
+        for _, bridged in _blend_gaps(plan, attrs, environment, reader_grain)
+    )
+
+
+def _blend_gaps(
+    plan: JoinPlan,
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    reader_grain: frozenset[str] = frozenset(),
+) -> Iterator[tuple[Pairing, bool]]:
+    """Each underkeyed blend, and whether an extra bridges both its sides on
+    their identities."""
     for p in plan.pairings:
         if p.kind != PairingKind.BLEND or not {p.left, p.right} <= plan.suppliers:
             continue
@@ -1492,13 +1506,23 @@ def _underkeyed_blends(
             or _reader_pinned(plan, p, reader_grain, environment)
         ):
             continue
-        if not any(
+        yield p, any(
             _bridges_on_identity(plan, extra, p.left, environment)
             and _bridges_on_identity(plan, extra, p.right, environment)
             for extra in plan.extras
-        ):
-            count += 1
-    return count
+        )
+
+
+def _without_bridged_blends(
+    plan: JoinPlan, attrs: dict[str, GroupAttrs], environment: BuildEnvironment
+) -> JoinPlan:
+    """A blend a bridge pairs on both sides' identities is joined through the
+    bridge: its shared keys alone pair every row that shares them, a filtered
+    value's NULL rows included (`Filters.bridged_blend_pairs_through_bridge`)."""
+    bridged = {p for p, through in _blend_gaps(plan, attrs, environment) if through}
+    if not bridged:
+        return plan
+    return replace(plan, pairings=tuple(p for p in plan.pairings if p not in bridged))
 
 
 def _pinned_finer(plan: JoinPlan, p: Pairing, environment: BuildEnvironment) -> bool:

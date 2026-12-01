@@ -421,6 +421,10 @@ FOUND_SEEDS = [
     32380, 302185,
     # 0.3.552: wrong on main, right since
     323880, 327544, 329184, 527117, 528309, 529221, 531905, 532925, 539591,
+    # 0.3.553: wrong on main, right since
+    382884, 547660, 554244, 570362,
+    # 0.3.553: right on main, extra joins under this round's first versions
+    541084, 541506, 548077, 576414,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last
