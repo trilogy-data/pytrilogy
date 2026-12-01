@@ -57,12 +57,12 @@ def _model(
     source: str,
     nullable: bool,
 ) -> str:
-    prefix = "?" if nullable else ""
+    suffix = "?" if nullable else ""
     return (
         f"key {side}_id int;\n"
-        f"property {side}_id.{side}_key int;\n"
+        f"property {side}_id.{side}_key int{suffix};\n"
         f"property {side}_id.{side}_val int;\n"
-        f"datasource {source} (i: {side}_id, k: {prefix}{side}_key,"
+        f"datasource {source} (i: {side}_id, k: {side}_key,"
         f" v: {side}_val) grain ({side}_id)\n"
         f"query '''{_datasource_sql(rows)}''';\n"
     )

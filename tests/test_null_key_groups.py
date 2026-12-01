@@ -57,7 +57,7 @@ auto count <- count(id);
 """
 
 MODEL_98 = """
-key model_code string;
+key model_code string?;
 property model_code.model_name string;
 property model_code.model_maker string;
 property model_code.seats int;

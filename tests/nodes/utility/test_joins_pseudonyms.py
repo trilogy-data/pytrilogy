@@ -158,12 +158,13 @@ def test_get_node_joins_merge_joins_on_canonical_key():
 # --- get_modifiers ----------------------------------------------------------
 
 
-def _shared_key_env(a_binding: str = "?shared"):
+def _shared_key_env(a_binding: str = "?shared", shared_type: str = "int?"):
     """Both datasources carry the join key, nullable on `b_src` and bound on
-    `a_src` as `a_binding` (nullable too by default)."""
+    `a_src` as `a_binding` (nullable too by default). NULL is a member of the
+    key unless `shared_type` says otherwise."""
     env, _ = parse(f"""
 key a_id int;
-key shared int;
+key shared {shared_type};
 key b_id int;
 datasource a_src (a_id:a_id, shared:{a_binding}) grain(a_id) address a_src;
 datasource b_src (b_id:b_id, shared:?shared) grain(b_id) address b_src;
@@ -184,7 +185,7 @@ def test_get_modifiers_both_sides_nullable():
 def test_get_modifiers_one_side_nullable_stays_plain():
     """A nullable key against a non-null key (e.g. a dimension PK) must NOT get
     the null-safe wrapper -- it is equivalent to ``=`` and only costs perf."""
-    build = _shared_key_env("shared")
+    build = _shared_key_env("shared", "int")
     a = build.datasources["a_src"]  # shared non-null
     b = build.datasources["b_src"]  # shared nullable
     shared = build.concepts["shared"]
