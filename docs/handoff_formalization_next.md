@@ -13,14 +13,16 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.553.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.554.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 580,000; the PR of each
-round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b),
-`windows` 12 (area 4); `expressions` 8628 raises on the summary model on main
-(area 1).
+group key of aggregates and windows, in a HAVING) to 620,000; the PR of each
+round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
+nearly spent: 580,000-620,000 held 7 failing queries of 80,000 on main, and
+its open wrong answers are older seeds, so a new generator will find more
+than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4);
+`expressions` 8628 raises on the summary model on main (area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
