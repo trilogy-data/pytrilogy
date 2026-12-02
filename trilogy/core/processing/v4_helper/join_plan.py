@@ -647,13 +647,31 @@ def _from_row_parents(
     if (
         not group.grain_components
         or _read_only_by_final(group_graph, attrs, gid)
-        or not any(
-            attrs[parent].derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW)
-            for parent in parents
-        )
+        or not any(_projects_rows(group_graph, attrs, parent) for parent in parents)
     ):
         return passed
     return passed & _determined(group.grain_components, environment)
+
+
+def _projects_rows(
+    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
+) -> bool:
+    """A parent whose rows stand at its own grain: a grouping or window
+    stage, or a row stream beside one (`tree_form ? total > 3` at `species`
+    pairs its rows with the total there), so a consumer of it is projected
+    to its grain too (`Filters.row_stream_beside_projected_parent`)."""
+    group = attrs[gid]
+    if group.derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW):
+        return True
+    return (
+        group.derivation in (Derivation.BASIC, Derivation.FILTER)
+        and bool(group.grain_components)
+        and not _read_only_by_final(group_graph, attrs, gid)
+        and any(
+            _projects_rows(group_graph, attrs, p)
+            for p in _group_parents(group_graph, attrs, gid)
+        )
+    )
 
 
 def _read_only_by_final(
@@ -1064,6 +1082,22 @@ def _filter_output_keys(
     )
 
 
+def _delivered_value_grain(
+    group: GroupAttrs,
+    delivered: Sequence[BuildConcept],
+    held: frozenset[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """A filter's rows delivering a grouped value they carry (`count(tree_id)
+    by city, tree_form` beside `v0`) are keyed by that value's grain, held
+    or not among the filter's own columns: pairing on less fans the value
+    out (`Filters.delivered_value_pairs_on_its_grain`)."""
+    if group.derivation != Derivation.FILTER:
+        return frozenset()
+    grouped = [c.address for c in delivered if _grouped(c.address, environment)]
+    return lineage_pinned_grain(grouped, environment) & held
+
+
 def _looked_up_keys(
     keys: frozenset[str],
     identity: frozenset[str],
@@ -1190,6 +1224,7 @@ def plan_final_join(
             else frozenset()
         )
         | _filter_output_keys(attrs[gid], environment)
+        | _delivered_value_grain(attrs[gid], cover[gid], held_by(gid), environment)
         for gid in contributors
     }
     members = environment.all_scoped_join_group_members()
