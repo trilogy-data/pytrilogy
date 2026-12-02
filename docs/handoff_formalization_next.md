@@ -13,13 +13,13 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.555.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.556.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 660,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 700,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
-nearly spent: 620,000-660,000 held 4 failing queries of 80,000 on main, and
+nearly spent: 660,000-700,000 held 9 failing queries of 80,000 on main, and
 its open wrong answers are older seeds, so a new generator will find more
 than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4);
 `expressions` 8628 raises on the summary model on main (area 1).
@@ -782,6 +782,33 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     296704, 261807, and `OPEN`'s 5381 and 91381.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.556** (seeds 660,000-700,000 on main at a2fabb9: 6
+  wrong, 2 raises, 1 invalid of 80,000; the round fixes 660213 and 660832
+  and leaves the rest, each failing on main too):
+  - 668339 (invalid, summary): `select coalesce(tree_form,'none') as form0,
+    tree_form ? tree_form in (tree_form ? city = 'A') as v0, species ?
+    count(tree_id) by species = 3 as v1`. The root request is `count by
+    species` beside `city, species, tree_form`; the summary binds the count
+    through the graph's rollup edge at its declared grain while the same
+    scan supplies `city`, so `n` is never re-summed over cities (with
+    `merge_aggregate` off the SQL is valid but drops Acer). Refusing a
+    rollup binding beside a finer key in `network_build` fixes it, and
+    windows' `OPEN` 40037, 43504 and 47444 (summary), but loses the
+    summary read in some 40 rollup-law cases: the binding has to be
+    re-summed, not refused.
+  - 683500 (wrong, summary): `select tree_id, tree_id ? count(tree_id) by *
+    <= count_distinct(tag) by * as v0 where (city in (city ?
+    coalesce(tree_form,'none') = 'none') or sum(height) by city, species -
+    count(tree_id) by * = 2)`. The WHERE gates only the totals' CTE; the
+    rows are joined to it on `1=1` ungated, so b1 and b2 show. Dropping
+    either OR arm plans right.
+  - 689177 (wrong, base): a `row_number`/`count` window beside filters; not
+    reduced. 689303 (raise, both): `renders no column for v2`, a
+    `dense_rank` window.
+  - The second fix first followed a filter's membership set to its
+    grouping and projected the filter too (691038, caught by the range's
+    A/B): read a parent's channel (`input_contracts`) before taking its
+    grain.
 - **Left after 0.3.555** (seeds 620,000-660,000 on main at 2ea6251: 2
   wrong, 2 invalid of 80,000; the round fixes 652125 and leaves 638899):
   - 638899 (invalid, both models): a merge reads `tag` for a set's subselect

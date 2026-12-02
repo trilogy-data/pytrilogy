@@ -1744,6 +1744,21 @@ SHAPES = [
             ("none", None, "A"),
         ],
     ),
+    # a filter testing membership in a grouped set is not projected by it
+    # (691038): each city's form pairs only with its own trees
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end"
+            " as fc, tree_form ? tree_form in (tree_form ? sum(height) by city"
+            " >= 10) as v0, count(tree_id) by city as v1;"
+        ),
+        [
+            ("A", "b", None, 4),
+            ("A", "o", None, 4),
+            ("B", "b", None, 2),
+            ("B", "o", None, 2),
+        ],
+    ),
 ]
 
 

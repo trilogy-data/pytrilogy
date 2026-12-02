@@ -659,7 +659,9 @@ def _projects_rows(
     """A parent whose rows stand at its own grain: a grouping or window
     stage, or a row stream beside one (`tree_form ? total > 3` at `species`
     pairs its rows with the total there), so a consumer of it is projected
-    to its grain too (`Filters.row_stream_beside_projected_parent`)."""
+    to its grain too (`Filters.row_stream_beside_projected_parent`). A set
+    it only tests membership in pairs no row with it
+    (`Filters.membership_set_projects_no_rows`)."""
     group = attrs[gid]
     if group.derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW):
         return True
@@ -668,8 +670,9 @@ def _projects_rows(
         and bool(group.grain_components)
         and not _read_only_by_final(group_graph, attrs, gid)
         and any(
-            _projects_rows(group_graph, attrs, p)
-            for p in _group_parents(group_graph, attrs, gid)
+            _projects_rows(group_graph, attrs, c.parent_group_id)
+            for c in group.input_contracts
+            if c.channel == InputChannel.ROW_STREAM and c.parent_group_id in attrs
         )
     )
 

@@ -1648,4 +1648,17 @@ theorem row_stream_beside_projected_parent :
     crossed.length = 6 ∧ bridged.length = 4 ∧ (2, 0) ∈ crossed ∧ (2, 0) ∉ bridged := by
   decide
 
+/-- `select city, case ... end as fc, tree_form ? tree_form in (tree_form ?
+sum(height) by city >= 10) as v0, count(tree_id) by city as v1`: `v0` only tests
+membership in the grouped set, which pairs none of its rows with it, so they
+keep `city`. Taking them as projected to `species` paired the `fc` step with the
+rows on `species` alone and Acer, grown in both cities, met each city's rows
+twice (`membership_set_projects_no_rows`, 691038). Rows are `(city, species)`. -/
+theorem membership_set_projects_no_rows :
+    let rows : List (Nat × Nat) := [(0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let onSpecies := rows.flatMap fun r => (rows.filter (·.2 == r.2)).map fun s => (r, s)
+    let onBoth := rows.flatMap fun r => (rows.filter (· == r)).map fun s => (r, s)
+    onSpecies.length = 7 ∧ onBoth.length = 5 := by
+  decide
+
 end Trilogy.Filters
