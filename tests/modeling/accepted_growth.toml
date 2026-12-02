@@ -54,3 +54,6 @@ reason = "The rank over the rollup reads the pass through its TVF handles (the a
 
 ["tpc_ds_duckdb/zquery75.log"]
 reason = "The item join is INNER from planning (the merge's WHERE proves its left stream present), so UnionDimPushdown pushes `category = 'Books'` and the item join into each sales arm; rows identical, faster on sf=1 (docs/query_gen_simplification_audit_2026_10.md, seam 14)"
+
+["tpc_ds_duckdb/zquery70.log"]
+reason = "A window is no longer re-derived inline in a FINAL sibling over another node's rows (seam 54): the aggregate projection folds into the window branch instead, carrying its columns one CTE further"
