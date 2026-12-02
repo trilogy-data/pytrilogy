@@ -4118,6 +4118,83 @@ election, not the padded fallback.
       (19 of 29 red on `main`); `test_grain_pin_filter_agrees`' condition
       twin now keeps user 3, as the unfiltered select shows it.
 
+52. **A row value beside an aggregate is absent on the extension row (landed;
+    handoff 2.1, seam 51's open shape).** Unpinned, `order_status <- case
+    when amount = min(amount) by user_id ...` is NULL on the forked model's
+    user-3 extension row: the unfiltered plan computes it on the order rows
+    and LEFT joins it to the users. `where order_status is null` returned
+    nothing and `= 'LATER' or ... is null` returned `(3, 'LATER')`.
+    `_filters_region_domain` accepted a derived value at the join back only
+    when it read no aggregate (`reads_rows_only`), so the region kept its
+    padded plan and the CASE ran on the padding, where its ELSE fires.
+    - **The rule.** A row-stream value reading a row value the region lacks
+      (`amount`, which user 3 has none of) has a row only where that row
+      exists. It is computed on the solid rows (`solid_groups`) and is NULL
+      on the extension row whatever else it reads, so it is restated at the
+      join back (`_reads_absent_rows`). That subsumes `reads_rows_only` at
+      this site, which is dropped from it. Outside it the helper keeps its
+      other reader (`projection`).
+    - **A pin's anchors are not its reads.** `coalesce(max(target) by
+      bucket, 0)` pinned on `customer_id` reads the absent `customer_id`
+      only as an anchor. Counting it restated the pin past a value-NULL
+      member, which the pin rule keeps padded on purpose
+      (`test_padded_null_pairing`).
+    - **What it moves.** Over a filter-against-unfiltered probe (5 derived
+      values, each a row value beside an aggregate: CASE over `min(...)
+      by`, `sum(...) by`, `max(...) by` of a second table, and COALESCE over
+      a COUNT; 3 select shapes; 4 tests each), 30 of 112 queries were wrong
+      on `main` and none are now. Corpus (204 statements): 0. Suite (`sqlcap`,
+      every statement every test compiles): no plan moved outside the pin
+      file. The xdist capture listed 1,047 moved tests, and re-captured in
+      one process on each tree every one was noise: worker-shared state,
+      worktree paths, server ports, random temp names and unseeded assertion
+      data.
+    - **Left open.** A CASE over a window (`rank_flag`) errors on `main` and
+      here (handoff 2.1).
+    - **Pin.** `test_where_over_aggregate_derived_value.py`: the former
+      strict xfail, plus each of the 5 values under 3 select shapes. 31 of
+      59 fail on `main`.
+
+53. **A WHERE gate beside a row filter reads every row; the select
+    recomputes (landed).** A flat WHERE tests a cross-row value over every
+    row, and the select shows it over the rows kept
+    (`docs/staged_where_design.md`, `test_where_select_dual_scope`). Two
+    shapes broke it on main, each when a row filter sat beside the gate:
+    - **A total with no grain shared its address.** `select order_count where
+      order_count = 3 and amount > 55` showed 3 (every row), where `where
+      amount > 55` alone shows 2. `where_scope_normalization` minted the
+      WHERE-scope twin for every cross-row value but a single-row one
+      (`count(order_id)` with no keys, `sum(z) by *`), whose gate was left to a
+      shared address. The twin is now minted for those too;
+      `_where_scopes_coincide` still keeps one address where the gate keeps or
+      drops every row. The inline spelling (`where sum(z) by * > 5`) already
+      had both scopes, so the named spelling only converges on it. Two pins
+      recorded the old answer (`test_single_row_global_aggregate_stays_shared`,
+      the region suite's `bal > avg_bal`) and now hold the recomputed value.
+    - **A WHERE-scope rank was ranked over the filtered rows.** `select
+      order_id, amt_rank where amt_rank = 1 and amount < 70` returned order
+      101 (rank 2 over every row). The twin is planned on its own condition-
+      phase window, but its atom is hosted on the select's window, and a
+      window skips a condition-phase window parent (`read_row_parents`), so
+      the twin was computed inline over rows `amount < 70` had thinned. The
+      parent is now kept when the atom reads its value and an atom outside
+      its lineage, reading none of the twin's values, thins the window's
+      rows (`_thinned_past`; the gate itself is tested after the window, so
+      `where nxt is not null or cat = 'B'` still computes the lead inline).
+      Untouched: `where amt_rank = 2` showing the recomputed rank 1, which is
+      the semantics.
+    - **What it moves.** A filter-against-reference probe (4 per-row gates by
+      3 row filters, and the no-key totals; 100 queries) was 21 wrong on main
+      and 0 now. Corpus (204 statements): 0. Fuzzer 522/522. Suite (`sqlcap`,
+      moved tests re-captured in one process): 6 plans move, rows unchanged,
+      each a gate beside a row filter that now gets its second scope. Two are
+      `max(date) by *` beside `id > 2` (`test_global_aggregate_inclusion` and
+      its parity case, 6 to 8 CTEs), two the navigation gates beside `amt > 5`
+      in `test_where_select_dual_scope`, whose lead was computed after the
+      filter, and the two re-pinned tests above.
+    - **Pin.** `tests/test_where_gate_beside_row_filter.py` checks each
+      shape against reference SQL; 17 of 28 fail on main.
+
 ## Gate used
 
 ```

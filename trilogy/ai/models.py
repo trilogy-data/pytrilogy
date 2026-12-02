@@ -31,6 +31,15 @@ class LLMToolCall:
     # Set when the model emitted a tool call whose arguments could not be
     # parsed; the agent surfaces this back to the model instead of crashing.
     parse_error: str | None = None
+    # Gemini's `thoughtSignature`: the model refuses a history whose tool call
+    # comes back without the signature it was emitted with.
+    signature: str | None = None
+
+    def history_entry(self) -> dict[str, Any]:
+        entry: dict[str, Any] = {"name": self.name, "arguments": self.arguments}
+        if self.signature:
+            entry["signature"] = self.signature
+        return entry
 
 
 @dataclass
