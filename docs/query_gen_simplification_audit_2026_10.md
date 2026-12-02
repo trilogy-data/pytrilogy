@@ -4143,7 +4143,12 @@ election, not the padded fallback.
       values, each a row value beside an aggregate: CASE over `min(...)
       by`, `sum(...) by`, `max(...) by` of a second table, and COALESCE over
       a COUNT; 3 select shapes; 4 tests each), 30 of 112 queries were wrong
-      on `main` and none are now. Corpus (204 statements): 0. Suite: SUITE_MOVES.
+      on `main` and none are now. Corpus (204 statements): 0. Suite (`sqlcap`,
+      every statement every test compiles): no plan moved outside the pin
+      file. The xdist capture listed 1,047 moved tests, and re-captured in
+      one process on each tree every one was noise: worker-shared state,
+      worktree paths, server ports, random temp names and unseeded assertion
+      data.
     - **Left open.** A CASE over a window (`rank_flag`) errors on `main` and
       here (handoff 2.1).
     - **Pin.** `test_where_over_aggregate_derived_value.py`: the former
