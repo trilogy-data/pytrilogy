@@ -1882,21 +1882,22 @@ def _renders_no_less_completely(b: StrategyNode, a: StrategyNode) -> bool:
     )
 
 
-def _crosses_unsourced_aggregate(
+def _crosses_unsourced_barrier(
     concept: BuildConcept, available: set[str], seen: set[str] | None = None
 ) -> bool:
     """Deriving `concept` off `available` would recompute an aggregate's
-    inner expression per row (the bare CASE, silently dropping the `avg()`)."""
+    inner expression per row (the bare CASE, silently dropping the `avg()`),
+    or a window over the deriving node's rows instead of its own."""
     if concept.address in available:
         return False
     seen = seen or set()
     if concept.address in seen:
         return False
     seen.add(concept.address)
-    if concept.derivation == Derivation.AGGREGATE:
+    if concept.derivation in (Derivation.AGGREGATE, Derivation.WINDOW):
         return True
     return any(
-        _crosses_unsourced_aggregate(arg, available, seen)
+        _crosses_unsourced_barrier(arg, available, seen)
         for arg in row_lineage_arguments(concept)
     )
 
@@ -1970,9 +1971,7 @@ def _fold_passthrough_parents(
                 for o in a.output_concepts
             ):
                 continue
-            if any(
-                _crosses_unsourced_aggregate(o, available) for o in a.output_concepts
-            ):
+            if any(_crosses_unsourced_barrier(o, available) for o in a.output_concepts):
                 continue
             if not all(renders_at(b, o, available) for o in a.output_concepts):
                 continue
@@ -2618,6 +2617,7 @@ def _window_rows_at_grain(
         "address",
     )
     addresses = {concept.address for concept in kept}
+    _show_hidden(parents, addresses)
     if all(
         build_fd_determines_all(
             environment, addresses, parent.resolve().grain.components
@@ -2633,6 +2633,16 @@ def _window_rows_at_grain(
             parents=parents,
         )
     ]
+
+
+def _show_hidden(parents: list[StrategyNode], addresses: set[str]) -> None:
+    """A key of the window's rows a parent hides (a WHERE's merge hides the
+    row key it joined on) is still a column the group reads."""
+    for parent in parents:
+        shown = parent.hidden_concepts & addresses
+        if shown:
+            parent.hidden_concepts -= shown
+            parent.rebuild_cache()
 
 
 def _row_source_parents(node: StrategyNode) -> list[StrategyNode]:
@@ -5395,7 +5405,7 @@ def _hosts_rename(
     return (
         relation <= available
         and concept_satisfiable(concept, available)
-        and not _crosses_unsourced_aggregate(concept, available)
+        and not _crosses_unsourced_barrier(concept, available)
     )
 
 

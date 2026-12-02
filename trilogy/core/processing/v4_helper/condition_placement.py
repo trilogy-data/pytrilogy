@@ -1594,6 +1594,17 @@ def _region_domain_grouping_hosts(
     )
 
 
+def _window_hosts(
+    candidates: list[str], buckets: dict[str, GroupBucket]
+) -> tuple[str, ...]:
+    """The select-phase windows over the rows: the WHERE keeps their rows
+    before they rank them (a pre-window input filter), as it does where
+    nothing pads. FINAL still tests the region's rows."""
+    return tuple(
+        gid for gid in candidates if buckets[gid].derivation == Derivation.WINDOW
+    )
+
+
 def _outputs_beside_hosts(
     hosts: tuple[str, ...],
     buckets: dict[str, GroupBucket],
@@ -2337,6 +2348,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # input
         read = _lineage_closure(row_inputs, scope.environment)
         hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
+        hosts += _window_hosts(candidates, buckets)
         if _over_aggregates_by_span(
             row_inputs, buckets, scope.keyspace, scope.environment
         ):

@@ -4195,6 +4195,65 @@ election, not the padded fallback.
     - **Pin.** `tests/test_where_gate_beside_row_filter.py` checks each
       shape against reference SQL; 17 of 28 fail on main.
 
+54. **A CASE over a window keeps what it shows (landed; handoff 2.1's last
+    open lead).** With `amt_rank <- rank amount by amount desc` and
+    `rank_flag <- case when amt_rank = 1 ... else 'rest' end`, three shapes
+    broke on `main`; a filter-against-unfiltered probe (4 window values by 5
+    select shapes, the `~` model's solid rows against the model without `~`)
+    was 4 errors and 5 wrong answers of 40, and is 40 of 40 now.
+    - **The decision the handoff asked for.** `rank_flag` is a NULL-absorbing
+      CASE, so it is pinned on the select's anchors (`docs/grain_pin.md`):
+      user 3's extension row shows its ELSE `'rest'`, and a WHERE tests that
+      value there. That is what the unfiltered plan already said.
+    - **A row key the WHERE's merge hides.** `select product_id, user_id,
+      rank_flag where rank_flag = 'rest'` raised `Invalid input concepts to
+      node! ['local.order_id']`, with or without `~`. The window groups its
+      rows at the grain it reads (`_window_rows_at_grain`), which keeps
+      `order_id`, and the condition merge under it hides that key. The group
+      now shows the keys it reads (`_show_hidden`), as the aggregate's dedup
+      already shows a hidden constant.
+    - **A sibling re-derived the WHERE-scope window.** In the forked model
+      `select user_id, state, rank_flag where rank_flag = 'rest'` rendered a
+      QUALIFY ranking an ungrouped column (DuckDB binder error). FINAL's
+      passthrough fold (`_fold_passthrough_parents`) dropped the condition
+      branch because the `rank_flag` group could "render" its twin CASE from
+      `amount`, re-computing the twin's window inline over its own grouped,
+      padded rows. `_crosses_unsourced_aggregate`, renamed
+      `_crosses_unsourced_barrier`, refuses a window as it refuses an
+      aggregate: neither is a row-wise function of the columns under it.
+    - **The select's window saw the unfiltered rows.** Over a region domain
+      the atom was placed at FINAL only (`FINAL_SPAN_DOMAIN`), so the
+      select-scope `amt_rank` ranked every row and `(2, 'NY')` showed
+      `'rest'`, where the model without `~` shows the recomputed `'top'`.
+      The region branch now also hosts the atom on the select-phase windows
+      among its candidates (`_window_hosts`), as a pre-window input filter,
+      and FINAL still tests the region's rows.
+    - **A lead or lag the WHERE reads now splits like every other window.**
+      `_where_is_navigation_atomic` (since #599, 2026-07) kept one shared
+      address for a lead/lag gated only on itself, on the ground that
+      recomputing it over the rows its own value kept is "never coherent".
+      That broke the rule every other cross-row value follows: the WHERE
+      drops rows before a window or aggregate reads them, and HAVING tests
+      the value shown. It was also inconsistent with itself: beside a row
+      filter (seam 53) the same gate split. The shortcut is deleted, so
+      `select order_id, lag_amt where lag_amt is not null` shows `(101,
+      NULL), (102, 60)` (101's neighbour 100 was dropped), and `having
+      lag_amt is not null` shows `(101, 50), (102, 60)`. A value over the
+      lag (`lag_amt + 1`) follows: on `main` it already recomputed, by
+      accident of placement, while the bare lag did not.
+      `test_v4_window_basic_merge`'s two plan-shape pins filtered a lead
+      ratio post-window and now spell it `having`; a WHERE case pins the
+      recomputed rows.
+    - **What it moves.** Corpus (206 statements, tpc-ds aggregates included):
+      1, q70, rows unchanged. The fold used to drop the window branch into
+      its aggregate sibling, re-deriving `rank_within_parent` there over the
+      same rows; the sibling now folds into the window branch instead (7
+      CTEs and 3 joins either way, 109 characters longer; `zquery70.log`
+      rebaselined, rows match the TPC-DS reference). Fuzzer 522/522. Suite:
+      55,222 passed, nothing else moved.
+    - **Pin.** `tests/engine/test_where_over_window_derived_value.py`; 15 of
+      46 fail on `main`.
+
 ## Gate used
 
 ```
