@@ -283,6 +283,12 @@ election, not the padded fallback.
      `region_domains.py`, 0 of 82 in `extent_ownership.py` and 2 of 60 in
      `region_reads.py` unreached; dropping the extent-free carried spans
      alone fails 6 region row pins. The seam is a redesign, not a harvest.
+   - **Re-measured over the whole suite (seam 55).** 91% of the ranked
+     spans are completions (a partial source beside the one holding all its
+     rows), which have no rows of their own for a leaf to hold; 9% (262
+     spans, 154 tests) are the bucketless region domains. Naming the region
+     leaves alone does not retire the election: a completion must first name
+     where the complete source's rows join it.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -3896,7 +3902,8 @@ election, not the padded fallback.
         reads a projection over the `per_pair` rowset. The boundary renames
         the group's keys (`active` to `per_pair.a`, through
         `local._per_pair_a`), so `unique_at_declared_grain` cannot see the
-        group under it, and the plan keeps the dedup (same rows).
+        group under it, and the plan keeps the dedup (same rows). Closed by
+        seam 55.
 
       The other moves are capture noise: column order, and
       `test_batch_compile_answers_like_one_at_a_time`'s statement pairing.
@@ -4253,6 +4260,52 @@ election, not the padded fallback.
       55,222 passed, nothing else moved.
     - **Pin.** `tests/engine/test_where_over_window_derived_value.py`; 15 of
       46 fail on `main`.
+
+55. **Seam 1 re-measured; the election ranks each span alone, and a rowset
+    boundary's handles cover its body's grain (landed; seam 1's first
+    measured slice, and seam 48's lead).**
+    - **The census (`domain_kind_plugin`, `election_census_plugin`, the whole
+      suite, laws included, 55,290 tests).** 4,031 extent elections; 2,146
+      of them (1,155 tests) still rank an owner for some span. Region domains:
+      2,206 OWN, 153 PADDED, 76 BOUNDARY, 62 ROW_STREAM, 20 RELATION.
+    - **The ranked spans are almost all completions.** Of the 2,839 ranked
+      spans, 1,422 (768 tests) are spans of an extension region kept only by
+      a completion (`has_own_rows` false: a partial source beside the one
+      holding all its rows), 1,155 (550 tests) are base-region completions,
+      and 262 (154 tests) are regions with rows of their own whose domain has
+      no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED). A completion has no
+      rows of its own for a leaf to hold, and its padding is load-bearing:
+      leaving completions out of the election, or out of
+      `output_demanded_spans`, fails
+      `test_derived_key_domain::test_completion_keeps_its_padding_beside_a_domain_on_its_span`
+      (it is byte-identical over the 606 dimension-chain laws, so a corpus
+      or law sample would have passed it). Seam 1's premise ("each region
+      names its own leaf, then the election goes") covers 9% of the ranked
+      spans. The other 91% need a completion to name where the complete
+      source's rows join it, which is a new design question, not a harvest.
+    - **Which rank terms decide an owner.** Each term switched off alone,
+      shadowed on every election: most downstream moves 974 elections, the
+      statement's own row stream over a WHERE scan 140, members held 144
+      (96 tests, all `test_unnest_filter_laws`), and the count of spans
+      exposed none. Members held moves plans (those unnest laws gain a CTE
+      and a join without it), and the row stream term moves rows
+      (`test_region_rows_below_an_aggregate_not_grouped_by_its_key`, a
+      statement-wide gate), so both stay. The joint rule (one group exposing
+      every elected span takes them all) was ablated by SQL capture over the
+      1,155 ranking tests: byte-identical to a base re-run. The root
+      partition already keeps the families in one group
+      (`_keep_extension_families_together`), and the per-span ranking elects
+      it. Both are deleted; each span takes its own `max`.
+    - **A rowset boundary's handles cover its body's grain (seam 48's
+      lead).** `unique_at_declared_grain` refused a projection over a
+      boundary because the boundary declares its grain in handles
+      (`per_pair.a`) and its body is unique in the contents' spellings
+      (`local._per_pair_a`, an alias of `local.active`). A handle in the
+      declaration now covers its content's spellings (`all_spellings`), so
+      `test_a_folded_group_keeps_its_rollup` drops the identity regroup
+      (3 GROUP BYs to 2, same rows; red on `main`).
+    - **What it moves.** Corpus (204 statements): 0. Fuzzer 540/540.
+      SUITE_RESULT
 
 ## Gate used
 

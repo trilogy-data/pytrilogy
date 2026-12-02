@@ -11,8 +11,9 @@ its own copy, and the FINAL assembly must either reunite copies null-safely or
 discard one through a plain equality.
 
 A region with a domain group of its own is owned by that domain
-(`DomainKind.OWN`). The ranking (most downstream, then membership, then joint
-coverage of every span) elects an owner for every other demanded span: a
+(`DomainKind.OWN`). The ranking (most downstream, then the statement's own
+row stream, then membership, then joint coverage of every span) elects an
+owner for every other demanded span: a
 region whose domain has no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED),
 and a base-region completion (`Region.live_completes`: a partial source beside
 its fact, returns beside sales), where no entity is absent, so there are no
@@ -89,7 +90,6 @@ def elect_extent_owners(
             len(nx.ancestors(group_graph, gid)),
             attrs[gid].depth_label not in NESTED_DEPTHS,
             len(owned & set(attrs[gid].members)),
-            len(owned),
             gid,
         )
         for gid, owned in exposes.items()
