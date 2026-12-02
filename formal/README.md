@@ -3016,7 +3016,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   queries) hold 6 wrong answers, 2 raises and 1 invalid; the round fixes 4
   (660213, 660832, both models) and breaks none. On a 1-in-20 sample of
   0-660,000 (66,000 queries) it fixes and breaks none. Over both (146,000 queries)
-  joins +85 (85 queries more, 17 fewer), CTEs +145, scans and summary reads
+  joins +85 (85 queries more, 17 fewer), CTEs +146, scans and summary reads
   unchanged: the extra joins pair a projected stream back to its rows.
   - A filter's rows delivering a grouped value they carry pair on its
     grain: `count(tree_id) by city, tree_form` beside `v0` paired on
