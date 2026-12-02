@@ -1,10 +1,12 @@
 # Query-generation simplification: remaining work
 
 What is left of the 2026-08 simplification audit. Everything that landed has
-been removed from this file; the git history is the record of that. One
-correctness item is open, found and mostly closed by seam 50: a WHERE over a
-pinned value read a pin as NULL-strict on its anchors. What is left of it is
-one region shape (2, the grain-pin item). 2.3(b) closed with seam 49 (the
+been removed from this file; the git history is the record of that. The
+correctness items are closed: seam 50 stopped a WHERE reading a pinned value
+as NULL-strict on its anchors, and seam 51 closed its residual region shape
+and a long-standing WHERE over an aggregate-derived value. One related shape
+is open (2, the grain-pin item): an unpinned value absent on an extension row
+tested by `is null`. 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
@@ -209,13 +211,21 @@ What is left of 2.1:
   `test_forked_with_status`). Seam 28 had read it as NULL-strict on its
   anchors, and a WHERE over a pin then dropped rows the unfiltered select
   shows it on. The planner now reads a pin's NULL-strictness through its
-  expression only. One residual is open, and `main` has it too: a pin over an
-  aggregate, filtered, on a region its anchors are absent on. The forked
-  model's user-3 row, `where order_status is not null`, falls to the padded
-  plan ("no host filters its rows by order_status", `region_domains`).
-  Letting the WHERE restate there applies the atom to the aggregate's input
-  rows (`min(amount) by user_id` over filtered rows), so it needs the atom
-  placed above the aggregate, not below it.
+  expression only. Seam 51 closed its residual (the forked user-3 row under
+  `where order_status is not null`): a pinned value restates where a region
+  domain's rows join back, and an aggregate the atom's own value reads never
+  takes the atom on its input. It also fixed a WHERE over an aggregate-derived
+  value on `main` since before 0.3.400 (`select user_id, order_status where
+  order_status = 'LATER'` returned `(1, 'FIRST')`).
+- **Open (on `main` too): an unpinned value absent on an extension row.**
+  `select user_id, order_status` in the forked model shows user 3 with a NULL
+  `order_status` (absent on the region), but `where order_status is null`
+  plans the CASE over the LEFT-joined padding, whose ELSE fires: user 3 comes
+  back `'LATER'` or not at all. Pinned as a strict xfail in
+  `test_where_over_aggregate_derived_value.py`. A pinned value past a span
+  with a value-NULL member (`~?bucket`) keeps the padded plan for the same
+  family of reason: the join back would pair the padding with the NULL
+  member's values (`test_padded_null_pairing`).
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 

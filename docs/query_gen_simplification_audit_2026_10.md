@@ -4078,6 +4078,46 @@ election, not the padded fallback.
       exactly the rows the unfiltered select shows, and the condition twin
       computes its own aggregate. 5 of 6 are red on `main`.
 
+51. **A WHERE over an aggregate-derived value keeps its rows (landed; handoff
+    2.1, the grain-pin item's residual).** Measured on the plain three-column
+    model (`order_status <- case when amount = min(amount) by user_id ...`),
+    `select user_id, order_status where order_status = 'LATER'` returned
+    `(1, 'FIRST')` and `(1, 'LATER')`; `= 'FIRST'` returned all three rows.
+    0.3.200 is right, every release from 0.3.400 on is wrong. The atom was
+    hosted UPSTREAM_MOST at the select phase's `min(amount) by user_id`
+    (reading its condition twin's value, so the aggregate itself was right),
+    but the group computing `order_status` for the output read the root rows
+    beside it, which the host never filtered.
+    - **`_hosts_reading_unfiltered_rows`** already re-hosted an aggregate or
+      a window below a GROUP BY host that reads rows the host never
+      filtered. A scalar group re-deriving the atom's own input is the same
+      shape (`_derives_atom_input`): it now hosts the atom too.
+    - **Seam 50's residual.** A pinned value restates where a region
+      domain's rows join back (`_filters_region_domain`): it is evaluated on
+      every select row. Doing so alone elected the select-phase `min(amount)
+      by user_id` as a domain grouping host, applying the atom to that
+      aggregate's input (it read no twin: its parent carried none). An
+      aggregate the atom's own value reads is decided before the atom, so it
+      is never such a host (`_lineage_closure`); the atom lands at FINAL.
+    - **Kept padded.** A pinned value past a span with a value-NULL member
+      (`~?bucket`) keeps the padded plan: the join back pairs the padding
+      null-safely with that member's values
+      (`test_padded_null_pairing::test_where_over_the_value_null_group_aggregate_keeps_padding_apart`).
+    - **What it moves.** Corpus (206 statements, tpc-ds aggregates
+      included): 0. Suite (every statement every test compiles, against a
+      second capture of each tree to drop run-to-run noise): 3 tests, all
+      passing. The grain-pin twin keeps user 3, and both
+      `test_derived_key_domain` materialization-invariance gates over
+      `activity` move their atom to FINAL; the carried-scalar one is smaller
+      (6 CTEs and 4 joins to 5 and 2).
+    - **Open (on `main` too).** Unpinned, `order_status` is absent on the
+      user-3 extension row (NULL unfiltered), but `where ... is null` plans
+      the CASE over the padding and its ELSE fires. Strict xfail.
+    - **Pin.** `test_where_over_aggregate_derived_value.py`: each filter keeps
+      exactly the unfiltered select's rows it holds on, plain and `~` models
+      (19 of 29 red on `main`); `test_grain_pin_filter_agrees`' condition
+      twin now keeps user 3, as the unfiltered select shows it.
+
 ## Gate used
 
 ```

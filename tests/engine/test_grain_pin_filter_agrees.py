@@ -59,4 +59,8 @@ def test_condition_twin_computes_its_own_aggregate(forked: Executor):
         " where order_status = 'LATER' or order_status is null;"
     )
     assert "min(" in forked.generate_sql(query)[-1].lower()
-    assert sorted_rows(forked, query) == [(20, 1, "LATER"), (30, None, "LATER")]
+    assert sorted_rows(forked, query) == [
+        (20, 1, "LATER"),
+        (30, None, "LATER"),
+        (None, 3, "LATER"),
+    ]
