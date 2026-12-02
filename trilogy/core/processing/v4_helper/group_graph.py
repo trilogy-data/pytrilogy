@@ -880,7 +880,7 @@ def read_row_parents(
     skipped = _SKIPPED_CONDITION_STREAMS.get(attrs[gid].derivation, ())
     gated = {
         arg.address for atom in attrs[gid].condition_atoms for arg in atom.row_arguments
-    } - set(attrs[gid].primary_members)
+    }
     return [
         pgid
         for pgid in row_parents(group_graph, group_edges, gid)

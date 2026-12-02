@@ -7,7 +7,9 @@ as NULL-strict on its anchors, seam 51 closed its residual region shape and a
 long-standing WHERE over an aggregate-derived value, and seam 52 closed the
 last listed shape (an unpinned value absent on an extension row, tested by
 `is null`). Two leads it turned up, both erroring on `main` rather than
-answering wrong, are under 2 (a CASE over a window). 2.3(b) closed with seam 49 (the
+answering wrong, are under 2 (a CASE over a window). Seam 53 closed a WHERE gate
+beside a row filter (a no-key total showed its every-row value, and a
+WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,

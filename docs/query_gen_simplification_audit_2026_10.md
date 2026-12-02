@@ -4155,6 +4155,37 @@ election, not the padded fallback.
       strict xfail, plus each of the 5 values under 3 select shapes. 31 of
       59 fail on `main`.
 
+53. **A WHERE gate beside a row filter reads every row; the select
+    recomputes (landed).** A flat WHERE tests a cross-row value over every
+    row, and the select shows it over the rows kept
+    (`docs/staged_where_design.md`, `test_where_select_dual_scope`). Two
+    shapes broke it on main, each when a row filter sat beside the gate:
+    - **A total with no grain shared its address.** `select order_count where
+      order_count = 3 and amount > 55` showed 3 (every row), where `where
+      amount > 55` alone shows 2. `where_scope_normalization` minted the
+      WHERE-scope twin for every cross-row value but a single-row one
+      (`count(order_id)` with no keys, `sum(z) by *`), whose gate was left to a
+      shared address. The twin is now minted for those too;
+      `_where_scopes_coincide` still keeps one address where the gate keeps or
+      drops every row. The inline spelling (`where sum(z) by * > 5`) already
+      had both scopes, so the named spelling only converges on it. Two pins
+      recorded the old answer (`test_single_row_global_aggregate_stays_shared`,
+      the region suite's `bal > avg_bal`) and now hold the recomputed value.
+    - **A WHERE-scope rank was ranked over the filtered rows.** `select
+      order_id, amt_rank where amt_rank = 1 and amount < 70` returned order
+      101 (rank 2 over every row). The twin is planned on its own condition-
+      phase window, but its atom is hosted on the select's window, and a
+      window skips a condition-phase window parent (`read_row_parents`), so
+      the twin was computed inline over rows `amount < 70` had thinned. The
+      parent is now kept when the atom reads its value and an atom outside
+      its lineage thins the window's rows (`_thinned_past`). Untouched: `where
+      amt_rank = 2` showing the recomputed rank 1, which is the semantics.
+    - **What it moves.** A filter-against-reference probe (4 per-row gates by
+      3 row filters, and the no-key totals; 100 queries) was 21 wrong on main
+      and 0 now. Corpus (204 statements): 0. Fuzzer 522/522.
+    - **Pin.** `tests/test_where_gate_beside_row_filter.py` checks each
+      shape against reference SQL; 17 of 28 fail on main.
+
 ## Gate used
 
 ```
