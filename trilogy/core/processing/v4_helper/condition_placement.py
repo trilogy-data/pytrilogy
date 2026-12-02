@@ -676,6 +676,25 @@ def _rows_filtered_by(
     return result
 
 
+def _value_keys_a_host(gid: str, hosts: tuple[str, ...], scope: "_PlacementScope") -> bool:
+    """A set's value determines the keys of a host's groups (`species ?` over
+    `min(height) by species`): a value with no gated row has no group, so its
+    condition never holds and its rows passed the gate already."""
+    contents = {
+        lineage.content.address
+        for member in scope.buckets[gid].primary_members
+        if (c := scope.environment.concepts.get(member)) is not None
+        and isinstance(lineage := c.lineage, BuildFilterItem)
+        and isinstance(lineage.content, BuildConcept)
+    }
+    return bool(contents) and any(
+        (grain := scope.buckets[host].grain_components)
+        and build_fd_determines_all(scope.environment, contents, grain)
+        for host in hosts
+        if host in scope.buckets
+    )
+
+
 def _hosts_reading_unfiltered_rows(
     chosen: tuple[str, ...],
     candidates: list[str],
@@ -716,6 +735,7 @@ def _hosts_reading_unfiltered_rows(
             for gid in below
             if gid in scope.main_lineage
             and buckets[gid].derivation == Derivation.FILTER
+            and not _value_keys_a_host(gid, chosen, scope)
         ]
         if IN_SET_PLAN.get()
         else []
