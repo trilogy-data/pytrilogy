@@ -538,7 +538,7 @@ def attach_resident(
 # of the build it was made for, so bump this with vgi-python (pyproject) and the
 # `vgi` crate (crates/trilogy-io, tests/modeling/vgi_http/weather_worker); the
 # haybarn bound keeps <engine> published.
-VGI_EXTENSION_VERSION = "454fefa50b"
+VGI_EXTENSION_VERSION = "9773130dde"
 
 
 def vgi_setup_sql(installed: str | None) -> str:

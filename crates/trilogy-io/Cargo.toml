@@ -2,7 +2,7 @@
 name = "trilogy-io"
 # Synced from the python __init__ by the same release flow as trilogy-parser;
 # a published crate version always corresponds to a real pytrilogy release.
-version = "0.3.522"
+version = "0.3.555"
 edition = "2021"
 description = "Write a program that is a Trilogy data source: Arrow out, contract flags in."
 license = "MIT"
@@ -22,12 +22,15 @@ thiserror = "2.0"
 # Opt-in resident mode (`--vgi`). vgi is Query Farm Source-Available licensed,
 # not OSI open source, which is why it is never a default feature. Its minor
 # tracks VGI_EXTENSION_VERSION in trilogy/dialect/duckdb.py.
-vgi = { version = "0.47", default-features = false, optional = true }
-vgi-rpc = { version = "0.32", optional = true }
+vgi = { version = "0.53", default-features = false, optional = true }
+vgi-rpc = { version = "0.33", optional = true }
+# The arrow vgi is built on, which may differ from ours: batches cross to it
+# over the Arrow C Data Interface (src/vgi.rs), so our public arrow never has to.
+vgi-arrow = { package = "arrow", version = "59.2", default-features = false, features = ["ffi"], optional = true }
 shlex = { version = "1.3", optional = true }
 
 [features]
-vgi = ["dep:vgi", "dep:vgi-rpc", "dep:shlex"]
+vgi = ["dep:vgi", "dep:vgi-rpc", "dep:vgi-arrow", "dep:shlex"]
 
 [dev-dependencies]
 tempfile = "3.0"

@@ -11,8 +11,9 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use arrow::array::{RecordBatch, RecordBatchReader};
+use arrow::array::{Array, RecordBatch, RecordBatchReader, StructArray};
 use arrow::datatypes::{Schema, SchemaRef};
+use arrow::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use clap::Parser;
 use vgi::catalog::CatalogModel;
 use vgi::function::{ArgSpec, BindParams, BindResponse, FunctionMetadata, ProcessParams};
@@ -52,8 +53,34 @@ fn invocation(args: &str, static_args: &[String]) -> Result<Invocation> {
     Ok(invocation)
 }
 
-fn plain(schema: &SchemaRef) -> SchemaRef {
-    Arc::new(Schema::new(schema.fields().clone()))
+// vgi may be built on another arrow than ours; the C Data Interface is the
+// one layout both share, so values cross through it without a copy.
+fn vgi_error(error: vgi_arrow::error::ArrowError) -> Error {
+    Error::from(arrow::error::ArrowError::ExternalError(Box::new(error)))
+}
+
+fn cross_schema(schema: FFI_ArrowSchema) -> vgi_arrow::ffi::FFI_ArrowSchema {
+    // SAFETY: both are the C Data Interface's #[repr(C)] ArrowSchema; the
+    // release callback travels with it.
+    unsafe { std::mem::transmute(schema) }
+}
+
+fn plain(schema: &SchemaRef) -> Result<vgi_arrow::datatypes::SchemaRef> {
+    let ffi = FFI_ArrowSchema::try_from(&Schema::new(schema.fields().clone()))?;
+    vgi_arrow::datatypes::Schema::try_from(&cross_schema(ffi))
+        .map(Arc::new)
+        .map_err(vgi_error)
+}
+
+fn vgi_batch(batch: RecordBatch) -> Result<vgi_arrow::array::RecordBatch> {
+    let (array, schema) = arrow::ffi::to_ffi(&StructArray::from(batch).into_data())?;
+    // SAFETY: as cross_schema, for the C Data Interface's ArrowArray.
+    let array: vgi_arrow::ffi::FFI_ArrowArray =
+        unsafe { std::mem::transmute::<FFI_ArrowArray, _>(array) };
+    // SAFETY: the pair was exported together just above.
+    let data =
+        unsafe { vgi_arrow::ffi::from_ffi(array, &cross_schema(schema)) }.map_err(vgi_error)?;
+    Ok(vgi_arrow::array::StructArray::from(data).into())
 }
 
 struct Served {
@@ -108,12 +135,12 @@ impl TableFunction for Served {
             .and_then(|invocation| self.program.declared_schema(&invocation))
         {
             return Ok(BindResponse {
-                output_schema: plain(&declared),
+                output_schema: plain(&declared).map_err(|e| failure(&e))?,
                 opaque_data: Vec::new(),
             });
         }
         let reader = self.resolve(&args)?;
-        let output_schema = plain(&reader.schema());
+        let output_schema = plain(&reader.schema()).map_err(|e| failure(&e))?;
         self.pending
             .lock()
             .unwrap()
@@ -140,7 +167,7 @@ impl TableFunction for Served {
             Some(reader) => reader,
             None => self.resolve(&args)?,
         };
-        let schema = plain(&reader.schema());
+        let schema = Arc::new(Schema::new(reader.schema().fields().clone()));
         Ok(Box::new(Scan { reader, schema }))
     }
 }
@@ -151,13 +178,18 @@ struct Scan {
 }
 
 impl TableProducer for Scan {
-    fn next_batch(&mut self, _out: &mut OutputCollector) -> vgi_rpc::Result<Option<RecordBatch>> {
+    fn next_batch(
+        &mut self,
+        _out: &mut OutputCollector,
+    ) -> vgi_rpc::Result<Option<vgi_arrow::array::RecordBatch>> {
         match self.reader.next() {
             None => Ok(None),
             Some(batch) => batch
                 .and_then(|b| RecordBatch::try_new(self.schema.clone(), b.columns().to_vec()))
+                .map_err(Error::from)
+                .and_then(vgi_batch)
                 .map(Some)
-                .map_err(|e| failure(&Error::from(e))),
+                .map_err(|e| failure(&e)),
         }
     }
 
