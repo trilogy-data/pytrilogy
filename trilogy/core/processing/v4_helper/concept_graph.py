@@ -1931,7 +1931,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             concept = origin
     root_like = walk.root_like
     is_materialized_root = concept.address in walk.materialized_roots
-    is_pinned_probe = concept.address in walk.pinned_probes | walk.scan_computed
+    computed_on_scan = concept.address in walk.pinned_probes | walk.scan_computed
     eff_label = _effective_label(concept, label, root_like)
     nid = node_id(eff_label, concept.address)
     if nid in graph:
@@ -2051,7 +2051,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         label=eff_label,
         derivation=(
             Derivation.ROOT
-            if (is_materialized_root or is_pinned_probe)
+            if (is_materialized_root or computed_on_scan)
             else concept.derivation
         ),
         purpose=concept.purpose,
