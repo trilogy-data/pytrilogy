@@ -23,6 +23,14 @@ query '''select * from (values ('USA', 'Acer', 2), ('GBX', 'Acer', 4),
 """
 
 WHERES = ["country = 'US'", "substring(city, 1, 2) = 'US'"]
+EXPECTED = {
+    (0, False): 2,
+    (1, False): 1,
+    (3, False): 0,
+    (0, True): 2,
+    (1, True): 1,
+    (3, True): 1,
+}
 
 
 def answer(model: str, query: str) -> tuple[str, list]:
@@ -34,17 +42,20 @@ def answer(model: str, query: str) -> tuple[str, list]:
 
 
 @pytest.mark.parametrize("where", WHERES)
-@pytest.mark.parametrize("threshold,expected", [(0, 2), (1, 1), (3, 0)])
+@pytest.mark.parametrize("widened", [False, True])
+@pytest.mark.parametrize("threshold", [0, 1, 3])
 def test_summary_filtered_count_under_derived_where(
-    where: str, threshold: int, expected: int
+    where: str, widened: bool, threshold: int
 ):
+    if widened:
+        where = f"{where} or city = 'GBX'"
     query = (
         f"SELECT count(species ? count(tree_id) by species > {threshold}) as u "
         f"WHERE {where};"
     )
     sql, rows = answer(MODEL + SUMMARY, query)
     assert '"rollup"' in sql
-    assert rows == answer(MODEL, query)[1] == [(expected,)]
+    assert rows == answer(MODEL, query)[1] == [(EXPECTED[threshold, widened],)]
 
 
 @pytest.mark.parametrize("where", WHERES)

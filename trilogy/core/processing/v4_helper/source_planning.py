@@ -2052,8 +2052,21 @@ def _plan_joined_filter_rollup(
         if a not in grain and a in environment.concepts
     ]
     row_args = unique(row_args + gate_dims, "address")
-    joined = [c for c in row_args if c.canonical_address not in bound]
-    joined_addresses = {c.address for c in joined}
+    computed = {
+        c.address: roots
+        for c in row_args
+        if c.canonical_address not in bound
+        and (roots := _scan_computable_roots(c, bound))
+    }
+    row_args = unique(
+        row_args + [r for roots in computed.values() for r in roots], "address"
+    )
+    joined = [
+        c
+        for c in row_args
+        if c.canonical_address not in bound and c.address not in computed
+    ]
+    joined_addresses = {c.address for c in joined} | set(computed)
     scan = _scan(
         request,
         datasource_to_node(ds),
@@ -2098,6 +2111,22 @@ def _plan_joined_filter_rollup(
         hub, spokes, environment, request.depth, conditions=_conditional(request)
     )
     return _resummed(filtered, outputs, environment, request.depth)
+
+
+def _scan_computable_roots(
+    concept: BuildConcept, bound: set[str]
+) -> list[BuildConcept]:
+    """The summary columns a row-wise derived arg (`country` off `city`) is
+    computed from on the summary's own rows, when the summary binds them all;
+    else nothing, and the arg is joined like any column the summary lacks."""
+    if concept.derivation != Derivation.BASIC or any(
+        s.derivation in ROW_SHAPE_BARRIER_DERIVATIONS for s in concept.sources
+    ):
+        return []
+    roots = [s for s in concept.sources if s.derivation == Derivation.ROOT]
+    if not roots or any(r.canonical_address not in bound for r in roots):
+        return []
+    return roots
 
 
 def _join_keys(concept: BuildConcept, grain: set[str]) -> frozenset[str]:
