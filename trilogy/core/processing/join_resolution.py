@@ -1620,9 +1620,10 @@ def _equate_redundant_lefts(
     join: JoinOrderOutput, joins: list[JoinOrderOutput]
 ) -> None:
     """A left left out as redundant beside one holding its keys reads the
-    key off that one only when an earlier join equated the two on it. An
-    INNER join onto both equates them through `join.right`: the INNER join
-    that paired them takes the keys too."""
+    key off that one only when an earlier join equated the two on it. A join
+    onto both equates them through `join.right`: the INNER join that brought
+    the later one in onto the first takes the keys too
+    (`Filters.gate_equates_both_lefts`)."""
     if join.type not in (JoinType.INNER, JoinType.LEFT_OUTER):
         return
     for left, keys in join.redundant.items():
@@ -1630,13 +1631,9 @@ def _equate_redundant_lefts(
         if _inner_equated(prior, left, keys, joins):
             continue
         for earlier in joins:
-            if earlier.type != JoinType.INNER:
-                continue
-            if earlier.right == left and prior in earlier.keys:
-                earlier.keys[prior] |= keys
-                break
-            if earlier.right == prior and left in earlier.keys:
-                earlier.keys[left] |= keys
+            if earlier.type == JoinType.INNER and earlier.right == left:
+                if prior in earlier.keys:
+                    earlier.keys[prior] |= keys
                 break
 
 
