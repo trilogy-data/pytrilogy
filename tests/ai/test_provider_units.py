@@ -792,6 +792,48 @@ def test_google_provider_converts_schema_and_parses_function_call(monkeypatch):
     assert result.tool_calls[0].arguments["query"] == "select 3"
 
 
+def test_google_thought_signature_round_trips(monkeypatch):
+    import httpx
+
+    response_payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "functionCall": {"name": "todo", "args": {}},
+                            "thoughtSignature": "sig-1",
+                        }
+                    ]
+                }
+            }
+        ],
+        "usageMetadata": {},
+    }
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda timeout: _FakeClient(response_payload=response_payload, sink={}),
+    )
+    provider = GoogleProvider(name="google", model="gemini-test", api_key="x")
+    call = provider.generate_completion(
+        LLMRequestOptions(tools=[_tool_def()]),
+        [LLMMessage(role="user", content="q")],
+    ).tool_calls[0]
+    assert call.signature == "sig-1"
+    history = [
+        LLMMessage(role="user", content="q"),
+        LLMMessage(
+            role="assistant",
+            content="",
+            model_info={"tool_calls": [call.history_entry()]},
+        ),
+        LLMMessage(role="user", content="todo result"),
+    ]
+    part = provider._convert_to_gemini_history(history)[1]["parts"][0]
+    assert part["thoughtSignature"] == "sig-1"
+
+
 def test_google_provider_named_tool_choice(monkeypatch):
     import httpx
 

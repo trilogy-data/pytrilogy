@@ -23,7 +23,7 @@ from trilogy.constants import logger
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build import BuildConcept, BuildConceptArgs, is_grain_pinned
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 
@@ -43,7 +43,7 @@ from .extent_ownership import (
 )
 from .keyspace import lineage_reads
 from .models import ConceptAttrs, GroupAttrs, GroupBucket, RootReason
-from .projection import reads_a_rollup, reads_rows_only
+from .projection import reads_a_rollup
 from .region_reads import (
     aggregates_over_region,
     evaluated_over_region,
@@ -74,7 +74,8 @@ def _filters_region_domain(
     the statement does not project it: a value carried on the region (a
     scalar over an aggregate by the span, read off the domain), or an absent
     value read from rows alone or off a rowset boundary, NULL on the extension
-    row. So is an aggregate the region's rows do not feed (`sum(amount) by
+    row, or a pinned value (`grain_pin`), whose fallback fires there. So is an
+    aggregate the region's rows do not feed (`sum(amount) by
     status`): it pairs on solid keys and is absent on the extension row."""
     if address in carried:
         return True
@@ -87,12 +88,41 @@ def _filters_region_domain(
     concept = environment.concepts.get(address)
     if concept is None:
         return False
+    # a pinned value is evaluated on every select row, the join-back's
+    # included; past a span with a NULL member of its own the join back would
+    # pair the padding with that member's values
+    if is_grain_pinned(concept) and not region.spans & keyspace.value_null_spans:
+        return True
     if concept.derivation == Derivation.AGGREGATE:
         return True
     return concept.derivation in (
         Derivation.ROOT,
         Derivation.ROWSET,
-    ) or reads_rows_only(concept)
+    ) or _reads_absent_rows(concept, region, keyspace)
+
+
+def _reads_absent_rows(
+    concept: BuildConcept, region: Region, keyspace: Keyspace
+) -> bool:
+    """A row-stream derivation over a row value `region` lacks (`case when
+    amount = min(amount) by user_id ...`) has a row only where that value's
+    row exists: the solid rows compute it (`solid_groups`), and it is NULL on
+    the extension row whatever else it reads. A pinned value's anchors are
+    not its reads (`grain_pin`)."""
+    if (
+        concept.derivation not in ROW_STREAM_DERIVATIONS
+        or concept.lineage is None
+        or is_grain_pinned(concept)
+    ):
+        return False
+    return any(
+        (
+            arg.derivation in (Derivation.ROOT, Derivation.ROWSET)
+            and not keyspace.defined_on(arg.address, region)
+        )
+        or _reads_absent_rows(arg, region, keyspace)
+        for arg in concept.lineage.concept_arguments
+    )
 
 
 def _splits_for_region(bucket: GroupBucket) -> bool:

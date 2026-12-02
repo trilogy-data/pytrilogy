@@ -61,8 +61,7 @@ class Conversation:
         model_info: dict = {}
         if response.tool_calls:
             model_info["tool_calls"] = [
-                {"name": tool_call.name, "arguments": tool_call.arguments}
-                for tool_call in response.tool_calls
+                tool_call.history_entry() for tool_call in response.tool_calls
             ]
         if response.reasoning:
             model_info["reasoning"] = response.reasoning

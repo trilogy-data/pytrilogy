@@ -1,10 +1,15 @@
 # Query-generation simplification: remaining work
 
 What is left of the 2026-08 simplification audit. Everything that landed has
-been removed from this file; the git history is the record of that. One
-correctness item is open, found and mostly closed by seam 50: a WHERE over a
-pinned value read a pin as NULL-strict on its anchors. What is left of it is
-one region shape (2, the grain-pin item). 2.3(b) closed with seam 49 (the
+been removed from this file; the git history is the record of that. The
+correctness items are closed: seam 50 stopped a WHERE reading a pinned value
+as NULL-strict on its anchors, seam 51 closed its residual region shape and a
+long-standing WHERE over an aggregate-derived value, and seam 52 closed the
+last listed shape (an unpinned value absent on an extension row, tested by
+`is null`). Two leads it turned up, both erroring on `main` rather than
+answering wrong, are under 2 (a CASE over a window). Seam 53 closed a WHERE gate
+beside a row filter (a no-key total showed its every-row value, and a
+WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
@@ -209,13 +214,33 @@ What is left of 2.1:
   `test_forked_with_status`). Seam 28 had read it as NULL-strict on its
   anchors, and a WHERE over a pin then dropped rows the unfiltered select
   shows it on. The planner now reads a pin's NULL-strictness through its
-  expression only. One residual is open, and `main` has it too: a pin over an
-  aggregate, filtered, on a region its anchors are absent on. The forked
-  model's user-3 row, `where order_status is not null`, falls to the padded
-  plan ("no host filters its rows by order_status", `region_domains`).
-  Letting the WHERE restate there applies the atom to the aggregate's input
-  rows (`min(amount) by user_id` over filtered rows), so it needs the atom
-  placed above the aggregate, not below it.
+  expression only. Seam 51 closed its residual (the forked user-3 row under
+  `where order_status is not null`): a pinned value restates where a region
+  domain's rows join back, and an aggregate the atom's own value reads never
+  takes the atom on its input. It also fixed a WHERE over an aggregate-derived
+  value on `main` since before 0.3.400 (`select user_id, order_status where
+  order_status = 'LATER'` returned `(1, 'FIRST')`).
+- **Closed by seam 52: an unpinned value absent on an extension row.**
+  `select user_id, order_status` in the forked model shows user 3 with a NULL
+  `order_status`, but `where order_status is null` kept the padded plan and
+  evaluated the CASE over the LEFT-joined padding, whose ELSE fired. A
+  row-stream value reading a row the region lacks is computed on the solid
+  rows (`solid_groups`) and is NULL on the extension row whatever else it
+  reads, so `_filters_region_domain` restates it at the join back
+  (`_reads_absent_rows`, which subsumes `reads_rows_only` there). A pinned
+  value's anchors are not its reads, and a pinned value past a span with a
+  value-NULL member keeps the padded plan (`test_padded_null_pairing`).
+- **Open (errors, on `main` too): a CASE over a window of a row value.**
+  With `amt_rank <- rank amount by amount desc` and `rank_flag <- case when
+  amt_rank = 1 ...`:
+  - `select product_id, user_id, rank_flag where rank_flag = 'rest'` raises
+    `Invalid input concepts to node! ['local.order_id'] are missing ...`,
+    with or without a `~` key, so it is not a region defect.
+  - In the forked model `select user_id, state, rank_flag where rank_flag is
+    null` renders a QUALIFY re-ranking a column that is not grouped (DuckDB
+    binder error). Unfiltered, the window is planned over the padded rows, so
+    user 3 shows the ELSE `'rest'`, where `order_status` shows NULL. Decide
+    which of the two the extension row means before fixing the filter.
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 

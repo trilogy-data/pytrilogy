@@ -73,12 +73,8 @@ def _resolve_where_scope_target(
 ) -> Concept | None:
     """Resolve a WHERE-referenced select output to the concept whose lineage
     scope-analysis should run on, following pure-rename ALIAS chains. Returns
-    None for concepts the dual-scope split must not touch: single-row scalars
-    (`sum(x) by *` gating is handled by the scalar-output filter path, which
-    keys off the shared address) and lineage-less roots."""
+    None for lineage-less roots, which the dual-scope split must not touch."""
     if concept is None or isinstance(concept, (UndefinedConcept, UndefinedConceptFull)):
-        return None
-    if concept.granularity == Granularity.SINGLE_ROW:
         return None
     lineage = concept.lineage
     if lineage is None:
@@ -412,9 +408,7 @@ def _scope_sensitive(
     cache: dict[str, bool],
 ) -> bool:
     """The address's value depends on which rows are visible: its lineage
-    closure holds a cross-row computation. Single-row scalars are excluded —
-    their gating is owned by the scalar-output filter path, which keys off the
-    shared address (skip gate 1)."""
+    closure holds a cross-row computation."""
     if address in cache:
         return cache[address]
     cache[address] = False
@@ -422,7 +416,6 @@ def _scope_sensitive(
     sensitive = bool(
         concept is not None
         and concept.lineage is not None
-        and concept.granularity != Granularity.SINGLE_ROW
         and collect_cross_row_parts(concept.lineage, local, environment, set())
     )
     cache[address] = sensitive

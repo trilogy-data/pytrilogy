@@ -309,15 +309,16 @@ def test_rowset_body_gets_dual_scope():
     assert rows == AGG_EXPECTED, rows
 
 
-def test_single_row_global_aggregate_stays_shared():
-    # `sum(z) by *` is a single-row scalar: its gating is owned by the
-    # scalar-output filter path on the shared address, so no twin is minted
-    # and the pinned global value (112, over all rows) is displayed.
-    rows = _rows(
-        AGG_SCHEMA + "auto tot <- sum(z) by *;\n",
-        "where f = 1 and tot > 5 select x, tot;",
-    )
-    assert rows == [(1, 112), (2, 112)], rows
+def test_single_row_global_aggregate_gets_dual_scope():
+    # The gate reads the total over every row (112); the select shows it over
+    # the f = 1 rows (102), as the inline spelling always has.
+    schema = AGG_SCHEMA + "auto tot <- sum(z) by *;\n"
+    for where in ("f = 1 and tot > 5", "f = 1 and sum(z) by * > 5", "f = 1"):
+        assert _rows(schema, f"where {where} select x, tot;") == [(1, 102), (2, 102)]
+    assert _rows(schema, "where f = 1 and tot > 110 select x, tot;") == [
+        (1, 102),
+        (2, 102),
+    ]
 
 
 def test_alias_chain_in_where_follows_to_aggregate():
