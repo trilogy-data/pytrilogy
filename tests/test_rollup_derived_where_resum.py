@@ -64,3 +64,23 @@ def test_summary_filter_under_derived_where(where: str):
     sql, rows = answer(MODEL + SUMMARY, query)
     assert '"rollup"' in sql
     assert rows == answer(MODEL, query)[1] == [("Acer",)]
+
+
+DIMENSION = """
+property city.region string;
+auto region_code <- substring(region, 1, 1);
+datasource cities (city, region) grain (city)
+query '''select * from (values ('USA', 'East'), ('USB', 'West'), ('GBX', 'Europe'))
+t(city, region)''';
+"""
+
+
+@pytest.mark.parametrize(
+    "where,expected",
+    [("region = 'East'", [("Acer", 2)]), ("region_code = 'E'", [("Acer", 6)])],
+)
+def test_summary_joins_a_where_column_it_cannot_compute(where: str, expected: list):
+    query = f"SELECT species, count(tree_id) as c WHERE {where};"
+    sql, rows = answer(MODEL + DIMENSION + SUMMARY, query)
+    assert '"rollup"' in sql
+    assert rows == answer(MODEL + DIMENSION, query)[1] == expected

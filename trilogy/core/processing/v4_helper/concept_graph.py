@@ -380,18 +380,15 @@ def scan_filter_derivations(
     scan-filtered root's groups. The WHERE applies on that root's own scan
     (`ConceptAttrs.scan_filtered`), so the scan computes them from its
     columns, as a WHERE over those columns directly would read them."""
-    out: set[str] = set()
-    for address in scan_filtered_roots:
-        root = environment.concepts.get(address)
-        if root is None:
-            continue
-        for clause in conditions:
-            for arg in filter_finer_row_args(clause, root.grain, environment.concepts):
-                if arg.derivation == Derivation.BASIC and not any(
-                    s.derivation in ROW_SHAPE_BARRIER_DERIVATIONS for s in arg.sources
-                ):
-                    out.add(arg.address)
-    return frozenset(out)
+    return frozenset(
+        arg.address
+        for address in scan_filtered_roots
+        if (root := environment.concepts.get(address)) is not None
+        for clause in conditions
+        for arg in filter_finer_row_args(clause, root.grain, environment.concepts)
+        if arg.derivation == Derivation.BASIC
+        and not any(s.derivation in ROW_SHAPE_BARRIER_DERIVATIONS for s in arg.sources)
+    )
 
 
 def _lineage_args(
