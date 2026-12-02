@@ -789,7 +789,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     node) outputs only `tree_id, v0`. It needs `big`, `v0`'s nested set,
     `v1`'s set, `v2`, the OR WHERE and the HAVING; each one dropped plans.
   - Efficiency, first: gating a set's scan (`set_rows_pass_an_or_gate`)
-    costs +1,815 joins over 429 of 183,334 queries. Each is a set whose
+    costs +1,813 joins over 429 of 183,334 queries. Each is a set whose
     value its condition's groups do not key, read off ungated rows that the
     data happens to keep right on main (7680, 10824, 13260). Building the
     set's rows off the scan its gated aggregates already read, rather than

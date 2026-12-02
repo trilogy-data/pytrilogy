@@ -3016,7 +3016,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   queries) hold 2 wrong answers and 2 invalid; the round fixes the 2 (652125)
   and breaks none. On a 1-in-12 sample of 0-620,000 it breaks none, and fixes
   the older 281660, 402349 and 538864 (summary). Over both (183,334 queries)
-  joins +1,815 over 429 queries, CTEs +1,709, scans unchanged, summary reads
+  joins +1,813 over 429 queries, CTEs +1,707, scans unchanged, summary reads
   +135.
   - A join onto two sides on a key no earlier join equated them on keeps
     both equalities: the walk dropped the second side's `city` as redundant
