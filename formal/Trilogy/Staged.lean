@@ -118,4 +118,56 @@ theorem Where.having_eq_outer_where {β : Type} (grouped : List β) (p : β → 
     grouped.filter (fun g => isT (p g)) = gate (fun _ g => p g) grouped :=
   rfl
 
+/-! ### A WHERE drops rows before a window reads them
+
+A window is a cross-row value: like a `Cond`, it reads a population. Under
+`where c select w` the gate reads every row, and the select's `w` reads only
+the rows the gate kept; a lead or lag reads its neighbours among them.
+`select w having p` computes `w` over every row and tests the shown value.
+Both are definitional here; the fuzzer's `law` family checks the planner
+against the rowset spellings (`window_where_*`, `window_having_*`). -/
+
+/-- A cross-row value read over a population (rank, lead, lag). -/
+abbrev Win (α β : Type) := List α → α → β
+
+/-- `where c select w`. -/
+def whereSelect {β : Type} (c : Cond α) (w : Win α β) (pop : List α) : List (α × β) :=
+  (gate c pop).map (fun r => (r, w (gate c pop) r))
+
+/-- `select w having p`. -/
+def selectHaving {β : Type} (w : Win α β) (p : β → B3) (pop : List α) : List (α × β) :=
+  (pop.map (fun r => (r, w pop r))).filter (fun rv => isT (p rv.2))
+
+/-- The select's window reads the kept rows: the flat WHERE is a rowset of
+the gated rows with the window computed over it. -/
+theorem Where.window_reads_kept_rows {β : Type} (c : Cond α) (w : Win α β)
+    (pop : List α) :
+    whereSelect c w pop = (fun kept => kept.map (fun r => (r, w kept r))) (gate c pop) :=
+  rfl
+
+/-- HAVING over a window is an outer WHERE over a rowset of the window
+computed on every row. -/
+theorem Where.having_window_is_outer_where {β : Type} (w : Win α β) (p : β → B3)
+    (pop : List α) :
+    selectHaving w p pop = gate (fun _ rv => p rv.2) (pop.map (fun r => (r, w pop r))) :=
+  rfl
+
+/-- `lag r` over a population in its order: the row before `r`. -/
+def lagIn : List Nat → Nat → Option Nat
+  | a :: b :: rest, r => if b = r then some a else lagIn (b :: rest) r
+  | _, _ => none
+
+def lagIsSome : Option Nat → B3
+  | some _ => .t
+  | none => .f
+
+/-- `where lag is not null` and `having lag is not null` disagree on the same
+three rows: the gate keeps 60 and 70 on their every-row lags, then 60's lag
+over the kept rows has no row before it. -/
+theorem Where.lag_where_recomputes_having_does_not :
+    whereSelect (fun pop r => lagIsSome (lagIn pop r)) lagIn [50, 60, 70] =
+        [(60, none), (70, some 60)] ∧
+      selectHaving lagIn lagIsSome [50, 60, 70] = [(60, some 50), (70, some 60)] := by
+  decide
+
 end Trilogy
