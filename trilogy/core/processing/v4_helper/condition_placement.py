@@ -676,29 +676,38 @@ def _rows_filtered_by(
     return result
 
 
-def _value_keys_a_host(gid: str, hosts: tuple[str, ...], scope: "_PlacementScope") -> bool:
-    """A set's value determines the keys of a host's groups (`species ?` over
-    `min(height) by species`): a value with no gated row has no group, so its
-    condition never holds and its rows passed the gate already. So do a set's
-    rows read off groups alone, never off a row scan."""
+def _set_keyed_by_its_groups(gid: str, scope: "_PlacementScope") -> bool:
+    """A set whose condition needs a group of an aggregate whose keys
+    determine its value (`tree_form ? max(height) by city, tree_form > 2`):
+    the group forms only where a gated row holds that value, so a value read
+    off an ungated row is one a gated row also has. So do a set's rows read
+    off groups alone. Not where the keys miss the value: B's broadleaf passed
+    by its city's count, which no gated broadleaf formed
+    (`Filters.set_rows_pass_an_or_gate`)."""
     if not any(
         scope.buckets[scan].derivation == Derivation.ROOT
         for scan in _row_scans(gid, scope)
     ):
         return True
-    contents = {
-        lineage.content.address
-        for member in scope.buckets[gid].primary_members
-        if (c := scope.environment.concepts.get(member)) is not None
-        and isinstance(lineage := c.lineage, BuildFilterItem)
-        and isinstance(lineage.content, BuildConcept)
-    }
-    return bool(contents) and any(
-        (grain := set(pairing_keys(scope.buckets[host].grain_components)))
-        and build_fd_determines_all(scope.environment, contents, grain)
-        for host in hosts
-        if host in scope.buckets
-    )
+    env = scope.environment
+    for member in scope.buckets[gid].primary_members:
+        c = env.concepts.get(member)
+        if c is None or not isinstance(lineage := c.lineage, BuildFilterItem):
+            continue
+        if not isinstance(lineage.content, BuildConcept):
+            continue
+        condition = lineage.where.conditional
+        absent = args_holding_on_absent(condition)
+        for arg in condition.row_arguments:
+            if (
+                arg.is_aggregate
+                and arg.address not in absent
+                and arg.grain is not None
+                and (keys := set(pairing_keys(arg.grain.components)))
+                and build_fd_determines_all(env, keys, {lineage.content.address})
+            ):
+                return True
+    return False
 
 
 def _hosts_reading_unfiltered_rows(
@@ -741,7 +750,7 @@ def _hosts_reading_unfiltered_rows(
             for gid in below
             if gid in scope.main_lineage
             and buckets[gid].derivation == Derivation.FILTER
-            and (gid in candidates or not _value_keys_a_host(gid, chosen, scope))
+            and (gid in candidates or not _set_keyed_by_its_groups(gid, scope))
         ]
         if IN_SET_PLAN.get()
         else []
