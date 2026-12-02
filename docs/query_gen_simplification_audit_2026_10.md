@@ -4178,11 +4178,20 @@ election, not the padded fallback.
       window skips a condition-phase window parent (`read_row_parents`), so
       the twin was computed inline over rows `amount < 70` had thinned. The
       parent is now kept when the atom reads its value and an atom outside
-      its lineage thins the window's rows (`_thinned_past`). Untouched: `where
-      amt_rank = 2` showing the recomputed rank 1, which is the semantics.
+      its lineage, reading none of the twin's values, thins the window's
+      rows (`_thinned_past`; the gate itself is tested after the window, so
+      `where nxt is not null or cat = 'B'` still computes the lead inline).
+      Untouched: `where amt_rank = 2` showing the recomputed rank 1, which is
+      the semantics.
     - **What it moves.** A filter-against-reference probe (4 per-row gates by
       3 row filters, and the no-key totals; 100 queries) was 21 wrong on main
-      and 0 now. Corpus (204 statements): 0. Fuzzer 522/522.
+      and 0 now. Corpus (204 statements): 0. Fuzzer 522/522. Suite (`sqlcap`,
+      moved tests re-captured in one process): 6 plans move, rows unchanged,
+      each a gate beside a row filter that now gets its second scope. Two are
+      `max(date) by *` beside `id > 2` (`test_global_aggregate_inclusion` and
+      its parity case, 6 to 8 CTEs), two the navigation gates beside `amt > 5`
+      in `test_where_select_dual_scope`, whose lead was computed after the
+      filter, and the two re-pinned tests above.
     - **Pin.** `tests/test_where_gate_beside_row_filter.py` checks each
       shape against reference SQL; 17 of 28 fail on main.
 

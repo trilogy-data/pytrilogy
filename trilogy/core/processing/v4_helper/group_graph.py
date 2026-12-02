@@ -898,11 +898,12 @@ def read_row_parents(
 def _thinned_past(
     group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str, twin: str
 ) -> bool:
-    """An atom outside `twin`'s lineage filters the rows `gid` reads."""
+    """An atom outside `twin`'s lineage filters the rows `gid` reads. One
+    reading the twin's value is the gate itself, tested after."""
     twin_side = nx.ancestors(group_graph, twin) | {twin}
     twin_values = set(attrs[twin].primary_members)
     return any(
-        not {arg.address for arg in atom.row_arguments} <= twin_values
+        not {arg.address for arg in atom.row_arguments} & twin_values
         for other in (nx.ancestors(group_graph, gid) | {gid}) - twin_side
         if other in attrs
         for atom in attrs[other].condition_atoms
