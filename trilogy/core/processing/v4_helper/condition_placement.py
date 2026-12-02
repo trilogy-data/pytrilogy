@@ -679,7 +679,13 @@ def _rows_filtered_by(
 def _value_keys_a_host(gid: str, hosts: tuple[str, ...], scope: "_PlacementScope") -> bool:
     """A set's value determines the keys of a host's groups (`species ?` over
     `min(height) by species`): a value with no gated row has no group, so its
-    condition never holds and its rows passed the gate already."""
+    condition never holds and its rows passed the gate already. So do a set's
+    rows read off groups alone, never off a row scan."""
+    if not any(
+        scope.buckets[scan].derivation == Derivation.ROOT
+        for scan in _row_scans(gid, scope)
+    ):
+        return True
     contents = {
         lineage.content.address
         for member in scope.buckets[gid].primary_members
@@ -688,7 +694,7 @@ def _value_keys_a_host(gid: str, hosts: tuple[str, ...], scope: "_PlacementScope
         and isinstance(lineage.content, BuildConcept)
     }
     return bool(contents) and any(
-        (grain := scope.buckets[host].grain_components)
+        (grain := set(pairing_keys(scope.buckets[host].grain_components)))
         and build_fd_determines_all(scope.environment, contents, grain)
         for host in hosts
         if host in scope.buckets
@@ -735,7 +741,7 @@ def _hosts_reading_unfiltered_rows(
             for gid in below
             if gid in scope.main_lineage
             and buckets[gid].derivation == Derivation.FILTER
-            and not _value_keys_a_host(gid, chosen, scope)
+            and (gid in candidates or not _value_keys_a_host(gid, chosen, scope))
         ]
         if IN_SET_PLAN.get()
         else []
