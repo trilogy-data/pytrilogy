@@ -266,27 +266,6 @@ def _where_is_prefix_atomic(
     return all(_is_prefix_gate(leaf, ref_address) for leaf in gates)
 
 
-def _where_is_navigation_atomic(
-    ref_address: str,
-    window: NavigationWindowItem,
-    base: SelectLineage,
-    environment: Environment,
-) -> bool:
-    """A navigation-window (lead/lag) gate keeps the single shared instance
-    when the gate cannot change the window's input population: every conjunct
-    referencing the target is a bare gate on the computed value — which
-    condition placement defers to after the window — and every other conjunct
-    only drops whole partitions. Unlike numbering windows the gate shape is
-    unrestricted: recomputing lead/lag over rows admitted by its own
-    population value is never coherent (`where ratio is not null` would emit
-    rows whose displayed ratio is null), so the population value IS the
-    output value and a twin would only duplicate the window."""
-    return (
-        _target_gates_within_partition(ref_address, window, base, environment)
-        is not None
-    )
-
-
 def _where_scopes_coincide(
     ref_address: str,
     target: Concept,
@@ -296,9 +275,11 @@ def _where_scopes_coincide(
 ) -> bool:
     """The population-gate and select-scope values of every cross-row part are
     provably equal, so the WHERE can keep the single shared instance: aggregate
-    parts must be group-atomic, numbering-window parts prefix-atomic,
-    navigation-window parts partition-atomic. Group-to splits — row admission
-    reshuffles it."""
+    parts must be group-atomic, numbering-window parts prefix-atomic. A
+    navigation window always splits: the WHERE drops rows before it reads its
+    neighbours, so a gate on its own value moves them (`where lag_amt is not
+    null` shows the first kept row's lag over the kept rows; HAVING tests the
+    shown value). Group-to splits too: row admission reshuffles it."""
     for part in parts:
         if isinstance(part, AggregateWrapper):
             if not _where_is_group_atomic(ref_address, part, base, environment):
@@ -307,9 +288,6 @@ def _where_scopes_coincide(
             if not _where_is_prefix_atomic(
                 ref_address, target, part, base, environment
             ):
-                return False
-        elif isinstance(part, NavigationWindowItem):
-            if not _where_is_navigation_atomic(ref_address, part, base, environment):
                 return False
         else:
             return False

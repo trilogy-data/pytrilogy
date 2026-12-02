@@ -915,6 +915,116 @@ from ({seed.events.select_sql()}) group by gid''';
     ]
 
 
+WINDOW_MEASURES = """
+auto prev_amt <- lag(event_amount, 1) over (order by event_id asc);
+auto next_amt <- lead(event_amount, 1) over (order by event_id asc);
+auto prev_flag <- case when prev_amt is null then 'first' else 'next' end;
+auto group_prev <- lag(event_amount, 1) over (partition by group_id order by event_id asc);
+auto amount_rank <- rank(event_id) over (order by event_amount desc);
+"""
+
+# (name, gate, the window's own spelling over a rowset `kept` of the gated rows)
+WINDOW_WHERE_SHAPES = (
+    (
+        "lag",
+        "prev_amt is not null",
+        "lag(kept.event_amount, 1) over (order by kept.event_id asc)",
+    ),
+    (
+        "lead",
+        "next_amt > event_amount",
+        "lead(kept.event_amount, 1) over (order by kept.event_id asc)",
+    ),
+    (
+        "lag_derived",
+        "prev_flag = 'next'",
+        (
+            "case when lag(kept.event_amount, 1) over (order by kept.event_id asc) "
+            "is null then 'first' else 'next' end"
+        ),
+    ),
+    (
+        "lag_partitioned",
+        "group_prev is not null",
+        (
+            "lag(kept.event_amount, 1) over (partition by kept.group_id "
+            "order by kept.event_id asc)"
+        ),
+    ),
+    (
+        "lag_beside_row_filter",
+        "prev_amt is not null and active",
+        "lag(kept.event_amount, 1) over (order by kept.event_id asc)",
+    ),
+    (
+        "rank",
+        "amount_rank > 1",
+        "rank(kept.event_id) over (order by kept.event_amount desc)",
+    ),
+)
+
+_WINDOW_OUTPUT = {
+    "lag": "prev_amt",
+    "lead": "next_amt",
+    "lag_derived": "prev_flag",
+    "lag_partitioned": "group_prev",
+    "lag_beside_row_filter": "prev_amt",
+    "rank": "amount_rank",
+}
+
+
+def _window_where_laws(seed: SeedData) -> list[FuzzCase]:
+    """A WHERE drops rows before the select's window reads them; HAVING tests
+    the value the window shows over every row."""
+    cases = [
+        _law(
+            seed,
+            f"window_where_{name}",
+            "Where.window_reads_kept_rows",
+            "A flat WHERE over a window is a rowset of the gated rows with the "
+            "window computed over it.",
+            ("window", "where", "rowset"),
+            f"""
+where {gate}
+select event_id, {_WINDOW_OUTPUT[name]}
+order by event_id asc;
+""",
+            f"""
+rowset kept <- where {gate} select event_id, group_id, event_amount;
+select kept.event_id, {window} as shown
+order by kept.event_id asc;
+""",
+            model_extra=WINDOW_MEASURES,
+        )
+        for name, gate, window in WINDOW_WHERE_SHAPES
+    ]
+    cases.extend(
+        _law(
+            seed,
+            f"window_having_{name}",
+            "Where.having_window_is_outer_where",
+            "HAVING over a window is an outer WHERE over a rowset of the "
+            "window computed on every row.",
+            ("window", "having", "rowset"),
+            f"""
+select event_id, {_WINDOW_OUTPUT[name]}
+having {gate}
+order by event_id asc;
+""",
+            f"""
+rowset shown <- select event_id, {_WINDOW_OUTPUT[name]};
+where shown.{gate}
+select shown.event_id, shown.{_WINDOW_OUTPUT[name]}
+order by shown.event_id asc;
+""",
+            model_extra=WINDOW_MEASURES,
+        )
+        for name, gate, _ in WINDOW_WHERE_SHAPES
+        if name in ("lag", "lag_derived", "rank")
+    )
+    return cases
+
+
 def law_cases(seed: SeedData) -> list[FuzzCase]:
     return [
         *_boolean_laws(seed),
@@ -924,4 +1034,5 @@ def law_cases(seed: SeedData) -> list[FuzzCase]:
         *_extended_laws(seed),
         *_sourcing_laws(seed),
         *_rollup_laws(seed),
+        *_window_where_laws(seed),
     ]

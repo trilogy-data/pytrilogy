@@ -269,23 +269,30 @@ auto nxt <- lead(amt, 1) over (partition by cat order by wk asc);
 """
 
 
-def test_navigation_self_gate_keeps_single_instance():
-    # A gate on a lead/lag output defers to after the window — recomputing
-    # lead over rows admitted by its own value is never coherent (`is not
-    # null` would emit rows whose displayed value is null). No twin, one lead.
+def test_navigation_self_gate_splits():
+    # The WHERE drops rows before the select's lead reads its neighbours: the
+    # gate tests the population lead (admits A wk1/wk2), the select's lead
+    # reads A wk2's neighbours among the kept rows (none).
     model = NAV_SCHEMA
     query = "where nxt is not null select cat, wk, nxt;"
+    assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, None)]
+    assert _sql(model, query).count("lead(") == 2
+
+
+def test_navigation_having_tests_the_shown_value():
+    model = NAV_SCHEMA
+    query = "select cat, wk, nxt having nxt is not null;"
     assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, 80.0)]
     assert _sql(model, query).count("lead(") == 1
 
 
-def test_navigation_gate_with_partition_peer_keeps_single_instance():
-    # cat is the partition key: the peer only drops whole partitions, which
-    # cannot reshuffle lead inside a surviving partition.
+def test_navigation_gate_with_partition_peer_splits():
+    # A peer dropping whole partitions changes nothing: the self gate still
+    # thins rows inside the partition it keeps.
     model = NAV_SCHEMA
     query = "where nxt is not null and cat = 'A' select cat, wk, nxt;"
-    assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, 80.0)]
-    assert _sql(model, query).count("lead(") == 1
+    assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, None)]
+    assert _sql(model, query).count("lead(") == 2
 
 
 def test_navigation_gate_with_row_level_peer_still_splits():
@@ -409,8 +416,8 @@ def test_navigation_boolean_literal_conjunct_is_identity():
     # gate answers exactly as the self-gate above.
     model = NAV_SCHEMA
     query = "where true and nxt is not null select cat, wk, nxt;"
-    assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, 80.0)]
-    assert _sql(model, query).count("lead(") == 1
+    assert _rows(model, query) == [("A", 1, 40.0), ("A", 2, None)]
+    assert _sql(model, query).count("lead(") == 2
 
 
 def test_navigation_bare_boolean_concept_conjunct_splits():
