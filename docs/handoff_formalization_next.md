@@ -13,13 +13,13 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.554.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.555.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 620,000; the PR of each
+group key of aggregates and windows, in a HAVING) to 660,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
-nearly spent: 580,000-620,000 held 7 failing queries of 80,000 on main, and
+nearly spent: 620,000-660,000 held 4 failing queries of 80,000 on main, and
 its open wrong answers are older seeds, so a new generator will find more
 than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4);
 `expressions` 8628 raises on the summary model on main (area 1).
@@ -780,33 +780,31 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   - Fixed in 0.3.548: main's 25 `Missing source map entry` raises (0dc73d5
     dropped the copies that kept a resolution's lists its own), 357526,
     296704, 261807, and `OPEN`'s 5381 and 91381.
-  - A set's filter planned alone reads unfiltered rows (281660): under an OR
-    WHERE the set's aggregates read the gated rows but its own rows come off
-    the ungated scan; the group graph wires it to the gated root, so the
-    re-sourcing in `_parent_nodes_for` loses it.
   - Raises 346452, 374328, 378167, 369529, 365745, 332669 (summary), 347520
     (summary).
+- **Left after 0.3.555** (seeds 620,000-660,000 on main at 2ea6251: 2
+  wrong, 2 invalid of 80,000; the round fixes 652125 and leaves 638899):
+  - 638899 (invalid, both models): a merge reads `tag` for a set's subselect
+    as `coalesce(busy.tag, young.tag)`, though `busy` (the `v0` filter's
+    node) outputs only `tree_id, v0`. It needs `big`, `v0`'s nested set,
+    `v1`'s set, `v2`, the OR WHERE and the HAVING; each one dropped plans.
+  - Efficiency, first: gating a set's scan (`set_rows_pass_an_or_gate`)
+    costs +1,815 joins over 429 of 183,334 queries. Each is a set whose
+    value its condition's groups do not key, read off ungated rows that the
+    data happens to keep right on main (7680, 10824, 13260). Building the
+    set's rows off the scan its gated aggregates already read, rather than
+    joining the gate onto a second scan, would retire them.
+  - Excusing a set because its value keys the WHERE host's groups is
+    unsound (the set's rows never join that host), and taking a filter's
+    grain as its rows' keys excused 281660 (that grain is the select's
+    claimed `tree_id`).
 - **Left after 0.3.554** (seeds 580,000-620,000 on main at 6ad1487: 2
   wrong, 2 raises, 3 invalid of 80,000; the round fixes 618120 and leaves
   the rest, each failing on main too):
-  - 402349, reduced: `select tree_form ? not (tree_form in (tree_form ?
-    min(height) by city, tree_form - count_distinct(tag) by * > 1)) and not
-    (species in (species ? height between 3 and 7)) as v0, city ? city = 'A'
-    as v1, count_distinct(tag) by * as v2 where max(height) by city,
-    tree_form != 5` shows `(NULL, A, 2)`. The `v0` and `v1` sides pair on
-    `species` only, and the gate pairs with both on `(city, tree_form)`.
-    `_join_onto` keeps one left of two on the same key names as redundant,
-    and the renderer reads several lefts of one key as
-    `coalesce(late.city, scrawny.city) = gate.city`
-    (`coalesced_key_groups`, `preserved_key_pairs`, `prune_outer_join_pairs`),
-    so B's gated Acer meets A's `v1`. Both rest on "two lefts of a key agree",
-    which holds only where an earlier join equated them. Making the walk keep
-    both is not enough: the rendering needs each such left to be its own
-    equality.
   - 613847 (raise, keyless join), 593893 (invalid, both models), 587999
     (invalid, summary).
-  - Still wrong from older ranges: 281660, 466642, 472860, 508385, 513155,
-    534766, 538864 (summary); 549799 raises (summary).
+  - Still wrong from older ranges: 466642, 472860, 508385, 513155,
+    534766; 549799 raises (summary).
 - **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
   wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
   raise and the invalid one, each failing on main too):
@@ -825,7 +823,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     reduced further.
   - 508385 (a HAVING on a filtered aggregate under an OR gate, limited),
     513155 (`row_number() over (partition by v0)` numbers rows the WHERE
-    drops, base only), 538864 (summary only; a `by fc` filter beside a
+    drops, base only), 538864 (summary only, fixed in 0.3.555; a `by fc` filter beside a
     filtered height reads Quercus's 5).
   - Raises: 502563, 529058 (summary), 530670 (keyless joins).
   - Efficiency: a host a window regroups no longer excuses a filter
@@ -887,7 +885,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.549** (seeds 380,000-420,000 on main at a5c6d24: 11
   wrong, 4 raises, 4 invalid of 80,000; the round leaves 7, 4, 4, each
   failing on main too; 0.3.550 fixed 399191 and 380776):
-  - Wrong also 382884, 398329, 402349; raises 409042 (`renders no column`);
+  - Wrong also 382884, 398329; raises 409042 (`renders no column`);
     invalid 381187, 391379 (summary), 392700 (nested aggregates).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and
   the branch; each fails on main too: 57 wrong, 57 raises, 16 invalid):
@@ -917,7 +915,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     0.3.546: the cover takes shown row columns off one tuple
     (`shown_properties_key_one_tuple`). It costs 500 CTEs over 776 statements
     and 21 joins net, no scan; whether the extra CTEs can fold is open.
-  - Wrong also 281660, 296704 (275116, 305799, 309283, 313914 fixed in
+  - Wrong also 296704 (275116, 305799, 309283, 313914 fixed in
     0.3.547); raises
     263218, 264891, 297953 (summary), 282488, 288250, 311317; 294499 invalid.
 - **Left after 0.3.544** (seeds 240,000-260,000 and older; each fails on
