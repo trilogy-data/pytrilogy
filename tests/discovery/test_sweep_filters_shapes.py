@@ -1585,6 +1585,93 @@ SHAPES = [
         ),
         [("Acer", "y")],
     ),
+    # a set read as a row value is computed on the row, not read off the
+    # set's subselect (`set_read_as_row_is_computed_on_the_row`, 576179): the
+    # set is the formless Ulmus
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, tag ? tree_id in (tree_id"
+            " ? tree_form is null) as v0, count(tree_id ? tree_form is null) as v1;"
+        ),
+        [("broadleaf", None, 0), ("linden", None, 0), ("none", "x", 1)],
+    ),
+    # a pairing missing a planned key waits for the side that holds it
+    # (`pairing_waits_for_held_key`, 520804): one row per city and species
+    (
+        (
+            "select city, species, tree_form, (max(height) by city, tree_form) ?"
+            " city in ('B') as v0, species ? species in (species ? tree_form is"
+            " null) as v1, sum(height) by city, tree_form as v2, count(tree_id) as"
+            " v3;"
+        ),
+        [
+            ("A", "Acer", "broadleaf", None, None, 8, 2),
+            ("A", "Quercus", "broadleaf", None, None, 8, 1),
+            ("A", "Ulmus", None, None, "Ulmus", None, 1),
+            ("B", "Acer", "broadleaf", 7, None, 7, 1),
+            ("B", "Tilia", "linden", 2, None, 2, 1),
+        ],
+    ),
+    # a contributor folded into a sibling leaves it holding the contributor's
+    # group, so it pairs as that did (`fold_keeps_its_pairing`, 436742): A's
+    # Acer and Quercus are measured
+    (
+        (
+            "select species, city ? city = 'A' as v0, tree_form ? species in"
+            " (species ? species = 'Tilia') as v1, count(sum(height)) over"
+            " (partition by v0, v1) as v2;"
+        ),
+        [
+            ("Acer", "A", None, 2),
+            ("Acer", None, None, 1),
+            ("Quercus", "A", None, 2),
+            ("Tilia", None, "linden", 1),
+            ("Ulmus", "A", None, 2),
+        ],
+    ),
+    # a filter's held key stands in for the select key it only claims
+    # (`claimed_key_pairs_on_held`, 354330): one row per tree
+    (
+        (
+            "select tree_id, (sum(height) by city, tree_form) ? max(height) by city,"
+            " tree_form < 6 as v1, rank() over (order by min(height) by tree_id) as"
+            " v2;"
+        ),
+        [
+            ("a1", 8, 2),
+            ("a2", 8, 5),
+            ("a3", 8, 3),
+            ("a4", None, 5),
+            ("b1", None, 4),
+            ("b2", 2, 1),
+        ],
+    ),
+    # a derived key is not regrafted onto the grouping a set reads
+    # (`regraft_keeps_paired_key`, 618120): the set is every tag, and `v1`
+    # holds for B alone
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, height ? tag in (tag ?"
+            " sum(height) by city, tree_form - min(height) by city > 1) as v0, city"
+            " ? sum(height) by city > 8 as v1 having v0 is not null;"
+        ),
+        [
+            ("broadleaf", 3, None),
+            ("broadleaf", 5, None),
+            ("broadleaf", 7, "B"),
+            ("linden", 2, "B"),
+        ],
+    ),
+    # ...beside a WHERE set (141488): the set is the formless Ulmus
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
+            " fc, tag ? tree_id in (tree_id ? min(height) by city, tree_form is null)"
+            " as v0, min(height) by city as v1 where tree_id in (tree_id ? species in"
+            " ('Acer', 'Ulmus'));"
+        ),
+        [("A", "b", None, 3), ("A", "o", "x", 3), ("B", "b", None, 7)],
+    ),
 ]
 
 

@@ -152,6 +152,30 @@ def resolve_existence_map(
     }
 
 
+def _row_reads_skip_set_feeders(
+    source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
+    inputs: list[QueryDatasource | BuildDatasource],
+    existence_concepts: list[BuildConcept],
+    row_concepts: list[BuildConcept],
+) -> None:
+    """A set also read as a row value (`count(x ? c)` beside `y ? id in (x ?
+    c)`) is computed on the row: its feeder is a subselect, not a column the
+    FROM holds."""
+    existence = {c.address for c in existence_concepts}
+    if not existence:
+        return
+    feeders = {
+        id(s) for s in inputs if {c.address for c in s.output_concepts} <= existence
+    }
+    for concept in row_concepts:
+        sources = source_map.get(concept.address)
+        if concept.address not in existence or not sources:
+            continue
+        kept = {s for s in sources if id(s) not in feeders}
+        if len(kept) < len(sources):
+            source_map[concept.address] = kept
+
+
 def _partial_via_subset_member(
     c: BuildConcept,
     parents: list["StrategyNode"],
@@ -640,6 +664,12 @@ class StrategyNode:
             parent_sources,
             targets=self.output_concepts,
             inherited_inputs=self.input_concepts + self.existence_concepts,
+        )
+        _row_reads_skip_set_feeders(
+            source_map,
+            parent_sources,
+            self.existence_concepts,
+            self.input_concepts + self.output_concepts,
         )
 
         # Nullability is recomputed from the RESOLVED parents rather than the

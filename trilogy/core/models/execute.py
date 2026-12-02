@@ -1700,6 +1700,32 @@ class Join(Generic[NodeT]):
         return alias
 
 
+def _reads_as_row(source: QueryDatasource, key: str) -> bool:
+    return any(
+        c.address == key for c in (*source.output_concepts, *source.input_concepts)
+    )
+
+
+def _merged_sources(
+    a: QueryDatasource, b: QueryDatasource, key: str
+) -> set[BuildDatasource | QueryDatasource | UnnestJoin]:
+    """Both sides' sources for `key`. Where one side reads it as a row value
+    and the other only by subselect (`count(x ? c)` beside `y ? id in (x ?
+    c)`), the subselect's feeder is no column of the merged rows
+    (`Filters.set_read_as_row_is_computed_on_the_row`)."""
+    found = [a.source_map.get(key, set()), b.source_map.get(key, set())]
+    if _reads_as_row(a, key) != _reads_as_row(b, key):
+        found = [
+            (
+                sources
+                if _reads_as_row(side, key)
+                else sources - side.existence_source_map.get(key, set())
+            )
+            for side, sources in zip((a, b), found)
+        ]
+    return found[0] | found[1]
+
+
 @dataclass
 class QueryDatasource:
     input_concepts: UniqueList[BuildConcept]
@@ -1999,9 +2025,7 @@ class QueryDatasource:
 
         # add our sources
         for key in self.source_map:
-            final_source_map[key] = self.source_map[key].union(
-                other.source_map.get(key, set())
-            )
+            final_source_map[key] = _merged_sources(self, other, key)
         # add their sources
         for key in other.source_map:
             if key not in final_source_map:

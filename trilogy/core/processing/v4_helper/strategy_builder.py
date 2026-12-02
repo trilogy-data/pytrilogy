@@ -3551,8 +3551,12 @@ def _fold_covered_contributors(
     extent_owners: set[int],
     columns: list[set[str]],
     reads: list[frozenset[str]],
+    absorbed: dict[int, list[StrategyNode]] | None = None,
 ) -> list[StrategyNode]:
-    """Drop a merge contributor a sibling can now render in full.
+    """Drop a merge contributor a sibling can now render in full. `absorbed`
+    takes each dropped contributor by the survivor standing in for it: that
+    survivor holds its group and pairs as it did, so the plan widens it to
+    the dropped side's keys (`Filters.fold_keeps_its_pairing`).
 
     Election reads `output_concepts`, a projection boundary; the plan then
     widens a sibling PAST that boundary to the keys it owes, down to the scan
@@ -3633,7 +3637,8 @@ def _fold_covered_contributors(
             continue
         # ...on one survivor: split over two, its join is what pairs them
         # (`city` off one, `species` off another, met on a filtered value)
-        if not any(shared <= visible[j] for j in others):
+        stand_in = next((j for j in others if shared <= visible[j]), None)
+        if stand_in is None:
             continue
         # a survivor sharing none of its columns pairs with it on nothing
         # (a one-row total): its filter restricts no key of these rows
@@ -3646,6 +3651,8 @@ def _fold_covered_contributors(
             f"{sorted(contribution)}"
         )
         dropped.add(idx)
+        if absorbed is not None:
+            absorbed.setdefault(id(parents[stand_in]), []).append(parent)
     return [p for idx, p in enumerate(parents) if idx not in dropped]
 
 
@@ -7661,6 +7668,7 @@ def _assemble_final_node(
         absorbed=absorbed,
         constants=constants,
     )
+    covered: dict[int, list[StrategyNode]] = {}
     parents = _fold_covered_contributors(
         parents,
         environment,
@@ -7669,7 +7677,24 @@ def _assemble_final_node(
         {id(built[gid]) for gid in ownership.owner_by_span.values() if gid in built},
         [side_cols(p) for p in parents],
         _planned_region_reads(group_graph, attrs, parents, origin),
+        covered,
     )
+    if covered:
+        for key, nodes in covered.items():
+            also_holds[key] = also_holds.get(key, frozenset()) | frozenset(
+                side_groups(nodes, origin)
+            )
+        _carry_planned_keys(
+            parents,
+            origin,
+            plan,
+            environment,
+            [
+                (_origin_singleton(parent, origin) or frozenset())
+                | also_holds.get(id(parent), frozenset())
+                for parent in parents
+            ],
+        )
     unbridged = len(parents)
     looked_up = [gid for gid in bridges if plan.carry_demands.get(gid)]
     parents = _join_elected_bridges(

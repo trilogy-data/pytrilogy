@@ -1,4 +1,4 @@
 [query_03]
-parse_time = 0.111346
-exec_time = 0.030172
-comp_time = 0.665663
+parse_time = 0.122417
+exec_time = 0.028934
+comp_time = 0.078238
