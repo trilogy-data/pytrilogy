@@ -713,9 +713,8 @@ def _hosts_reading_unfiltered_rows(
     set_filters = (
         [
             gid
-            for gid in candidates
-            if gid in below
-            and gid in scope.main_lineage
+            for gid in below
+            if gid in scope.main_lineage
             and buckets[gid].derivation == Derivation.FILTER
         ]
         if IN_SET_PLAN.get()

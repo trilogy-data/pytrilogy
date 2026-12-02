@@ -1578,4 +1578,40 @@ theorem claimed_key_pairs_on_held :
       (trees.flatMap fun t => sums.filter (· == t)).length = 6 := by
   decide
 
+/-- `select tree_form ? count(tree_id) by * > 1 as v0, city ? city = 'A' as
+v1 where max(height) by city != 5`: A tops out at 5, so B's two trees alone
+pass and `v1` is NULL on both. The `v1` filter was paired with the `v0` side on
+`species` alone, and the gate joined both on `city`; the join walk kept the
+`v0` side's `city` and dropped the other's as redundant, though no earlier join
+had equated them, so A's Acers met B's (`gate_equates_both_lefts`, 402349).
+Each side the gate pairs on a key now meets the others on it. Trees are `(city,
+species)`, `v1` is 1 for A; the gate keeps city 1. -/
+theorem gate_equates_both_lefts :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let kept := trees.filter (·.1 == 1)
+    let v1 (t : Nat × Nat) : Nat := if t.1 == 0 then 1 else 0
+    let onSpecies := (kept.flatMap fun k =>
+      (trees.filter (·.2 == k.2)).map v1).eraseDups
+    let onBoth := (kept.flatMap fun k => (trees.filter (· == k)).map v1).eraseDups
+    onSpecies = [1, 0] ∧ onBoth = [0] := by
+  decide
+
+/-- `select tall, tree_id ? not (tree_form in (tree_form ? count(tree_id) by
+city <= 1)) as v0 where not (tag in (tag ? species != 'Tilia')) or max(height)
+by * - min(height) by city, species > 3`: the OR keeps `a1`, `a2` and `b2`, so
+B counts one kept tree and the set is B's kept form, linden; `a1` and `a2` show.
+Planned alone, the set's count was gated, but the forms were read off every
+row of the passing city, B's broadleaf `b1` included, and every `v0` was NULL
+(`set_rows_pass_an_or_gate`, 652125; 281660). The gate is now hosted on the
+scan the set's filter reads too. Trees are `(city, form)`; the OR keeps the
+first two and the last. -/
+theorem set_rows_pass_an_or_gate :
+    let trees : List (Nat × Nat) := [(0, 1), (0, 1), (0, 1), (0, 0), (1, 1), (1, 2)]
+    let kept := [(0, 1), (0, 1), (1, 2)]
+    let passes (c : Nat) := (kept.filter (·.1 == c)).length ≤ 1
+    let forms (rows : List (Nat × Nat)) :=
+      ((rows.filter fun t => passes t.1).map (·.2)).eraseDups
+    forms trees = [1, 2] ∧ forms kept = [2] := by
+  decide
+
 end Trilogy.Filters
