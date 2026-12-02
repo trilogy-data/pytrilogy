@@ -103,7 +103,7 @@ CASES = [
     ),
     (
         "select customer_id, bal, avg_bal where bal > avg_bal order by customer_id asc;",
-        """select customer_id, bal, (select avg(bal) from customers) as a from customers
+        """select customer_id, bal, avg(bal) over () as a from customers
         where bal > (select avg(bal) from customers) order by 1""",
     ),
 ]
