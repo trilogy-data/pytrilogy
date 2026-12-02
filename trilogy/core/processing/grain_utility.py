@@ -1258,7 +1258,8 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     over a finer-grained input declares the grain it is heading for, not one
     it has reached, and a UNION stack concatenates its arms so a key in two
     arms arrives twice. Lookup joins neither add rows nor need their grain
-    covered."""
+    covered. A rowset boundary renames its body's keys, so a handle in the
+    declaration covers the content it shows."""
     if isinstance(source, BuildDatasource):
         return True
     if source.source_type == SourceType.GROUP:
@@ -1268,12 +1269,22 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     if not _only_lookup_joins(source.joins):
         return False
     looked_up = joined_right_ids(source.joins)
-    declared = set(source.grain.components)
+    declared = set(source.grain.components) | _handle_contents(source)
     return all(
         unique_at_declared_grain(sub) and set(sub.grain.components) <= declared
         for sub in source.datasources
         if sub.identifier not in looked_up
     )
+
+
+def _handle_contents(source: QueryDatasource) -> set[str]:
+    declared = set(source.grain.components)
+    return {
+        address
+        for c in source.output_concepts
+        if c.address in declared and isinstance(c.lineage, BuildRowsetItem)
+        for address in c.lineage.content.all_spellings
+    }
 
 
 def rows_identity_at(
