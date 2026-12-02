@@ -4241,7 +4241,9 @@ election, not the padded fallback.
       1, q70, rows unchanged. The fold used to drop the window branch into
       its aggregate sibling, re-deriving `rank_within_parent` there over the
       same rows; the sibling now folds into the window branch instead (7
-      CTEs and 3 joins either way, 109 characters longer). Fuzzer 522/522.
+      CTEs and 3 joins either way, 109 characters longer; `zquery70.log`
+      rebaselined, rows match the TPC-DS reference). Fuzzer 522/522. Suite:
+      55,222 passed, nothing else moved.
     - **Pin.** `tests/engine/test_where_over_window_derived_value.py`; 15 of
       46 fail on `main`.
 
