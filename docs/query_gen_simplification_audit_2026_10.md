@@ -4118,6 +4118,38 @@ election, not the padded fallback.
       (19 of 29 red on `main`); `test_grain_pin_filter_agrees`' condition
       twin now keeps user 3, as the unfiltered select shows it.
 
+52. **A row value beside an aggregate is absent on the extension row (landed;
+    handoff 2.1, seam 51's open shape).** Unpinned, `order_status <- case
+    when amount = min(amount) by user_id ...` is NULL on the forked model's
+    user-3 extension row: the unfiltered plan computes it on the order rows
+    and LEFT joins it to the users. `where order_status is null` returned
+    nothing and `= 'LATER' or ... is null` returned `(3, 'LATER')`.
+    `_filters_region_domain` accepted a derived value at the join back only
+    when it read no aggregate (`reads_rows_only`), so the region kept its
+    padded plan and the CASE ran on the padding, where its ELSE fires.
+    - **The rule.** A row-stream value reading a row value the region lacks
+      (`amount`, which user 3 has none of) has a row only where that row
+      exists. It is computed on the solid rows (`solid_groups`) and is NULL
+      on the extension row whatever else it reads, so it is restated at the
+      join back (`_reads_absent_rows`). That subsumes `reads_rows_only` at
+      this site, which is dropped from it. Outside it the helper keeps its
+      other reader (`projection`).
+    - **A pin's anchors are not its reads.** `coalesce(max(target) by
+      bucket, 0)` pinned on `customer_id` reads the absent `customer_id`
+      only as an anchor. Counting it restated the pin past a value-NULL
+      member, which the pin rule keeps padded on purpose
+      (`test_padded_null_pairing`).
+    - **What it moves.** Over a filter-against-unfiltered probe (5 derived
+      values, each a row value beside an aggregate: CASE over `min(...)
+      by`, `sum(...) by`, `max(...) by` of a second table, and COALESCE over
+      a COUNT; 3 select shapes; 4 tests each), 30 of 112 queries were wrong
+      on `main` and none are now. Corpus (204 statements): 0. Suite: SUITE_MOVES.
+    - **Left open.** A CASE over a window (`rank_flag`) errors on `main` and
+      here (handoff 2.1).
+    - **Pin.** `test_where_over_aggregate_derived_value.py`: the former
+      strict xfail, plus each of the 5 values under 3 select shapes. 31 of
+      59 fail on `main`.
+
 ## Gate used
 
 ```

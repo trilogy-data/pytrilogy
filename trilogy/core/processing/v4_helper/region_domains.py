@@ -43,7 +43,7 @@ from .extent_ownership import (
 )
 from .keyspace import lineage_reads
 from .models import ConceptAttrs, GroupAttrs, GroupBucket, RootReason
-from .projection import reads_a_rollup, reads_rows_only
+from .projection import reads_a_rollup
 from .region_reads import (
     aggregates_over_region,
     evaluated_over_region,
@@ -98,7 +98,31 @@ def _filters_region_domain(
     return concept.derivation in (
         Derivation.ROOT,
         Derivation.ROWSET,
-    ) or reads_rows_only(concept)
+    ) or _reads_absent_rows(concept, region, keyspace)
+
+
+def _reads_absent_rows(
+    concept: BuildConcept, region: Region, keyspace: Keyspace
+) -> bool:
+    """A row-stream derivation over a row value `region` lacks (`case when
+    amount = min(amount) by user_id ...`) has a row only where that value's
+    row exists: the solid rows compute it (`solid_groups`), and it is NULL on
+    the extension row whatever else it reads. A pinned value's anchors are
+    not its reads (`grain_pin`)."""
+    if (
+        concept.derivation not in ROW_STREAM_DERIVATIONS
+        or concept.lineage is None
+        or is_grain_pinned(concept)
+    ):
+        return False
+    return any(
+        (
+            arg.derivation in (Derivation.ROOT, Derivation.ROWSET)
+            and not keyspace.defined_on(arg.address, region)
+        )
+        or _reads_absent_rows(arg, region, keyspace)
+        for arg in concept.lineage.concept_arguments
+    )
 
 
 def _splits_for_region(bucket: GroupBucket) -> bool:

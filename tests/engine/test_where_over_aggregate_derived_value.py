@@ -45,10 +45,10 @@ def forked() -> Executor:
     return executor_for(_FORKED)
 
 
-def _agrees(executor: Executor, select: str, where: str, holds) -> None:
-    status = [c.strip() for c in select.removeprefix("select").split(",")].index(
-        "order_status"
-    )
+def _agrees(
+    executor: Executor, select: str, where: str, holds, value: str = "order_status"
+) -> None:
+    status = [c.strip() for c in select.removeprefix("select").split(",")].index(value)
     expected = [
         row for row in sorted_rows(executor, f"{select};") if holds(row[status])
     ]
@@ -69,27 +69,10 @@ def test_plain_filter_keeps_what_it_shows(plain: Executor, select, where, holds)
     _agrees(plain, select, where, holds)
 
 
-_ABSENT_ON_PADDING = pytest.mark.xfail(
-    strict=True,
-    reason="unpinned, order_status is absent on user 3's extension row (NULL"
-    " unfiltered), but the filtered plan evaluates the CASE on the padding",
-)
-
-
 @pytest.mark.parametrize(
     "select, where, holds",
     [
-        pytest.param(
-            select,
-            where,
-            holds,
-            marks=(
-                _ABSENT_ON_PADDING
-                if select == "select user_id, order_status"
-                and where.endswith(" is null")
-                else ()
-            ),
-        )
+        (select, where, holds)
         for select in (
             "select user_id, order_status",
             "select product_id, user_id, order_status",
@@ -102,6 +85,49 @@ def test_extension_rows_filter_keeps_what_it_shows(
     forked: Executor, select, where, holds
 ):
     _agrees(forked, select, where, holds)
+
+
+_ROW_AND_AGGREGATE = _FORKED + """
+auto user_orders <- count(order_id) by user_id;
+auto c_mix <- coalesce(amount, user_orders);
+auto label <- case when amount > user_first_amount then 'up' else 'base' end;
+auto share_flag <- case when amount * 2 > sum(amount) by user_id then 'big' else 'small' end;
+auto qty_flag <- case when qty > (max(qty) by user_id) - 1 then 'max' else 'no' end;
+"""
+
+
+@pytest.fixture(scope="module")
+def row_and_aggregate() -> Executor:
+    return executor_for(_ROW_AND_AGGREGATE)
+
+
+@pytest.mark.parametrize(
+    "value, seen",
+    [
+        ("order_status", "LATER"),
+        ("c_mix", 50),
+        ("label", "up"),
+        ("share_flag", "big"),
+        ("qty_flag", "max"),
+    ],
+)
+@pytest.mark.parametrize("keys", ["user_id", "user_id, state", "order_id, user_id"])
+@pytest.mark.parametrize("or_seen", [False, True])
+def test_a_row_value_beside_an_aggregate_is_absent_on_the_extension_row(
+    row_and_aggregate: Executor, value, seen, keys, or_seen
+):
+    """Each reads a row value user 3 has none of, so it is NULL on user 3's
+    extension row, filtered or not."""
+    where = f"{value} is null"
+    if or_seen:
+        where = f"{value} = {seen!r} or {where}"
+    _agrees(
+        row_and_aggregate,
+        f"select {keys}, {value}",
+        where,
+        lambda v: v is None or (or_seen and v == seen),
+        value,
+    )
 
 
 def test_a_user_with_a_later_order_shows_only_it(plain: Executor):
