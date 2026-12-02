@@ -4228,15 +4228,22 @@ election, not the padded fallback.
       The region branch now also hosts the atom on the select-phase windows
       among its candidates (`_window_hosts`), as a pre-window input filter,
       and FINAL still tests the region's rows.
-    - **A value over a navigation window was recomputed (no `~` needed).**
-      `select order_id, lag_plus where lag_plus is not null`, with `lag_plus
-      <- lag_amt + 1`, returned `(101, NULL)`, and `where lag_flag = 'next'`
-      showed `'first'`. A lead or lag gate keeps one shared value
-      (`_where_is_navigation_atomic`), but `_candidate_groups` refused the
-      window as a host only for an atom over the window's own output, so an
-      atom over a value computed from it was hosted as a pre-window filter
-      and the window was recomputed over the rows it kept. It now refuses a
-      window anything in the atom's lineage closure reads.
+    - **A lead or lag the WHERE reads now splits like every other window.**
+      `_where_is_navigation_atomic` (since #599, 2026-07) kept one shared
+      address for a lead/lag gated only on itself, on the ground that
+      recomputing it over the rows its own value kept is "never coherent".
+      That broke the rule every other cross-row value follows: the WHERE
+      drops rows before a window or aggregate reads them, and HAVING tests
+      the value shown. It was also inconsistent with itself: beside a row
+      filter (seam 53) the same gate split. The shortcut is deleted, so
+      `select order_id, lag_amt where lag_amt is not null` shows `(101,
+      NULL), (102, 60)` (101's neighbour 100 was dropped), and `having
+      lag_amt is not null` shows `(101, 50), (102, 60)`. A value over the
+      lag (`lag_amt + 1`) follows: on `main` it already recomputed, by
+      accident of placement, while the bare lag did not.
+      `test_v4_window_basic_merge`'s two plan-shape pins filtered a lead
+      ratio post-window and now spell it `having`; a WHERE case pins the
+      recomputed rows.
     - **What it moves.** Corpus (206 statements, tpc-ds aggregates included):
       1, q70, rows unchanged. The fold used to drop the window branch into
       its aggregate sibling, re-deriving `rank_within_parent` there over the

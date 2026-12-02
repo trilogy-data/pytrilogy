@@ -248,7 +248,6 @@ def _candidate_groups(
             )
         return []
     hosts: list[str] = []
-    read = _lineage_closure(row_inputs, scope.environment)
     for gid in candidates:
         bucket = buckets.get(gid)
         if bucket is None:
@@ -258,10 +257,9 @@ def _candidate_groups(
             continue
         # A WINDOW group can host an atom as a pre-window input filter (the
         # strategy builder peels it into a wrapper below the window), but an
-        # atom over the window's OWN output, or a value computed from it
-        # (`lag_amt + 1`), has no pre-window rendering.
+        # atom over the window's OWN output has no pre-window rendering.
         if bucket.derivation == Derivation.WINDOW and (
-            read & set(bucket.primary_members)
+            row_inputs & set(bucket.primary_members)
         ):
             continue
         hosts.append(gid)

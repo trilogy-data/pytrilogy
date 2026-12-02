@@ -7,7 +7,8 @@ as NULL-strict on its anchors, seam 51 closed its residual region shape and a
 long-standing WHERE over an aggregate-derived value, and seam 52 closed the
 last listed shape (an unpinned value absent on an extension row, tested by
 `is null`). Seam 54 closed the two leads it turned up (a CASE over a window),
-and a navigation-window value gated before its window. Seam 53 closed a WHERE gate
+and a lead/lag WHERE now drops rows before the window, as every other
+cross-row value does. Seam 53 closed a WHERE gate
 beside a row filter (a no-key total showed its every-row value, and a
 WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
@@ -237,9 +238,9 @@ What is left of 2.1:
   grouping (`_show_hidden`); FINAL's passthrough fold no longer re-derives a
   window in a sibling (`_crosses_unsourced_barrier`); and over a region
   domain the atom also filters the select-phase windows' input
-  (`_window_hosts`). A fourth needed no `~`: a value computed from a lead or
-  lag (`lag_amt + 1`) was gated before its window and recomputed; the window
-  is no host for an atom whose lineage reads it.
+  (`_window_hosts`). The navigation shortcut is gone: a WHERE over a lead or
+  lag drops rows before the window reads its neighbours, as for every other
+  window and aggregate; HAVING tests the value shown.
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 

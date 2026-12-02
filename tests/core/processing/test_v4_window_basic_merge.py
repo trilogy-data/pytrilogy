@@ -7,8 +7,8 @@ SELECT (the `lead(...)` inline inside `round(...)`); v4 used to give the window
 and the round separate groups, forcing the window to materialize the lead as a
 passthrough column carried through a chain of CTEs. The BASIC's row provider
 is the WINDOW and renders it inline (`_renders_inline`), so the BASIC folds into
-the WINDOW group and the lead is never materialized. The post-window `is not null` defers to FINAL untouched
-(condition placement won't host a filter on a window group's own output).
+the WINDOW group and the lead is never materialized. The post-window `is not null`
+is a HAVING: a WHERE would drop rows before the lead reads its neighbours.
 
 Rows are identical between planners; this is purely plan size / CTE shape."""
 
@@ -33,8 +33,8 @@ select 4 sid, 'B' cat, 1 wk, 5.0 amt
 _QUERY = """
 auto wk_amt <- sum(amt) by cat, wk;
 auto ratio <- round(wk_amt / (lead(wk_amt, 1) over (partition by cat order by wk asc)), 2);
-where ratio is not null
 select cat, wk, ratio
+having ratio is not null
 order by cat asc, wk asc;
 """
 
@@ -56,6 +56,19 @@ def _run() -> list[tuple]:
 
 def test_window_basic_merge_rows_match_baseline():
     assert _run() == _EXPECTED_ROWS
+
+
+def test_a_where_on_the_ratio_recomputes_the_lead_over_kept_rows():
+    env, _ = Environment().parse(_MODEL)
+    engine = Dialects.DUCK_DB.default_executor(environment=env)
+    query = _QUERY.replace(
+        "select cat, wk, ratio\nhaving ratio is not null\n",
+        "where ratio is not null\nselect cat, wk, ratio\n",
+    )
+    assert engine.execute_text(query)[-1].fetchall() == [
+        ("A", 1, 0.75),
+        ("A", 2, None),
+    ]
 
 
 def test_window_basic_merge_renders_lead_inline():
@@ -94,8 +107,8 @@ select 4 sid, 3 wk, 80.0 a, 8.0 b
 _QUERY_COMBO = """
 auto combo <- sum(a) by wk + sum(b) by wk;
 auto ratio <- round(combo / (lead(combo, 1) over (order by wk asc)), 2);
-where ratio is not null
 select wk, ratio
+having ratio is not null
 order by wk asc;
 """
 

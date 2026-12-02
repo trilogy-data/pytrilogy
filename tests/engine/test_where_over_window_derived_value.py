@@ -2,9 +2,10 @@
 `lag_plus` of `lag amount`) keeps the rows the unfiltered select shows it
 holding on, and a `~` key changes nothing but the extension rows it adds.
 
-A numbering window behind an expression is gated on its every-row value and
-shown recomputed over the rows kept (`docs/staged_where_design.md`); a
-navigation window keeps one value for both (`_where_is_navigation_atomic`)."""
+A WHERE tests a window's every-row value and drops rows before the window
+reads them, so the select shows it recomputed over the rows kept
+(`docs/staged_where_design.md`); a lead or lag reads its new neighbours. HAVING
+tests the value shown."""
 
 import pytest
 
@@ -98,20 +99,32 @@ def test_a_partial_key_only_adds_extension_rows(
     "query, expected",
     [
         (
+            "select order_id, lag_amt where lag_amt is not null;",
+            [(101, None), (102, 60)],
+        ),
+        (
             "select order_id, lag_plus where lag_plus is not null;",
-            [(101, 51), (102, 61)],
+            [(101, None), (102, 61)],
         ),
         (
             "select order_id, lag_flag where lag_flag = 'next';",
-            [(101, "next"), (102, "next")],
+            [(101, "first"), (102, "next")],
         ),
         (
             "select user_id, lag_flag where lag_flag = 'next';",
-            [(1, "next"), (2, "next")],
+            [(1, "next"), (2, "first")],
+        ),
+        (
+            "select order_id, lag_amt having lag_amt is not null;",
+            [(101, 50), (102, 60)],
+        ),
+        (
+            "select order_id, lag_plus having lag_plus is not null;",
+            [(101, 51), (102, 61)],
         ),
     ],
 )
-def test_a_value_over_a_navigation_window_is_shown_as_gated(
+def test_a_where_drops_rows_before_a_navigation_window_reads_them(
     complete: Executor, query, expected
 ):
     assert sorted_rows(complete, query) == expected
