@@ -1616,6 +1616,27 @@ def _join_onto(right: str, walked: list[str], facts: JoinFacts) -> JoinOrderOutp
     )
 
 
+def _equate_redundant_lefts(
+    join: JoinOrderOutput, joins: list[JoinOrderOutput]
+) -> None:
+    """A left left out as redundant beside one holding its keys reads the
+    key off that one only when an earlier join equated the two on it. A join
+    onto both equates them through `join.right`: the INNER join that brought
+    the later one in onto the first takes the keys too
+    (`Filters.gate_equates_both_lefts`)."""
+    if join.type not in (JoinType.INNER, JoinType.LEFT_OUTER):
+        return
+    for left, keys in join.redundant.items():
+        prior = next(p for p, v in join.keys.items() if v == keys)
+        if _inner_equated(prior, left, keys, joins):
+            continue
+        for earlier in joins:
+            if earlier.type == JoinType.INNER and earlier.right == left:
+                if prior in earlier.keys:
+                    earlier.keys[prior] |= keys
+                break
+
+
 def _preserved_past_inner(joins: list[JoinOrderOutput]) -> str | None:
     """The first right a join preserves against the sides walked before it
     (RIGHT OUTER) when an earlier join between them is INNER: on the right's
@@ -1701,6 +1722,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         )
         if touching:
             join = _join_onto(right, walked, facts)
+            _equate_redundant_lefts(join, output)
             if facts.covered:
                 _narrow_covered(join, walked, output, facts)
             if facts.gated_covered:

@@ -1672,6 +1672,46 @@ SHAPES = [
         ),
         [("A", "b", None, 3), ("A", "o", "x", 3), ("B", "b", None, 7)],
     ),
+    # a side the gate pairs on a key meets every other it pairs on it
+    # (`gate_equates_both_lefts`, 402349): only B's trees pass, so no A
+    (
+        (
+            "select tree_form ? count(tree_id) by * > 1 as v0, city ? city = 'A'"
+            " as v1 where max(height) by city != 5;"
+        ),
+        [("broadleaf", None), ("linden", None)],
+    ),
+    (
+        (
+            "select tree_form ? not (tree_form in (tree_form ? min(height) by city,"
+            " tree_form - count_distinct(tag) by * > 1)) and not (species in"
+            " (species ? height between 3 and 7)) as v0, city ? city = 'A' as v1,"
+            " count_distinct(tag) by * as v2 where max(height) by city, tree_form"
+            " != 5;"
+        ),
+        [("linden", None, 2), (None, None, 2)],
+    ),
+    # a set planned alone reads the forms of the rows an OR gate kept
+    # (`set_rows_pass_an_or_gate`, 652125): B keeps only the linden
+    (
+        (
+            "select tall, tree_id ? not (tree_form in (tree_form ? count(tree_id) by"
+            " city <= 1)) as v0 where not (tag in (tag ? species != 'Tilia')) or"
+            " max(height) by * - min(height) by city, species > 3;"
+        ),
+        [(False, "a1"), (False, None), (None, "a2")],
+    ),
+    # ...and the cities of those rows (281660)
+    (
+        (
+            "select tree_id, species ? species in (species ? count(tree_id) by city,"
+            " tree_form < 8) as v0, city ? city in (city ? min(height) by * <"
+            " max(height) by tree_form) as v1 where (tree_id in (tree_id ? height"
+            " between 2 and 5) or count(tree_id) by tree_form - max(height) by city"
+            " > 0);"
+        ),
+        [("a1", "Acer", "A"), ("a3", "Quercus", "A"), ("b2", "Tilia", None)],
+    ),
 ]
 
 
