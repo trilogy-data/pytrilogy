@@ -289,22 +289,28 @@ The one large item left: about 2,100 lines across `region_domains.py`,
 ranked owner election (`elect_extent_owners`) is what blocks it. Seam 55
 re-measured it over the whole suite, laws included:
 
-- 4,031 elections, 2,146 of them (1,155 tests) ranking some span.
-- Of the 2,839 ranked spans, 2,577 are **completions**: 1,422 of an
-  extension region a completion alone keeps, and 1,155 of the base region
+- 2,175 elections (1,183 tests) rank an owner for some span.
+- 1,932 of them (997 tests) rank only **completions**: a span of an
+  extension region a completion alone keeps, or of the base region
   (`returns` beside `lines`). They have no rows of their own, so a region
   leaf cannot hold them. Their padding is load-bearing
   (`test_completion_keeps_its_padding_beside_a_domain_on_its_span`); taking
   them out of the election fails it and moves nothing over the
   dimension-chain laws.
-- 262 spans (154 tests) are regions with rows of their own whose domain has
-  no bucket: ROW_STREAM, BOUNDARY, RELATION, PADDED. Naming these leaves is
-  the half the audit originally described.
+- 243 (188 tests) rank a span of a region with rows of its own whose domain
+  has no bucket: ROW_STREAM, BOUNDARY, RELATION, PADDED. Naming these leaves
+  is the half the audit originally described.
+- A domain's span is ranked too when it also pads where a region without a
+  domain needs it (`padded_elsewhere`): the domain overwrites the ranked
+  owner in `owner_by_span`, but the owner's ancestors keep their permission
+  to pad. A census reading `owner_by_span` alone misses these, and an
+  ablation judged that way passed the joint rule, which decides 7
+  `join_matrix` plans.
 
-The rank itself is down to three terms, each of which decides some plan
-(most downstream; the statement's row stream over a WHERE scan, for rows;
-members held, for plan size in `test_unnest_filter_laws`). The joint rule and
-the exposed-span count decided none and are gone.
+The rank's terms each decide some plan (most downstream; the statement's row
+stream over a WHERE scan, for rows; members held, for plan size in
+`test_unnest_filter_laws`), and so does the joint rule. The exposed-span count
+decided none and is gone.
 
 Next step: decide what a completion's leaf is. The complete source
 (`Completion` has the partial source; the region's `witnesses` name the
