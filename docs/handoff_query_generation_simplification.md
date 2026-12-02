@@ -6,8 +6,8 @@ correctness items are closed: seam 50 stopped a WHERE reading a pinned value
 as NULL-strict on its anchors, seam 51 closed its residual region shape and a
 long-standing WHERE over an aggregate-derived value, and seam 52 closed the
 last listed shape (an unpinned value absent on an extension row, tested by
-`is null`). Two leads it turned up, both erroring on `main` rather than
-answering wrong, are under 2 (a CASE over a window). Seam 53 closed a WHERE gate
+`is null`). Seam 54 closed the two leads it turned up (a CASE over a window),
+and a navigation-window value gated before its window. Seam 53 closed a WHERE gate
 beside a row filter (a no-key total showed its every-row value, and a
 WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
@@ -230,17 +230,16 @@ What is left of 2.1:
   (`_reads_absent_rows`, which subsumes `reads_rows_only` there). A pinned
   value's anchors are not its reads, and a pinned value past a span with a
   value-NULL member keeps the padded plan (`test_padded_null_pairing`).
-- **Open (errors, on `main` too): a CASE over a window of a row value.**
-  With `amt_rank <- rank amount by amount desc` and `rank_flag <- case when
-  amt_rank = 1 ...`:
-  - `select product_id, user_id, rank_flag where rank_flag = 'rest'` raises
-    `Invalid input concepts to node! ['local.order_id'] are missing ...`,
-    with or without a `~` key, so it is not a region defect.
-  - In the forked model `select user_id, state, rank_flag where rank_flag is
-    null` renders a QUALIFY re-ranking a column that is not grouped (DuckDB
-    binder error). Unfiltered, the window is planned over the padded rows, so
-    user 3 shows the ELSE `'rest'`, where `order_status` shows NULL. Decide
-    which of the two the extension row means before fixing the filter.
+- **Closed by seam 54: a CASE over a window.** `rank_flag <- case when
+  amt_rank = 1 ... else 'rest' end` is a pinned CASE, so the extension row
+  shows its ELSE, filtered or not (the decision this item asked for). Three
+  defects are fixed: a row key the WHERE's merge hides reaches the window's
+  grouping (`_show_hidden`); FINAL's passthrough fold no longer re-derives a
+  window in a sibling (`_crosses_unsourced_barrier`); and over a region
+  domain the atom also filters the select-phase windows' input
+  (`_window_hosts`). A fourth needed no `~`: a value computed from a lead or
+  lag (`lag_amt + 1`) was gated before its window and recomputed; the window
+  is no host for an atom whose lineage reads it.
 
 ## 3. 2.7 symmetric coverage (optional, 0 firings today)
 

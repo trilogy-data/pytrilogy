@@ -4195,6 +4195,56 @@ election, not the padded fallback.
     - **Pin.** `tests/test_where_gate_beside_row_filter.py` checks each
       shape against reference SQL; 17 of 28 fail on main.
 
+54. **A CASE over a window keeps what it shows (landed; handoff 2.1's last
+    open lead).** With `amt_rank <- rank amount by amount desc` and
+    `rank_flag <- case when amt_rank = 1 ... else 'rest' end`, three shapes
+    broke on `main`; a filter-against-unfiltered probe (4 window values by 5
+    select shapes, the `~` model's solid rows against the model without `~`)
+    was 4 errors and 5 wrong answers of 40, and is 40 of 40 now.
+    - **The decision the handoff asked for.** `rank_flag` is a NULL-absorbing
+      CASE, so it is pinned on the select's anchors (`docs/grain_pin.md`):
+      user 3's extension row shows its ELSE `'rest'`, and a WHERE tests that
+      value there. That is what the unfiltered plan already said.
+    - **A row key the WHERE's merge hides.** `select product_id, user_id,
+      rank_flag where rank_flag = 'rest'` raised `Invalid input concepts to
+      node! ['local.order_id']`, with or without `~`. The window groups its
+      rows at the grain it reads (`_window_rows_at_grain`), which keeps
+      `order_id`, and the condition merge under it hides that key. The group
+      now shows the keys it reads (`_show_hidden`), as the aggregate's dedup
+      already shows a hidden constant.
+    - **A sibling re-derived the WHERE-scope window.** In the forked model
+      `select user_id, state, rank_flag where rank_flag = 'rest'` rendered a
+      QUALIFY ranking an ungrouped column (DuckDB binder error). FINAL's
+      passthrough fold (`_fold_passthrough_parents`) dropped the condition
+      branch because the `rank_flag` group could "render" its twin CASE from
+      `amount`, re-computing the twin's window inline over its own grouped,
+      padded rows. `_crosses_unsourced_aggregate`, renamed
+      `_crosses_unsourced_barrier`, refuses a window as it refuses an
+      aggregate: neither is a row-wise function of the columns under it.
+    - **The select's window saw the unfiltered rows.** Over a region domain
+      the atom was placed at FINAL only (`FINAL_SPAN_DOMAIN`), so the
+      select-scope `amt_rank` ranked every row and `(2, 'NY')` showed
+      `'rest'`, where the model without `~` shows the recomputed `'top'`.
+      The region branch now also hosts the atom on the select-phase windows
+      among its candidates (`_window_hosts`), as a pre-window input filter,
+      and FINAL still tests the region's rows.
+    - **A value over a navigation window was recomputed (no `~` needed).**
+      `select order_id, lag_plus where lag_plus is not null`, with `lag_plus
+      <- lag_amt + 1`, returned `(101, NULL)`, and `where lag_flag = 'next'`
+      showed `'first'`. A lead or lag gate keeps one shared value
+      (`_where_is_navigation_atomic`), but `_candidate_groups` refused the
+      window as a host only for an atom over the window's own output, so an
+      atom over a value computed from it was hosted as a pre-window filter
+      and the window was recomputed over the rows it kept. It now refuses a
+      window anything in the atom's lineage closure reads.
+    - **What it moves.** Corpus (206 statements, tpc-ds aggregates included):
+      1, q70, rows unchanged. The fold used to drop the window branch into
+      its aggregate sibling, re-deriving `rank_within_parent` there over the
+      same rows; the sibling now folds into the window branch instead (7
+      CTEs and 3 joins either way, 109 characters longer). Fuzzer 522/522.
+    - **Pin.** `tests/engine/test_where_over_window_derived_value.py`; 15 of
+      46 fail on `main`.
+
 ## Gate used
 
 ```

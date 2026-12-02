@@ -248,6 +248,7 @@ def _candidate_groups(
             )
         return []
     hosts: list[str] = []
+    read = _lineage_closure(row_inputs, scope.environment)
     for gid in candidates:
         bucket = buckets.get(gid)
         if bucket is None:
@@ -257,9 +258,10 @@ def _candidate_groups(
             continue
         # A WINDOW group can host an atom as a pre-window input filter (the
         # strategy builder peels it into a wrapper below the window), but an
-        # atom over the window's OWN output has no pre-window rendering.
+        # atom over the window's OWN output, or a value computed from it
+        # (`lag_amt + 1`), has no pre-window rendering.
         if bucket.derivation == Derivation.WINDOW and (
-            row_inputs & set(bucket.primary_members)
+            read & set(bucket.primary_members)
         ):
             continue
         hosts.append(gid)
@@ -1569,6 +1571,17 @@ def _region_domain_grouping_hosts(
     )
 
 
+def _window_hosts(
+    candidates: list[str], buckets: dict[str, GroupBucket]
+) -> tuple[str, ...]:
+    """The select-phase windows over the rows: the WHERE keeps their rows
+    before they rank them (a pre-window input filter), as it does where
+    nothing pads. FINAL still tests the region's rows."""
+    return tuple(
+        gid for gid in candidates if buckets[gid].derivation == Derivation.WINDOW
+    )
+
+
 def _outputs_beside_hosts(
     hosts: tuple[str, ...],
     buckets: dict[str, GroupBucket],
@@ -2312,6 +2325,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # input
         read = _lineage_closure(row_inputs, scope.environment)
         hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
+        hosts += _window_hosts(candidates, buckets)
         if _over_aggregates_by_span(
             row_inputs, buckets, scope.keyspace, scope.environment
         ):
