@@ -3030,6 +3030,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     its grouping and took the filter as projected too, pairing `fc` with
     the rows on `species` alone (`membership_set_projects_no_rows`, 691038,
     found by the range's A/B). A set only tested for membership pairs no row.
+    Taking a derived step over grouped parents as projected too dropped the
+    filter columns a city build's dedup step carries, and the build paired
+    on them (`tree_reporting/test_builds.py`): only a filter is projected
+    through its parents.
 - **`filters` to 660,000** (0.3.555). On main seeds 620,000-660,000 (80,000
   queries) hold 2 wrong answers and 2 invalid; the round fixes the 2 (652125)
   and breaks none. On a 1-in-12 sample of 0-620,000 it breaks none, and fixes

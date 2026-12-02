@@ -657,7 +657,7 @@ def _projects_rows(
     group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
 ) -> bool:
     """A parent whose rows stand at its own grain: a grouping or window
-    stage, or a row stream beside one (`tree_form ? total > 3` at `species`
+    stage, or a filter beside one (`tree_form ? total > 3` at `species`
     pairs its rows with the total there), so a consumer of it is projected
     to its grain too (`Filters.row_stream_beside_projected_parent`). A set
     it only tests membership in pairs no row with it
@@ -666,7 +666,7 @@ def _projects_rows(
     if group.derivation in (*GROUPING_DERIVATIONS, Derivation.WINDOW):
         return True
     return (
-        group.derivation in (Derivation.BASIC, Derivation.FILTER)
+        group.derivation == Derivation.FILTER
         and bool(group.grain_components)
         and not _read_only_by_final(group_graph, attrs, gid)
         and any(
