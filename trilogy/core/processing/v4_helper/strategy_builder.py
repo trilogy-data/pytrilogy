@@ -1825,6 +1825,12 @@ def _is_row_preserving_filter(node: StrategyNode) -> bool:
     )
 
 
+def _reads_resummed_partials(node: StrategyNode) -> bool:
+    """`node` reads a summary's partials re-summed to their grain: a sibling
+    over the summary's own rows holds the partials, not the sums."""
+    return any(isinstance(p, GroupNode) and p.rollup_concepts for p in node.parents)
+
+
 def _merges_coalesced_sides(node: StrategyNode) -> bool:
     """A merge pairing the sides of a `union`/`full` relation holds every side's
     rows: no single sibling's rows render it (`union join ticket = rs.t` keeps
@@ -1951,6 +1957,7 @@ def _fold_passthrough_parents(
             # CASE-WHEN virt-filter with no row-reducing WHERE or semijoin).
             if (
                 a.force_group
+                or _reads_resummed_partials(a)
                 or not _rows_passed(b, a.conditions, _relation_atoms(a))
                 or not (
                     isinstance(a, (SelectNode, MergeNode))
@@ -6735,6 +6742,32 @@ def _push_row_condition_before_group(
     return True
 
 
+def _atoms_before_resum(
+    original: StrategyNode, finished: StrategyNode, atoms: list[BoolExpr]
+) -> list[BoolExpr]:
+    """The row atoms a partial's re-sum to its grain must see first: those
+    reading a finer column it drops (`country` off `city` over a (city,
+    species) summary). The WHERE filters the summary's rows before the re-sum,
+    as it would the base rows before the aggregate."""
+    if finished is original:
+        return []
+    held = {o.address for o in original.output_concepts}
+    kept = {o.address for o in finished.output_concepts}
+    early: list[BoolExpr] = []
+    for atom in atoms:
+        args = atom.row_arguments
+        reads = {c.address for c in args}
+        if (
+            atom not in early
+            and reads
+            and not reads <= kept
+            and not any(c.is_aggregate for c in args)
+            and all(concept_satisfiable(c, held) for c in args)
+        ):
+            early.append(atom)
+    return early
+
+
 def _filtered_rows(
     parents: list[StrategyNode], where: BuildWhereClause, environment: BuildEnvironment
 ) -> SelectNode:
@@ -8514,9 +8547,33 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         parents = [_filtered_rows(parents, injected, environment)]
         condition_for_generator = None
     if derivation in (Derivation.BASIC, Derivation.FILTER) and len(parents) == 1:
-        parents = [
-            _finish_read_partials(parents[0], outputs, primary_addrs, environment)
-        ]
+        finished = _finish_read_partials(
+            parents[0], outputs, primary_addrs, environment
+        )
+        early = _atoms_before_resum(
+            parents[0],
+            finished,
+            [
+                *atoms,
+                *(
+                    atom
+                    for d in nx.descendants(group_graph, gid)
+                    if d != FINAL_NODE_ID
+                    for atom in attrs[d].condition_atoms
+                ),
+            ],
+        )
+        if (early_where := _wrap_atoms(early)) is not None:
+            finished = _finish_read_partials(
+                _filtered_rows(parents, early_where, environment),
+                outputs,
+                primary_addrs,
+                environment,
+            )
+            condition_for_generator = _wrap_atoms(
+                [atom for atom in atoms if atom not in early]
+            )
+        parents = [finished]
     if derivation == Derivation.AGGREGATE and parents:
         parents = _project_basic_aggregate_inputs(
             outputs,
