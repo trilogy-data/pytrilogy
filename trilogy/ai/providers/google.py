@@ -49,6 +49,18 @@ def _convert_to_google_schema(value: Any) -> Any:
     return value
 
 
+def _function_call_part(tool_call: dict[str, Any]) -> dict[str, Any]:
+    part: dict[str, Any] = {
+        "functionCall": {
+            "name": tool_call.get("name", ""),
+            "args": tool_call.get("arguments") or {},
+        }
+    }
+    if tool_call.get("signature"):
+        part["thoughtSignature"] = tool_call["signature"]
+    return part
+
+
 class GoogleProvider(LLMProvider):
     def __init__(
         self,
@@ -91,15 +103,7 @@ class GoogleProvider(LLMProvider):
                 contents.append(
                     {
                         "role": "model",
-                        "parts": [
-                            {
-                                "functionCall": {
-                                    "name": tc.get("name", ""),
-                                    "args": tc.get("arguments") or {},
-                                }
-                            }
-                            for tc in tool_calls
-                        ],
+                        "parts": [_function_call_part(tc) for tc in tool_calls],
                     }
                 )
                 contents.append(
@@ -242,6 +246,7 @@ class GoogleProvider(LLMProvider):
                 LLMToolCall(
                     name=part["functionCall"]["name"],
                     arguments=part["functionCall"].get("args", {}),
+                    signature=part.get("thoughtSignature"),
                 )
                 for part in parts
                 if part.get("functionCall", {}).get("name")
