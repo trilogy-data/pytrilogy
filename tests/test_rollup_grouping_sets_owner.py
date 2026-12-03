@@ -64,10 +64,12 @@ select 3, 2, true, 7
 ''';
 rowset per_pair <- select group_id as g, active as a, sum(amount) as amt;
 """)
-    rows = executor.execute_text(
+    query = (
         "select *rollup((select per_pair.g, per_pair.a, sum(per_pair.amt) as total), "
         "per_pair.g);"
-    )[-1].fetchall()
+    )
+    assert executor.generate_sql(query)[-1].count("GROUP BY") == 2
+    rows = executor.execute_text(query)[-1].fetchall()
     assert sorted(map(tuple, rows), key=repr) == [
         (1, False, 15),
         (1, True, 15),

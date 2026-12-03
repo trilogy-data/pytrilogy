@@ -14,7 +14,10 @@ WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
-and 2.3(b) leaves one plan-size lead (a rowset boundary). A set of verdicts exists to stop them being re-opened.
+and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). A set of verdicts exists to stop them being re-opened.
+
+What remains of any size is seam 1 of the audit (extension rows as a
+first-class row source), section 5 below.
 
 Pipeline stages as used below:
 
@@ -51,7 +54,7 @@ this stack shipped a silent cross join through a byte-identical corpus and a
 green suite. Any change to what a group's consumers see as their parent needs
 this gate.
 
-## 1. 2.3(b) Filter-virtual wrapping (landed; one plan-size lead)
+## 1. 2.3(b) Filter-virtual wrapping (landed)
 
 Filed as a RENDER decision that should be a planner decision. 2.3(a), the
 ORDER BY `min(leaf)` wrapping, landed: the planner emits it, and
@@ -84,14 +87,11 @@ law files (`tests/discovery/test_oracle_*laws.py`): they hold most of the
 collapse decisions in the suite, and `collapse_stamp_shadow_plugin.py`
 shows where the stamp and the final grain disagree.
 
-- **Lead (seam 48): a rowset boundary hides its uniqueness.** In
-  `test_rollup_grouping_sets_owner::test_a_folded_group_keeps_its_rollup`,
-  `unique_at_declared_grain` refuses a projection over `per_pair`. The
-  boundary renames the group's keys (`active` to `per_pair.a`, through
-  `local._per_pair_a`), so its declared grain never matches the grain
-  below it. The plan keeps one more CTE than before seam 48, with the same
-  rows. Widening the proof also reaches the planner's `is_identity_group`,
-  so it needs its own A/B.
+- **Closed by seam 55: a rowset boundary hid its uniqueness.** A handle in a
+  boundary's declared grain now covers its content's spellings
+  (`unique_at_declared_grain`), so
+  `test_a_folded_group_keeps_its_rollup` drops the identity regroup seam 48
+  had kept.
 
 ## 2. 2.1 step 4: the planner owns WHERE-driven join narrowing (landed)
 
@@ -281,6 +281,44 @@ Gate any change here with `tests/engine/test_duckdb_rollup_tvf_laws.py`
 `tests/engine/test_duckdb_rollup_statement_laws.py` (the statement against
 DuckDB): the suite's own rollup-in-rowset coverage is about twenty tests and
 passed two render defects the laws caught.
+
+## 5. Seam 1: extension rows as a first-class row source (re-measured)
+
+The one large item left: about 2,100 lines across `region_domains.py`,
+`extent_ownership.py`, `region_reads.py` and the extent-free plumbing. The
+ranked owner election (`elect_extent_owners`) is what blocks it. Seam 55
+re-measured it over the whole suite, laws included:
+
+- 2,175 elections (1,183 tests) rank an owner for some span.
+- 1,932 of them (997 tests) rank only **completions**: a span of an
+  extension region a completion alone keeps, or of the base region
+  (`returns` beside `lines`). They have no rows of their own, so a region
+  leaf cannot hold them. Their padding is load-bearing
+  (`test_completion_keeps_its_padding_beside_a_domain_on_its_span`); taking
+  them out of the election fails it and moves nothing over the
+  dimension-chain laws.
+- 243 (188 tests) rank a span of a region with rows of its own whose domain
+  has no bucket: ROW_STREAM, BOUNDARY, RELATION, PADDED. Naming these leaves
+  is the half the audit originally described.
+- A domain's span is ranked too when it also pads where a region without a
+  domain needs it (`padded_elsewhere`): the domain overwrites the ranked
+  owner in `owner_by_span`, but the owner's ancestors keep their permission
+  to pad. A census reading `owner_by_span` alone misses these, and an
+  ablation judged that way passed the joint rule, which decides 7
+  `join_matrix` plans.
+
+The rank's terms each decide some plan (most downstream; the statement's row
+stream over a WHERE scan, for rows; members held, for plan size in
+`test_unnest_filter_laws`), and so does the joint rule. The exposed-span count
+decided none and is gone.
+
+Next step: decide what a completion's leaf is. The complete source
+(`Completion` has the partial source; the region's `witnesses` name the
+complete ones) is the candidate: the partial source's rows join it on the
+completion's spans, keeping the complete side, and the owner is the first
+group reading both. Measure with `local_scripts/sql_ab/election_census_plugin.py`
+(it classifies each ranked span and shadows each rank term) before building
+anything.
 
 ## Closed: do not re-chase
 

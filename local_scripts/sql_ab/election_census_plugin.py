@@ -1,0 +1,116 @@
+"""pytest plugin: per extent election, which shape each ranked span is and
+which of the rank's terms decides its owner.
+
+    ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
+        python -m pytest -p election_census_plugin tests ...
+
+A span is ranked when the ranking picked an owner for it, which includes a
+domain's span that also pads where a region without a domain needs it: the
+domain then overwrites the ranked owner in `owner_by_span`, but the owner's
+ancestors keep their permission to pad. So a term is judged on `permitted` as
+well as `owner_by_span`. A term whose ablation moves neither over the suite
+decides no plan; one that moves either still needs a SQL A/B (`sqlcap.py`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+_current: list[str] = [""]
+
+# rank is (ancestors, own row stream, members held, gid)
+ABLATIONS = {
+    "no_downstream": lambda r: (0, *r[1:]),
+    "no_row_stream": lambda r: (r[0], True, *r[2:]),
+    "no_members": lambda r: (r[0], r[1], 0, r[3]),
+}
+
+
+def _shape(span: str, keyspace) -> str:
+    regions = [r for r in keyspace.live_regions if span in r.spans]
+    if regions:
+        if any(r.has_own_rows for r in regions):
+            return "region with own rows"
+        return "region kept by a completion"
+    if span in keyspace.regions[0].live_completes:
+        return "base-region completion"
+    return "other"
+
+
+def pytest_configure(config) -> None:
+    out = os.environ.get("ELECTION_CENSUS")
+    if not out:
+        return
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    path = f"{out}.{worker}.jsonl" if worker else out
+    from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+
+    original = extent_ownership.elect_extent_owners
+
+    def recording(group_graph_, attrs, keyspace, *args, **kwargs):
+        result = original(group_graph_, attrs, keyspace, *args, **kwargs)
+        ranked = _ranked_spans(result, attrs, keyspace)
+        if not ranked:
+            return result
+        moved = []
+        for name, ablate in ABLATIONS.items():
+            extent_ownership.max = _ablated_max(ablate)
+            try:
+                alt = original(group_graph_, attrs, keyspace, *args, **kwargs)
+            finally:
+                del extent_ownership.max
+            if (alt.owner_by_span, alt.permitted) != (
+                result.owner_by_span,
+                result.permitted,
+            ):
+                moved.append(name)
+        with open(path, "a") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "test": _current[0],
+                        "shapes": sorted({_shape(s, keyspace) for s in ranked}),
+                        "moved": moved,
+                    }
+                )
+                + "\n"
+            )
+        return result
+
+    extent_ownership.elect_extent_owners = recording
+    group_graph.elect_extent_owners = recording
+
+
+def _ranked_spans(result, attrs, keyspace) -> set[str]:
+    domains = {
+        g: keyspace.region_of(a.extent_spans)
+        for g, a in attrs.items()
+        if a.extent_spans
+    }
+    padded_elsewhere = frozenset().union(
+        *(
+            r.spans | r.live_completes
+            for r in keyspace.live_regions
+            if r not in domains.values()
+        )
+    )
+    return {
+        span
+        for span, owner in result.owner_by_span.items()
+        if owner not in domains or span in padded_elsewhere
+    }
+
+
+def _ablated_max(ablate):
+    def ranked_max(items, key):
+        return max(items, key=lambda item: ablate(key(item)))
+
+    return ranked_max
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item) -> None:
+    _current[0] = item.nodeid

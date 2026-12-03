@@ -165,6 +165,15 @@ extent election, marking a span `domain` when a region domain owns it and
 DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p domain_kind_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
+`election_census_plugin.py` takes the ranked spans further (seam 55): the
+shape of each (a region with rows of its own, a region a completion keeps, a
+base-region completion), and which rank terms move its owner when each is
+switched off alone. A term no election moves decides no plan.
+
+```bash
+ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p election_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```
+
 ## Collapse census
 
 `collapse_census_plugin.py` records each filter collapse

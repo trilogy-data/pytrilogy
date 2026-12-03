@@ -36,8 +36,9 @@ Extent routing is now a decision, taken once, before any node is built.
 2. **Who owns each span.** Among the groups that expose the key, the most
    downstream wins: its rows have already absorbed everything upstream, so
    routing extent there keeps one copy instead of one per branch. Ties break
-   toward the group that owns the key as a member (the dimension span) over one
-   merely carrying it as a join column.
+   toward the statement's own row stream over a scan the WHERE reads for
+   itself, then toward the group that owns the key as a member (the dimension
+   span) over one merely carrying it as a join column.
 3. **Keep the families together.** A group exposing *every* span takes them all.
    Split ownership manufactures the same member in two branches, and the FINAL
    merge can then only reunite them by pairing padding null-safely, which is the
@@ -122,8 +123,8 @@ a rowset body pads for its own regions under its own spelling, and its witness
 names each by the handle the plan reads (`Keyspace.witnessed`); the host grain
 reads the plan's own spans. The group graph also
 keeps such families together where it can
-(`group_graph._keep_extension_families_together`), so rule 3 above has a joint
-owner to elect.
+(`root_partition._keep_extension_families_together`), so rule 3 above has a
+joint owner to elect.
 
 `PruneInvisibleOuterJoins` is gone. It survived this landing because it still
 changed two statements outside the tpc corpus (gcat's aggregate query, thelook
