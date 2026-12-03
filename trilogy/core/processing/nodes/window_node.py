@@ -50,7 +50,10 @@ class WindowNode(StrategyNode):
             nullable_concepts=nullable_concepts,
         )
         nullable = {
-            a for p in self.parents for c in p.nullable_concepts for a in c.equivalent_addresses
+            a
+            for p in self.parents
+            for c in p.nullable_concepts
+            for a in c.equivalent_addresses
         }
         held = {c.address for c in self.nullable_concepts}
         self.nullable_concepts = self.nullable_concepts + [

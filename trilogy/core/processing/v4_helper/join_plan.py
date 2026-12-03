@@ -536,20 +536,23 @@ def root_carry_demand(
         c.address in demand or _fd_determined(environment, own, c) for c in concepts
     ):
         # a sibling holding none of the own keys pairs on a key they look up
-        # (a species scan beside a rolled `tree_form`)
+        # (a species scan beside a rolled `tree_form`); a key equal to the own
+        # ones (a subset join's member) is theirs already
         unpaired = frozenset().union(
             *(
                 paired & demand
                 for other in cover
                 if other != gid
                 and not (
-                    paired := pins.get(other, frozenset())
-                    | _paired_grain(attrs[other])
+                    paired := pins.get(other, frozenset()) | _paired_grain(attrs[other])
                 )
                 & own
             )
         )
-        return own | (unpaired & strict_fd_closure(environment, own))
+        looked_up = unpaired & strict_fd_closure(environment, own)
+        return own | frozenset(
+            k for k in looked_up if not own <= strict_fd_closure(environment, {k})
+        )
     return demand
 
 
@@ -1281,8 +1284,7 @@ def plan_final_join(
                     if o != gid
                     and (
                         attrs[o].derivation in GROUPING_DERIVATIONS
-                        or attrs[o].derivation
-                        in (Derivation.FILTER, Derivation.BASIC)
+                        or attrs[o].derivation in (Derivation.FILTER, Derivation.BASIC)
                     )
                     for k in identity[o]
                     if (c := environment.concepts.get(k)) is not None
