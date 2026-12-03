@@ -65,10 +65,7 @@ def elect_extent_owners(
         for gid, a in attrs.items()
         if a.extent_spans and (region := keyspace.region_of(a.extent_spans))
     }
-    # a base-region completion needs no owner (`Keyspace.base_only_completes`)
-    spans = (keyspace.output_demanded_spans - keyspace.base_only_completes).union(
-        *(r.spans for r in domains.values())
-    )
+    spans = keyspace.output_demanded_spans.union(*(r.spans for r in domains.values()))
     if not spans:
         return ExtentOwnership()
     exposes: dict[str, frozenset[str]] = {}
@@ -118,7 +115,13 @@ def elect_extent_owners(
             if r not in domains.values()
         )
     )
-    elected = ownable - (domain_of_span.keys() - padded_elsewhere)
+    # A base-region completion needs no owner (`Keyspace.base_only_completes`),
+    # though a group holding its span still holds the members the rank counts.
+    elected = (
+        ownable
+        - (domain_of_span.keys() - padded_elsewhere)
+        - keyspace.base_only_completes
+    )
     owner_by_span: dict[str, str] = {}
     # A group exposing every elected span keeps the families together: split
     # ownership manufactures the same extension member in two branches, which

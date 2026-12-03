@@ -4322,6 +4322,44 @@ election, not the padded fallback.
       `-n 4` with three plugins loaded and passes alone in a second; it is
       deselected in the second capture.
 
+56. **A base-region completion needs no extent owner (landed; seam 1's second
+    measured slice).**
+    - **The rule.** A span only a base-region completion pads
+      (`Keyspace.base_only_completes`: `returns` beside `lines`, kept by no
+      extension region) leaves the election. A row its padding keeps is a
+      row of the complete source, which every branch holds, so each branch
+      pads it and nothing is manufactured twice. A span that is also an
+      extension region's (`order_id` keeping the unordered customer out, and
+      completed by `returns`) stays elected through `padded_elsewhere`.
+    - **What it retires.** Over the seam 55 census (whole suite, 2,175
+      ranking elections in 1,183 tests): 509 elections in 234 tests no longer
+      rank at all, and 1,113 lose a span. 1,666 ranking elections remain.
+    - **The span still counts as a member held.** Taking it out of the
+      demanded spans instead (so no group exposes it) breaks
+      `test_completion_keeps_its_padding_beside_a_domain_on_its_span`: the
+      group holding both `order_id` and `item_id` loses the members-held
+      term to one holding `order_id` alone, which then owns the domain's
+      padded-elsewhere span, and `lines LEFT JOIN returns` turns INNER (bob's
+      return is lost). The exclusion is on the elected set, not the exposed
+      one.
+    - **A region kept only by a completion still needs its owner.** Taking
+      those spans out too (the other 89% half of seam 55's completions) is
+      row-correct over the suite but grows 41 plans in 38 tests by a CTE and a join
+      (rule-soundness laws, dimension-chain laws, `test_merged_unnest_lookup_no_padding`):
+      the owner keeps the other branches' joins on solid keys and reunites
+      once. Taking out the base-region half alone moves none of those 42
+      tests.
+    - **Where the count, not the graph, picks the owner.** The 2,175
+      elections rank 2,899 spans. For most, one exposing group reads every
+      other, so "most downstream" is a fact of the graph. For 647 two or three
+      incomparable groups both feed FINAL (an aggregate beside an unnest, the
+      row stream beside its WHERE scan, an aggregate beside a ROOT it does
+      not read), and the ancestor count decides over a hundred of them that the
+      row-stream and members terms alone would not.
+      `election_census_plugin` now records these spans
+      (`without_a_downstream_exposer`).
+    - **What it moves.** MOVES_PLACEHOLDER
+
 ## Gate used
 
 ```
