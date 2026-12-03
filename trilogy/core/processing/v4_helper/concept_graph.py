@@ -44,6 +44,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
+    filter_finer_row_args,
     sourced_arguments,
     sourced_function_arguments,
 )
@@ -368,6 +369,26 @@ def pinned_probe_addresses(
         if member is not None and member_binding_datasources(member, datasources):
             out.add(concept.address)
     return frozenset(out)
+
+
+def scan_filter_derivations(
+    conditions: list[BuildWhereClause],
+    scan_filtered_roots: frozenset[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """Row-wise derived WHERE args (`country` off `city`) splitting a
+    scan-filtered root's groups. The WHERE applies on that root's own scan
+    (`ConceptAttrs.scan_filtered`), so the scan computes them from its
+    columns, as a WHERE over those columns directly would read them."""
+    return frozenset(
+        arg.address
+        for address in scan_filtered_roots
+        if (root := environment.concepts.get(address)) is not None
+        for clause in conditions
+        for arg in filter_finer_row_args(clause, root.grain, environment.concepts)
+        if arg.derivation == Derivation.BASIC
+        and not any(s.derivation in ROW_SHAPE_BARRIER_DERIVATIONS for s in arg.sources)
+    )
 
 
 def _lineage_args(
@@ -1670,12 +1691,15 @@ class _Walk:
     materialized_roots: frozenset[str] = frozenset()
     datasource_addresses: frozenset[str] = frozenset()
     pinned_probes: frozenset[str] = frozenset()
+    # derived WHERE args a scan-filtered root's scan computes
+    # (`scan_filter_derivations`)
+    scan_computed: frozenset[str] = frozenset()
     # the outputs this plan was asked for
     demanded: frozenset[str] = frozenset()
 
     @cached_property
     def root_like(self) -> frozenset[str]:
-        return self.materialized_roots | self.pinned_probes
+        return self.materialized_roots | self.pinned_probes | self.scan_computed
 
     def node_of(self, concept: BuildConcept, label: str = "") -> str:
         """The node `concept` occupies when walked under `label`."""
@@ -1904,7 +1928,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             concept = origin
     root_like = walk.root_like
     is_materialized_root = concept.address in walk.materialized_roots
-    is_pinned_probe = concept.address in walk.pinned_probes
+    computed_on_scan = concept.address in walk.pinned_probes | walk.scan_computed
     eff_label = _effective_label(concept, label, root_like)
     nid = node_id(eff_label, concept.address)
     if nid in graph:
@@ -2024,7 +2048,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         label=eff_label,
         derivation=(
             Derivation.ROOT
-            if (is_materialized_root or is_pinned_probe)
+            if (is_materialized_root or computed_on_scan)
             else concept.derivation
         ),
         purpose=concept.purpose,
@@ -2800,6 +2824,9 @@ def build_concept_graph(
         materialized_roots=materialized_roots,
         datasource_addresses=datasource_addresses,
         pinned_probes=pinned_probe_addresses(environment, datasources),
+        scan_computed=scan_filter_derivations(
+            conditions, scan_filtered_roots, environment
+        ),
         demanded=frozenset(c.address for c in mandatory_list),
     )
     # Outer SELECT: blank-phase label "".
