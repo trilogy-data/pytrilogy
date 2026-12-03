@@ -4358,7 +4358,13 @@ election, not the padded fallback.
       row-stream and members terms alone would not.
       `election_census_plugin` now records these spans
       (`without_a_downstream_exposer`).
-    - **What it moves.** MOVES_PLACEHOLDER
+    - **What it moves.** Corpus: not run separately; the suite capture holds it.
+      Suite SQL capture (55,584 statements): no plan changes size; the 537
+      moved keys are GROUP BY and column order in the oracle and sweep laws
+      (byte-identical run alone on both sides, as sampled), temp names, ports
+      and the known-noisy `test_cli_consistency`. Suite: 55,319 passed; the
+      17 failures are the credential-bound BigQuery, Snowflake and GCS tests
+      `main` fails. Fuzzer 540/540.
 
 ## Gate used
 

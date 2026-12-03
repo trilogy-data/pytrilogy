@@ -102,9 +102,7 @@ def _downstream_exposer(span: str, group_graph_, attrs) -> bool:
         for g, a in attrs.items()
         if g != FINAL_NODE_ID and span in {*a.output_concepts, *a.members}
     }
-    return any(
-        exposers - {g} <= nx.ancestors(group_graph_, g) for g in exposers
-    )
+    return any(exposers - {g} <= nx.ancestors(group_graph_, g) for g in exposers)
 
 
 def _ranked_spans(result, attrs, keyspace) -> set[str]:
