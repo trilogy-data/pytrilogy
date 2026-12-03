@@ -36,6 +36,7 @@ FAMILIES = {
     "compositions": ("tests.discovery.test_oracle_compositions_laws", "shape4"),
     "windows": ("tests.discovery.test_oracle_windows_laws", "shape5"),
     "filters": ("tests.discovery.test_oracle_filters_laws", "shape6"),
+    "rowsets": ("tests.discovery.test_oracle_rowsets_laws", "shape7"),
 }
 GENERATOR_FILES = [
     "tests/discovery/test_rollup_resolution_laws.py",
@@ -47,15 +48,18 @@ GENERATOR_FILES = [
 EXPRESSIONS = "tests/discovery/test_oracle_expressions_laws.py"
 COMPOSITIONS = "tests/discovery/test_oracle_compositions_laws.py"
 WINDOWS = "tests/discovery/test_oracle_windows_laws.py"
+FILTERS = "tests/discovery/test_oracle_filters_laws.py"
 FAMILY_FILES = {
     "expressions": [EXPRESSIONS],
     "compositions": [EXPRESSIONS, COMPOSITIONS],
     "windows": [EXPRESSIONS, COMPOSITIONS, WINDOWS],
-    "filters": [
+    "filters": [EXPRESSIONS, COMPOSITIONS, WINDOWS, FILTERS],
+    "rowsets": [
         EXPRESSIONS,
         COMPOSITIONS,
         WINDOWS,
-        "tests/discovery/test_oracle_filters_laws.py",
+        FILTERS,
+        "tests/discovery/test_oracle_rowsets_laws.py",
     ],
 }
 # Bump when a record's fields or meaning change: cached records are keyed on it.

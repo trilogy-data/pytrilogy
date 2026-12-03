@@ -16,7 +16,7 @@ from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING
 
 from trilogy.core.constants import rowset_alias_prefix
-from trilogy.core.enums import ConceptSource, Derivation, Granularity
+from trilogy.core.enums import ConceptSource, Derivation, Granularity, Purpose
 from trilogy.core.models.author import (
     Concept,
     ConceptRef,
@@ -293,6 +293,13 @@ def rowset_to_concepts_v2(
         # stays a free grain component, matching the once-derived case.
         if x.keys:
             x.keys.discard(x.address)
+        # A value the select computes per row (a window over its groups)
+        # carries no keys of its own; in the rowset it is a column of the
+        # rowset's rows, keyed by their grain, as an aggregate column is.
+        # Keyless and single-row, it reads as one value for the statement.
+        if x.purpose == Purpose.METRIC and not x.keys and x.grain.components:
+            x.keys = set(x.grain.components) - {x.address}
+            x.granularity = Granularity.MULTI_ROW
     return RowsetConceptResult(
         concepts=pre_output,
         alias_updates=alias_updates,

@@ -13,19 +13,16 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.558.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.559.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
-180,000 and `filters` (a `?` as a select target: alone, beside keys, as a
-group key of aggregates and windows, in a HAVING) to 700,000; the PR of each
-round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
-nearly spent: 660,000-700,000 held 9 failing queries of 80,000 on main, and
-its open wrong answers are older seeds, so a new generator will find more
-than more seeds of this one. `windows` is nearly spent too: 100,000-180,000
-held 15 failing queries of 160,000 on main (6 left, all raises), against 34
-of 80,000 the 40,000 seeds before, and it has 9 `OPEN` seeds (area 4). Write
-a new family next. `expressions` 8628 raises on the summary model on main
-(area 1).
+180,000, `filters` (a `?` as a select target) to 700,000 and `rowsets` (one
+of those selects as `with r as <select>`, read back as a table) to 3,000; the
+PR of each round holds its sweep totals. `filters` and `windows` are nearly
+spent (9 and 15 failing queries per 80,000 on main). `rowsets` is young:
+3,000 seeds hold 22 failing queries of 6,000 after 0.3.559, all in the
+leads of area 4c bar the `windows` seed it wraps (1210), so sweep it on once
+those are fixed. `expressions` 8628 raises on the summary model on main (area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1012,6 +1009,41 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   `?` over a derived key, and one condition per select when the filters are
   alone (two conditions alone, `select tree_id ? c1, species ? c2`, keep the
   rows both reject).
+
+### 4c. A select read back as a table (`Rowsets.lean`)
+
+`tests/discovery/test_oracle_rowsets_laws.py` wraps a `windows`, `filters`,
+`compositions` or `expressions` select (`shape7`), so a failure is first a
+question of whether the inner select alone is right: run it bare.
+
+- **A HAVING membership inside a rowset reads every row** (1258, 1294, 1542;
+  wrong on main too). `with r as select city, tag where tree_form is null
+  having tag in (tag ? height > 1); select r.city;` returns A; the bare select
+  returns nothing. The body is elided into the outer select, whose `built`
+  holds the set's filter planned over every row, and `_covering_built_node`
+  takes it; a plain select plans the set off the WHERE-filtered scan.
+- **A `by *` gate over a body with a window and a limit** raises "global
+  (by *) aggregate ... rendered in CTE ... at keyed grain" (822 `OPEN`, 1262,
+  1810, 2573). Reduce from the whole body: removing the window or the limit
+  hides it.
+- 1654 raises `Missing source reference to local.height` on a HAVING `not
+  (species in <set>)` with an order and a limit; the bare select plans, so it
+  is likely the first lead's raising form. 1210 is `windows` 1210 (area 4).
+- **Decide: does a rowset aggregate column anchor its row?** It does
+  (`_concept_coverage_addresses`' `anchor_rowsets`, `_merged_past_outputs`)
+  unless a shown aggregate groups by its value, which is what lets TPC-DS
+  q46 and q68 skip a GROUP BY (`test_forty_six` counts it). But a select of
+  columns is their distinct tuples (`Rowsets.projection_is_distinct`), so
+  `select r.v1` with `v1` a count repeats a value once per row of `r` (2995,
+  `OPEN`; wrong on main too). Dropping the anchor costs q46/q68 a GROUP BY;
+  keeping it needs the language to say a rowset's rows are its identity.
+- Efficiency: a count of a key renders DISTINCT whenever the group check says
+  its parents are finer than the keys and the counted key; TPC-DS q23's
+  `count(order_id)` over the unified sales (keyed with the channel) became
+  `count(distinct ...)`. Proving the rows unique on the counted key would
+  drop it.
+- The generator writes no rowset over a rowset, no `rowset` keyword form,
+  no multiselect body and no join of two rowsets.
 
 ### 5. ClickHouse (`Padding.lean`)
 
