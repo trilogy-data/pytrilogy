@@ -13,15 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.556.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.557.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
-60,000 and `filters` (a `?` as a select target: alone, beside keys, as a
+100,000 and `filters` (a `?` as a select target: alone, beside keys, as a
 group key of aggregates and windows, in a HAVING) to 700,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
 nearly spent: 660,000-700,000 held 9 failing queries of 80,000 on main, and
 its open wrong answers are older seeds, so a new generator will find more
-than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4);
+than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4), and
+60,000-100,000 held 34 failing queries of 80,000 on main (11 left): its
+yield per seed is twice `filters`', so sweep it on before writing a family;
 `expressions` 8628 raises on the summary model on main (area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
@@ -30,6 +32,10 @@ family is not in its matrix yet), since the law suites replay only the
 first few hundred seeds and the ones a round found. When a round extends the
 range, raise `SWEPT_TO` there and the number above. A red night names its
 seeds: `python -m local_scripts.oracle_sweep show <seed>` reproduces one.
+**Read the last scheduled run before starting a round**: it was red from
+c330624 (seam 49) through six merges, each round sweeping only its own
+family's new range, until 0.3.557 (`gh api
+repos/trilogy-data/pytrilogy/actions/workflows/oracle_sweep.yml/runs?event=schedule`).
 
 **Not in scope: ROLLUP, CUBE and GROUPING SETS.** They will be rewritten as
 table functions, so do not formalize them, build an oracle family for them,
@@ -557,6 +563,19 @@ failing on main too). 12,000-60,000 held 123 failing queries on main and
 holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
 `filters` family (4b) in place of sweeping on.
 
+- **Left after 0.3.557** (seeds 60,000-100,000 on main at 91796ac: 27 wrong,
+  7 raises of 80,000; the round fixes 23 and leaves 11, each failing on main
+  too):
+  - 95045, 67809 (both models), 78937 (summary): a HAVING set beside a WHERE
+    gate. The HAVING semijoin restates the WHERE over the rows it kept, so
+    a WHERE aggregate reads kept rows. Reduced: `select species where
+    sum(height) by species < max(height) by city having tree_form in
+    (tree_form ? tree_form = 'linden')` returns nothing for Tilia: B's max
+    reads 2 off b2 alone. The lead below (51466, 54409) is the same gap.
+  - Raises, not reduced: 66427 (summary, keyless join), 68226, 73510 (both,
+    keyless join; every reduction of 73510's WHERE plans), 78937 (base,
+    `Could not resolve existence clause`).
+
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
@@ -570,7 +589,8 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   60,000 seeds). So the semijoin still restates such a WHERE, wrongly where
   the gate is not decided per whole group (51466, 54409; `where height > 2
   and count(tree_id) by species >= 3 having tag = 'y'` returns nothing).
-- Wrong rows: 34305, 18040 (42711 is right at 0.3.542); summary only 40037, 43504, 47444
+- Wrong rows: 34305 (42711 is right at 0.3.542; 18040, 43504 and 47444 at
+  0.3.557); summary only 40037
   (a re-sum fans out beside a window or a `by` denominator). Raises: 28981
   (11457 is right at 0.3.537).
 - Two parents of one group with no pairing render as a cross join; the
@@ -793,7 +813,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     scan supplies `city`, so `n` is never re-summed over cities (with
     `merge_aggregate` off the SQL is valid but drops Acer). Refusing a
     rollup binding beside a finer key in `network_build` fixes it, and
-    windows' `OPEN` 40037, 43504 and 47444 (summary), but loses the
+    windows' `OPEN` 40037 (summary), but loses the
     summary read in some 40 rollup-law cases: the binding has to be
     re-summed, not refused.
   - 683500 (wrong, summary): `select tree_id, tree_id ? count(tree_id) by *

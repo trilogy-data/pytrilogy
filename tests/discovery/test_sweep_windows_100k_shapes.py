@@ -26,8 +26,10 @@ from tests.discovery.test_oracle_sweep_laws import executor, normalize
 
 CASES = [
     (
-        "select tree_id, sum(height) by species + sum(height) by tree_form as v0,"
-        " count(tree_id) as v1;",
+        (
+            "select tree_id, sum(height) by species + sum(height) by tree_form as v0,"
+            " count(tree_id) as v1;"
+        ),
         [
             ("a1", 25, 1),
             ("a2", 25, 1),
@@ -40,8 +42,10 @@ CASES = [
     # min by species over max by city, species less 5: (A, Quercus) divides
     # by zero
     (
-        "select tree_id, min(height) by species / (max(height) by city, species"
-        " - 5) as v0, max(height) as v1;",
+        (
+            "select tree_id, min(height) by species / (max(height) by city, species"
+            " - 5) as v0, max(height) as v1;"
+        ),
         [
             ("a1", -1.5, 3),
             ("a2", -1.5, None),
@@ -54,10 +58,12 @@ CASES = [
     # (city, big) groups: A's NULL heights a2 and a4, A's a1 and a3, b1, b2;
     # ordered by min height, NULL first, the running max starts NULL
     (
-        "select city, height > 2 as big, min(height) by city, big / (max(height)"
-        " by * - 5) as v0, max(max(height)) over (order by min(height) desc nulls"
-        " first, city asc nulls first, big desc nulls first) as v1, sum(height)"
-        " by city / (count(tree_id) - 1) as v2;",
+        (
+            "select city, height > 2 as big, min(height) by city, big / (max(height)"
+            " by * - 5) as v0, max(max(height)) over (order by min(height) desc nulls"
+            " first, city asc nulls first, big desc nulls first) as v1, sum(height)"
+            " by city / (count(tree_id) - 1) as v2;"
+        ),
         [
             ("A", None, None, None, 8.0),
             ("A", True, 1.5, 7, 8.0),

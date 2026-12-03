@@ -17,13 +17,17 @@ from tests.discovery.test_oracle_sweep_laws import executor, normalize
 
 CASES = [
     (
-        "select species, tree_form, min(height ? tree_form = 'broadleaf') as v0"
-        " where tree_form = 'broadleaf' and min(height) by city, species >= 2;",
+        (
+            "select species, tree_form, min(height ? tree_form = 'broadleaf') as v0"
+            " where tree_form = 'broadleaf' and min(height) by city, species >= 2;"
+        ),
         [("Acer", "broadleaf", 3), ("Quercus", "broadleaf", 5)],
     ),
     (
-        "select city, species, tree_form, max(height ? tree_form = 'linden') as v0"
-        " where tree_form = 'linden' and avg(height) by species in (2, 1);",
+        (
+            "select city, species, tree_form, max(height ? tree_form = 'linden') as v0"
+            " where tree_form = 'linden' and avg(height) by species in (2, 1);"
+        ),
         [("B", "Tilia", "linden", 2)],
     ),
 ]

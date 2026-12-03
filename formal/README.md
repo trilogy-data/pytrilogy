@@ -3012,6 +3012,38 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`windows` to 100,000, and the nightly's regression** (0.3.557). On main
+  seeds 60,000-100,000 of `windows` (80,000 queries) hold 27 wrong answers
+  and 7 raises; the round fixes 23 and breaks none, joins -106. 1-in-20
+  samples of `first` and `spellings` (0-390,000), 1-in-5 of `windows`
+  (0-60,000) and 1-in-20 of `filters` (0-700,000) break none: over those
+  172,000 queries joins -18 and CTEs +14, scans and summary reads unchanged.
+  - A filter's CASE renders as its content when an INNER parent holds its
+    predicate. `JoinHoist` asked which dim columns a child still reads by
+    rendering it without the predicate it moves, but with the join, so the
+    join being hoisted proved its own column unused; after the hoist the
+    CASE read a column no source had (`Rewrite.case_elided_exact`,
+    `hoist_takes_elision_proof`). Six `first`/`spellings` seeds raised every
+    night since seam 49 (131421, 136182, 159332, 204180, 276188, 295277).
+  - A value over aggregates at `species` and `tree_form` stands at
+    `species`. The rows at `tree_id` widened only to a grouped or filter
+    sibling's keys, so FINAL elected the `tree_form` aggregate as a bridge
+    and each tree met every species of its form
+    (`SelectGrain.coarse_bridge_fans_out`; 68068 and 13 more queries). A
+    BASIC sibling's keys now count.
+  - A window claims the NULL its function can return: a running `max` over
+    a nullable aggregate is NULL on a first row whose value is, and FINAL
+    paired on it with `=` (`Windows.running_max_null_first_row`,
+    `running_max_keeps_value`; 98766, 93708, 95949).
+  - A ROOT that pairs on its own keys also carries a sibling's key they look
+    up: a species scan beside a summary rolled to `tree_form` paired on
+    nothing (80344, a keyless join). A key equal to its own (a subset
+    join's member) is not looked up: carrying it inner-joined the rowset
+    and dropped the anchor rows outside it.
+  - Three seeds open on main below 60,000 now pass (18040, 43504, 47444).
+  - Not fixed (each wrong on main too): a HAVING set beside a WHERE gate,
+    whose semijoin restates the WHERE over kept rows (95045, 67809, 78937),
+    and raises 66427, 68226, 73510.
 - **`filters` to 700,000** (0.3.556). On main seeds 660,000-700,000 (80,000
   queries) hold 6 wrong answers, 2 raises and 1 invalid; the round fixes 4
   (660213, 660832, both models) and breaks none. On a 1-in-20 sample of

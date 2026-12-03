@@ -319,6 +319,8 @@ SEEDS = 400
 FOUND_SEEDS = [
     401, 878, 1087, 1091, 1172, 1350, 1390, 1401, 1599, 1606, 1612,
     2472, 2961, 3245, 3389, 3694, 4309, 4623, 4965, 5374, 5975, 6695,
+    # raised on main from seam 49 until 0.3.557 (the nightly sweep)
+    136182, 159332, 295277,
 ]  # fmt: skip
 # seeds past `SEEDS` that 0.3.494 fixed (each failed on 0.3.493)
 FOUND_SEEDS_494 = [
