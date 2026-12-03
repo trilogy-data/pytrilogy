@@ -14,7 +14,8 @@ WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
-and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). A set of verdicts exists to stop them being re-opened.
+and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). Seam 56
+took base-region completions out of seam 1's owner election. A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -307,18 +308,29 @@ re-measured it over the whole suite, laws included:
   ablation judged that way passed the joint rule, which decides 7
   `join_matrix` plans.
 
+Seam 56 took the base-region completions out of the election
+(`Keyspace.base_only_completes`): a row their padding keeps is a row of the
+complete source every branch holds, so each branch pads them. 509 elections
+(234 tests) stop ranking and 1,113 lose a span; 1,666 still rank. The span
+still counts as a member held (taking it out of the exposed spans breaks the
+completion pin). A region kept only by a completion keeps its owner: padding
+it in every branch is row-correct but grows 41 plans by a CTE and a join.
+
 The rank's terms each decide some plan (most downstream; the statement's row
 stream over a WHERE scan, for rows; members held, for plan size in
 `test_unnest_filter_laws`), and so does the joint rule. The exposed-span count
 decided none and is gone.
 
-Next step: decide what a completion's leaf is. The complete source
-(`Completion` has the partial source; the region's `witnesses` name the
-complete ones) is the candidate: the partial source's rows join it on the
-completion's spans, keeping the complete side, and the owner is the first
-group reading both. Measure with `local_scripts/sql_ab/election_census_plugin.py`
-(it classifies each ranked span and shadows each rank term) before building
-anything.
+Next step: decide what a region kept only by a completion owns. Its rows
+are rows of the complete source too, so the plan-size cost of padding it
+everywhere (seam 56's 41 plans) is the thing to explain: the owner reunites
+once where every branch would otherwise pad and pair. The candidate leaf is
+still the complete source (`Completion` has the partial source; the region's
+`witnesses` name the complete ones). Separately, for 647 ranked spans no
+exposing group reads every other, and the ancestor count picks among
+incomparable groups; a structural rule for those (`without_a_downstream_exposer`
+in `local_scripts/sql_ab/election_census_plugin.py`) is what would retire the
+count. Measure with that plugin before building anything.
 
 ## Closed: do not re-chase
 

@@ -15,10 +15,11 @@ A region with a domain group of its own is owned by that domain
 row stream, then membership, then joint coverage of every span) elects an
 owner for every other demanded span: a
 region whose domain has no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED),
-and a base-region completion (`Region.live_completes`: a partial source beside
-its fact, returns beside sales), where no entity is absent, so there are no
-rows of its own for a domain to hold, and leaving the span unmanaged pads
-every branch. It is the same judgment ``_cover_groups_for_mandatory``
+and a region kept only by a completion (a partial source beside the one
+holding all its rows), whose owner keeps the other branches' joins on solid
+keys. A base-region completion alone (`Keyspace.base_only_completes`: returns
+beside lines) has no owner: its padding keeps rows every branch already
+holds, so each branch pads it. It is the same judgment ``_cover_groups_for_mandatory``
 applies to already-built nodes. The cover consumes this result rather than
 re-deriving it, since a predicted election that diverges from the actual one
 leaves a contributor dangling at render time.
@@ -114,7 +115,13 @@ def elect_extent_owners(
             if r not in domains.values()
         )
     )
-    elected = ownable - (domain_of_span.keys() - padded_elsewhere)
+    # A base-region completion needs no owner (`Keyspace.base_only_completes`),
+    # though a group holding its span still holds the members the rank counts.
+    elected = (
+        ownable
+        - (domain_of_span.keys() - padded_elsewhere)
+        - keyspace.base_only_completes
+    )
     owner_by_span: dict[str, str] = {}
     # A group exposing every elected span keeps the families together: split
     # ownership manufactures the same extension member in two branches, which

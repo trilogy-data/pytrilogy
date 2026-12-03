@@ -1,5 +1,7 @@
 """pytest plugin: per extent election, which shape each ranked span is and
-which of the rank's terms decides its owner.
+which of the rank's terms decides its owner, and which ranked spans have no
+group downstream of every other exposer (where the ancestor count, not the
+graph, picks the owner).
 
     ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p election_census_plugin tests ...
@@ -74,6 +76,11 @@ def pytest_configure(config) -> None:
                         "test": _current[0],
                         "shapes": sorted({_shape(s, keyspace) for s in ranked}),
                         "moved": moved,
+                        "without_a_downstream_exposer": sorted(
+                            s
+                            for s in ranked
+                            if not _downstream_exposer(s, group_graph_, attrs)
+                        ),
                     }
                 )
                 + "\n"
@@ -82,6 +89,20 @@ def pytest_configure(config) -> None:
 
     extent_ownership.elect_extent_owners = recording
     group_graph.elect_extent_owners = recording
+
+
+def _downstream_exposer(span: str, group_graph_, attrs) -> bool:
+    """One group exposing `span` reads every other: the most-downstream term
+    is then a fact of the graph, not a count of ancestors."""
+    from trilogy.core import graph as nx
+    from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
+
+    exposers = {
+        g
+        for g, a in attrs.items()
+        if g != FINAL_NODE_ID and span in {*a.output_concepts, *a.members}
+    }
+    return any(exposers - {g} <= nx.ancestors(group_graph_, g) for g in exposers)
 
 
 def _ranked_spans(result, attrs, keyspace) -> set[str]:

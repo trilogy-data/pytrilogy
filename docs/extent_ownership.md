@@ -32,7 +32,14 @@ Extent routing is now a decision, taken once, before any node is built.
    attributes. A `~` FK that only shows up as a join axis, or a `~` on a source
    the statement never needs, puts nothing in play, so the election returns
    empty and the whole mechanism is inert (the common case: TPC-DS and TPC-H
-   rarely demand one).
+   rarely demand one). A span only a base-region completion pads
+   (`Keyspace.base_only_completes`: `returns` beside `lines`, kept by no
+   extension region) is not elected either: a row its padding keeps is a row
+   of the complete source, which every branch already holds, so each branch
+   pads it and nothing is manufactured twice. A region kept only by a
+   completion is still elected: its owner keeps the other branches' joins on
+   solid keys, and padding it everywhere grows about 40 plans by a CTE and a
+   join (seam 56 of the audit).
 2. **Who owns each span.** Among the groups that expose the key, the most
    downstream wins: its rows have already absorbed everything upstream, so
    routing extent there keeps one copy instead of one per branch. Ties break
