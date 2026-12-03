@@ -3465,17 +3465,21 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     past the rowset boundary into a body already wired, and a handle's own
     sets were read off its lineage again.
   - `count(r.k)` grouped by `r.k` counted the rows of `r` holding `k`, not its
-    values (`Rowsets.count_key_counted_rows`): a count of a key renders
-    DISTINCT whenever its parents are finer than the group keys and the
-    counted key together.
+    values (`Rowsets.count_key_counted_rows`): a count of a rowset key renders
+    DISTINCT when the rowset's row identity holds a column beyond the group
+    keys and the counted key.
   - A WHERE aggregate over `r` (`max(r.n) by * > 2 and r.n < 3`) read only
     the rows the row atom kept (`Rowsets.where_aggregate_read_kept_rows`): its
     host is no boundary the row atoms are restricted to.
   - A select of `r`'s columns repeated a tuple once per row sharing it
-    (`Rowsets.projection_kept_repeats`), and a NULL group was split in two
-    (`Rowsets.null_group_split`): a rowset aggregate column anchors its row
-    only while no shown aggregate groups by its value. A plain read keeps
-    every row of `r` (TPC-DS q46).
+    (`Rowsets.projection_kept_repeats`; 2995), and a NULL group was split in
+    two (`Rowsets.null_group_split`): a rowset's aggregate column anchored its
+    row, as if no two rows of `r` could share its value. TPC-DS q46 and q68
+    now dedup their final rows with a second GROUP BY: `bought` is one row per
+    (customer, city, ticket), the select shows no customer key, and no FD
+    says a ticket has one customer (dsdgen nulls the keys line by line; 134,298
+    of 240,000 tickets mix a key and a NULL). Their rows and times are
+    unchanged.
   - A window the select computes was keyless in `r`, so it read as one value
     for the statement (`Rowsets.window_column_read_as_total`): it is keyed by
     the rowset's grain, as an aggregate column is.
@@ -3484,9 +3488,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     1294, 1542: `with r as select city, tag where tree_form is null having
     tag in (tag ? height > 1); select r.city;` returns A; 1654 raises); a `by *` gate over
     a body with a window and a limit is rendered in a keyed CTE (822, 1262,
-    1810, 2573); a rowset aggregate column still anchors its row in a plain
-    read, so `select r.v1` of a count repeats values (2995), which TPC-DS
-    q46's GROUP BY-free plan rests on.
+    1810, 2573).
 
 ## Limits
 

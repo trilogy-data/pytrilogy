@@ -170,25 +170,23 @@ def _source_concept_for_address(
 
 
 def _concept_coverage_addresses(
-    concept: BuildConcept,
-    include_aggregate_by_keys: bool = True,
-    anchor_rowsets: bool = True,
+    concept: BuildConcept, include_aggregate_by_keys: bool = True
 ) -> set[str]:
     addresses = set(concept.equivalent_addresses)
     # Aggregate by-keys are one-way: rows at the by-grain can be ROLLED UP to
     # produce the aggregate, but the aggregate's grain is coarser. Include them
     # when checking materialization paths; exclude when asking "is upstream
     # already at this grain": a value of its keys does not determine them
-    # (`SelectGrain.by_keys_split_tuple`). A rowset handle over an aggregate
-    # does anchor its rows, at the handle's own grain (`bought.amt` at
-    # `{bought.city, bought.ticket, customer.sk}`), unless a target aggregate
-    # groups by its value: there two rows sharing it are one group.
+    # (`SelectGrain.by_keys_split_tuple`). Nor does a rowset's aggregate
+    # column anchor its rows: two rows of `r` can share its value, and a
+    # select of `r`'s columns is their distinct tuples
+    # (`Rowsets.projection_is_distinct`).
     if (
-        (
-            (include_aggregate_by_keys and concept.is_aggregate)
+        include_aggregate_by_keys
+        and (
+            concept.is_aggregate
             or (
-                anchor_rowsets
-                and isinstance(concept.lineage, BuildRowsetItem)
+                isinstance(concept.lineage, BuildRowsetItem)
                 and concept.lineage.content.is_aggregate
             )
         )
@@ -279,7 +277,6 @@ def _grain_coverage_addresses(
     environment: BuildEnvironment,
     include_aggregate_by_keys: bool = True,
     padded: frozenset[str] = frozenset(),
-    anchor_rowsets: bool = True,
 ) -> set[str]:
     addresses: set[str] = set()
     for candidate in (grain, rowset_source_grain(grain, environment, padded)):
@@ -287,9 +284,7 @@ def _grain_coverage_addresses(
             concept = environment.concepts[address]
             addresses.update(
                 _concept_coverage_addresses(
-                    concept,
-                    include_aggregate_by_keys=include_aggregate_by_keys,
-                    anchor_rowsets=anchor_rowsets,
+                    concept, include_aggregate_by_keys=include_aggregate_by_keys
                 )
             )
     # Follow each covered address to its pseudonyms: a MULTISELECT align alias

@@ -356,15 +356,14 @@ def shape7(seed: int) -> tuple[str, list[tuple]]:
 
 SEEDS = 400
 MODELS = ("base", "summary")
-FOUND_SEEDS: list[int] = []
+# a rowset aggregate column anchored its row: values repeated (each on main)
+FOUND_SEEDS: list[int] = [2995]
 # each fails on main too: a `by *` gate over a body that windows and limits
 # is placed in a keyed CTE; a HAVING membership in the body reads its set
 # over every row, not the rows the body's WHERE kept (wrong rows, or a raise);
-# a rowset aggregate column anchors its row in a plain read (2995, the TPC-DS
-# q46 elision); 1210 is the `windows` seed it wraps
+# 1210 is the `windows` seed it wraps
 OPEN: dict[tuple[int, str], str | None] = {
     **{(1210, m): "Ambiguous reference" for m in MODELS},
-    **{(2995, m): None for m in MODELS},
     **{(s, m): "rendered in CTE" for s in (822, 1262, 1810, 2573) for m in MODELS},
     **{(s, m): None for s in (1258, 1294, 1542) for m in MODELS},
     **{(1654, m): "Missing source reference" for m in MODELS},

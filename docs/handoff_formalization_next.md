@@ -20,7 +20,7 @@ History lives elsewhere, so this file stays short:
 of those selects as `with r as <select>`, read back as a table) to 3,000; the
 PR of each round holds its sweep totals. `filters` and `windows` are nearly
 spent (9 and 15 failing queries per 80,000 on main). `rowsets` is young:
-3,000 seeds hold 22 failing queries of 6,000 after 0.3.559, all in the
+3,000 seeds hold 20 failing queries of 6,000 after 0.3.559, all in the
 leads of area 4c bar the `windows` seed it wraps (1210), so sweep it on once
 those are fixed. `expressions` 8628 raises on the summary model on main (area 1).
 
@@ -1029,19 +1029,12 @@ question of whether the inner select alone is right: run it bare.
 - 1654 raises `Missing source reference to local.height` on a HAVING `not
   (species in <set>)` with an order and a limit; the bare select plans, so it
   is likely the first lead's raising form. 1210 is `windows` 1210 (area 4).
-- **Decide: does a rowset aggregate column anchor its row?** It does
-  (`_concept_coverage_addresses`' `anchor_rowsets`, `_merged_past_outputs`)
-  unless a shown aggregate groups by its value, which is what lets TPC-DS
-  q46 and q68 skip a GROUP BY (`test_forty_six` counts it). But a select of
-  columns is their distinct tuples (`Rowsets.projection_is_distinct`), so
-  `select r.v1` with `v1` a count repeats a value once per row of `r` (2995,
-  `OPEN`; wrong on main too). Dropping the anchor costs q46/q68 a GROUP BY;
-  keeping it needs the language to say a rowset's rows are its identity.
-- Efficiency: a count of a key renders DISTINCT whenever the group check says
-  its parents are finer than the keys and the counted key; TPC-DS q23's
-  `count(order_id)` over the unified sales (keyed with the channel) became
-  `count(distinct ...)`. Proving the rows unique on the counted key would
-  drop it.
+- A rowset's aggregate column no longer anchors its row (0.3.559), so TPC-DS
+  q46 and q68 dedup with a second GROUP BY. To drop it soundly the model must
+  say a ticket determines its customer and address, which dsdgen's data
+  breaks (a key on some lines, NULL on others); a NULL-tolerant FD ("a
+  ticket has at most one non-NULL customer") would do, beside the INNER
+  join q46 makes on the customer.
 - The generator writes no rowset over a rowset, no `rowset` keyword form,
   no multiselect body and no join of two rowsets.
 

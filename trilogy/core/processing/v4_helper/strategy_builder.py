@@ -6456,11 +6456,11 @@ def _merged_past_outputs(
     if not isinstance(node, MergeNode) or node.resolve().group_required:
         return False
     shown = {a for c in outputs for a in (c.address, *c.equivalent_addresses)}
-    unkeyed = {Derivation.ROOT}
-    if any(c.is_aggregate and c.derivation != Derivation.ROWSET for c in outputs):
-        unkeyed.add(Derivation.ROWSET)
     keyed = {
-        k for c in outputs if c.derivation not in unkeyed for k in c.grain.components
+        k
+        for c in outputs
+        if c.derivation not in (Derivation.ROOT, Derivation.ROWSET)
+        for k in c.grain.components
     }
     closure = strict_fd_closure(environment, shown | keyed)
     return any(

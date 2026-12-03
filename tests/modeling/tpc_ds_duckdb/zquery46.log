@@ -1,5 +1,5 @@
 query_id = "46"
-gen_length = 3260
+gen_length = 3317
 preql_size = 1152
 comp_size = 1474
 generated_sql = """
@@ -48,6 +48,14 @@ FROM
 WHERE
     \"wakeful\".\"customer_current_address_city\" != \"yummy\".\"bought_bought_city\"
 
+GROUP BY
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
 ORDER BY 
     \"wakeful\".\"customer_last_name\" asc nulls first,
     \"wakeful\".\"customer_first_name\" asc nulls first,

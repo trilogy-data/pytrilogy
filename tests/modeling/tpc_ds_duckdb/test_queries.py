@@ -465,7 +465,10 @@ def test_forty_six(engine):
     query = run_query(engine, 46)
     assert len(query) < 8000, query
     assert '"memory"."customer" as "store_sales_customer_customers"' not in query, query
-    assert query.count("GROUP BY") == 1, query
+    # `bought` is one row per (customer, city, ticket) and the select shows no
+    # customer key, so its distinct tuples need a second GROUP BY: a ticket
+    # does not determine its customer (dsdgen nulls the key line by line).
+    assert query.count("GROUP BY") == 2, query
 
 
 def test_forty_seven(engine):

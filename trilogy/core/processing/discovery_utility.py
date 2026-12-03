@@ -181,14 +181,7 @@ def check_if_group_required(
     # (`SelectGrain.by_keys_split_tuple`).
     padded = padded_filters(target_grain, parents, environment)
     target_coverage = _grain_coverage_addresses(
-        target_grain,
-        environment,
-        include_aggregate_by_keys=False,
-        padded=padded,
-        anchor_rowsets=not any(
-            c.is_aggregate and c.derivation != Derivation.ROWSET
-            for c in downstream_concepts
-        ),
+        target_grain, environment, include_aggregate_by_keys=False, padded=padded
     )
     # A projected column is constant within its own output row, so it covers
     # itself and determines what it determines, whatever the target grain's

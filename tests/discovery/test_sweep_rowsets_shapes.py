@@ -57,6 +57,14 @@ CASES = [
         ),
         [(3, 1), (5, 1), (7, 1), (None, 2)],
     ),
+    # 2995, reduced: `(A, x)`, `(A, y)` and `(B, x)` share n = 1, one tuple
+    (
+        (
+            "with r as select city, tag, count(tree_id) as n; select r.n where"
+            " r.tag is null or max(r.n) by * != 0;"
+        ),
+        [(1,), (3,)],
+    ),
     # a plain read keeps every row of `r` (TPC-DS q46)
     (
         (

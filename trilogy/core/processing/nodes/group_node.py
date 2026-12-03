@@ -15,6 +15,7 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildGroupingSets,
     BuildOrderBy,
+    BuildRowsetItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource
@@ -57,23 +58,26 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
 
 
 def repeated_counts(
-    outputs: list[BuildConcept],
-    parents: list[QueryDatasource | BuildDatasource],
-    environment: BuildEnvironment,
-    skip: set[str],
+    outputs: list[BuildConcept], environment: BuildEnvironment, skip: set[str]
 ) -> frozenset[str]:
-    """The counts of a key whose rows repeat it within a group: the parents
-    are finer than the group keys and the counted key together (a rowset
-    boundary keeps its body's grain). Counting a key counts its values, so
-    those render DISTINCT."""
-    keys = [c for c in outputs if not c.is_aggregate]
+    """The counts of a rowset key whose rows repeat it within a group: the
+    rowset's grain holds a column beyond the group keys and the counted key
+    (`with r as select species, tag`, `count(r.species)` by `r.species`).
+    Counting a key counts its values, so those render DISTINCT."""
+    # imported lazily: the v4 helpers import this module's package
+    from trilogy.core.processing.v4_helper.concept_graph import _rowset_row_identity
+
+    keys = {a for c in outputs if not c.is_aggregate for a in c.equivalent_addresses}
     out: set[str] = set()
     for concept in outputs:
         if concept.address in skip or (counted := counted_key(concept)) is None:
             continue
-        if check_if_group_required(
-            unique([*keys, counted], "address"), parents, environment
-        ).required:
+        if not isinstance(counted.lineage, BuildRowsetItem):
+            continue
+        identity = {
+            c.address for c in _rowset_row_identity(counted.lineage.rowset, environment)
+        }
+        if identity - keys - set(counted.equivalent_addresses):
             out.add(concept.address)
     return frozenset(out)
 
@@ -314,7 +318,6 @@ class GroupNode(StrategyNode):
             distinct_counts=self.distinct_counts
             | repeated_counts(
                 self.output_concepts,
-                parent_sources,
                 self.environment,
                 rollup_addresses | input_addresses | set(self.partial_sources),
             ),

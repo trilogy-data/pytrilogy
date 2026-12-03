@@ -1,5 +1,5 @@
 query_id = "23"
-gen_length = 6300
+gen_length = 6282
 preql_size = 1595
 comp_size = 2441
 generated_sql = """
@@ -8,7 +8,7 @@ WITH
 macho as (
 SELECT
     \"sales_store_sales_unified\".\"SS_ITEM_SK\" as \"sales_item_sk\",
-    count(distinct \"sales_store_sales_unified\".\"SS_TICKET_NUMBER\") as \"ss_combo_count\"
+    count(\"sales_store_sales_unified\".\"SS_TICKET_NUMBER\") as \"ss_combo_count\"
 FROM
     \"memory\".\"store_sales\" as \"sales_store_sales_unified\"
     INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"sales_store_sales_unified\".\"SS_SOLD_DATE_SK\" = \"sales_sale_date_date\".\"D_DATE_SK\"
@@ -19,7 +19,7 @@ GROUP BY
     1,
     \"sales_sale_date_date\".\"D_DATE\"
 HAVING
-    count(distinct \"sales_store_sales_unified\".\"SS_TICKET_NUMBER\") > 4
+    count(\"sales_store_sales_unified\".\"SS_TICKET_NUMBER\") > 4
 ),
 friendly as (
 SELECT
