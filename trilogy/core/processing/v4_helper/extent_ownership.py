@@ -15,10 +15,11 @@ A region with a domain group of its own is owned by that domain
 row stream, then membership, then joint coverage of every span) elects an
 owner for every other demanded span: a
 region whose domain has no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED),
-and a base-region completion (`Region.live_completes`: a partial source beside
-its fact, returns beside sales), where no entity is absent, so there are no
-rows of its own for a domain to hold, and leaving the span unmanaged pads
-every branch. It is the same judgment ``_cover_groups_for_mandatory``
+and a region kept only by a completion (a partial source beside the one
+holding all its rows), whose owner keeps the other branches' joins on solid
+keys. A base-region completion alone (`Keyspace.base_only_completes`: returns
+beside lines) has no owner: its padding keeps rows every branch already
+holds, so each branch pads it. It is the same judgment ``_cover_groups_for_mandatory``
 applies to already-built nodes. The cover consumes this result rather than
 re-deriving it, since a predicted election that diverges from the actual one
 leaves a contributor dangling at render time.
@@ -64,7 +65,10 @@ def elect_extent_owners(
         for gid, a in attrs.items()
         if a.extent_spans and (region := keyspace.region_of(a.extent_spans))
     }
-    spans = keyspace.output_demanded_spans.union(*(r.spans for r in domains.values()))
+    # a base-region completion needs no owner (`Keyspace.base_only_completes`)
+    spans = (keyspace.output_demanded_spans - keyspace.base_only_completes).union(
+        *(r.spans for r in domains.values())
+    )
     if not spans:
         return ExtentOwnership()
     exposes: dict[str, frozenset[str]] = {}
