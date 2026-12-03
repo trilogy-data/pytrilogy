@@ -1,7 +1,7 @@
 """pytest plugin: per extent election, which shape each ranked span is and
-which of the rank's terms decides its owner, and which ranked spans have no
-group downstream of every other exposer (where the ancestor count, not the
-graph, picks the owner).
+which of the order's steps (`extent_ownership.ELECTION_STEPS`) decides its
+owner, whether the id does (`reversed_id`), and which ranked spans have no
+group downstream of every other exposer.
 
     ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p election_census_plugin tests ...
@@ -10,7 +10,7 @@ A span is ranked when the ranking picked an owner for it, which includes a
 domain's span that also pads where a region without a domain needs it: the
 domain then overwrites the ranked owner in `owner_by_span`, but the owner's
 ancestors keep their permission to pad. So a term is judged on `permitted` as
-well as `owner_by_span`. A term whose ablation moves neither over the suite
+well as `owner_by_span`. A step whose ablation moves neither over the suite
 decides no plan; one that moves either still needs a SQL A/B (`sqlcap.py`).
 """
 
@@ -22,14 +22,6 @@ import os
 import pytest
 
 _current: list[str] = [""]
-
-# rank is (exposers read, own row stream, members held, a domain, gid)
-ABLATIONS = {
-    "no_downstream": lambda r: (0, *r[1:]),
-    "no_row_stream": lambda r: (r[0], True, *r[2:]),
-    "no_members": lambda r: (*r[:2], 0, *r[3:]),
-    "no_domain": lambda r: (*r[:3], False, r[4]),
-}
 
 
 def _shape(span: str, keyspace) -> str:
@@ -59,11 +51,14 @@ def pytest_configure(config) -> None:
         if not ranked:
             return result
         moved = []
-        for name, ablate in ABLATIONS.items():
-            extent_ownership.max = _ablated_max(ablate)
+        for name, steps, total in _ablations(extent_ownership.ELECTION_STEPS):
+            saved = extent_ownership.ELECTION_STEPS
+            # the module's `max` shadows the builtin `_ExposerOrder.elect` reads
+            extent_ownership.ELECTION_STEPS, extent_ownership.max = steps, total
             try:
                 alt = original(group_graph_, attrs, keyspace, *args, **kwargs)
             finally:
+                extent_ownership.ELECTION_STEPS = saved
                 del extent_ownership.max
             if (alt.owner_by_span, alt.permitted) != (
                 result.owner_by_span,
@@ -164,11 +159,11 @@ def _ranked_spans(result, attrs, keyspace) -> set[str]:
     }
 
 
-def _ablated_max(ablate):
-    def ranked_max(items, key):
-        return max(items, key=lambda item: ablate(key(item)))
-
-    return ranked_max
+def _ablations(steps):
+    """Each step dropped, then the id's order reversed."""
+    for name, _ in steps:
+        yield f"no_{name}", tuple(s for s in steps if s[0] != name), max
+    yield "reversed_id", steps, min
 
 
 @pytest.hookimpl(tryfirst=True)
