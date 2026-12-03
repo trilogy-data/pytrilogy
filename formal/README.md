@@ -3012,6 +3012,42 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - The first versions of the last two broke 110957, 177741, 178520, 219659
     and 244567, right on main; the full-range sweep found them after
     0-260,000 slices did not, and they are in `FOUND_SEEDS`.
+- **`windows` to 180,000: one set address, two sets** (0.3.558). On main
+  seeds 100,000-180,000 of `windows` (160,000 queries) hold 6 wrong answers
+  and 9 raises; the round fixes all 6 and 3 raises, and breaks none, joins
+  -678, CTEs +948. Nine seeds `OPEN` on main below 100,000 now pass, among
+  them the HAVING-beside-a-WHERE-gate lead three rounds carried. 1-in-40
+  samples of `first` and `spellings` (0-390,000) and `filters` (0-700,000)
+  and 1-in-5 of `windows` (0-100,000), 114,000 queries, break none and fix
+  5 more; `first` and `spellings` render byte for byte as on main. Over all
+  274,000 queries joins -977, scans and summary reads unchanged but for
+  -6 reads, CTEs +2,093: a select-phase set under a WHERE aggregate is
+  planned beneath it, standalone.
+  - A set's address names its expression, not the rows it reads: in the
+    WHERE it reads every row, in a select target or the HAVING the rows the
+    WHERE kept. The select's copy was planned under the WHERE only when the
+    WHERE did not also read it, so it read the WHERE's (124103). Predicate
+    pushdown took a membership a parent states over the WHERE's feeder as
+    already applied (`PredicatePushdownRemove`), or adopted that feeder
+    when pushing, and dropped the HAVING
+    (`SelectGrain.having_set_reads_kept_rows`, 154543, 16181). A pushed set
+    column a CTE computes itself promoted with no feeder, and
+    `merge_irrelevant_group_by` folded a HAVING set's dedup into a scan that
+    reads the same address as its WHERE's set (58098; both raised).
+  - The HAVING's semijoin restated the WHERE in its set. Planned under the
+    WHERE already, the copy read the WHERE's aggregates over the rows it
+    kept: `count(tree_id) by *` was 5 of 6 and Quercus dropped
+    (`SelectGrain.having_restated_where_recounts`; 126365, and the open
+    95045, 67809, 78937, 51466, 54409). The restatement once gave a gate
+    atom a host (10318 raised without it); the planner no longer needs it,
+    and 10318 now plans.
+  - A filter planned standalone under a WHERE aggregate kept the grain of
+    the select it was built in, and on the summary paired with rows the
+    summary does not hold: a keyless join (136364, 179898; 66427, 115231).
+    The kept feeder searches it at its own column's grain.
+  - Not fixed (each raises on main too): 134516 (`Could not resolve
+    connections`), 150491 (a `by *` total rendered at a keyed grain), 168674
+    (keyless join), and the older 1210, 28981, 68226, 73510.
 - **`windows` to 100,000, and the nightly's regression** (0.3.557). On main
   seeds 60,000-100,000 of `windows` (80,000 queries) hold 27 wrong answers
   and 7 raises; the round fixes 23 and breaks none, joins -106. 1-in-20

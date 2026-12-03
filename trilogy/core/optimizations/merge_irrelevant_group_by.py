@@ -152,6 +152,13 @@ def _active_parent_ctes(cte: CTE) -> list[CTE | UnionCTE]:
     return active or parents
 
 
+def _membership_sets(cte: CTE) -> set[str]:
+    """The set addresses `cte`'s condition reads as memberships."""
+    if cte.condition is None:
+        return set()
+    return {c.address for group in cte.condition.existence_arguments for c in group}
+
+
 class MergeIrrelevantGroupBy(OptimizationRule):
     """Merge a GROUP BY CTE into its parent GROUP BY CTE when the grouping is redundant.
 
@@ -210,6 +217,15 @@ class MergeIrrelevantGroupBy(OptimizationRule):
             self.debug(
                 f"CTE {cte.name} and parent {parent.name} are linked by an "
                 "existence reference; merging would self-reference, skipping"
+            )
+            return False, None
+
+        # a set column the parent also reads as a set (`x in S` beside the
+        # HAVING's `S` over the kept rows) would render off that set's feeder
+        if output_addresses(cte) & _membership_sets(parent):
+            self.debug(
+                f"CTE {cte.name} outputs a set {parent.name} reads as a membership, "
+                "skipping"
             )
             return False, None
 
