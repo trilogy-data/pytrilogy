@@ -1256,7 +1256,10 @@ def plan_final_join(
             # a grouped side carries a grouped or filter sibling's key its own
             # keys determine (`species` of `tree_id`) and the keys it shares do
             # not, and a filter's value it holds every key of (`v0` by `city`
-            # beside a window by `fc, v0`: `Filters.pair_on_looked_up_value`)
+            # beside a window by `fc, v0`: `Filters.pair_on_looked_up_value`).
+            # A BASIC sibling's keys count too: a value over aggregates at
+            # `species` and `tree_form` stands at `species`, and a bridge at
+            # `tree_form` keys neither side (`SelectGrain.coarse_bridge_fans_out`)
             if attrs[gid].derivation in GROUPING_DERIVATIONS:
                 grouped_keys = frozenset(
                     k
@@ -1264,7 +1267,8 @@ def plan_final_join(
                     if o != gid
                     and (
                         attrs[o].derivation in GROUPING_DERIVATIONS
-                        or attrs[o].derivation == Derivation.FILTER
+                        or attrs[o].derivation
+                        in (Derivation.FILTER, Derivation.BASIC)
                     )
                     for k in identity[o]
                     if (c := environment.concepts.get(k)) is not None

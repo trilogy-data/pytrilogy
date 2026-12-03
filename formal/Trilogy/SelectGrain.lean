@@ -2219,3 +2219,29 @@ theorem rows_past_a_property_key :
   decide
 
 end Trilogy.SelectGrain
+
+namespace Trilogy.SelectGrain
+
+/-! ## A bridge coarser than the value it pairs
+
+`select tree_id, sum(x) by species + sum(x) by form as v0, count(id) as v1`:
+`v0` reads an aggregate at `species` and one at `form`, a property of
+`species`, so it stands at `species`. The rows at `tree_id` held no `species`,
+and the `form` aggregate was elected the bridge: the rows met it on `form`, and
+`v0` met it on `form` too, so a tree met every species of its form
+(`coarse_bridge_fans_out`). The rows widened to `species`, a key `tree_id`
+determines, pair `v0` on its own identity (`unique_side_one_partner`). -/
+
+/-- Three trees `(id, species, form)`, two species of form 0: `v0` by
+`(species, form)` reached through the form bridge gives five rows, paired on
+`species` three. -/
+theorem coarse_bridge_fans_out :
+    let trees : List (Int × Int × Int) := [(1, 0, 0), (2, 1, 0), (3, 2, 1)]
+    let byForm : List Int := [0, 1]
+    let value : List (Int × Int) := [(0, 0), (1, 0), (2, 1)]
+    (trees.flatMap fun t =>
+        (byForm.filter (· == t.2.2)).flatMap fun f => value.filter (·.2 == f)).length = 5 ∧
+      (trees.flatMap fun t => value.filter (·.1 == t.2.1)).length = 3 := by
+  decide
+
+end Trilogy.SelectGrain
