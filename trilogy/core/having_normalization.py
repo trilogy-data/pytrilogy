@@ -874,26 +874,6 @@ class _HavingNormalization:
         stable.extend(sorted(window_keys - set(stable)))
         return stable if stable else grain_keys
 
-    def where_restated_in_set(self) -> bool:
-        """Whether the HAVING set's filter also states the WHERE. Applied to
-        the rows it kept, a WHERE reading a set reads another set
-        (``SelectGrain.where_over_total_not_idempotent``), so it is left to the
-        plan, which applies it beneath the set. An atom reading an aggregate
-        and no set is still restated: planned beneath a filtered key alone it
-        finds no host (docs/handoff_formalization_next.md, area 4)."""
-        where = self.base.where_clause
-        if where is None:
-            return False
-        atoms = _and_atoms(where.conditional)
-        sets = [_reads_set(atom) for atom in atoms]
-        return not any(sets) or any(
-            not has_set
-            and _collect_aggregate_wrappers(
-                atom, lambda node: isinstance(node, AggregateWrapper)
-            )
-            for atom, has_set in zip(atoms, sets)
-        )
-
     def build_grain_key_membership(
         self, leaf: Comparison | Between, grain_keys: list[str]
     ) -> SubselectComparison:
@@ -908,9 +888,9 @@ class _HavingNormalization:
 
         The set is planned under the select's WHERE (``append_existence_check``),
         so a group only survives if it has a matching row *that also passed
-        WHERE*. The WHERE is restated in the filter too unless it reads a set
-        (``where_restated_in_set``): a copy reads that set off the rows the
-        WHERE kept."""
+        WHERE*. The WHERE is not restated in the filter: a copy there reads
+        its aggregates and sets off the rows the WHERE kept
+        (``SelectGrain.having_restated_where_recounts``)."""
         from trilogy.parsing.common import arbitrary_to_concept, row_tuple_function
 
         if not grain_keys:
@@ -919,14 +899,6 @@ class _HavingNormalization:
                 f"the select has no grain key to anchor a post-aggregation semijoin "
                 f"(line {self.line_no}). Move the filter to WHERE to filter before "
                 f"aggregation."
-            )
-        predicate: Any = leaf
-        where = self.base.where_clause
-        if where is not None and self.where_restated_in_set():
-            predicate = Conditional(
-                left=leaf,
-                right=where.conditional,
-                operator=BooleanOperator.AND,
             )
         key_refs: list[ConceptRef] = []
         filtered_refs: list[ConceptRef] = []
@@ -943,7 +915,7 @@ class _HavingNormalization:
                 )
             key_ref = key_concept.reference
             filtered = arbitrary_to_concept(
-                FilterItem(content=key_ref, where=WhereClause(conditional=predicate)),
+                FilterItem(content=key_ref, where=WhereClause(conditional=leaf)),
                 self.environment,
             )
             self.local_concepts[filtered.address] = filtered

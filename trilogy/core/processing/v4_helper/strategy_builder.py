@@ -507,14 +507,6 @@ class _CleanFeederCache:
             c.is_aggregate for where in self._conditions for c in where.row_arguments
         )
 
-    def in_where(self, addresses: set[str]) -> bool:
-        """A set the WHERE itself reads defines the kept rows."""
-        return any(
-            addresses & {c.address for c in group}
-            for where in self._conditions
-            for group in where.existence_arguments
-        )
-
     def get(
         self, group: tuple[BuildConcept, ...], kept: bool = False
     ) -> StrategyNode | None:
@@ -558,6 +550,8 @@ class _CleanFeederCache:
         ]
         if not search:
             return None
+        if kept:
+            search = [_at_own_grain(concept) for concept in search]
         from .condition_placement import planning_a_set
 
         with planning_a_set():
@@ -587,6 +581,18 @@ class _CleanFeederCache:
             if sliced and len(sliced) < len(node.output_concepts):
                 node.set_output_concepts(sliced)
         return node
+
+
+def _at_own_grain(concept: BuildConcept) -> BuildConcept:
+    """A filter claims the grain of the select it was built in; planned
+    standalone under the WHERE it is a set of its content's values, and at the
+    select's grain the search pairs it with rows a summary does not hold."""
+    if not isinstance(concept.lineage, BuildFilterItem):
+        return concept
+    content = concept.lineage.content
+    if not isinstance(content, BuildConcept):
+        return concept
+    return concept.with_grain(BuildGrain(components={content.address}))
 
 
 def _covering_built_node(
@@ -646,11 +652,7 @@ def _existence_parents_for(
     existence_parents: list[StrategyNode] = []
     for group in arg_groups:
         addresses = {concept.address for concept in group}
-        under_where = (
-            frozenset(addresses) in kept
-            and feeder_cache is not None
-            and not feeder_cache.in_where(addresses)
-        )
+        under_where = frozenset(addresses) in kept and feeder_cache is not None
         if under_where and feeder_cache is not None and feeder_cache.gated:
             feeder = feeder_cache.get(group, kept=True)
             if feeder is not None:

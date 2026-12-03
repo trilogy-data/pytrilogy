@@ -13,18 +13,19 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.557.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.558.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
-100,000 and `filters` (a `?` as a select target: alone, beside keys, as a
+180,000 and `filters` (a `?` as a select target: alone, beside keys, as a
 group key of aggregates and windows, in a HAVING) to 700,000; the PR of each
 round holds its sweep totals. `filters` has 2 `OPEN` seeds (area 4b) and is
 nearly spent: 660,000-700,000 held 9 failing queries of 80,000 on main, and
 its open wrong answers are older seeds, so a new generator will find more
-than more seeds of this one. `windows` has 12 `OPEN` seeds (area 4), and
-60,000-100,000 held 34 failing queries of 80,000 on main (11 left): its
-yield per seed is twice `filters`', so sweep it on before writing a family;
-`expressions` 8628 raises on the summary model on main (area 1).
+than more seeds of this one. `windows` is nearly spent too: 100,000-180,000
+held 15 failing queries of 160,000 on main (6 left, all raises), against 34
+of 80,000 the 40,000 seeds before, and it has 9 `OPEN` seeds (area 4). Write
+a new family next. `expressions` 8628 raises on the summary model on main
+(area 1).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -336,7 +337,9 @@ or fix their planning beyond keeping existing tests green.
 - Where a set is written decides what it reads: in the WHERE, every row; in
   the select or the HAVING, the rows the WHERE kept. A WHERE aggregate
   reaches no scan, so a select-phase set under one is planned standalone
-  beneath the WHERE (`_CleanFeederCache.get(kept=True)`).
+  beneath the WHERE (`_CleanFeederCache.get(kept=True)`). Written in both,
+  one address names two sets: a rule that matches memberships by address
+  (pushdown, a remover, a group fold) compares their feeders too (0.3.558).
 - A one-row side restricts no key: its filter empties the merge or leaves
   it whole, so it never stands in for a keyed sibling's WHERE.
 - A window counts repeats, as an aggregate does: wherever a consumer is
@@ -563,36 +566,19 @@ failing on main too). 12,000-60,000 held 123 failing queries on main and
 holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
 `filters` family (4b) in place of sweeping on.
 
-- **Left after 0.3.557** (seeds 60,000-100,000 on main at 91796ac: 27 wrong,
-  7 raises of 80,000; the round fixes 23 and leaves 11, each failing on main
-  too):
-  - 95045, 67809 (both models), 78937 (summary): a HAVING set beside a WHERE
-    gate. The HAVING semijoin restates the WHERE over the rows it kept, so
-    a WHERE aggregate reads kept rows. Reduced: `select species where
-    sum(height) by species < max(height) by city having tree_form in
-    (tree_form ? tree_form = 'linden')` returns nothing for Tilia: B's max
-    reads 2 off b2 alone. The lead below (51466, 54409) is the same gap.
-  - Raises, not reduced: 66427 (summary, keyless join), 68226, 73510 (both,
-    keyless join; every reduction of 73510's WHERE plans), 78937 (base,
-    `Could not resolve existence clause`).
+- **Left after 0.3.558** (each raises on main too): 134516 (`Could not
+  resolve connections`), 150491 (a `by *` total rendered at a keyed grain),
+  168674 (keyless join beside a `row_number` over a derived key); older,
+  1210 (`Ambiguous reference`, needs the whole WHERE), 68226, 73510 (keyless
+  join), 28981; wrong rows 34305 and, on the summary only, 40037.
 
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
   `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
   groups too filtered another shape twice.
-- One set written in the WHERE and again in the HAVING or a select target,
-  under a WHERE no scan carries: `Missing source CTE` (16181, 58098),
-  `Ambiguous reference` (1210), or the select-phase copy's total is unbuilt.
-- A HAVING set under a gate atom with no set raises `cannot be related`
-  (10318) once the HAVING semijoin stops restating the WHERE (78 queries in
-  60,000 seeds). So the semijoin still restates such a WHERE, wrongly where
-  the gate is not decided per whole group (51466, 54409; `where height > 2
-  and count(tree_id) by species >= 3 having tag = 'y'` returns nothing).
-- Wrong rows: 34305 (42711 is right at 0.3.542; 18040, 43504 and 47444 at
-  0.3.557); summary only 40037
-  (a re-sum fans out beside a window or a `by` denominator). Raises: 28981
-  (11457 is right at 0.3.537).
+- 40037 on the summary: a re-sum fans out beside a window or a `by`
+  denominator.
 - Two parents of one group with no pairing render as a cross join; the
   keyless-join guard does not fire (59727 before its fix).
 - Efficiency: a summary no longer answers `agg(x ? k in <set>)` (301 of
@@ -606,7 +592,10 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   standalone feeder, re-reading what the group graph already built (+640
   CTEs over 24,000 queries). Hosting the WHERE's gate on the set's own filter
   group (a CONSTRAINT edge to it, and `main_lineage_groups` following a
-  select-phase existence edge) would share the scan.
+  select-phase existence edge) would share the scan. Since 0.3.558 it is
+  also planned when the WHERE reads the same set (one address, two sets), at
+  its own column's grain: 5 queries of 100,000-180,000 scan once more
+  (110649, 157940, 158840, 161006, 162682).
 - State: on one executor, after seed 0 (`select species, tag, ..., sum(height)
   as v1, lag(sum(height)) over (...) as v2`) seed 567 re-sums a finished
   count per tree on the summary model (`(A, Acer)` reads 4 for 2). The suite

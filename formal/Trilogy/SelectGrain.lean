@@ -2245,3 +2245,50 @@ theorem coarse_bridge_fans_out :
   decide
 
 end Trilogy.SelectGrain
+
+namespace Trilogy.SelectGrain
+
+/-! ## One set address, two sets
+
+A set's address names its expression, not the rows it reads. Written in the
+WHERE it reads every row; written again in a select target or the HAVING it
+reads the rows the WHERE kept (`select_set_reads_kept_rows`). The plan holds
+one feeder per address and CTE, so a membership a parent states over the
+WHERE's set is not the HAVING's, and a WHERE restated in the HAVING's set
+reads its aggregates off the kept rows. -/
+
+/-- `select city where species = 'Tilia' and city in (city ? height > 2)
+having city in (city ? height > 2)`: the WHERE's set is A and B, and keeps
+b2 alone; the HAVING's set over b2 (height 2) is empty. Reading the HAVING's
+membership as the WHERE's, already applied, returns B (seed 154543). -/
+theorem having_set_reads_kept_rows :
+    -- (city, species, height)
+    let rows : List (String × String × Int) :=
+      [("A", "Acer", 3), ("A", "Quercus", 5), ("B", "Acer", 7), ("B", "Tilia", 2)]
+    let tallCities (scope : List (String × String × Int)) :=
+      ((scope.filter (·.2.2 > 2)).map (·.1)).eraseDups
+    let kept := rows.filter fun r => r.2.1 == "Tilia" && (tallCities rows).contains r.1
+    let having (set : List String) := (kept.map (·.1)).eraseDups.filter set.contains
+    having (tallCities kept) = [] ∧ having (tallCities rows) = ["B"] := by
+  decide
+
+/-- `select tree_id where min(height) by species != count(tree_id) by *
+having species in (...)`: the WHERE counts six trees and drops only Ulmus
+(min NULL). Restated in the HAVING's set it counts the five it kept, and
+Quercus, whose min is 5, drops (seed 126365; 95045, 51466 and 54409 before
+it). -/
+theorem having_restated_where_recounts :
+    -- (species, min height, trees)
+    let species : List (String × Option Int × Nat) :=
+      [("Acer", some 3, 3), ("Quercus", some 5, 1), ("Ulmus", none, 1), ("Tilia", some 2, 1)]
+    let gate (n : Nat) : List String :=
+      (species.filter fun s => match s.2.1 with
+        | some m => m != n
+        | none => false).map (·.1)
+    let total := (species.map (·.2.2)).sum
+    let keptTotal := ((species.filter fun s => (gate total).contains s.1).map (·.2.2)).sum
+    total = 6 ∧ keptTotal = 5 ∧ gate total = ["Acer", "Quercus", "Tilia"] ∧
+      gate keptTotal = ["Acer", "Tilia"] := by
+  decide
+
+end Trilogy.SelectGrain

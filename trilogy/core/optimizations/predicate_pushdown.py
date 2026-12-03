@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from trilogy.core.enums import (
@@ -72,6 +73,18 @@ def _predicate_safe_past_null_extension(
     return {x.address for x in candidate.row_arguments} <= proven
 
 
+def _feeds_another_set(
+    address: str, feeders: Mapping[str, list[str]], parent: CTE | UnionCTE
+) -> bool:
+    """One set address can name two sets: the WHERE's reads every row, a
+    select target's or the HAVING's the rows the WHERE kept
+    (`SelectGrain.select_set_reads_kept_rows`). A parent stating a membership
+    over the other feeder neither applies the consumer's nor may adopt it."""
+    ours = feeders.get(address)
+    theirs = parent.existence_source_map.get(address)
+    return ours is not None and theirs is not None and set(ours) != set(theirs)
+
+
 def _promotion_would_cycle(
     target: CTE | UnionCTE, sources: list[CTE | UnionCTE]
 ) -> bool:
@@ -109,7 +122,11 @@ def _branch_constraint_implies(branch: CTE | UnionCTE, condition) -> bool:
     return condition_value_implies(base.non_partial_for.conditional, condition)
 
 
-def _parent_covers_condition(parent: CTE | UnionCTE, condition) -> bool:
+def _parent_covers_condition(
+    parent: CTE | UnionCTE,
+    condition,
+    feeders: Mapping[str, list[str]] | None = None,
+) -> bool:
     """True if the consumer's ``condition`` is implied by ``parent``.
 
     A UnionCTE has no top-level condition, so every branch's condition (or
@@ -124,7 +141,11 @@ def _parent_covers_condition(parent: CTE | UnionCTE, condition) -> bool:
             for branch in parent.internal_ctes
         )
     if condition_contains_atom(condition, parent.condition):
-        return True
+        return not feeders or not any(
+            _feeds_another_set(a.address, feeders, parent)
+            for group in getattr(condition, "existence_arguments", [])
+            for a in group
+        )
     # Transitive hop: the parent may merely pass through rows an ancestor
     # already filtered (a join CTE reading a HAVING-filtered group). Every
     # source of every referenced column must be a covering, non-NULL-padded
@@ -144,7 +165,7 @@ def _parent_covers_condition(parent: CTE | UnionCTE, condition) -> bool:
         return False
     return all(
         not _parent_nullable_in_cte(parent, name)
-        and _parent_covers_condition(grandparents[name], condition)
+        and _parent_covers_condition(grandparents[name], condition, feeders)
         for name in needed
     )
 
@@ -675,12 +696,19 @@ class PredicatePushdown(OptimizationRule):
                     ]
                 ] = []
                 for x in all_inputs.difference(row_conditions):
+                    if _feeds_another_set(x, cte.existence_source_map, parent_cte):
+                        self.log(
+                            f"Not pushing {candidate} into {parent_cte.name}: "
+                            f"it reads set {x} off another feeder"
+                        )
+                        return False
                     if (
                         x in parent_cte.source_map
                         or x in parent_cte.existence_source_map
                     ):
                         continue
-                    existence_only = x not in cte.source_map
+                    # an empty source is a column `cte` computes, not a feeder
+                    existence_only = not cte.source_map.get(x)
                     if existence_only and x not in cte.existence_source_map:
                         continue
                     source_names = (
@@ -987,7 +1015,13 @@ def _atom_covered_by_applicable_parents(
     ]
     if not relevant_parents:
         return False
-    return all(_parent_covers_condition(p, atom) for p in relevant_parents)
+    return all(_parent_enforces(cte, p, atom) for p in relevant_parents)
+
+
+def _parent_enforces(cte: CTE, parent: CTE | UnionCTE, condition) -> bool:
+    """`parent` applies `condition` for `cte`: it states it over the same
+    sets (`_feeds_another_set`)."""
+    return _parent_covers_condition(parent, condition, cte.existence_source_map)
 
 
 def _set_feeders(cte: CTE) -> set[str]:
@@ -1026,7 +1060,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     ]
     if (
         all(
-            _parent_covers_condition(parent, condition)
+            _parent_enforces(cte, parent, condition)
             for parent in parents
             if parent.name not in existence_only
         )
