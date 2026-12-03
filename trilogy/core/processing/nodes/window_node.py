@@ -1,10 +1,28 @@
-from trilogy.core.enums import SourceType
+from trilogy.core.enums import SourceType, WindowType
 from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
+    BuildNavigationWindowItem,
     BuildOrderBy,
 )
 from trilogy.core.processing.nodes.base_node import StrategyNode
+from trilogy.core.processing.nodes.group_node import null_on_null_group
+
+ZERO_ON_EMPTY_WINDOWS = frozenset({WindowType.COUNT, WindowType.COUNT_DISTINCT})
+
+
+def window_can_be_null(concept: BuildConcept, nullable: set[str]) -> bool:
+    """`lag`/`lead` are NULL past a partition's edge; an aggregate window but a
+    count is NULL over a frame whose values are all NULL, as a running `max`
+    is on its first row when that row's value is."""
+    lineage = concept.lineage
+    if not isinstance(lineage, BuildNavigationWindowItem):
+        return False
+    if lineage.type in (WindowType.LAG, WindowType.LEAD):
+        return True
+    return lineage.type not in ZERO_ON_EMPTY_WINDOWS and null_on_null_group(
+        lineage.content, nullable, {}
+    )
 
 
 class WindowNode(StrategyNode):
@@ -31,6 +49,15 @@ class WindowNode(StrategyNode):
             preexisting_conditions=preexisting_conditions,
             nullable_concepts=nullable_concepts,
         )
+        nullable = {
+            a for p in self.parents for c in p.nullable_concepts for a in c.equivalent_addresses
+        }
+        held = {c.address for c in self.nullable_concepts}
+        self.nullable_concepts = self.nullable_concepts + [
+            c
+            for c in self.output_concepts
+            if c.address not in held and window_can_be_null(c, nullable)
+        ]
 
     def copy(self) -> "WindowNode":
         node = WindowNode(

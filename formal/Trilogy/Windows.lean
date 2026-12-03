@@ -379,4 +379,48 @@ theorem bare_direction_misplaces :
     let bare : Rendered := ⟨false, none, none⟩
     bare.placement sqlite = true ∧ bare.placement duckdb = false := by decide
 
+/-! ## A running aggregate is NULL where its frame's values all are
+
+`max(max(height)) over (order by min(height) desc nulls first)`: the first
+group's `max(height)` is NULL, so the running max is NULL on its row. FINAL
+paired two sides on that value with `=`, which drops a NULL key: the window
+claimed no NULL (`WindowNode` read only its parents' nullability). -/
+
+/-- The running `max` ignoring NULLs: NULL until a value arrives. -/
+def runMax : Option Int → List (Option Int) → List (Option Int)
+  | _, [] => []
+  | acc, x :: xs =>
+    let m := match acc, x with
+      | some a, some b => some (max a b)
+      | some a, none => some a
+      | none, b => b
+    m :: runMax m xs
+
+/-- A frame with a value is never NULL past it. -/
+theorem running_max_keeps_value (a : Int) (xs : List (Option Int)) :
+    ∀ m ∈ runMax (some a) xs, m.isSome := by
+  induction xs generalizing a with
+  | nil => simp [runMax]
+  | cons x xs ih =>
+    intro m hm
+    cases x with
+    | none =>
+      simp only [runMax, List.mem_cons] at hm
+      rcases hm with h | h
+      · simp [h]
+      · exact ih a m h
+    | some b =>
+      simp only [runMax, List.mem_cons] at hm
+      rcases hm with h | h
+      · simp [h]
+      · exact ih (max a b) m h
+
+/-- The first group's NULL value gives a NULL running max, and `=` pairs no
+row on it where `is not distinct from` pairs one. -/
+theorem running_max_null_first_row :
+    runMax none [none, some 7, some 3] = [none, some 7, some 7] ∧
+      ([(none : Option Int)].filter fun k => k.isSome && k == none).length = 0 ∧
+      ([(none : Option Int)].filter fun k => k == none).length = 1 := by
+  decide
+
 end Trilogy.Windows
