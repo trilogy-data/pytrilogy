@@ -42,10 +42,22 @@ Extent routing is now a decision, taken once, before any node is built.
    join (seam 56 of the audit).
 2. **Who owns each span.** Among the groups that expose the key, the most
    downstream wins: its rows have already absorbed everything upstream, so
-   routing extent there keeps one copy instead of one per branch. Ties break
-   toward the statement's own row stream over a scan the WHERE reads for
-   itself, then toward the group that owns the key as a member (the dimension
-   span) over one merely carrying it as a join column.
+   routing extent there keeps one copy instead of one per branch. Downstream
+   is the exposers' own order (how many of the other exposers a group reads),
+   not the size of its ancestry: two exposers neither reads are tied however
+   much else feeds either. Ties break toward the statement's own row stream
+   over a scan the WHERE reads for itself, then toward the group that owns the
+   key as a member (the dimension span) over one merely carrying it as a join
+   column, then toward a region domain over the row stream beside it. The id
+   only makes the order total: reversed, it moves no plan.
+   A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
+   a completion (`Keyspace.completion_kept_spans`: `notes` beside
+   `customers`). Owning one would complete the lookup's partial source against
+   the complete one, a CTE and a join, where FINAL can join the partial source
+   onto rows that already hold every member. A span only lookups expose has no
+   owner and is padded nowhere (`ExtentOwnership.unpadded`). The exclusion is
+   for completion-kept spans alone: a region with rows of its own still needs
+   its lookup to pad (seam 57 of the audit).
 3. **Keep the families together.** A group exposing *every* span takes them all.
    Split ownership manufactures the same member in two branches, and the FINAL
    merge can then only reunite them by pairing padding null-safely, which is the

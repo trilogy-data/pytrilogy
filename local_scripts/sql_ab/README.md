@@ -170,8 +170,10 @@ shape of each (a region with rows of its own, a region a completion keeps, a
 base-region completion), and which rank terms move its owner when each is
 switched off alone. A term no election moves decides no plan. Each record
 also lists the ranked spans no exposing group is downstream of every other
-exposer for (`without_a_downstream_exposer`): only there does the ancestor
-count, rather than the graph, pick the owner (seam 56).
+exposer for (`without_a_downstream_exposer`), and for each the incomparable
+exposers at the top (`incomparable`: derivation, depth, members held, how
+many exposers each reads, which one won). Since seam 57 the rank orders
+exposers by the ones they read, so these are the ties the later terms break.
 
 ```bash
 ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p election_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"

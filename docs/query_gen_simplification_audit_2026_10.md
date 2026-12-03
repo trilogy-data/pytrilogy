@@ -4366,6 +4366,61 @@ election, not the padded fallback.
       17 failures are the credential-bound BigQuery, Snowflake and GCS tests
       `main` fails. Fuzzer 540/540.
 
+57. **A lookup never owns a completion-kept span; the owner rank is
+    structural (landed; seam 1's third measured slice).**
+    - **Most downstream is the exposers' own order.** The rank's first term
+      counted a group's whole ancestry, so between two exposers neither reads
+      (seam 56's 647 spans, 554 now) the larger subtree won. It now counts
+      the other exposers a group reads. Over the 957 tests that rank an
+      election (suite census), no plan moves, so the ancestor count decided
+      no plan the exposer order does not.
+    - **The id was quietly load-bearing.** On a tie the election took the
+      larger id. Reversing it moved 10 plans (8 larger:
+      `join_matrix/test_outer_padding_null_not_a_value`,
+      `test_grainless_source_identity`, 4 dimension-chain laws). Each was a
+      region domain (`grp:...:extent:...`) against the row-stream ROOT
+      beside it, and `:extent:` sorts after `∅`. A domain holds the region's
+      own rows, so it now outranks the row stream (`bool(extent_spans)`), and
+      reversing the id moves no plan: it only makes the order total.
+    - **A lookup does not own a completion-kept span.** A region kept only by
+      a completion (`Keyspace.completion_kept_spans`: `notes ~cust_id` beside
+      `customers`) has no rows of its own: every one is a row of the complete
+      source. Elected owner of one, a ROOT group only FINAL reads (a lookup:
+      `note` by `cust_id`) completed its partial source against the complete
+      one (`customers LEFT JOIN notes`) before FINAL joined it, where FINAL
+      can left-join the bare `notes` onto rows that already hold every
+      customer. Such a group no longer counts as exposing the span
+      (`_without_completion_lookups`); a span only lookups expose has no
+      owner and is padded nowhere (`ExtentOwnership.unpadded`, in `spans`, so
+      every group is extent-free for it). `test_completion_lookup_owner` pins
+      the plan (red on `main`); the rule-soundness laws hold the rows.
+    - **What did not work, measured.** Over the 957 election tests:
+      completion-kept spans unelected (padded everywhere) grows 41 plans
+      (seam 56); suppressed everywhere fails 6 row laws (`trees LEFT JOIN`
+      the unnest turns INNER, the native-range build loses its complete
+      source); suppressed only in ROOT groups no row-stream group reads, and
+      permitted everywhere else, is row-correct but grows 2 dimension-chain
+      laws by FULL joins: two sibling aggregates both pad `model_code` and
+      FINAL reunites them null-safely, the duplicate manufacture the owner
+      exists to prevent. Excluding lookups for every span, not only the
+      completion-kept ones, fails 7 tests, among them
+      `test_completion_keeps_its_padding_beside_a_domain_on_its_span`: a
+      region with rows of its own needs its lookup to pad.
+    - **What it retires.** 50 ranking elections in 28 tests stop ranking
+      (1,666 to 1,616); the rest still rank, 1,373 of them a completion-kept
+      span. Each term switched off alone over the final code: exposer order
+      moves 1,306 elections, members held 214, the row stream 4.
+    - **What it moves.** Suite SQL capture (55,650 statements): 255 moved
+      keys under `-n 4`; re-captured single-process, 19 move. 12 are
+      rule-soundness plans of `where (returned = true) or (sum(amount) by
+      cust_id > 4) select note`, each smaller (8 to 6 CTEs, 4 to 3 joins);
+      one is `test_ungated_pushdown_cycles`, whose fixture now reads the
+      height through a scalar (read as a bare lookup, `heights` is
+      left-joined and the FULL join the cycle needs is gone); the rest are
+      temp names and the known-noisy tests. Suite: 55,378 passed; the 17
+      failures are the credential-bound BigQuery, Snowflake and GCS tests
+      `main` fails. Fuzzer 540/540.
+
 ## Gate used
 
 ```

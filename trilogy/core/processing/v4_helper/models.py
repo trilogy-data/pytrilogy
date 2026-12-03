@@ -107,10 +107,13 @@ class ExtentOwnership:
     # address -> the region domain group carrying it: on an extension row only
     # that group has the member's value
     carried: dict[str, str] = field(default_factory=dict)
+    # spans no group pads: a completion-kept span only lookups expose
+    # (`extent_ownership._without_completion_lookups`)
+    unpadded: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
-        return frozenset(self.owner_by_span)
+        return frozenset(self.owner_by_span) | self.unpadded
 
     def permitted_for(self, gid: str) -> frozenset[str]:
         return self.permitted.get(gid, frozenset())

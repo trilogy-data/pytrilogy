@@ -11,15 +11,19 @@ its own copy, and the FINAL assembly must either reunite copies null-safely or
 discard one through a plain equality.
 
 A region with a domain group of its own is owned by that domain
-(`DomainKind.OWN`). The ranking (most downstream, then the statement's own
-row stream, then membership, then joint coverage of every span) elects an
-owner for every other demanded span: a
-region whose domain has no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED),
-and a region kept only by a completion (a partial source beside the one
-holding all its rows), whose owner keeps the other branches' joins on solid
-keys. A base-region completion alone (`Keyspace.base_only_completes`: returns
-beside lines) has no owner: its padding keeps rows every branch already
-holds, so each branch pads it. It is the same judgment ``_cover_groups_for_mandatory``
+(`DomainKind.OWN`). The ranking (most downstream in the exposers' own order,
+then the statement's own row stream, then membership, then a region domain
+over the row stream beside it; a group exposing every span takes them all)
+elects an owner for every other demanded span: a region whose domain has no
+bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED), and a region kept only by a
+completion (a partial source beside the one holding all its rows), whose
+owner keeps the other branches' joins on solid keys. A lookup (a ROOT group
+only FINAL reads) never owns a completion-kept span, and a span only lookups
+expose is padded nowhere (`ExtentOwnership.unpadded`): FINAL joins the
+partial source onto rows that already hold every member. A base-region
+completion alone (`Keyspace.base_only_completes`: returns beside lines) has
+no owner: its padding keeps rows every branch already holds, so each branch
+pads it. It is the same judgment ``_cover_groups_for_mandatory``
 applies to already-built nodes. The cover consumes this result rather than
 re-deriving it, since a predicted election that diverges from the actual one
 leaves a contributor dangling at render time.
@@ -82,15 +86,20 @@ def elect_extent_owners(
 
     # Most downstream wins: its rows have already absorbed everything
     # upstream, so routing extent there keeps one copy rather than one per
-    # branch. Ties break toward the statement's own row stream over a scan
-    # the WHERE reads for itself (its rows reach the output only as a test),
-    # then the group that holds the key as a member or a key of its own over
-    # one passing it through, then on id for determinism.
+    # branch. Downstream is the exposers' own order (how many of them a group
+    # reads), not the size of its ancestry: two exposers neither reads tie,
+    # however much else feeds either. Ties break toward the statement's own
+    # row stream over a scan the WHERE reads for itself (its rows reach the
+    # output only as a test), then the group holding the key as a member or a
+    # key of its own over one passing it through, then a region domain over
+    # the row stream beside it: the domain holds the region's rows. The id
+    # only makes the order total; reversing it moves no plan.
     rank = {
         gid: (
-            len(nx.ancestors(group_graph, gid)),
+            len(nx.ancestors(group_graph, gid) & exposes.keys()),
             attrs[gid].depth_label not in NESTED_DEPTHS,
             len(owned & set(attrs[gid].members)),
+            bool(attrs[gid].extent_spans),
             gid,
         )
         for gid, owned in exposes.items()
@@ -122,6 +131,13 @@ def elect_extent_owners(
         - (domain_of_span.keys() - padded_elsewhere)
         - keyspace.base_only_completes
     )
+    # A lookup does not own a completion-kept span: its rows are the
+    # complete source's, which the groups it is looked up from already hold.
+    exposes = _without_completion_lookups(
+        exposes, group_graph, attrs, keyspace.completion_kept_spans
+    )
+    unpadded = elected - frozenset().union(*exposes.values())
+    elected -= unpadded
     owner_by_span: dict[str, str] = {}
     # A group exposing every elected span keeps the families together: split
     # ownership manufactures the same extension member in two branches, which
@@ -149,8 +165,34 @@ def elect_extent_owners(
         address: gid for gid in domains for address in attrs[gid].primary_members
     }
     return ExtentOwnership(
-        owner_by_span=owner_by_span, permitted=permitted, carried=carried
+        owner_by_span=owner_by_span,
+        permitted=permitted,
+        carried=carried,
+        unpadded=unpadded,
     )
+
+
+def _without_completion_lookups(
+    exposes: dict[str, frozenset[str]],
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    kept: frozenset[str],
+) -> dict[str, frozenset[str]]:
+    """`exposes`, less the completion-kept spans of each lookup: a ROOT group
+    only FINAL reads. Owning one would complete the lookup's partial source
+    against the complete one (`customers LEFT JOIN notes`) where FINAL joins
+    the partial source onto rows that already hold every member."""
+    out: dict[str, frozenset[str]] = {}
+    for gid, owned in exposes.items():
+        if (
+            kept & owned
+            and attrs[gid].derivation == Derivation.ROOT
+            and set(group_graph.successors(gid)) <= {FINAL_NODE_ID}
+        ):
+            owned = owned - kept
+        if owned:
+            out[gid] = owned
+    return out
 
 
 def _permit(permitted: dict[str, frozenset[str]], span: str, groups: set[str]) -> None:
