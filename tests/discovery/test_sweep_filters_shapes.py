@@ -1712,6 +1712,53 @@ SHAPES = [
         ),
         [("a1", "Acer", "A"), ("a3", "Quercus", "A"), ("b2", "Tilia", None)],
     ),
+    # a count the filter's rows carry pairs on its own grain
+    # (`delivered_value_pairs_on_its_grain`, 660832): A has three broadleafs
+    (
+        (
+            "select tree_id, (min(height) by tree_form) ? avg(height) by city,"
+            " tree_form > 0 as v0, count(tree_id) by city, tree_form as v2,"
+            " count(tree_id) as v3;"
+        ),
+        [
+            ("a1", 3, 3, 1),
+            ("a2", 3, 3, 1),
+            ("a3", 3, 3, 1),
+            ("a4", None, 1, 1),
+            ("b1", 3, 1, 1),
+            ("b2", 2, 1, 1),
+        ],
+    ),
+    # a derived key beside a filter at the total holds no city
+    # (`row_stream_beside_projected_parent`, 660213): no linden in A
+    (
+        (
+            "select coalesce(tree_form, 'none') as form0, tree_form ?"
+            " count_distinct(tag) by * > 3 as v0, city ? min(height) by city < 10"
+            " as v1;"
+        ),
+        [
+            ("broadleaf", None, "A"),
+            ("broadleaf", None, "B"),
+            ("linden", None, "B"),
+            ("none", None, "A"),
+        ],
+    ),
+    # a filter testing membership in a grouped set is not projected by it
+    # (691038): each city's form pairs only with its own trees
+    (
+        (
+            "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end"
+            " as fc, tree_form ? tree_form in (tree_form ? sum(height) by city"
+            " >= 10) as v0, count(tree_id) by city as v1;"
+        ),
+        [
+            ("A", "b", None, 4),
+            ("A", "o", None, 4),
+            ("B", "b", None, 2),
+            ("B", "o", None, 2),
+        ],
+    ),
 ]
 
 

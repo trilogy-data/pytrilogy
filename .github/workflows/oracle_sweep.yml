@@ -32,7 +32,7 @@ env:
   # The family and seeds whose records main publishes each night: the round's
   # current family, its whole swept range.
   RECORDS_FAMILY: filters
-  RECORDS_SEEDS: ${{ github.event_name == 'pull_request' && '0:1000' || '0:660000' }}
+  RECORDS_SEEDS: ${{ github.event_name == 'pull_request' && '0:1000' || '0:700000' }}
   RECORDS_SHARDS: ${{ github.event_name == 'pull_request' && '2' || '4' }}
 
 jobs:

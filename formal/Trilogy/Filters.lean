@@ -1614,4 +1614,51 @@ theorem set_rows_pass_an_or_gate :
     forms trees = [1, 2] ∧ forms kept = [2] := by
   decide
 
+/-- `select tree_id, (min(height) by tree_form) ? avg(height) by city,
+tree_form > 0 as v0, count(tree_id) by city, tree_form as v2, count(tree_id) as
+v3`: `v2` rides the `v0` filter's rows, which stand at `(city, tree_form)`, but
+FINAL paired them with the trees on `tree_form` and `v0` alone, so each of A's
+broadleafs met B's broadleaf count too and showed twice
+(`delivered_value_pairs_on_its_grain`, 660832). A filter delivering a grouped
+value now pairs on that value's grain. Trees are `(city, form)`; a tree's
+counts are read off the groups matching it. -/
+theorem delivered_value_pairs_on_its_grain :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 0), (0, 1), (1, 0), (1, 2)]
+    let groups := trees.eraseDups.map fun g => (g, (trees.filter (· == g)).length)
+    let onForm (t : Nat × Nat) := (groups.filter (·.1.2 == t.2)).map (·.2)
+    let onBoth (t : Nat × Nat) := (groups.filter (·.1 == t)).map (·.2)
+    onForm (0, 0) = [3, 1] ∧ onBoth (0, 0) = [3] := by
+  decide
+
+/-- `select coalesce(tree_form, 'none') as form0, tree_form ? count_distinct(tag)
+by * > 3 as v0, city ? min(height) by city < 10 as v1`: the `form0` step reads
+the `v0` filter, whose rows stand at `species` beside the total, so its rows
+hold no `city`. FINAL took it to carry `city` off its root parent and, finding
+no column, crossed every form with every city (`row_stream_beside_projected_parent`,
+660213): `linden` met A. A row stream beside such a parent is now projected
+to its grain, and a bridge pairs it with `v1`. Trees are `(city, species)`;
+`form` maps species to its form. -/
+theorem row_stream_beside_projected_parent :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let form (s : Nat) : Nat := if s ≤ 1 then 0 else s - 1
+    let forms := (trees.map fun t => form t.2).eraseDups
+    let cities := (trees.map (·.1)).eraseDups
+    let crossed := forms.flatMap fun f => cities.map fun c => (f, c)
+    let bridged := (trees.map fun t => (form t.2, t.1)).eraseDups
+    crossed.length = 6 ∧ bridged.length = 4 ∧ (2, 0) ∈ crossed ∧ (2, 0) ∉ bridged := by
+  decide
+
+/-- `select city, case ... end as fc, tree_form ? tree_form in (tree_form ?
+sum(height) by city >= 10) as v0, count(tree_id) by city as v1`: `v0` only tests
+membership in the grouped set, which pairs none of its rows with it, so they
+keep `city`. Taking them as projected to `species` paired the `fc` step with the
+rows on `species` alone and Acer, grown in both cities, met each city's rows
+twice (`membership_set_projects_no_rows`, 691038). Rows are `(city, species)`. -/
+theorem membership_set_projects_no_rows :
+    let rows : List (Nat × Nat) := [(0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let onSpecies := rows.flatMap fun r => (rows.filter (·.2 == r.2)).map fun s => (r, s)
+    let onBoth := rows.flatMap fun r => (rows.filter (· == r)).map fun s => (r, s)
+    onSpecies.length = 7 ∧ onBoth.length = 5 := by
+  decide
+
 end Trilogy.Filters
