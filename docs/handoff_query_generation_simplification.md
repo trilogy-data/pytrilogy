@@ -15,8 +15,11 @@ planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
 and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). Seam 56
-took base-region completions out of seam 1's owner election, and seam 57
-made the rank structural and took lookups out of completion-kept spans. A set of verdicts exists to stop them being re-opened.
+took base-region completions out of seam 1's owner election, seam 57
+made the rank structural and took lookups out of completion-kept spans, and
+seam 58 made the election a partial order (no step counts) and fixed a sum
+padded beside a domain reader. A set of verdicts exists to stop them being
+re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -340,15 +343,35 @@ every non-lookup group grows plans where two sibling aggregates both pad. So
 such a span needs one padder among the groups that are not lookups, and when
 those groups form a chain the exposer order picks it without a count.
 
-Next step: the 554 ranked spans where no exposer reads every other (346
-tests; mostly an aggregate beside an unnest or a ROOT, and twin ROOTs). There
-the row-stream and members terms decide. Members held is a count that moves
-214 elections and plans in `test_unnest_filter_laws`: what it stands for
-(the aggregate that holds the element's owner key over the unnest beside it)
-is the structural fact to name. Then the election is a partial order plus
-the joint rule, and a region leaf per bucketless domain (243 elections) is
-the remaining half. Measure with `election_census_plugin` (its
-`incomparable` records name each tie's exposers) before building anything.
+Seam 58 made the election a partial order (`_ExposerOrder`,
+`ELECTION_STEPS`). Downstream is inclusion of the exposers each group reads,
+members held is inclusion of the spans each holds, and a group that is or
+reads a region domain outranks one that does not. Nothing counts, and the id
+moves no plan (reversed: 21 elections, 0 plans). Each step and the joint rule
+still decide plans when dropped (downstream 1,311 elections, members 214,
+row stream 4, domain 1, the joint rule 9 plans, all larger). The domain
+step's one plan was a row bug: a per-flight sum beside `max(seats)` summed
+the padding's seats under a NULL flight (`test_extent_owner_partial_order`).
+
+What is left of seam 1:
+
+- **A per-flight group pads although it is extent-free.** Seed 29 of the
+  dimension-chain law, with an aircraft-less model and a flightless tail
+  added, sums both extension rows' seats (12) where `main` summed each one's
+  (5, 7) and the right answer is NULL (strict xfail
+  `test_a_sum_by_airport_sums_no_padding`). The `group(seats) by id` CTE
+  joins models FULL and flights LEFT under a scope extent-free for both
+  spans, and the sum joins it null-safely on `id`. Start there: why that
+  merge is not built extent-free. The dimension-chain law never draws an
+  extension row; giving it one (and an oracle for it) is the sweep that
+  found this.
+- **A region leaf per bucketless domain** (243 elections, 208 of them a
+  region with rows of its own: PADDED 86, BOUNDARY 61, ROW_STREAM 44,
+  RELATION 14). 28 are a ROW_STREAM region whose only exposer is its row
+  stream. `DomainKind` decides only whether a domain gets
+  a bucket today; naming the others' leaves needs it carried to the
+  election. Measure with `election_census_plugin` and the domain-kind
+  census before building anything.
 
 ## Closed: do not re-chase
 

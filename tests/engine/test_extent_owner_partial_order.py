@@ -83,3 +83,40 @@ def test_one_aggregate_pads_and_nothing_is_reunited():
     )[-1]
     assert "is not distinct from" not in sql
     assert "MATERIALIZED" not in sql
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the per-flight sum pairs a padded NULL flight null-safely with the"
+    " NULL flights of the other branch's extension rows (wrong on main too)",
+)
+def test_a_sum_by_airport_sums_no_padding():
+    """Dimension-chain seed 29, with an aircraft-less model and a flightless
+    tail added: their rows carry no flight, so they sum nothing, as the same
+    select without `max(seats)` shows."""
+    import random
+    import re
+
+    from tests.discovery.test_dimension_chain_oracle_laws import _draw
+
+    text, _ = _draw(random.Random(29))
+    text = text.replace(
+        " t(model_code, model_name, model_maker, seats) '''",
+        " t(model_code, model_name, model_maker, seats)"
+        " UNION ALL SELECT 'MX', 'A320', 'AIRBUS', 7 '''",
+    )
+    text = re.sub(
+        r"(t\(aircraft_id, tail_num, model_code\)) '''",
+        r"\1 UNION ALL SELECT 99, 'NX', 'M0' '''",
+        text,
+    )
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(text)
+    rows = executor.execute_text(
+        "select airport_name, tail_num, max(seats) as mx,"
+        " sum(group(seats) by id) as s;"
+    )[-1].fetchall()
+    extension = sorted(
+        (tuple(r) for r in rows if r[0] is None and r[1] in ("NX", None)), key=str
+    )
+    assert extension == [(None, "NX", 5, None), (None, None, 7, None)]

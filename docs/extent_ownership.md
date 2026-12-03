@@ -40,16 +40,20 @@ Extent routing is now a decision, taken once, before any node is built.
    completion is still elected: its owner keeps the other branches' joins on
    solid keys, and padding it everywhere grows about 40 plans by a CTE and a
    join (seam 56 of the audit).
-2. **Who owns each span.** Among the groups that expose the key, the most
-   downstream wins: its rows have already absorbed everything upstream, so
-   routing extent there keeps one copy instead of one per branch. Downstream
-   is the exposers' own order (how many of the other exposers a group reads),
-   not the size of its ancestry: two exposers neither reads are tied however
-   much else feeds either. Ties break toward the statement's own row stream
-   over a scan the WHERE reads for itself, then toward the group that owns the
-   key as a member (the dimension span) over one merely carrying it as a join
-   column, then toward a region domain over the row stream beside it. The id
-   only makes the order total: reversed, it moves no plan.
+2. **Who owns each span.** A partial order over the groups that expose the key
+   (`_ExposerOrder`), each step keeping the candidates it cannot tell apart
+   (`ELECTION_STEPS`). The most downstream wins: its rows have already absorbed
+   everything upstream, so routing extent there keeps one copy instead of one
+   per branch. Downstream is inclusion of the exposers each group reads, so a
+   group below another reads a strict subset of what the other reads, and two
+   groups reading incomparable sets tie however large either is. Ties break
+   toward the statement's own row stream over a scan the WHERE reads for
+   itself, then toward the group holding a superset of the spans as members
+   (the dimension span) over one merely carrying them as join columns, then
+   toward a group that is or reads a region domain: the domain holds the
+   region's rows, so what reads it has them already, and the aggregate beside
+   it pairs on solid keys. No step counts anything, and the id only makes the
+   order total: reversed, it moves no plan (seam 58 of the audit).
    A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
    a completion (`Keyspace.completion_kept_spans`: `notes` beside
    `customers`). Owning one would complete the lookup's partial source against

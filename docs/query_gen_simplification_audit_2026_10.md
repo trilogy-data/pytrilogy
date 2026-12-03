@@ -4421,6 +4421,64 @@ election, not the padded fallback.
       failures are the credential-bound BigQuery, Snowflake and GCS tests
       `main` fails. Fuzzer 540/540.
 
+58. **The extent owner election is a partial order (landed; seam 1's fourth
+    measured slice).**
+    - **No step counts.** Seam 57's rank was a tuple of two counts and three
+      flags. "Most downstream" counted the other exposers a group reads, and
+      "members held" counted the spans a group holds as members. Both are
+      now inclusions (`_ExposerOrder`, `ELECTION_STEPS`): a group is below
+      another when the exposers it reads are a strict subset of the other's,
+      and holds less when its member spans are a strict subset. Each step
+      keeps the candidates it cannot tell apart. Over the 932 election tests
+      (seam 57's census, re-taken on `main`) one election moves
+      (`test_gcat::test_case_key`, two sibling BASIC groups reading
+      incomparable exposer sets) and its SQL does not.
+    - **The count was not the fact.** A members step reduced to a flag fails
+      `test_completion_keeps_its_padding_beside_a_domain_on_its_span` (the
+      group holding `order_id` and `item_id` must beat the domain holding
+      `order_id` alone): inclusion is the fact. The downstream step dropped
+      to "a candidate no other reads" fails it too (the derived group reading
+      the row stream must beat the domain beside it, though neither reads
+      the other): inclusion of what each reads is the fact.
+    - **A group reading a region domain outranks one that does not.** Seam
+      57's domain step preferred the domain itself over the row stream beside
+      it. With the counts gone the id decided one plan again
+      (`test_dimension_chain_select_matches_raw_rows[532]`: two aggregates by
+      `tail_num`, the per-flight sum and `max(seats)`, read incomparable
+      exposers; the larger id was the sum). The step now prefers a group that
+      is or reads a domain (`domain_side`), and the id moves no plan
+      (reversed: 21 elections, 0 plans). 532 shrinks (1,994 to 1,838 chars):
+      the sum pairs on solid keys and FINAL left-joins it onto the domain
+      reader, where both branches padded and FINAL reunited them null-safely.
+    - **That was a row bug.** The law's draws give every tail a flight and
+      every model an aircraft, so no extension row reaches it. With an
+      aircraft-less model and a flightless tail, `main` sums the padding's
+      seats under a NULL flight when `max(seats)` is selected beside the sum
+      (`('N2', 2, 2)`, `(None, 5, 5)`), and NULL when it is not.
+      `test_extent_owner_partial_order` pins the rows (red on `main`, 4 of
+      5).
+    - **What it leaves (a lead).** The same sweep (the law's first 300 draws
+      with both extension rows added, two selects each, 600 queries) moves
+      one other answer, seed 29 with `airport_name`: `main` sums the
+      padding's seats (5, 7), and the branch pairs the two extension rows'
+      NULL flights null-safely and sums both (12). Both are wrong; the
+      select without `max(seats)` returns NULL on both trees. The per-flight
+      group (`group(seats) by id`) pads its own NULL flights although it is
+      extent-free for both spans, and the sum's join on `id` pairs them.
+      `test_a_sum_by_airport_sums_no_padding` is a strict xfail holding the
+      right rows.
+    - **What is left of the election.** 1,622 ranking elections in 931
+      tests: the downstream step moves 1,311 when dropped, members 214, the
+      row stream 4, the domain step 1, the joint rule 9 plans (all larger
+      without it). The 243 elections over bucketless region domains
+      (ROW_STREAM, BOUNDARY, RELATION, PADDED) are the half the order cannot
+      retire: 208 rank a span of a region with rows of its own (PADDED 86,
+      BOUNDARY 61, ROW_STREAM 44, RELATION 14), 28 of them a ROW_STREAM
+      region with one exposer, its row stream.
+    - **What it moves.** Election tests (932), SQL captured single-process
+      on both sides: one plan, the 532 pin. Suite SQL capture: see the PR.
+      Fuzzer: see the PR.
+
 ## Gate used
 
 ```
