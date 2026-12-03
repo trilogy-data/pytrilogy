@@ -81,6 +81,11 @@ def pytest_configure(config) -> None:
                             for s in ranked
                             if not _downstream_exposer(s, group_graph_, attrs)
                         ),
+                        "incomparable": [
+                            _incomparable(s, result, group_graph_, attrs, keyspace)
+                            for s in sorted(ranked)
+                            if not _downstream_exposer(s, group_graph_, attrs)
+                        ],
                     }
                 )
                 + "\n"
@@ -103,6 +108,38 @@ def _downstream_exposer(span: str, group_graph_, attrs) -> bool:
         if g != FINAL_NODE_ID and span in {*a.output_concepts, *a.members}
     }
     return any(exposers - {g} <= nx.ancestors(group_graph_, g) for g in exposers)
+
+
+def _incomparable(span, result, group_graph_, attrs, keyspace) -> dict:
+    from trilogy.core import graph as nx
+    from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
+
+    exposers = sorted(
+        g
+        for g, a in attrs.items()
+        if g != FINAL_NODE_ID and span in {*a.output_concepts, *a.members}
+    )
+    tops = [
+        g
+        for g in exposers
+        if not any(g in nx.ancestors(group_graph_, o) for o in exposers if o != g)
+    ]
+    return {
+        "span": span,
+        "shape": _shape(span, keyspace),
+        "owner": result.owner_by_span.get(span),
+        "tops": [
+            {
+                "gid": g,
+                "derivation": str(attrs[g].derivation),
+                "depth": str(attrs[g].depth_label),
+                "ancestors": len(nx.ancestors(group_graph_, g)),
+                "member": span in attrs[g].members,
+                "reads_final": FINAL_NODE_ID in group_graph_.successors(g),
+            }
+            for g in tops
+        ],
+    }
 
 
 def _ranked_spans(result, attrs, keyspace) -> set[str]:
