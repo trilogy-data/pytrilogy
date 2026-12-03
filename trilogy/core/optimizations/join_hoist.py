@@ -132,25 +132,35 @@ class JoinHoist(OptimizationRule):
         return [cte.condition]
 
     def _collect_referenced_addresses_excluding(
-        self, cte: CTE, exclude_candidates: list
+        self, cte: CTE, exclude_candidates: list, join: Join
     ) -> set[str]:
         """Addresses cte still consumes from any parent after the bundled
-        candidates are hypothetically removed.
+        candidates and the hoisted join are hypothetically removed.
 
         Renders cte so the check follows alias/lineage chains a shallow scan
         of ``output_columns`` would miss. The bundled candidates are
         temporarily stripped from ``cte.condition`` so their own references
-        are not counted as needed elsewhere.
+        are not counted as needed elsewhere. The join goes too: with it, a
+        filter's CASE reads as elided because the dim holds its predicate
+        (`filter_case_elided`), a proof the hoist takes away.
         """
         original_condition = cte.condition
+        original_joins = cte.joins
+        original_parents = cte.parent_ctes
         stripped_condition = original_condition
         for cand in exclude_candidates:
             stripped_condition = strip_condition_atom(stripped_condition, cand)
         cte.condition = stripped_condition
+        cte.joins = [j for j in original_joins if j is not join]
+        cte.parent_ctes = assume_unique(
+            [p for p in original_parents if p.name != join.right.name]
+        )
         try:
             used_map = render_cte_used_map(cte)
         finally:
             cte.condition = original_condition
+            cte.joins = original_joins
+            cte.parent_ctes = original_parents
         referenced: set[str] = set()
         for addrs in used_map.values():
             referenced.update(addrs)
@@ -279,7 +289,7 @@ class JoinHoist(OptimizationRule):
             if join_type is None:
                 continue
             needed_elsewhere = self._collect_referenced_addresses_excluding(
-                cte, bundled
+                cte, bundled, join
             )
             if filter_concepts & needed_elsewhere:
                 continue

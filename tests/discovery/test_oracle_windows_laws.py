@@ -396,6 +396,11 @@ FOUND_SEEDS = [
     42711,
     # open until 0.3.550: a window off the gate's keys reads gated rows
     3018, 58115,
+    # 60,000-100,000, fixed in 0.3.557 (each failed on main)
+    64811, 68068, 69734, 70909, 72573, 73666, 74617, 75819, 78170, 80344,
+    93708, 94633, 95949, 98766,
+    # open on main below 60,000, fixed in 0.3.557
+    18040, 43504, 47444,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
@@ -406,21 +411,28 @@ OPEN: dict[tuple[int, str], str | None] = {
     (10318, "summary"): "Could not resolve existence clause",
     (16181, "base"): "Missing source CTE",
     (16181, "summary"): "Missing source CTE",
-    (18040, "base"): None,
-    (18040, "summary"): None,
     (28981, "base"): "keyless join",
     (28981, "summary"): "keyless join",
     (34305, "base"): None,
     (34305, "summary"): None,
     (40037, "summary"): None,
-    (43504, "summary"): None,
-    (47444, "summary"): None,
     (51466, "base"): None,
     (51466, "summary"): None,
     (54409, "base"): None,
     (54409, "summary"): None,
     (58098, "base"): "Missing source CTE",
     (58098, "summary"): "Missing source CTE",
+    (66427, "summary"): "keyless join",
+    (67809, "base"): None,
+    (67809, "summary"): None,
+    (68226, "base"): "renders no column",
+    (68226, "summary"): "renders no column",
+    (73510, "base"): "keyless join",
+    (73510, "summary"): "keyless join",
+    (78937, "base"): "Could not resolve existence clause",
+    (78937, "summary"): None,
+    (95045, "base"): None,
+    (95045, "summary"): None,
 }
 
 
