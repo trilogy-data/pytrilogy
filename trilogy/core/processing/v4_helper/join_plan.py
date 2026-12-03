@@ -535,7 +535,21 @@ def root_carry_demand(
     if own and all(
         c.address in demand or _fd_determined(environment, own, c) for c in concepts
     ):
-        return own
+        # a sibling holding none of the own keys pairs on a key they look up
+        # (a species scan beside a rolled `tree_form`)
+        unpaired = frozenset().union(
+            *(
+                paired & demand
+                for other in cover
+                if other != gid
+                and not (
+                    paired := pins.get(other, frozenset())
+                    | _paired_grain(attrs[other])
+                )
+                & own
+            )
+        )
+        return own | (unpaired & strict_fd_closure(environment, own))
     return demand
 
 
