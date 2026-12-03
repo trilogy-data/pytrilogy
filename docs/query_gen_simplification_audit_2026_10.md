@@ -4476,9 +4476,15 @@ election, not the padded fallback.
       retire: 208 rank a span of a region with rows of its own (PADDED 86,
       BOUNDARY 61, ROW_STREAM 44, RELATION 14), 28 of them a ROW_STREAM
       region with one exposer, its row stream.
-    - **What it moves.** Election tests (932), SQL captured single-process
-      on both sides: one plan, the 532 pin. Suite SQL capture: see the PR.
-      Fuzzer: see the PR.
+    - **What it moves.** Suite SQL capture (55,650 statements): 455 moved
+      keys under `-n 4`; re-captured single-process on both sides, 33 move,
+      and one is a plan: the 532 pin, smaller. The rest keep their size
+      (temp names and paths in the fixed-value lifecycle laws and
+      `test_unbuilt_sources`) or are the known-noisy tests. The one LARGER
+      key under `-n 4` (`test_oracle_sweep_laws[231-summary]`) does not move
+      single-process. Suite: 55,383 passed; the 17 failures are the
+      credential-bound BigQuery, Snowflake and GCS tests `main` fails.
+      Fuzzer 540/540.
 
 ## Gate used
 
