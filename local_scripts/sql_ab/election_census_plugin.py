@@ -23,11 +23,12 @@ import pytest
 
 _current: list[str] = [""]
 
-# rank is (ancestors, own row stream, members held, gid)
+# rank is (exposers read, own row stream, members held, a domain, gid)
 ABLATIONS = {
     "no_downstream": lambda r: (0, *r[1:]),
     "no_row_stream": lambda r: (r[0], True, *r[2:]),
-    "no_members": lambda r: (r[0], r[1], 0, r[3]),
+    "no_members": lambda r: (*r[:2], 0, *r[3:]),
+    "no_domain": lambda r: (*r[:3], False, r[4]),
 }
 
 
@@ -134,6 +135,7 @@ def _incomparable(span, result, group_graph_, attrs, keyspace) -> dict:
                 "derivation": str(attrs[g].derivation),
                 "depth": str(attrs[g].depth_label),
                 "ancestors": len(nx.ancestors(group_graph_, g)),
+                "reads_exposers": len(nx.ancestors(group_graph_, g) & set(exposers)),
                 "member": span in attrs[g].members,
                 "reads_final": FINAL_NODE_ID in group_graph_.successors(g),
             }

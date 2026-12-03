@@ -32,13 +32,16 @@ QUERY = "select tree_id, height_m, genus where tree_id is not null;"
 
 # A NULL key on the heights side keeps its join FULL, so the WHERE reads the
 # coalesced tree_id and survives at the final CTE for pushdown to re-offer.
+# Read as a bare lookup, heights is left-joined onto the trees (seam 57), so
+# the height is read through a scalar.
 NULL_KEYED_SCANS = PARTIAL_SCANS.replace("tree_id: ~tree_id", "tree_id: ~?tree_id")
+SCALED_QUERY = "select tree_id, height_m * 2 -> h2, genus where tree_id is not null;"
 
 
-def _sql(model: str = PARTIAL_SCANS) -> str:
+def _sql(model: str = PARTIAL_SCANS, query: str = QUERY) -> str:
     env = Environment()
     env.parse(model)
-    return Dialects.DUCK_DB.default_executor(environment=env).generate_sql(QUERY)[-1]
+    return Dialects.DUCK_DB.default_executor(environment=env).generate_sql(query)[-1]
 
 
 def _ungate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,7 +76,7 @@ def test_ungated_pushdown_cycles(
     _ungate(monkeypatch)
     monkeypatch.setattr(CONFIG.optimizations, "enforce_fixpoint_contract", False)
     with caplog.at_level(logging.WARNING):
-        _sql(NULL_KEYED_SCANS)
+        _sql(NULL_KEYED_SCANS, SCALED_QUERY)
     assert "MAX_OPTIMIZATION_PASSES" in caplog.text
 
 
