@@ -4463,8 +4463,9 @@ election, not the padded fallback.
       padding's seats (5, 7), and the branch pairs the two extension rows'
       NULL flights null-safely and sums both (12). Both are wrong; the
       select without `max(seats)` returns NULL on both trees. The per-flight
-      group (`group(seats) by id`) pads its own NULL flights although it is
-      extent-free for both spans, and the sum's join on `id` pairs them.
+      group (`group(seats) by id`) is extent-free for both spans but reads the
+      ROOT group's re-source, built under the ROOT's scope, which may pad;
+      the sum's join on `id` then pairs the NULL flights null-safely.
       `test_a_sum_by_airport_sums_no_padding` is a strict xfail holding the
       right rows.
     - **What is left of the election.** 1,622 ranking elections in 931

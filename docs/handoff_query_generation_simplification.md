@@ -359,10 +359,15 @@ What is left of seam 1:
   dimension-chain law, with an aircraft-less model and a flightless tail
   added, sums both extension rows' seats (12) where `main` summed each one's
   (5, 7) and the right answer is NULL (strict xfail
-  `test_a_sum_by_airport_sums_no_padding`). The `group(seats) by id` CTE
-  joins models FULL and flights LEFT under a scope extent-free for both
-  spans, and the sum joins it null-safely on `id`. Start there: why that
-  merge is not built extent-free. The dimension-chain law never draws an
+  `test_a_sum_by_airport_sums_no_padding`). The `group(seats) by id` group
+  is built extent-free for both spans, but its parent is the ROOT group's
+  re-source, built under the ROOT's own scope (`strategy_builder`: "a solid
+  root re-sources under its group's own scope"), and the ROOT may pad (it
+  feeds the owner). So the group holds NULL-flight rows, and the extent-free
+  sum joins them on `id` null-safely, though `id` is `padded_by` the spans on
+  both sides (so `_side_facts` drops it from the nullable keys). Start with
+  what makes that pair null-safe, then whether a re-source an extent-free
+  group reads should be built under the reader's scope. The dimension-chain law never draws an
   extension row; giving it one (and an oracle for it) is the sweep that
   found this.
 - **A region leaf per bucketless domain** (243 elections, 208 of them a
