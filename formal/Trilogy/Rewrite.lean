@@ -48,6 +48,10 @@ counterexample showing the guard is needed.
   table lacks.
 - `grouped_filter_fans_out`: a filtered value computed per row and grouped
   with its keys splits a key into a value group and a NULL group.
+- `case_elided_exact`, `hoist_takes_elision_proof`: a filter's CASE renders
+  as its content when a parent holds its predicate on every row; `JoinHoist`
+  moving that parent's join away takes the proof with it, so the child still
+  reads the dim column the CASE tests.
 - `alias_free`, `alias_shadowed`: a HAVING names a SELECT alias, but a FROM
   column of the same name binds first, so the alias is safe only where every
   FROM column is known (`base._having_aliases`).
@@ -734,6 +738,29 @@ theorem moved_membership_reads_its_set :
     let set : List Nat := [1]
     (rows.filter fun k => set.contains k).length = 1 ∧
       (rows.filter fun k => rows.contains k).length = 2 := by
+  decide
+
+/-! ## A dim join hoisted out of a filter's CTE (`JoinHoist`) -/
+
+/-- `x ? form = b` read per row: the content where the predicate holds. -/
+def caseOn (b : Nat) (r : Option Nat × Option Int) : Option Int :=
+  if r.1 == some b then r.2 else none
+
+/-- Every row passes the predicate (an INNER parent holds it), so the CASE is
+its content and renders bare (`filter_case_elided`). -/
+theorem case_elided_exact (b : Nat) (rows : List (Option Nat × Option Int))
+    (h : ∀ r ∈ rows, r.1 = some b) : rows.map (caseOn b) = rows.map (·.2) := by
+  apply List.map_congr_left
+  intro r hr
+  simp [caseOn, h r hr]
+
+/-- The hoist moves the dim join, and with it the column the CASE reads and
+the proof that elided it: the child still reads `form`, absent here (NULL),
+and the CASE turns 3 into NULL. Asking which dim columns the child reads must
+render it without the join, not only without the predicate (seam 49's
+regression, the nightly's 131421). -/
+theorem hoist_takes_elision_proof :
+    caseOn 1 (some 1, some 3) = some 3 ∧ caseOn 1 (none, some 3) = none := by
   decide
 
 end Trilogy.Rewrite
