@@ -3455,9 +3455,12 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   <select>` and reads it back: a select of its columns, aggregates and ranks
   grouped by them, a WHERE over `r.` columns with `by` and `by *` gates, a
   HAVING, an order and a limit, or a base select testing `x [not] in r.c`
-  (`Rowsets.lean`). On main seeds 0-300 failed 13% of queries. Over 0-3,000
-  (6,000 queries) the round fixes ROUND_FIXED and breaks none; the six other
-  families are unchanged over 0-1,500.
+  (`Rowsets.lean`). On main seeds 0-3,000 (6,000 queries) hold 62 wrong
+  answers and 712 raises, most a RecursionError through a set feeder. The
+  round fixes 756 (56 wrong answers, 700 raises) and breaks none: 1210, a
+  recursion on main, now reaches the `windows` family's open 1210. Of the
+  queries right on both sides, 17 on the summary model stop reading it with
+  no more scans, 278 plans join less and 10 more.
   - A rowset `limit` with no `order by` was dropped by the passthrough fold,
     so `count(r.species)` over `limit 1` read 4
     (`Rowsets.limit_dropped_counts_all`).

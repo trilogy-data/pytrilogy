@@ -20,7 +20,7 @@ History lives elsewhere, so this file stays short:
 of those selects as `with r as <select>`, read back as a table) to 3,000; the
 PR of each round holds its sweep totals. `filters` and `windows` are nearly
 spent (9 and 15 failing queries per 80,000 on main). `rowsets` is young:
-3,000 seeds hold 20 failing queries of 6,000 after 0.3.559, all in the
+3,000 seeds hold 18 failing queries of 6,000 after 0.3.559 (774 on main), all in the
 leads of area 4c bar the `windows` seed it wraps (1210), so sweep it on once
 those are fixed. `expressions` 8628 raises on the summary model on main (area 1).
 
