@@ -31,18 +31,19 @@ and drop, or with `?trace=<url>` when served.
 
 | phase | one step per | shows |
 |---|---|---|
-| `request` | plan | the requested concepts (purpose, derivation, keys, lineage), the WHERE, the span scope entering the plan, every datasource with its `~`/`?` columns |
+| `request` | plan | the requested concepts (purpose, derivation, keys, lineage), the WHERE, the span scope entering the plan, every datasource with its `~`/`?` columns, the elected partial sources; a `summary roots fallback` step when a plan over summary roots built nothing (the roots dropped, and why it failed) |
 | `concept_graph` | plan | the concept DAG: nodes colored by depth label, edges by kind (lineage / constraint / existence / relation) |
-| `keyspace` | plan | the regions (present keys, spans, own rows, witnesses, reach, completions, emptied-by), the outputs × regions matrix (defined / carried / absent), demanded and in-play spans, families, span reach |
+| `keyspace` | plan | the regions (present keys, spans, own rows, witnesses, reach and own reach, completions, emptied-by, filtered), the outputs × regions matrix (defined / carried / absent), demanded and in-play spans, value-null spans, axis arms, null-on-padding, families, span reach |
 | `grouping` | grouping pass | the buckets after assignment, then after each decision of the root partition (existence-only roots, region domains, entity clusters, condition scans), each bucket with the reason it is sourced apart, and on the region step where each demanded region's rows come from (own bucket, row stream, rowset boundary, relation, padded plan), then the carried-only row streams split; each card diffed against the previous pass (added / changed / removed, member-level); then the condition placements (atom, hosts, reason) |
-| `group_graph` | group-graph pass | the group DAG after materialization, after FINAL + concept sets + regraft, and after conditions + phases + contracts + extent owners; nodes and edges diffed against the previous pass; region domains outlined |
+| `group_graph` | group-graph pass | the group DAG after each pass: materialized, FINAL added, concept sets / window folds / grouping providers elected and projections placed, folds absorbed, sources regrafted, conditions injected, then phases + contracts + extent owners; and before the build, the build plan (order, inline folds, aggregate inputs, FINAL cover, bridges). Each is diffed against the previous pass, what a pass elected is listed above the graph, and region domains are outlined |
 | `source` | source request | the network search (candidates × terminals binding table with the chosen cover, cost axes, assignments, join keys, partial terminals, completions) and the planned node for each `plan_source` call with its span scope |
-| `node` | built group | the group's outputs, needed set, atoms injected, parent groups, join keys, the span scope during the build, and the node tree |
+| `node` | built group | the group's outputs, needed set, atoms injected, parent groups, join keys, the span scope during the build, and the node tree (merges with their planned pairs, lookups and gates); a filter rebuilt to be read as a value is marked `value form` |
 | `join` | join typed | one `get_join_type` decision: the two sides, connecting keys, the sides already joined, the resulting type, the rule that decided it (`full_join_keys`, `region_contract`, `extent_free`, `partial_domain`, `rollup_padding`, `nullable`), both sides' `SideFacts` and the merge-wide `JoinFacts` |
-| `final` | plan | the FINAL contract, the extent ownership, the built groups and the assembled tree |
-| `strategy` | plan | the plan's returned node |
+| `final` | plan | the FINAL contract, the extent ownership, the built groups and the assembled tree, then the tree as published (passthroughs elided, existence wired); a union, rollup or multiselect's arms, planned apart, as stitched |
+| `strategy` | plan | the plan's returned node, or why it built nothing |
 | `resolve` | statement | the resolved `QueryDatasource` tree: every join with its type and pairs, `region_spans`, `zero_filled`, `extent_free_spans` |
 | `ctes` | before / after optimization | every CTE with outputs, parents, joins, WHERE, GROUP BY; after optimization each has its rendered SQL |
+| `domain` | statement | the domain graph the optimizer narrows joins with: its edges, functional dependencies, canonical map and the merge map with the statement's labels |
 | `optimizer` | optimization phase | the rule, its loop count, and its effect on the CTE list: CTEs added, CTEs removed (merged into another, or swept), and per CTE the fields that changed (before / after); the step's time is the phase's |
 | `sql` | statement | the compiled statement and, with `--rows`, the result |
 
@@ -114,3 +115,7 @@ not move a plan.
   `rowset_region.preql` (the same model through a rowset: a nested plan and a
   rowset witness). Generated `*.trace.*` files are git-ignored.
 - Guards: `tests/core/processing/test_plan_trace.py`, `test_plan_trace_diff.py`.
+  `test_serializers_cover_every_planner_field` fails when a planner model
+  (keyspace, region, span scope, merge node, query datasource, CTE) gains a
+  field its hand-written serializer does not record: trace it, or list it in
+  `_UNTRACED` with the reason.

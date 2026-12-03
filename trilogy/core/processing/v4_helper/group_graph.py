@@ -16,7 +16,7 @@ single bucket). No derivation is privileged in the orchestrator.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
@@ -2628,11 +2628,27 @@ def build_group_graph(
     # land on it (no pre-final group can host one); `_color_phases` then colors
     # its merge edges along with the rest.
     _add_final_node(group_graph, group_edges, attrs, buckets, mandatory_list)
+    trace_group_graph("FINAL added", group_graph, group_edges, attrs)
     sets = _concept_sets(group_graph, group_edges, attrs, buckets, demand)
     folds = _elect_folds(group_graph, group_edges, attrs, sets, concept_attrs)
     grouping = _elect_grouping_providers(group_graph, attrs, sets, environment, folds)
     placed = _place_projections(group_graph, group_edges, attrs, buckets, grouping)
+    trace_group_graph(
+        "concept sets stated, window folds and grouping providers elected,"
+        " projections placed",
+        group_graph,
+        group_edges,
+        attrs,
+        {
+            "concept sets": sets,
+            "window folds": folds,
+            "grouping providers": grouping,
+            "projections placed": placed,
+        },
+    )
     _fold_groups(group_graph, group_edges, attrs, buckets, folds)
+    if folds:
+        trace_group_graph("window folds absorbed", group_graph, group_edges, attrs)
     _apply_reads(
         group_graph,
         group_edges,
@@ -2643,12 +2659,7 @@ def build_group_graph(
         environment,
         placed,
     )
-    trace_group_graph(
-        "FINAL added, concept sets stated, sources regrafted",
-        group_graph,
-        group_edges,
-        attrs,
-    )
+    trace_group_graph("sources regrafted", group_graph, group_edges, attrs)
     condition_group_ids = _inject_conditions(
         group_graph,
         group_edges,
@@ -2669,6 +2680,13 @@ def build_group_graph(
         concept_attrs,
         [_scan_columns(ds, environment) for ds in datasources],
     )
+    trace_group_graph(
+        "conditions injected",
+        group_graph,
+        group_edges,
+        attrs,
+        {"condition groups": condition_group_ids},
+    )
     _color_phases(group_graph, group_edges, condition_group_ids)
     _write_concept_sets(
         attrs,
@@ -2683,7 +2701,7 @@ def build_group_graph(
         group_graph, attrs, keyspace, relation_only=demand.relation_only
     )
     trace_group_graph(
-        "conditions injected, phases colored, contracts and extent owners set",
+        "phases colored, concept sets written, contracts and extent owners set",
         group_graph,
         group_edges,
         attrs,
@@ -2697,12 +2715,16 @@ def trace_group_graph(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
+    elections: Mapping[str, object] | None = None,
 ) -> None:
     if plan_trace.active():
         plan_trace.record(
             title,
             plan_trace.GroupGraphStep(
-                graph=plan_trace.graph(group_graph, group_edges, attrs)
+                graph=plan_trace.graph(group_graph, group_edges, attrs),
+                elections={
+                    k: plan_trace.jsonable(v) for k, v in (elections or {}).items()
+                },
             ),
         )
 
