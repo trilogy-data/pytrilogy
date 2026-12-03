@@ -15,7 +15,8 @@ planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
 with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
 and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). Seam 56
-took base-region completions out of seam 1's owner election. A set of verdicts exists to stop them being re-opened.
+took base-region completions out of seam 1's owner election, and seam 57
+made the rank structural and took lookups out of completion-kept spans. A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -290,7 +291,8 @@ The one large item left: about 2,100 lines across `region_domains.py`,
 ranked owner election (`elect_extent_owners`) is what blocks it. Seam 55
 re-measured it over the whole suite, laws included:
 
-- 2,175 elections (1,183 tests) rank an owner for some span.
+- 2,175 elections (1,183 tests) rank an owner for some span (1,616 after
+  seams 56 and 57).
 - 1,932 of them (997 tests) rank only **completions**: a span of an
   extension region a completion alone keeps, or of the base region
   (`returns` beside `lines`). They have no rows of their own, so a region
@@ -321,16 +323,32 @@ stream over a WHERE scan, for rows; members held, for plan size in
 `test_unnest_filter_laws`), and so does the joint rule. The exposed-span count
 decided none and is gone.
 
-Next step: decide what a region kept only by a completion owns. Its rows
-are rows of the complete source too, so the plan-size cost of padding it
-everywhere (seam 56's 41 plans) is the thing to explain: the owner reunites
-once where every branch would otherwise pad and pair. The candidate leaf is
-still the complete source (`Completion` has the partial source; the region's
-`witnesses` name the complete ones). Separately, for 647 ranked spans no
-exposing group reads every other, and the ancestor count picks among
-incomparable groups; a structural rule for those (`without_a_downstream_exposer`
-in `local_scripts/sql_ab/election_census_plugin.py`) is what would retire the
-count. Measure with that plugin before building anything.
+Seam 57 made the rank structural. "Most downstream" is the exposers' own
+order (how many other exposers a group reads), not its ancestor count. A
+region domain outranks the row stream beside it, so the id decides no plan
+(reversed, it moves none). A lookup (a ROOT group only FINAL reads) no longer
+owns a completion-kept span (`Keyspace.completion_kept_spans`): it completed
+its partial source against the complete one, where FINAL left-joins the bare
+partial source. A span only lookups expose is padded nowhere
+(`ExtentOwnership.unpadded`). 50 elections stop ranking; 1,616 still do,
+1,373 of them a completion-kept span.
+
+What is measured about the rest of the completion-kept spans (seam 57's
+"What did not work"): padding them everywhere grows 41 plans; suppressing
+them everywhere loses rows (a row-stream merge stops padding); permitting
+every non-lookup group grows plans where two sibling aggregates both pad. So
+such a span needs one padder among the groups that are not lookups, and when
+those groups form a chain the exposer order picks it without a count.
+
+Next step: the 554 ranked spans where no exposer reads every other (346
+tests; mostly an aggregate beside an unnest or a ROOT, and twin ROOTs). There
+the row-stream and members terms decide. Members held is a count that moves
+214 elections and plans in `test_unnest_filter_laws`: what it stands for
+(the aggregate that holds the element's owner key over the unnest beside it)
+is the structural fact to name. Then the election is a partial order plus
+the joint rule, and a region leaf per bucketless domain (243 elections) is
+the remaining half. Measure with `election_census_plugin` (its
+`incomparable` records name each tie's exposers) before building anything.
 
 ## Closed: do not re-chase
 
