@@ -82,13 +82,15 @@ def elect_extent_owners(
 
     # Most downstream wins: its rows have already absorbed everything
     # upstream, so routing extent there keeps one copy rather than one per
-    # branch. Ties break toward the statement's own row stream over a scan
+    # branch. Downstream is the exposers' own order (how many of them it
+    # reads), not the size of its ancestry: two exposers neither reads are
+    # tied, however much else feeds either. Ties break toward the statement's own row stream over a scan
     # the WHERE reads for itself (its rows reach the output only as a test),
     # then the group that holds the key as a member or a key of its own over
     # one passing it through, then on id for determinism.
     rank = {
         gid: (
-            len(nx.ancestors(group_graph, gid)),
+            len(nx.ancestors(group_graph, gid) & exposes.keys()),
             attrs[gid].depth_label not in NESTED_DEPTHS,
             len(owned & set(attrs[gid].members)),
             gid,
