@@ -89,6 +89,8 @@ _READ_APIS = frozenset(
         "fetchdf",
         "fetchnumpy",
         "fetch_arrow_table",
+        "to_arrow_table",
+        "to_arrow_reader",
         "fetch_df",
         "df",
         "pl",

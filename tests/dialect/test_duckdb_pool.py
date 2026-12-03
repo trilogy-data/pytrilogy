@@ -160,6 +160,16 @@ def test_an_unknown_python_api_rereads_state():
     connection.close()
 
 
+def test_arrow_reads_do_not_reread_state():
+    connection = duckdb_pool.connect()
+    connection.execute("SELECT 1 AS x")
+    assert connection.to_arrow_table().num_rows == 1
+    connection.execute("SELECT 1 AS x")
+    assert connection.to_arrow_reader().read_all().num_rows == 1
+    assert not connection._tainted[1]
+    connection.close()
+
+
 def test_a_cursor_reads_through_to_its_connection():
     connection = duckdb_pool.connect()
     cursor = connection.cursor()

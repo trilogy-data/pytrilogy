@@ -92,7 +92,7 @@ report = ["markdown", "altair", "pandas", "vl-convert-python", "playwright"]
 # duckdb.py), with the `vgi` crate in crates/trilogy-io and
 # tests/modeling/vgi_http/weather_worker: bump them all together. The pinned
 # build is published per haybarn engine, hence the haybarn upper bound.
-vgi = ["haybarn>=1.5.6rc1,<1.5.7", "vgi-python>=0.47,<0.48; python_version >= '3.13'"]
+vgi = ["haybarn>=2.0.1rc3,<2.0.2", "vgi-python>=0.55.2,<0.56; python_version >= '3.13'"]
 
 
 [tool.setuptools.dynamic]

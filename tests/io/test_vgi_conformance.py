@@ -54,7 +54,7 @@ def attach(argv: list[str]):
 def served(con, args: list[str]) -> list[dict]:
     sql_args = shlex.join(args).replace("'", "''")
     query = f"SELECT * FROM src.main.source('{sql_args}')"
-    return con.execute(query).to_arrow_table().to_pylist()
+    return con.sql(query).to_arrow_table().to_pylist()
 
 
 @pytest.fixture(scope="module")
