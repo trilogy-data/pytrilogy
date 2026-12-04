@@ -37,7 +37,7 @@ from typing import Any
 from weakref import ReferenceType, ref
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose
-from trilogy.core.models.author import _reads_bare_aggregate
+from trilogy.core.models.author import RowsetItem, _reads_bare_aggregate
 from trilogy.core.union_find import find
 
 
@@ -1090,11 +1090,13 @@ def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
     return frozenset(out - {concept.address})
 
 
-def _bare_value(concept: Any, environment: Any) -> bool:
-    """`max(x) - max(x) by k`: the bare aggregate is read at whatever select
-    grain the expression lands in, so `k` determines no value of it."""
+def _bare_value(concept: Any, environment: Any, read_back: set[str]) -> bool:
+    """`max(x) - max(x) by k` read back from a rowset: the bare aggregate was
+    read at the body's grain, so `k` determines no value of it. A select
+    computes it at its own grain and never reads the FD."""
     return (
-        concept.derivation == Derivation.BASIC
+        concept.address in read_back
+        and concept.derivation == Derivation.BASIC
         and concept.lineage is not None
         and _reads_bare_aggregate(concept.lineage, environment)
     )
@@ -1102,9 +1104,13 @@ def _bare_value(concept: Any, environment: Any) -> bool:
 
 def mint_fd_edges(environment: Any) -> list[FDEdge]:
     out: list[FDEdge] = []
-    for concept in _unique_concepts(environment):
+    concepts = list(_unique_concepts(environment))
+    read_back = {
+        c.lineage.content.address for c in concepts if isinstance(c.lineage, RowsetItem)
+    }
+    for concept in concepts:
         keys = concept.keys or derived_key_inputs(concept, environment.concepts)
-        if keys and not _bare_value(concept, environment):
+        if keys and not _bare_value(concept, environment, read_back):
             out.append(
                 FDEdge(
                     determinants=frozenset(keys),
