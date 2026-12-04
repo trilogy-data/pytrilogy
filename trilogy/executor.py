@@ -289,6 +289,7 @@ class Executor:
         chart_theme: str | None = None,
         datasource_transform: Callable[[Datasource], None] | None = None,
         query_timeout: float | None = None,
+        parquet_options: Mapping[str, StorageValue] | None = None,
     ):
 
         self.dialect: Dialects = dialect
@@ -307,6 +308,9 @@ class Executor:
         self.hooks = hooks
         self.config = config
         self.staging = staging or StagingConfig()
+        # Project-wide parquet write options (trilogy.toml [parquet]); a
+        # datasource's own `storage (...)` wins key by key.
+        self.parquet_options = dict(parquet_options or {})
         # default theme for chart copy output (from trilogy.toml [report].theme);
         # a per-statement copy (theme=...) overrides it
         self.chart_theme = chart_theme
@@ -1272,7 +1276,7 @@ class Executor:
                 check_gcs_write_credentials()
 
             format_options = _copy_format_options(
-                query.target_type, datasource.storage if datasource else None
+                query.target_type, self._write_storage(query)
             )
             # The staged path is already the safety copy, so DuckDB's own
             # tmp_-and-rename step (on by default over an existing file) is
@@ -1298,6 +1302,12 @@ class Executor:
             ["query"],
         )
 
+    def _write_storage(self, query: ProcessedCopyStatement) -> dict[str, StorageValue]:
+        own = query.datasource.storage if query.datasource else {}
+        if query.target_type != IOType.PARQUET:
+            return dict(own)
+        return {**self.parquet_options, **own}
+
     def _copy_client_side(
         self,
         sql: str,
@@ -1318,7 +1328,7 @@ class Executor:
         assert result is not None, "a select always returns a result set"
         columns = list(result.keys())
         rows = result.fetchall()
-        storage = query.datasource.storage if query.datasource else None
+        storage = self._write_storage(query)
         with staged_write(target, self._swap_staging_root()) as staged:
             write_rows(staged, query.target_type, columns, rows, storage)
             if verify is not None:

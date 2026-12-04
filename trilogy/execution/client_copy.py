@@ -40,6 +40,30 @@ def _arrow_table(columns: Sequence[str], rows: Sequence[Sequence[Any]]) -> Any:
     )
 
 
+# DuckDB's names for the codecs pyarrow spells differently.
+_PYARROW_CODECS = {"uncompressed": "none", "lz4_raw": "lz4"}
+
+
+def pyarrow_parquet_options(
+    storage: Mapping[str, StorageValue] | None,
+) -> dict[str, Any]:
+    """Translate parquet storage options (DuckDB `COPY` names) into
+    `pyarrow.parquet.write_table` arguments."""
+    options: dict[str, Any] = {}
+    for key, value in (storage or {}).items():
+        if key == "parquet_version":
+            # DuckDB's V2 is the v2 data page with its newer encodings.
+            options["data_page_version"] = (
+                "2.0" if str(value).lower() == "v2" else "1.0"
+            )
+        elif key == "compression":
+            codec = str(value).lower()
+            options["compression"] = _PYARROW_CODECS.get(codec, codec)
+        else:
+            options[key] = value
+    return options
+
+
 def write_rows(
     path: str,
     target_type: IOType,
@@ -61,6 +85,8 @@ def write_rows(
     if target_type == IOType.PARQUET:
         from pyarrow import parquet
 
-        parquet.write_table(_arrow_table(columns, rows), path, **dict(storage or {}))
+        parquet.write_table(
+            _arrow_table(columns, rows), path, **pyarrow_parquet_options(storage)
+        )
         return
     raise NotImplementedError(f"Unsupported IO Type {target_type}")

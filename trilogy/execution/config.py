@@ -8,7 +8,13 @@ from typing import Any
 
 from trilogy.ai.enums import Provider
 from trilogy.constants import REMOTE_PREFIXES, logger
+from trilogy.core.enums import AddressType
 from trilogy.core.exceptions import ConfigurationException
+from trilogy.core.models.datasource import (
+    STORAGE_OPTIONS,
+    StorageValue,
+    check_storage_options,
+)
 from trilogy.dialect import (
     BigQueryConfig,
     DatabricksConfig,
@@ -223,6 +229,8 @@ class RuntimeConfig:
     import_paths: list[Path] = field(default_factory=list)
     # registry home for deployment environments (trilogy env ...); default ~/.trilogy
     environments_home: Path | None = None
+    # project-wide parquet write options ([parquet]); keys as in `storage (...)`
+    parquet: dict[str, StorageValue] = field(default_factory=dict)
 
 
 # Schema of known fields. `[engine.config]` is intentionally omitted (validated
@@ -243,6 +251,7 @@ _KNOWN_TOP_LEVEL: set[str] = {
     "cloud",
     "environments",
     "dependencies",
+    "parquet",
 }
 _KNOWN_SECTIONS: dict[str, set[str] | None] = {
     "engine": {"dialect", "config", "env_file", "parallelism"},
@@ -255,6 +264,7 @@ _KNOWN_SECTIONS: dict[str, set[str] | None] = {
     "project": {"name"},
     "report": {"theme"},
     "environments": {"home"},
+    "parquet": set(STORAGE_OPTIONS[AddressType.PARQUET]),
     # Keyed by script path, read by `scripts.project_config
     # .load_declared_dependencies`, which validates each entry itself.
     "dependencies": None,
@@ -365,6 +375,14 @@ def audit_config_file(path: Path) -> list[str]:
 
     visit("", config_data)
     return warnings
+
+
+def parse_parquet_section(raw: dict) -> dict[str, StorageValue]:
+    try:
+        check_storage_options(AddressType.PARQUET, raw)
+    except ValueError as exc:
+        raise ConfigurationException(f"trilogy.toml [parquet]: {exc}") from exc
+    return dict(raw)
 
 
 def load_config_file(
@@ -552,4 +570,5 @@ def load_config_file(
         report_theme=report_theme,
         import_paths=import_paths,
         environments_home=environments_home,
+        parquet=parse_parquet_section(config_data.get("parquet", {})),
     )

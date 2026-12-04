@@ -1035,7 +1035,7 @@ def datasource_node(
         try:
             composed = compose_datasource(authored, bases)
         except ValueError as exc:
-            raise fail(node, f"Datasource '{name}': {exc}")
+            raise fail(node, f"Datasource '{name}' `storage`: {exc}")
     else:
         composed = authored
     for assertion in composed.assertions:
@@ -1142,7 +1142,7 @@ def datasource_node(
     try:
         validate_storage(addr, storage)
     except ValueError as exc:
-        raise fail(node, f"Datasource '{name}': {exc}")
+        raise fail(node, f"Datasource '{name}' `storage`: {exc}")
 
     if addr.is_file and not addr.exists:
         ds_status = DatasourceState.UNPOPULATED
@@ -1238,7 +1238,7 @@ def _resolve_base(
     try:
         return compose_datasource(base, bases)
     except ValueError as exc:
-        raise fail(node, f"Datasource '{name}': {exc}")
+        raise fail(node, f"Datasource '{name}' `storage`: {exc}")
 
 
 def _validate_template_columns(
