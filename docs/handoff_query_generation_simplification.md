@@ -418,11 +418,21 @@ What is left of seam 1:
   `model_code` is `~`, and no `group ... by` reads it, so seam 61's gate builds
   no region. The count's and the `max(seats)` input's joins each pad their
   own copy of the model's row, and FINAL pairs them on a `tail_num` both pad,
-  for no region. Widening the gate to two aggregates (one reading the model's
-  row, one absent on it) builds no region either: the model table's
-  `{model_code}` witness never reaches the region loop in that keyspace
-  (entities `{aircraft_id, id, model_code}`, with no `tail_num`). Start at
-  `build_keyspace`'s witnesses.
+  for no region. What seam 62 tried:
+  - Widening the gate to split aggregates builds the region. The rule is one
+    aggregate whose *argument* is held on the row (`max(seats)`) beside one
+    whose argument is absent (`count(id)`). Read the arguments
+    (`lineage.function.concept_arguments`), not `lineage_reads`, which adds
+    the `by` keys and so reads every grouped aggregate as absent.
+  - FINAL then needs the absent test by definedness
+    (`keyspace.defined_on(k, region)` over `keys_of`), not by entity
+    membership. Here `tail_num` is a unique property of `aircraft_id`, not an
+    entity. With both changes 526 passes.
+  - But the wider gate also re-plans the seed-220 pin
+    (`test_an_extension_row_pairs_on_the_key_present_on_it`), and the
+    tailless flight's group drops out. So the gate needs a narrower premise
+    (only where no region holds the key at all?), plus a pass over the laws
+    and the README plan.
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,

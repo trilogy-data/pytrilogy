@@ -4777,9 +4777,13 @@ election, not the padded fallback.
       law). Every binding of `model_code` is `~` there, and no `group ... by`
       reads it, so seam 61's gate builds no region and nothing says the two
       padded copies are one row. Widening the gate to split aggregates
-      (one reading the model's row, one absent on it) builds no region
-      either: the model table's `{model_code}` witness never reaches the
-      region loop. Left as a lead.
+      passes 526, if two other changes come with it:
+      - the gate reads aggregate arguments, not their `by` keys;
+      - FINAL tests absence by `defined_on`, since `tail_num` is no entity
+        there.
+
+      But the wider gate re-plans the seed-220 pin, and the tailless flight's
+      group drops out. Left as a lead (handoff).
     - **Also fixed: a broken merge on `main`.** Seams 61 and the plan-trace
       catch-up (#1186) both added `RegionTrace.witness_spans`, and `main`
       kept both, which is a `SyntaxError` on import of `plan_trace_model`.
