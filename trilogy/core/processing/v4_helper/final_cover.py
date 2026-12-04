@@ -362,7 +362,15 @@ def elect_cover(
         for atom in attrs[FINAL_NODE_ID].condition_atoms:
             absent_args |= args_holding_on_absent(atom)
 
-    final_gated = FINAL_NODE_ID in attrs and bool(attrs[FINAL_NODE_ID].condition_atoms)
+    gate_groups = [
+        gid for gid in groups if _scope_and_phase(attrs[gid].label)[1] == "condition"
+    ]
+    # one gate is read off its own group's rows; two pair only on the statement's
+    final_gated = (
+        FINAL_NODE_ID in attrs
+        and bool(attrs[FINAL_NODE_ID].condition_atoms)
+        and len(gate_groups) > 1
+    )
 
     def gate_group_under_final(gid: str) -> bool:
         # a WHERE the FINAL applies pairs each gate with the statement's rows:
