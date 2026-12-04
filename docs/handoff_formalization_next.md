@@ -1024,16 +1024,19 @@ question of whether the inner select alone is right: run it bare.
   scans again what the body scanned: +376 joins and +73 scans over 24,000
   queries (266, 626, 2102). Reading it off the body's own WHERE-filtered
   rows, as the group graph does for a bare select, would retire them.
-- 4394, 8574 (invalid on both models): a `by *` total and a `by r.v0` value
-  over a one-row rowset (`select max(...) as v0`) read a column the CTE does
-  not hold. Reduce from `select r.v0, min(r.v0) by * as o0, min(r.v0) by
-  r.v0 as o1`.
-- 9747: `with r as select height ? city = 'B' as v0 where city = 'B'`
-  exposes `r.height`, not `r.v0`: `rowset_semantics._rowset_concept` names a
-  filter whose condition is the body's WHERE after its content. Decide
-  whether an alias wins (it should, for a filter the user wrote).
-- 8628 (summary) is the `expressions` seed it wraps (area 1); 1210 is
-  `windows` 1210 (area 4).
+- 29554 is the harness, not the planner: the oracle averages inner rows
+  already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
+  `avg` over a rowset's `avg` column differs at the 6th decimal. Round only
+  at the comparison; that changes every family's cached records, so re-sweep.
+- `with r as select 0 as v0, city where city = 'A'; select r.v0;` returns
+  four rows of 0 (main too): `merge_irrelevant_group_by` and
+  `merge_aggregate` fold the dedup of a constant column away. The generator
+  writes no such body yet.
+- A constant-only select resolves to the constant dataset
+  (`SelectNode._resolve`); 0.3.561 keeps it off that path under a limit or a
+  filtering parent. Any other node that resolves constants that way (a
+  `ConstantNode` under a HAVING) is a lead of the same shape.
+- 1210 is `windows` 1210 (area 4).
 - A rowset's aggregate column no longer anchors its row (0.3.559), so TPC-DS
   q46 and q68 dedup with a second GROUP BY. To drop it soundly the model must
   say a ticket determines its customer and address, which dsdgen's data
