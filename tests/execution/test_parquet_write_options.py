@@ -13,7 +13,10 @@ from trilogy.core.exceptions import ConfigurationException, InvalidSyntaxExcepti
 from trilogy.core.models.environment import Environment
 from trilogy.execution.client_copy import pyarrow_parquet_options, write_rows
 from trilogy.execution.config import audit_config_file, load_config_file
+from trilogy.parsing.render import Renderer
+from trilogy.parsing.v2.lark_backend import parse_lark
 from trilogy.parsing.v2.model import HydrationError
+from trilogy.parsing.v2.pest_backend import parse_pest
 from trilogy.scripts.trilogy import cli
 
 MODEL = """
@@ -224,3 +227,81 @@ def test_cli_run_applies_parquet_section(tmp_path: Path) -> None:
     column = _column(target)
     assert column.compression == "ZSTD"
     assert "DELTA_BINARY_PACKED" in column.encodings
+
+
+TEMPLATE_STORAGE = (
+    " storage (parquet_version = 'v2', compression = 'zstd', compression_level = 9)"
+)
+
+
+def _templated(target: Path) -> str:
+    return (
+        MODEL
+        + f"template datasource out_base (id, name) grain (id){TEMPLATE_STORAGE};\n"
+        + f"datasource out extends out_base () file `{target.as_posix()}`;"
+    )
+
+
+@pytest.mark.parametrize("backend", [parse_lark, parse_pest])
+def test_storage_parquet_options_parse_on_both_backends(backend) -> None:
+    backend(_templated(Path("out.parquet")))
+
+
+def test_datasource_storage_alone_writes_zstd_v2(tmp_path: Path) -> None:
+    target = tmp_path / "out.parquet"
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(_templated(target))
+    datasource = executor.environment.datasources["out"]
+    assert datasource.storage == {
+        "parquet_version": "v2",
+        "compression": "zstd",
+        "compression_level": 9,
+    }
+    executor.update_datasource(datasource)
+    column = _column(target)
+    assert column.compression == "ZSTD"
+    assert "DELTA_BINARY_PACKED" in column.encodings
+
+
+def test_client_side_build_honors_datasource_storage(tmp_path: Path) -> None:
+    target = tmp_path / "client.parquet"
+    executor = Dialects.SQLITE.default_executor()
+    executor.parse_text(
+        "key id int; datasource raw (id) grain (id) query '''select 1 id''';"
+        + f"datasource out (id) grain (id) file `{target.as_posix()}`"
+        + " storage (compression = 'brotli');"
+    )
+    executor.update_datasource(executor.environment.datasources["out"])
+    assert _column(target).compression == "BROTLI"
+
+
+def test_storage_parquet_options_round_trip() -> None:
+    env = Environment()
+    env.parse(_templated(Path("out.parquet")))
+    rendered = Renderer().to_string(env.datasource_templates["out_base"])
+    again = Environment()
+    again.parse(MODEL + rendered)
+    assert (
+        again.datasource_templates["out_base"].storage
+        == env.datasource_templates["out_base"].storage
+    )
+
+
+def test_storage_parquet_options_change_the_fingerprint() -> None:
+    from trilogy.core.fingerprint import _Canonicalizer
+
+    def digest(storage: str) -> str:
+        env = Environment()
+        env.parse(MODEL + f"datasource out (id) grain (id) file `o.parquet`{storage};")
+        return _Canonicalizer(env, deep=False).datasource_hash(env.datasources["out"])
+
+    assert (
+        len(
+            {
+                digest(""),
+                digest(" storage (parquet_version = 'v2')"),
+                digest(" storage (compression = 'zstd')"),
+            }
+        )
+        == 3
+    )
