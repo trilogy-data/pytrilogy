@@ -23,10 +23,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from trilogy.core import graph as nx
+    from trilogy.core.domain_graph import DomainGraph
     from trilogy.core.models.build import BuildConcept, BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
     from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
     from trilogy.core.models.keyspace import Keyspace
+    from trilogy.core.processing.join_resolution import PlannedPairs
     from trilogy.core.processing.nodes import StrategyNode
     from trilogy.dialect.base import BaseDialect
 
@@ -60,6 +62,7 @@ PHASES: tuple[str, ...] = (
     "strategy",
     "resolve",
     "ctes",
+    "domain",
     "optimizer",
     "sql",
 )
@@ -109,6 +112,8 @@ class EnvironmentTrace:
     datasources: list[DatasourceTrace]
     statement_outputs: list[str] | None
     statement_hidden: list[str] | None
+    # aggregate address -> the partial it re-aggregates from
+    partial_sources: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -129,7 +134,16 @@ class RegionTrace:
     witnesses: list[str]
     completions: list[Json]
     reach: list[str]
+    own_reach: list[str]
+    filtered: bool
     describe: str
+
+
+@dataclass(frozen=True)
+class PaddingNullTrace:
+    address: str
+    region: str
+    null: bool
 
 
 @dataclass(frozen=True)
@@ -141,6 +155,9 @@ class KeyspaceTrace:
     span_reach: dict[str, list[str]]
     witnessed: dict[str, str]
     unread_spans: list[str]
+    value_null_spans: list[str]
+    axis_arms: list[list[str]]
+    padding_nulls: list[PaddingNullTrace]
     output_demanded_spans: list[str]
     in_play_spans: list[str]
     families: list[list[str]]
@@ -208,6 +225,7 @@ class NodeTrace:
     group: str | None = None
     # the build context (group id or "FINAL") whose `plan_source` made it
     sourced_in: str | None = None
+    ordering: str | None = None
     # SelectNode
     datasource: str | None = None
     # MergeNode
@@ -217,6 +235,21 @@ class NodeTrace:
     force_join_type: str | None = None
     span_scope: SpanScopeTrace | None = None
     joins: list[JoinTrace] | None = None
+    planned_pairs: PlannedPairsTrace | None = None
+    # parents (as "Type<group>") that only supply values, or only a WHERE
+    # aggregate's groups
+    lookups: list[str] | None = None
+    gates: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class PlannedPairsTrace:
+    # parent ("Type<group>") -> the planned groups whose rows it holds
+    sides: dict[str, list[str]]
+    # "group + group" -> what they may pair on
+    keys: dict[str, list[str]]
+    grain_paired: list[str]
+    order: list[str]
 
 
 @dataclass(frozen=True)
@@ -259,6 +292,19 @@ class QdsTrace:
     extent_free_carried: list[str]
     joins: list[JoinTrace | UnnestTrace]
     datasources: list[QdsTrace | QdsRef | TableRef]
+    inputs: list[str] = field(default_factory=list)
+    set_operator: str | None = None
+    rollup: list[str] = field(default_factory=list)
+    join_derived: list[str] = field(default_factory=list)
+    # concept -> the identifiers it is an existence check against
+    existence_sources: dict[str, list[str]] = field(default_factory=dict)
+    ordering: str | None = None
+    base_datasource: str | None = None
+    region_zero_filled: list[str] = field(default_factory=list)
+    distinct_counts: list[str] = field(default_factory=list)
+    partial_sources: dict[str, str] = field(default_factory=dict)
+    presence_marker: str | None = None
+    grouping_sets: Json = None
     group: str | None = None
     kind: str = "query"
 
@@ -277,17 +323,29 @@ class CteTrace:
     order_by: str | None
     # the group whose node this CTE renders, when it carries one
     group: str | None = None
+    # concept -> the CTEs it is an existence check against
+    existence_sources: dict[str, list[str]] = field(default_factory=dict)
     # CTE
     base: str | None = None
     group_to_grain: bool | None = None
     condition: str | None = None
+    # "feeder: probe = member, ..."
+    semi_join_filters: list[str] | None = None
     nullable: list[str] | None = None
+    join_derived: list[str] | None = None
+    region_zero_filled: list[str] | None = None
     zero_filled: list[str] | None = None
+    distinct_counts: list[str] | None = None
+    partial_sources: dict[str, str] | None = None
+    grouping_sets: Json = None
+    collapsed_filters: list[str] | None = None
     inlined: list[str] | None = None
+    base_name: str | None = None
     base_alias: str | None = None
     joins: list[JoinTrace | UnnestTrace] | None = None
     # UnionCTE
     operator: str | None = None
+    internal: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -317,6 +375,17 @@ class HistoryHitStep(StepData):
     concepts: list[str]
     conditions: list[str | None]
     exists: bool
+
+
+@dataclass(frozen=True)
+class FallbackStep(StepData):
+    """A plan over summary roots built nothing: planning again over fewer."""
+
+    PHASE: ClassVar[str] = "request"
+    TIMED: ClassVar[bool] = False
+    dropped_roots: list[str]
+    retry_roots: list[str]
+    unbuilt_reason: str | None
 
 
 @dataclass(frozen=True)
@@ -369,6 +438,8 @@ class BucketsStep(StepData):
 class GroupGraphStep(StepData):
     PHASE: ClassVar[str] = "group_graph"
     graph: GraphTrace
+    # what the pass decided beyond the graph (folds, providers, the FINAL cover)
+    elections: dict[str, Json] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -442,6 +513,8 @@ class NodeBuiltStep(StepData):
     join_keys: list[str]
     span_scope: SpanScopeTrace
     node: NodeTrace | None
+    # a rebuild of a filter whose set another group also reads as a value
+    value_form: bool = False
 
 
 @dataclass(frozen=True)
@@ -474,10 +547,22 @@ class FinalStep(StepData):
 
 
 @dataclass(frozen=True)
+class ArmsStep(StepData):
+    """Arms planned apart, stitched: a union stacked, a rollup's grouping
+    sets, a multiselect aligned."""
+
+    PHASE: ClassVar[str] = "final"
+    kind: str
+    concept: str
+    node: NodeTrace | None
+
+
+@dataclass(frozen=True)
 class StrategyStep(StepData):
     PHASE: ClassVar[str] = "strategy"
     TIMED: ClassVar[bool] = False
     node: NodeTrace | None
+    unbuilt_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -494,6 +579,18 @@ class CtesStep(StepData):
     ctes: list[CteTrace]
     # CTEs the optimizer removed, in removal order (after optimization only)
     removed: list[CteTombstone] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DomainGraphStep(StepData):
+    """The domain graph the optimizer's join narrowing reads."""
+
+    PHASE: ClassVar[str] = "domain"
+    edges: list[Json]
+    fds: list[Json]
+    canonical_map: dict[str, str]
+    # the canonical map with the statement's labels, as the optimizer reads it
+    merge_map: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -845,7 +942,12 @@ def environment(
         datasources=[datasource(ds) for ds in datasources],
         statement_outputs=sorted(outputs) if outputs is not None else None,
         statement_hidden=sorted(hidden) if hidden is not None else None,
+        partial_sources=_partial_sources(env.partial_sources),
     )
+
+
+def _partial_sources(sources: dict[str, BuildConcept]) -> dict[str, str]:
+    return {k: v.address for k, v in sorted(sources.items())}
 
 
 @off_clock
@@ -872,10 +974,17 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
             witnesses=sorted(r.witnesses),
             completions=[jsonable(c) for c in r.completions],
             reach=sorted(r.reach),
+            own_reach=sorted(r.own_reach),
+            filtered=r.filtered,
             describe=r.describe(),
         )
         for i, r in enumerate(ks.regions)
     ]
+    # keyed by the environment's id as well, which means nothing in a trace
+    padding = {
+        (address, region.describe(), null)
+        for (address, region, _), null in ks.padding_nulls.items()
+    }
     matrix = {
         output: [
             (
@@ -895,6 +1004,9 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
         span_reach={k: sorted(v) for k, v in sorted(ks.span_reach.items())},
         witnessed=dict(sorted(ks.witnessed.items())),
         unread_spans=sorted(ks.unread_spans),
+        value_null_spans=sorted(ks.value_null_spans),
+        axis_arms=[sorted(arm) for arm in ks.axis_arms],
+        padding_nulls=[PaddingNullTrace(*p) for p in sorted(padding)],
         output_demanded_spans=sorted(ks.output_demanded_spans),
         in_play_spans=sorted(ks.in_play_spans),
         families=[sorted(f) for f in ks.families],
@@ -977,12 +1089,17 @@ def _node(node: StrategyNode, seen: dict[int, str]) -> NodeTrace | NodeRef:
         parents=[_node(p, seen) for p in node.parents],
         group=node.origin_group,
         sourced_in=_sourced_in(node),
+        ordering=str(node.ordering) if node.ordering else None,
     )
     if isinstance(node, SelectNode) and node.datasource:
         return replace(out, datasource=node.datasource.identifier)
     if isinstance(node, MergeNode):
+        labels = {id(p): _node_label(p) for p in node.parents}
         return replace(
             out,
+            planned_pairs=_planned_pairs(node.planned_pairs, labels),
+            lookups=sorted(labels[i] for i in node.lookups if i in labels),
+            gates=sorted(labels[i] for i in node.gates if i in labels),
             host_stitch=node.host_stitch,
             preserve_parents=node.preserve_parents,
             whole_grain=node.whole_grain,
@@ -1005,6 +1122,19 @@ def _node(node: StrategyNode, seen: dict[int, str]) -> NodeTrace | NodeRef:
             ],
         )
     return out
+
+
+def _planned_pairs(
+    pairs: PlannedPairs | None, labels: dict[int, str]
+) -> PlannedPairsTrace | None:
+    if pairs is None:
+        return None
+    return PlannedPairsTrace(
+        sides={labels.get(i, str(i)): sorted(g) for i, g in pairs.sides.items()},
+        keys={" + ".join(sorted(g)): sorted(k) for g, k in pairs.keys.items()},
+        grain_paired=sorted(pairs.grain_paired),
+        order=list(pairs.order),
+    )
 
 
 @off_clock
@@ -1074,6 +1204,25 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         extent_free_carried=sorted(source.extent_free_carried),
         joins=joins,
         datasources=[_qds(d, seen) for d in source.datasources],
+        inputs=addresses(source.input_concepts),
+        set_operator=source.set_operator.value,
+        rollup=addresses(source.rollup_concepts),
+        join_derived=addresses(source.join_derived_concepts),
+        existence_sources={
+            k: sorted(s.identifier for s in v)
+            for k, v in sorted(source.existence_source_map.items())
+        },
+        ordering=str(source.ordering) if source.ordering else None,
+        base_datasource=(
+            source.base_datasource.identifier if source.base_datasource else None
+        ),
+        region_zero_filled=sorted(source.region_zero_filled),
+        distinct_counts=sorted(source.distinct_counts),
+        partial_sources=_partial_sources(source.partial_sources),
+        presence_marker=(
+            source.presence_marker.address if source.presence_marker else None
+        ),
+        grouping_sets=jsonable(source.grouping_sets),
         group=_group_of(source),
     )
 
@@ -1116,16 +1265,34 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
         limit=c.limit,
         order_by=str(c.order_by) if c.order_by else None,
         group=_group_of(c.source),
+        existence_sources={
+            k: sorted(v) for k, v in sorted(c.existence_source_map.items())
+        },
     )
     if not isinstance(c, CTE):
-        return replace(out, operator=c.operator)
+        return replace(
+            out, operator=c.operator, internal=[i.name for i in c.internal_ctes]
+        )
     return replace(
         out,
         group_to_grain=c.group_to_grain,
         condition=expression(c.condition),
+        semi_join_filters=[
+            f"{f.feeder}: " + ", ".join(f"{p.address} = {m.address}" for p, m in f.keys)
+            for f in c.semi_join_filters
+        ],
         nullable=addresses(c.nullable_concepts),
+        join_derived=addresses(c.join_derived_concepts),
+        region_zero_filled=sorted(c.region_zero_filled),
         zero_filled=sorted(c.zero_filled),
+        distinct_counts=sorted(c.distinct_counts),
+        partial_sources=_partial_sources(c.partial_sources),
+        grouping_sets=jsonable(c.grouping_sets),
+        collapsed_filters=(
+            None if c.collapsed_filters is None else sorted(c.collapsed_filters)
+        ),
         inlined=[p.name for p in c.inlined_parents],
+        base_name=str(c.base_name_override) if c.base_name_override else None,
         base_alias=c.base_alias_override,
         base=c.base_alias,
         joins=[
@@ -1147,4 +1314,14 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
             )
             for j in c.joins
         ],
+    )
+
+
+@off_clock
+def domain_graph(graph: DomainGraph, merge_map: dict[str, str]) -> DomainGraphStep:
+    return DomainGraphStep(
+        edges=[jsonable(e) for e in graph.edges],
+        fds=[jsonable(f) for f in graph.fd_edges],
+        canonical_map=dict(sorted(graph.canonical_map().items())),
+        merge_map=dict(sorted(merge_map.items())),
     )

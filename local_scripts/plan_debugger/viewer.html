@@ -171,7 +171,7 @@ kbd { font-family: var(--mono); border: 1px solid var(--line); border-radius: 3p
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = sel => document.querySelector(sel);
 const PHASE_COLORS = { query: '#a0aec0', request: '#718096', concept_graph: '#3182ce', keyspace: '#805ad5', grouping: '#d69e2e', group_graph: '#dd6b20',
-  source: '#38a169', node: '#319795', join: '#2f855a', final: '#2c7a7b', strategy: '#2b6cb0', resolve: '#4a5568', ctes: '#975a16', optimizer: '#b7791f', sql: '#1a202c' };
+  source: '#38a169', node: '#319795', join: '#2f855a', final: '#2c7a7b', strategy: '#2b6cb0', resolve: '#4a5568', ctes: '#975a16', domain: '#9c4221', optimizer: '#b7791f', sql: '#1a202c' };
 const DEPTH_FILL = { 'd0': 'var(--d0)', 'd1': 'var(--d1)', 'd*': 'var(--dstar)', 'root': 'var(--droot)', 'root_d1': 'var(--drootd1)', 'final': 'var(--dfinal)' };
 // planner-minted concepts (`_virt_*`) read as their lineage
 const VIRT = /(?:[A-Za-z_]\w*\.)?_virt_\w+/g;
@@ -231,7 +231,7 @@ function load(trace) {
   for (const s of trace.steps) {
     if (s.phase === 'concept_graph') for (const c of s.data.concepts || []) if (c.address.includes('_virt_') && c.lineage) S.virt[c.address.replace(/^.*\./, '')] = c.lineage;
     if (s.phase === 'node') (S.built[s.plan] ??= {})[s.data.group] = s.seq;
-    if (s.phase === 'final') S.inFinal[s.plan] = treeGroups(s.data.node);
+    if (s.phase === 'final' && !s.data.kind) S.inFinal[s.plan] = treeGroups(s.data.node);
   }
   const sel = $('#planSel');
   sel.innerHTML = `<option value="all">all plans</option>` + trace.plans.map(p =>
@@ -359,13 +359,15 @@ function renderKeyspace(step) {
     <div class="cards">${regions.map(r => `<div class="card ${r.spans.length ? 'domain' : ''}"><h4>region ${r.index}${r.spans.length ? ' (extension)' : ' (base)'}</h4>
       <div class="kv"><div class="k">present</div><div>${chips(r.present)}</div><div class="k">spans</div><div>${chips(r.spans, 'domain')}</div>
       <div class="k">own rows</div><div>${r.has_own_rows ? chip('yes', 'ok') : chip('no')}</div><div class="k">witnesses</div><div>${chips(r.witnesses)}</div>
-      <div class="k">reach</div><div>${chips(r.reach)}</div>${r.completions.length ? `<div class="k">completions</div><div>${renderValue(r.completions)}</div>` : ''}
+      <div class="k">reach</div><div>${chips(r.reach)}</div>${(r.own_reach || []).length ? `<div class="k">own reach</div><div>${chips(r.own_reach)}</div>` : ''}${r.filtered ? `<div class="k">filtered</div><div>${chip('yes', 'warn')}</div>` : ''}${r.completions.length ? `<div class="k">completions</div><div>${renderValue(r.completions)}</div>` : ''}
       ${r.emptied_by.length ? `<div class="k">EMPTIED by</div><div>${chips(r.emptied_by, 'bad')}</div>` : ''}</div></div>`).join('')}</div>
     <h3>outputs × regions</h3><table class="matrix"><tr><th>output</th><th>keys</th>${regions.map(r => `<th>${esc(r.describe)}</th>`).join('')}</tr>
     ${matrix.map(([o, cells]) => `<tr><td class="mono">${esc(o)}</td><td>${chips(k.keys_by_address[o])}</td>${cells.map(c => `<td class="${c}">${c === 'defined' ? '● defined' : c === 'carried' ? '◐ carried' : '○ absent'}</td>`).join('')}</tr>`).join('')}</table>
     <div class="small">defined: every FD-minimal key present · carried: the extension row holds a value (keyed on the spans' reach) · absent: renders NULL, not a value</div>
     <div class="two"><div><h3>output-demanded spans</h3>${chips(k.output_demanded_spans, 'domain')}<h3>in-play spans</h3>${chips(k.in_play_spans)}<h3>families</h3>${k.families.length ? k.families.map(f => `<div>${chips(f)}</div>`).join('') : '<span class="small">—</span>'}</div>
-    <div><h3>span reach</h3>${renderValue(k.span_reach)}<h3>unread spans</h3>${chips(k.unread_spans)}<h3>witnessed spellings</h3>${renderValue(k.witnessed)}</div></div>
+    <div><h3>span reach</h3>${renderValue(k.span_reach)}<h3>unread spans</h3>${chips(k.unread_spans)}<h3>value-null spans</h3>${chips(k.value_null_spans || [])}<h3>witnessed spellings</h3>${renderValue(k.witnessed)}</div></div>
+    ${(k.axis_arms || []).length ? `<h3>axis arms</h3>${k.axis_arms.map(a => `<div>${chips(a)}</div>`).join('')}` : ''}
+    ${(k.padding_nulls || []).length ? `<h3>null on padding</h3><table><tr><th>address</th><th>region</th><th>null</th></tr>${k.padding_nulls.map(p => `<tr><td class="mono">${esc(p.address)}</td><td class="mono small">${esc(p.region)}</td><td>${chip(String(p.null), p.null ? 'warn' : 'ok')}</td></tr>`).join('')}</table>` : ''}
     <h3>keys by address</h3>${renderValue(k.keys_by_address)}`;
 }
 
@@ -406,7 +408,8 @@ function renderGraphStep(step) {
     ${pg ? `<span><span class="sw" style="border:2px solid var(--ok)"></span>added since "${esc(short(prev.title, 40))}"</span><span><span class="sw" style="border:2px dashed var(--bad)"></span>removed</span><span><span class="sw" style="border:2px solid var(--warn)"></span>attrs changed</span>` : ''}
     <span><span class="sw" style="border:2px solid var(--domain)"></span>region domain</span></div>`;
   const summary = `<div class="meta">${Object.keys(g.nodes).length} nodes · ${g.edges.length} edges${pg ? ` · +${diff.addedNodes.size} −${diff.removedNodes.size} ~${diff.changedNodes.size} nodes, +${diff.addedEdges.size} −${diff.removedEdges.size} edges` : ''}</div>`;
-  return legend + summary + `<div class="graphwrap" id="graph"><span class="hint">drag to pan · wheel to zoom · click a node</span></div>` +
+  const elections = Object.keys(step.data.elections || {}).length ? `<h3>elected</h3>${renderValue(step.data.elections)}` : '';
+  return legend + summary + elections + `<div class="graphwrap" id="graph"><span class="hint">drag to pan · wheel to zoom · click a node</span></div>` +
     (isGroup ? renderGroupTable(g, diff) : '');
 }
 function renderGroupTable(g, diff) {
@@ -502,7 +505,8 @@ function nodeTree(node, title) {
       x.datasource ? chip('⌂ ' + x.datasource, 'ok') : '', x.region_spans.length ? chip('region ' + x.region_spans.join(','), 'domain') : '',
       x.region_boundary ? chip('boundary', 'domain') : '', x.grain ? chip('@ ' + x.grain.map(s => s.replace(/^local\./, '')).join(','), '') : '',
       x.force_group ? chip('force_group', 'warn') : '', x.host_stitch ? chip('host_stitch', 'accent') : '', x.conditions ? chip('where ' + short(x.conditions, 50), 'warn') : '',
-      x.partial.length ? chip('~' + x.partial.length, 'warn') : '', x.nullable.length ? chip('?' + x.nullable.length, '') : '', x.limit ? chip('limit ' + x.limit) : ''].join('');
+      x.partial.length ? chip('~' + x.partial.length, 'warn') : '', x.nullable.length ? chip('?' + x.nullable.length, '') : '', x.limit ? chip('limit ' + x.limit) : '',
+      x.planned_pairs ? chip('planned pairs', 'accent') : '', (x.lookups || []).length ? chip('lookups ' + x.lookups.length) : '', (x.gates || []).length ? chip('gates ' + x.gates.length, 'warn') : ''].join('');
     const outs = x.outputs.map(o => chip(o.replace(/^local\./, ''), x.hidden.includes(o) ? '' : 'accent')).join('');
     const side = t => esc(t.replace(/<grp:/, '<'));
     const joins = (x.joins || []).length ? `<table><tr><th>left</th><th>right</th><th>type</th><th>on</th></tr>${x.joins.map(j => `<tr><td class="mono small">${side(j.left)}</td><td class="mono small">${side(j.right)}</td><td>${chip(j.type, j.type.includes('full') ? 'bad' : j.type.includes('left') || j.type.includes('right') ? 'warn' : 'ok')}</td><td>${chips(j.pairs.length ? j.pairs : j.concepts)}${j.modifiers.length ? chips(j.modifiers, 'warn') : ''}</td></tr>`).join('')}</table>` : '';
@@ -530,18 +534,24 @@ function renderSource(step) {
 function renderNode(step) {
   const d = step.data; const a = d.attrs;
   const status = S.inFinal[step.plan] ? (notInFinal(step) ? chip('node not in the FINAL tree', 'bad') : chip('in the FINAL tree', 'ok')) : '';
-  return `<div class="meta">${grpChip(d.group)}${status}${chip(d.derivation)}${chip(a.depth_label)}${a.extent_spans.length ? chip('region domain ' + a.extent_spans.join(','), 'domain') : ''}${a.grain_components.length ? chip('@ ' + grainText(a), '') : ''}</div>
+  return `<div class="meta">${grpChip(d.group)}${status}${d.value_form ? chip('value form', 'warn') : ''}${chip(d.derivation)}${chip(a.depth_label)}${a.extent_spans.length ? chip('region domain ' + a.extent_spans.join(','), 'domain') : ''}${a.grain_components.length ? chip('@ ' + grainText(a), '') : ''}</div>
     <div class="two"><div><h3>outputs</h3>${chips(d.outputs, 'accent')}<h3>needed</h3>${chips(d.needed)}<h3>parents (groups)</h3>${chips(d.parent_groups.map(stripGrp))}<h3>join keys</h3>${chips(d.join_keys)}</div>
     <div><h3>atoms injected here</h3>${d.atoms.length ? d.atoms.map(x => `<pre>${esc(x)}</pre>`).join('') : '<span class="small">none</span>'}${d.preexisting ? `<h3>preexisting (applied above)</h3><pre>${esc(d.preexisting)}</pre>` : ''}<h3>span scope during build</h3>${renderValue(d.span_scope)}</div></div>
     <h3>built node</h3>${nodeTree(d.node, 'node' + step.seq)}<h3>group attrs</h3><details><summary class="small">show</summary>${renderValue(a)}</details>`;
 }
 function renderFinal(step) {
   const d = step.data;
+  if (d.kind) return `<div class="meta">${chip(d.kind, 'accent')}${chip(d.concept)}</div><h3>stitched node</h3>${nodeTree(d.node, 'arms' + step.seq)}`;
   const inF = S.inFinal[step.plan] || new Set(); const builtAt = S.built[step.plan] || {};
   const built = `<table><tr><th>group</th><th>in this tree</th><th>built</th></tr>${Object.keys(d.built).map(gid => `<tr><td>${grpChip(gid)}</td><td>${inF.has(gid) ? chip('yes', 'ok') : chip('no — absorbed or discarded', 'bad')}</td><td>${stepLink(builtAt[gid])}</td></tr>`).join('')}</table>`;
   return `<h3>built groups</h3>${built}<div class="two"><div><h3>final contract</h3>${renderValue(d.contract)}</div><div><h3>extent ownership</h3>${renderValue(d.extent_ownership)}</div></div><h3>assembled node</h3>${nodeTree(d.node, 'final' + step.seq)}`;
 }
-const renderStrategy = step => nodeTree(step.data.node, 'strategy' + step.seq);
+const renderStrategy = step => (step.data.unbuilt_reason ? `<h3>unbuilt</h3><pre>${esc(step.data.unbuilt_reason)}</pre>` : '') + nodeTree(step.data.node, 'strategy' + step.seq);
+function renderDomain(step) {
+  const d = step.data;
+  const edges = d.edges.length ? `<table><tr><th>source</th><th>relation</th><th>target</th><th>provenance</th><th>scope</th></tr>${d.edges.map(e => `<tr><td class="mono">${esc(e.source)}</td><td>${chip(e.relation, 'accent')}</td><td class="mono">${esc(e.target)}</td><td>${chip(e.provenance)}</td><td>${chip(e.scope)}</td></tr>`).join('')}</table>` : '<div class="small">no domain edges</div>';
+  return `<h3>domain edges</h3>${edges}<div class="two"><div><h3>canonical map</h3>${renderValue(d.canonical_map)}</div><div><h3>merge map (with labels)</h3>${renderValue(d.merge_map)}</div></div><h3>functional dependencies (${d.fds.length})</h3><details><summary class="small">show</summary>${renderValue(d.fds)}</details>`;
+}
 function qdsTree(q, title) {
   let n = 0;
   const walk = (x, open) => {
@@ -594,7 +604,7 @@ function renderSql(step) {
   return `<div class="meta">${chip(d.dialect)} outputs ${chips(d.outputs, 'accent')}</div><pre>${esc(d.sql)}</pre>${rows}`;
 }
 const RENDER = { query: renderQuery, request: renderRequest, concept_graph: renderGraphStep, keyspace: renderKeyspace, grouping: renderGrouping, group_graph: renderGraphStep,
-  source: renderSource, node: renderNode, final: renderFinal, strategy: renderStrategy, resolve: renderResolve, ctes: renderCtes, sql: renderSql };
+  source: renderSource, node: renderNode, final: renderFinal, strategy: renderStrategy, resolve: renderResolve, ctes: renderCtes, domain: renderDomain, sql: renderSql };
 
 function groupInfo(gid) {
   const plans = Object.keys(S.built).filter(p => gid in S.built[p]);

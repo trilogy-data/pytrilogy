@@ -1,10 +1,19 @@
+import dataclasses
+import inspect
 import json
+import re
 import time
+
+import pytest
 
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator
 from trilogy.core.models.build import BuildComparison, BuildGrain
-from trilogy.core.processing import plan_trace
+from trilogy.core.models.build_environment import SpanScope
+from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.keyspace import Keyspace, Region
+from trilogy.core.processing import plan_trace, plan_trace_model
+from trilogy.core.processing.nodes import MergeNode
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 
@@ -228,3 +237,84 @@ def test_optimizer_steps_diff_each_phase_against_the_last():
     ]
     removed_by_steps = [r["name"] for s in steps for r in s["data"]["removed"]]
     assert [t["name"] for t in tombstones] == removed_by_steps
+
+
+# planner fields a serializer leaves out on purpose
+_UNTRACED = {
+    "SpanScope.keyspace": "the plan's keyspace step records it",
+    "MergeNode.environment": "planner context, not plan state",
+    "MergeNode.depth": "planner context, not plan state",
+    "QueryDatasource.source_map": "per-column routing; the tree's joins show it",
+    "CTE.source_map": "per-column routing; the CTE's joins show it",
+}
+
+
+def _fields(cls: type) -> list[str]:
+    if dataclasses.is_dataclass(cls):
+        return [f.name for f in dataclasses.fields(cls)]
+    return [p for p in inspect.signature(cls.__init__).parameters if p != "self"]
+
+
+@pytest.mark.parametrize(
+    "cls,serializer,var",
+    [
+        (Keyspace, "keyspace", "ks"),
+        (Region, "keyspace", "r"),
+        (SpanScope, "span_scope", "scope"),
+        (MergeNode, "_node", "node"),
+        (QueryDatasource, "_qds", "source"),
+        (CTE, "cte", "c"),
+        (UnionCTE, "cte", "c"),
+    ],
+)
+def test_serializers_cover_every_planner_field(cls, serializer, var):
+    source = inspect.getsource(getattr(plan_trace_model, serializer))
+    missing = [
+        f
+        for f in _fields(cls)
+        if f"{cls.__name__}.{f}" not in _UNTRACED
+        and not re.search(rf"\b{var}\.{f}\b", source)
+    ]
+    assert not missing, (
+        f"{serializer} drops {cls.__name__} fields {missing}: trace them, or list"
+        " them in _UNTRACED with the reason"
+    )
+
+
+def test_group_graph_passes_are_snapshotted_apart():
+    trace = _trace("select name, count(order_id) as order_count;")
+    titles = [s["title"] for s in trace["steps"] if s["phase"] == "group_graph"]
+    assert titles[:4] == [
+        "group graph materialized",
+        "FINAL added",
+        (
+            "concept sets stated, window folds and grouping providers elected,"
+            " projections placed"
+        ),
+        "sources regrafted",
+    ]
+    elected = next(
+        s for s in trace["steps"] if s["title"].startswith("build plan elected")
+    )["data"]["elections"]
+    assert set(elected["FINAL cover"]["groups"]) <= set(elected["build order"])
+
+
+def test_domain_graph_and_published_final_are_recorded():
+    trace = _trace("select name, count(order_id) as order_count;")
+    titles = [s["title"] for s in trace["steps"]]
+    assert "domain graph" in titles
+    assert titles.index("FINAL assembled") < titles.index(
+        "FINAL published: passthroughs elided, existence wired"
+    )
+    domain = next(s for s in trace["steps"] if s["phase"] == "domain")["data"]
+    assert {"edges", "fds", "canonical_map", "merge_map"} <= domain.keys()
+
+
+def test_union_arms_stitch_is_a_step():
+    trace = _trace(
+        "with both as union((select customer_id as id, name as label),"
+        " (select order_id as id, amount::string as label)) -> (id, label);"
+        " select both.id, both.label;"
+    )
+    stitched = [s for s in trace["steps"] if s["title"].startswith("union arms")]
+    assert stitched and stitched[0]["data"]["node"] is not None
