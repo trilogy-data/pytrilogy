@@ -98,6 +98,21 @@ marks behind. Three things follow, all in
   `_extent_free_join` grants its `~` mark no row intent, so an extent-free
   merge neither hosts extension rows nor preserves to reunite them.
 
+A `group ... by` none of whose values exists on a region
+(`strategy_builder.absent_spans`: `group(seats) by id` beside a model no
+flight reaches) is extent-free for that region's spans whatever the election
+says. Where its ROOT parent emits one of its `by` keys NULL by padding
+(`_pads_keys`), it reads a slice of that parent planned without them
+(`_slice_scope`); where the parent pads none, it reads the parent as any
+reader does. Its padded rows are NULL on every key it groups by, so
+grouping them makes one NULL group of every extension member's values, and a
+reader pairing back on the key null-safely reads it as theirs. That holds for
+a span no group owns too, where every branch otherwise pads its own copy. An
+aggregate is not included: its row on the region (a count of 0) is the
+region's own. Only those spans leave the slice: an extent-free reader's other
+inherited padding is absence its merge sheds, and a solid slice there loses
+rows (seam 59 of the audit).
+
 Declining to extend narrows the branch, and it has to say so: the merge marks
 every suppressed span it holds a `~` binding for as PARTIAL
 (`MergeNode._extent_free_partials`). That is what makes the assembly above

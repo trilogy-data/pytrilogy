@@ -4486,6 +4486,101 @@ election, not the padded fallback.
       credential-bound BigQuery, Snowflake and GCS tests `main` fails.
       Fuzzer 540/540.
 
+59. **A per-flight value is NULL on an extension row (landed; seam 1's
+    fifth measured slice, and seam 58's lead).**
+    - **A group none of whose values exists on a region pads none of it.**
+      Seam 58's lead (seed 29, both extension rows added) was the per-flight
+      group `group(seats) by id`: extent-free for both spans, it read the
+      ROOT group's slice (`_parent_nodes_for`), re-sourced under the ROOT's
+      scope, and the ROOT feeds the owner, so it pads. The group made one
+      NULL-flight group of both rows' seats (12), and the sum paired it back
+      null-safely. The sweep seam 58 asked for (the law's draws with a model
+      no aircraft flies and a tail that never flew, against an oracle of the
+      flights) found the same defect without any owner: 62 of 600 draws sum
+      padding. Where no group holds the span (`model_code` reached only
+      through a join) every branch pads its own copy, and the per-flight
+      group grouped it the same way (`select model_name, sum(group(seats) by
+      id)`: 26 where the flights sum 19, and 7 for the unflown model).
+    - **The rule.** A `group ... by` whose values are all undefined on a live
+      region (`absent_spans`) is extent-free for that region's spans whatever
+      the election says. Where the ROOT parent it reads emits one of the
+      group's `by` keys NULL by padding (`_pads_keys`), its slice is planned
+      under the parent's scope less those spans (`_slice_scope`), even when
+      the slice prunes nothing; otherwise the slice is weighed and sourced as
+      before. `test_a_sum_by_airport_sums_no_padding` passes (it was a
+      strict xfail).
+    - **What did not work.** Slicing under the reader's whole extent-free
+      scope (every span it may not extend, not only the absent ones) fails 2
+      `join_matrix/test_shared_attribute_aggregate_matrix` row cases and
+      moves `test_gcat::test_case_key`: an aggregate beside the owner reads
+      the padding as absence its merge sheds, and a solid slice loses rows
+      it needs. It also produced two same-shape slices that
+      `QueryDatasource.__add__` keyed by identifier and left unjoined
+      (dimension-chain law 217, a binder error); the narrow scope does not
+      reach that fold. Making aggregates solid too fails 87 more draws, each
+      an extension row lost: an aggregate's row on the region (a count of 0)
+      is the region's own. Slicing whenever an absent span is not already
+      extent-free, without asking whether the parent pads it, re-sourced the
+      chain a second time in 23 of the select law's draws (up to 500
+      characters, one more CTE and two more joins each): the narrower scope
+      picks another aircraft source than the parent's, so the two scans are
+      not shared, and the rows are the same. Comparing the slice built under
+      both scopes instead does not see the padding: the parent's own plan
+      is not the slice's under its scope.
+    - **The law.** `test_an_aircraftless_model_adds_no_flight_values` adds
+      the unflown model to every one of the 600 draws: it binds every
+      aircraft source's `model_code` `~` (true of them once the model is
+      added) and declares the model table complete, so the model is a member
+      of the domain. Draws with complete aircraft bindings are the plain
+      law's. It asserts what holds whichever extension rows a select shows:
+      every flight group keeps its count and per-flight sum, no key shows
+      twice unless a NULL in it separates a value NULL from padding, and any
+      other row is an extension row (count 0, sum NULL). `main` fails 66 of
+      the 600; the branch 10, all among `main`'s, strict xfails (below).
+      `test_a_per_flight_value_is_null_on_an_unflown_model` pins the
+      smallest shape (red on `main`).
+    - **What it leaves (leads).**
+      - *A property span with no region.* With the unflown tail added
+        (`flight.tail_num ~` on a unique property of `aircraft_id`), 51 of
+        600 draws still sum padding, every one through the tail. The keyspace
+        has no region for it (`tail_num` is no entity, and the regions are
+        keyed by entities), so nothing is in play, yet `_partial_domain_join`
+        joins `aircraft FULL flight` because `tail_num` is among the merge's
+        `demanded_domains` and neither side's grain is the key (the aircraft
+        is at `aircraft_id`). Either the keyspace models a unique property's
+        span, or join typing reads the keyspace; the second makes the tail
+        no row of the statement.
+      - *A twice-padded unflown model.* Beside `max(seats)` with a NULL in
+        the key, the unflown model shows twice: its extension row (`mx` 7)
+        and a padded row with no `mx` (seeds 220, 318, 387, 393, 510, 526;
+        `main` too). Seeds 31, 240, 370 and 459 drop flight groups instead
+        (in 240, the flights with no model); not yet traced.
+      - *Which extension rows show.* Draws disagree on whether the unflown
+        model's row shows beside a flight attribute: seed 78 shows it under
+        `select model_name, count(id)` and drops it from `select
+        carrier_name, model_name, count(id)`; seeds 24 and 143 show it in
+        both. Both trees agree. The law does not assert presence; the
+        oracle needs a rule for it first.
+      - *A model table with no complete binding.* Keep the draws' own
+        bindings and add the unflown model: when the model table binds
+        `model_code` `~` too, no source declares the domain, the keyspace
+        has no region, and the ROOT joins the two partial bindings `FULL`
+        (`_partial_domain_join`): the per-flight group pads again (seed 28,
+        `select model_maker, sum(group(seats) by id)`: 7 for the unflown
+        model). 58 of 600 draws (`main` 75, none new). The same mechanism as
+        the tail above: padding no region accounts for.
+    - **What it moves.** Suite: 56,019 passed; the 17 failures are `main`'s
+      (credential-bound). Fuzzer 540/540. SQL capture: 1,640 keys move under
+      `-n 4`; re-captured single-process on both sides, 86 move. 50 keep
+      their size (grain checks' column order, temp names and paths). Of the 34
+      dimension-chain law plans (the slices), 21 get smaller and 13 larger (+2 to +335 characters). Seven of those 13 are
+      draws `main` sums padding on once the unflown model is added; the
+      other six read the same rows a second way (seed 233, +335, is the
+      model-table lead above: its slice still joins `FULL`).
+      `test_both_value_and_span_padding_pair_their_values` (+66) now reads
+      the flights through their aircraft instead of grouping the padded
+      ROOT, and `test_a_sum_by_airport_sums_no_padding` gets smaller.
+
 ## Gate used
 
 ```
