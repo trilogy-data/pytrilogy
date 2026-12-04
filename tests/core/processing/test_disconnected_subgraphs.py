@@ -210,8 +210,7 @@ def test_filter_over_scoped_join_rowset_measure_not_islanded():
     filters = [
         c
         for c in be.concepts.values()
-        if isinstance(getattr(c, "lineage", None), BuildFilterItem)
-        and "_virt_filter" in c.address
+        if isinstance(c.lineage, BuildFilterItem) and "_virt_filter" in c.address
     ]
     assert filters, "expected _virt_filter concepts over the rowset measures"
     # Each filter must be co-located with a rowset measure, never its own island.

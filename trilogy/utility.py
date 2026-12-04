@@ -2,6 +2,7 @@ import gc
 import hashlib
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import Field, fields
 from datetime import UTC, datetime
 from functools import partial
 from functools import singledispatchmethod as _stdlib_singledispatchmethod
@@ -9,6 +10,7 @@ from os import PathLike
 from typing import (
     TYPE_CHECKING,
     Any,
+    Protocol,
     Self,
     SupportsIndex,
     TextIO,
@@ -121,9 +123,7 @@ def _unique(inputs: list[UniqueArg], property: str | Callable) -> list[UniqueArg
     if not inputs:
         return []
     if isinstance(property, str):
-        if type(inputs) is list:
-            return _unique_by_attr(inputs, property, DEFAULT_NAMESPACE)
-        property = partial(_attr_or_default, property)
+        return _unique_by_attr(list(inputs), property, DEFAULT_NAMESPACE)
     # dict.setdefault keeps the first holder of each key, in first-seen order
     first: dict[Any, UniqueArg] = {}
     for input in inputs:
@@ -141,19 +141,26 @@ def assume_unique(items: list[UniqueArg]) -> UniqueList[UniqueArg]:
     return cast("UniqueList[UniqueArg]", items)
 
 
-def append_new(
-    items: UniqueList[UniqueArg], item: UniqueArg, property: str = "address"
-) -> bool:
-    """Append `item` unless an item already holds its key; whether it did."""
-    key = getattr(item, property, DEFAULT_NAMESPACE)
-    if any(getattr(x, property, DEFAULT_NAMESPACE) == key for x in items):
+def field_values(obj: Any) -> list[tuple[Field, Any]]:
+    """A dataclass's declared fields with their values: the one reflective
+    attribute read, as a slotted dataclass has no other by name."""
+    return [(f, getattr(obj, f.name)) for f in fields(obj)]
+
+
+class Addressed(Protocol):
+    @property
+    def address(self) -> str: ...
+
+
+AddressedT = TypeVar("AddressedT", bound=Addressed)
+
+
+def append_new(items: UniqueList[AddressedT], item: AddressedT) -> bool:
+    """Append `item` unless an item already holds its address; whether it did."""
+    if any(x.address == item.address for x in items):
         return False
     list.append(items, item)
     return True
-
-
-def _attr_or_default(name: str, item: object) -> Any:
-    return getattr(item, name, DEFAULT_NAMESPACE)
 
 
 def _dispatch_bound(dispatch: Callable, obj, cls, arg, *args, **kwargs):

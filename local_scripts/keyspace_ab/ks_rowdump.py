@@ -4,27 +4,11 @@ $KS_ROWDUMP as JSONL, so a plan change can be checked against its rows."""
 import json
 import os
 
+from trilogy.dialect.results import BufferedResult
 from trilogy.executor import Executor
 
 _PATH = os.environ.get("KS_ROWDUMP")
 _original = Executor.execute_text
-
-
-class _Rows:
-    """A fetched cursor: the rows were read to be logged, so replay them."""
-
-    def __init__(self, rows, cursor):
-        self._rows = rows
-        self._cursor = cursor
-
-    def fetchall(self):
-        return self._rows
-
-    def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-    def __getattr__(self, name):
-        return getattr(self._cursor, name)
 
 
 def _logged(cursor, test: str):
@@ -34,7 +18,8 @@ def _logged(cursor, test: str):
         return cursor
     with open(_PATH, "a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps({"test": test, "rows": sorted(map(repr, rows))}) + "\n")
-    return _Rows(rows, cursor)
+    # the rows were read to be logged, so replay them
+    return BufferedResult(list(cursor.keys()), rows)
 
 
 def _dumping(self, *args, **kwargs):

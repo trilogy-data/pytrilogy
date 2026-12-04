@@ -859,17 +859,17 @@ def test_duckdb_refine_runtime_value_type():
 def test_duckdb_get_result_column_types():
     from unittest.mock import Mock
 
+    from sqlalchemy.engine import CursorResult
+
     from trilogy.dialect.duckdb import DuckDBDialect
 
     dialect = DuckDBDialect()
 
-    # No cursor → None
     assert dialect.get_result_column_types_for_validation(object()) is None
 
-    # With cursor description
     cursor = Mock()
     cursor.description = [("Name", "VARCHAR"), ("Age", "INTEGER"), ("X",)]
-    result = Mock()
+    result = Mock(spec=CursorResult)
     result.cursor = cursor
 
     types = dialect.get_result_column_types_for_validation(result)

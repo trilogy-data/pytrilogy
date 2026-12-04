@@ -44,8 +44,8 @@ def __getattr__(name: str) -> Any:
     from trilogy.core.processing import plan_trace_model
 
     try:
-        return getattr(plan_trace_model, name)
-    except AttributeError:
+        return vars(plan_trace_model)[name]
+    except KeyError:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
 
 

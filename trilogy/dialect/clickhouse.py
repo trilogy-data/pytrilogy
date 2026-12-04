@@ -19,7 +19,7 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.models.author import get_basic_type
-from trilogy.core.models.core import DataType, MapWrapper, NumericType
+from trilogy.core.models.core import DataType, MapWrapper, NumericType, base_type
 from trilogy.core.models.execute import CTE, Join, UnionCTE
 from trilogy.core.statements.execute import ColumnInfo, CreateTableInfo
 from trilogy.dialect.base import (
@@ -94,14 +94,10 @@ FLOAT_TYPES = (DataType.FLOAT, DataType.DOUBLE, DataType.NUMBER)
 INTEGER_TYPES = (DataType.INTEGER, DataType.BIGINT)
 
 
-def data_type(datatype: Any) -> Any:
-    return getattr(datatype, "data_type", datatype)
-
-
 def round_half_away(value: str, digits: str, value_type: Any) -> str:
     """`round` of a float is half to even here (`round(2.5)` is 2) and half
     away from zero everywhere else; a decimal already rounds half away."""
-    if data_type(value_type) not in FLOAT_TYPES:
+    if base_type(value_type) not in FLOAT_TYPES:
         return f"round({value}, {digits})"
     if digits.strip() == "0":
         return f"(sign({value}) * floor(abs({value}) + 0.5))"
@@ -118,7 +114,7 @@ def read_text(value: str, target: str, target_type: Any) -> str:
     a number's are left to the engine, which computes a repeated expression
     once and runs the lambda slower."""
     raw = f"toString({value})"
-    if data_type(target_type) not in (DataType.DATE, *INSTANT_READ_TARGETS):
+    if base_type(target_type) not in (DataType.DATE, *INSTANT_READ_TARGETS):
         return read_trimmed(raw, trim(raw), target, target_type)
     name, text = "_trilogy_raw", "_trilogy_text"
     read = bind([text], [trim(name)], read_trimmed(name, text, target, target_type))
@@ -136,12 +132,12 @@ def read_trimmed(raw: str, text: str, target: str, target_type: Any) -> str:
         f" leftPad({parts}[3], 2, '0'))"
     )
     real_day = f"toString(toDate32OrNull({day})) = {day}"
-    if data_type(target_type) == DataType.DATE:
+    if base_type(target_type) == DataType.DATE:
         return guarded_read(
             f"match({raw}, '{DATE_PATTERN}') AND {real_day}",
             f"CAST(toDate32OrNull({day}) AS Nullable(Date))",
         )
-    if data_type(target_type) in INSTANT_READ_TARGETS:
+    if base_type(target_type) in INSTANT_READ_TARGETS:
         # best effort also reads epoch seconds, '20200105', '24:00:00' and a
         # month or day of 00
         if not target.startswith("Nullable("):
@@ -150,7 +146,7 @@ def read_trimmed(raw: str, text: str, target: str, target_type: Any) -> str:
             f"match({raw}, '{DATETIME_PATTERN}') AND {real_day}",
             f"CAST(parseDateTime64BestEffortOrNull({text}, 6, 'UTC') AS {target})",
         )
-    if data_type(target_type) in FLOAT_TYPES:
+    if base_type(target_type) in FLOAT_TYPES:
         return guarded_read(
             f"match({raw}, '{FLOAT_PATTERN}')", f"toFloat64OrNull({text})"
         )
@@ -261,7 +257,7 @@ def write_text(value: str, source: Any) -> str:
 def render_divide(args: list[str], types: list) -> str:
     """A decimal quotient is a DOUBLE (`get_divide_output_type`); a Decimal
     divides at the dividend's scale (`1 / 3` is 0.3333)."""
-    if any(data_type(t) == DataType.NUMERIC for t in types):
+    if any(base_type(t) == DataType.NUMERIC for t in types):
         args = [f"toFloat64({args[0]})", *args[1:]]
     return base_render_divide(args)
 
@@ -271,7 +267,7 @@ def render_cast(args: list[str], types: list) -> str:
     to an integer or a decimal of a smaller scale rounds half away, as `round`
     does; ClickHouse truncates it."""
     value, target = args
-    target_type = data_type(types[-1]) if types else None
+    target_type = base_type(types[-1]) if types else None
     if cast_kind(types) == (DataType.STRING, DataType.BOOL):
         return bool_from_text(value)
     if reads_text(types):
@@ -284,13 +280,13 @@ def render_cast(args: list[str], types: list) -> str:
     if (
         len(types) == 2
         and target_type in INTEGER_TYPES
-        and data_type(types[0]) in (*FLOAT_TYPES, DataType.NUMERIC)
+        and base_type(types[0]) in (*FLOAT_TYPES, DataType.NUMERIC)
     ):
         value = round_half_away(value, "0", types[0])
     elif (
         len(types) == 2
         and isinstance(types[1], NumericType)
-        and data_type(types[0]) in (*FLOAT_TYPES, DataType.NUMERIC)
+        and base_type(types[0]) in (*FLOAT_TYPES, DataType.NUMERIC)
     ):
         value = round_half_away(value, str(types[1].scale), types[0])
     return f"CAST({value} AS {target})"
@@ -300,7 +296,7 @@ def render_mod(args: list[str], types: list) -> str:
     """`modulo` of a decimal drops its fraction (`7.5 % 3` is 0); the
     truncated remainder `x - y * trunc(x / y)` keeps it."""
     x, y = args[0], guard_divisor(args[1])
-    if any(data_type(t) == DataType.NUMERIC for t in types):
+    if any(base_type(t) == DataType.NUMERIC for t in types):
         return f"({x} - ({y}) * trunc(({x}) / ({y})))"
     return f"modulo({x}, {y})"
 
@@ -310,7 +306,7 @@ def present_extreme(name: str) -> Callable[[list[str], list], str]:
     type they declare, so the integers are widened to it."""
 
     def render(args: list[str], types: list) -> str:
-        bases = [data_type(t) for t in types]
+        bases = [base_type(t) for t in types]
         if any(b in FLOAT_TYPES for b in bases):
             args = [
                 f"toFloat64({a})" if b in INTEGER_TYPES else a
@@ -611,7 +607,7 @@ class ClickhouseDialect(BaseDialect):
         """A column is NOT NULL unless declared Nullable, and would store a
         NULL as 0 or ''."""
         rendered = super().render_column_type(column, target)
-        if column.nullable and data_type(column.type) not in UNWRAPPABLE_TYPES:
+        if column.nullable and base_type(column.type) not in UNWRAPPABLE_TYPES:
             return f"Nullable({rendered})"
         return rendered
 

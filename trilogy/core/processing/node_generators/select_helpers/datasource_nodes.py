@@ -162,9 +162,9 @@ def finalize_select_node(
 def _filtered_partial_args(
     node: StrategyNode, outputs: list[BuildConcept]
 ) -> UniqueList[BuildConcept]:
-    datasource = getattr(node, "datasource", None)
-    if not isinstance(datasource, BuildDatasource):
+    if not isinstance(node, SelectNode) or node.datasource is None:
         return UniqueList()
+    datasource = node.datasource
     bound = {c.address for c in datasource.output_concepts}
     return unique(
         [

@@ -664,10 +664,9 @@ def _item_lineage(item: Any, context: RuleContext) -> Any:
     content = item.content
     if isinstance(content, ConceptTransform):
         return content.output.lineage
-    addr = getattr(content, "address", None)
-    if addr is None:
+    if not isinstance(content, ConceptRef):
         return None
-    concept = context.concepts.get(addr)
+    concept = context.concepts.get(content.address)
     if concept is None or isinstance(concept, (UndefinedConcept, UndefinedConceptFull)):
         return None
     return concept.lineage
@@ -1024,7 +1023,7 @@ def _apply_grouping_to_passthroughs(
     for item in select.selection:
         content = item.content
         if not isinstance(content, ConceptTransform):
-            address = getattr(content, "address", None)
+            address = content.address if isinstance(content, ConceptRef) else None
             if (
                 address is None
                 or address in key_addresses

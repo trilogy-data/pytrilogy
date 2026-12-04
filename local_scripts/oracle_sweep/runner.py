@@ -82,7 +82,7 @@ _STATE: dict[str, Any] = {}
 
 def shape_fn(family: str) -> Any:
     module, name = FAMILIES[family]
-    return getattr(importlib.import_module(module), name)
+    return vars(importlib.import_module(module))[name]
 
 
 def _init_worker(root: str | None) -> None:

@@ -174,7 +174,7 @@ def test_every_step_reads_the_statement_once(monkeypatch):
         "_statement_relation_addresses",
         "statement_demand",
     ):
-        monkeypatch.setattr(gg, name, counted(name, getattr(gg, name)))
+        monkeypatch.setattr(gg, name, counted(name, vars(gg)[name]))
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)

@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
-from trilogy.core.models.core import DataType, arg_to_datatype
+from trilogy.core.models.core import DataType, arg_to_datatype, base_type
 
 TRUE_TEXT = ("true", "t", "1", "yes", "y")
 FALSE_TEXT = ("false", "f", "0", "no", "n")
@@ -210,10 +210,6 @@ NUMBER_READ_TARGETS = frozenset(
 INSTANT_READ_TARGETS = frozenset({DataType.DATETIME, DataType.TIMESTAMP})
 TEXT_READ_TARGETS = NUMBER_READ_TARGETS | {DataType.DATE} | INSTANT_READ_TARGETS
 FLOAT_READ_TARGETS = frozenset({DataType.FLOAT, DataType.DOUBLE, DataType.NUMBER})
-
-
-def base_type(datatype: Any) -> Any:
-    return getattr(datatype, "data_type", datatype)
 
 
 def cast_reads_text(source: Any, target: Any) -> bool:

@@ -3,6 +3,7 @@
 import json
 import os
 from collections.abc import Iterable, Sequence
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -25,10 +26,9 @@ from trilogy.scripts.display_models import ResultSet
 
 
 def _duration_ms(duration: object) -> "float | None":
-    """Best-effort milliseconds from a timedelta-like duration for JSON events."""
-    total = getattr(duration, "total_seconds", None)
-    if callable(total):
-        return round(total() * 1000, 3)
+    """Milliseconds from a timedelta duration for JSON events."""
+    if isinstance(duration, timedelta):
+        return round(duration.total_seconds() * 1000, 3)
     return None
 
 

@@ -1,6 +1,6 @@
 # from trilogy.compiler import compile
 from trilogy import Dialects
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author import AggregateWrapper, Function, Grain
 from trilogy.core.models.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
@@ -132,7 +132,10 @@ def test_count_distinct_sql_alias():
 
     def op(name: str) -> FunctionType:
         lineage = env.concepts[f"local.{name}"].lineage
-        return getattr(lineage, "operator", None) or lineage.function.operator
+        if isinstance(lineage, AggregateWrapper):
+            return lineage.function.operator
+        assert isinstance(lineage, Function)
+        return lineage.operator
 
     assert op("a") == FunctionType.COUNT_DISTINCT
     assert op("b") == FunctionType.COUNT_DISTINCT

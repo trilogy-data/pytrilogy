@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -104,6 +105,16 @@ class HydrationPhase(Enum):
     HYDRATE = "hydrate"
     VALIDATE = "validate"
     COMMIT = "commit"
+
+
+_PHASES: dict[HydrationPhase, Callable[[StatementPlan, NativeHydrator], Any]] = {
+    HydrationPhase.LOAD_IMPORTS: lambda plan, h: plan.load_imports(h),
+    HydrationPhase.COLLECT_SYMBOLS: lambda plan, h: plan.collect_symbols(h),
+    HydrationPhase.BIND: lambda plan, h: plan.bind(h),
+    HydrationPhase.HYDRATE: lambda plan, h: plan.hydrate(h),
+    HydrationPhase.VALIDATE: lambda plan, h: plan.validate(h),
+    HydrationPhase.COMMIT: lambda plan, h: plan.commit(h),
+}
 
 
 @dataclass
@@ -311,7 +322,7 @@ class NativeHydrator:
     def _run_phase(self, phase: HydrationPhase) -> list[Any]:
         output = []
         for plan in self.plans:
-            output.append(getattr(plan, phase.value)(self))
+            output.append(_PHASES[phase](plan, self))
         if phase == HydrationPhase.COLLECT_SYMBOLS:
             self._resolve_concept_addresses()
         if phase == HydrationPhase.BIND:

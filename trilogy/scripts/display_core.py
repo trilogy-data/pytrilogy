@@ -7,7 +7,7 @@ import sys
 import threading
 from collections.abc import Callable
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, TextIO
 
 from click import echo, style
 
@@ -27,11 +27,14 @@ def _make_safe_stdout() -> "io.TextIOWrapper | None":
     UnicodeEncodeError out of the error-display path. Returns None when
     wrapping isn't useful or isn't safe (utf-8 streams, captured streams
     without a binary buffer)."""
-    encoding = getattr(sys.stdout, "encoding", None)
-    if not _needs_safe_wrapping(encoding):
+    stream: TextIO | None = sys.stdout  # None under pythonw
+    if stream is None or not _needs_safe_wrapping(stream.encoding):
         return None
-    buffer = getattr(sys.stdout, "buffer", None)
-    if buffer is None:
+    encoding = stream.encoding
+    try:
+        buffer = stream.buffer
+    except AttributeError:
+        # a captured stream holds text only
         return None
     try:
         return io.TextIOWrapper(

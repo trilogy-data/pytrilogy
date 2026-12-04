@@ -92,7 +92,7 @@ def _carry_origins(m) -> None:
         parent.__dict__["_origins"] = set(_origins(parent)) | set(_origins(cte))
 
     for mod in list(sys.modules.values()):
-        if mod is not None and getattr(mod, "carry_child_state", None) is carry:
+        if mod is not None and vars(mod).get("carry_child_state") is carry:
             mod.carry_child_state = carried
     add = m.CTE.__add__
 

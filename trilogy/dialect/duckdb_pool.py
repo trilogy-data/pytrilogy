@@ -191,7 +191,8 @@ class _PooledCursor(CursorWrapper):
         super().executemany(statement, parameters, context)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._pooled, name)
+        # what the cursor lacks, the connection's instance answers, noted
+        return self._pooled.__getattr__(name)
 
 
 class PooledConnection(ConnectionWrapper):

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from trilogy.core.models.author import ConceptRef, FilterItem, Function, RowsetItem
 from trilogy.core.models.environment import Environment
 from trilogy.parser import parse
 
@@ -209,17 +210,15 @@ SELECT
 
     def trace_to_root(c):
         seen = []
-        while c is not None and getattr(c, "lineage", None) is not None:
+        while c is not None and c.lineage is not None:
             seen.append(c.address)
             lineage = c.lineage
-            inner = None
-            if hasattr(lineage, "content"):
-                inner = env.concepts.get(lineage.content.address)
-            elif hasattr(lineage, "arguments") and lineage.arguments:
-                arg = lineage.arguments[0]
-                if hasattr(arg, "address"):
-                    inner = env.concepts.get(arg.address)
-            c = inner
+            ref = None
+            if isinstance(lineage, (RowsetItem, FilterItem)):
+                ref = lineage.content
+            elif isinstance(lineage, Function) and lineage.arguments:
+                ref = lineage.arguments[0]
+            c = env.concepts.get(ref.address) if isinstance(ref, ConceptRef) else None
         if c is not None:
             seen.append(c.address)
         return seen

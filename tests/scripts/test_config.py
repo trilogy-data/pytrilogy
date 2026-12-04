@@ -494,12 +494,9 @@ db_location = "test.sqlite"
                 f"got {type(config.engine_config)}"
             )
 
-            # Verify all expected attributes are set correctly
-            for attr_name, attr_value in expected_attrs.items():
-                actual_value = getattr(config.engine_config, attr_name)
-                assert (
-                    actual_value == attr_value
-                ), f"Expected {attr_name}={attr_value}, got {actual_value}"
+            if expected_attrs:
+                expected = expected_config_class(**expected_attrs)
+                assert vars(config.engine_config) == vars(expected)
 
         finally:
             # Clean up the temporary file

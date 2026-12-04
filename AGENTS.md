@@ -26,6 +26,10 @@ filter of one with `assume_unique`.
 
 Avoid defining functions inside functions where possible to make testing easier.
 
+No `getattr`, in code or tests: reach an attribute through the type that has it
+(`isinstance`, then the attribute). `trilogy.utility.field_values` is the one
+reflective read, for walking a dataclass's fields; `tests/test_no_getattr.py` holds this.
+
 ## Development
 
 - Always use a local venv for python. It should be in the base of the project.

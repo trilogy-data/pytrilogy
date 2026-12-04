@@ -25,6 +25,7 @@ from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.functions import function_args_to_output_purpose
 from trilogy.core.like_patterns import literal_value, matches_any
 from trilogy.core.models.author import (
+    AggregateGrouping,
     AggregateWrapper,
     AlignClause,
     AlignItem,
@@ -37,6 +38,7 @@ from trilogy.core.models.author import (
     ConceptArgs,
     ConceptRef,
     Conditional,
+    DeriveItem,
     FilterItem,
     FuncArgs,
     Function,
@@ -49,8 +51,10 @@ from trilogy.core.models.author import (
     MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
+    OrderItem,
     Parenthetical,
     RowsetItem,
+    SelectLineage,
     SubqueryItem,
     SubselectComparison,
     SubselectItem,
@@ -846,10 +850,7 @@ def _reads_aggregate(
         ):
             return True
         else:
-            stack.extend(
-                getattr(node, attr, None)
-                for attr in (*_SUBEXPR_ATTRS, "over", "order_by")
-            )
+            stack.extend(_subexpressions(node) + _orderings(node))
     return False
 
 
@@ -1419,19 +1420,45 @@ def _window_over_refs(over: list) -> list[ConceptRef | Concept]:
 
 
 _WINDOW_ITEM_TYPES = (NumberingWindowItem, NavigationWindowItem, WindowItem)
-# Expression attributes a window may hide under in a wrapping lineage.
-_SUBEXPR_ATTRS = (
-    "content",
-    "arguments",
-    "left",
-    "right",
-    "low",
-    "high",
-    "comparison",
-    "expr",
-    "function",
-    "by",
-)
+
+
+def _subexpressions(node: Any) -> list[Any]:
+    """The expressions a window may hide under in a wrapping lineage."""
+    if isinstance(
+        node,
+        (
+            Parenthetical,
+            FunctionCallWrapper,
+            NavigationWindowItem,
+            FilterItem,
+            SubselectItem,
+            SubqueryItem,
+            RowsetItem,
+        ),
+    ):
+        return [node.content]
+    if isinstance(node, (Function, NumberingWindowItem)):
+        return [node.arguments]
+    if isinstance(node, Between):
+        return [node.left, node.low, node.high]
+    if isinstance(node, (Conditional, Comparison)):
+        return [node.left, node.right]
+    if isinstance(node, CaseWhen):
+        return [node.comparison, node.expr]
+    if isinstance(node, (OrderItem, CaseSimpleWhen, CaseElse, DeriveItem)):
+        return [node.expr]
+    if isinstance(node, AggregateWrapper):
+        return [node.function, node.by]
+    return [node.by] if isinstance(node, AggregateGrouping) else []
+
+
+def _orderings(node: Any) -> list[Any]:
+    """A window's partition and order, a select's order."""
+    if isinstance(node, _WINDOW_ITEM_TYPES):
+        return [node.over, node.order_by]
+    if isinstance(node, (SubselectItem, SelectLineage, MultiSelectLineage)):
+        return [node.order_by]
+    return []
 
 
 def _walk_nested_windows(node: Any, found: list, seen: set[int]) -> None:
@@ -1443,8 +1470,7 @@ def _walk_nested_windows(node: Any, found: list, seen: set[int]) -> None:
     if isinstance(node, _WINDOW_ITEM_TYPES):
         found.append(node)
         return
-    for attr in _SUBEXPR_ATTRS:
-        child = getattr(node, attr, None)
+    for child in _subexpressions(node):
         if isinstance(child, (list, tuple)):
             for item in child:
                 _walk_nested_windows(item, found, seen)
@@ -1466,8 +1492,9 @@ def _nested_window_grain_refs(lineage: Any) -> list[ConceptRef | Concept]:
     """Partition/anchor keys of windows nested in a non-window lineage."""
     refs: list[ConceptRef | Concept] = []
     for window in _gather_nested_windows(lineage):
-        refs.extend(_window_over_refs(list(getattr(window, "over", []) or [])))
-        refs.extend(getattr(window, "arguments", []) or [])
+        refs.extend(_window_over_refs(list(window.over or [])))
+        if isinstance(window, NumberingWindowItem):
+            refs.extend(window.arguments or [])
     return refs
 
 
@@ -1491,8 +1518,7 @@ def _contains_inline_grouping(node: Any) -> bool:
             fn = fn.function
         if isinstance(fn, Function) and fn.operator == FunctionType.GROUPING:
             return True
-        for attr in _SUBEXPR_ATTRS:
-            child = getattr(n, attr, None)
+        for child in _subexpressions(n):
             if isinstance(child, (list, tuple)):
                 if any(walk(item) for item in child):
                     return True
@@ -1511,8 +1537,8 @@ def _window_internals_reference_grouping(lineage: Any) -> bool:
     self-reference guard (q70 RecursionError on a CASE-wrapped window whose
     partition — not whose branch/condition — carries the grouping)."""
     for window in _gather_nested_windows(lineage):
-        targets = list(getattr(window, "over", []) or [])
-        targets.extend(getattr(window, "order_by", []) or [])
+        targets = list(window.over or [])
+        targets.extend(window.order_by or [])
         if any(_contains_inline_grouping(t) for t in targets):
             return True
     return False

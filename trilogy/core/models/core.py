@@ -565,12 +565,29 @@ def merge_datatypes(
     return inputs[0]
 
 
+_BASED_TYPES = (
+    DataType,
+    TraitDataType,
+    NumericType,
+    EnumType,
+    ValidatedType,
+    ArrayType,
+    MapType,
+    StructType,
+)
+
+
+def base_type(datatype: Any) -> Any:
+    """A type's base DataType; anything else as it is."""
+    return datatype.data_type if isinstance(datatype, _BASED_TYPES) else datatype
+
+
 def merge_computed_types(inputs: list[CONCRETE_TYPES]) -> CONCRETE_TYPES:
     """The type of a value an engine computes from the inputs, as arithmetic,
     `coalesce` and `greatest` do: a decimal beside a float is a double there,
     which a decimal type would round. `merge_datatypes` keeps the decimal,
     because a union casts its float arm to it."""
-    bases = {getattr(x, "data_type", x) for x in inputs}
+    bases = {base_type(x) for x in inputs}
     if (
         DataType.NUMERIC in bases
         and bases & {DataType.FLOAT, DataType.DOUBLE}

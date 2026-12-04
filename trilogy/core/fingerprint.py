@@ -32,7 +32,6 @@ from __future__ import annotations
 import hashlib
 from collections import UserDict, UserList
 from collections.abc import Sequence
-from dataclasses import fields as dc_fields
 from dataclasses import is_dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -60,6 +59,7 @@ from trilogy.core.models.datasource import (
     RawColumnExpr,
 )
 from trilogy.core.models.environment import Environment
+from trilogy.utility import field_values
 
 FINGERPRINT_VERSION = 1
 
@@ -258,7 +258,7 @@ class _Canonicalizer:
         if isinstance(obj, dict):
             return self._mapping(obj)
         if type(obj).__name__ in _MODEL_ENCODED:
-            return self._model(obj, [f.name for f in dc_fields(obj)])
+            return self._model(obj)
         if is_dataclass(obj):
             return self._dataclass(obj)
         raise FingerprintError(f"Cannot canonicalize {type(obj).__name__}")
@@ -272,10 +272,9 @@ class _Canonicalizer:
         excluded = _EXCLUDED_FIELDS.get(cls_name, set())
         unordered = _UNORDERED_FIELDS.get(cls_name, set())
         parts = ["dc", cls_name]
-        for f in dc_fields(obj):
+        for f, value in field_values(obj):
             if not f.compare or f.name in excluded:
                 continue
-            value = getattr(obj, f.name)
             parts.append(f.name)
             if f.name in unordered and isinstance(value, list):
                 parts.append(self._unordered_list(value))
@@ -283,11 +282,11 @@ class _Canonicalizer:
                 parts.append(self.node(value))
         return _h(*parts)
 
-    def _model(self, obj: Any, names: list[str]) -> str:
+    def _model(self, obj: Any) -> str:
         parts = ["pm", type(obj).__name__]
-        for name in sorted(names):
-            parts.append(name)
-            parts.append(self.node(getattr(obj, name)))
+        for f, value in sorted(field_values(obj), key=lambda fv: fv[0].name):
+            parts.append(f.name)
+            parts.append(self.node(value))
         return _h(*parts)
 
     def _unordered_list(self, value: list) -> str:

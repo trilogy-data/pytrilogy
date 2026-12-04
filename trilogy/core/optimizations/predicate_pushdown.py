@@ -143,7 +143,11 @@ def _parent_covers_condition(
     if condition_contains_atom(condition, parent.condition):
         return not feeders or not any(
             _feeds_another_set(a.address, feeders, parent)
-            for group in getattr(condition, "existence_arguments", [])
+            for group in (
+                condition.existence_arguments
+                if isinstance(condition, BuildConceptArgs)
+                else []
+            )
             for a in group
         )
     # Transitive hop: the parent may merely pass through rows an ancestor
@@ -217,10 +221,8 @@ def _unjoined_feeders(cte: CTE) -> set[str]:
     feeders = {name for names in cte.existence_source_map.values() for name in names}
     joined = {cte.base_alias}
     for join in cte.joins or []:
-        for side in (getattr(join, "left", None), getattr(join, "right", None)):
-            name = getattr(side, "name", None)
-            if name:
-                joined.add(name)
+        if isinstance(join, Join):
+            joined |= {side.name for side in (join.left, join.right) if side}
     return feeders - joined
 
 

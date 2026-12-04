@@ -30,6 +30,8 @@ def pytest_configure(config) -> None:
     _out = open(path, "w", encoding="utf-8", newline="\n")  # noqa: SIM115
     import join_census as jc
 
+    from trilogy.core.models.execute import Join
+
     jc.install()
     resolved = jc.mn.get_node_joins
     planner = jc.sb.plan_final_join
@@ -87,7 +89,7 @@ def pytest_configure(config) -> None:
         actual = {
             side.address
             for join in shadow
-            for pair in getattr(join, "pairs", None) or []
+            for pair in (join.pairs if isinstance(join, Join) else [])
             for side in (pair.left, pair.right)
         }
         roots = environment.address_roots()

@@ -51,11 +51,7 @@ def pytest_configure(config) -> None:
                 owner = result.owner_by_span.get(span)
                 if d.region not in keyspace.live_regions:
                     continue
-                if (
-                    owner is None
-                    or owner in domain_groups
-                    or owner in getattr(result, "leaves", ())
-                ):
+                if owner is None or owner in domain_groups or owner in result.leaves:
                     continue
                 exposers = sorted(
                     g

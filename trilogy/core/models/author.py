@@ -2549,6 +2549,14 @@ def _by_item_with_reference_replacement(item, replacements):
     return item
 
 
+def _case_parts(expr: CaseWhen | CaseSimpleWhen | CaseElse) -> list[Any]:
+    if isinstance(expr, CaseWhen):
+        return [expr.comparison, expr.expr]
+    if isinstance(expr, CaseSimpleWhen):
+        return [expr.value_expr, expr.expr]
+    return [expr.expr]
+
+
 def reads_bare_aggregate(
     expr: Any, environment: Environment, _seen: frozenset[str] = frozenset()
 ) -> bool:
@@ -2586,8 +2594,7 @@ def reads_bare_aggregate(
         ) or reads_bare_aggregate(expr.right, environment, _seen)
     if isinstance(expr, (CaseWhen, CaseSimpleWhen, CaseElse)):
         return any(
-            reads_bare_aggregate(getattr(expr, a, None), environment, _seen)
-            for a in ("comparison", "value_expr", "expr")
+            reads_bare_aggregate(part, environment, _seen) for part in _case_parts(expr)
         )
     return False
 

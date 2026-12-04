@@ -1356,7 +1356,6 @@ def test_print_chart_terminal_no_data_returns_true(capsys, monkeypatch):
     returns True rather than attempting to render an empty chart."""
     import trilogy.rendering.terminal_renderer as tr
 
-    if not getattr(tr, "PLOTEXT_AVAILABLE", False):
-        monkeypatch.setattr(tr, "PLOTEXT_AVAILABLE", True)
+    monkeypatch.setattr(tr, "PLOTEXT_AVAILABLE", True)
     assert display.print_chart_terminal([[], []], object()) is True
     assert "produced no data" in capsys.readouterr().out

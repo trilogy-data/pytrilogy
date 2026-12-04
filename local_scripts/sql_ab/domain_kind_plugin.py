@@ -61,7 +61,7 @@ def _install_election(path: str) -> None:
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
         if result.owner_by_span:
             domains = {g for g, a in attrs.items() if a.extent_spans}
-            leaves = getattr(result, "leaves", frozenset())
+            leaves = result.leaves
             with open(path, "a") as fh:
                 fh.write(
                     json.dumps(

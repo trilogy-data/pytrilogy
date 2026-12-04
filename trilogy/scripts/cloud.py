@@ -459,10 +459,8 @@ class DeploySettings:
         ``[cloud]`` holds the shared defaults and each ``[[cloud.job]]`` says
         only what differs. `name` and `key` are never inherited.
         """
-        merged = {
-            field.name: getattr(self, field.name) or getattr(defaults, field.name)
-            for field in dataclass_fields(self)
-        }
+        fallback = vars(defaults)
+        merged = {name: value or fallback[name] for name, value in vars(self).items()}
         merged["name"] = self.name
         merged["key"] = self.key
         return DeploySettings(**merged)
@@ -668,8 +666,8 @@ def _retry_after(exc: HTTPError) -> float | None:
 
 
 def _is_timeout(exc: BaseException) -> bool:
-    return isinstance(exc, TimeoutError) or isinstance(
-        getattr(exc, "reason", None), TimeoutError
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
     )
 
 
@@ -750,7 +748,7 @@ class CloudClient:
                 failure = (
                     f"no answer within {timeout:.0f}s"
                     if _is_timeout(exc)
-                    else str(getattr(exc, "reason", exc))
+                    else str(exc.reason if isinstance(exc, URLError) else exc)
                 )
             wait = min(wait, RETRY_MAX_PAUSE_SECONDS)
             print_warning(
@@ -2202,7 +2200,11 @@ def _existing_job(
 
 
 def _report_push_dry_run(
-    kind: str, name: str, existing: Any | None, files: list[dict], extra: str = ""
+    kind: str,
+    name: str,
+    existing: Job | Workspace | None,
+    files: list[dict],
+    extra: str = "",
 ) -> None:
     """What a ``--dry-run`` push reports instead of writing.
 
@@ -2217,7 +2219,7 @@ def _report_push_dry_run(
             org_name=name,
             action=action,
             files=len(files),
-            existing_id=getattr(existing, "id", None),
+            existing_id=existing.id if existing is not None else None,
             dry_run=True,
         )
         return

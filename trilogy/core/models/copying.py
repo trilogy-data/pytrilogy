@@ -20,10 +20,15 @@ _DIRECT: set[type] = set()
 _GENERIC: set[type] = set()
 
 
+def _class_attr(cls: type, name: str) -> Any:
+    """`name` as `cls` declares or inherits it, unbound."""
+    return next((vars(k)[name] for k in cls.__mro__ if name in vars(k)), None)
+
+
 def _classify(kind: type) -> None:
     if issubclass(kind, Enum):
         _SHARED.add(kind)
-    elif getattr(kind, "__deepcopy__", None) is dataclass_deepcopy:
+    elif _class_attr(kind, "__deepcopy__") is dataclass_deepcopy:
         _DIRECT.add(kind)
     else:
         _GENERIC.add(kind)
@@ -82,7 +87,7 @@ def _copies_itself(cls: type) -> bool:
     if "__slots__" in vars(cls):
         return True
     return any(
-        getattr(cls, hook, None) is not getattr(object, hook, None)
+        _class_attr(cls, hook) is not _class_attr(object, hook)
         for hook in (
             "__deepcopy__",
             "__reduce__",

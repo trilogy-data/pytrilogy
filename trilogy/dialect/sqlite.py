@@ -14,7 +14,7 @@ from trilogy.core.casts import (
 )
 from trilogy.core.enums import ComparisonOperator, FunctionType, NullSort
 from trilogy.core.like_patterns import to_glob
-from trilogy.core.models.core import DataType, NumericType
+from trilogy.core.models.core import DataType, NumericType, base_type
 from trilogy.dialect.base import (
     INLINE_SAFE_PARAM_DATATYPES,
     BaseDialect,
@@ -259,7 +259,7 @@ def _text_list(values: tuple[str, ...]) -> str:
 def read_text(value: str, target: str, target_type: Any) -> str:
     """A string with no reading is NULL; CAST reads any numeric prefix ('abc'
     is 0, '1e3' as an INTEGER is 1) and `date()` a number as a Julian day."""
-    base = getattr(target_type, "data_type", target_type)
+    base = base_type(target_type)
     if base == DataType.DATE:
         return bind(value, DATE_LEVELS, guarded_read(is_date(), f"date({DAY})"))
     if base in INSTANT_READ_TARGETS:
@@ -274,7 +274,7 @@ def read_number(target_type: Any) -> str:
         read = f"round({number}, {target_type.scale})"
         whole = target_type.precision - target_type.scale
         fits = f"abs({read}) < 1e{whole}"
-    elif getattr(target_type, "data_type", target_type) in INTEGER_TYPES:
+    elif base_type(target_type) in INTEGER_TYPES:
         # a REAL holds an integer exactly only to 2^53
         read = (
             f"CASE WHEN {TEXT} GLOB '*[.eE]*' THEN CAST(round({number}) AS INTEGER)"
@@ -388,7 +388,7 @@ def render_cast(args: list[str], types: list) -> str:
 def render_mod(args: list[str], types: list) -> str:
     """`%` casts both sides to an integer (`7.5 % 3` is 1); `mod` keeps the
     fraction, but answers a REAL for integers too."""
-    if any(getattr(t, "data_type", t) in FRACTIONAL_TYPES for t in types):
+    if any(base_type(t) in FRACTIONAL_TYPES for t in types):
         return f"mod({args[0]}, {guard_divisor(args[1])})"
     return base_render_mod(args)
 

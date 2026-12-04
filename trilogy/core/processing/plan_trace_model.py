@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from contextvars import Token
 from copy import copy
-from dataclasses import InitVar, dataclass, field, fields, is_dataclass, replace
+from dataclasses import InitVar, dataclass, field, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from time import perf_counter
@@ -41,6 +41,7 @@ from trilogy.core.processing.plan_trace import (
     _sourced_in,
     off_clock,
 )
+from trilogy.utility import field_values
 
 _PACKAGE = str(Path(__file__).resolve().parents[2])
 # the recorder's own frames are not a step's origin
@@ -790,8 +791,10 @@ def optimizer_step(
 
 def _field_diff(before: CteTrace, after: CteTrace) -> dict[str, list[Json]]:
     out = {}
-    for f in fields(before):
-        old, new = jsonable(getattr(before, f.name)), jsonable(getattr(after, f.name))
+    for (f, old_value), (_, new_value) in zip(
+        field_values(before), field_values(after)
+    ):
+        old, new = jsonable(old_value), jsonable(new_value)
         if old != new:
             out[f.name] = [old, new]
     return out
@@ -869,8 +872,7 @@ def jsonable(value: Any) -> Any:
         rendered = expression(value)
         return str(value) if rendered is None else rendered
     if is_dataclass(value) and not isinstance(value, type):
-        # by attribute, not `vars`: slotted dataclasses have no (or a partial) __dict__
-        return {f.name: jsonable(getattr(value, f.name)) for f in fields(value)}
+        return {f.name: jsonable(v) for f, v in field_values(value)}
     return str(value)
 
 

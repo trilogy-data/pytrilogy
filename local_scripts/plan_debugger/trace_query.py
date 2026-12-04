@@ -66,7 +66,7 @@ def run(
     )
     if executor is not None and setup:
         module, _, func = setup.partition(":")
-        getattr(importlib.import_module(module), func)(executor)
+        vars(importlib.import_module(module))[func](executor)
     env = Environment(working_path=working_path)
     env, statements = env.parse(text)
     selects = _selects(statements)
