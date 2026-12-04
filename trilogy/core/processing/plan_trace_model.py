@@ -980,7 +980,6 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
             filtered=r.filtered,
             witness_spans=sorted(r.witness_spans),
             describe=r.describe(),
-            witness_spans=sorted(r.witness_spans),
         )
         for i, r in enumerate(ks.regions)
     ]
