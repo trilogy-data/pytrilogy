@@ -4735,6 +4735,57 @@ election, not the padded fallback.
       and FINAL then reads the max group as covering the count group
       (`JoinFacts.covered`) and joins it INNER.
 
+62. **An extension row pairs on the key present on it; a padded left never
+    speaks for an unpadded one (landed; seam 1's eighth measured slice, and
+    seam 61's two leads).**
+    - **`FLIGHTS_DROPPED` was one step further down than traced.** With every
+      optimizer rule off, FINAL right-joins the model table onto the
+      `max(seats)` groups (keeping the groups of the modelless tail and the
+      tailless flight), then joins the count on `model_code` and `tail_num`.
+      Both earlier sides carry `model_code`, and the first join equated them
+      (`_Agreement`), so `reduce_concept_pairs` kept one pair, the first in
+      input order: the model table's. That column is padding on the rows the
+      RIGHT join kept, and the INNER equality rejected them.
+      `narrow_joins_read_by_inner` then narrowed the RIGHT to INNER, and the
+      consumer proofs (`force_domain_sides`) narrowed the `max(seats)` input's
+      own join to the model table. The handoff had read that last INNER as
+      the cause. A left that an earlier join of the merge pads now comes after
+      the other lefts holding the key (`_padded_before`), so the unpadded one
+      speaks for both. Agreement still holds where both are present, so no
+      row moves.
+    - **`TWICE_PADDED`: FINAL pairs a region's row on the keys present on
+      it.** FINAL paired the count, the model attributes and `max(seats)` on
+      `tail_num`. That key determines `model_code` on every flight row
+      (`Pairing.implied`), but it is absent on the unflown model's row. So the
+      model's row showed twice (its count side and its `max(seats)` side never
+      met), and null-safe pairing gave the tailless flight the model's
+      attributes. A key the pairing implies is promoted to a key wherever a
+      live extension region holds it and lacks a pairing key
+      (`join_plan._keyed_apart`). The absent key then pairs null-safely where
+      both sides pad it for one span and the region holds another key of the
+      join (`_padded_alike`, `JoinFacts.absent_beside`). FD pruning keeps
+      `model_code`, because a null-safe pair vouches for nothing. Each of the
+      three rules is load-bearing: ablated alone, its pin in
+      `test_aircraftless_model_pairing.py` fails (both pins are red on
+      `main`).
+    - **The laws.** `TWICE_PADDED` (6 seeds in each of two laws) and
+      `FLIGHTS_DROPPED` (4) are gone. Two of those seeds (393 in both laws)
+      were the law misreading a correct answer: an extension row whose NULL
+      sum beside a NULL key reads like the flights' own NULL group. Their
+      `max(seats)` now tells them apart (`_assert_flight_values`). One
+      draw is left, `UNREGIONED_TWICE_PADDED` (526 of the unaircrafted-model
+      law). Every binding of `model_code` is `~` there, and no `group ... by`
+      reads it, so seam 61's gate builds no region and nothing says the two
+      padded copies are one row. Widening the gate to split aggregates
+      (one reading the model's row, one absent on it) builds no region
+      either: the model table's `{model_code}` witness never reaches the
+      region loop. Left as a lead.
+    - **Also fixed: a broken merge on `main`.** Seams 61 and the plan-trace
+      catch-up (#1186) both added `RegionTrace.witness_spans`, and `main`
+      kept both, which is a `SyntaxError` on import of `plan_trace_model`.
+      One field, defaulted, is kept.
+    - **What it moves.** MOVES_PLACEHOLDER
+
 ## Gate used
 
 ```

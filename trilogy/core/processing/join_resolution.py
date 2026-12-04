@@ -403,6 +403,9 @@ class JoinFacts:
     demanded_domains: frozenset[str] = frozenset()
     # spans of regions nothing in the statement demands (`SpanScope.unextended`)
     unextended_keys: frozenset[str] = frozenset()
+    # (absent, present): a live extension region holds `present` and lacks
+    # `absent`, so `absent` determines nothing on its rows
+    absent_beside: frozenset[tuple[str, str]] = frozenset()
     # an arm key of a merged attribute -> the attribute it reaches
     span_families: Mapping[str, str] = field(default_factory=dict)
     # two sides -> the keys the join plan pairs them on, each a column both
@@ -2990,6 +2993,25 @@ def _merge_paddings(
     return out
 
 
+def _padded_before(joins: list[JoinOrderOutput]) -> list[frozenset[str]]:
+    """Per join, the sides an earlier join NULL-pads: a left read off one is
+    NULL on rows the stream keeps, so where two lefts an earlier join equated
+    pair one key, the unpadded one speaks for both (`reduce_concept_pairs`
+    keeps the first)."""
+    out: list[frozenset[str]] = []
+    joined: set[str] = set()
+    padded: set[str] = set()
+    for join in joins:
+        out.append(frozenset(padded))
+        joined |= join.lefts | ({join.left} if join.left else set())
+        if join.type in PADS_LEFT_JOIN_TYPES:
+            padded |= joined
+        if join.type in PADS_RIGHT_JOIN_TYPES:
+            padded.add(join.right)
+        joined.add(join.right)
+    return out
+
+
 def _region_padded_sides(
     paddings: list[list[_MergePadding]],
 ) -> dict[str, frozenset[str]]:
@@ -3245,6 +3267,23 @@ def _pairs_region_padding(
     return bool(padded_for & right.held_spans) and key in right.nullables
 
 
+def _padded_alike(
+    left: SideFacts,
+    right: SideFacts,
+    key: str,
+    keys: Collection[str],
+    absent_beside: frozenset[tuple[str, str]],
+) -> bool:
+    """Both sides NULL `key` for one span, and a key of the join is present on
+    a region `key` is absent on: the two NULLs are that region's rows, which
+    the present key tells apart (the aircraft-less model's `tail_num`, paired
+    beside its `model_code`)."""
+    return any((key, other) in absent_beside for other in keys) and bool(
+        left.span_padding.get(key, frozenset())
+        & right.span_padding.get(key, frozenset())
+    )
+
+
 def _planned_pair_nodes(
     columns: Mapping[str, frozenset[str]],
     planned_pairs: Mapping[frozenset[str], frozenset[str]],
@@ -3311,7 +3350,9 @@ def _pair_modifiers(
         )
     ):
         return partial
-    if _pairs_region_padding(padded_for, right_facts, key):
+    if _pairs_region_padding(padded_for, right_facts, key) or _padded_alike(
+        left_facts, right_facts, key, keys, facts.absent_beside
+    ):
         return [Modifier.NULLABLE, *partial]
     left_source, right_source = merge.sources[left], merge.sources[right]
     return (
@@ -4549,6 +4590,13 @@ def get_node_joins(
         ),
         demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
         unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
+        absent_beside=frozenset(
+            (canon_node(absent), canon_node(present))
+            for region in keyspace.live_regions
+            if region.spans
+            for absent in keyspace.regions[0].present - region.present
+            for present in region.present
+        ),
         span_families=span_families,
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
@@ -4585,7 +4633,9 @@ def get_node_joins(
     )
     agreement = _Agreement(strict=True)
     base_joins: list[SourceJoin] = []
-    for j, padded_sides in zip(joins, region_padded):
+    for j, padded_sides, outer_padded in zip(
+        joins, region_padded, _padded_before(joins)
+    ):
         base = Join(
             left=ds_node_map[j.left] if j.left else None,
             right=ds_node_map[j.right],
@@ -4609,7 +4659,9 @@ def get_node_joins(
                             padded_sides.get(k, frozenset()),
                         ),
                     )
-                    for k, v in j.keys.items()
+                    for k, v in sorted(
+                        j.keys.items(), key=lambda kv: kv[0] in outer_padded
+                    )
                     # sorted: v is a set, and reduce_concept_pairs prunes
                     # greedily in input order, so unordered iteration would
                     # make the surviving pair set vary run to run.
