@@ -1465,6 +1465,10 @@ def _parent_nodes_for(
     multi-parent ambiguity for non-merge generators: no JOIN gets
     emitted and the SQL renderer references the dropped parent by name,
     yielding a binder error."""
+    # Imported here: `v4_node_generators` imports this package for its
+    # condition helpers, so a module-level import is a cycle.
+    from trilogy.core.processing.v4_node_generators import build_node
+
     candidates: list[tuple[str, StrategyNode]] = []
     # Existence-kind edges feed a subselect, not the row stream;
     # `_wire_existence` wires them as side-channel parents post-build.
@@ -1588,15 +1592,32 @@ def _parent_nodes_for(
         if asked == request:
             return node.copy()
         outputs = _concepts_at(environment, sorted(slice_addresses))
-        sliced = _build_slice(
-            request,
-            outputs,
-            environment,
-            graph,
-            history,
-            complete_partials,
-            staged_conditions,
-        )
+        with under_span_scope(environment, request.scope):
+            sliced = build_node(
+                derivation=Derivation.ROOT,
+                outputs=outputs,
+                parents=[],
+                environment=environment,
+                conditions=conditions,
+                preexisting_conditions=preexisting,
+                complete_partials=complete_partials,
+                history=history,
+                g=graph,
+                staged_conditions=staged_conditions,
+                arm_local=arm_local,
+            )
+            if sliced is None:
+                sliced = plan_source(
+                    SourceRequest(
+                        outputs=outputs,
+                        environment=environment,
+                        graph=graph,
+                        history=history,
+                        conditions=conditions,
+                        complete_partials=complete_partials,
+                        arm_local=arm_local,
+                    )
+                )
         if sliced is None:
             return node.copy()
         # weighed with its membership feeders wired, as `node` was: unwired,
@@ -3925,48 +3946,6 @@ def _raise_if_rowset_islanded(
 
 def _final_span_scope(scope: SpanScope) -> SpanScope:
     return dc_replace(scope, extent_free=scope.owned, extent_free_carried={})
-
-
-def _build_slice(
-    request: RootRequest,
-    outputs: list[BuildConcept],
-    environment: BuildEnvironment,
-    graph: ReferenceGraph,
-    history: V4History,
-    complete_partials: bool,
-    staged_conditions: list[BuildWhereClause] | None,
-) -> StrategyNode | None:
-    """A ROOT parent's slice for one reader, sourced afresh under `request`."""
-    # `v4_node_generators` imports this package, so a module-level import is a cycle
-    from trilogy.core.processing.v4_node_generators import build_node
-
-    with under_span_scope(environment, request.scope):
-        sliced = build_node(
-            derivation=Derivation.ROOT,
-            outputs=outputs,
-            parents=[],
-            environment=environment,
-            conditions=request.conditions,
-            preexisting_conditions=request.preexisting,
-            complete_partials=complete_partials,
-            history=history,
-            g=graph,
-            staged_conditions=staged_conditions,
-            arm_local=request.arm_local,
-        )
-        if sliced is not None:
-            return sliced
-        return plan_source(
-            SourceRequest(
-                outputs=outputs,
-                environment=environment,
-                graph=graph,
-                history=history,
-                conditions=request.conditions,
-                complete_partials=complete_partials,
-                arm_local=request.arm_local,
-            )
-        )
 
 
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
