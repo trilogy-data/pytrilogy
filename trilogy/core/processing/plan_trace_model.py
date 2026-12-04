@@ -136,7 +136,6 @@ class RegionTrace:
     reach: list[str]
     own_reach: list[str]
     filtered: bool
-    witness_spans: list[str]
     describe: str
     witness_spans: list[str] = field(default_factory=list)
 
