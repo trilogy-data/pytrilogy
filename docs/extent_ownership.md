@@ -118,7 +118,10 @@ rows (seam 59 of the audit). With them goes the `~` each such region's
 witnesses bind on its keys (`Region.witness_spans`): the region is read off
 the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
 parent may join through another (`aircraft_by_tail` binding it `~`) and pad
-the same rows (seam 60).
+the same rows (seam 60). Where every binding of a key is `~` (the model table
+and the aircraft both `~model_code`), the keyspace builds the region such a
+group reads only because the group is there (seam 61): elsewhere the join's
+own padding already shows the members, and no reader groups it.
 
 Declining to extend narrows the branch, and it has to say so: the merge marks
 every suppressed span it holds a `~` binding for as PARTIAL

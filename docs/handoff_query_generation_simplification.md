@@ -23,9 +23,10 @@ sum read padding through its slice of the ROOT) and the class the
 extension-row sweep found behind it: a `group ... by` whose values are absent
 on a region pads none of it, whoever owns the extent. Seam 60 gave the
 keyspace a region for a `~` on a unique property (a tail no flight names),
-padding seam 59 found no region for, and left the same padding where every
-binding of a key is `~` as the next lead. A set of verdicts exists to stop
-them being re-opened.
+padding seam 59 found no region for. Seam 61 closed the same padding where
+every binding of a key is `~` (peer bindings), with the region built only
+where a per-row grouping reads it. A set of verdicts exists to stop them
+being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -381,32 +382,22 @@ What is left of seam 1:
   so the tail no flight names is a region's row. An extent-free merge keeps the fact side over a span's
   dimension (`_extent_free_join`), and a per-flight slice leaves out the `~`
   the absent regions' witnesses bind (`Region.witness_spans`). The unflown
-  tail is a law now (600 draws; `main` fails 118, the branch the 28
-  `PEER_BOUND_TAIL` draws below).
-- **Peer bindings: a key no source binds whole.** Where the model table and
-  every aircraft source bind `model_code` `~`, a model only one of them
-  names is in no region, and a per-flight value reads its padded row
-  (`PEER_BOUND_TAIL` and `PEER_BOUND_MODEL`, strict xfails of the unflown
-  tail and unaircrafted model laws; `test_unentitied_extension_rows.py`,
-  `main` shares them). Two fixes were tried and dropped. Making every
-  binding's rows the domain in the keyspace (`~` on such a key keeps no
-  witness out of a larger region) passes both laws but turns the README's
-  `select aircraft.model.name, count` from 3 CTEs into 5 (a region domain
-  and a null-safe reunion where `aircraft FULL model LEFT flights` was
-  already right: nothing per-flight is selected), and grows about a hundred
-  dimension-chain plans. Leaving the key out of a per-flight slice instead
-  drops the model's row from FINAL (its INNER on the per-flight values) and
-  breaks 27 tail draws. The fix wants the region only where a per-flight
-  value reads it, which the keyspace, built per statement but before the
-  groups, cannot see; `absent_spans` can. The 58-of-600 count seam 59 gave
-  for the unaircrafted model kept draws whose aircraft bind `model_code`
-  whole beside a model they do not hold, which is false data: the law runs
-  the 248 draws where it is true (`main` fails 50).
+  tail is a law now (600 draws; `main` fails 118, seam 60 the 28 peer-bound
+  draws seam 61 closed).
+- **Closed by seam 61: peer bindings.** Where every source binding a key binds
+  it `~` (the model table and the aircraft both `~model_code`), a binder's own
+  `~` no longer keeps its rows out of a region (`_peer_bound`,
+  `_extension_spans`), but only where a `group ... by` value is absent on them
+  (`_absent_grouping`): the README's `select aircraft.model.name, count` keeps
+  its 3-CTE plan. A lookup also enters a source binding a peer key through a
+  unique property held whole (`_entry`), the only path carrying the key onto
+  the flights. `PEER_BOUND_TAIL` and `PEER_BOUND_MODEL` are gone (62 strict
+  xfails), and the unit pins pass.
 - **A twice-padded unflown model.** Beside `max(seats)` with a NULL in the
   key, the unflown model shows twice: its extension row and a padded row with
   no `max(seats)` (`TWICE_PADDED` in
   `test_an_aircraftless_model_adds_no_flight_values`, strict xfails; `main`
-  too). `FLIGHTS_DROPPED` in the same law loses flight groups beside it.
+  too).
   Traced in seam 60 (seed 220): two region domains (`{model_code}` and
   `{model_code, tail_num}`) are both built under FINAL's scope, so the
   tail's domain pads the model's rows as well, and FINAL pairs the copies on
@@ -414,7 +405,26 @@ What is left of seam 1:
   only another domain's region has fixes seed 220 alone, and the model's
   row then loses its `model_name`: FINAL reads `model_name` from the tail's
   domain only, on `tail_num`, which is padding on the model's row. The fix
-  is FINAL pairing a domain's row on the domain's own keys.
+  is FINAL pairing a domain's row on the domain's own keys. Re-traced in
+  seam 61 on the current plan: the FINAL join plan already permits
+  `model_code` beside `tail_num` (`Pairing.implied`), and promoting it to a
+  key (prototyped as `_keyed_apart` over the live regions a pairing key is
+  absent on) does reach resolve. But the first FINAL join, between the count
+  and the model attributes, pairs `tail_num` on plain `=` (no span pads it on
+  either side's facts), so `reduce_concept_pairs` prunes `model_code` as FD-
+  implied, and the extension row's copies never meet. The fix needs the pair
+  modifiers to read a region a pairing key is absent on as padding of that
+  key (`_pair_modifiers`), and then the FD pruning keeps the region's key.
+- **Flight groups dropped beside `max(seats)`** (`FLIGHTS_DROPPED`, seed 240,
+  traced in seam 61, a planner defect: it reproduces with every optimizer
+  rule off). The `max(seats)` input joins the flights' row stream INNER to
+  the model table on `model_code`, which the aircraft bind `~?`, so the
+  aircraft with a value-NULL model drop out of it. FINAL then reads the max
+  group as covering the count group on `model_code` and `tail_num`
+  (`JoinFacts.covered`) and joins the count INNER, losing those flights'
+  groups (`N3` and the tailless flight). Either the input keeps the
+  value-NULL rows (LEFT), or the cover proof refuses a key the covering side
+  dropped value NULLs of.
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,

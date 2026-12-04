@@ -10,13 +10,17 @@ carried key remembers the `~` bindings on its path (its CAUSE): an empty cause
 means the rows span the key's whole domain. A lookup enters a source through
 its grain, or through the grain with a key spelled by a unique property of it
 the row holds `~` (`flight.tail_num: ~tail_num` enters
-`aircraft (aircraft_id, tail_num)`). A source whose
+`aircraft (aircraft_id, tail_num)`), or holds at all when the source binds a
+PEER key `~` (one every binding of which is `~`). A source whose
 carried keys cover only some of the requested entities witnesses a smaller
 region, which survives only when every larger source reaches its rows
 through a `~`; those `~` keys are the region's spans. Two sources carrying the
 same entities are one region (`returns` binding `~order_id, ~item_id` beside
 `lines`), and there is no `{user, product}` cell because no source carries
-exactly that.
+exactly that. A witness's own `~` on its identity keeps it out (it holds only
+some of its rows), save on a peer key where a `group ... by` value is absent
+on its rows: the domain is the bindings' rows together, so the model only the
+model table names is a member no aircraft reaches.
 
 A region also records whose rows it is (`witnesses`) and its `completions`: a
 source holding only SOME of its rows beside sources holding the rest. No entity
