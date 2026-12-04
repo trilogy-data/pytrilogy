@@ -401,11 +401,6 @@ def apply_child_merge(parent: CTE, cte: CTE, merge_mode: MergeMode) -> None:
                 parent.source_map[column.address] = []
 
     carry_child_state(parent, cte)
-    # the merged CTE answers the child's consumers: it shows what the child
-    # showed, and a column the child hid (its consumers read none of it, so
-    # its inputs may be pruned above) stays hidden
-    shown = {c.address for c in cte.output_columns} - cte.hidden_concepts
-    parent.hidden_concepts = (parent.hidden_concepts - shown) | cte.hidden_concepts
     # a re-aggregate the child computed reads its partial where the parent does
     for address, partial in cte.partial_sources.items():
         parent.source_map[address] = list(parent.source_map.get(partial.address, []))
@@ -447,6 +442,14 @@ def apply_child_merge(parent: CTE, cte: CTE, merge_mode: MergeMode) -> None:
         parent.source.source_type = SourceType.WINDOW
     # BASIC / PASSTHROUGH keep the parent's source_type; HideUnusedConcepts
     # prunes later.
+
+
+def inherit_hidden(parent: CTE, cte: CTE) -> None:
+    """The merged CTE answers only the child's consumers: it shows what the
+    child showed, and a column the child hid (its consumers read none of it,
+    so its inputs may be pruned above) stays hidden."""
+    shown = {c.address for c in cte.output_columns} - cte.hidden_concepts
+    parent.hidden_concepts = (parent.hidden_concepts - shown) | cte.hidden_concepts
 
 
 def destroys_subset_anchor_boundary(
@@ -742,7 +745,12 @@ class CollapseSingleParent(OptimizationRule):
             f"Collapsing {merge_mode.value} CTE {cte.name} into parent {parent.name} ({parent.source.source_type})."
         )
 
+        sole_consumer = all(
+            c.name == cte.name for c in inverse_map.get(parent.name, [])
+        )
         apply_child_merge(parent, cte, merge_mode)
+        if sole_consumer:
+            inherit_hidden(parent, cte)
         repoint_consumers(cte, parent, inverse_map)
 
         return True, {cte.name: parent.name}

@@ -12,7 +12,7 @@ that WHERE (`where_applied_once`); a value beside a bare aggregate is keyed by
 the rows (`mixed_value_read_at_its_by`), and a select of a key is distinct
 (`key_projection_kept_rows`). 0.3.561: a total re-aggregated from a one-row
 value is that value (`rollup_of_one_row`); a value over a bare aggregate is
-keyed by the select (`bare_value_claims_no_key`); a WHERE's gates pair on the
+keyed by the select (`bare_value_keyed_by_select`); a WHERE's gates pair on the
 rowset's rows (`gates_pair_on_rows`); a HAVING filters the rows read back
 (`having_keeps_rows`); a filter keeps its alias.
 

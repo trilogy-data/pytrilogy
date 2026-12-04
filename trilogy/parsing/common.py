@@ -59,7 +59,6 @@ from trilogy.core.models.author import (
     UnionSelectLineage,
     WhereClause,
     WindowItem,
-    _reads_bare_aggregate,
     get_concept_arguments,
 )
 from trilogy.core.models.core import (
@@ -1227,10 +1226,6 @@ def function_to_concept(
         else:
             key_grain.append(x.address)
     keys = Grain.from_concepts(set(key_grain), environment).components
-    if keys and is_metric and _reads_bare_aggregate(parent, environment):
-        # `max(x) - max(x) by k`: the bare aggregate is read at whatever select
-        # grain the expression lands in, so `k` determines no value of it
-        keys = set()
     if parent.operator in FunctionClass.ONE_TO_MANY.value:
         keys = keys | {unnest_ordinal(name, namespace, environment).address}
     # A metric's grain is the grouping grain it's aggregated to (its keys),

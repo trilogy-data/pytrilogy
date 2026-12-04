@@ -37,6 +37,7 @@ from typing import Any
 from weakref import ReferenceType, ref
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose
+from trilogy.core.models.author import _reads_bare_aggregate
 from trilogy.core.union_find import find
 
 
@@ -1089,11 +1090,21 @@ def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
     return frozenset(out - {concept.address})
 
 
+def _bare_value(concept: Any, environment: Any) -> bool:
+    """`max(x) - max(x) by k`: the bare aggregate is read at whatever select
+    grain the expression lands in, so `k` determines no value of it."""
+    return (
+        concept.derivation == Derivation.BASIC
+        and concept.lineage is not None
+        and _reads_bare_aggregate(concept.lineage, environment)
+    )
+
+
 def mint_fd_edges(environment: Any) -> list[FDEdge]:
     out: list[FDEdge] = []
     for concept in _unique_concepts(environment):
         keys = concept.keys or derived_key_inputs(concept, environment.concepts)
-        if keys:
+        if keys and not _bare_value(concept, environment):
             out.append(
                 FDEdge(
                     determinants=frozenset(keys),
