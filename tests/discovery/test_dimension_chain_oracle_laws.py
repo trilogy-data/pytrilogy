@@ -12,6 +12,7 @@ lost (`test_aggregate_side_parity.py`). A NULL `tail_num` among the flights
 exercises the NULL-key pairings (`test_null_key_groups.py`)."""
 
 import random
+import re
 from collections import defaultdict
 
 import pytest
@@ -227,3 +228,79 @@ def test_a_model_only_an_unflown_aircraft_names_is_no_flights_row(
     executor.parse_text(UNFLOWN.format(model=model))
     rows = fetch_rows(executor, "select model_maker, count(id) as n;")
     assert _sorted([tuple(r) for r in rows]) == [("BOEING", 1), (None, 1)]
+
+
+def _with_aircraftless_model(text: str) -> str:
+    """The draw with a model no aircraft flies. Every aircraft source binds
+    `model_code` `~`, which is now true of them, and the model table is
+    complete, so the model is a member of the domain, not a row the table
+    merely lacks. Draws whose aircraft bind it complete are the plain law's."""
+    text = text.replace(
+        "model_code: ~model_code,\n    model_name",
+        "model_code: model_code,\n    model_name",
+    )
+    text = re.sub(
+        r"model_code: ~?(\??)model_code\)", r"model_code: ~\1model_code)", text
+    )
+    return text.replace(
+        " t(model_code, model_name, model_maker, seats) '''",
+        " t(model_code, model_name, model_maker, seats)"
+        " UNION ALL SELECT 'MX', 'A320', 'AIRBUS', 7 '''",
+    )
+
+
+# wrong on main too, beside `max(seats)` with a NULL in the key: the
+# aircraft-less model shows twice (its extension row, and a padded row with no
+# `max(seats)`), or flight groups the model's row shares no key with drop out
+TWICE_PADDED = {220, 318, 387, 393, 510, 526}
+FLIGHTS_DROPPED = {31, 240, 370, 459}
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        (
+            pytest.param(s, marks=pytest.mark.xfail(strict=True))
+            if s in TWICE_PADDED | FLIGHTS_DROPPED
+            else s
+        )
+        for s in range(SEEDS)
+    ],
+)
+def test_an_aircraftless_model_adds_no_flight_values(seed: int):
+    """With a model no aircraft flies, every flight group keeps its own values:
+    the per-flight sum and the count read the flights, never the model's
+    extension row, whose per-flight value is NULL (no flight) and count 0. A
+    key holding NULL may show the extension row beside the flights' own NULL
+    group: padding and a value NULL never pair. Which extension rows a select
+    shows is not asserted here."""
+    rng = random.Random(seed)
+    text, rows = _draw(rng)
+    attrs = rng.sample(ATTRS, rng.randint(1, 3))
+    measures = [rng.choice(["n", "s"])] + (["mx"] if rng.random() < 0.4 else [])
+    select = ", ".join([*attrs, *(f"{MEASURES[m]} as {m}" for m in measures)])
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(_with_aircraftless_model(text))
+    got = [tuple(r) for r in fetch_rows(executor, f"select {select};")]
+    flights = {row[: len(attrs)]: row for row in _oracle(rows, attrs, measures)}
+    shown: dict[tuple, list[dict]] = defaultdict(list)
+    for row in got:
+        key = row[: len(attrs)]
+        shown[key].append(dict(zip(measures, row[len(attrs) :])))
+    for key, values in shown.items():
+        own = dict(zip(measures, flights[key][len(attrs) :])) if key in flights else {}
+        solid = [v for v in values if key in flights and _same_flights(v, own)]
+        rest = [v for v in values if not (key in flights and _same_flights(v, own))]
+        assert all(_is_extension(v) for v in rest), (select, key, values)
+        assert len(solid) == (key in flights), (select, key, values)
+        assert not (rest and solid) or None in key, (select, key, values)
+        assert len(rest) <= 1, (select, key, values)
+    assert flights.keys() <= shown.keys(), (select, got)
+
+
+def _same_flights(values: dict, own: dict) -> bool:
+    return all(values[m] == own[m] for m in ("n", "s") if m in values)
+
+
+def _is_extension(values: dict) -> bool:
+    return values.get("n", 0) == 0 and values.get("s") is None

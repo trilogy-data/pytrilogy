@@ -1465,10 +1465,6 @@ def _parent_nodes_for(
     multi-parent ambiguity for non-merge generators: no JOIN gets
     emitted and the SQL renderer references the dropped parent by name,
     yielding a binder error."""
-    # Imported here: `v4_node_generators` imports this package for its
-    # condition helpers, so a module-level import is a cycle.
-    from trilogy.core.processing.v4_node_generators import build_node
-
     candidates: list[tuple[str, StrategyNode]] = []
     # Existence-kind edges feed a subselect, not the row stream;
     # `_wire_existence` wires them as side-channel parents post-build.
@@ -1551,56 +1547,56 @@ def _parent_nodes_for(
         slice_demand = slice_addresses | _row_argument_addresses(
             attrs[pgid].condition_atoms
         )
-        if not (carries_wrong_side or _strict_leaf_subset_binds(node, slice_demand)):
+        asked = root_requests.get(pgid)
+        # a reader none of whose values exists on a region the parent pads
+        # reads a slice that pads none of it, whatever it prunes
+        absent = absent_spans(consumer, environment.span_scope.keyspace)
+        solid = (
+            asked is not None
+            and bool(absent - asked.scope.extent_free)
+            and _pads_keys(node, consumer)
+        )
+        if not (
+            carries_wrong_side or solid or _strict_leaf_subset_binds(node, slice_demand)
+        ):
             return node.copy()
         # A conditioned scan outputs its WHERE's arguments beyond what it was
         # asked for, so a slice of just the asked-for columns is the parent's
         # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
         # binders, not join paths).
         conditions = _wrap_atoms(attrs[pgid].condition_atoms)
-        asked = root_requests.get(pgid)
         preexisting = asked.preexisting if asked else None
         # a slice is the parent's rows narrowed, so it is sourced under the
-        # parent's own scope: under the consumer's, a span a region domain owns
-        # is completed again, and the slice grows a join instead of losing one
+        # parent's own scope (under the consumer's, a span a region domain owns
+        # is completed again, and the slice grows a join instead of losing
+        # one), less what the consumer may not extend: an extent-free reader
+        # of a parent that pads would group the padding and pair it back
+        # null-safely (`_slice_scope`)
         # an aggregate's input slice may read one coalescing arm's rows
         arm_local = arms_delivered or consumer.derivation == Derivation.AGGREGATE
         request = RootRequest(
             frozenset(slice_addresses),
             conditions,
-            asked.scope if asked else environment.span_scope,
+            (
+                _slice_scope(asked.scope, absent)
+                if solid and asked
+                else asked.scope if asked else environment.span_scope
+            ),
             preexisting=preexisting,
             arm_local=arm_local,
         )
         if asked == request:
             return node.copy()
         outputs = _concepts_at(environment, sorted(slice_addresses))
-        with under_span_scope(environment, request.scope):
-            sliced = build_node(
-                derivation=Derivation.ROOT,
-                outputs=outputs,
-                parents=[],
-                environment=environment,
-                conditions=conditions,
-                preexisting_conditions=preexisting,
-                complete_partials=complete_partials,
-                history=history,
-                g=graph,
-                staged_conditions=staged_conditions,
-                arm_local=arm_local,
-            )
-            if sliced is None:
-                sliced = plan_source(
-                    SourceRequest(
-                        outputs=outputs,
-                        environment=environment,
-                        graph=graph,
-                        history=history,
-                        conditions=conditions,
-                        complete_partials=complete_partials,
-                        arm_local=arm_local,
-                    )
-                )
+        sliced = _build_slice(
+            request,
+            outputs,
+            environment,
+            graph,
+            history,
+            complete_partials,
+            staged_conditions,
+        )
         if sliced is None:
             return node.copy()
         # weighed with its membership feeders wired, as `node` was: unwired,
@@ -1609,6 +1605,7 @@ def _parent_nodes_for(
         _wire_existence(sliced, built, feeder_cache)
         if not (
             carries_wrong_side
+            or solid
             or set(_leaf_datasources(sliced)) < set(_leaf_datasources(node))
         ):
             return node.copy()
@@ -3930,13 +3927,95 @@ def _final_span_scope(scope: SpanScope) -> SpanScope:
     return dc_replace(scope, extent_free=scope.owned, extent_free_carried={})
 
 
+def _build_slice(
+    request: RootRequest,
+    outputs: list[BuildConcept],
+    environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    history: V4History,
+    complete_partials: bool,
+    staged_conditions: list[BuildWhereClause] | None,
+) -> StrategyNode | None:
+    """A ROOT parent's slice for one reader, sourced afresh under `request`."""
+    # `v4_node_generators` imports this package, so a module-level import is a cycle
+    from trilogy.core.processing.v4_node_generators import build_node
+
+    with under_span_scope(environment, request.scope):
+        sliced = build_node(
+            derivation=Derivation.ROOT,
+            outputs=outputs,
+            parents=[],
+            environment=environment,
+            conditions=request.conditions,
+            preexisting_conditions=request.preexisting,
+            complete_partials=complete_partials,
+            history=history,
+            g=graph,
+            staged_conditions=staged_conditions,
+            arm_local=request.arm_local,
+        )
+        if sliced is not None:
+            return sliced
+        return plan_source(
+            SourceRequest(
+                outputs=outputs,
+                environment=environment,
+                graph=graph,
+                history=history,
+                conditions=request.conditions,
+                complete_partials=complete_partials,
+                arm_local=request.arm_local,
+            )
+        )
+
+
+def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
+    """Whether `node` emits rows some key `group` groups by is NULL on by a
+    join's padding: the rows a GROUP_TO reader would group under one key."""
+    nullable = {c.address for c in node.copy().resolve().nullable_concepts}
+    return bool(nullable & group.grain_components)
+
+
+def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
+    """The scope a reader's slice of a ROOT parent is sourced under: the
+    parent's, less the spans none of the reader's values exists on
+    (`absent_spans`). Any other span the reader may not extend it reads as
+    the parent padded it: that padding is absence the reader's merge sheds."""
+    return dc_replace(parent, extent_free=parent.extent_free | absent)
+
+
 def _group_span_scope(
-    scope: SpanScope, ownership: ExtentOwnership, gid: str
+    scope: SpanScope, ownership: ExtentOwnership, gid: str, group: GroupAttrs
 ) -> SpanScope:
     return dc_replace(
         scope,
-        extent_free=ownership.suppressed_for(gid) | scope.owned,
+        extent_free=ownership.suppressed_for(gid)
+        | scope.owned
+        | absent_spans(group, scope.keyspace),
         extent_free_carried=ownership.suppressed_carried_for(gid),
+    )
+
+
+def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
+    """The spans of each live region none of a grouping's values is defined on
+    (`group(seats) by id` beside a model no flight reaches). Its padded rows
+    are NULL on every key it groups by, so grouping them makes one NULL group
+    of every extension member's values, which a reader pairing back on the key
+    null-safely reads as theirs. Such a group pads none of them, whoever owns
+    the extent."""
+    if group.derivation != Derivation.GROUP_TO or not group.primary_members:
+        return frozenset()
+    return (
+        frozenset().union(
+            *(
+                region.spans | region.live_completes
+                for region in keyspace.live_regions
+                if not any(
+                    keyspace.defined_on(m, region) for m in group.primary_members
+                )
+            )
+        )
+        & keyspace.in_play_spans
     )
 
 
@@ -6872,7 +6951,7 @@ def _resourced_root_contributor(
     # FINAL's scope.
     scope = environment.span_scope
     if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, ownership, gid)
+        scope = _group_span_scope(scope, ownership, gid, attrs[gid])
     with under_span_scope(environment, scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
@@ -9199,7 +9278,7 @@ def build_strategy_node(
             (
                 _final_span_scope(plan_scope)
                 if a.extent_spans
-                else _group_span_scope(plan_scope, ownership, gid)
+                else _group_span_scope(plan_scope, ownership, gid, a)
             ),
         ):
             node = _build_group(gid, ctx)
