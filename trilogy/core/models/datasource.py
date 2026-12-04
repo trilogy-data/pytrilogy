@@ -1,7 +1,7 @@
 import copy
 import glob as glob_module
 import shlex
-from collections.abc import ItemsView, ValuesView
+from collections.abc import ItemsView, Mapping, ValuesView
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -331,31 +331,59 @@ class DatasourceMetadata:
 StorageValue = bool | int | float | str
 
 #: The `storage (...)` options each written format accepts, with their types.
+#: Names are DuckDB's own `COPY` options; other writers translate them.
 STORAGE_OPTIONS: dict[AddressType, dict[str, type]] = {
-    AddressType.PARQUET: {"row_group_size": int},
+    AddressType.PARQUET: {
+        "row_group_size": int,
+        "parquet_version": str,
+        "compression": str,
+        "compression_level": int,
+    },
+}
+
+#: The values a string storage option may take (compared case-insensitively).
+STORAGE_CHOICES: dict[str, tuple[str, ...]] = {
+    "parquet_version": ("v1", "v2"),
+    "compression": (
+        "uncompressed",
+        "snappy",
+        "gzip",
+        "zstd",
+        "brotli",
+        "lz4",
+        "lz4_raw",
+    ),
 }
 
 
-def validate_storage(address: "Address", storage: dict[str, StorageValue]) -> None:
-    """Refuse a `storage` option the target's format does not accept, rather
-    than writing the file without it."""
-    if not storage:
-        return
-    accepted = STORAGE_OPTIONS.get(address.type, {})
+def check_storage_options(
+    address_type: AddressType, storage: Mapping[str, StorageValue]
+) -> None:
+    """Refuse an option the format does not accept, rather than writing the
+    file without it."""
+    accepted = STORAGE_OPTIONS.get(address_type, {})
     for key, value in storage.items():
         if key not in accepted:
             allowed = ", ".join(accepted) or "none"
             raise ValueError(
-                f"`storage ({key} = ...)` is not an option for a"
-                f" {address.type.value} target (accepted: {allowed})."
+                f"`{key}` is not an option for a"
+                f" {address_type.value} target (accepted: {allowed})."
             )
         expected = accepted[key]
         if type(value) is not expected:
-            raise ValueError(
-                f"`storage ({key} = {value!r})` must be {expected.__name__}."
-            )
+            raise ValueError(f"`{key} = {value!r}` must be {expected.__name__}.")
         if isinstance(value, int) and value <= 0:
-            raise ValueError(f"`storage ({key} = {value})` must be positive.")
+            raise ValueError(f"`{key} = {value}` must be positive.")
+        choices = STORAGE_CHOICES.get(key)
+        if choices and str(value).lower() not in choices:
+            raise ValueError(
+                f"`{key} = {value!r}` must be one of: {', '.join(choices)}."
+            )
+
+
+def validate_storage(address: "Address", storage: dict[str, StorageValue]) -> None:
+    if storage:
+        check_storage_options(address.type, storage)
 
 
 AssertionCondition = (
