@@ -145,17 +145,21 @@ def _ranked_spans(result, attrs, keyspace) -> set[str]:
         for g, a in attrs.items()
         if a.extent_spans
     }
+    # a bucketless domain's leaf owns its spans as a domain group does
+    leaves = result.leaves
+    held = set(domains.values()) | {
+        r
+        for r in keyspace.live_regions
+        if r.spans
+        & {span for span, owner in result.owner_by_span.items() if owner in leaves}
+    }
     padded_elsewhere = frozenset().union(
-        *(
-            r.spans | r.live_completes
-            for r in keyspace.live_regions
-            if r not in domains.values()
-        )
+        *(r.spans | r.live_completes for r in keyspace.live_regions if r not in held)
     )
     return {
         span
         for span, owner in result.owner_by_span.items()
-        if owner not in domains or span in padded_elsewhere
+        if (owner not in domains and owner not in leaves) or span in padded_elsewhere
     }
 
 

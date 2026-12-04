@@ -17,7 +17,6 @@ that pads it (`CTE.zero_fills_count`).
 
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
-from enum import Enum
 
 from trilogy.constants import logger
 from trilogy.core import graph as nx
@@ -42,7 +41,7 @@ from .extent_ownership import (
     takes_a_value_on_padding,
 )
 from .keyspace import lineage_reads
-from .models import ConceptAttrs, GroupAttrs, GroupBucket, RootReason
+from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
 from .projection import reads_a_rollup
 from .region_reads import (
     aggregates_over_region,
@@ -306,24 +305,6 @@ def _pads_region(
     return _mixes_region(
         bucket, region, keyspace
     ) and not _holds_a_materialized_aggregate(bucket, region, keyspace, environment)
-
-
-class DomainKind(Enum):
-    """Where a demanded region's own rows come from."""
-
-    # a ROOT bucket of its own, joined back to the solid row stream
-    OWN = "own"
-    # the scope sources nothing absent on the region: its row stream is the
-    # region's rows
-    ROW_STREAM = "row_stream"
-    # the rowset boundary whose body padded the region, and nothing the scope
-    # derives has to be evaluated on the solid rows
-    BOUNDARY = "boundary"
-    # an authored coalescing relation (`union join ocust = cid`) unions the
-    # region's key, and the union machinery builds it
-    RELATION = "relation"
-    # not modelled: the padded plan stands in for the domain
-    PADDED = "padded"
 
 
 @dataclass

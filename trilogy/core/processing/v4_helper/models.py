@@ -39,6 +39,24 @@ def pairing_keys(grain: Iterable[str]) -> frozenset[str]:
     return frozenset(grain) - {ALL_ROWS_ADDRESS}
 
 
+class DomainKind(Enum):
+    """Where a demanded region's own rows come from."""
+
+    # a ROOT bucket of its own, joined back to the solid row stream
+    OWN = "own"
+    # the scope sources nothing absent on the region: its row stream is the
+    # region's rows
+    ROW_STREAM = "row_stream"
+    # the rowset boundary whose body padded the region, and nothing the scope
+    # derives has to be evaluated on the solid rows
+    BOUNDARY = "boundary"
+    # an authored coalescing relation (`union join ocust = cid`) unions the
+    # region's key, and the union machinery builds it
+    RELATION = "relation"
+    # not modelled: the padded plan stands in for the domain
+    PADDED = "padded"
+
+
 class RootReason(Enum):
     """Why a set of root columns is sourced as one scan: the reader it is for.
 
@@ -110,6 +128,9 @@ class ExtentOwnership:
     # spans no group pads: a completion-kept span only lookups expose
     # (`extent_ownership._without_completion_lookups`)
     unpadded: frozenset[str] = frozenset()
+    # owners that hold a bucketless region domain's rows, which their readers
+    # carry too (`extent_ownership._region_leaves`)
+    leaves: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
