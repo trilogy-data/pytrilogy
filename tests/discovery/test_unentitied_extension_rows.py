@@ -91,3 +91,19 @@ def test_a_witness_own_partial_binding_pads_its_region():
         BY_TAIL,
         **UNFLOWN_TAIL,
     ) == [("AIRBUS", 7, 1), ("BOEING", 10, 2)]
+
+
+def test_a_span_dimension_is_no_peer_fact():
+    """Both bindings of `model_code` are `~`, the aircraft's nullable too. An
+    extent-free merge of the model table and the aircraft keeps the aircraft:
+    the model table is the span's dimension, not a peer fact, so the unflown
+    tail reads no flight's seats."""
+    rows = _rows(
+        "select tail_num, model_maker, sum(group(seats) by id) as s;",
+        **{**UNFLOWN_TAIL, "model": "~", "aircraft": "~?"},
+    )
+    assert [r for r in rows if r[0] != "NX"] == [
+        ("N0", "BOEING", 10),
+        ("N1", "AIRBUS", 7),
+    ]
+    assert all(r[2] is None for r in rows if r[0] == "NX")
