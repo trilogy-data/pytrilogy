@@ -229,6 +229,12 @@ class SelectNode(StrategyNode):
             base_datasource=datasource,
         )
 
+    def _keeps_rows(self) -> bool:
+        """A limit here, or a parent that filters or limits, decides how many rows hold the constants: they are read off it, not a fresh constant row."""
+        return self.limit is not None or any(
+            p.conditions is not None or p.limit is not None for p in self.parents
+        )
+
     def resolve_from_constant_datasources(self) -> QueryDatasource:
         datasource = BuildDatasource(
             name=CONSTANT_DATASET, address=CONSTANT_DATASET, columns=[]
@@ -264,7 +270,7 @@ class SelectNode(StrategyNode):
 
     def _resolve(self) -> QueryDatasource:
         resolution: QueryDatasource | None = None
-        if all(
+        if not self._keeps_rows() and all(
             (
                 c.derivation == Derivation.CONSTANT
                 or (

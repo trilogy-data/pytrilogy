@@ -25,7 +25,6 @@ from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.functions import function_args_to_output_purpose
 from trilogy.core.like_patterns import literal_value, matches_any
 from trilogy.core.models.author import (
-    _reads_bare_aggregate,
     AggregateWrapper,
     AlignClause,
     AlignItem,
@@ -60,6 +59,7 @@ from trilogy.core.models.author import (
     UnionSelectLineage,
     WhereClause,
     WindowItem,
+    _reads_bare_aggregate,
     get_concept_arguments,
 )
 from trilogy.core.models.core import (

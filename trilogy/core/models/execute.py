@@ -1163,10 +1163,22 @@ class CTE:
         # if we don't need to source any concepts from anywhere
         # render without from
         # most likely to happen from inlining constants
-        if not any(v for v in self.source_map.values()):
+        if not any(v for v in self.source_map.values()) and not self._reads_kept_rows:
             return False
         base = self.source.base_datasource
         return not (isinstance(base, BuildDatasource) and base.name == CONSTANT_DATASET)
+
+    @property
+    def _reads_kept_rows(self) -> bool:
+        """A sole parent that filters or limits decides how many rows this CTE
+        has, even when every column renders inline (a constant rowset under a
+        HAVING that keeps nothing)."""
+        if len(self.parent_ctes) != 1:
+            return False
+        parent = self.parent_ctes[0]
+        return isinstance(parent, CTE) and (
+            parent.condition is not None or parent.limit is not None
+        )
 
     @property
     def inlined_alias_map(self) -> dict[str, str]:

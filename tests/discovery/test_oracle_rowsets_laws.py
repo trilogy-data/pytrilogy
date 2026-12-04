@@ -359,18 +359,20 @@ MODELS = ("base", "summary")
 # a rowset aggregate column anchored its row: values repeated (each on main);
 # 0.3.560: a HAVING's set read every row, the HAVING restated a `by *` WHERE,
 # a value beside a bare aggregate claimed its `by`'s grain, a body merge
-# claimed a grain short of a supplied key (each on main)
+# claimed a grain short of a supplied key (each on main); 0.3.561: a rollup
+# over a one-row parent read a column it lacked, a folded aggregate showed a
+# column its child hid, `max(x) - max(x) by k` claimed `k` determined it, a
+# FINAL gate read off its own group, a hoist dropped an ORDER BY's side, a
+# filter under the body's WHERE lost its alias (each on main)
 FOUND_SEEDS: list[int] = [
     *(2995, 822, 1258, 1262, 1294, 1542, 1654, 1810, 2573),
     *(3013, 3506, 4546, 5910, 10738, 11907),
+    *(4394, 8574, 9747, 13499, 13593, 16129, 17959, 19359, 19402),
+    *(28839, 31807, 32567, 37020, 43144, 44603),
 ]
-# each fails on main too: 1210 is the `windows` seed it wraps; a `by *` total
-# over a one-row rowset reads a column its CTE lacks; a filter whose condition
-# is the body's WHERE is exposed under its content's name, not its alias
+# each fails on main too: 1210 is the `windows` seed it wraps
 OPEN: dict[tuple[int, str], str | None] = {
     **{(1210, m): "Ambiguous reference" for m in MODELS},
-    **{(s, m): "does not have a column" for s in (4394, 8574) for m in MODELS},
-    **{(9747, m): "undefined concept" for m in MODELS},
 }
 
 

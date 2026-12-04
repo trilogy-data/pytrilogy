@@ -251,6 +251,14 @@ class JoinHoist(OptimizationRule):
             join_keys_right = {p.right.address for p in join.pairs or []}
             if not join_keys_left.issubset(materialized):
                 continue
+            # the predicate filters the child's rows only through the side its
+            # keys are read off: a parent that merely consumes them (a total
+            # over them) is not that side
+            if not join_keys_left <= output_addresses(parent_cte) or any(
+                p.node is not None and p.node.name != parent_cte.name
+                for p in join.pairs
+            ):
+                continue
             dim_grain = set(join.right.grain.components)
             if dim_grain and not dim_grain.issubset(join_keys_right):
                 continue
