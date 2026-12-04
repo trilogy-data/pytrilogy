@@ -13,15 +13,15 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.560.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.561.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000 and `rowsets` (one
-of those selects as `with r as <select>`, read back as a table) to 12,000; the
-PR of each round holds its sweep totals. `filters` and `windows` are nearly
-spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 9
-failing queries of 24,000 in 0-12,000 at 0.3.560 (75 on main), all in the
-leads of area 4c bar 1210 and 8628 (the inner select's own), so sweep it on. `expressions` 8628 raises on the summary model on main (area 1).
+of those selects as `with r as <select>`, read back as a table) to 48,000;
+the PR of each round holds its sweep totals. `filters` and `windows` are nearly
+spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 5
+failing queries of 96,000 in 0-48,000 at 0.3.561 (35 on main): 1210 and 8628
+(the inner select's own) and 29554 (the harness), so sweep it on.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -29,14 +29,9 @@ family is not in its matrix yet), since the law suites replay only the
 first few hundred seeds and the ones a round found. When a round extends the
 range, raise `SWEPT_TO` there and the number above. A red night names its
 seeds: `python -m local_scripts.oracle_sweep show <seed>` reproduces one.
-**Read the last scheduled run before starting a round**: it was red from
-c330624 (seam 49) through six merges, each round sweeping only its own
-family's new range, until 0.3.557 (`gh api
-repos/trilogy-data/pytrilogy/actions/workflows/oracle_sweep.yml/runs?event=schedule`).
-Check the commit a red run swept: the run of 3 December swept 1709239 (seam
-55) and named six `Missing source reference to tree_form` raises
-(`max(height ? tree_form = X)` under `tree_form = X and <gate>`), each right
-at 19060a8.
+**Read the last scheduled run before starting a round**
+(`gh api repos/trilogy-data/pytrilogy/actions/workflows/oracle_sweep.yml/runs?event=schedule`)
+and check the commit it swept.
 
 **Not in scope: ROLLUP, CUBE and GROUPING SETS.** They will be rewritten as
 table functions, so do not formalize them, build an oracle family for them,
@@ -1036,6 +1031,11 @@ question of whether the inner select alone is right: run it bare.
   (`SelectNode._resolve`); 0.3.561 keeps it off that path under a limit or a
   filtering parent. Any other node that resolves constants that way (a
   `ConstantNode` under a HAVING) is a lead of the same shape.
+- A value over a bare aggregate that a rowset reads back mints no FD from
+  its keys (0.3.561, 13593), so a plan that kept a key beside it through that
+  FD now joins back on the row key to fetch it: +259 joins over 96,000
+  queries (2676, 2214, 3950). Carrying the key the CTE already read would
+  retire them.
 - 1210 is `windows` 1210 (area 4).
 - A rowset's aggregate column no longer anchors its row (0.3.559), so TPC-DS
   q46 and q68 dedup with a second GROUP BY. To drop it soundly the model must
