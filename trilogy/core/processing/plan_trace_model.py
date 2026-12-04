@@ -136,6 +136,7 @@ class RegionTrace:
     reach: list[str]
     own_reach: list[str]
     filtered: bool
+    witness_spans: list[str]
     describe: str
     witness_spans: list[str] = field(default_factory=list)
 
@@ -977,6 +978,7 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
             reach=sorted(r.reach),
             own_reach=sorted(r.own_reach),
             filtered=r.filtered,
+            witness_spans=sorted(r.witness_spans),
             describe=r.describe(),
             witness_spans=sorted(r.witness_spans),
         )

@@ -1,4 +1,4 @@
-"""Extension rows the keyspace had no region for (seam 60 of
+"""Extension rows the keyspace had no region for (seams 60 and 61 of
 `docs/query_gen_simplification_audit_2026_10.md`). Each per-flight value reads
 the flights alone: a tail or model no flight reaches is an extension row, with
 no per-flight value (NULL) and no flights (count 0)."""
@@ -65,12 +65,12 @@ def test_an_unflown_tail_is_an_extension_row():
     ) == [("N0", 10, 2), ("N1", 7, 1), ("NX", None, 0)]
 
 
-@pytest.mark.xfail(strict=True, reason="peer bindings: handoff section 5")
 @pytest.mark.parametrize("aircraft", ["~", "~?"])
 def test_a_model_every_binding_holds_partially_is_an_extension_row(aircraft: str):
     """Both bindings of `model_code` are `~`: the domain is their rows
-    together, so the model no aircraft names is a member, but no region holds
-    it and its per-flight value reads the model table's padded row."""
+    together, so the model no aircraft names is a member and a region's row.
+    The flights hold the tail whole, and the lookup through it is what
+    carries a flight's model, so the region is kept out of theirs."""
     binding = {**PEER_MODELS, "aircraft": aircraft}
     assert _rows(
         "select model_maker, sum(group(seats) by id) as s, count(id) as n;",

@@ -195,7 +195,7 @@ key id int;
 datasource flight (id, tail_num: ?tail_num, carrier_code: ~carrier_code, airport_code)
 grain (id)
 query '''SELECT * FROM (VALUES (0, 'N0', 'C0', 'P0'), (1, 'N0', 'C0', 'P1'), (2, null, 'C0', 'P0')) t(id, tail_num, carrier_code, airport_code)''';
-datasource aircraft (aircraft_id, tail_num, model_code: ~model_code)
+datasource aircraft (aircraft_id, tail_num, model_code)
 grain (aircraft_id)
 query '''SELECT * FROM (VALUES (0, 'N0', 'M0')) t(aircraft_id, tail_num, model_code)''';
 """
