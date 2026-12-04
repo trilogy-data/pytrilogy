@@ -497,10 +497,15 @@ def test_a_reader_proving_a_key_covered_keeps_the_narrowing_its_other_keys_give(
     re-resolves the reader over it, which now proves `tail_num` covered and
     stops pairing on it. The INNER on `id` still rejects the same padding, so
     the merge keeps its narrowing (RIGHT, INNER) on `id` alone instead of
-    planning FULL and LEFT."""
+    planning FULL. The one LEFT is the statement's, from the tails onto the
+    sums: a tail no flight names is a row of its own (`~tail_num`)."""
     text, _ = _draw(random.Random(204))
     query = "select airport_name, tail_num, sum(group(seats) by id) as s;"
-    assert _planned(text, query) == {JoinType.RIGHT_OUTER, JoinType.INNER}
+    assert _planned(text, query) == {
+        JoinType.RIGHT_OUTER,
+        JoinType.INNER,
+        JoinType.LEFT_OUTER,
+    }
 
 
 ABSENT_KEY_GATE = (

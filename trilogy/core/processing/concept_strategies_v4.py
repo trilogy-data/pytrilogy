@@ -1696,7 +1696,10 @@ def _build_from_graph_traced(
     if plan_trace.active():
         plan_trace.record(
             "strategy node",
-            plan_trace.StrategyStep(node=plan_trace.strategy_node(strategy_node)),
+            plan_trace.StrategyStep(
+                node=plan_trace.strategy_node(strategy_node),
+                unbuilt_reason=unbuilt_reason,
+            ),
         )
     return BuildInfo(
         concept_graph=concept_graph,
@@ -1747,6 +1750,19 @@ def _combined_build_info(node: StrategyNode | None) -> BuildInfo:
     )
 
 
+def _arms_stitched(
+    kind: str, concept: BuildConcept, node: StrategyNode | None
+) -> BuildInfo:
+    if plan_trace.active():
+        plan_trace.record(
+            f"{kind} arms stitched: {concept.address}",
+            plan_trace.ArmsStep(
+                kind=kind, concept=concept.address, node=plan_trace.strategy_node(node)
+            ),
+        )
+    return _combined_build_info(node)
+
+
 def _search_concepts(
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
@@ -1766,14 +1782,18 @@ def _search_concepts(
     # first and route to the union combiner.
     rollup_concept = _own_build_of(mandatory_list, BuildRollupSelectLineage)
     if rollup_concept is not None:
-        return _combined_build_info(
+        return _arms_stitched(
+            "rollup",
+            rollup_concept,
             gen_rollup_select(
                 rollup_concept, mandatory_list, environment, depth, history
-            )
+            ),
         )
     union_concept = _own_build_of(mandatory_list, BuildUnionSelectLineage)
     if union_concept is not None:
-        return _combined_build_info(
+        return _arms_stitched(
+            "union",
+            union_concept,
             gen_union_select(
                 union_concept,
                 mandatory_list,
@@ -1782,14 +1802,16 @@ def _search_concepts(
                 g,
                 history,
                 conditions,
-            )
+            ),
         )
     ms_concept = _own_build_of(mandatory_list, BuildMultiSelectLineage)
     if ms_concept is not None:
-        return _combined_build_info(
+        return _arms_stitched(
+            "multiselect",
+            ms_concept,
             gen_multiselect(
                 ms_concept, mandatory_list, environment, depth, g, history, conditions
-            )
+            ),
         )
     # Prefer a precomputed/summary datasource for any demanded aggregate it
     # materializes at grain. If treating those as roots can't be sourced (the
@@ -1822,6 +1844,15 @@ def _search_concepts(
         if totals and totals != materialized_roots:
             fallbacks.insert(0, materialized_roots - totals)
         for roots in fallbacks:
+            if plan_trace.active():
+                plan_trace.record(
+                    "summary roots fallback",
+                    plan_trace.FallbackStep(
+                        dropped_roots=sorted(materialized_roots - roots),
+                        retry_roots=sorted(roots),
+                        unbuilt_reason=info.unbuilt_reason,
+                    ),
+                )
             info = _build_from_graph(
                 mandatory_list,
                 environment,

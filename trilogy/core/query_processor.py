@@ -1794,6 +1794,10 @@ def _process_query(
         hidden_columns = {
             labels[x].address if x in labels else x for x in hidden_columns
         }
+    if plan_trace.active():
+        plan_trace.record(
+            "domain graph", plan_trace.domain_graph(domain_graph, scoped_merge_map)
+        )
 
     final_ctes = optimize_ctes(
         deduped_ctes,

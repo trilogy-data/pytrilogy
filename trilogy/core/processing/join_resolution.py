@@ -764,6 +764,13 @@ def _extent_free_join(
     # whoever owns the extent.
     if all(_bound_alike(left_facts, right_facts, key) for key in span_keys):
         return None, keys - free
+    # A side keyed by the span itself is its dimension, not a peer fact: the
+    # members it holds and the other side lacks are the region's extension
+    # rows (`aircraft_model` and `aircraft` both binding `~model_code`)
+    left_dim = bool(left_facts.grain) and left_facts.grain <= span_keys
+    right_dim = bool(right_facts.grain) and right_facts.grain <= span_keys
+    if left_dim != right_dim:
+        return _preserving(right_dim), None
     return None, None
 
 

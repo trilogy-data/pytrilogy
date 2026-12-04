@@ -4581,6 +4581,92 @@ election, not the padded fallback.
       the flights through their aircraft instead of grouping the padded
       ROOT, and `test_a_sum_by_airport_sums_no_padding` gets smaller.
 
+60. **A tail no flight names is a region's row (landed; seam 1's sixth
+    measured slice, and seam 59's first lead).**
+    - **A lookup enters a source through a unique property.** The keyspace
+      carries a row's keys by keyed lookup (`_carried`): a source is entered
+      once the row carries its grain. `flight.tail_num` is a unique property
+      of `aircraft_id`, not an entity, so the flights never entered the
+      aircraft, no source carried `{id, aircraft_id}` without the aircraft's
+      own rows, and no region held the tail no flight names. Nothing was in
+      play, `absent_spans` named nothing, and the per-flight group read the
+      ROOT's `aircraft FULL flight` padding as one NULL flight (seam 59's
+      lead: 118 of 600 draws with the tail added). A source now also offers
+      its grain with one key swapped for a unique property of it that the
+      source binds whole (`_SourceFacts.alternates`, `_unique_alternates`),
+      and `_carried` enters through whichever entry has the fewest `~` on
+      its path (`_entry`). The tail is then the `{aircraft_id}` region's
+      row, spanned by `~tail_num`, and seam 59's rule keeps the per-flight
+      group off it. `main` already planned that region for a source whose
+      grain is `tail_num`; this gives the `aircraft_id`-grain source the
+      same reach.
+    - **Only through a `~` property.** Entering through a property the row
+      holds whole (`flight (id, tail_num)`) keeps none of the aircraft's
+      rows out, but it does carry the aircraft's keys onto the flights, and
+      that re-keys regions: 18 dimension-chain draws binding `tail_num`
+      whole or `?` grew (seed 175 by 2 CTEs and 1,023 characters, a model
+      domain FULL-joined to rows that were already right), and seam 59's
+      `UNFLOWN_MODEL` pins grew by 2 CTEs each. Every law passes the same
+      either way, so `_entry` takes an alternate only when the property's
+      cause is non-empty.
+    - **A witness's own `~` pads its region.** With two aircraft sources,
+      one binding `model_code` whole and the other (`aircraft_by_tail`)
+      binding it `~`, the model's region is read off the whole binding, so
+      its spans are not the `~model_code` the ROOT joins through, and the
+      slice seam 59 plans without the region's spans still pads it. A region
+      now records the `~` every source binds on its keys
+      (`Region.witness_spans`), and a per-flight group's slice of a padding
+      ROOT leaves those out with the region's spans
+      (`_absent_witness_spans`). Only the slice: in `absent_spans`, the
+      group's own scope, they grow draw 204's plan by a reunion.
+    - **A span's dimension is no peer fact.** An extent-free merge of two
+      sides that both bind the span `~` kept their typing (`_bound_alike`
+      fails: PEER facts each hold rows the other lacks). A side whose grain
+      is the span's key is the span's dimension: what it holds and the other
+      lacks are the region's extension rows, which this merge may not
+      manufacture, so it keeps the other side (`_extent_free_join`). Three
+      unaircrafted-model draws and two unflown-tail draws pass on it (seeds
+      79, 393, 449 and 563, each binding the aircraft `~?`).
+    - **The laws.** `test_an_unflown_tail_adds_no_flight_values` adds the
+      tail to all 600 draws (`main` fails 118; the branch 28).
+      `test_an_unaircrafted_model_adds_no_flight_values` keeps the draws' own
+      bindings and adds the model, on the 248 draws whose aircraft all bind
+      `model_code` `~`, the only ones where the added model is true (seam
+      59's 58-of-600 count kept draws with a whole aircraft binding beside a
+      model it does not hold; `main` fails 50 of the 248, the branch 38).
+      Every branch failure is a strict xfail: the 4 `TWICE_PADDED` seeds and
+      `PEER_BOUND_TAIL` / `PEER_BOUND_MODEL`, draws where the model table
+      binds `model_code` `~` too (below). `test_unentitied_extension_rows.py`
+      pins the smallest shapes (red on `main`).
+    - **What did not work: a domain of every binding's rows.** Where every
+      source binds a key `~` (the model table and the aircraft), no region
+      holds a model only one names. Letting such a `~` keep no witness out of
+      a larger region (`_extension_spans` ignoring it) passes both laws, but
+      makes a region domain where none was needed: the README's
+      `select aircraft.model.name, count` on the FAA model (the model table
+      binds `~code`, the aircraft `~?model.code`) went from 3 CTEs to 5, a
+      domain and a null-safe reunion where `aircraft FULL model LEFT
+      flights` was right, and about a hundred dimension-chain plans grew.
+      Leaving such a key out of a per-flight slice instead (it is in no
+      region) drops the model's row from FINAL, whose INNER pairs the
+      per-flight values on `id`, and fails 27 tail draws. The region is only
+      needed where a per-flight value reads it; the keyspace is built before
+      the groups and cannot tell. Left as a lead (handoff, section 5).
+    - **What it moves.** Suite: 57,625 passed; the 17 failures are
+      `main`'s (credential-bound). Fuzzer 540/540. SQL capture under `-n 4`:
+      1,399 keys move, most of them temp names and order. No benchmark plan
+      (`zquery*.log`) and none of seam 59's pins change size. Of those that
+      do, 80 are the dimension-chain law's (50 larger, 30 smaller, +28,035
+      characters in all), every one a draw whose flights bind `~tail_num`: the
+      tail's region is in play there now. 21 of the 50 are draws `main` sums
+      padding on once the tail is added; the rest pad the region for a
+      model-level select, whose unflown tail carries its model's `max(seats)`.
+      The unflown-model law's draws move the same way (97, +55,879).
+      `test_a_narrowing_that_widens_a_consumer_is_backed_out` (+215) shows
+      the tail no flight names (N3), as the same select under `count(id)`
+      already did. Five oracle-law plans re-pair the same keys (+18 to +22
+      characters).
+
 ## Gate used
 
 ```

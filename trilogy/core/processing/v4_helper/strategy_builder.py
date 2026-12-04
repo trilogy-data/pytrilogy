@@ -66,7 +66,7 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import arg_to_datatype, holds_unique_elements
 from trilogy.core.models.execute import Join
-from trilogy.core.models.keyspace import Keyspace
+from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
@@ -1575,7 +1575,10 @@ def _parent_nodes_for(
         asked = root_requests.get(pgid)
         # a reader none of whose values exists on a region the parent pads
         # reads a slice that pads none of it, whatever it prunes
-        absent = absent_spans(consumer, environment.span_scope.keyspace)
+        keyspace = environment.span_scope.keyspace
+        absent = absent_spans(consumer, keyspace) | _absent_witness_spans(
+            consumer, keyspace
+        )
         solid = (
             asked is not None
             and bool(absent - asked.scope.extent_free)
@@ -4009,20 +4012,34 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent."""
+    the extent. Its slice of a padding ROOT also leaves out the `~` the
+    regions' witnesses bind (`_absent_witness_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
     return (
         frozenset().union(
-            *(
-                region.spans | region.live_completes
-                for region in keyspace.live_regions
-                if not any(
-                    keyspace.defined_on(m, region) for m in group.primary_members
-                )
-            )
+            *(r.spans | r.live_completes for r in _absent_regions(group, keyspace))
         )
         & keyspace.in_play_spans
+    )
+
+
+def _absent_regions(group: GroupAttrs, keyspace: Keyspace) -> list[Region]:
+    return [
+        region
+        for region in keyspace.live_regions
+        if not any(keyspace.defined_on(m, region) for m in group.primary_members)
+    ]
+
+
+def _absent_witness_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
+    """The `~` the witnesses of each region `absent_spans` names bind on its
+    keys: a slice joining through one pads that region's rows whichever
+    source its spans were read off."""
+    if group.derivation != Derivation.GROUP_TO or not group.primary_members:
+        return frozenset()
+    return frozenset().union(
+        *(r.witness_spans for r in _absent_regions(group, keyspace) if r.spans)
     )
 
 
@@ -8847,8 +8864,9 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             f"-> {type(node).__name__ if node else None}"
         )
     if plan_trace.active():
+        value_form = gid in ctx.value_forms
         plan_trace.record(
-            f"built {gid}",
+            f"built {gid}" + (" (value form)" if value_form else ""),
             plan_trace.NodeBuiltStep(
                 group=gid,
                 derivation=derivation.value,
@@ -8865,6 +8883,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 ),
                 span_scope=plan_trace.span_scope(environment.span_scope),
                 node=plan_trace.strategy_node(node),
+                value_form=value_form,
             ),
         )
     if node is None:
@@ -9262,6 +9281,18 @@ def build_strategy_node(
             folds.aggregate_inputs,
             environment,
         )
+    trace_group_graph(
+        "build plan elected: inline folds, FINAL cover, bridges",
+        group_graph,
+        group_edges,
+        attrs,
+        {
+            "build order": order,
+            "inlined": folds.inlined,
+            "aggregate inputs": folds.aggregate_inputs,
+            "FINAL cover": cover,
+        },
+    )
     built: dict[str, StrategyNode] = {}
     unbuilt: dict[str, list[BuildConcept]] = {}
     ctx = _GroupBuild(
@@ -9370,6 +9401,18 @@ def build_strategy_node(
             # they are the select's: a set they read is the WHERE-kept one
             _wire_existence(final, built, ctx.feeder_cache, select_phase=True)
             _drop_stale_resolutions(final, set())
+            if plan_trace.active():
+                plan_trace.record(
+                    "FINAL published: passthroughs elided, existence wired",
+                    plan_trace.FinalStep(
+                        contract=plan_trace.jsonable(
+                            attrs[FINAL_NODE_ID].final_contract
+                        ),
+                        extent_ownership=plan_trace.jsonable(ownership),
+                        built={gid: repr(node) for gid, node in built.items()},
+                        node=plan_trace.strategy_node(final),
+                    ),
+                )
         return final
 
 
