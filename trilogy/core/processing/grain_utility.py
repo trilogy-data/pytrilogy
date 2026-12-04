@@ -177,12 +177,14 @@ def _concept_coverage_addresses(
     # produce the aggregate, but the aggregate's grain is coarser. Include them
     # when checking materialization paths; exclude when asking "is upstream
     # already at this grain": a value of its keys does not determine them
-    # (`SelectGrain.by_keys_split_tuple`). A rowset handle over an aggregate
-    # does anchor its rows, at the handle's own grain (`bought.amt` at
-    # `{bought.city, bought.ticket, customer.sk}`).
+    # (`SelectGrain.by_keys_split_tuple`). Nor does a rowset's aggregate
+    # column anchor its rows: two rows of `r` can share its value, and a
+    # select of `r`'s columns is their distinct tuples
+    # (`Rowsets.projection_is_distinct`).
     if (
-        (
-            (include_aggregate_by_keys and concept.is_aggregate)
+        include_aggregate_by_keys
+        and (
+            concept.is_aggregate
             or (
                 isinstance(concept.lineage, BuildRowsetItem)
                 and concept.lineage.content.is_aggregate

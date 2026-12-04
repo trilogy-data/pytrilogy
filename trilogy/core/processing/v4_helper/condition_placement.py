@@ -2473,6 +2473,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     restricted = _hosts_carrying_condition_grain(
         row_hosts or restricted, row_inputs, buckets, scope.group_own_keys
     )
+    restricted = [
+        gid for gid in restricted if not _boundary_feeds_where_aggregate(gid, scope)
+    ]
     if not restricted:
         return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
     chosen_groups = _choose_groups(restricted, host_graph, main_lineage)
@@ -2518,6 +2521,39 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     ):
         out.append(_at_final(atom, PlacementReason.FINAL_UNCOVERED_CONTRIBUTOR))
     return out
+
+
+def _where_aggregate_over_rowset(gid: str, scope: _PlacementScope) -> bool:
+    """A WHERE aggregate reading a rowset's rows."""
+    return (
+        buckets_derivation(scope.buckets, gid) in _EMITS_GROUP_BY
+        and gid not in scope.main_lineage
+        and gid in scope.lineage_only
+        and any(
+            buckets_derivation(scope.buckets, pred) == Derivation.ROWSET
+            for pred in nx.ancestors(scope.lineage_only, gid)
+        )
+    )
+
+
+def _boundary_feeds_where_aggregate(gid: str, scope: _PlacementScope) -> bool:
+    """A rowset boundary is one group for both phases (`partition_rowsets`),
+    so the rows a WHERE aggregate reads (every row) are the rows a WHERE atom
+    hosted on the boundary, or on the aggregate, would filter: the atom goes
+    downstream of the aggregate."""
+    if _where_aggregate_over_rowset(gid, scope):
+        return True
+    if buckets_derivation(scope.buckets, gid) != Derivation.ROWSET:
+        return False
+    return gid in scope.lineage_only and any(
+        _where_aggregate_over_rowset(succ, scope)
+        for succ in nx.descendants(scope.lineage_only, gid)
+    )
+
+
+def buckets_derivation(buckets: dict[str, GroupBucket], gid: str) -> Derivation | None:
+    bucket = buckets.get(gid)
+    return bucket.derivation if bucket is not None else None
 
 
 def _pin_sealed_relatable(

@@ -1,13 +1,21 @@
 from trilogy.constants import logger
-from trilogy.core.enums import ZERO_ON_EMPTY_AGGREGATES, SourceType
+from trilogy.core.enums import (
+    ZERO_ON_EMPTY_AGGREGATES,
+    Derivation,
+    FunctionType,
+    Purpose,
+    SourceType,
+)
 from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
+    BuildFilterItem,
     BuildGroupingSets,
     BuildOrderBy,
+    BuildRowsetItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource
@@ -27,6 +35,51 @@ from trilogy.core.processing.utility import find_nullable_concepts
 from trilogy.utility import unique
 
 LOGGER_PREFIX = "[CONCEPT DETAIL - GROUP NODE]"
+
+
+def counted_key(concept: BuildConcept) -> BuildConcept | None:
+    """The key a COUNT counts: `count(k)`, or the content of `count(k ? c)`."""
+    if not isinstance(concept.lineage, BuildAggregateWrapper):
+        return None
+    function = concept.lineage.function
+    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
+        return None
+    content = function.arguments[0]
+    if not isinstance(content, BuildConcept):
+        return None
+    if content.derivation == Derivation.FILTER and isinstance(
+        content.lineage, BuildFilterItem
+    ):
+        inner = content.lineage.content
+        if not isinstance(inner, BuildConcept):
+            return None
+        content = inner
+    return content if content.purpose == Purpose.KEY else None
+
+
+def repeated_counts(
+    outputs: list[BuildConcept], environment: BuildEnvironment, skip: set[str]
+) -> frozenset[str]:
+    """The counts of a rowset key whose rows repeat it within a group: the
+    rowset's grain holds a column beyond the group keys and the counted key
+    (`with r as select species, tag`, `count(r.species)` by `r.species`).
+    Counting a key counts its values, so those render DISTINCT."""
+    # imported lazily: the v4 helpers import this module's package
+    from trilogy.core.processing.v4_helper.concept_graph import _rowset_row_identity
+
+    keys = {a for c in outputs if not c.is_aggregate for a in c.equivalent_addresses}
+    out: set[str] = set()
+    for concept in outputs:
+        if concept.address in skip or (counted := counted_key(concept)) is None:
+            continue
+        if not isinstance(counted.lineage, BuildRowsetItem):
+            continue
+        identity = {
+            c.address for c in _rowset_row_identity(counted.lineage.rowset, environment)
+        }
+        if identity - keys - set(counted.equivalent_addresses):
+            out.add(concept.address)
+    return frozenset(out)
 
 
 def null_on_null_group(
@@ -262,7 +315,12 @@ class GroupNode(StrategyNode):
             hidden_concepts=self.hidden_concepts,
             condition=self.conditions,
             ordering=self.ordering,
-            distinct_counts=self.distinct_counts,
+            distinct_counts=self.distinct_counts
+            | repeated_counts(
+                self.output_concepts,
+                self.environment,
+                rollup_addresses | input_addresses | set(self.partial_sources),
+            ),
             partial_sources=dict(self.partial_sources),
             grouping_sets=grouping_sets,
         )

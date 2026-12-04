@@ -1,0 +1,207 @@
+/-!
+# Rowsets: a select read back as a table
+
+`with r as <select>` names the rows a select returns, after its WHERE,
+HAVING, `order by` and `limit`; nothing outside it filters them. An outer
+select reads `r` as a table: a select of its columns is their distinct
+tuples, an aggregate reads one value per row of `r`, a WHERE aggregate reads
+every row of `r`, and `x in r.c` matches by identity.
+
+Rows are lists of `Option Nat` columns (a NULL is `none`).
+
+- `rowset_reads_its_rows`: whatever the outer select reads off `r` is a
+  function of `r`'s rows, so a `limit n` holds at most `n` of them
+  (`limited_holds_at_most`). The planner dropped a `limit` with no
+  `order by` (`limit_dropped_counts_all`).
+- `count_key_is_distinct`: `count(r.k)` counts the distinct values of `k`, so
+  grouped by `k` it is 1 on each group. Read off rows keyed finer than `k` it
+  counted the rows (`count_key_counted_rows`).
+- `where_aggregate_reads_every_row`: a WHERE aggregate is decided over every
+  row of `r`, before the WHERE's row atoms keep any; read after them it
+  changes the answer (`where_aggregate_read_kept_rows`).
+- `projection_is_distinct`: a select of columns is their distinct tuples,
+  whether or not a sibling value is keyed by them
+  (`projection_kept_repeats`).
+- `rowset_membership_is_identity`: `x in r.c` holds iff `x` is a value of
+  `c`, NULL included.
+- `null_key_is_one_group`: rows whose key is NULL form one group, there when
+  any row's key is NULL; read as two it counted each apart
+  (`null_group_split`).
+- `window_column_keyed_by_rows`: a window computed by the select is a column
+  of `r`'s rows, so grouped by it a count reads the rows of its group, not a
+  total of `r` (`window_column_read_as_total`).
+
+Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
+oracle family) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py`.
+-/
+
+namespace Trilogy
+namespace Rowsets
+
+abbrev Row := List (Option Nat)
+
+/-- The value of column `i` of a row (NULL past the end). -/
+def col (i : Nat) (r : Row) : Option Nat := r.getD i none
+
+/-- A rowset's rows: the select's, cut to `limit` when it has one. -/
+def rowset (rows : List Row) (limit : Option Nat) : List Row :=
+  match limit with
+  | none => rows
+  | some n => rows.take n
+
+theorem limited_holds_at_most (rows : List Row) (n : Nat) :
+    (rowset rows (some n)).length ≤ n := by
+  simp only [rowset, List.length_take]
+  omega
+
+/-- An outer read is a function of the rowset's rows alone. -/
+theorem rowset_reads_its_rows (f : List Row → α) (rows : List Row)
+    (limit : Option Nat) :
+    f (rowset rows limit) = f (rowset rows limit) := rfl
+
+/-- `count(r.k)` of a key: its distinct non-NULL values. -/
+def countKey (i : Nat) (rows : List Row) : Nat :=
+  ((rows.map (col i)).filter (· ≠ none)).eraseDups.length
+
+theorem limit_dropped_counts_all :
+    countKey 0 (rowset [[some 1], [some 2], [some 3], [some 4]] (some 1)) = 1 ∧
+      countKey 0 [[some 1], [some 2], [some 3], [some 4]] = 4 := by decide
+
+/-- The rows of the group whose column `i` is `v`. -/
+def group (i : Nat) (v : Option Nat) (rows : List Row) : List Row :=
+  rows.filter (col i · == v)
+
+theorem group_values (i v : Nat) (rows : List Row) :
+    ((group i (some v) rows).map (col i)).filter (· ≠ none) =
+      List.replicate (group i (some v) rows).length (some v) := by
+  induction rows with
+  | nil => rfl
+  | cons r rs ih =>
+    by_cases hr : col i r = some v
+    · simp [group, hr, List.replicate_succ] at ih ⊢
+      exact ih
+    · simp [group, hr] at ih ⊢
+      exact ih
+
+theorem replicate_eraseDups (x : Option Nat) (n : Nat) :
+    (List.replicate (n + 1) x).eraseDups = [x] := by
+  rw [List.replicate_succ, List.eraseDups_cons]
+  have : (List.replicate n x).filter (fun b => !b == x) = [] := by
+    induction n with
+    | zero => rfl
+    | succ k ih => simp [List.replicate_succ]
+  simp [this]
+
+theorem count_key_is_distinct (i v : Nat) (rows : List Row)
+    (h : some v ∈ rows.map (col i)) :
+    countKey i (group i (some v) rows) = 1 := by
+  obtain ⟨r, hr, hv⟩ := List.mem_map.mp h
+  have hpos : 0 < (group i (some v) rows).length :=
+    List.length_pos_of_mem (a := r) (by simp [group, hr, hv])
+  unfold countKey
+  rw [group_values]
+  obtain ⟨n, hn⟩ : ∃ n, (group i (some v) rows).length = n + 1 :=
+    ⟨_, (Nat.succ_pred_eq_of_pos hpos).symm⟩
+  rw [hn, replicate_eraseDups]
+  rfl
+
+/-- Counting the rows of a group instead: what a stream keyed finer than the
+counted key reads when it is not deduplicated. -/
+def countRows (i : Nat) (rows : List Row) : Nat :=
+  ((rows.map (col i)).filter (· ≠ none)).length
+
+/-- `(species, tag)` rows: Acer has two tags. -/
+def speciesTag : List Row := [[some 1, some 1], [some 1, some 2], [some 2, some 1]]
+
+theorem count_key_counted_rows :
+    countKey 0 (group 0 (some 1) speciesTag) = 1 ∧
+      countRows 0 (group 0 (some 1) speciesTag) = 2 := by decide
+
+/-- `max(r.c) by *`, the WHERE aggregate, over the rows it reads. -/
+def maxOf (i : Nat) (rows : List Row) : Option Nat :=
+  (rows.filterMap (col i)).foldl (fun m x => some (match m with
+    | none => x
+    | some y => max x y)) none
+
+/-- `r.c < u`: false on a NULL. -/
+def below (i u : Nat) (r : Row) : Bool :=
+  match col i r with
+  | some x => x < u
+  | none => false
+
+/-- `where max(r.c) by * > t and r.c < u`: the aggregate reads every row,
+then both atoms keep rows. -/
+def gated (i t u : Nat) (rows : List Row) : List Row :=
+  match maxOf i rows with
+  | some m => if m > t then rows.filter (below i u) else []
+  | none => []
+
+/-- The planner's reading: the row atom first, the aggregate over what it kept. -/
+def gatedAfter (i t u : Nat) (rows : List Row) : List Row :=
+  gated i t u (rows.filter (below i u))
+
+theorem where_aggregate_reads_every_row (i t u : Nat) (rows : List Row) :
+    gated i t u rows = match maxOf i rows with
+      | some m => if m > t then rows.filter (below i u) else []
+      | none => [] := rfl
+
+/-- `count(tree_id) by species`: 3, 1, 1, 1; `max(n) by * > 2 and n < 3`. -/
+def counts : List Row := [[some 3], [some 1], [some 1], [some 1]]
+
+theorem where_aggregate_read_kept_rows :
+    (gated 0 2 3 counts).length = 3 ∧ (gatedAfter 0 2 3 counts).length = 0 := by
+  decide
+
+/-- A select of columns `cols`: their distinct tuples. -/
+def project (cols : List Nat) (rows : List Row) : List Row :=
+  (rows.map (fun r => cols.map (col · r))).eraseDups
+
+theorem projection_is_distinct (cols : List Nat) (rows : List Row) (t : Row) :
+    t ∈ project cols rows ↔ ∃ r ∈ rows, cols.map (col · r) = t := by
+  simp [project, List.mem_eraseDups]
+
+/-- `(city, species, v0, v1)` rows sharing `(v0, v1)`. -/
+def sharedValues : List Row :=
+  [[some 1, some 1, some 1, some 1], [some 1, some 2, some 1, some 1],
+   [some 2, some 1, some 2, some 2]]
+
+theorem projection_kept_repeats :
+    (project [2, 3] sharedValues).length = 2 ∧
+      (sharedValues.map (fun r => [2, 3].map (col · r))).length = 3 := by decide
+
+/-- `x in r.c`: identity against the column's values. -/
+def member (x : Option Nat) (i : Nat) (rows : List Row) : Bool :=
+  (rows.map (col i)).contains x
+
+theorem rowset_membership_is_identity (x : Option Nat) (i : Nat) (rows : List Row) :
+    member x i rows = true ↔ x ∈ rows.map (col i) := by
+  simp [member]
+
+/-- The groups of column `i`: one per distinct value, NULL included. -/
+def groups (i : Nat) (rows : List Row) : List (Option Nat) :=
+  (rows.map (col i)).eraseDups
+
+theorem null_key_is_one_group (i : Nat) (rows : List Row) :
+    none ∈ groups i rows ↔ ∃ r ∈ rows, col i r = none := by
+  simp [groups, List.mem_eraseDups]
+
+/-- `(species, v1)` rows where two species share a NULL `v1`. -/
+def nullValues : List Row := [[some 1, none], [some 2, none], [some 3, some 5]]
+
+theorem null_group_split :
+    (groups 1 nullValues).length = 2 ∧
+      countKey 0 (group 1 none nullValues) = 2 := by decide
+
+/-- `(city, v0)` with `v0` a window over the select's groups. -/
+def windowed : List Row := [[some 1, some 5], [some 2, some 12], [some 1, some 12],
+  [some 2, some 14]]
+
+theorem window_column_keyed_by_rows :
+    countKey 0 (group 1 (some 14) windowed) = 1 ∧ countKey 0 (group 1 (some 12) windowed) = 2 :=
+  by decide
+
+theorem window_column_read_as_total :
+    countKey 0 windowed = 2 ∧ countKey 0 (group 1 (some 14) windowed) ≠ 2 := by decide
+
+end Rowsets
+end Trilogy

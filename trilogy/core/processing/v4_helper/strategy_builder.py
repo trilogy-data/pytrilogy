@@ -423,7 +423,8 @@ def _lineage_existence_arg_groups(
 
     A FILTER with a semijoin where is often inlined into the BASIC concept
     that wraps it rather than built as its own node, so the existence arg can
-    live a few lineage hops down."""
+    live a few lineage hops down. A rowset handle's sets are its body's, a
+    statement of their own: the walk stops there."""
     out: list[tuple[BuildConcept, ...]] = []
     visited: set[str] = set()
     stack = list(concepts)
@@ -432,6 +433,8 @@ def _lineage_existence_arg_groups(
         if concept is None or concept.address in visited:
             continue
         visited.add(concept.address)
+        if isinstance(concept.lineage, BuildRowsetItem):
+            continue
         if isinstance(concept.lineage, BuildFilterItem):
             out.extend(concept.lineage.where.existence_arguments or ())
         # A BASIC concept whose lineage is (or wraps) a membership comparison
@@ -735,6 +738,23 @@ def _strategy_nodes(root: StrategyNode) -> list[StrategyNode]:
     return list(_iter_strategy_nodes(root))
 
 
+def _nodes_to_boundaries(root: StrategyNode) -> list[StrategyNode]:
+    """`root` and the nodes above it up to a region boundary (a rowset's),
+    the boundary included and its body not."""
+    seen: set[int] = set()
+    out: list[StrategyNode] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        out.append(node)
+        if not node.region_boundary:
+            stack.extend(node.parents)
+    return out
+
+
 def _feeds_only_aggregates(
     group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
 ) -> bool:
@@ -870,8 +890,9 @@ def _wire_existence(
     group graph holds its lineage and builds it before the host, so this runs
     as soon as a node exists and before any consumer copies it. Idempotent: a
     node already wired (a shared parent, a nested plan's own tree) is left
-    alone."""
-    for current in _strategy_nodes(node):
+    alone. A rowset body is a statement of its own, wired when it was planned:
+    the walk stops at its boundary, whose sets are not this statement's."""
+    for current in _nodes_to_boundaries(node):
         _attach_existence_to_node(
             current,
             _node_existence_arg_groups(current),
@@ -1937,7 +1958,12 @@ def _fold_passthrough_parents(
     dropped: set[int] = set()
     coalesced_merges = {id(a) for a in parents if _merges_coalesced_sides(a)}
     for b in parents:
-        if id(b) in dropped or not isinstance(b, SelectNode) or b.force_group:
+        if (
+            id(b) in dropped
+            or not isinstance(b, SelectNode)
+            or b.force_group
+            or b.limit is not None
+        ):
             continue
         available = parent_output_addresses(b)
         coalescing = b.environment.domain_graph.coalescing_relation_members()
@@ -1953,6 +1979,7 @@ def _fold_passthrough_parents(
             # CASE-WHEN virt-filter with no row-reducing WHERE or semijoin).
             if (
                 a.force_group
+                or a.limit is not None
                 or not _rows_passed(b, a.conditions, _relation_atoms(a))
                 or not (
                     isinstance(a, (SelectNode, MergeNode))
@@ -2005,6 +2032,7 @@ def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
         or node.conditions is not None
         or node.preexisting_conditions is not None
         or node.ordering is not None
+        or node.limit is not None
         or node.existence_concepts
         or node.force_group
     ):
@@ -6422,14 +6450,16 @@ def _merged_past_outputs(
     outputs do not determine: a shown property's grain is its key, so rows at
     `(city, species)` read as unique at `city, tree_form` though two species
     share a form (`SelectGrain.rows_past_a_property_key`). A key a shown
-    derived value is keyed by is the select's own (`sum(amt) by customer`)."""
+    derived value is keyed by is the select's own (`sum(amt) by customer`);
+    a rowset's column is a column of its rows, as a root one is, anchoring
+    them only while no shown aggregate groups by its value."""
     if not isinstance(node, MergeNode) or node.resolve().group_required:
         return False
     shown = {a for c in outputs for a in (c.address, *c.equivalent_addresses)}
     keyed = {
         k
         for c in outputs
-        if c.derivation != Derivation.ROOT
+        if c.derivation not in (Derivation.ROOT, Derivation.ROWSET)
         for k in c.grain.components
     }
     closure = strict_fd_closure(environment, shown | keyed)
