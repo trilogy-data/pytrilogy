@@ -7474,6 +7474,23 @@ def _elect_final_cover(
     return cover
 
 
+def _undetermined_output_keys(
+    outputs: Sequence[BuildConcept],
+    grain: frozenset[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """Output keys the suppliers' pins do not determine: a row stream supplies
+    them beside a grouped value, and the merge's rows are unique only with
+    them (`select city, species, city ? sum(h) by city > 2`)."""
+    return frozenset(
+        c.address
+        for c in outputs
+        if c.purpose == Purpose.KEY
+        and c.derivation == Derivation.ROOT
+        and not build_fd_determines_all(environment, grain, {c.address})
+    )
+
+
 def _assemble_final_node(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -7997,7 +8014,11 @@ def _assemble_final_node(
     # force_group collapse back to the aggregate grain. Left None when there is
     # no grouping contributor, so plain row merges keep their current behavior.
     merge_grain = (
-        BuildGrain.from_concepts(final_merge_grain, environment=environment)
+        BuildGrain.from_concepts(
+            final_merge_grain
+            | _undetermined_output_keys(outputs, final_merge_grain, environment),
+            environment=environment,
+        )
         if final_merge_grain
         else None
     )

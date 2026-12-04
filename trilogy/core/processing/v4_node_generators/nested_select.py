@@ -306,6 +306,8 @@ def plan_nested_select(
                 history=history,
                 depth=depth,
                 partial_concepts=list(node.partial_concepts),
+                kept=[where] if where else None,
+                combine_existing=False,
             )
     finally:
         history.owned_spans = outer_owned
