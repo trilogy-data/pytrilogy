@@ -125,6 +125,16 @@ CASES = [
         ),
         [(17, "b", 1), (16, "b", 1), (None, "o", 1)],
     ),
+    # the bare aggregate as a concept of its own
+    (
+        (
+            "auto n <- count_distinct(tag); with r as select city, case when"
+            " tree_form = 'broadleaf' then 'b' else 'o' end as fc, sum(height) by fc"
+            " + n as v0 where species != 'Tilia'; select r.v0, r.fc, count(r.city)"
+            " as o0;"
+        ),
+        [(17, "b", 1), (16, "b", 1), (None, "o", 1)],
+    ),
     # 11907: the body's merge claimed `city`, so `r.city` was never deduped
     (
         (

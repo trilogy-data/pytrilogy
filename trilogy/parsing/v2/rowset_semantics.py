@@ -19,7 +19,6 @@ from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import (
     ConceptSource,
     Derivation,
-    FunctionClass,
     Granularity,
     Purpose,
 )
@@ -110,8 +109,6 @@ def _reads_select_grain(lineage: object, context: RuleContext) -> bool:
     if isinstance(lineage, AggregateWrapper):
         return not lineage.by
     if isinstance(lineage, Function):
-        if lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
-            return True
         return any(_reads_select_grain(arg, context) for arg in lineage.arguments)
     if isinstance(lineage, (ConceptRef, Concept)):
         concept = context.concepts.require(lineage.address)
