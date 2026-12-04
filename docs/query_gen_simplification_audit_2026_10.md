@@ -4804,6 +4804,78 @@ election, not the padded fallback.
         `test_padded_population_gate`'s pair moves both ways, which reads
         as the known GROUP BY flapping under xdist.
 
+63. **A bucketless region domain names its leaf (landed; seam 1's ninth
+    measured slice).**
+    - **The census, re-taken on `main` (`domain_kind_plugin`, whole suite,
+      57,844 passed).** 4,670 elections, 1,638 ranking some span. 1,433 rank
+      only completions. The rest rank a span of a region with rows of its
+      own, whose domain has no bucket in most of them. Kinds decided: 3,708
+      OWN, 76 BOUNDARY, 62 ROW_STREAM, 20 RELATION, and PADDED as merged
+      attribute arm 58, no host filtering 69, rollup key 18, materialized
+      aggregate 15. 212 tests hold a bucketless domain.
+    - **The rule.** `decide_region_domains` already said where a region's
+      rows come from, and only a bucket reached the election. The election
+      now reads every bucketless domain's kind
+      (`elect_extent_owners(bucketless=...)`, `_region_leaves`):
+      - The scope's row stream holds a ROW_STREAM region's rows. The
+        rowset boundary holds a BOUNDARY region's.
+      - That group owns the region's spans as a domain group does. Its
+        readers extend, and nothing ranks it.
+      - A region whose kind names more than one exposer, or none, stays
+        elected. So does a region with an OWN domain in another scope.
+
+      `DomainKind` moves to `v4_helper.models` so the election can read it
+      without a cycle.
+    - **FINAL reads a leaf's reader (`elect_cover`).** A group that read the
+      owner already kept FINAL off the owner, but the ranking it fell back
+      to then took the leaf (a boundary) over the gate's aggregate reading
+      it. FINAL then joined the gate back onto the boundary. A reader of a
+      leaf now stands in for it, which is the plan the ranked owner (the
+      aggregate) gave. `test_a_gate_reading_the_boundary_stands_in_for_it`
+      fails without it (+1 CTE, +1 join).
+    - **What did not work.**
+      - A leaf only where it exposes every span of the region names no
+        ROW_STREAM leaf in the join matrix. `{date_id, s_item, ticket}` is
+        one region, and only `ticket` is demanded. Any span suffices.
+      - RELATION leaves (the row stream or the boundary) grow two
+        `test_rowset_declared_join_pairing` plans by 2 CTEs each, because
+        the union machinery builds those rows. RELATION stays elected.
+      - Keeping a leaf out of `_fold_covered_contributors`' owners moved
+        nothing once FINAL reads the leaf's reader, so it was dropped.
+      - Also leafing a region that has an OWN domain in another scope made
+        26 dimension-chain plans smaller. But the domain and the leaf then
+        wrote over each other in `owner_by_span`, so it is a lead
+        (handoff).
+    - **What it retires (`leaf_census_plugin`, the 212 tests).** Ranked
+      spans of bucketless regions fall from 257 to 113: ROW_STREAM 86 to 0,
+      BOUNDARY 66 to 8, RELATION 18 and PADDED 87 unchanged. The 8 are a
+      base key under a `subset join`, which no rowset exposes. Over the 73
+      test functions that rank (`election_census_plugin`, leaves read as
+      owned), 1,806 ranking elections fall to 1,709. Each step still moves
+      what it moved: downstream 1,359, members 222, domain 22, row stream 4.
+      Those are OWN-domain spans padded elsewhere and completions, which
+      this slice does not touch.
+    - **The unregioned lead, re-traced.** Seam 62's wider gate (split
+      aggregates) plus FINAL's definedness test passes seed 526 and breaks
+      the seed-220 pin. With the region built, the count's input is the
+      model/aircraft domain (`model FULL JOIN aircraft`) LEFT-joined to the
+      flights that INNER-join the aircraft. The tailless flight never
+      reaches the count. A region built for a split aggregate re-anchors the
+      other aggregate's row stream on the domain, and that must be fixed
+      before the gate widens. Not landed.
+    - **What it moves.**
+      - Suite: 57,849 passed; the 17 failures are `main`'s
+        (credential-bound).
+      - Fuzzer: 540/540.
+      - Corpus (206 statements, tpc-ds aggregates included): 0 moved.
+      - SQL capture, single-process over the 212 tests: byte-identical
+        after normalizing temp names.
+      - Suite capture under `-n 3`: 920 keys move, none in the 212 tests.
+        The change cannot reach a plan without a bucketless domain, so
+        those moves are run-context noise (the sweep, dashboard and law
+        files the README lists).
+
+
 ## Gate used
 
 ```

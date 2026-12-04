@@ -158,8 +158,9 @@ TWINS_CENSUS=/tmp/tw.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p t
 
 `domain_kind_plugin.py` records, per test, each region domain the planner
 decides (`region_domains.DomainKind`, with the note of a PADDED one) and each
-extent election, marking a span `domain` when a region domain owns it and
-`ranked` when the election's ranking picked its owner (seam 1).
+extent election, marking a span `domain` when a region domain owns it, `leaf`
+when the group a bucketless domain names owns it (seam 63), and `ranked` when
+the election's ranking picked its owner (seam 1).
 
 ```bash
 DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p domain_kind_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
@@ -180,6 +181,15 @@ steps break.
 
 ```bash
 ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p election_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```
+
+`leaf_census_plugin.py` lists each span of a bucketless region domain
+(ROW_STREAM, BOUNDARY, RELATION, PADDED) the election still ranks, with its
+kind and every exposer's derivation and root reason: the shapes a region leaf
+does not name yet (seam 63).
+
+```bash
+LEAF_CENSUS=/tmp/leaf.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p leaf_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
 ## Collapse census

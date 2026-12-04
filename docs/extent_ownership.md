@@ -69,6 +69,14 @@ Extent routing is now a decision, taken once, before any node is built.
 4. **Who may pad.** The owner and its ancestors: the extension rows have to
    reach the owner somehow. Every other group is **extent-free** for that span.
 
+Before any of this, a region whose rows one group already holds is not
+elected. A region domain's own group (`DomainKind.OWN`) owns its spans. So
+does the group a bucketless domain's kind names (`_region_leaves`): the
+scope's row stream for a ROW_STREAM region, or the rowset boundary for a
+BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
+a reader of the leaf where one holds it (seam 63 of the audit). RELATION and
+PADDED regions are still elected.
+
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`.
 
 ## What extent-free means
