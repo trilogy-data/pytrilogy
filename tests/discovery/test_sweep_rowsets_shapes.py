@@ -255,6 +255,35 @@ CASES = [
         ),
         [(0, 6)],
     ),
+    # 86962: a window over a select-grain aggregate claimed its partition's
+    # grain (or its argument's single row), so `sum(r.v1)` by `(v1, city)`
+    # summed each city: (0, A, 3), (1, A, 3), (2, A, 3)
+    (
+        (
+            "with r as select city, species, count(max(height)) over (partition by"
+            " city order by sum(height) desc nulls first) as v1; select r.v1,"
+            " r.city, sum(r.v1) as o0;"
+        ),
+        [(0, "A", 0), (1, "A", 1), (2, "A", 2), (1, "B", 1), (2, "B", 2)],
+    ),
+    (
+        (
+            "with r as select city, species, max(height) as m, count(m) over"
+            " (partition by city order by species) as v1; select r.v1, r.city,"
+            " sum(r.v1) as o0;"
+        ),
+        [(1, "A", 1), (2, "A", 4), (1, "B", 1), (2, "B", 2)],
+    ),
+    # 73053: the dedup of `r.v0` folded into a group whose value is a product
+    # of aggregates, moving its HAVING into a WHERE (invalid SQL on summary)
+    (
+        (
+            "with r as select coalesce(tree_form, 'none') as form0, count(tree_id)"
+            " by form0 * sum(height) as v0 where not (tree_form in (tree_form ?"
+            " max(height) by city > 3)) having v0 >= 5; select r.v0;"
+        ),
+        [],
+    ),
 ]
 
 

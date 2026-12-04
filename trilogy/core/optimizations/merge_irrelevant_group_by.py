@@ -237,10 +237,16 @@ class MergeIrrelevantGroupBy(OptimizationRule):
                 return False, None
 
         parent_has_aggregate = False
+        rollups = {c.address for c in parent.rollup_concepts}
         for concept in parent.output_columns:
             if concept.derivation in SENSITIVE_DERIVATIONS:
                 return False, None
-            if concept.derivation == Derivation.AGGREGATE:
+            # a value over an aggregate the parent computes (`sum(a) * sum(b)`)
+            # holds its GROUP BY as much as the aggregate does
+            if concept.derivation == Derivation.AGGREGATE or (
+                concept.derivation == Derivation.BASIC
+                and parent._has_local_aggregate(concept, rollups)
+            ):
                 parent_has_aggregate = True
 
         if prune_strands_pseudonym_twin(parent, cte.output_columns):

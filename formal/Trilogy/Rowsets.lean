@@ -55,6 +55,9 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
   the rows the body's HAVING kept; rendered with no FROM it returned one row
   of none (`constant_read_without_rows`), and with the HAVING's join hoisted
   into a sibling total, every species (`having_hoisted_into_total`).
+- `window_over_total_keyed_by_rows`: a window ordered by an aggregate with no
+  `by` is a value per row of the select; keyed by its partition, a total by
+  `(v1, city)` read the whole city in each group.
 - `constant_column_is_one_row`: a constant column read back alone is one row
   when `r` holds any; with the dedup folded into a group that renders it as a
   literal, a row per tree (`constant_column_kept_repeats`).
@@ -362,6 +365,20 @@ def sixTrees : List Row := [[some 1], [some 1], [some 1], [some 1], [some 2], [s
 theorem constant_column_kept_repeats :
     (sixTrees.map (fun _ => some 0)).eraseDups = [some 0] ∧
       (sixTrees.map (fun _ => some 0)).length = 6 := by decide
+
+/-- `(city, v1)` with `v1 = count(max(h)) over (partition by city order by
+sum(h))`: the window ranks rows inside a city, so a total grouped by
+`(v1, city)` reads each row's own value. -/
+def rankedInCity : List Row := [[some 1, some 0], [some 1, some 1], [some 1, some 2]]
+
+def sumWhere (p : Row → Bool) (rows : List Row) : Nat :=
+  ((rows.filter p).map (fun r => (col 1 r).getD 0)).sum
+
+theorem window_over_total_keyed_by_rows :
+    (project [1, 0] rankedInCity).map
+        (fun t => sumWhere (fun r => [1, 0].map (col · r) == t) rankedInCity) =
+      [0, 1, 2] ∧
+      sumWhere (fun r => col 0 r == some 1) rankedInCity = 3 := by decide
 
 end Rowsets
 end Trilogy

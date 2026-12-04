@@ -797,7 +797,7 @@ def _grain_contribution(
         x.derivation == Derivation.WINDOW
         and x.keys
         and environment
-        and _reads_aggregate(x, lookup)
+        and reads_select_aggregate(x, lookup)
     ):
         return [c for kaddr in x.keys if (c := lookup(kaddr)) is not None]
     if (
@@ -814,7 +814,7 @@ def _grain_contribution(
     return [x]
 
 
-def _reads_aggregate(
+def reads_select_aggregate(
     x: Concept,
     lookup: Callable[[str], Concept | None],
 ) -> bool:

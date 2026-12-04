@@ -41,6 +41,7 @@ from trilogy.core.statements.author import (
     RowsetDerivationStatement,
     SelectStatement,
 )
+from trilogy.parsing.common import reads_select_aggregate
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.rules_context import RuleContext
@@ -200,10 +201,15 @@ def _rowset_concept(
     for equivalent_address in orig_concept.equivalent_addresses:
         orig[equivalent_address] = new_concept
     orig_map[new_concept.address] = orig_concept
-    if orig_concept.derivation == Derivation.BASIC and _reads_select_grain(
-        orig_concept.lineage, context
+    if (
+        orig_concept.derivation == Derivation.BASIC
+        and _reads_select_grain(orig_concept.lineage, context)
+    ) or (
+        orig_concept.derivation == Derivation.WINDOW
+        and reads_select_aggregate(orig_concept, context.concepts.get)
     ):
-        # `sum(x) by k + count(y)`: claims `k`, is a value of the select's rows
+        # `sum(x) by k + count(y)`: claims `k`, is a value of the select's rows;
+        # so is a window ordered by `sum(y)`, whatever its partition claims
         new_concept.grain = Grain()
         new_concept.keys = set()
     pre_output.append(new_concept)
