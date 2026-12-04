@@ -378,6 +378,20 @@ def _parse_events(text):
 
 
 class TestParallelJsonMode:
+    @pytest.mark.parametrize(
+        "node, label",
+        [
+            (_make_script_node("ok.preql"), "ok.preql"),
+            (_make_managed_node("schema.t"), "schema.t"),
+        ],
+    )
+    def test_script_result_names_its_node(self, json_mode, node, label):
+        with capture_stdout() as buf:
+            show_script_result(_make_result(node, success=True))
+        ev = _parse_events(buf.getvalue())[0]
+        assert ev["event"] == "script_result"
+        assert ev["node"].endswith(label)
+
     def test_start_emits_event(self, json_mode):
         with capture_stdout() as buf:
             show_parallel_execution_start(num_files=4, num_edges=3, parallelism=2)
