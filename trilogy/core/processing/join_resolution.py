@@ -3267,6 +3267,23 @@ def _pairs_region_padding(
     return bool(padded_for & right.held_spans) and key in right.nullables
 
 
+def _absent_beside(
+    keyspace: Keyspace, canon_node: Callable[[str], str]
+) -> frozenset[tuple[str, str]]:
+    """`JoinFacts.absent_beside` over the requested concepts: a unique
+    property (`tail_num` of `aircraft_id`) is absent where its key is."""
+    keyed = [a for a in keyspace.keys_by_address if keyspace.keys_of(a)]
+    return frozenset(
+        (canon_node(absent), canon_node(present))
+        for region in keyspace.live_regions
+        if region.spans
+        for absent in keyed
+        if not keyspace.defined_on(absent, region)
+        for present in keyed
+        if keyspace.defined_on(present, region)
+    )
+
+
 def _padded_alike(
     left: SideFacts,
     right: SideFacts,
@@ -4590,13 +4607,7 @@ def get_node_joins(
         ),
         demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
         unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
-        absent_beside=frozenset(
-            (canon_node(absent), canon_node(present))
-            for region in keyspace.live_regions
-            if region.spans
-            for absent in keyspace.regions[0].present - region.present
-            for present in region.present
-        ),
+        absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
