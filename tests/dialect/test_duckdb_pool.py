@@ -181,3 +181,10 @@ def test_a_cursor_reads_through_to_its_connection():
     connection.note(None)
     assert connection._tainted[1]
     connection.close()
+
+
+def test_a_release_while_the_pool_is_locked_does_not_deadlock():
+    connection = duckdb_pool.connect()
+    with duckdb_pool._lock:
+        connection.close()
+    assert len(duckdb_pool._idle) == 1

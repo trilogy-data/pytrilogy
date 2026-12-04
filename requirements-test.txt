@@ -24,8 +24,7 @@ tomli-w
 httpx
 maturin
 fastapi
-# 1.46.0 made get_logger keyword-only past the name; fastapi 0.165.1 passes
-# positionally, so every serve/mcp app 500s. Unpin when fastapi catches up.
+# 1.46 made get_logger args keyword-only; fastapi 0.165 telemetry still passes them positionally
 opentelemetry-api<1.46
 uvicorn
 mcp>=2,<3
