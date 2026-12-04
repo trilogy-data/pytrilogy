@@ -42,6 +42,19 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
   read as keyed by `fc` it counted every row of `fc`
   (`mixed_value_read_at_its_by`). A select of `r`'s key over rows keyed
   finer is still distinct (`key_projection_kept_rows`).
+- `rollup_of_one_row`: a total re-aggregated over one row per group is that
+  row's value; with the regroup skipped the plan read a column the partial's
+  node lacks (invalid SQL).
+- `bare_value_keyed_by_select`: `max(h) - max(h) by species` is one value
+  per row of the select; claimed keyed by `species` it counted both of a
+  species' rows for each value (`bare_value_claimed_its_by`).
+- `gates_pair_on_rows`: two WHERE gates hold on one row of `r`; read off
+  their own groups and joined on nothing, a city passed beside a species it
+  never holds (`gates_joined_apart`).
+- `having_keeps_rows`: a column read back, a constant included, is read off
+  the rows the body's HAVING kept; rendered with no FROM it returned one row
+  of none (`constant_read_without_rows`), and with the HAVING's join hoisted
+  into a sibling total, every species (`having_hoisted_into_total`).
 
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
 oracle family) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py`.
@@ -266,6 +279,71 @@ def citySpecies : List Row := [[some 1, some 1], [some 1, some 2], [some 2, some
 theorem key_projection_kept_rows :
     (project [0] citySpecies).length = 2 ∧ (citySpecies.map (col 0)).length = 5 := by
   decide
+
+/-- A total re-aggregated from a value already at one row per group: over one
+row it is that row's value, so a plan that skips the regroup reads the
+partial's column, not its own. -/
+theorem rollup_of_one_row (i : Nat) (r : Row) : maxOf i [r] = col i r := by
+  cases h : col i r <;> simp [maxOf, h]
+
+/-- `(species, tag, v0)` with `v0 = max(h) - max(h) by species`: Acer's two
+tags hold two values. -/
+def bareMixed : List Row := [[some 1, some 1, some 0], [some 1, some 2, some 4]]
+
+theorem bare_value_keyed_by_select :
+    countKey 1 (group 2 (some 0) (group 0 (some 1) bareMixed)) = 1 ∧
+      countKey 1 (group 2 (some 4) (group 0 (some 1) bareMixed)) = 1 := by decide
+
+/-- Read as a value of `species` alone, both of Acer's tags met each value. -/
+theorem bare_value_claimed_its_by :
+    countKey 1 (group 0 (some 1) bareMixed) = 2 := by decide
+
+/-- `select city where p(species gate) and q(city gate)`: both gates hold on
+one row of `r`. -/
+def pairedGates (p q : Option Nat → Bool) (rows : List Row) : List (Option Nat) :=
+  ((rows.filter (fun r => p (col 1 r) && q (col 0 r))).map (col 0)).eraseDups
+
+/-- The planner's reading: each gate on its own group, joined on nothing. -/
+def apartGates (p q : Option Nat → Bool) (rows : List Row) : List (Option Nat) :=
+  (groups 0 rows).filter (fun c => q c && rows.any (fun r => p (col 1 r)))
+
+theorem gates_pair_on_rows (p q : Option Nat → Bool) (rows : List Row)
+    (c : Option Nat) (h : c ∈ pairedGates p q rows) : c ∈ apartGates p q rows := by
+  simp only [pairedGates, apartGates, groups, List.mem_eraseDups, List.mem_map,
+    List.mem_filter, Bool.and_eq_true, List.any_eq_true] at h ⊢
+  obtain ⟨r, ⟨hr, hp, hq⟩, rfl⟩ := h
+  exact ⟨⟨r, hr, rfl⟩, hq, r, hr, hp⟩
+
+/-- `(city, species)`: A holds 1, 2, 3; B holds 1, 4. The species gate keeps 2
+(A's Quercus), the city gate B: no row holds both. -/
+def cityPairs : List Row := [[some 1, some 1], [some 1, some 2], [some 1, some 3],
+  [some 2, some 1], [some 2, some 4]]
+
+theorem gates_joined_apart :
+    pairedGates (· == some 2) (· == some 2) cityPairs = [] ∧
+      apartGates (· == some 2) (· == some 2) cityPairs = [some 2] := by decide
+
+/-- A HAVING decides which rows the rowset holds; a column read back,
+even a constant, is read off them. -/
+def readConstant (rows : List Row) : List (Option Nat) :=
+  (rows.map (fun _ => some 0)).eraseDups
+
+theorem having_keeps_rows (w : Row → Bool) (rows : List Row) :
+    readConstant (rows.filter w) = [] ↔ ∀ r ∈ rows, w r = false := by
+  induction rows <;> simp_all [readConstant, List.filter_cons] <;> split <;> simp_all [List.eraseDups_cons]
+
+/-- `select 2 - 2 as v0 having v0 > 5`: no row; rendered with no FROM, one. -/
+theorem constant_read_without_rows :
+    readConstant ([[some 0]].filter (fun _ => false)) = [] ∧
+      readConstant [[some 0]] = [some 0] := by decide
+
+/-- `(species, v0)`: `having v0 is null` keeps Ulmus alone; moved into a
+sibling total, the rows read back were every species. -/
+def havingNull : List Row := [[some 1, none], [some 2, some 2]]
+
+theorem having_hoisted_into_total :
+    project [0] (havingNull.filter (col 1 · == none)) = [[some 1]] ∧
+      (project [0] havingNull).length = 2 := by decide
 
 end Rowsets
 end Trilogy

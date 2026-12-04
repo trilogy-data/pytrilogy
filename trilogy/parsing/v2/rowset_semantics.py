@@ -26,7 +26,6 @@ from trilogy.core.models.author import (
     AggregateWrapper,
     Concept,
     ConceptRef,
-    FilterItem,
     Function,
     Grain,
     Metadata,
@@ -159,15 +158,6 @@ def _rowset_concept(
         # a lifted arm's select: each output shows as the arm column it computes
         surface = context.concepts.require(body.labels[orig_address.address].address)
     name = _unmangle_alias_name(surface.name, rowset.name)
-    if isinstance(surface.lineage, FilterItem):
-        lineage = surface.lineage
-        if lineage.where == body.where_clause and isinstance(
-            lineage.content, (ConceptRef, Concept)
-        ):
-            name = _unmangle_alias_name(
-                context.concepts.require(lineage.content.address).name,
-                rowset.name,
-            )
     base_namespace = rowset_output_namespace(
         rowset.name, rowset.namespace, surface.namespace
     )

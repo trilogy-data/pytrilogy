@@ -137,6 +137,7 @@ class RegionTrace:
     own_reach: list[str]
     filtered: bool
     describe: str
+    witness_spans: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -977,6 +978,7 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
             own_reach=sorted(r.own_reach),
             filtered=r.filtered,
             describe=r.describe(),
+            witness_spans=sorted(r.witness_spans),
         )
         for i, r in enumerate(ks.regions)
     ]

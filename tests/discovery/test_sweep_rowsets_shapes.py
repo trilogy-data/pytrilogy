@@ -1,4 +1,4 @@
-"""The reduced shapes of the rowsets family (0.3.559, 0.3.560).
+"""The reduced shapes of the rowsets family (0.3.559-0.3.561).
 
 `formal/Trilogy/Rowsets.lean` states each law: a rowset holds the rows its
 select returns, `limit` included (`limit_dropped_counts_all`); `count(r.k)`
@@ -10,7 +10,11 @@ distinct tuples (`projection_kept_repeats`); a NULL key is one group
 kept (`having_set_read_every_row`, 0.3.560), and the HAVING does not restate
 that WHERE (`where_applied_once`); a value beside a bare aggregate is keyed by
 the rows (`mixed_value_read_at_its_by`), and a select of a key is distinct
-(`key_projection_kept_rows`).
+(`key_projection_kept_rows`). 0.3.561: a total re-aggregated from a one-row
+value is that value (`rollup_of_one_row`); a value over a bare aggregate is
+keyed by the select (`bare_value_keyed_by_select`); a WHERE's gates pair on the
+rowset's rows (`gates_pair_on_rows`); a HAVING filters the rows read back
+(`having_keeps_rows`); a filter keeps its alias.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS` (heights 3, NULL,
 5, NULL, 7, 2)."""
@@ -142,6 +146,88 @@ CASES = [
             " where tag in (tag ? height > 2); select r.city;"
         ),
         [("A",), ("B",)],
+    ),
+    # 4394: the `by *` total, planned as a rollup of the `by x` value over a
+    # one-row parent, read a column that parent lacks (invalid SQL)
+    (
+        "auto x <- max(height) by *; select min(x) by * as o0, min(x) by x as o1;",
+        [(7, 7)],
+    ),
+    (
+        (
+            "with r as select max(height) as v0; select min(r.v0) by * as o0,"
+            " min(r.v0) by r.v0 as o1;"
+        ),
+        [(7, 7)],
+    ),
+    # 19359: a folded aggregate showed `sum(height)` its child hid, read off a
+    # scan pruned of `height` (invalid SQL); six rows of 6
+    (
+        (
+            "with r as select tall, species ? tree_form in (tree_form ? city = 'A')"
+            " as v0, sum(height) as v1, count(tree_id) by * as v2; select sum(r.v2)"
+            " as o0;"
+        ),
+        [(36,)],
+    ),
+    # 13593: `max(height) - max(height) by species` claimed `species`
+    # determined it, so Acer's two values counted 2 each
+    (
+        (
+            "with r as select species, tag, max(height) - max(height) by species as"
+            " v0; select r.species, r.v0, count(r.tag) as o0;"
+        ),
+        [("Acer", -4, 1), ("Acer", 0, 1), ("Quercus", 0, 1), ("Tilia", 0, 1)]
+        + [("Ulmus", None, 1)],
+    ),
+    # 19402: the two gates joined on nothing: B passed beside Quercus, a pair
+    # `r` does not hold
+    (
+        (
+            "with r as select city, species, max(height) as h; select r.city where"
+            " max(r.h) by r.species = 5 and count(r.species) by r.city = 2;"
+        ),
+        [],
+    ),
+    # 13499: a join hoist dropped the side an ORDER BY of the body read (raised)
+    (
+        (
+            "with r as select height > 2 as big, species ? not (tree_form in"
+            " (tree_form ? count(tree_id) by city, species > 0)) as v0, sum(height)"
+            " by * as v2 having v0 is null order by big asc nulls last limit 2;"
+            " select sum(r.v2) as o0;"
+        ),
+        [(34,)],
+    ),
+    # 9747: a filter under the body's own WHERE kept its alias (undefined)
+    (
+        (
+            "with r as select city, species ? species != 'Tilia' as v0 where species"
+            " != 'Tilia'; select r.v0;"
+        ),
+        [("Acer",), ("Quercus",), ("Ulmus",)],
+    ),
+    # 43144: the HAVING kept no row, the constant was read with no FROM: 0
+    ("with r as select 2 - 2 as v0 having v0 > 5; select r.v0;", []),
+    ("with r as select 2 - 2 as v0 having v0 > 5 limit 2; select r.v0;", []),
+    # 1648: a total over a rowset whose parent holds the rollup reads it as usual
+    (
+        (
+            "with r as select count_distinct(tag) by * as v0, count(tree_id) as v1,"
+            " sum(height * 2) as v2 order by v1 desc nulls last, v2 asc nulls first,"
+            " v0 asc nulls last limit 3; select r.v0, max(r.v2) as o0, rank r.v0"
+            " order by max(r.v2) by r.v0 asc nulls last as o1 having o0 != 3;"
+        ),
+        [(2, 34, 1)],
+    ),
+    # 28839: the HAVING's join was hoisted into the window's total: every species
+    (
+        (
+            "with r as select species, species ? min(height) by species > 0 as v0,"
+            " city as v1, avg(min(height)) over () as v2 having v0 is null; select"
+            " r.species;"
+        ),
+        [("Ulmus",)],
     ),
 ]
 

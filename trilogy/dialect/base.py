@@ -1653,6 +1653,26 @@ class BaseDialect:
             return renders.pop()
         return self.FUNCTION_MAP[FunctionType.COALESCE](sorted(renders), [])
 
+    def _ungrouped_rollup_read(
+        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
+    ) -> str | None:
+        """A rollup whose group was skipped (its parent already sits at the
+        target grain, one partial per group) is its partial's value; a parent
+        holding the rollup itself is read as usual."""
+        if not isinstance(cte, CTE) or cte.group_to_grain:
+            return None
+        partial = cte.partial_sources.get(c.address)
+        if partial is None:
+            return None
+        parents = {p.name: p for p in cte.parent_ctes}
+        sources = cte.source_map.get(c.address, [])
+        if not sources or any(
+            (p := parents.get(s)) is None or p.get_concept(c.address) is not None
+            for s in sources
+        ):
+            return None
+        return self.safe_get_cte_value(cte, partial, raise_invalid)
+
     def _format_cte_column(
         self, cte: CTE | UnionCTE, source: str, rendered: Any, raise_invalid: bool
     ) -> str:
@@ -1776,6 +1796,9 @@ class BaseDialect:
             if isinstance(cte, CTE) and cte.zero_fills_count(c):
                 return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
             return summed
+        unrolled = self._ungrouped_rollup_read(c, cte, raise_invalid)
+        if unrolled is not None:
+            return unrolled
 
         # not sourced directly -> render from lineage. A pseudonym twin that IS
         # sourced is not consulted here: render_concept_sql probes it as a
