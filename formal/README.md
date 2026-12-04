@@ -3535,7 +3535,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     so the domain graph keyed the rowset column by `species` and a count by
     `r.species` read both of Acer's values
     (`Rowsets.bare_value_claimed_its_by`; 13593). A value over a bare
-    aggregate mints no FD from its keys
+    aggregate that a rowset reads back is keyed by the grain of its body
     (`Rowsets.bare_value_keyed_by_select`).
   - Two WHERE gates of a gated FINAL were each read off their own group and
     joined on nothing, so a city passed beside a species it never holds
@@ -3559,11 +3559,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - A filter whose condition is the body's WHERE (`height ? city = 'B' as
     v0 where city = 'B'`) was exposed under its content's name, `r.height`,
     not its alias (9747, 31807, 32567, 44603). The alias wins.
-  - Cost: +272 joins and +7 scans over 96,000 queries, on 163 of them, 259
-    of the joins from the bare-value FD (a key it kept beside the value is
-    joined back on the row key). The FD is dropped only for a value a rowset
-    reads back, so the older families keep it; the gate cover moves only
-    beside a second gate, where a lone gate's group is the cheaper cover.
+  - Cost: +5 joins and +8 scans over 96,000 queries. Dropping the
+    bare-value FD instead of keying it by the body's grain cost +259 joins (a
+    key kept beside the value joined back on the row key). The gate cover
+    moves only beside a second gate, where a lone gate's group is the cheaper
+    cover.
   - Not fixed: 29554 (the oracle rounds inner `avg` rows before averaging
     them), 1210 (`windows`), 8628 (`expressions`, summary).
 

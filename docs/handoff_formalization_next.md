@@ -1031,11 +1031,10 @@ question of whether the inner select alone is right: run it bare.
   (`SelectNode._resolve`); 0.3.561 keeps it off that path under a limit or a
   filtering parent. Any other node that resolves constants that way (a
   `ConstantNode` under a HAVING) is a lead of the same shape.
-- A value over a bare aggregate that a rowset reads back mints no FD from
-  its keys (0.3.561, 13593), so a plan that kept a key beside it through that
-  FD now joins back on the row key to fetch it: +259 joins over 96,000
-  queries (2676, 2214, 3950). Carrying the key the CTE already read would
-  retire them.
+- `elect_cover` prefers a group holding the statement's rows only beside a
+  second WHERE gate (0.3.561, 19402). With a lone gate it would cost +283
+  joins over 96,000 queries (674): a lone gate's group at the select grain is
+  the cheaper cover. Pricing the two covers would drop the gate-count rule.
 - 1210 is `windows` 1210 (area 4).
 - A rowset's aggregate column no longer anchors its row (0.3.559), so TPC-DS
   q46 and q68 dedup with a second GROUP BY. To drop it soundly the model must
