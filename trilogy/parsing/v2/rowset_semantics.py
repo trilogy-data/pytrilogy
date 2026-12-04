@@ -16,11 +16,18 @@ from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING
 
 from trilogy.core.constants import rowset_alias_prefix
-from trilogy.core.enums import ConceptSource, Derivation, Granularity, Purpose
+from trilogy.core.enums import (
+    ConceptSource,
+    Derivation,
+    Granularity,
+    Purpose,
+)
 from trilogy.core.models.author import (
+    AggregateWrapper,
     Concept,
     ConceptRef,
     FilterItem,
+    Function,
     Grain,
     Metadata,
     RowsetItem,
@@ -94,6 +101,21 @@ def rowset_output_namespace(
     if not source_namespace or source_namespace == rowset_namespace:
         return rowset_name
     return f"{rowset_name}.{source_namespace}"
+
+
+def _reads_select_grain(lineage: object, context: RuleContext) -> bool:
+    """Whether an expression holds an aggregate with no `by`: computed at the
+    select's grain, whatever grain its scoped siblings claim."""
+    if isinstance(lineage, AggregateWrapper):
+        return not lineage.by
+    if isinstance(lineage, Function):
+        return any(_reads_select_grain(arg, context) for arg in lineage.arguments)
+    if isinstance(lineage, (ConceptRef, Concept)):
+        concept = context.concepts.require(lineage.address)
+        return (
+            concept.derivation == Derivation.AGGREGATE and not concept.grain.components
+        )
+    return False
 
 
 def _signature_name(
@@ -188,6 +210,12 @@ def _rowset_concept(
     for equivalent_address in orig_concept.equivalent_addresses:
         orig[equivalent_address] = new_concept
     orig_map[new_concept.address] = orig_concept
+    if orig_concept.derivation == Derivation.BASIC and _reads_select_grain(
+        orig_concept.lineage, context
+    ):
+        # `sum(x) by k + count(y)`: claims `k`, is a value of the select's rows
+        new_concept.grain = Grain()
+        new_concept.keys = set()
     pre_output.append(new_concept)
 
 
