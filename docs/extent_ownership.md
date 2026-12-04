@@ -86,7 +86,10 @@ marks behind. Three things follow, all in
   and the remaining keys decide; PEER facts (sales and returns each referencing
   their own slice of the group domain) each hold rows the other lacks, and
   dropping either side's is a chasm rather than an extension, so their typing
-  stands whoever owns the extent.
+  stands whoever owns the extent. A side keyed by the span itself is its
+  dimension, not a peer fact (`aircraft_model` beside `aircraft`, both
+  binding `~model_code`): what it holds and the other side lacks are the
+  region's extension rows, so the merge keeps the other side only.
 - **Inherited padding is absence, not content.** A shared ancestor may
   legitimately pad on the way to the owner (`span_padded_addresses` finds
   exactly the addresses it padded: span-keyed joins and lookups chained off a
@@ -111,7 +114,11 @@ a span no group owns too, where every branch otherwise pads its own copy. An
 aggregate is not included: its row on the region (a count of 0) is the
 region's own. Only those spans leave the slice: an extent-free reader's other
 inherited padding is absence its merge sheds, and a solid slice there loses
-rows (seam 59 of the audit).
+rows (seam 59 of the audit). With them goes the `~` each such region's
+witnesses bind on its keys (`Region.witness_spans`): the region is read off
+the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
+parent may join through another (`aircraft_by_tail` binding it `~`) and pad
+the same rows (seam 60).
 
 Declining to extend narrows the branch, and it has to say so: the merge marks
 every suppressed span it holds a `~` binding for as PARTIAL

@@ -66,7 +66,7 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import arg_to_datatype, holds_unique_elements
 from trilogy.core.models.execute import Join
-from trilogy.core.models.keyspace import Keyspace
+from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
@@ -1575,7 +1575,10 @@ def _parent_nodes_for(
         asked = root_requests.get(pgid)
         # a reader none of whose values exists on a region the parent pads
         # reads a slice that pads none of it, whatever it prunes
-        absent = absent_spans(consumer, environment.span_scope.keyspace)
+        keyspace = environment.span_scope.keyspace
+        absent = absent_spans(consumer, keyspace) | _absent_witness_spans(
+            consumer, keyspace
+        )
         solid = (
             asked is not None
             and bool(absent - asked.scope.extent_free)
@@ -4009,20 +4012,34 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent."""
+    the extent. Its slice of a padding ROOT also leaves out the `~` the
+    regions' witnesses bind (`_absent_witness_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
     return (
         frozenset().union(
-            *(
-                region.spans | region.live_completes
-                for region in keyspace.live_regions
-                if not any(
-                    keyspace.defined_on(m, region) for m in group.primary_members
-                )
-            )
+            *(r.spans | r.live_completes for r in _absent_regions(group, keyspace))
         )
         & keyspace.in_play_spans
+    )
+
+
+def _absent_regions(group: GroupAttrs, keyspace: Keyspace) -> list[Region]:
+    return [
+        region
+        for region in keyspace.live_regions
+        if not any(keyspace.defined_on(m, region) for m in group.primary_members)
+    ]
+
+
+def _absent_witness_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
+    """The `~` the witnesses of each region `absent_spans` names bind on its
+    keys: a slice joining through one pads that region's rows whichever
+    source its spans were read off."""
+    if group.derivation != Derivation.GROUP_TO or not group.primary_members:
+        return frozenset()
+    return frozenset().union(
+        *(r.witness_spans for r in _absent_regions(group, keyspace) if r.spans)
     )
 
 

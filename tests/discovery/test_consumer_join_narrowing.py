@@ -310,7 +310,9 @@ auto count <- count(id);
 def test_a_narrowing_that_widens_a_consumer_is_backed_out():
     """Narrowed on its consumer's INNER on `id`, the seats merge drops the
     aircraft no flight names, so the tail lookup above re-resolves into a
-    LEFT from the aircraft that keeps them: N3 would come back."""
+    LEFT from the aircraft that keeps them: N3 would come back with a sum.
+    N3 is the tail's extension row, as under `count(id)`, and a tail no
+    flight names has no per-flight value."""
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(TAILS)
     query = "select tail_num, carrier_name, sum(group(seats) by id) as s;"
@@ -318,6 +320,11 @@ def test_a_narrowing_that_widens_a_consumer_is_backed_out():
         ("N0", "carrier0", 18),
         ("N1", "carrier0", 3),
         ("N2", "carrier0", 1),
+        ("N3", None, None),
+    ]
+    counted = "select tail_num, carrier_name, count(id) as n;"
+    assert [r[:2] for r in _rows(executor, counted)] == [
+        r[:2] for r in _rows(executor, query)
     ]
 
 
