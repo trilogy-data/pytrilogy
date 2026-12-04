@@ -4788,7 +4788,21 @@ election, not the padded fallback.
       catch-up (#1186) both added `RegionTrace.witness_spans`, and `main`
       kept both, which is a `SyntaxError` on import of `plan_trace_model`.
       One field, defaulted, is kept.
-    - **What it moves.** MOVES_PLACEHOLDER
+    - **What it moves.** Suite: 57,844 passed; the 17 failures are `main`'s
+      (credential-bound). `main` itself fails 20 files at collection on the
+      broken merge above. Fuzzer 540/540. The corpus (tpc-ds, its
+      aggregates, tpc-h included) moves 0 statements. SQL capture under
+      `-n 4`: 6,580 keys move. Normalized for temp names, column and
+      ON-pair order, ports and hashes, 54 plans move:
+      - **48 dimension-chain law draws.** Each is larger (+6,410 characters,
+        no CTE or join added). FINAL pairs `model_code` beside `tail_num`
+        (35 pairs) and pairs the absent key null-safely (60 pairs). 40 are
+        extension-row draws; 8 are plain-law draws whose keyspace has the
+        unflown tail's region, and their rows are unchanged.
+      - **6 oracle and gate plans** project or group one `tree_form` fewer
+        or more (−72 to +22 characters).
+        `test_padded_population_gate`'s pair moves both ways, which reads
+        as the known GROUP BY flapping under xdist.
 
 ## Gate used
 
