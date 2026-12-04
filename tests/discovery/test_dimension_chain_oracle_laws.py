@@ -255,17 +255,6 @@ def _with_aircraftless_model(text: str) -> str:
 # `max(seats)`), or flight groups the model's row shares no key with drop out
 TWICE_PADDED = {220, 318, 387, 393, 510, 526}
 FLIGHTS_DROPPED = {31, 240, 370, 459}
-# both the model table and every aircraft source bind `model_code` `~`: no
-# region holds a model only one of them names, so the per-flight values read
-# its padding (the peer-binding lead of the handoff, section 5)
-PEER_BOUND_TAIL = {
-    15, 28, 30, 45, 49, 75, 80, 149, 160, 188, 241, 303, 329, 403, 415, 421, 434, 436,
-    440, 446, 462, 469, 496, 500, 506, 519, 528, 591,
-}  # fmt: skip
-PEER_BOUND_MODEL = {
-    15, 28, 30, 45, 75, 80, 124, 149, 160, 173, 188, 230, 241, 287, 303, 329, 403, 415,
-    421, 434, 436, 440, 445, 446, 462, 469, 496, 499, 500, 506, 516, 519, 528, 591,
-}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -300,17 +289,7 @@ def _with_unflown_tail(text: str) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    "seed",
-    [
-        (
-            pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in PEER_BOUND_TAIL
-            else s
-        )
-        for s in range(SEEDS)
-    ],
-)
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_an_unflown_tail_adds_no_flight_values(seed: int):
     """With a tail no flight names, the per-flight values are the flights':
     the aircraft's padded row is the tail's extension row, which no region
@@ -338,7 +317,7 @@ def _aircraft_bind_models_partially(seed: int) -> bool:
     [
         (
             pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in TWICE_PADDED | PEER_BOUND_MODEL
+            if s in TWICE_PADDED
             else s
         )
         for s in range(SEEDS)
