@@ -284,6 +284,19 @@ CASES = [
         ),
         [],
     ),
+    # 90860: a summary scan whose stored `any_tall` binds `v2` read as a set
+    # column and rebased onto its twin, losing that binding
+    (
+        (
+            "with r as select city, species, min(coalesce(height, 0)) as v0,"
+            " sum(height) / count(tree_id) as v1, bool_or(tall) as v2 where city"
+            " = 'A' having v1 = 5 order by v0 desc nulls first, species asc nulls"
+            " last, v1 asc nulls last, city asc nulls last, v2 desc nulls last"
+            " limit 1; select species, count(tree_id) as o0 where species not in"
+            " r.species;"
+        ),
+        [("Acer", 3), ("Tilia", 1), ("Ulmus", 1)],
+    ),
 ]
 
 

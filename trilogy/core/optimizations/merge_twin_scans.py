@@ -85,8 +85,11 @@ def _group_reads(
     table = datasource or group.datasource  # type: ignore[attr-defined]
     reads = [c for c in table.output_concepts if group.source_map.get(c.address)]
     names = {c.address for c in reads}
+    feeders = {p.name for p in group.parent_ctes}
     for output in group.output_columns:
-        if output.address in names or output.address in group.existence_source_map:
+        if output.address in names or feeders & set(
+            group.existence_source_map.get(output.address, ())
+        ):
             continue
         if (
             not {a.address for a in output.concept_arguments} - {ALL_ROWS_ADDRESS}
