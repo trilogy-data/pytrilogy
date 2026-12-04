@@ -10,13 +10,14 @@ projections.
 A scan under a condition beside an unconditioned scan of the same table reads
 the unconditioned rows and applies its own condition there: the table is read
 whole once either way. A grouped scan's HAVING stays on it: only its WHERE
-names the rows it reads.
+names the rows it reads. A scan whose WHERE tests a set is a plain CTE (its
+set feeders are its parents); it rebases the same way and keeps its sets.
 """
 
 from __future__ import annotations
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.models.build import BoolExpr, BuildConcept
+from trilogy.core.models.build import BoolExpr, BuildConcept, BuildDatasource
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import repoint_consumers
@@ -75,16 +76,17 @@ def _absorb(keep: DatasourceCTE, drop: DatasourceCTE) -> None:
     keep.hidden_concepts = keep.hidden_concepts & drop.hidden_concepts
 
 
-def _group_reads(group: DatasourceCTE) -> list[BuildConcept] | None:
+def _group_reads(
+    group: CTE, datasource: BuildDatasource | None = None
+) -> list[BuildConcept] | None:
     """The table columns `group` reads, when each output is one of them or
     computed directly from them; None when one is read another way (a stored
     aggregate bound under another address)."""
-    reads = [
-        c for c in group.datasource.output_concepts if group.source_map.get(c.address)
-    ]
+    table = datasource or group.datasource  # type: ignore[attr-defined]
+    reads = [c for c in table.output_concepts if group.source_map.get(c.address)]
     names = {c.address for c in reads}
     for output in group.output_columns:
-        if output.address in names:
+        if output.address in names or output.address in group.existence_source_map:
             continue
         if (
             not {a.address for a in output.concept_arguments} - {ALL_ROWS_ADDRESS}
@@ -115,16 +117,8 @@ def _rows_for(cte: DatasourceCTE, rows: DatasourceCTE, read: tuple) -> bool | No
     return None
 
 
-def _rebase(
-    group: DatasourceCTE,
-    rows: DatasourceCTE,
-    reads: list[BuildConcept],
-    shared: bool = True,
-    having: BoolExpr | None = None,
-) -> None:
-    """`group` reads the rows `rows` already reads instead of scanning the
-    table again. A shared condition stays on `rows`; otherwise `group` applies
-    its own over them."""
+def _expose(rows: DatasourceCTE, reads: list[BuildConcept]) -> None:
+    """`rows` outputs each column in `reads`."""
     present = {c.address for c in rows.output_columns}
     nullable = {c.address for c in rows.datasource.nullable_concepts}
     for column in reads:
@@ -140,6 +134,19 @@ def _rebase(
         append_new(rows.source.output_concepts, column)
         rows.source_map[column.address] = [rows.datasource.safe_identifier]
         rows.source.source_map[column.address] = {rows.datasource}
+
+
+def _rebase(
+    group: DatasourceCTE,
+    rows: DatasourceCTE,
+    reads: list[BuildConcept],
+    shared: bool = True,
+    having: BoolExpr | None = None,
+) -> None:
+    """`group` reads the rows `rows` already reads instead of scanning the
+    table again. A shared condition stays on `rows`; otherwise `group` applies
+    its own over them."""
+    _expose(rows, reads)
     # The driver's CTE list holds this object, so it becomes a plain CTE in
     # place rather than being replaced.
     group.__class__ = CTE  # type: ignore[assignment]
@@ -157,11 +164,68 @@ def _rebase(
     group.base_alias_override = rows.name
 
 
+def _set_scan(cte: CTE) -> BuildDatasource | None:
+    """The table a plain CTE scans under a WHERE whose only parents are that
+    WHERE's set feeders."""
+    base = cte.source.base_datasource
+    feeders = {n for names in cte.existence_source_map.values() for n in names}
+    if (
+        type(cte) is not CTE
+        or not isinstance(base, BuildDatasource)
+        or cte.condition is None
+        or not feeders
+        or {p.name for p in cte.parent_ctes} != feeders
+        or cte.joins
+        or cte.inlined_parents
+        or cte.limit is not None
+        or cte.order_by
+        or cte.group_to_grain
+        # an override naming the table itself is the scan
+        or not _names_table(cte, base)
+    ):
+        return None
+    return base
+
+
+def _names_table(cte: CTE, table: BuildDatasource) -> bool:
+    """Whether `cte`'s base overrides, if any, name `table` itself."""
+    return cte.base_name_override in (
+        None,
+        table.address,
+        table.safe_location,
+    ) and cte.base_alias_override in (None, table.identifier)
+
+
+def _rebase_set_scan(
+    cte: CTE, base: BuildDatasource, rows: DatasourceCTE, reads: list[BuildConcept]
+) -> None:
+    """`cte` reads `rows` in place of the table; its sets stay its parents."""
+    _expose(rows, reads)
+    cte.add_dependency(rows)
+    cte.source.datasources = [
+        rows.source,
+        *(d for d in cte.source.datasources if d is not base),
+    ]
+    cte.source.base_datasource = None
+    for column in base.output_concepts:
+        cte.source_map.pop(column.address, None)
+        cte.source.source_map.pop(column.address, None)
+    for column in reads:
+        cte.source_map[column.address] = [rows.name]
+        cte.source.source_map[column.address] = {rows.source}
+    cte.base_name_override = rows.name
+    cte.base_alias_override = rows.name
+
+
 class MergeTwinScans(OptimizationRule):
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
     ) -> tuple[bool, MergedCTEMap | None]:
-        if not isinstance(cte, DatasourceCTE) or cte.name not in inverse_map:
+        if cte.name not in inverse_map:
+            return False, None
+        if isinstance(cte, CTE) and (base := _set_scan(cte)) is not None:
+            return self._set_scan_over_rows(cte, base, inverse_map), None
+        if not isinstance(cte, DatasourceCTE):
             return False, None
         if cte.group_to_grain:
             return self._group_over_rows(cte, inverse_map)
@@ -210,6 +274,44 @@ class MergeTwinScans(OptimizationRule):
             self._rebase_over_twin(cte, reads, inverse_map, True, placement.having),
             None,
         )
+
+    def _set_scan_over_rows(
+        self,
+        cte: CTE,
+        base: BuildDatasource,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
+        table = _group_reads(cte, base)
+        condition = cte.condition
+        if table is None or condition is None:
+            return False
+        used = {c.address for c in condition.row_arguments}
+        if not used <= {c.address for c in table} | set(cte.existence_source_map):
+            return False
+        for output in cte.output_columns:
+            used |= {output.address, *(a.address for a in output.concept_arguments)}
+        reads = [c for c in table if c.address in used]
+        partial = frozenset(c.address for c in cte.partial_concepts)
+        for consumers in inverse_map.values():
+            for consumer in consumers:
+                for rows in consumer.dependency_nodes():
+                    if (
+                        not isinstance(rows, DatasourceCTE)
+                        or rows.name not in inverse_map
+                        or rows.condition is not None
+                        or _signature(rows) is None
+                        or rows.datasource.identifier != base.identifier
+                        or not _names_table(rows, base)
+                        or frozenset(c.address for c in rows.partial_concepts)
+                        != partial
+                        or _inlined_anywhere(rows.name, inverse_map[rows.name])
+                    ):
+                        continue
+                    self.log(f"Reading {cte.name} over its twin rows {rows.name}")
+                    _rebase_set_scan(cte, base, rows, reads)
+                    inverse_map[rows.name].append(cte)
+                    return True
+        return False
 
     def _filter_over_rows(
         self, cte: DatasourceCTE, inverse_map: dict[str, list[CTE | UnionCTE]]

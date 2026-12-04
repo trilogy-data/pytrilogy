@@ -1,4 +1,4 @@
-"""The reduced shapes of the rowsets family (0.3.559-0.3.561).
+"""The reduced shapes of the rowsets family (0.3.559-0.3.562).
 
 `formal/Trilogy/Rowsets.lean` states each law: a rowset holds the rows its
 select returns, `limit` included (`limit_dropped_counts_all`); `count(r.k)`
@@ -14,7 +14,9 @@ the rows (`mixed_value_read_at_its_by`), and a select of a key is distinct
 value is that value (`rollup_of_one_row`); a value over a bare aggregate is
 keyed by the select (`bare_value_keyed_by_select`); a WHERE's gates pair on the
 rowset's rows (`gates_pair_on_rows`); a HAVING filters the rows read back
-(`having_keeps_rows`); a filter keeps its alias.
+(`having_keeps_rows`); a filter keeps its alias. 0.3.562: a constant column
+read back is one row per distinct value (`constant_column_kept_repeats`), and
+none when the body keeps none (`constant_read_without_rows`).
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS` (heights 3, NULL,
 5, NULL, 7, 2)."""
@@ -228,6 +230,30 @@ CASES = [
             " r.species;"
         ),
         [("Ulmus",)],
+    ),
+    # a constant column read alone kept a row per tree: six 0s
+    ("with r as select 0 as v0, city; select r.v0;", [(0,)]),
+    ("with r as select 0 as v0, city where city = 'A'; select r.v0;", [(0,)]),
+    ("with r as select 0 as v0, city where city = 'Z'; select r.v0;", []),
+    # a scalar over it, folded into the body's group: six 1s
+    ("with r as select 0 as v0, city; select r.v0 + 1 as w;", [(1,)]),
+    (
+        "with r as select 1 as v0, species where city = 'A'; select r.v0 * 2 as w;",
+        [(2,)],
+    ),
+    # a body keeping no row read back as one: its WHERE pushed below a
+    # grouped parent, or a `by *` gate joined onto it, and the FROM dropped
+    ("with r as select 1 as v0 where city = 'Z'; select r.v0;", []),
+    ("with r as select 1 as v0 where city = 'A'; select r.v0;", [(1,)]),
+    ("with r as select 'k' as v0 where sum(height) by * > 100; select r.v0;", []),
+    ("with r as select 1 as v0 where sum(height) by * > 10; select r.v0;", [(1,)]),
+    # a constant ORDER BY rendered as `ORDER BY 0`, a column position
+    (
+        (
+            "with r as select 0 as v0, count(tree_id) as v1 where sum(height) by *"
+            " > 10 order by v0 asc limit 1; select r.v0, r.v1;"
+        ),
+        [(0, 6)],
     ),
 ]
 

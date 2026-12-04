@@ -55,6 +55,9 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
   the rows the body's HAVING kept; rendered with no FROM it returned one row
   of none (`constant_read_without_rows`), and with the HAVING's join hoisted
   into a sibling total, every species (`having_hoisted_into_total`).
+- `constant_column_is_one_row`: a constant column read back alone is one row
+  when `r` holds any; with the dedup folded into a group that renders it as a
+  literal, a row per tree (`constant_column_kept_repeats`).
 
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
 oracle family) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py`.
@@ -344,6 +347,21 @@ def havingNull : List Row := [[some 1, none], [some 2, some 2]]
 theorem having_hoisted_into_total :
     project [0] (havingNull.filter (col 1 · == none)) = [[some 1]] ∧
       (project [0] havingNull).length = 2 := by decide
+
+/-- A constant column read back alone is one row, there when `r` holds any. -/
+theorem constant_column_is_one_row (c : Option Nat) (r : Row) (rows : List Row) :
+    ((r :: rows).map (fun _ => c)).eraseDups = [c] := by
+  have : (r :: rows).map (fun _ => c) = List.replicate (rows.length + 1) c := by
+    simp [List.map_const', List.replicate_succ]
+  rw [this, replicate_eraseDups]
+
+/-- `select 0 as v0, city` read back as `select r.v0`: one row; with its
+dedup folded away, a row per tree. -/
+def sixTrees : List Row := [[some 1], [some 1], [some 1], [some 1], [some 2], [some 2]]
+
+theorem constant_column_kept_repeats :
+    (sixTrees.map (fun _ => some 0)).eraseDups = [some 0] ∧
+      (sixTrees.map (fun _ => some 0)).length = 6 := by decide
 
 end Rowsets
 end Trilogy

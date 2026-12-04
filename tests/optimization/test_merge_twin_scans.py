@@ -110,6 +110,23 @@ FILTERED = [
         ),
         [("a1", 3), ("a3", 5), ("b1", 7), ("b2", 2)],
     ),
+    # rowsets 2102, reduced: a WHERE reading a set made the scan a plain CTE
+    # (its set feeder a parent), so the HAVING's set re-read the table
+    (
+        (
+            "select tag, min(height) as v0 where city in (city ? sum(height) by"
+            " city > 5) having tag in (tag ? max(height) by city > 4);"
+        ),
+        [("x", 2), ("y", 7)],
+    ),
+    (
+        (
+            "with r as select tag, min(height) as v0 where not (city in (city ?"
+            " sum(height) by city <= 8)) having tag in (tag ? max(height) by city"
+            " > 4); select r.tag, r.v0;"
+        ),
+        [("y", 7), ("x", 2)],
+    ),
 ]
 
 
