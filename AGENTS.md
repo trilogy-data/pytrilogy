@@ -28,7 +28,7 @@ Avoid defining functions inside functions where possible to make testing easier.
 
 No `getattr`, in code or tests: reach an attribute through the type that has it
 (`isinstance`, then the attribute). `trilogy.utility.field_values` is the one
-reflective read, for walking a dataclass's fields; `tests/test_no_getattr.py` holds this.
+helper for walking an object's fields; `tests/test_no_getattr.py` holds this.
 
 ## Development
 

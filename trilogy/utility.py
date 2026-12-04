@@ -141,10 +141,44 @@ def assume_unique(items: list[UniqueArg]) -> UniqueList[UniqueArg]:
     return cast("UniqueList[UniqueArg]", items)
 
 
+def _slot_names(cls: type) -> tuple[str, ...]:
+    slots = vars(cls).get("__slots__", ())
+    return (slots,) if isinstance(slots, str) else tuple(slots)
+
+
+def attribute_values(obj: Any) -> dict[str, Any]:
+    """An object's own attributes: its slots, read through their descriptors,
+    and its `__dict__`. An unset slot is left out."""
+    held: dict[str, Any] = {}
+    for cls in reversed(type(obj).__mro__):
+        for name in _slot_names(cls):
+            if name in ("__dict__", "__weakref__"):
+                continue
+            try:
+                held[name] = vars(cls)[name].__get__(obj, cls)
+            except AttributeError:
+                pass
+    try:
+        held.update(vars(obj))
+    except TypeError:
+        # slotted: no __dict__
+        pass
+    return held
+
+
+def class_attribute(cls: type, name: str) -> Any:
+    """`name` as `cls` declares or inherits it, unbound; None if neither."""
+    return next((vars(k)[name] for k in cls.__mro__ if name in vars(k)), None)
+
+
 def field_values(obj: Any) -> list[tuple[Field, Any]]:
-    """A dataclass's declared fields with their values: the one reflective
-    attribute read, as a slotted dataclass has no other by name."""
-    return [(f, getattr(obj, f.name)) for f in fields(obj)]
+    """A dataclass's declared fields with their values; a field never set on
+    the instance reads its class default."""
+    held = attribute_values(obj)
+    return [
+        (f, held[f.name] if f.name in held else class_attribute(type(obj), f.name))
+        for f in fields(obj)
+    ]
 
 
 class Addressed(Protocol):
