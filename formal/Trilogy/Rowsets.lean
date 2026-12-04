@@ -380,5 +380,11 @@ theorem window_over_total_keyed_by_rows :
       [0, 1, 2] ∧
       sumWhere (fun r => col 0 r == some 1) rankedInCity = 3 := by decide
 
+/-- `v0 = count(..) by form0 * sum(h)` with `having v0 >= 5`: the HAVING
+decides a group by its aggregate, so moving it into the WHERE tests each
+row's own `h` and drops a group whose total passes (73053). -/
+theorem having_over_aggregate_is_no_row_filter :
+    ([2, 3].sum ≥ 5) = true ∧ ([2, 3].filter (· ≥ 5)).length = 0 := by decide
+
 end Rowsets
 end Trilogy
