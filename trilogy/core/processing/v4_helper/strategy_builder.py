@@ -8864,8 +8864,9 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             f"-> {type(node).__name__ if node else None}"
         )
     if plan_trace.active():
+        value_form = gid in ctx.value_forms
         plan_trace.record(
-            f"built {gid}",
+            f"built {gid}" + (" (value form)" if value_form else ""),
             plan_trace.NodeBuiltStep(
                 group=gid,
                 derivation=derivation.value,
@@ -8882,6 +8883,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 ),
                 span_scope=plan_trace.span_scope(environment.span_scope),
                 node=plan_trace.strategy_node(node),
+                value_form=value_form,
             ),
         )
     if node is None:
@@ -9279,6 +9281,18 @@ def build_strategy_node(
             folds.aggregate_inputs,
             environment,
         )
+    trace_group_graph(
+        "build plan elected: inline folds, FINAL cover, bridges",
+        group_graph,
+        group_edges,
+        attrs,
+        {
+            "build order": order,
+            "inlined": folds.inlined,
+            "aggregate inputs": folds.aggregate_inputs,
+            "FINAL cover": cover,
+        },
+    )
     built: dict[str, StrategyNode] = {}
     unbuilt: dict[str, list[BuildConcept]] = {}
     ctx = _GroupBuild(
@@ -9387,6 +9401,18 @@ def build_strategy_node(
             # they are the select's: a set they read is the WHERE-kept one
             _wire_existence(final, built, ctx.feeder_cache, select_phase=True)
             _drop_stale_resolutions(final, set())
+            if plan_trace.active():
+                plan_trace.record(
+                    "FINAL published: passthroughs elided, existence wired",
+                    plan_trace.FinalStep(
+                        contract=plan_trace.jsonable(
+                            attrs[FINAL_NODE_ID].final_contract
+                        ),
+                        extent_ownership=plan_trace.jsonable(ownership),
+                        built={gid: repr(node) for gid, node in built.items()},
+                        node=plan_trace.strategy_node(final),
+                    ),
+                )
         return final
 
 
