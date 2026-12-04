@@ -1090,10 +1090,9 @@ def derived_key_inputs(concept: Any, concepts: Any = None) -> frozenset[str]:
     return frozenset(out - {concept.address})
 
 
-def _bare_value(concept: Any, environment: Any, read_back: set[str]) -> bool:
-    """`max(x) - max(x) by k` read back from a rowset: the bare aggregate was
-    read at the body's grain, so `k` determines no value of it. A select
-    computes it at its own grain and never reads the FD."""
+def _bare_value(concept: Any, environment: Any, read_back: dict[str, Any]) -> bool:
+    """`max(x) - max(x) by k` read back from a rowset: the bare aggregate is
+    read at the body's grain, so `k` alone determines no value of it."""
     return (
         concept.address in read_back
         and concept.derivation == Derivation.BASIC
@@ -1102,18 +1101,31 @@ def _bare_value(concept: Any, environment: Any, read_back: set[str]) -> bool:
     )
 
 
+def _declared_keys(
+    concept: Any, environment: Any, read_back: dict[str, Any]
+) -> frozenset[str]:
+    """A bare value is keyed by the grain of the select it is read in; any
+    other concept by its own keys."""
+    if _bare_value(concept, environment, read_back):
+        grain = read_back[concept.address].grain.components
+        return frozenset(grain) - {concept.address}
+    return frozenset(concept.keys or derived_key_inputs(concept, environment.concepts))
+
+
 def mint_fd_edges(environment: Any) -> list[FDEdge]:
     out: list[FDEdge] = []
     concepts = list(_unique_concepts(environment))
     read_back = {
-        c.lineage.content.address for c in concepts if isinstance(c.lineage, RowsetItem)
+        c.lineage.content.address: c.lineage.rowset.select
+        for c in concepts
+        if isinstance(c.lineage, RowsetItem)
     }
     for concept in concepts:
-        keys = concept.keys or derived_key_inputs(concept, environment.concepts)
-        if keys and not _bare_value(concept, environment, read_back):
+        keys = _declared_keys(concept, environment, read_back)
+        if keys:
             out.append(
                 FDEdge(
-                    determinants=frozenset(keys),
+                    determinants=keys,
                     dependent=concept.address,
                     provenance=EdgeProvenance.DECLARED,
                 )
