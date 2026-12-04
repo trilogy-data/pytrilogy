@@ -14,6 +14,7 @@ exercises the NULL-key pairings (`test_null_key_groups.py`)."""
 import random
 import re
 from collections import defaultdict
+from collections.abc import Callable
 
 import pytest
 
@@ -254,6 +255,17 @@ def _with_aircraftless_model(text: str) -> str:
 # `max(seats)`), or flight groups the model's row shares no key with drop out
 TWICE_PADDED = {220, 318, 387, 393, 510, 526}
 FLIGHTS_DROPPED = {31, 240, 370, 459}
+# both the model table and every aircraft source bind `model_code` `~`: no
+# region holds a model only one of them names, so the per-flight values read
+# its padding (the peer-binding lead of the handoff, section 5)
+PEER_BOUND_TAIL = {
+    15, 28, 30, 45, 49, 75, 80, 149, 160, 188, 241, 303, 329, 403, 415, 421, 434, 436,
+    440, 446, 462, 469, 496, 500, 506, 519, 528, 591,
+}  # fmt: skip
+PEER_BOUND_MODEL = {
+    15, 28, 30, 45, 75, 80, 124, 149, 160, 173, 188, 230, 241, 287, 303, 329, 403, 415,
+    421, 434, 436, 440, 445, 446, 462, 469, 496, 499, 500, 506, 516, 519, 528, 591,
+}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -274,13 +286,80 @@ def test_an_aircraftless_model_adds_no_flight_values(seed: int):
     key holding NULL may show the extension row beside the flights' own NULL
     group: padding and a value NULL never pair. Which extension rows a select
     shows is not asserted here."""
+    _assert_flight_values(seed, _with_aircraftless_model)
+
+
+def _with_unflown_tail(text: str) -> str:
+    """The draw with a tail no flight names. The flights bind `tail_num` `~`,
+    now true of them, and every aircraft source holds the tail: a unique
+    property of the aircraft, so the keyspace has no entity for it."""
+    text = re.sub(r"tail_num: ~?(\??)tail_num,", r"tail_num: ~\1tail_num,", text)
+    return text.replace(
+        " t(aircraft_id, tail_num, model_code) '''",
+        " t(aircraft_id, tail_num, model_code) UNION ALL SELECT 99, 'NX', 'M0' '''",
+    )
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        (
+            pytest.param(s, marks=pytest.mark.xfail(strict=True))
+            if s in PEER_BOUND_TAIL
+            else s
+        )
+        for s in range(SEEDS)
+    ],
+)
+def test_an_unflown_tail_adds_no_flight_values(seed: int):
+    """With a tail no flight names, the per-flight values are the flights':
+    the aircraft's padded row is the tail's extension row, which no region
+    named while regions were entered through a source's grain alone."""
+    _assert_flight_values(seed, _with_unflown_tail)
+
+
+def _with_unaircrafted_model(text: str) -> str:
+    """The draw's own bindings with a model no aircraft flies. Only draws
+    whose aircraft sources all bind `model_code` `~` say it truly."""
+    return text.replace(
+        " t(model_code, model_name, model_maker, seats) '''",
+        " t(model_code, model_name, model_maker, seats)"
+        " UNION ALL SELECT 'MX', 'A320', 'AIRBUS', 7 '''",
+    )
+
+
+def _aircraft_bind_models_partially(seed: int) -> bool:
+    text = _draw(random.Random(seed))[0]
+    return not re.search(r"model_code: \??model_code\)", text)
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        (
+            pytest.param(s, marks=pytest.mark.xfail(strict=True))
+            if s in TWICE_PADDED | PEER_BOUND_MODEL
+            else s
+        )
+        for s in range(SEEDS)
+        if _aircraft_bind_models_partially(s)
+    ],
+)
+def test_an_unaircrafted_model_adds_no_flight_values(seed: int):
+    """The model table keeps its own binding. Where it binds `model_code` whole
+    the model is its region's row, and the per-flight values read the flights
+    alone. Where it binds `~` too, no source holds the whole domain."""
+    _assert_flight_values(seed, _with_unaircrafted_model)
+
+
+def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> None:
     rng = random.Random(seed)
     text, rows = _draw(rng)
     attrs = rng.sample(ATTRS, rng.randint(1, 3))
     measures = [rng.choice(["n", "s"])] + (["mx"] if rng.random() < 0.4 else [])
     select = ", ".join([*attrs, *(f"{MEASURES[m]} as {m}" for m in measures)])
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(_with_aircraftless_model(text))
+    executor.parse_text(extend(text))
     got = [tuple(r) for r in fetch_rows(executor, f"select {select};")]
     flights = {row[: len(attrs)]: row for row in _oracle(rows, attrs, measures)}
     shown: dict[tuple, list[dict]] = defaultdict(list)

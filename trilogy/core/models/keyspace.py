@@ -56,6 +56,10 @@ class Region:
     # order has): it is tested on these rows, so an aggregate it precedes
     # reads them (`region_reads.filtered_beside`)
     filtered: bool = False
+    # the `~` a witness binds on a key present here: a join through it pads
+    # these rows whichever source the spans were read off (`aircraft_by_tail`
+    # binding `~model_code` beside an aircraft table binding it whole)
+    witness_spans: frozenset[str] = frozenset()
 
     @property
     def is_empty(self) -> bool:
