@@ -3524,8 +3524,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'B' as v0 where city = 'B'` is exposed as `r.height`, not `r.v0`), and
     1210, the `windows` seed it wraps.
 - **`rowsets` to 48,000** (0.3.561). On main seeds 0-48,000 (96,000
-  queries) hold @MAIN@; the round fixes @FIXED@ and breaks none, and seeds
-  0-4,000 of the six older families @OLDER@.
+  queries) hold 10 wrong answers, 11 raises and 14 invalid; the round fixes 30 (8 wrong, 10 raises, 12 invalid) and breaks none, and seeds
+  0-4,000 of the six older families plan as on main (0 broken, scans equal, joins within -2 and +4).
   - A `by *` total over a rowset already at one row per group skipped its
     regroup and read the partial's column off a CTE that lacks it
     (`Rowsets.rollup_of_one_row`; 4394, 8574, 16129, 17959, 37020: invalid
@@ -3559,7 +3559,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - A filter whose condition is the body's WHERE (`height ? city = 'B' as
     v0 where city = 'B'`) was exposed under its content's name, `r.height`,
     not its alias (9747, 31807, 32567, 44603). The alias wins.
-  - Cost: @COST@
+  - Cost: +272 joins and +7 scans over 96,000 queries, on 163 of them, 259
+    of the joins from the bare-value FD (a key it kept beside the value is
+    joined back on the row key). The FD is dropped only for a value a rowset
+    reads back, so the older families keep it; the gate cover moves only
+    beside a second gate, where a lone gate's group is the cheaper cover.
   - Not fixed: 29554 (the oracle rounds inner `avg` rows before averaging
     them), 1210 (`windows`), 8628 (`expressions`, summary).
 
