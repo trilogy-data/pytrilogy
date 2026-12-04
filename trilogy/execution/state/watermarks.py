@@ -427,7 +427,9 @@ def schema_mismatch(
         # non-concrete alias (raw expression or function) names no column of its
         # own, so the concept's address stays the best available guess.
         name = col.alias if isinstance(col.alias, str) else concept.safe_address
-        expected[name.lower()] = concept.datatype.data_type
+        # A trait's `data_type` is the type it wraps, which is still a
+        # NumericType for `numeric(p,s)::latitude`; one more step is its kind.
+        expected[name.lower()] = concept.datatype.data_type.data_type
     drift = [f"missing column {n}" for n in expected if n not in actual]
     drift += [f"undeclared column {n}" for n in actual if n not in expected]
     if compare_types and not drift:
