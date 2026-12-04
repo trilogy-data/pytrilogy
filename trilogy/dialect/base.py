@@ -1671,17 +1671,7 @@ class BaseDialect:
             for s in sources
         ):
             return None
-        value = self.safe_get_cte_value(cte, partial, raise_invalid)
-        filtered = c.filtered_rollup
-        if value is None or filtered is None or not _reads_unfiltered_partial(cte, c):
-            return value
-        condition = self.render_expr(
-            filtered[1].conditional, cte, raise_invalid=raise_invalid
-        )
-        value = f"CASE WHEN {condition} THEN {value} ELSE NULL END"
-        if filtered[0][0] == FunctionType.COUNT:
-            return self.FUNCTION_MAP[FunctionType.COALESCE]([value, "0"], [])
-        return value
+        return self.safe_get_cte_value(cte, partial, raise_invalid)
 
     def _format_cte_column(
         self, cte: CTE | UnionCTE, source: str, rendered: Any, raise_invalid: bool

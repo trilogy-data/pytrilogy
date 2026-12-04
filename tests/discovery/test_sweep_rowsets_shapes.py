@@ -210,6 +210,16 @@ CASES = [
     # 43144: the HAVING kept no row, the constant was read with no FROM: 0
     ("with r as select 2 - 2 as v0 having v0 > 5; select r.v0;", []),
     ("with r as select 2 - 2 as v0 having v0 > 5 limit 2; select r.v0;", []),
+    # 1648: a total over a rowset whose parent holds the rollup reads it as usual
+    (
+        (
+            "with r as select count_distinct(tag) by * as v0, count(tree_id) as v1,"
+            " sum(height * 2) as v2 order by v1 desc nulls last, v2 asc nulls first,"
+            " v0 asc nulls last limit 3; select r.v0, max(r.v2) as o0, rank r.v0"
+            " order by max(r.v2) by r.v0 asc nulls last as o1 having o0 != 3;"
+        ),
+        [(2, 34, 1)],
+    ),
     # 28839: the HAVING's join was hoisted into the window's total: every species
     (
         (
