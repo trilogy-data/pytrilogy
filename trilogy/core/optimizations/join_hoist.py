@@ -157,6 +157,9 @@ class JoinHoist(OptimizationRule):
         )
         try:
             used_map = render_cte_used_map(cte)
+        except ValueError:
+            # a clause that must resolve (an ORDER BY) reads the join's side
+            return output_addresses(join.right)
         finally:
             cte.condition = original_condition
             cte.joins = original_joins
