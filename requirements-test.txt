@@ -24,6 +24,8 @@ tomli-w
 httpx
 maturin
 fastapi
+# 1.46 made get_logger args keyword-only; fastapi 0.165 telemetry still passes them positionally
+opentelemetry-api<1.46
 uvicorn
 mcp>=2,<3
 altair

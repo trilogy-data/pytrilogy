@@ -25,8 +25,10 @@ on a region pads none of it, whoever owns the extent. Seam 60 gave the
 keyspace a region for a `~` on a unique property (a tail no flight names),
 padding seam 59 found no region for. Seam 61 closed the same padding where
 every binding of a key is `~` (peer bindings), with the region built only
-where a per-row grouping reads it. A set of verdicts exists to stop them
-being re-opened.
+where a per-row grouping reads it. Seam 62 closed both row defects seam 61
+re-traced: a FINAL that pairs a region's row on a key absent there, and an
+INNER that read a join key off a side an earlier join padded. A set of
+verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -393,38 +395,44 @@ What is left of seam 1:
   unique property held whole (`_entry`), the only path carrying the key onto
   the flights. `PEER_BOUND_TAIL` and `PEER_BOUND_MODEL` are gone (62 strict
   xfails), and the unit pins pass.
-- **A twice-padded unflown model.** Beside `max(seats)` with a NULL in the
-  key, the unflown model shows twice: its extension row and a padded row with
-  no `max(seats)` (`TWICE_PADDED` in
-  `test_an_aircraftless_model_adds_no_flight_values`, strict xfails; `main`
-  too).
-  Traced in seam 60 (seed 220): two region domains (`{model_code}` and
-  `{model_code, tail_num}`) are both built under FINAL's scope, so the
-  tail's domain pads the model's rows as well, and FINAL pairs the copies on
-  `tail_num` null-safely. Building each domain extent-free for the spans
-  only another domain's region has fixes seed 220 alone, and the model's
-  row then loses its `model_name`: FINAL reads `model_name` from the tail's
-  domain only, on `tail_num`, which is padding on the model's row. The fix
-  is FINAL pairing a domain's row on the domain's own keys. Re-traced in
-  seam 61 on the current plan: the FINAL join plan already permits
-  `model_code` beside `tail_num` (`Pairing.implied`), and promoting it to a
-  key (prototyped as `_keyed_apart` over the live regions a pairing key is
-  absent on) does reach resolve. But the first FINAL join, between the count
-  and the model attributes, pairs `tail_num` on plain `=` (no span pads it on
-  either side's facts), so `reduce_concept_pairs` prunes `model_code` as FD-
-  implied, and the extension row's copies never meet. The fix needs the pair
-  modifiers to read a region a pairing key is absent on as padding of that
-  key (`_pair_modifiers`), and then the FD pruning keeps the region's key.
-- **Flight groups dropped beside `max(seats)`** (`FLIGHTS_DROPPED`, seed 240,
-  traced in seam 61, a planner defect: it reproduces with every optimizer
-  rule off). The `max(seats)` input joins the flights' row stream INNER to
-  the model table on `model_code`, which the aircraft bind `~?`, so the
-  aircraft with a value-NULL model drop out of it. FINAL then reads the max
-  group as covering the count group on `model_code` and `tail_num`
-  (`JoinFacts.covered`) and joins the count INNER, losing those flights'
-  groups (`N3` and the tailless flight). Either the input keeps the
-  value-NULL rows (LEFT), or the cover proof refuses a key the covering side
-  dropped value NULLs of.
+- **Closed by seam 62: a twice-padded unflown model.** FINAL paired the
+  count, the model attributes and `max(seats)` on `tail_num`, which
+  determines `model_code` on every flight and is absent on the unflown
+  model's row. The model's row showed twice, and the tailless flight took its
+  attributes. Where a live region lacks a pairing key and holds a key the
+  pairing implies, that key pairs too (`join_plan._keyed_apart`). The absent
+  key then pairs null-safely where both sides pad it for one span
+  (`_padded_alike`), so FD pruning keeps the present key.
+- **Closed by seam 62: flight groups dropped beside `max(seats)`.** The
+  handoff's trace was one step downstream of the cause. FINAL right-joined the
+  model table onto the `max(seats)` groups, then joined the count on
+  `model_code`, which both earlier sides carry. `reduce_concept_pairs` kept
+  the pair read off the model table, which that RIGHT join had padded. Its
+  INNER equality rejected the value-NULL models' groups,
+  `narrow_joins_read_by_inner` narrowed the RIGHT to INNER, and the consumer
+  proofs then narrowed the `max(seats)` input's own join. A left that an
+  earlier join of the merge pads now comes after every other left holding
+  the key (`_padded_before`), so the unpadded one speaks for both.
+- **An unregioned twice-padded model** (`UNREGIONED_TWICE_PADDED`, seed 526
+  of the unaircrafted-model law, strict xfail; `main` too). Every binding of
+  `model_code` is `~`, and no `group ... by` reads it, so seam 61's gate builds
+  no region. The count's and the `max(seats)` input's joins each pad their
+  own copy of the model's row, and FINAL pairs them on a `tail_num` both pad,
+  for no region. What seam 62 tried:
+  - Widening the gate to split aggregates builds the region. The rule is one
+    aggregate whose *argument* is held on the row (`max(seats)`) beside one
+    whose argument is absent (`count(id)`). Read the arguments
+    (`lineage.function.concept_arguments`), not `lineage_reads`, which adds
+    the `by` keys and so reads every grouped aggregate as absent.
+  - FINAL then needs the absent test by definedness
+    (`keyspace.defined_on(k, region)` over `keys_of`), not by entity
+    membership. Here `tail_num` is a unique property of `aircraft_id`, not an
+    entity. With both changes 526 passes.
+  - But the wider gate also re-plans the seed-220 pin
+    (`test_an_extension_row_pairs_on_the_key_present_on_it`), and the
+    tailless flight's group drops out. So the gate needs a narrower premise
+    (only where no region holds the key at all?), plus a pass over the laws
+    and the README plan.
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,
