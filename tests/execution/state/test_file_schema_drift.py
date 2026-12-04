@@ -218,7 +218,20 @@ def test_a_numeric_stored_as_double_is_not_drift(tmp_path):
     )
 
 
-def _numeric_drift(root: Path, lat: str) -> str | None:
+def test_a_numeric_trait_is_judged_by_its_kind(tmp_path):
+    """`numeric(9,7)::latitude` wraps a NumericType, not a DataType; compared
+    as it stood it never matched any stored type, so the asset rebuilt on
+    every run, whatever its file held."""
+    decl = "numeric(9,7)::latitude"
+    assert _numeric_drift(tmp_path / "decimal", "1.5::DECIMAL(9,7)", decl) is None
+    assert _numeric_drift(tmp_path / "double", "1.5::DOUBLE", decl) is None
+    assert (
+        _numeric_drift(tmp_path / "string", "'1.5'", decl)
+        == "type of lat (string vs numeric)"
+    )
+
+
+def _numeric_drift(root: Path, lat: str, decl: str = "numeric") -> str | None:
     # One session per file: a raw COPY bypasses the executor's file-cache
     # flush, so a same-second rewrite in one session reads the old footer.
     root.mkdir()
@@ -227,7 +240,8 @@ def _numeric_drift(root: Path, lat: str) -> str | None:
         environment=Environment(working_path=root)
     )
     executor.parse_text(
-        f"key id int;\nproperty id.lat numeric;\n"
+        "import std.geography;\n"
+        f"key id int;\nproperty id.lat {decl};\n"
         f"datasource target (id, lat) file `{target.as_posix()}`;"
     )
     executor.execute_raw_sql(
