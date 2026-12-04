@@ -356,17 +356,21 @@ def shape7(seed: int) -> tuple[str, list[tuple]]:
 
 SEEDS = 400
 MODELS = ("base", "summary")
-# a rowset aggregate column anchored its row: values repeated (each on main)
-FOUND_SEEDS: list[int] = [2995]
-# each fails on main too: a `by *` gate over a body that windows and limits
-# is placed in a keyed CTE; a HAVING membership in the body reads its set
-# over every row, not the rows the body's WHERE kept (wrong rows, or a raise);
-# 1210 is the `windows` seed it wraps
+# a rowset aggregate column anchored its row: values repeated (each on main);
+# 0.3.560: a HAVING's set read every row, the HAVING restated a `by *` WHERE,
+# a value beside a bare aggregate claimed its `by`'s grain, a body merge
+# claimed a grain short of a supplied key (each on main)
+FOUND_SEEDS: list[int] = [
+    *(2995, 822, 1258, 1262, 1294, 1542, 1654, 1810, 2573),
+    *(3013, 3506, 4546, 5910, 10738, 11907),
+]
+# each fails on main too: 1210 is the `windows` seed it wraps; a `by *` total
+# over a one-row rowset reads a column its CTE lacks; a filter whose condition
+# is the body's WHERE is exposed under its content's name, not its alias
 OPEN: dict[tuple[int, str], str | None] = {
     **{(1210, m): "Ambiguous reference" for m in MODELS},
-    **{(s, m): "rendered in CTE" for s in (822, 1262, 1810, 2573) for m in MODELS},
-    **{(s, m): None for s in (1258, 1294, 1542) for m in MODELS},
-    **{(1654, m): "Missing source reference" for m in MODELS},
+    **{(s, m): "does not have a column" for s in (4394, 8574) for m in MODELS},
+    **{(9747, m): "undefined concept" for m in MODELS},
 }
 
 

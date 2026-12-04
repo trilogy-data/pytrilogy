@@ -30,6 +30,18 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
 - `window_column_keyed_by_rows`: a window computed by the select is a column
   of `r`'s rows, so grouped by it a count reads the rows of its group, not a
   total of `r` (`window_column_read_as_total`).
+- `having_set_reads_kept_rows`: a set written in the body's HAVING reads the
+  rows its WHERE kept, as in a select read bare; built off every row it
+  admitted a group the WHERE left with no passing row
+  (`having_set_read_every_row`).
+- `where_applied_once`: the body's WHERE is a filter of its rows, so the
+  HAVING over them need not restate it; restated, it read a `by *`
+  aggregate the HAVING's node does not hold, and raised.
+- A value holding an aggregate with no `by` (`sum(h) by fc + count(t)`) is
+  computed per row of the select, whatever grain its `by` sibling claims;
+  read as keyed by `fc` it counted every row of `fc`
+  (`mixed_value_read_at_its_by`). A select of `r`'s key over rows keyed
+  finer is still distinct (`key_projection_kept_rows`).
 
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
 oracle family) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py`.
@@ -202,6 +214,58 @@ theorem window_column_keyed_by_rows :
 
 theorem window_column_read_as_total :
     countKey 0 windowed = 2 ∧ countKey 0 (group 1 (some 14) windowed) ≠ 2 := by decide
+
+/-- `x ? p` as a set: the values of column `k` on the rows `p` passes. -/
+def setOf (k : Nat) (p : Row → Bool) (rows : List Row) : List (Option Nat) :=
+  (rows.filter p).map (col k)
+
+/-- `select k where w having k in (k ? p)`: the set reads the kept rows. -/
+def havingIn (k : Nat) (w p : Row → Bool) (rows : List Row) : List (Option Nat) :=
+  let kept := rows.filter w
+  (groups k kept).filter (setOf k p kept).contains
+
+/-- The planner's reading: the set built off every row. -/
+def havingInEvery (k : Nat) (w p : Row → Bool) (rows : List Row) : List (Option Nat) :=
+  (groups k (rows.filter w)).filter (setOf k p rows).contains
+
+theorem having_set_reads_kept_rows (k : Nat) (w p : Row → Bool) (rows : List Row) :
+    havingIn k w p rows = havingInEvery k w p (rows.filter w) := by
+  simp [havingIn, havingInEvery, List.filter_filter]
+
+/-- `(tag, form_is_null, height)`: a4 passes the WHERE with no height, a1
+fails it with height 3; `where form_is_null having tag in (tag ? height > 1)`. -/
+def tagRows : List Row := [[some 1, some 1, none], [some 1, some 0, some 3]]
+
+def formNull (r : Row) : Bool := col 1 r == some 1
+
+def tall (r : Row) : Bool :=
+  match col 2 r with
+  | some h => h > 1
+  | none => false
+
+theorem having_set_read_every_row :
+    havingIn 0 formNull tall tagRows = [] ∧
+      havingInEvery 0 formNull tall tagRows = [some 1] := by decide
+
+theorem where_applied_once (w : Row → Bool) (rows : List Row) :
+    (rows.filter w).filter w = rows.filter w := by
+  simp [List.filter_filter]
+
+/-- `(city, fc, v0)` with `v0 = sum(h) by fc + count_distinct(tag)`. -/
+def mixed : List Row := [[some 1, some 1, some 17], [some 2, some 1, some 16],
+  [some 1, some 2, none]]
+
+theorem mixed_value_read_at_its_by :
+    countKey 0 (group 2 (some 16) mixed) = 1 ∧ countKey 0 (group 1 (some 1) mixed) = 2 := by
+  decide
+
+/-- `(city, species)` rows: a select of `city` is two tuples, not five. -/
+def citySpecies : List Row := [[some 1, some 1], [some 1, some 2], [some 2, some 3],
+  [some 2, some 1], [some 1, some 4]]
+
+theorem key_projection_kept_rows :
+    (project [0] citySpecies).length = 2 ∧ (citySpecies.map (col 0)).length = 5 := by
+  decide
 
 end Rowsets
 end Trilogy

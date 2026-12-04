@@ -89,11 +89,14 @@ def resolve_existence_sources(
     graph: ReferenceGraph,
     history: V4History,
     depth: int,
+    kept: list[BuildWhereClause] | None = None,
 ) -> None:
     """Source each existence (`x IN <subselect>`) arg group onto `sources`.
 
     For a clause applied outside any group graph only: a group-graph build
-    reads the set from its graph (`strategy_builder._wire_existence`).
+    reads the set from its graph (`strategy_builder._wire_existence`). `kept`
+    is the WHERE a HAVING's sets read under: a set written there reads the
+    rows the WHERE kept (`SelectGrain.select_set_reads_kept_rows`).
     """
     seen_existence_addrs: set[str] = set()
     seen_parent_ids: set[int] = set()
@@ -104,8 +107,10 @@ def resolve_existence_sources(
         existence_args = unique(list(arg_group), "address")
         if not existence_args:
             continue
-        ex_node = search_parent(
-            existence_args, environment, history, graph, depth=depth
+        ex_node = (
+            _kept_feeder(existence_args, environment, history, graph, depth, kept)
+            if kept
+            else search_parent(existence_args, environment, history, graph, depth)
         )
         if ex_node is None:
             raise UnresolvableQueryException(
@@ -135,6 +140,35 @@ def resolve_existence_sources(
             sources.existence_parents.append(ex_node)
 
 
+def _kept_feeder(
+    args: list[BuildConcept],
+    environment: BuildEnvironment,
+    history: V4History,
+    graph: ReferenceGraph,
+    depth: int,
+    kept: list[BuildWhereClause],
+) -> StrategyNode | None:
+    """The set planned under the WHERE, one row per set value."""
+    from trilogy.core.processing.v4_helper.condition_placement import (
+        planning_a_set,
+    )
+    from trilogy.core.processing.v4_helper.strategy_builder import (
+        _at_own_grain,
+        _feeder_at_set_grain,
+    )
+
+    with planning_a_set():
+        node = search_parent(
+            [_at_own_grain(c) for c in args],
+            environment,
+            history,
+            graph,
+            depth,
+            conditions=kept,
+        )
+    return _feeder_at_set_grain(node, tuple(args)) if node is not None else None
+
+
 def resolve_and_inject_condition(
     node: StrategyNode,
     condition: BuildWhereClause,
@@ -147,10 +181,12 @@ def resolve_and_inject_condition(
     partial_concepts: list[BuildConcept] | None = None,
     grain: BuildGrain | None = None,
     hidden_concepts: set[str] | None = None,
+    kept: list[BuildWhereClause] | None = None,
+    combine_existing: bool = True,
 ) -> StrategyNode:
     sources = resolve_row_sources(node, condition, environment, graph, history, depth)
     resolve_existence_sources(
-        sources, condition, environment, graph, history, depth=depth + 1
+        sources, condition, environment, graph, history, depth=depth + 1, kept=kept
     )
     return inject_condition_at_node(
         node,
@@ -162,4 +198,5 @@ def resolve_and_inject_condition(
         grain=grain,
         hidden_concepts=hidden_concepts,
         planned_pairs=lookup_plan(node, sources),
+        combine_existing=combine_existing,
     )

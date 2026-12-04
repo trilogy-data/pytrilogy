@@ -1,4 +1,4 @@
-"""The reduced shapes of the rowsets family (0.3.559).
+"""The reduced shapes of the rowsets family (0.3.559, 0.3.560).
 
 `formal/Trilogy/Rowsets.lean` states each law: a rowset holds the rows its
 select returns, `limit` included (`limit_dropped_counts_all`); `count(r.k)`
@@ -6,7 +6,11 @@ counts distinct keys (`count_key_counted_rows`); a WHERE aggregate reads every
 row of `r` (`where_aggregate_read_kept_rows`); a select of columns is their
 distinct tuples (`projection_kept_repeats`); a NULL key is one group
 (`null_group_split`); a window column is keyed by the rows
-(`window_column_read_as_total`).
+(`window_column_read_as_total`); a HAVING's set reads the rows the body's WHERE
+kept (`having_set_read_every_row`, 0.3.560), and the HAVING does not restate
+that WHERE (`where_applied_once`); a value beside a bare aggregate is keyed by
+the rows (`mixed_value_read_at_its_by`), and a select of a key is distinct
+(`key_projection_kept_rows`).
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS` (heights 3, NULL,
 5, NULL, 7, 2)."""
@@ -84,6 +88,48 @@ CASES = [
         (
             "with r as select city, species ? species in (species ? height > 3) as v0;"
             " select r.city where r.v0 = 'Acer';"
+        ),
+        [("A",), ("B",)],
+    ),
+    # the HAVING's set read every row: a3's x passed Acer's (A, x)
+    (
+        (
+            "with r as select city, tag where species = 'Acer' having tag in (tag ?"
+            " height > 4); select r.city, r.tag;"
+        ),
+        [("A", "y"), ("B", "y")],
+    ),
+    # only a4 passes the WHERE, with no height: the set is empty
+    (
+        (
+            "with r as select city, tag where tree_form is null having tag in (tag ?"
+            " height > 1); select r.city;"
+        ),
+        [],
+    ),
+    # the HAVING restated the WHERE's `by *` total where only `v0` was held
+    (
+        (
+            "with r as select tree_form, rank() over (order by tree_form) as v0 where"
+            " min(height) by * > 0 having tree_form in (tree_form ? height > 4);"
+            " select r.v0;"
+        ),
+        [(1,)],
+    ),
+    # 3013: `v0` claimed `fc`'s grain beside a bare count: (16, b) counted 2
+    (
+        (
+            "with r as select city, case when tree_form = 'broadleaf' then 'b' else 'o'"
+            " end as fc, sum(height) by fc + count_distinct(tag) as v0 where species"
+            " != 'Tilia'; select r.v0, r.fc, count(r.city) as o0;"
+        ),
+        [(17, "b", 1), (16, "b", 1), (None, "o", 1)],
+    ),
+    # 11907: the body's merge claimed `city`, so `r.city` was never deduped
+    (
+        (
+            "with r as select city, species, city ? sum(height) by city > 2 as v0"
+            " where tag in (tag ? height > 2); select r.city;"
         ),
         [("A",), ("B",)],
     ),
