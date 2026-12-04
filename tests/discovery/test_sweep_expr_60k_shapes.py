@@ -24,7 +24,11 @@ from tests.discovery.test_rollup_resolution_laws import BASE
 from trilogy import Dialects
 from trilogy.core.enums import FunctionType
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import _reads_bare_aggregate
+from trilogy.core.models.author import (
+    CaseSimpleWhen,
+    _reads_bare_aggregate,
+    reads_bare_aggregate,
+)
 from trilogy.core.models.build import Factory
 from trilogy.parsing.parse_engine_v2 import parse_text
 
@@ -164,3 +168,18 @@ def test_unwrapped_aggregate_is_bare_unless_a_pass_key(
         [env.concepts["city"].reference], operator
     )
     assert _reads_bare_aggregate(function, env) is bare
+
+
+@pytest.mark.parametrize("bare", [True, False])
+def test_a_simple_case_reads_its_tested_value(bare: bool):
+    ex = Dialects.DUCK_DB.default_executor()
+    ex.parse_text(BASE)
+    env = ex.environment
+    city = env.concepts["city"].reference
+    tested = (
+        FunctionFactory(env).create_function([city], FunctionType.COUNT)
+        if bare
+        else city
+    )
+    when = CaseSimpleWhen(value_expr=tested, expr=city)
+    assert reads_bare_aggregate(when, env) is bare

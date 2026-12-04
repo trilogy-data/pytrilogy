@@ -8,6 +8,7 @@ from trilogy.core.models.datasource import AddressArgument
 from trilogy.core.models.execute import CTE
 from trilogy.dialect.table_function import MissingSourceArgumentException
 from trilogy.parsing.v2.model import HydrationError
+from trilogy.utility import field_values
 
 MODEL = """
 key latitude float;
@@ -194,5 +195,6 @@ def test_plain_cte_reads_its_base_datasource(executor: Executor, monkeypatch):
     monkeypatch.setattr(executor.generator, "render_table_function", spy)
     executor.generate_sql("where latitude = 1.5 and longitude = 2.5 select day;")
     [cte] = seen
-    plain = CTE(**{f.name: getattr(cte, f.name) for f in fields(CTE) if f.init})
+    init = {f.name for f in fields(CTE) if f.init}
+    plain = CTE(**{f.name: v for f, v in field_values(cte) if f.name in init})
     assert '"forecast_fn"(1.5, 2.5' in original(cte.source_address, plain)

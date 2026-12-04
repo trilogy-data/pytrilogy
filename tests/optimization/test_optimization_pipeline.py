@@ -35,7 +35,7 @@ FLAGS = {
 
 @contextmanager
 def _optimization_flags(**overrides: bool) -> Iterator[None]:
-    original = {field: getattr(CONFIG.optimizations, field) for field in FLAGS}
+    original = {field: vars(CONFIG.optimizations)[field] for field in FLAGS}
     try:
         for field in FLAGS:
             setattr(CONFIG.optimizations, field, False)

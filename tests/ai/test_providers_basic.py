@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from enum import Enum
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,8 @@ def _extracts_year_of(node, env: Environment, address: str) -> bool:
         if node.operator == FunctionType.YEAR:
             return _matches_address_expr(node.arguments[0], env, address)
         if node.operator == FunctionType.DATE_PART and len(node.arguments) >= 2:
-            part = getattr(node.arguments[1], "value", str(node.arguments[1])).lower()
+            arg = node.arguments[1]
+            part = (arg.value if isinstance(arg, Enum) else str(arg)).lower()
             return part == "year" and _matches_address_expr(
                 node.arguments[0], env, address
             )

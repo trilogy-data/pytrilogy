@@ -1151,11 +1151,20 @@ def _cp1252_strict_console():
         display_core.RICH_AVAILABLE = original_available
 
 
+class _TextOnlyStream:
+    encoding = "cp1252"
+
+
 class TestNonCp1252Encoding:
     """Print helpers must never raise UnicodeEncodeError on characters
     outside the underlying stream's codepage. The error-display path is the
     most sensitive: a crash there masks the original exception (see the
     rich/cp1252 bug report)."""
+
+    @pytest.mark.parametrize("stream", [None, _TextOnlyStream()])
+    def test_safe_stdout_skips_streams_without_bytes(self, monkeypatch, stream):
+        monkeypatch.setattr(sys, "stdout", stream)
+        assert display_core._make_safe_stdout() is None
 
     @pytest.mark.skipif(not RICH_AVAILABLE, reason="Rich library not available")
     @pytest.mark.parametrize(
@@ -1356,7 +1365,6 @@ def test_print_chart_terminal_no_data_returns_true(capsys, monkeypatch):
     returns True rather than attempting to render an empty chart."""
     import trilogy.rendering.terminal_renderer as tr
 
-    if not getattr(tr, "PLOTEXT_AVAILABLE", False):
-        monkeypatch.setattr(tr, "PLOTEXT_AVAILABLE", True)
+    monkeypatch.setattr(tr, "PLOTEXT_AVAILABLE", True)
     assert display.print_chart_terminal([[], []], object()) is True
     assert "produced no data" in capsys.readouterr().out

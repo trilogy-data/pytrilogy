@@ -281,12 +281,11 @@ def request_from_strings(
 def merge_requests(parts: Sequence[SourceRequest]) -> SourceRequest:
     """One request from several spellings of it. Filters accumulate, as
     repeated ``--filter`` does; any other field may be given once."""
-    unset = SourceRequest()
+    unset = vars(SourceRequest())
     merged: dict[str, Any] = {}
     for part in parts:
-        for name in (f.name for f in fields(SourceRequest)):
-            value = getattr(part, name)
-            if value == getattr(unset, name):
+        for name, value in vars(part).items():
+            if value == unset[name]:
                 continue
             if name == "filters":
                 merged[name] = (*merged.get(name, ()), *value)
@@ -479,12 +478,11 @@ def bind(
     whole = _request_parameter(signature)
     if whole is not None:
         return {whole: _withhold(request, allowed)}
-    unset = SourceRequest()
+    given, unset = vars(request), vars(SourceRequest())
     bound = {
-        name: getattr(request, name)
+        name: given[name]
         for name in allowed
-        if name in signature.parameters
-        and getattr(request, name) != getattr(unset, name)
+        if name in signature.parameters and given[name] != unset[name]
     }
     if request.args and "args" in signature.parameters:
         bound["args"] = request.args
@@ -495,10 +493,10 @@ def _withhold(request: SourceRequest, allowed: tuple[str, ...]) -> SourceRequest
     """Blank the fields a whole-request function is not being trusted with."""
     if set(allowed) == set(PUSHDOWN_PARAMETERS):
         return request
-    unset = SourceRequest()
+    unset = vars(SourceRequest())
     return replace(
         request,
-        **{n: getattr(unset, n) for n in PUSHDOWN_PARAMETERS if n not in allowed},
+        **{n: unset[n] for n in PUSHDOWN_PARAMETERS if n not in allowed},
     )
 
 

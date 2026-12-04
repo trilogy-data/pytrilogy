@@ -11,6 +11,8 @@ from dataclasses import is_dataclass
 from enum import Enum
 from typing import Any
 
+from trilogy.utility import class_attribute
+
 _ATOMIC: frozenset[type] = frozenset({str, int, float, bool, type(None), bytes})
 _MISSING = object()
 # Types found to be shared rather than copied (enums) or to copy through
@@ -23,7 +25,7 @@ _GENERIC: set[type] = set()
 def _classify(kind: type) -> None:
     if issubclass(kind, Enum):
         _SHARED.add(kind)
-    elif getattr(kind, "__deepcopy__", None) is dataclass_deepcopy:
+    elif class_attribute(kind, "__deepcopy__") is dataclass_deepcopy:
         _DIRECT.add(kind)
     else:
         _GENERIC.add(kind)
@@ -82,7 +84,7 @@ def _copies_itself(cls: type) -> bool:
     if "__slots__" in vars(cls):
         return True
     return any(
-        getattr(cls, hook, None) is not getattr(object, hook, None)
+        class_attribute(cls, hook) is not class_attribute(object, hook)
         for hook in (
             "__deepcopy__",
             "__reduce__",

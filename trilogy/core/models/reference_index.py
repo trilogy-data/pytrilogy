@@ -14,6 +14,7 @@ from weakref import ReferenceType, ref
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.models.environment import Environment
+from trilogy.utility import attribute_values
 
 _LEAVES: set[type] = {int, float, bool, type(None), bytes}
 _CONTAINERS = (list, tuple, set, frozenset)
@@ -25,15 +26,10 @@ _INDEXES: dict[int, tuple[ReferenceType[Environment], tuple, ReferenceIndex]] = 
 
 
 def _fields(node: Any) -> Iterable[Any]:
-    held = getattr(node, "__dict__", None)
-    if held is not None:
-        return held.values()
-    return [
-        getattr(node, name)
-        for cls in type(node).__mro__
-        for name in getattr(cls, "__slots__", ())
-        if hasattr(node, name)
-    ]
+    try:
+        return vars(node).values()
+    except TypeError:
+        return attribute_values(node).values()
 
 
 def strings_in(root: Any) -> frozenset[str]:

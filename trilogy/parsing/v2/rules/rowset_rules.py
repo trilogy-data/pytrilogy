@@ -107,10 +107,7 @@ def scalar_subquery(
     if select_node.kind is SyntaxNodeKind.MULTI_SELECT_STATEMENT:
         raise fail(node, "a `(select ...)` subquery cannot be a multi-select (merge)")
     meta = node.meta
-    name = (
-        f"{SUBQUERY_NAMESPACE_PREFIX}"
-        f"{getattr(meta, 'line', 0)}_{getattr(meta, 'column', 0)}"
-    )
+    name = f"{SUBQUERY_NAMESPACE_PREFIX}" f"{meta.line}_{meta.column}"
     with context.semantic_state.rowset_alias_scope(name):
         select = hydrate(select_node)
     finalize_select_tree(select, context)
@@ -177,10 +174,7 @@ def _call_node(node: SyntaxNode) -> SyntaxNode:
 def _call_rowset_name(call: SyntaxNode, context: RuleContext) -> str:
     """Named for the call's text and place in it: a re-parse reuses the
     relation's concepts, and two calls never share them."""
-    place = (
-        f"{context.source_text}:{getattr(call.meta, 'line', 0)}:"
-        f"{getattr(call.meta, 'column', 0)}"
-    )
+    place = f"{context.source_text}:{call.meta.line}:{call.meta.column}"
     return f"{ROLLUP_NAMESPACE_PREFIX}{string_to_hash(place)}"
 
 

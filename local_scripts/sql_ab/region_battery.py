@@ -11,6 +11,7 @@ finds (docs/handoff_extension_row_followups.md).
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -109,7 +110,7 @@ SPECS = {
 
 def _model(ref: str) -> str:
     module, name = ref.split(":")
-    return getattr(__import__(module, fromlist=[name]), name)
+    return vars(importlib.import_module(module))[name]
 
 
 def _rows(executor, query: str) -> str:

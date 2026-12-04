@@ -33,7 +33,7 @@ _TRACKED = (
 
 
 def _tracking(module, name: str):
-    original = getattr(module, name)
+    original = vars(module)[name]
 
     def wrapper(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -57,7 +57,7 @@ def pytest_configure(config) -> None:
     rule = m.UpgradeOuterFromKeySetEquivalence
 
     def recorded(method_name: str, label):
-        original = getattr(rule, method_name)
+        original = vars(rule)[method_name]
 
         def wrapper(self, cte, join, right_cte, *args, **kwargs):
             before = join.join_type

@@ -1011,7 +1011,7 @@ def test_openrouter_retries_transport_errors(monkeypatch, error_factory_name):
 
     monkeypatch.setattr("trilogy.ai.providers.openrouter.time.sleep", lambda _s: None)
     monkeypatch.setattr("trilogy.ai.providers.utils.time.sleep", lambda _s: None)
-    err_cls = getattr(httpx, error_factory_name)
+    err_cls = vars(httpx)[error_factory_name]
     ok_payload = {
         "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},

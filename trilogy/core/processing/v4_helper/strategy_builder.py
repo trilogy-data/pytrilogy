@@ -9504,7 +9504,7 @@ def _raise_if_unbuilt_group_owed(
 
 def _has_unsourced_leaf(final: StrategyNode) -> bool:
     for node in _strategy_nodes(final):
-        if node.parents or getattr(node, "datasource", None) is not None:
+        if node.parents or (isinstance(node, SelectNode) and node.datasource):
             continue
         # A leaf with neither parents nor a datasource can only render what
         # literals alone produce. A ROOT output is the obvious violation, but so

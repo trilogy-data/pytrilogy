@@ -27,8 +27,11 @@ padding seam 59 found no region for. Seam 61 closed the same padding where
 every binding of a key is `~` (peer bindings), with the region built only
 where a per-row grouping reads it. Seam 62 closed both row defects seam 61
 re-traced: a FINAL that pairs a region's row on a key absent there, and an
-INNER that read a join key off a side an earlier join padded. A set of
-verdicts exists to stop them being re-opened.
+INNER that read a join key off a side an earlier join padded. Seam 63
+carried each region's `DomainKind` to the election: a ROW_STREAM or
+BOUNDARY region is owned by the group holding its rows, as a domain group
+owns its spans, and is no longer ranked. A set of verdicts exists to stop
+them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -433,19 +436,48 @@ What is left of seam 1:
     tailless flight's group drops out. So the gate needs a narrower premise
     (only where no region holds the key at all?), plus a pass over the laws
     and the README plan.
+  - Seam 63 re-traced the seed-220 break. With the region built, the
+    count's input is no longer the flights. It is the model/aircraft domain
+    (`model FULL JOIN aircraft`) LEFT-joined to the flights that INNER-join
+    the aircraft, so the tailless flight never reaches the count. The gate
+    is not the defect. A region built for a split aggregate re-anchors the
+    other aggregate's row stream on the domain. Fix that before widening
+    the gate.
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,
   count(id)`; seeds 24 and 143 keep it). The oracle needs a presence rule,
   which is the keyspace's demand rule written down, before the law can
   assert it.
-- **A region leaf per bucketless domain** (243 elections, 208 of them a
-  region with rows of its own: PADDED 86, BOUNDARY 61, ROW_STREAM 44,
-  RELATION 14). 28 are a ROW_STREAM region whose only exposer is its row
-  stream. `DomainKind` decides only whether a domain gets
-  a bucket today; naming the others' leaves needs it carried to the
-  election. Measure with `election_census_plugin` and the domain-kind
-  census before building anything.
+- **A region leaf per bucketless domain (seam 63 landed the first half).**
+  The election reads each region's `DomainKind`
+  (`elect_extent_owners(bucketless=...)`). The scope's row stream owns a
+  ROW_STREAM region, and the rowset boundary a BOUNDARY one
+  (`_region_leaves`). Each owns the region's spans as a domain group does:
+  readers extend, and nothing ranks it. Where the kind names more than one
+  exposer, or none, the span stays elected. FINAL's cover takes a span off a
+  leaf's reader where one is a candidate (`elect_cover`). Over the 212
+  tests with a bucketless domain, ranked spans of those regions fall from
+  257 to 113: ROW_STREAM 86 to 0, BOUNDARY 66 to 8. RELATION (18) and
+  PADDED (87) are still ranked:
+  - A RELATION leaf (the row stream or the boundary) grows two
+    `test_rowset_declared_join_pairing` plans by 2 CTEs each, because the
+    union machinery builds those rows. Look there for its owner.
+  - PADDED means the padded plan stands in for the domain, so it has no
+    leaf until it is modelled.
+  - The 8 BOUNDARY spans are a base key (`local.customer_id`, under a
+    `subset join` to a rowset). Its exposers are the row stream, a WHERE
+    scan and pinned BASICs. No rowset exposes it, so the boundary cannot
+    be its leaf.
+
+  `leaf_census_plugin` lists every span still ranked, by shape.
+
+  Lead: a region can have an OWN domain in one scope and a bucketless one
+  in another. Seam 63 leaves those to the domain. A first cut that gave the
+  bucketless scope's leaf the spans too made 26 aircraftless/unflown
+  dimension-chain plans smaller (a CTE and a join each, rows green), but it
+  wrote the domain and the leaf over each other in `owner_by_span`. That
+  needs a rule saying which one owns the span before it lands.
 
 ## Closed: do not re-chase
 

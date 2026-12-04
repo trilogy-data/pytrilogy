@@ -308,7 +308,7 @@ def _constant_universe(
     seen: set[str] = set()
     while stack:
         node = stack.pop()
-        for arg in getattr(node, "concept_arguments", []):
+        for arg in node.concept_arguments if isinstance(node, ConceptArgs) else []:
             if arg.address in seen:
                 continue
             seen.add(arg.address)

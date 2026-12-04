@@ -2,6 +2,7 @@ import gc
 import hashlib
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import Field, fields
 from datetime import UTC, datetime
 from functools import partial
 from functools import singledispatchmethod as _stdlib_singledispatchmethod
@@ -9,6 +10,7 @@ from os import PathLike
 from typing import (
     TYPE_CHECKING,
     Any,
+    Protocol,
     Self,
     SupportsIndex,
     TextIO,
@@ -121,9 +123,7 @@ def _unique(inputs: list[UniqueArg], property: str | Callable) -> list[UniqueArg
     if not inputs:
         return []
     if isinstance(property, str):
-        if type(inputs) is list:
-            return _unique_by_attr(inputs, property, DEFAULT_NAMESPACE)
-        property = partial(_attr_or_default, property)
+        return _unique_by_attr(list(inputs), property, DEFAULT_NAMESPACE)
     # dict.setdefault keeps the first holder of each key, in first-seen order
     first: dict[Any, UniqueArg] = {}
     for input in inputs:
@@ -141,19 +141,60 @@ def assume_unique(items: list[UniqueArg]) -> UniqueList[UniqueArg]:
     return cast("UniqueList[UniqueArg]", items)
 
 
-def append_new(
-    items: UniqueList[UniqueArg], item: UniqueArg, property: str = "address"
-) -> bool:
-    """Append `item` unless an item already holds its key; whether it did."""
-    key = getattr(item, property, DEFAULT_NAMESPACE)
-    if any(getattr(x, property, DEFAULT_NAMESPACE) == key for x in items):
+def _slot_names(cls: type) -> tuple[str, ...]:
+    slots = vars(cls).get("__slots__", ())
+    return (slots,) if isinstance(slots, str) else tuple(slots)
+
+
+def attribute_values(obj: Any) -> dict[str, Any]:
+    """An object's own attributes: its slots, read through their descriptors,
+    and its `__dict__`. An unset slot is left out."""
+    held: dict[str, Any] = {}
+    for cls in reversed(type(obj).__mro__):
+        for name in _slot_names(cls):
+            if name in ("__dict__", "__weakref__"):
+                continue
+            try:
+                held[name] = vars(cls)[name].__get__(obj, cls)
+            except AttributeError:
+                pass
+    try:
+        held.update(vars(obj))
+    except TypeError:
+        # slotted: no __dict__
+        pass
+    return held
+
+
+def class_attribute(cls: type, name: str) -> Any:
+    """`name` as `cls` declares or inherits it, unbound; None if neither."""
+    return next((vars(k)[name] for k in cls.__mro__ if name in vars(k)), None)
+
+
+def field_values(obj: Any) -> list[tuple[Field, Any]]:
+    """A dataclass's declared fields with their values; a field never set on
+    the instance reads its class default."""
+    held = attribute_values(obj)
+    return [
+        (f, held[f.name] if f.name in held else class_attribute(type(obj), f.name))
+        for f in fields(obj)
+    ]
+
+
+class Addressed(Protocol):
+    @property
+    def address(self) -> str: ...
+
+
+AddressedT = TypeVar("AddressedT", bound=Addressed)
+
+
+def append_new(items: UniqueList[AddressedT], item: AddressedT) -> bool:
+    """Append `item` unless an item already holds its address; whether it did."""
+    if any(x.address == item.address for x in items):
         return False
     list.append(items, item)
     return True
-
-
-def _attr_or_default(name: str, item: object) -> Any:
-    return getattr(item, name, DEFAULT_NAMESPACE)
 
 
 def _dispatch_bound(dispatch: Callable, obj, cls, arg, *args, **kwargs):

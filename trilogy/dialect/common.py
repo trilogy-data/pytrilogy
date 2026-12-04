@@ -24,7 +24,7 @@ from trilogy.core.models.build import (
     BuildFunction,
     BuildParamaterizedConceptReference,
 )
-from trilogy.core.models.core import DataType, NumericType
+from trilogy.core.models.core import DataType, NumericType, base_type
 from trilogy.core.models.execute import (
     CTE,
     ConceptPair,
@@ -443,7 +443,7 @@ def cast_kind(types: list) -> tuple[Any, Any]:
     """The (source, target) DataTypes of a cast, or Nones."""
     if len(types) != 2:
         return None, None
-    return tuple(getattr(t, "data_type", t) for t in types)  # type: ignore[return-value]
+    return tuple(base_type(t) for t in types)  # type: ignore[return-value]
 
 
 def reads_text(types: list) -> bool:

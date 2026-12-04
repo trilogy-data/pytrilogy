@@ -1041,8 +1041,11 @@ class DuckDBDialect(BaseDialect):
     def get_result_column_types_for_validation(
         self, result: Any
     ) -> dict[str, CONCRETE_TYPES] | None:
-        cursor = getattr(result, "cursor", None)
-        description = getattr(cursor, "description", None)
+        from sqlalchemy.engine import CursorResult
+
+        if not isinstance(result, CursorResult):
+            return None
+        description = result.cursor.description
         if not description:
             return None
 

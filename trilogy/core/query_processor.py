@@ -39,6 +39,7 @@ from trilogy.core.models.author import (
     prepend_where_stage,
 )
 from trilogy.core.models.build import (
+    BuildAggregateWrapper,
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
@@ -1360,15 +1361,19 @@ def _partition_scoped_stages(
     return result
 
 
+def _lineage_operator(lineage: object) -> FunctionType | None:
+    if isinstance(lineage, BuildAggregateWrapper):
+        return lineage.function.operator
+    return lineage.operator if isinstance(lineage, BuildFunction) else None
+
+
 def _derives_null(
     concept: BuildConcept, nullable: set[str], memo: dict[str, bool]
 ) -> bool:
     if concept.address not in memo:
         memo[concept.address] = True  # a cycle stays conservative
         lineage = concept.lineage
-        operator = getattr(lineage, "operator", None) or getattr(
-            getattr(lineage, "function", None), "operator", None
-        )
+        operator = _lineage_operator(lineage)
         args = [
             _derives_null(a, nullable, memo)
             for a in (lineage.concept_arguments if lineage else [])
@@ -1622,12 +1627,11 @@ def _collect_rowset_scoped_joins(
     seen_rowsets: set[str] = set()
     own = {ref.address for ref in statement.output_components}
     pools: list[dict] = [dict(environment.concepts.items())]
-    local = getattr(statement, "local_concepts", None)
-    if local:
-        pools.append(dict(local))
+    if statement.local_concepts:
+        pools.append(dict(statement.local_concepts))
     for pool in pools:
         for concept in pool.values():
-            lineage = getattr(concept, "lineage", None)
+            lineage = concept.lineage
             if not isinstance(lineage, RowsetItem):
                 continue
             if lineage.rowset.name in seen_rowsets:
@@ -1646,7 +1650,8 @@ def _collect_rowset_scoped_joins(
                 select.selects if isinstance(select, RollupSelectLineage) else [select]
             )
             for body in bodies:
-                out.extend(getattr(body, "scoped_joins", []) or [])
+                if isinstance(body, SelectLineage):
+                    out.extend(body.scoped_joins)
     return out
 
 

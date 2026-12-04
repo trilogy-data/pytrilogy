@@ -24,6 +24,7 @@ from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
 from trilogy.core.enums import Modifier, Purpose
 from trilogy.core.models.environment import Environment
+from trilogy.core.models.execute import Join
 
 # (rid, store, week, year, dow, sales)
 # store 10: only dow=2 rows both years -> sun and mon sums NULL on both sides
@@ -150,7 +151,7 @@ def test_no_ordinary_equality_on_measures(tmp_path: Path):
     offenders = []
     for cte in statements[-1].ctes:
         for join in cte.joins or []:
-            for pair in getattr(join, "concept_pairs", None) or []:
+            for pair in join.pairs if isinstance(join, Join) else []:
                 if (
                     pair.left.purpose == Purpose.METRIC
                     or pair.right.purpose == Purpose.METRIC

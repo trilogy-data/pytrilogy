@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import MagicConstants
-from trilogy.core.casts import READ_FUNCTION_TARGETS, base_type, text_to_instant
+from trilogy.core.casts import READ_FUNCTION_TARGETS, text_to_instant
 
 if TYPE_CHECKING:
     from trilogy.parsing.helpers import Meta
@@ -61,6 +61,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     ValidatedType,
     arg_to_datatype,
+    base_type,
     is_compatible_datatype,
     literal_element_datatype,
     merge_computed_types,

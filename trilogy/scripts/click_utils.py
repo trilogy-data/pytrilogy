@@ -131,7 +131,7 @@ class LazyGroup(click.Group):
         if name not in self._loaded_commands:
             module_path, attr, context_settings = self._lazy_subcommands[name]
             module = importlib.import_module(module_path)
-            func = getattr(module, attr)
+            func = vars(module)[attr]
             if isinstance(func, click.Command):
                 func.name = name
                 self._loaded_commands[name] = func

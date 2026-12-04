@@ -202,11 +202,8 @@ def show_script_result(
             stats_str = f" [{formatted}]"
 
     if is_json_mode():
-        node_label = (
-            str(result.node.path)
-            if isinstance(result.node, ScriptNode)
-            else getattr(result.node, "address", str(result.node))
-        )
+        node = result.node
+        node_label = str(node.path) if isinstance(node, ScriptNode) else node.address
         emit_event(
             "script_result",
             node=node_label,

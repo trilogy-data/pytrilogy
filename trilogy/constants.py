@@ -119,7 +119,7 @@ class Rendering:
             # parameters and concise are back to their original values
         """
         # Store original values
-        original_values = {key: getattr(self, key) for key in kwargs}
+        original_values = {key: vars(self)[key] for key in kwargs}
 
         # Set new values
         for key, value in kwargs.items():

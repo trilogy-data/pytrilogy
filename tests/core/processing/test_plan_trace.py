@@ -268,7 +268,7 @@ def _fields(cls: type) -> list[str]:
     ],
 )
 def test_serializers_cover_every_planner_field(cls, serializer, var):
-    source = inspect.getsource(getattr(plan_trace_model, serializer))
+    source = inspect.getsource(vars(plan_trace_model)[serializer])
     missing = [
         f
         for f in _fields(cls)

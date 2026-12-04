@@ -82,6 +82,10 @@ if TYPE_CHECKING:
 LOGGER_PREFIX = "[CONCEPT DETAIL - MERGE NODE]"
 
 
+def _limited(source: QueryDatasource | BuildDatasource) -> bool:
+    return isinstance(source, QueryDatasource) and source.limit is not None
+
+
 def _has_applied_condition(source: QueryDatasource | BuildDatasource) -> bool:
     if isinstance(source, QueryDatasource):
         return bool(source.condition) or any(
@@ -177,8 +181,8 @@ def deduplicate_nodes(
                 and held_region_spans(merged[k1]) <= held_region_spans(merged[k2])
                 # a row-limited source is a proper row subset, never
                 # interchangeable with a superset source
-                and getattr(merged[k1], "limit", None) is None
-                and getattr(merged[k2], "limit", None) is None
+                and not _limited(merged[k1])
+                and not _limited(merged[k2])
             ):
                 og = merged[k1]
                 subset_to = merged[k2]

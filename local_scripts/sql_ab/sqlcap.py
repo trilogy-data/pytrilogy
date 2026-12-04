@@ -57,7 +57,7 @@ def pytest_configure(config) -> None:
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker:
         path = f"{path}.{worker}.jsonl"
-    elif getattr(config.option, "numprocesses", None):
+    elif config.pluginmanager.hasplugin("xdist") and config.getoption("numprocesses"):
         # the xdist controller compiles nothing; its workers write the capture
         return
     # held for the session, closed in pytest_unconfigure

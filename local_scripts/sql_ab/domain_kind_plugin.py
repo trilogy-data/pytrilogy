@@ -61,13 +61,18 @@ def _install_election(path: str) -> None:
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
         if result.owner_by_span:
             domains = {g for g, a in attrs.items() if a.extent_spans}
+            leaves = result.leaves
             with open(path, "a") as fh:
                 fh.write(
                     json.dumps(
                         {
                             "test": _current[0],
                             "election": {
-                                span: ("domain" if owner in domains else "ranked")
+                                span: (
+                                    "domain"
+                                    if owner in domains
+                                    else "leaf" if owner in leaves else "ranked"
+                                )
                                 for span, owner in result.owner_by_span.items()
                             },
                             "demanded": sorted(keyspace.output_demanded_spans),

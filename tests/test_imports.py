@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from trilogy import Dialects
 from trilogy.core.models.environment import (
     DictImportResolver,
@@ -505,3 +507,12 @@ def test_reimported_module_does_not_replay_superseded_declaration(tmp_path):
         assert env.concepts["ecoregion_id"].lineage is None, order
         bound = {c.address for c in env.datasources["eco"].output_concepts}
         assert "local.ecoregion_id" in bound, order
+
+
+def test_dialect_classes_load_on_first_read():
+    from trilogy import dialect
+    from trilogy.dialect.sqlite import SQLiteDialect
+
+    assert dialect.__getattr__("SQLiteDialect") is SQLiteDialect
+    with pytest.raises(AttributeError):
+        dialect.__getattr__("NoSuchDialect")

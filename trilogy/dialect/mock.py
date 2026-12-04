@@ -707,10 +707,11 @@ def _conjuncts(node: Any) -> Iterable[Any]:
 
 
 def _declared_domain(conjunct: Any) -> tuple[str, list[Any]] | None:
-    left = getattr(conjunct, "left", None)
-    right = getattr(conjunct, "right", None)
-    if not isinstance(left, ConceptRef):
+    if not isinstance(conjunct, Comparison) or not isinstance(
+        conjunct.left, ConceptRef
+    ):
         return None
+    left, right = conjunct.left, conjunct.right
     if isinstance(conjunct, SubselectComparison):
         if conjunct.operator != ComparisonOperator.IN or not isinstance(
             right, (list, tuple)
@@ -718,11 +719,7 @@ def _declared_domain(conjunct: Any) -> tuple[str, list[Any]] | None:
             return None
         values = [v for v in right if isinstance(v, LITERAL_TYPES)]
         return (left.address, values) if len(values) == len(right) else None
-    if (
-        isinstance(conjunct, Comparison)
-        and conjunct.operator == ComparisonOperator.EQ
-        and isinstance(right, LITERAL_TYPES)
-    ):
+    if conjunct.operator == ComparisonOperator.EQ and isinstance(right, LITERAL_TYPES):
         return left.address, [right]
     return None
 

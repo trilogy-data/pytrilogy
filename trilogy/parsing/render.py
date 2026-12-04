@@ -322,13 +322,15 @@ class Renderer:
         )
 
     @staticmethod
-    def _is_hidden_subquery_output(item) -> bool:
+    def _is_hidden_subquery_output(item: SelectItem) -> bool:
         """A hidden select column auto-promoted from an inline subquery in the
         WHERE/HAVING. It re-derives from the inline `(select …)` on reparse, so
         rendering the bare synthetic ref would break the round-trip — skip it."""
-        if Modifier.HIDDEN not in getattr(item, "modifiers", []):
+        if Modifier.HIDDEN not in item.modifiers or not isinstance(
+            item.content, ConceptRef
+        ):
             return False
-        address = getattr(getattr(item, "content", None), "address", "")
+        address = item.content.address
         return any(
             part.startswith(SUBQUERY_NAMESPACE_PREFIX) for part in address.split(".")
         )

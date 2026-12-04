@@ -34,6 +34,8 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildFilterItem,
     BuildFunction,
+    BuildOperandArgs,
+    BuildParenthetical,
     BuildRowsetItem,
     BuildRowsetLineage,
     BuildSubselectComparison,
@@ -1067,11 +1069,17 @@ def _upstream_window(
     )
 
 
+def _children(expr: BuildConceptArgs) -> Iterable[object]:
+    if isinstance(expr, BuildOperandArgs):
+        return expr.operands
+    return (expr.content,) if isinstance(expr, BuildParenthetical) else ()
+
+
 def _memberships(expr: object) -> Iterable[BuildSubselectComparison]:
     if isinstance(expr, BuildSubselectComparison):
         yield expr
     elif isinstance(expr, BuildConceptArgs):
-        for child in getattr(expr, "operands", ()) or (getattr(expr, "content", None),):
+        for child in _children(expr):
             yield from _memberships(child)
 
 
@@ -1091,7 +1099,8 @@ def _existence_row_pairs(
                 if own:
                     paired.add(ec.address)
                 pairs += [(ec.address, row) for row in own]
-    for group in getattr(atom, "existence_arguments", None) or ():
+    groups = atom.existence_arguments if isinstance(atom, BuildConceptArgs) else ()
+    for group in groups:
         for ec in group:
             if ec.address not in paired:
                 pairs += [(ec.address, row) for row in atom_row_addrs]

@@ -20,7 +20,7 @@ from trilogy.core.models.author import (
     SubselectComparison,
     UndefinedConcept,
 )
-from trilogy.core.models.core import ArrayType, DataType
+from trilogy.core.models.core import ArrayType, DataType, TraitDataType
 from trilogy.core.models.environment import (
     DictImportResolver,
     Environment,
@@ -112,8 +112,8 @@ def test_parse_text_v2_type_declaration_propagates_to_concepts() -> None:
     assert "money" in env.data_types
     concept = env.concepts["local.revenue"]
     datatype = concept.datatype
-    # TraitDataType wraps the base type with the money trait
-    assert getattr(datatype, "traits", None) == ["money"]
+    assert isinstance(datatype, TraitDataType)
+    assert datatype.traits == ["money"]
 
 
 def test_parse_text_v2_type_declaration_rolls_back_on_failure() -> None:

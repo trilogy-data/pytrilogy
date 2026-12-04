@@ -10,7 +10,7 @@ at the handles once the pure arm is lowered.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, fields, is_dataclass, replace
+from dataclasses import dataclass, field, is_dataclass, replace
 from typing import Any
 
 from trilogy.core.enums import Derivation, Modifier, Purpose
@@ -30,6 +30,7 @@ from trilogy.core.statements.author import (
 )
 from trilogy.parsing.common import arbitrary_to_concept
 from trilogy.parsing.v2.rules_context import RuleContext
+from trilogy.utility import field_values
 
 _POST = (Derivation.WINDOW, Derivation.BASIC)
 
@@ -57,8 +58,9 @@ def _substitute(node: Any, match: Callable[[Any], Any]) -> Any:
     if not is_dataclass(node) or isinstance(node, (type, ConceptRef, Concept)):
         return node
     changed = {}
-    for f in (f for f in fields(node) if f.init):
-        value = getattr(node, f.name)
+    for f, value in field_values(node):
+        if not f.init:
+            continue
         new_value = _substitute(value, match)
         if new_value is not value:
             changed[f.name] = new_value

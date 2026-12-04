@@ -65,7 +65,7 @@ def where() -> str:
 
 
 def wrap(mod, name: str, fn) -> None:
-    orig = getattr(mod, name)
+    orig = vars(mod)[name]
 
     def inner(*a, **k):
         return fn(orig, *a, **k)

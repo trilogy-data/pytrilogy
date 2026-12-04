@@ -241,7 +241,7 @@ def rowset_source_grain(
 
 
 def _applied_atoms(source: GrainSource) -> set[str]:
-    condition = getattr(source, "condition", None)
+    condition = source.condition
     return (
         {str(atom) for atom in decompose_condition(condition)} if condition else set()
     )

@@ -55,7 +55,9 @@ RENDERINGS = [
 
 
 @pytest.mark.parametrize(
-    "dialect,expected", RENDERINGS, ids=lambda d: getattr(d, "__name__", d)
+    "dialect,expected",
+    RENDERINGS,
+    ids=lambda d: d.__name__ if isinstance(d, type) else d,
 )
 def test_every_dialect_drops_null_elements(dialect, expected):
     assert dialect.FUNCTION_MAP[FunctionType.ARRAY_AGG](["x"], []) == expected

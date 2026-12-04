@@ -94,6 +94,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
     ValidatedType,
+    base_type,
 )
 from trilogy.core.models.datasource import Address, Datasource, RawColumnExpr
 from trilogy.core.models.environment import Environment
@@ -854,7 +855,7 @@ def offset_keeps_date(args: list[str], types: list) -> bool:
     """A whole-day offset of a DATE is a DATE (`date_add`'s declared type)."""
     return (
         bool(types)
-        and getattr(types[0], "data_type", None) == DataType.DATE
+        and base_type(types[0]) == DataType.DATE
         and args[1].lower() in CALENDAR_PARTS
     )
 

@@ -20,7 +20,7 @@ between the two sides, and the only columns the template may name directly.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, is_dataclass
 from dataclasses import replace as dc_replace
 from typing import Any
 
@@ -32,6 +32,7 @@ from trilogy.core.models.author import (
     Function,
     FunctionCallWrapper,
 )
+from trilogy.utility import field_values
 
 NEW_PLACEHOLDER = "__assert_new_"
 PRIOR_PLACEHOLDER = "__assert_prior_"
@@ -80,10 +81,9 @@ def map_expression(node: Any, fn: Any) -> Any:
     if _is_leaf(node):
         return node
     changes: dict[str, Any] = {}
-    for f in fields(node):
+    for f, value in field_values(node):
         if not f.init:
             continue
-        value = getattr(node, f.name)
         if isinstance(value, list):
             new_value: Any = [map_expression(x, fn) for x in value]
             if any(a is not b for a, b in zip(new_value, value)):
@@ -109,8 +109,8 @@ def walk_expression(node: Any) -> list[Any]:
         found.append(current)
         if _is_leaf(current):
             return
-        for f in fields(current):
-            visit(getattr(current, f.name))
+        for _, value in field_values(current):
+            visit(value)
 
     visit(node)
     return found

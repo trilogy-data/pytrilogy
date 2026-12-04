@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from os.path import dirname, join
 from re import IGNORECASE
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from trilogy.parsing.v2.errors import (
     create_generic_syntax_error,
@@ -98,14 +98,6 @@ def _get_parser() -> Lark:
                 cache=True,
             )
     return _PARSER
-
-
-class _LazyParser:
-    def __getattr__(self, name: str) -> Any:
-        return getattr(_get_parser(), name)
-
-
-PARSER = _LazyParser()
 
 
 def parse_lark(text: str) -> SyntaxDocument:

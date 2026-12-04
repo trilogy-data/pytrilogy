@@ -24,6 +24,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import PersistMode
+from trilogy.core.models.execute import CTE
 from trilogy.core.statements.author import PersistStatement
 
 MODEL = """
@@ -106,7 +107,8 @@ def test_nested_greatest_refresh_keeps_watermark_projection():
     multi_groups = [
         c
         for c in processed.ctes
-        if getattr(c, "group_to_grain", False)
+        if isinstance(c, CTE)
+        and c.group_to_grain
         and any(col.address == "local.multi_wm" for col in c.output_columns)
     ]
     assert multi_groups, "expected a GROUP-BY CTE producing multi_wm"

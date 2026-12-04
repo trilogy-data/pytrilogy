@@ -11,15 +11,18 @@ its own copy, and the FINAL assembly must either reunite copies null-safely or
 discard one through a plain equality.
 
 A region with a domain group of its own is owned by that domain
-(`DomainKind.OWN`). A partial order (`_ExposerOrder`: most downstream in the
-exposers' own order, then the statement's own row stream, then the spans held
-as members, then a group that is or reads a region domain; a group exposing
-every span takes them all) elects an owner for every other demanded span: a
-region whose domain has no bucket (ROW_STREAM, BOUNDARY, RELATION, PADDED), and
-a region kept only by a completion (a partial source beside the one holding
-all its rows), whose owner keeps the other branches' joins on solid keys. A lookup (a ROOT group
-only FINAL reads) never owns a completion-kept span, and a span only lookups
-expose is padded nowhere (`ExtentOwnership.unpadded`): FINAL joins the
+(`DomainKind.OWN`), and one whose domain has no bucket by the group holding
+its rows: the row stream (ROW_STREAM) or the rowset boundary (BOUNDARY), whose
+readers extend as a domain's do (`_region_leaves`). A partial order
+(`_ExposerOrder`: most downstream in the exposers' own order, then the
+statement's own row stream, then the spans held as members, then a group that
+is or reads a region domain; a group exposing every span takes them all)
+elects an owner for every other demanded span: a region whose domain names no
+such group (RELATION, PADDED), and a region kept only by a completion (a
+partial source beside the one holding all its rows), whose owner keeps the
+other branches' joins on solid keys. A lookup (a ROOT group only FINAL reads)
+never owns a completion-kept span, and a span only lookups expose is padded
+nowhere (`ExtentOwnership.unpadded`): FINAL joins the
 partial source onto rows that already hold every member. A base-region
 completion alone (`Keyspace.base_only_completes`: returns beside lines) has
 no owner: its padding keeps rows every branch already holds, so each branch
@@ -31,7 +34,7 @@ leaves a contributor dangling at render time.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from trilogy.core import graph as nx
@@ -51,7 +54,7 @@ from .constants import (
     NESTED_DEPTHS,
     ROW_STREAM_DERIVATIONS,
 )
-from .models import ExtentOwnership, GroupAttrs
+from .models import DomainKind, ExtentOwnership, GroupAttrs, RootReason
 
 
 def elect_extent_owners(
@@ -59,6 +62,7 @@ def elect_extent_owners(
     attrs: dict[str, GroupAttrs],
     keyspace: Keyspace,
     relation_only: frozenset[str] = frozenset(),
+    bucketless: Mapping[Region, DomainKind] | None = None,
 ) -> ExtentOwnership:
     """Elect an owner for each span the statement asks extension rows of
     (`Keyspace.output_demanded_spans`). A `~` FK that only shows up as a join
@@ -86,6 +90,12 @@ def elect_extent_owners(
             exposes[gid] = frozenset(owned)
     if not exposes:
         return ExtentOwnership()
+    leaves = _region_leaves(
+        attrs,
+        exposes,
+        {r: k for r, k in (bucketless or {}).items() if r not in domains.values()},
+    )
+    row_holders = [*domains.items(), *leaves]
 
     order = _ExposerOrder.of(group_graph, attrs, exposes)
 
@@ -94,9 +104,10 @@ def elect_extent_owners(
     # stays unmanaged and keeps per-branch padding, because suppressing what
     # has no owner deletes the extension rows outright.
     ownable: frozenset[str] = frozenset().union(*exposes.values())
-    # A region with a domain group of its own is sourced there and nowhere else.
+    # A region whose rows one group holds (its domain, or the group a
+    # bucketless domain names) is sourced there and nowhere else.
     domain_of_span = {
-        span: gid for gid, region in domains.items() for span in region.spans & ownable
+        span: gid for gid, region in row_holders for span in region.spans & ownable
     }
     # A domain's span also pads elsewhere when a region without a domain
     # needs it (`returns` completing `lines` on the key a dimension's
@@ -105,7 +116,7 @@ def elect_extent_owners(
         *(
             r.spans | r.live_completes
             for r in keyspace.live_regions
-            if r not in domains.values()
+            if r not in {region for _, region in row_holders}
         )
     )
     # A base-region completion needs no owner (`Keyspace.base_only_completes`),
@@ -153,7 +164,38 @@ def elect_extent_owners(
         permitted=permitted,
         carried=carried,
         unpadded=unpadded,
+        leaves=frozenset(gid for gid, _ in leaves),
     )
+
+
+def _region_leaves(
+    attrs: dict[str, GroupAttrs],
+    exposes: dict[str, frozenset[str]],
+    bucketless: Mapping[Region, DomainKind],
+) -> list[tuple[str, Region]]:
+    """The group holding each bucketless region domain's rows, which owns the
+    region's spans as a domain group does: the scope's row stream
+    (ROW_STREAM) or the rowset boundary whose body padded the region
+    (BOUNDARY). A region whose kind names no one exposer keeps the election,
+    and so does a RELATION's: the union machinery builds its rows, and a leaf
+    there grows the plan by the union's sides.
+    """
+    out: list[tuple[str, Region]] = []
+    for region, kind in bucketless.items():
+        leaf = [
+            gid
+            for gid, spans in exposes.items()
+            if region.spans & spans and _holds_rows(attrs[gid], kind)
+        ]
+        if len(leaf) == 1:
+            out.append((leaf[0], region))
+    return out
+
+
+def _holds_rows(group: GroupAttrs, kind: DomainKind) -> bool:
+    if kind == DomainKind.ROW_STREAM:
+        return group.reason == RootReason.ROW_STREAM
+    return kind == DomainKind.BOUNDARY and group.derivation == Derivation.ROWSET
 
 
 @dataclass(frozen=True)

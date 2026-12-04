@@ -11,7 +11,7 @@ from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
 from trilogy.core.models.build import BuildAggregateWrapper
-from trilogy.core.models.core import DataType
+from trilogy.core.models.core import DataType, base_type
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import merge_node
 from trilogy.core.query_processor import process_query
@@ -40,14 +40,9 @@ def test_all_sales_money_preserves_decimal_type():
         "return_net_loss",
     }
 
-    assert {
-        getattr(
-            env.concepts[f"sales.{name}"].datatype,
-            "data_type",
-            env.concepts[f"sales.{name}"].datatype,
-        )
-        for name in money
-    } == {DataType.NUMERIC}
+    assert {base_type(env.concepts[f"sales.{name}"].datatype) for name in money} == {
+        DataType.NUMERIC
+    }
 
 
 def test_demo(engine):
