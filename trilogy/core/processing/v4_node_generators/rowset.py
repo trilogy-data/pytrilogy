@@ -513,6 +513,9 @@ def resolve_rowset(
         )
         if identity is not None:
             boundary_grain = BuildGrain.from_concepts(identity)
+        elif isinstance(built, BuildSelectLineage) and built.grain.abstract:
+            # a body with no keys is one row, whatever its columns reduce to
+            boundary_grain = BuildGrain()
         elif full_handles:
             boundary_grain = BuildGrain.from_concepts(full_handles)
     node: StrategyNode = RowsetNode(

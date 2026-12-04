@@ -61,9 +61,18 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
 - `constant_column_is_one_row`: a constant column read back alone is one row
   when `r` holds any; with the dedup folded into a group that renders it as a
   literal, a row per tree (`constant_column_kept_repeats`).
+- `identity_column_keyed_by_siblings`: a rowset over a rowset (`with s as
+  select r.v0, r.city`) is identified by every column of its select's grain;
+  `r.v0`, keyed in `r` by a column `s` drops, was keyed by `s.city`, so a
+  select of `s.city` kept a row per `v0` and a sum by `s.city` split.
+- `total_key_over_no_rows`: grouped by a `by *` column of `r`, `s` holds a
+  row per group, none when `r` holds none; with the group dropped its count
+  was a grand total, one row of 0 (`total_key_read_as_grand_total`).
 
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
-oracle family) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py`.
+oracle family), `test_oracle_nested_laws.py` (`nested`: a rowset over a
+rowset) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py` and
+`test_sweep_nested_shapes.py`.
 -/
 
 namespace Trilogy
@@ -385,6 +394,33 @@ decides a group by its aggregate, so moving it into the WHERE tests each
 row's own `h` and drops a group whose total passes (73053). -/
 theorem having_over_aggregate_is_no_row_filter :
     ([2, 3].sum ≥ 5) = true ∧ ([2, 3].filter (· ≥ 5)).length = 0 := by decide
+
+/-- `s` = `select r.v0, r.city` over `r` keyed by `(city, species)`: its rows
+`(v0, city)`. `v0` is a column of `s`'s identity, and city 1 holds two values
+of it, so `city` does not key `s`. Keyed by it, a select of city 1 kept a row
+per `v0` and the sum of its `v0` split into each row's own. -/
+def nestedRows : List Row := [[some 2, some 1], [some 1, some 1], [some 1, some 2]]
+
+def cityOne : List Row := nestedRows.filter (fun r => col 1 r == some 1)
+
+theorem identity_column_keyed_by_siblings :
+    (project [0] cityOne).length = 2 ∧
+      (project [1] cityOne).length = 1 ∧
+      (cityOne.map (fun r => [col 1 r])).length = 2 ∧
+      (cityOne.map (fun r => (col 0 r).getD 0)).sum = 3 := by decide
+
+/-- `select r.v0, count(r.k)` grouped by `v0`, a `by *` total of `r`: one row
+per group of `v0`, so none over a rowset holding no row. Read as a grand
+total (no group), it returned one row of 0. -/
+def groupedCounts (rows : List Row) : List Nat :=
+  (groups 0 rows).map (fun v => (rows.filter (fun r => col 0 r == v)).length)
+
+theorem total_key_over_no_rows (rows : List Row) :
+    (groupedCounts rows).length = (groups 0 rows).length := by
+  simp [groupedCounts]
+
+theorem total_key_read_as_grand_total :
+    groupedCounts [] = [] ∧ [([] : List Row).length] = [0] := by decide
 
 end Rowsets
 end Trilogy

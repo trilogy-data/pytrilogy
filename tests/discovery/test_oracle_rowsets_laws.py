@@ -128,26 +128,27 @@ def where_cond(rng, names, kinds, rows, keys, depth):
     return atom(rng, names, kinds, rows)
 
 
-def rcol(name: str) -> str:
-    return f"r.{name}"
+def rcol(name: str, prefix: str = "r") -> str:
+    return f"{prefix}.{name}"
 
 
-def cond_text(c, top: bool = False) -> str:
+def cond_text(c, top: bool = False, prefix: str = "r") -> str:
     k = c[0]
+    col = rcol(c[1], prefix) if k in ("null", "cmp", "bool", "eq") else ""
     if k == "null":
-        return f"{rcol(c[1])} is {'' if c[2] else 'not '}null"
+        return f"{col} is {'' if c[2] else 'not '}null"
     if k == "cmp":
-        return f"{rcol(c[1])} {c[2]} {lit(c[3])}"
+        return f"{col} {c[2]} {lit(c[3])}"
     if k == "bool":
-        return f"{rcol(c[1])} = {'true' if c[2] else 'false'}"
+        return f"{col} = {'true' if c[2] else 'false'}"
     if k == "eq":
-        return f"{rcol(c[1])} = {lit(c[2])}"
+        return f"{col} = {lit(c[2])}"
     if k == "gate":
-        by = ", ".join(rcol(b) for b in c[3]) or "*"
-        return f"{c[1]}({rcol(c[2])}) by {by} {c[4]} {lit(c[5])}"
+        by = ", ".join(rcol(b, prefix) for b in c[3]) or "*"
+        return f"{c[1]}({rcol(c[2], prefix)}) by {by} {c[4]} {lit(c[5])}"
     if k == "not":
-        return f"not ({cond_text(c[1])})"
-    text = f"{cond_text(c[1])} {k} {cond_text(c[2])}"
+        return f"not ({cond_text(c[1], prefix=prefix)})"
+    text = f"{cond_text(c[1], prefix=prefix)} {k} {cond_text(c[2], prefix=prefix)}"
     return text if top else f"({text})"
 
 
@@ -200,18 +201,18 @@ def outer_target(rng, names, kinds, inner_keys, group):
     return ("agg", rng.choice(NUM_AGGS), rng.choice(nums), by)
 
 
-def target_text(t, group: list[str]) -> str:
+def target_text(t, group: list[str], prefix: str = "r") -> str:
     if t[0] == "rank":
-        over = f" over {rcol(group[0])}" if len(group) > 1 else ""
-        by = ", ".join(rcol(g) for g in group)
+        over = f" over {rcol(group[0], prefix)}" if len(group) > 1 else ""
+        by = ", ".join(rcol(g, prefix) for g in group)
         direction = "desc" if t[2] else "asc"
         return (
-            f"rank {rcol(group[-1])}{over} order by max({rcol(t[1])}) by {by} "
-            f"{direction} nulls last"
+            f"rank {rcol(group[-1], prefix)}{over} order by "
+            f"max({rcol(t[1], prefix)}) by {by} {direction} nulls last"
         )
-    text = f"{t[1]}({rcol(t[2])})"
+    text = f"{t[1]}({rcol(t[2], prefix)})"
     if t[3] is not None:
-        text += " by " + (", ".join(rcol(b) for b in t[3]) or "*")
+        text += " by " + (", ".join(rcol(b, prefix) for b in t[3]) or "*")
     return text
 
 
@@ -244,6 +245,15 @@ def rank_values(t, group_names: list[str], groups: dict) -> dict:
 
 
 def read_shape(rng, body, keys, names, rows):
+    text, _, out = read_select(rng, keys, names, rows)
+    return f"with r as {body};\n{text};", out
+
+
+def read_select(rng, keys, names, rows, prefix: str = "r", member=None, label="o"):
+    """A select reading rowset `prefix` (its columns `names`, its `rows`): the
+    select's text, its output names and its rows. `member`, a `(column,
+    values, negate, set text)` test against another rowset's column, is ANDed
+    into the WHERE. `label` prefixes the select's aliases."""
     kinds = {n: kind(n, rows, names) for n in names}
     table = [dict(zip(names, r)) for r in rows]
     group = rng.sample(names, min(len(names), rng.choice([0, 1, 1, 2])))
@@ -262,10 +272,12 @@ def read_shape(rng, body, keys, names, rows):
         if rng.random() < 0.5
         else None
     )
-    outputs = [rcol(g) for g in group] + [
-        f"{target_text(t, group)} as o{i}" for i, t in enumerate(targets)
+    outputs = [rcol(g, prefix) for g in group] + [
+        f"{target_text(t, group, prefix)} as {label}{i}" for i, t in enumerate(targets)
     ]
-    labels = [rcol(g) for g in group] + [f"o{i}" for i in range(len(targets))]
+    labels = [rcol(g, prefix) for g in group] + [
+        f"{label}{i}" for i in range(len(targets))
+    ]
     hv = None
     numeric = [
         i
@@ -280,18 +292,30 @@ def read_shape(rng, body, keys, names, rows):
         rng.shuffle(cols)
         order = [(i, rng.random() < 0.5, rng.random() < 0.5) for i in cols]
         limit = rng.choice([1, 2, 3])
-    q = f"with r as {body};\nselect " + ", ".join(outputs)
+    q = "select " + ", ".join(outputs)
+    tests = []
     if where:
-        q += " where " + cond_text(where, top=True)
+        top = member is None or where[0] != "or"
+        tests.append(cond_text(where, top=top, prefix=prefix))
+    if member:
+        neg = "not in" if member[2] else "in"
+        tests.append(f"{rcol(member[0], prefix)} {neg} {member[3]}")
+    if tests:
+        q += " where " + " and ".join(tests)
     if hv:
-        q += f" having o{hv[0]} {hv[1]} {lit(hv[2])}"
+        q += f" having {label}{hv[0]} {hv[1]} {lit(hv[2])}"
     if order:
         q += " order by " + ", ".join(
             f"{labels[i]} {'desc' if d else 'asc'} nulls {'first' if nf else 'last'}"
             for i, d, nf in order
         )
         q += f" limit {limit}"
-    kept = [r for r in table if where is None or cond_eval(where, r, table) is True]
+    kept = [
+        r
+        for r in table
+        if (where is None or cond_eval(where, r, table) is True)
+        and (member is None or (r[member[0]] in member[1]) != member[2])
+    ]
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r)
@@ -315,11 +339,17 @@ def read_shape(rng, body, keys, names, rows):
             values.append(agg_value(t[1], t[2], pool, keys))
         if hv is None or compare(hv[1], values[hv[0]], hv[2]) is True:
             out.append(key + tuple(values))
-    return q + ";", ordered(out, order, limit) if order else out
+    out_names = group + [f"{label}{i}" for i in range(len(targets))]
+    return q, out_names, ordered(out, order, limit) if order else out
 
 
 def member_shape(rng, seed, body, keys, names, rows):
     """A base select keeping the rows whose key is in a rowset column."""
+    made = member_select(rng, keys, names, rows)
+    return made and (f"with r as {body};\n{made[0]};", made[1])
+
+
+def member_select(rng, keys, names, rows, prefix: str = "r"):
     strs = [n for n in names if kind(n, rows, names) == "str" or n in keys]
     strs = [n for n in strs if n not in ("tall", "big")]
     if not strs:
@@ -333,15 +363,15 @@ def member_shape(rng, seed, body, keys, names, rows):
     agg = rng.choice(["count", "sum", "max"])
     arg = {"count": "tree_id", "sum": "height", "max": "height"}[agg]
     q = (
-        f"with r as {body};\nselect {', '.join(group)}, {agg}({arg}) as o0 "
-        f"where {base} {'not in' if negate else 'in'} r.{column}"
+        f"select {', '.join(group)}, {agg}({arg}) as o0 "
+        f"where {base} {'not in' if negate else 'in'} {rcol(column, prefix)}"
     )
     kept = [r for r in ROWS3 if (r[base] in values) != negate]
     groups: dict[tuple, list] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r[arg])
     out = [key + (aggregate(agg, v),) for key, v in groups.items()]
-    return q + ";", out
+    return q, out
 
 
 def shape7(seed: int) -> tuple[str, list[tuple]]:

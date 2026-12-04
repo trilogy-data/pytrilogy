@@ -324,6 +324,11 @@ def rowset_to_concepts_v2(
         if x.purpose == Purpose.METRIC and not x.keys and x.grain.components:
             x.keys = set(x.grain.components) - {x.address}
             x.granularity = Granularity.MULTI_ROW
+        # A column of the rowset's identity (`r.v0` grouped by `s`) is no value
+        # of its sibling columns: it is a dimension of the rowset's rows.
+        if x.purpose == Purpose.METRIC and x.address in rowset_grain:
+            x.purpose = Purpose.PROPERTY
+            x.keys = set()
     return RowsetConceptResult(
         concepts=pre_output,
         alias_updates=alias_updates,
