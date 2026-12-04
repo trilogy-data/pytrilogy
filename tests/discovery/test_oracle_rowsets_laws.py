@@ -363,12 +363,15 @@ MODELS = ("base", "summary")
 # over a one-row parent read a column it lacked, a folded aggregate showed a
 # column its child hid, `max(x) - max(x) by k` claimed `k` determined it, a
 # FINAL gate read off its own group, a hoist dropped an ORDER BY's side, a
-# filter under the body's WHERE lost its alias (each on main)
+# filter under the body's WHERE lost its alias (each on main); 0.3.562: a
+# window over a select-grain aggregate claimed its partition's grain, a dedup
+# folded into a group over a product of aggregates (each on main)
 FOUND_SEEDS: list[int] = [
     *(2995, 822, 1258, 1262, 1294, 1542, 1654, 1810, 2573),
     *(3013, 3506, 4546, 5910, 10738, 11907),
     *(4394, 8574, 9747, 13499, 13593, 16129, 17959, 19359, 19402),
     *(28839, 31807, 32567, 37020, 43144, 44603),
+    *(73053, 86962),
 ]
 # each fails on main too: 1210 is the `windows` seed it wraps
 OPEN: dict[tuple[int, str], str | None] = {

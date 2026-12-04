@@ -3664,10 +3664,8 @@ auto by_item  <- sum(v) by iid;
 
 
 def test_order_by_constant_across_aggregate_ctes():
-    # A constant select column ordered by, in a multi-aggregate-CTE plan, must
-    # reference the materialized CTE column in ORDER BY rather than re-emitting
-    # the bind parameter (which DuckDB rejects: "Parameter not supported in
-    # ORDER BY clause"). The literal is still parameterized where it's defined.
+    # A constant orders nothing, so ORDER BY drops it rather than re-emitting
+    # the bind parameter (DuckDB: "Parameter not supported in ORDER BY clause").
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
     executor.parse_text(_ORDER_BY_CONSTANT_SCHEMA)
     text = """select 'store' as channel, sid, by_store, by_item
@@ -3675,7 +3673,7 @@ order by channel asc, sid asc nulls first;"""
     sql = executor.generate_sql(text)[-1]
     order_by = sql.split("ORDER BY")[-1]
     assert "$1" not in order_by and ":channel" not in order_by, sql
-    assert '"channel"' in order_by, sql
+    assert '"sid"' in order_by, sql
     rows = executor.execute_text(text)[0].fetchall()
     assert all(r.channel == "store" for r in rows)
     assert [r.sid for r in rows] == sorted(r.sid for r in rows)

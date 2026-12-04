@@ -446,6 +446,16 @@ def _is_build_row_tuple(x: Any) -> bool:
     return isinstance(x, BuildFunction) and x.operator == FunctionType.ROW_TUPLE
 
 
+def _constant_column(c: BuildConcept) -> bool:
+    """A constant, a rowset's column of one, or a scalar over constants."""
+    while isinstance(c.lineage, BuildRowsetItem):
+        c = c.lineage.content
+    if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
+        args = c.lineage.rendered_concept_arguments
+        return bool(args) and all(_constant_column(a) for a in args)
+    return c.derivation == Derivation.CONSTANT
+
+
 # Datatypes whose CONSTANT values can be inlined into SQL without
 # parameterisation. INTEGER / BOOL round-trip cleanly through engine
 # parsing; FLOAT is excluded because DuckDB parses dotted literals as
@@ -1563,6 +1573,16 @@ class BaseDialect:
 
     def render_null_flag(self, rendered: str) -> str:
         return f"CASE WHEN {rendered} IS NULL THEN 1 ELSE 0 END"
+
+    def render_order_by(self, cte: CTE | UnionCTE) -> list[str] | None:
+        """The ORDER BY items, less any constant: it orders nothing, and a
+        bare integer renders as a column position."""
+        items = [
+            i
+            for i in (cte.order_by.items if cte.order_by else [])
+            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr))
+        ]
+        return [self.render_order_item(i, cte) for i in items] or None
 
     def render_order_item(
         self,
@@ -3011,7 +3031,7 @@ class BaseDialect:
             return []
         if not cte.output_columns:
             return []
-        if all(c.derivation == Derivation.CONSTANT for c in cte.output_columns):
+        if all(_constant_column(c) for c in cte.output_columns):
             return ["1"]
         return []
 
@@ -3099,9 +3119,7 @@ class BaseDialect:
                     for child in cte.internal_ctes
                 ]
             )
-            if cte.order_by:
-
-                ordering = [self.render_order_item(i, cte) for i in cte.order_by.items]
+            if ordering := self.render_order_by(cte):
                 base_statement += "\nORDER BY " + ",".join(ordering)
             return CompiledCTE(name=cte.name, statement=base_statement)
         elif isinstance(cte, RecursiveCTE):
@@ -3266,11 +3284,7 @@ class BaseDialect:
                 where=rendered_where,
                 having=rendered_having,
                 qualify=rendered_qualify,
-                order_by=(
-                    [self.render_order_item(i, cte) for i in cte.order_by.items]
-                    if cte.order_by
-                    else None
-                ),
+                order_by=self.render_order_by(cte),
                 group_by=group_by,
             ),
         )

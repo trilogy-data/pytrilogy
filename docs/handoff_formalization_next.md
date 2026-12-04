@@ -13,15 +13,16 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.561.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.562.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000 and `rowsets` (one
-of those selects as `with r as <select>`, read back as a table) to 48,000;
+of those selects as `with r as <select>`, read back as a table) to 96,000;
 the PR of each round holds its sweep totals. `filters` and `windows` are nearly
-spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 5
-failing queries of 96,000 in 0-48,000 at 0.3.561 (35 on main): 1210 and 8628
-(the inner select's own) and 29554 (the harness), so sweep it on.
+spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 16
+failing queries of 192,000 in 0-96,000 at 0.3.562 (19 on main), nearly all the
+inner select's own or the harness (below), so it is nearly spent too: the next
+round should widen the generator (constant bodies, rowsets over rowsets).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1014,19 +1015,20 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 `compositions` or `expressions` select (`shape7`), so a failure is first a
 question of whether the inner select alone is right: run it bare.
 
-- Efficiency, first: a set in a rowset body's HAVING is planned under the
-  body's WHERE by its own search (`condition_sources._kept_feeder`), so it
-  scans again what the body scanned: +376 joins and +73 scans over 24,000
-  queries (266, 626, 2102). Reading it off the body's own WHERE-filtered
-  rows, as the group graph does for a bare select, would retire them.
+- 73345 raises (`r` not in a CTE): it needs, together, the nested-aggregate
+  column `count(max(height) by city, species, tree_form) - max(height)`, an OR
+  of `min(height) by city, species <= 8` with a negated set, and a read
+  `where tree_form in r.tree_form`. Drop any one and it plans.
+- 54171, 68226, 73510, 74039 and 75995 fail in the select they wrap (54171:
+  a keyless join under `filters`); run each bare and file it under its family.
 - 29554 is the harness, not the planner: the oracle averages inner rows
   already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
   `avg` over a rowset's `avg` column differs at the 6th decimal. Round only
   at the comparison; that changes every family's cached records, so re-sweep.
-- `with r as select 0 as v0, city where city = 'A'; select r.v0;` returns
-  four rows of 0 (main too): `merge_irrelevant_group_by` and
-  `merge_aggregate` fold the dedup of a constant column away. The generator
-  writes no such body yet.
+- `filters` 96629 is still wrong on main's nightly records beside the leads
+  in area 4b; reduce it first.
+- Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
+  suite, not the generator); the generator still writes none.
 - A constant-only select resolves to the constant dataset
   (`SelectNode._resolve`); 0.3.561 keeps it off that path under a limit or a
   filtering parent. Any other node that resolves constants that way (a
