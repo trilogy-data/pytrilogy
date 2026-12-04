@@ -885,6 +885,7 @@ def create_executor(
         chart_theme=config.report_theme,
         datasource_transform=datasource_transform_from_active(PathlibPath(directory)),
         query_timeout=query_timeout,
+        parquet_options=config.parquet,
     )
     if config.startup_sql:
         for script in config.startup_sql:

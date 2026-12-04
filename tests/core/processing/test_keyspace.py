@@ -754,3 +754,38 @@ def test_nested_rowset_witness_is_computed_once(monkeypatch):
     executor.generate_sql("select r6.id, r6.v;")
     calls = [call.args[0].name for call in witness.call_args_list]
     assert sorted(calls) == sorted(set(calls))
+
+
+PEER_MODELS = """
+key model_code string;
+property model_code.model_maker string;
+property model_code.seats int;
+datasource aircraft_model (model_code: ~model_code, model_maker, seats)
+grain (model_code) address aircraft_model;
+key aircraft_id int;
+unique property aircraft_id.tail_num string;
+key id int;
+datasource flight (id, tail_num) grain (id) address flight;
+datasource aircraft (aircraft_id, tail_num, model_code: ~model_code)
+grain (aircraft_id) address aircraft;
+"""
+
+
+def test_a_peer_bound_key_is_a_region_where_a_grouping_is_absent_on_it():
+    """Every binding of `model_code` is `~`: a model only the model table
+    names is a member no flight reaches, and the per-flight value is absent
+    on it."""
+    keyspace = _keyspace(
+        PEER_MODELS, "select model_maker, sum(group(seats) by id) as s;"
+    )
+    (extension,) = _extensions(keyspace)
+    assert extension.present == frozenset({"local.model_code"})
+    assert extension.spans == frozenset({"local.model_code"})
+    assert "aircraft_model" in extension.witnesses
+
+
+def test_a_peer_bound_key_is_no_region_without_a_grouping():
+    """With no per-row grouping the join's own padding shows the model's
+    members: no region, and the plan keeps its shape."""
+    keyspace = _keyspace(PEER_MODELS, "select model_maker, count(id) as n;")
+    assert not _extensions(keyspace)

@@ -1370,6 +1370,7 @@ def plan_final_join(
         pairings = tuple(
             _keyed_on_held(p, columns, carries, pins, environment) for p in pairings
         )
+    pairings = tuple(_keyed_apart(p, environment) for p in pairings)
     plan = JoinPlan(
         contributors,
         pins,
@@ -1386,6 +1387,28 @@ def plan_final_join(
         ),
     )
     return _without_bridged_blends(plan, attrs, environment).with_split(split)
+
+
+def _keyed_apart(pairing: Pairing, environment: BuildEnvironment) -> Pairing:
+    """An implied key present on a live region a key of the pairing is absent
+    on: the absent key is padding there, which determines nothing, so the
+    region's rows are told apart by the key present (the aircraft-less model,
+    `model_code` beside a padded `tail_num`)."""
+    if not pairing.implied:
+        return pairing
+    keyspace = environment.span_scope.keyspace
+    requested = keyspace.regions[0].present if keyspace.regions else frozenset()
+    promoted = frozenset(
+        key
+        for region in keyspace.live_regions
+        if region.spans and pairing.keys & (requested - region.present)
+        for key in pairing.implied & region.present
+    )
+    if not promoted:
+        return pairing
+    return replace(
+        pairing, keys=pairing.keys | promoted, implied=pairing.implied - promoted
+    )
 
 
 def _keyed_on_held(

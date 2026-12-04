@@ -250,35 +250,7 @@ def _with_aircraftless_model(text: str) -> str:
     )
 
 
-# wrong on main too, beside `max(seats)` with a NULL in the key: the
-# aircraft-less model shows twice (its extension row, and a padded row with no
-# `max(seats)`), or flight groups the model's row shares no key with drop out
-TWICE_PADDED = {220, 318, 387, 393, 510, 526}
-FLIGHTS_DROPPED = {31, 240, 370, 459}
-# both the model table and every aircraft source bind `model_code` `~`: no
-# region holds a model only one of them names, so the per-flight values read
-# its padding (the peer-binding lead of the handoff, section 5)
-PEER_BOUND_TAIL = {
-    15, 28, 30, 45, 49, 75, 80, 149, 160, 188, 241, 303, 329, 403, 415, 421, 434, 436,
-    440, 446, 462, 469, 496, 500, 506, 519, 528, 591,
-}  # fmt: skip
-PEER_BOUND_MODEL = {
-    15, 28, 30, 45, 75, 80, 124, 149, 160, 173, 188, 230, 241, 287, 303, 329, 403, 415,
-    421, 434, 436, 440, 445, 446, 462, 469, 496, 499, 500, 506, 516, 519, 528, 591,
-}  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    "seed",
-    [
-        (
-            pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in TWICE_PADDED | FLIGHTS_DROPPED
-            else s
-        )
-        for s in range(SEEDS)
-    ],
-)
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_an_aircraftless_model_adds_no_flight_values(seed: int):
     """With a model no aircraft flies, every flight group keeps its own values:
     the per-flight sum and the count read the flights, never the model's
@@ -300,17 +272,7 @@ def _with_unflown_tail(text: str) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    "seed",
-    [
-        (
-            pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in PEER_BOUND_TAIL
-            else s
-        )
-        for s in range(SEEDS)
-    ],
-)
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_an_unflown_tail_adds_no_flight_values(seed: int):
     """With a tail no flight names, the per-flight values are the flights':
     the aircraft's padded row is the tail's extension row, which no region
@@ -333,12 +295,19 @@ def _aircraft_bind_models_partially(seed: int) -> bool:
     return not re.search(r"model_code: \??model_code\)", text)
 
 
+# wrong on main too: where every binding of `model_code` is `~` and no
+# `group ... by` reads it, the keyspace has no region for the unaircrafted
+# model, so each aggregate's input pads its own copy of the model's row and
+# FINAL pairs the two on a `tail_num` absent on both
+UNREGIONED_TWICE_PADDED = {526}
+
+
 @pytest.mark.parametrize(
     "seed",
     [
         (
             pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in TWICE_PADDED | PEER_BOUND_MODEL
+            if s in UNREGIONED_TWICE_PADDED
             else s
         )
         for s in range(SEEDS)
@@ -368,8 +337,11 @@ def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> None:
         shown[key].append(dict(zip(measures, row[len(attrs) :])))
     for key, values in shown.items():
         own = dict(zip(measures, flights[key][len(attrs) :])) if key in flights else {}
-        solid = [v for v in values if key in flights and _same_flights(v, own)]
-        rest = [v for v in values if not (key in flights and _same_flights(v, own))]
+        alike = [v for v in values if key in flights and _same_flights(v, own)]
+        # an extension row whose `n` and `s` read as the flights' own (a NULL
+        # sum beside a NULL key) is told apart by `max(seats)`
+        solid = [v for v in alike if v == own][:1] or alike[:1]
+        rest = [v for v in values if not any(v is x for x in solid)]
         assert all(_is_extension(v) for v in rest), (select, key, values)
         assert len(solid) == (key in flights), (select, key, values)
         assert not (rest and solid) or None in key, (select, key, values)

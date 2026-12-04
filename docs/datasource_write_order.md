@@ -36,9 +36,31 @@ file `usbos_tree_browser.parquet`;
   format accepts its own keys (`STORAGE_OPTIONS` in
   `trilogy/core/models/datasource.py`). A key the target's format does not
   accept, or a value of the wrong type, is a parse error, never silently
-  dropped. For now there is one: parquet `row_group_size` (int), passed to
-  DuckDB's `COPY` as `ROW_GROUP_SIZE`. DuckDB fills row groups in whole
-  2048-row vectors, so a size that is not a multiple of 2048 is rounded up.
+  dropped. Parquet accepts DuckDB's own `COPY` option names:
+  - `row_group_size` (int). DuckDB fills row groups in whole 2048-row
+    vectors, so a size that is not a multiple of 2048 is rounded up.
+  - `parquet_version` (`'v1'` | `'v2'`). `v2` writes v2 data pages with the
+    newer encodings (`DELTA_BINARY_PACKED` etc.): smaller files that older
+    readers may not open. DuckDB's default is `v1`.
+  - `compression` (`'uncompressed'`, `'snappy'` (default), `'gzip'`, `'zstd'`,
+    `'brotli'`, `'lz4'`, `'lz4_raw'`) and `compression_level` (int, for codecs
+    that take one, e.g. zstd).
+
+  A dialect with no `COPY` to a file writes parquet with pyarrow, which gets
+  the same options translated (`parquet_version` becomes
+  `data_page_version`).
+
+  Project-wide defaults for these go in a `[parquet]` section of
+  `trilogy.toml`, with the same keys. They apply to every parquet write,
+  including a plain `copy into parquet`, and a datasource's own `storage`
+  overrides them key by key. Unlike `storage`, they are not part of a
+  datasource's fingerprint, so changing them does not trigger a rebuild.
+
+  ```toml
+  [parquet]
+  parquet_version = "v2"
+  compression = "zstd"
+  ```
 
 Both are inherited through `extends` like `grain`: a child that declares its
 own replaces the inherited one as a whole.

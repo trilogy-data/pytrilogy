@@ -4667,6 +4667,143 @@ election, not the padded fallback.
       already did. Five oracle-law plans re-pair the same keys (+18 to +22
       characters).
 
+61. **A model only peer bindings name is a region's row (landed; seam 1's
+    seventh measured slice, and seam 60's lead).**
+    - **A peer key's domain is its bindings together.** Where every source
+      binding a key binds it `~` (the model table and every aircraft source
+      `~model_code`), no source holds the whole domain: a model only the model
+      table names is a member, as is one only the aircraft name. The keyspace
+      read the model table's own `~` as "holds only some of its own rows"
+      (`_extension_spans`), which is right beside a complete binder (`notes`
+      beside `customers`: a completion, not a region) and wrong where there
+      is none. A witness's `~` on a peer key (`_peer_bound`) no longer keeps
+      it out of a region of its own.
+    - **Only where a grouping reads it.** Seam 60 tried the same rule
+      unconditionally: the README's `select aircraft.model.name, count` went
+      from 3 CTEs to 5 and about a hundred dimension-chain plans grew. The
+      region is now built only where some `group ... by` value of the
+      statement is absent on its rows (`_absent_grouping`, the keyspace's
+      view of what `absent_spans` asks per group). Without one, the join's
+      own padding (`aircraft FULL model`) already shows the members, and no
+      reader groups it. `test_a_peer_bound_key_is_no_region_without_a_grouping`
+      pins the gate, its sibling the region.
+    - **A lookup through a whole unique property, into a peer binder.** Seam
+      60 let a lookup enter a source through a unique property only where the
+      row holds it `~`. Where the flights hold `tail_num` whole and the
+      aircraft (grain `aircraft_id`) bind the peer key, no source carried a
+      flight's model, so no larger region blocked the model table's rows and
+      the region was never built (law seed 15, and the unit pins'
+      shape). `_entry` now also enters a source that binds a peer key `~`:
+      the lookup is the only path carrying that key onto the flights. Three
+      plain-law draws without a per-flight value move with it (seeds 33, 97,
+      224: −46, +172 and −6 characters, rows unchanged); nothing outside the
+      law does.
+    - **The laws.** `PEER_BOUND_TAIL` (28 strict xfails of the unflown tail
+      law) and `PEER_BOUND_MODEL` (34 of the unaircrafted model law) are gone:
+      every one passes. `test_a_model_every_binding_holds_partially_is_an_
+      extension_row` (both bindings, `~` and `~?`) passes. What fails is
+      what `main` fails: `TWICE_PADDED` and `FLIGHTS_DROPPED` (re-traced
+      below).
+    - **What it moves.** Suite: 57,730 passed (`main` 57,665, with 64 fewer
+      xfails); the 17 failures are `main`'s (credential-bound). Fuzzer
+      540/540. SQL capture under `-n 4`: 788 keys move, 161 of them in
+      size. Every one of those is a law draw or a unit pin of this shape:
+      51 dimension-chain plans (44 larger, 7 smaller, +30,486 characters,
+      +61 CTEs), 48 of them peer-bound draws selecting the per-flight sum,
+      where the model's region is in play now; the same 51 draws in the
+      unaircrafted model law, and 51 in the unflown tail law (+40,106). The
+      unit pins of `test_unentitied_extension_rows.py` grow by the region
+      domain (+2 or +3 CTEs). Two oracle-spelling plans get smaller (−2 and
+      −22 characters); the `tests/scripts` moves are the known-noisy ones.
+      No benchmark plan (`zquery*.log`) moves.
+      `test_a_narrowed_merge_lets_its_consumer_narrow_the_merge_it_joins`
+      pinned a narrowing on the peer shape (no FULL anywhere); with the
+      model's region in play its plan pads it, as `main` already does when
+      the model table binds `model_code` whole. Its fixture now binds the
+      aircraft's `model_code` whole, which keeps the narrowing it pins
+      (`main` plans the same joins, reordered).
+    - **The leads re-traced.** `TWICE_PADDED` (seed 220): FINAL already
+      permits `model_code` beside `tail_num` (`Pairing.implied`), and
+      promoting it to a pairing key wherever a key is absent on a live
+      region reaches resolve, but the first FINAL join pairs `tail_num` on
+      plain `=`, and `reduce_concept_pairs` prunes `model_code` as
+      FD-implied. The model's two copies never meet. The pair modifiers need
+      to read a region a pairing key is absent on as that key's padding.
+      `FLIGHTS_DROPPED` (seed 240) is a planner defect (it reproduces with
+      every optimizer rule off): the `max(seats)` input joins the flights
+      INNER to the model table on a `~?` key, losing the value-NULL models,
+      and FINAL then reads the max group as covering the count group
+      (`JoinFacts.covered`) and joins it INNER.
+
+62. **An extension row pairs on the key present on it; a padded left never
+    speaks for an unpadded one (landed; seam 1's eighth measured slice, and
+    seam 61's two leads).**
+    - **`FLIGHTS_DROPPED` was one step further down than traced.** With every
+      optimizer rule off, FINAL right-joins the model table onto the
+      `max(seats)` groups (keeping the groups of the modelless tail and the
+      tailless flight), then joins the count on `model_code` and `tail_num`.
+      Both earlier sides carry `model_code`, and the first join equated them
+      (`_Agreement`), so `reduce_concept_pairs` kept one pair, the first in
+      input order: the model table's. That column is padding on the rows the
+      RIGHT join kept, and the INNER equality rejected them.
+      `narrow_joins_read_by_inner` then narrowed the RIGHT to INNER, and the
+      consumer proofs (`force_domain_sides`) narrowed the `max(seats)` input's
+      own join to the model table. The handoff had read that last INNER as
+      the cause. A left that an earlier join of the merge pads now comes after
+      the other lefts holding the key (`_padded_before`), so the unpadded one
+      speaks for both. Agreement still holds where both are present, so no
+      row moves.
+    - **`TWICE_PADDED`: FINAL pairs a region's row on the keys present on
+      it.** FINAL paired the count, the model attributes and `max(seats)` on
+      `tail_num`. That key determines `model_code` on every flight row
+      (`Pairing.implied`), but it is absent on the unflown model's row. So the
+      model's row showed twice (its count side and its `max(seats)` side never
+      met), and null-safe pairing gave the tailless flight the model's
+      attributes. A key the pairing implies is promoted to a key wherever a
+      live extension region holds it and lacks a pairing key
+      (`join_plan._keyed_apart`). The absent key then pairs null-safely where
+      both sides pad it for one span and the region holds another key of the
+      join (`_padded_alike`, `JoinFacts.absent_beside`). FD pruning keeps
+      `model_code`, because a null-safe pair vouches for nothing. Each of the
+      three rules is load-bearing: ablated alone, its pin in
+      `test_aircraftless_model_pairing.py` fails (both pins are red on
+      `main`).
+    - **The laws.** `TWICE_PADDED` (6 seeds in each of two laws) and
+      `FLIGHTS_DROPPED` (4) are gone. Two of those seeds (393 in both laws)
+      were the law misreading a correct answer: an extension row whose NULL
+      sum beside a NULL key reads like the flights' own NULL group. Their
+      `max(seats)` now tells them apart (`_assert_flight_values`). One
+      draw is left, `UNREGIONED_TWICE_PADDED` (526 of the unaircrafted-model
+      law). Every binding of `model_code` is `~` there, and no `group ... by`
+      reads it, so seam 61's gate builds no region and nothing says the two
+      padded copies are one row. Widening the gate to split aggregates
+      passes 526, if two other changes come with it:
+      - the gate reads aggregate arguments, not their `by` keys;
+      - FINAL tests absence by `defined_on`, since `tail_num` is no entity
+        there.
+
+      But the wider gate re-plans the seed-220 pin, and the tailless flight's
+      group drops out. Left as a lead (handoff).
+    - **Also fixed: a broken merge on `main`.** Seams 61 and the plan-trace
+      catch-up (#1186) both added `RegionTrace.witness_spans`, and `main`
+      kept both, which is a `SyntaxError` on import of `plan_trace_model`.
+      One field, defaulted, is kept.
+    - **What it moves.** Suite: 57,844 passed; the 17 failures are `main`'s
+      (credential-bound). `main` itself fails 20 files at collection on the
+      broken merge above. Fuzzer 540/540. The corpus (tpc-ds, its
+      aggregates, tpc-h included) moves 0 statements. SQL capture under
+      `-n 4`: 6,580 keys move. Normalized for temp names, column and
+      ON-pair order, ports and hashes, 54 plans move:
+      - **48 dimension-chain law draws.** Each is larger (+6,410 characters,
+        no CTE or join added). FINAL pairs `model_code` beside `tail_num`
+        (35 pairs) and pairs the absent key null-safely (60 pairs). 40 are
+        extension-row draws; 8 are plain-law draws whose keyspace has the
+        unflown tail's region, and their rows are unchanged.
+      - **6 oracle and gate plans** project or group one `tree_form` fewer
+        or more (−72 to +22 characters).
+        `test_padded_population_gate`'s pair moves both ways, which reads
+        as the known GROUP BY flapping under xdist.
+
 ## Gate used
 
 ```
