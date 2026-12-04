@@ -566,6 +566,11 @@ theme = "inter"
 - `[agent]` — defaults for `trilogy agent` and AI-assisted features. `provider`
   + `model` are the LLM defaults; `api_key_env` overrides which env var the
   API key is read from (defaults below).
+- `[parquet]` — defaults for every parquet file trilogy writes (builds and
+  `copy into`): `parquet_version` (`"v1"`/`"v2"`), `compression`
+  (`snappy`, `zstd`, `gzip`, `brotli`, `lz4`, `lz4_raw`, `uncompressed`),
+  `compression_level`, `row_group_size`. A datasource's own
+  `storage (...)` clause takes the same keys and wins key by key.
 - `[report]` — rendering defaults. `theme` names the visual theme applied by
   `trilogy render` and chart `copy into` exports; overridable per invocation
   with `--theme` / `copy (theme='...')`.
