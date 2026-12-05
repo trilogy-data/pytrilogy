@@ -1500,6 +1500,15 @@ def gather_non_null_proofs(cond: BoolExpr) -> set[str]:
     return _proves_non_null(cond, between=True)
 
 
+def padding_disjuncts(atom: BoolExpr) -> list[set[str]]:
+    """An AND atom as the columns each of its disjuncts forces non-null: one
+    set for a plain atom, none when some disjunct forces nothing."""
+    if proof := gather_non_null_proofs(atom):
+        return [proof]
+    groups = gather_or_groups(atom)
+    return groups[0] if groups else []
+
+
 def gather_or_groups(cond: BoolExpr) -> list[list[set[str]]]:
     """Per-OR-atom disjunct proof sets, for side-level (not concept-level)
     proofs. ``(a.x = 1 OR a.y = 2)`` proves no single concept non-null, but

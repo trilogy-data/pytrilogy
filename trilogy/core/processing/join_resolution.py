@@ -2009,7 +2009,7 @@ def merge_partial_addresses(
 ) -> set[str]:
     """Output addresses a merge binds partially, from its sides' own stamps
     and the resolved join types. A fully preserved side binding the address
-    complete makes it complete (the merge coalesces every present member);
+    (or a pseudonym of it) complete makes it complete (the merge coalesces every present member);
     with no such side the rows come from the matched intersection, so any
     partial binding keeps the address partial."""
     preserved = preserved_sources(datasets, joins)
@@ -2030,10 +2030,13 @@ def merge_partial_addresses(
     out: set[str] = set()
     for concept in outputs:
         address = concept.address
+        # a side binding a pseudonym binds the address: a `subset join`'s
+        # handle renders off the superset side's column
+        names = {address} | set(concept.pseudonyms)
         sides = [
-            (kept, address in partial)
+            (kept, not (output - partial) & names)
             for kept, output, partial in bound
-            if address in output
+            if output & names
         ]
         if not sides:
             continue

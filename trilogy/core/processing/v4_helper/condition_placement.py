@@ -1700,12 +1700,25 @@ def _grouping_barrier_host(
         bucket = buckets.get(gid)
         if bucket is None or bucket.derivation not in _EMITS_GROUP_BY:
             continue
+        # a WHERE aggregate's input reads every row, whatever the WHERE keeps
+        if bucket.depth_label in NESTED_DEPTHS:
+            continue
         if row_inputs <= set(bucket.grain_components):
             continue
         ancestors = nx.ancestors(group_graph, gid)
         if all(host in ancestors for host in dropped_hosts):
             return gid
     return None
+
+
+def _reaches_final_past(
+    barrier: str, hosts: list[str], group_graph: nx.DiGraph
+) -> bool:
+    """Some of `hosts` reaches FINAL by a path that avoids `barrier`."""
+    if FINAL_NODE_ID not in group_graph:
+        return False
+    rest = group_graph.subgraph(n for n in group_graph if n != barrier)
+    return any(nx.has_path(rest, host, FINAL_NODE_ID) for host in hosts)
 
 
 def _movable_row_inputs(
@@ -2274,10 +2287,23 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # under-counting. The barrier group is where both probes
         # still exist as raw columns, pre-aggregation: host there.
         if (dropped_rowset_host or not candidates) and barrier is not None:
+            # a boundary showing an output that reaches FINAL past the barrier
+            # (two joined rowsets beside a `by *` total over them) brings FINAL
+            # rows the barrier never filtered
+            shown = {c.address for c in mandatory_list}
+            past = _reaches_final_past(
+                barrier,
+                [
+                    h
+                    for h in dropped_hosts
+                    if h in buckets and shown & set(buckets[h].primary_members)
+                ],
+                group_graph,
+            )
             return [
                 ConditionPlacement(
                     atom=atom,
-                    group_ids=(barrier,),
+                    group_ids=(barrier, FINAL_NODE_ID) if past else (barrier,),
                     reason=PlacementReason.UPSTREAM_MOST,
                 )
             ]
