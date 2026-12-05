@@ -9,7 +9,7 @@ assignees: ''
 
 ## Description
 
-Please provide a description of the problem.
+Please provide a description of the problem. To report a security vulnerability, follow [SECURITY.md](https://github.com/trilogy-data/pytrilogy/blob/main/SECURITY.md) instead - do not post details here.
 
 ## Expected Behaviour
 
@@ -35,5 +35,4 @@ Please provide the version number where this issue was encountered.
 
 ## Checklist
 
-<!-- TODO: Update the link below to point to your project's contributing guidelines -->
 - [ ] I have verified this does not duplicate an existing issue
