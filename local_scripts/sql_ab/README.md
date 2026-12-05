@@ -159,46 +159,25 @@ TWINS_CENSUS=/tmp/tw.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p t
 `domain_kind_plugin.py` records, per test, each region domain the planner
 decides (`region_domains.DomainKind`, with the note of a PADDED one) and each
 extent election, marking a span `domain` when a region domain owns it, `leaf`
-when the group a bucketless domain names owns it (seam 63), and `ranked` when
-the election's ranking picked its owner (seam 1).
+when the group a bucketless domain names owns it (seam 63), and `elected` when
+one of the election's other rules named its owner (seam 1).
 
 ```bash
 DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p domain_kind_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
-`election_census_plugin.py` takes the ranked spans further (seam 55): the
-shape of each (a region with rows of its own, a region a completion keeps, a
-base-region completion), and which steps of the order
-(`extent_ownership.ELECTION_STEPS`) move its owner when each is dropped alone,
-and whether reversing the id's order does (`reversed_id`). A step no election
-moves decides no plan; one that moves an election still needs a SQL A/B. Each
-record also lists the ranked spans no exposing group is downstream of every
-other exposer for (`without_a_downstream_exposer`), and for each the
-incomparable exposers at the top (`incomparable`: derivation, depth, members
-held, how many exposers each reads, which one won). Since seam 58 the order is
-a partial order (inclusion, never a count), so these are the ties the later
-steps break.
+`election_census_plugin.py` records, per election, which rule named each
+elected span's owner: where a completion's partial source joins (`joined`,
+seam 64), the exposer reading every other (`sunk`, seam 65), or where the
+copies its ROOT exposers pad meet (`met`, seam 66). Since seam 66 nothing is
+ranked: a span none of them names has no owner and each branch pads it. Each
+record lists those `unowned` spans with their shape (a region with rows of its
+own, a region a completion keeps, a base-region completion) and every
+exposer's derivation, root reason and depth, the shapes a new rule would have
+to name.
 
 ```bash
 ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p election_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
-```
-
-`leaf_census_plugin.py` lists each span of a bucketless region domain
-(ROW_STREAM, BOUNDARY, RELATION, PADDED) the election still ranks, with its
-kind and every exposer's derivation and root reason: the shapes a region leaf
-does not name yet (seam 63).
-
-```bash
-LEAF_CENSUS=/tmp/leaf.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p leaf_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
-```
-
-`rank_shape_plugin.py` sorts every ranked span by the regions keeping it
-apart: whether each has rows of its own, whether another live region shares
-its spans (`twin`), and the domain kind each region got (`none` where no
-scope gave it one), with the owner and every exposer (seam 65).
-
-```bash
-RANK_SHAPE=/tmp/rs.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p rank_shape_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
 ## Collapse census

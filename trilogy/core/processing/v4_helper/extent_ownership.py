@@ -26,11 +26,13 @@ completion-kept span, and a span only lookups expose is padded nowhere
 (`ExtentOwnership.unpadded`): FINAL joins the partial source onto rows that
 already hold every member. A span one exposer reads every other of is owned by
 that sink (`_sink`): its rows reach it once, and every exposer is an ancestor
-that may pad on the way. A partial order (`_ExposerOrder`: most downstream in
-the exposers' own order, then the statement's own row stream; a group exposing
-every span takes them all) elects an owner for every other demanded span: a
-region whose domain names no such group (RELATION, PADDED), and a
-completion-kept span none of those rules names. A base-region completion alone
+that may pad on the way. Any other demanded span (a region whose domain names
+no group, RELATION or PADDED or none, and a completion-kept span no rule above
+names) is owned where its sources meet (`_meet`): the first exposer reading
+every ROOT exposer of the span, each of which pads its own copy of the
+region's rows. Where no one exposer is that meet (two row streams nothing
+reads together), the span has no owner and each branch pads it, as for a span
+no group exposes. Nothing is ranked. A base-region completion alone
 (`Keyspace.base_only_completes`: returns beside lines) has no owner: its
 padding keeps rows every branch already holds, so each branch pads it. It is
 the same judgment ``_cover_groups_for_mandatory`` applies to already-built
@@ -41,8 +43,7 @@ dangling at render time.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
@@ -58,7 +59,6 @@ from trilogy.core.processing.condition_utility import concepts_implied_non_null
 
 from .constants import (
     FINAL_NODE_ID,
-    NESTED_DEPTHS,
     ROW_STREAM_DERIVATIONS,
 )
 from .models import DomainKind, ExtentOwnership, GroupAttrs, RootReason
@@ -110,7 +110,7 @@ def elect_extent_owners(
         *leaves,
     ]
 
-    order = _ExposerOrder.of(group_graph, attrs, exposes)
+    reads = _exposer_reads(group_graph, exposes)
 
     # Only a span some group actually delivers can be routed. One nobody
     # exposes (a transitive dimension's key reached purely through a join)
@@ -149,7 +149,7 @@ def elect_extent_owners(
     owner_by_span = {
         span: owner
         for span in sorted(elected & keyspace.completion_kept_spans)
-        if (owner := _completion_owner(span, exposes, order, attrs, keyspace))
+        if (owner := _completion_owner(span, exposes, reads, attrs, keyspace))
     }
     joined = frozenset(owner_by_span)
     # Where one exposer reads every other, the rows reach it once and every
@@ -159,21 +159,18 @@ def elect_extent_owners(
     sunk = {
         span: owner
         for span in sorted(elected - joined)
-        if (owner := _sink(span, exposes, order, domain_of_span.get(span)))
+        if (owner := _sink(span, exposes, reads, domain_of_span.get(span)))
     }
     owner_by_span.update(sunk)
-    ranked = elected - joined - sunk.keys()
-    # A group exposing every elected span keeps the families together: split
-    # ownership manufactures the same extension member in two branches, which
-    # the FINAL merge can only reunite by pairing padding null-safely.
-    joint = [gid for gid, owned in exposes.items() if ranked <= owned]
-    if joint and ranked:
-        winner = order.elect(joint)
-        owner_by_span.update({span: winner for span in ranked})
-    else:
-        for span in sorted(ranked):
-            candidates = [gid for gid, owned in exposes.items() if span in owned]
-            owner_by_span[span] = order.elect(candidates)
+    # Every other span is owned where the copies its sources pad meet; one
+    # whose sources no exposer reads together has no owner.
+    met = {
+        span: owner
+        for span in sorted(elected - joined - sunk.keys())
+        if (owner := _meet(span, exposes, reads, attrs, domain_of_span.get(span)))
+    }
+    owner_by_span.update(met)
+    unowned = elected - owner_by_span.keys()
 
     permitted: dict[str, frozenset[str]] = {}
     for span, owner in owner_by_span.items():
@@ -196,13 +193,15 @@ def elect_extent_owners(
         leaves=frozenset(gid for gid, _ in leaves),
         joined=joined,
         sunk=frozenset(sunk),
+        met=frozenset(met),
+        unowned=unowned,
     )
 
 
 def _completion_owner(
     span: str,
     exposes: dict[str, frozenset[str]],
-    order: _ExposerOrder,
+    reads: dict[str, frozenset[str]],
     attrs: dict[str, GroupAttrs],
     keyspace: Keyspace,
 ) -> str | None:
@@ -212,7 +211,7 @@ def _completion_owner(
     source binds (`Completion.supplies`), else the one reading the span off a
     source binding it (a member, not a column carried to join on). None when
     that names no one group, and the span is elected."""
-    tops = _maximal([g for g, owned in exposes.items() if span in owned], order.reads)
+    tops = _maximal([g for g, owned in exposes.items() if span in owned], reads)
     for read in (keyspace.completion_supplies(span), frozenset({span})):
         if len(tops) > 1:
             tops = _prefer(
@@ -224,13 +223,32 @@ def _completion_owner(
 def _sink(
     span: str,
     exposes: dict[str, frozenset[str]],
-    order: _ExposerOrder,
+    reads: dict[str, frozenset[str]],
     domain: str | None,
 ) -> str | None:
     """The one exposer of `span` (other than its domain) reading every other."""
     exposers = {g for g, owned in exposes.items() if span in owned} - {domain}
-    sinks = [g for g in exposers if exposers - {g} <= order.reads[g]]
+    sinks = [g for g in exposers if exposers - {g} <= reads[g]]
     return sinks[0] if len(sinks) == 1 else None
+
+
+def _meet(
+    span: str,
+    exposes: dict[str, frozenset[str]],
+    reads: dict[str, frozenset[str]],
+    attrs: dict[str, GroupAttrs],
+    domain: str | None,
+) -> str | None:
+    """The one exposer of `span` (other than its domain) where its sources'
+    copies meet: it is or reads every ROOT exposer, and no other such exposer
+    is upstream of it. Each source joining the span pads its own copy of the
+    region's rows; they reach the meet once, and every reader past it is
+    extent-free. A lone source is its own meet."""
+    exposers = {g for g, owned in exposes.items() if span in owned} - {domain}
+    sources = {g for g in exposers if attrs[g].derivation == Derivation.ROOT}
+    meets = {g for g in exposers if sources <= reads[g] | {g}}
+    first = [g for g in meets if not meets & reads[g]]
+    return first[0] if len(first) == 1 else None
 
 
 def _region_leaves(
@@ -263,42 +281,14 @@ def _holds_rows(group: GroupAttrs, kind: DomainKind) -> bool:
     return kind == DomainKind.BOUNDARY and group.derivation == Derivation.ROWSET
 
 
-@dataclass(frozen=True)
-class _ExposerOrder:
-    """The partial order an owner is elected by. Most downstream wins: its rows
-    have already absorbed everything upstream, so routing extent there keeps
-    one copy rather than one per branch. Downstream is the exposers' own order:
-    one group is below another when the exposers it reads are a strict subset
-    of the other's, so two exposers neither reads are compared by what they
-    read, never by how much. Among the candidates that order leaves, each step
-    keeps the ones it prefers (`ELECTION_STEPS`), and the id only makes the
-    order total: reversing it moves no plan."""
-
-    # gid -> the other exposers it reads
-    reads: dict[str, frozenset[str]]
-    # groups on the statement's own row stream, not a scan the WHERE reads for
-    # itself (its rows reach the output only as a test)
-    row_stream: frozenset[str]
-
-    @classmethod
-    def of(
-        cls,
-        group_graph: nx.DiGraph,
-        attrs: dict[str, GroupAttrs],
-        exposes: dict[str, frozenset[str]],
-    ) -> _ExposerOrder:
-        upstream = {gid: nx.ancestors(group_graph, gid) for gid in exposes}
-        return cls(
-            reads={gid: frozenset(upstream[gid] & exposes.keys()) for gid in exposes},
-            row_stream=frozenset(
-                gid for gid in exposes if attrs[gid].depth_label not in NESTED_DEPTHS
-            ),
-        )
-
-    def elect(self, candidates: list[str]) -> str:
-        for _, step in ELECTION_STEPS:
-            candidates = step(self, candidates)
-        return max(candidates)
+def _exposer_reads(
+    group_graph: nx.DiGraph, exposes: dict[str, frozenset[str]]
+) -> dict[str, frozenset[str]]:
+    """gid -> the other exposers it reads."""
+    return {
+        gid: frozenset(nx.ancestors(group_graph, gid) & exposes.keys())
+        for gid in exposes
+    }
 
 
 def _maximal(candidates: list[str], sets: dict[str, frozenset[str]]) -> list[str]:
@@ -307,15 +297,6 @@ def _maximal(candidates: list[str], sets: dict[str, frozenset[str]]) -> list[str
 
 def _prefer(candidates: list[str], preferred: frozenset[str]) -> list[str]:
     return [gid for gid in candidates if gid in preferred] or candidates
-
-
-ElectionStep = Callable[[_ExposerOrder, list[str]], list[str]]
-
-# Each step decides some plan; `election_census_plugin` ablates them by name.
-ELECTION_STEPS: tuple[tuple[str, ElectionStep], ...] = (
-    ("downstream", lambda o, c: _maximal(c, o.reads)),
-    ("row_stream", lambda o, c: _prefer(c, o.row_stream)),
-)
 
 
 def _without_completion_lookups(

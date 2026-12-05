@@ -1,7 +1,7 @@
 """Two aggregates by `tail_num`, neither reading the other, and the model's
 rows. A model no aircraft flies (`{model_code}`) and its twin kept by a
 completion share their spans, so the model domain owns both and only what
-reads it pads (seam 65); before, a partial order (`_ExposerOrder`) elected
+reads it pads (seam 65); before, a partial order (since deleted) elected
 the aggregate reading the domain (`max(seats)`). The per-flight sum pairs on
 solid keys, so a tail with no flights and a model with no aircraft sum
 nothing, whether or not `max(seats)` is selected beside it. Elected by how

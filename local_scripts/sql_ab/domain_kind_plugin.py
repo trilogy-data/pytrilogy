@@ -71,7 +71,7 @@ def _install_election(path: str) -> None:
                                 span: (
                                     "domain"
                                     if owner in domains
-                                    else "leaf" if owner in leaves else "ranked"
+                                    else "leaf" if owner in leaves else "elected"
                                 )
                                 for span, owner in result.owner_by_span.items()
                             },
