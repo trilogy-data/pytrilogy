@@ -42,6 +42,7 @@ from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
+    padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import (
     _output_is_rootless,
@@ -2310,20 +2311,27 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         if (dropped_rowset_host or not candidates) and barrier is not None:
             # a boundary showing an output that reaches FINAL past the barrier
             # (two joined rowsets beside a `by *` total over them) brings FINAL
-            # rows the barrier never filtered
+            # rows the barrier never filtered. FINAL reads NULL where the plan
+            # padded, so only an atom rejecting NULL reapplies there.
             shown = {c.address for c in mandatory_list}
             past = (
-                _is_global(buckets[barrier])
-                and row_inputs <= scope.scoped_join_member_addresses
-                or not _final_reads_unfiltered_aggregate(barrier, group_graph, buckets)
-            ) and _reaches_final_past(
-                barrier,
-                [
-                    h
-                    for h in dropped_hosts
-                    if h in buckets and shown & set(buckets[h].primary_members)
-                ],
-                group_graph,
+                (
+                    _is_global(buckets[barrier])
+                    and row_inputs <= scope.scoped_join_member_addresses
+                    or not _final_reads_unfiltered_aggregate(
+                        barrier, group_graph, buckets
+                    )
+                )
+                and bool(padding_disjuncts(atom))
+                and _reaches_final_past(
+                    barrier,
+                    [
+                        h
+                        for h in dropped_hosts
+                        if h in buckets and shown & set(buckets[h].primary_members)
+                    ],
+                    group_graph,
+                )
             )
             return [
                 ConditionPlacement(

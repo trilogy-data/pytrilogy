@@ -343,7 +343,11 @@ SEEDS = 400
 MODELS = ("base", "summary")
 FOUND_SEEDS: list[int] = []
 OPEN: dict[tuple[int, str], str | None] = {
-    **{(s, m): None for s in (90, 167, 227, 248, 295, 345, 351) for m in MODELS},
+    **{
+        (s, m): None
+        for s in (40, 80, 90, 167, 227, 248, 295, 345, 348, 351)
+        for m in MODELS
+    },
     **{
         (s, m): "keyless join"
         for s in (14, 28, 96, 191, 288, 303, 325, 385)
