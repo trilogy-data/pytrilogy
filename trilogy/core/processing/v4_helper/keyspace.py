@@ -1062,18 +1062,17 @@ def _split_aggregates(
     (`count(id)`): without a region each aggregate's input pads its own copy
     of the row, and nothing pairs the copies back."""
     held = {
-        all(keys_by_address.get(a.address, frozenset()) <= present for a in arguments)
+        all(
+            keys_by_address.get(a.address, frozenset()) <= present
+            for a in concept.lineage.function.concept_arguments
+        )
         for address, (_, derivation, _) in declared.items()
         if derivation == Derivation.AGGREGATE
-        and (arguments := _aggregate_arguments(environment.concepts.get(address)))
+        and (concept := environment.concepts.get(address)) is not None
+        and isinstance(concept.lineage, BuildAggregateWrapper)
+        and concept.lineage.function.concept_arguments
     }
     return held == {True, False}
-
-
-def _aggregate_arguments(concept: BuildConcept | None) -> list[BuildConcept]:
-    if concept is None or not isinstance(concept.lineage, BuildAggregateWrapper):
-        return []
-    return concept.lineage.function.concept_arguments
 
 
 def _arm_keys(
