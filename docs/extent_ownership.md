@@ -99,7 +99,10 @@ which the domain is built from, so neither is a region without a domain
 does the group a bucketless domain's kind names (`_region_leaves`): the
 scope's row stream for a ROW_STREAM region, or the rowset boundary for a
 BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
-a reader of the leaf where one holds it (seam 63 of the audit). RELATION and
+a reader of the leaf where one holds it (seam 63 of the audit). No region has
+an OWN domain in one scope and a leaf in another since twins share their
+domain (seam 67 measured none); were one to, both would hold its rows and
+each one's readers may pad. RELATION and
 PADDED regions are elected by the rules above, and so is a domain's span that
 also pads where a region without a domain needs it (`padded_elsewhere`).
 
@@ -161,11 +164,12 @@ Declining to extend narrows the branch, and it has to say so: the merge marks
 every suppressed span it holds a `~` binding for as PARTIAL
 (`MergeNode._extent_free_partials`). That is what makes the assembly above
 preserve the owner instead of INNER-joining it against a branch that no longer
-pads itself to the full domain, and it is why
-`_is_filter_population` (`grain_utility.py`, read by
-`tighten_join_for_filtered_branch`) stops treating such a branch as the
-population: a row missing from it is a member its facts never bound, not a row
-the WHERE rejected.
+pads itself to the full domain. Past the merge, nothing reads the routing
+itself: seam 67 of the audit deleted the extent-free reads of the
+WHERE-population test (`grain_utility._is_filter_population`), the
+rowset-boundary carry test, the coalesced-key proof and the optimizer's
+value-completeness veto, with `deep_extent_free_spans` and
+`QueryDatasource.extent_free_carried`. None moved a row or a plan.
 
 ## Identity
 
@@ -178,16 +182,18 @@ concatenate. The suffix is added only for spans some source actually binds `~`,
 so scans the routing cannot bite keep their names.
 
 It is deliberately NOT inherited by wrappers. A group or projection over a
-narrowed scan is narrowed too, and consumers that need to know ask
-`deep_extent_free_spans`, but folding the inherited set into wrapper names
-splits CTEs that should stay shared (q29 grew by a third when it did).
+narrowed scan is narrowed too, and says so through its PARTIAL marks, but
+folding the inherited set into wrapper names splits CTEs that should stay
+shared (q29 grew by a third when it did).
 
 ## One source of truth
 
 `final_cover.elect_cover` reads the election rather than re-deriving
 ownership from built outputs. That is load-bearing, not tidiness: a predicted
 election that diverges from the actual one leaves a contributor dangling and the
-statement fails to bind at render time.
+statement fails to bind at render time. It reads the owner of a span only: a
+column a region domain carries is ranked as any other output, so it comes off
+the same read of the domain as its span (seam 67 of the audit).
 
 ## What this leaves behind
 

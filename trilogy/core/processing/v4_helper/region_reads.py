@@ -5,7 +5,6 @@ decision (`region_domains`) and condition placement, which must agree."""
 from collections.abc import Callable, Iterable
 from typing import TypeGuard
 
-from trilogy.core.enums import FunctionType
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -17,8 +16,6 @@ from trilogy.core.models.keyspace import Keyspace, Region
 
 from .extent_ownership import null_on_padding
 from .projection import decided_at_output_grain
-
-GROUPING_FLAGS = (FunctionType.GROUPING, FunctionType.GROUPING_ID)
 
 
 def inline_arguments_taking_a_value(
@@ -75,18 +72,11 @@ def aggregates_over_region(
     environment: BuildEnvironment,
 ) -> bool:
     """Every member is an aggregate evaluated over the region's rows."""
-    counted = False
-    for member in members:
-        concept = environment.concepts.get(member)
-        if concept is None or not isinstance(concept.lineage, BuildAggregateWrapper):
-            return False
-        if concept.lineage.function.operator in GROUPING_FLAGS:
-            # a ROLLUP pass's own flag, whatever rows enter the pass
-            continue
-        counted = True
-        if not arguments_within(concept, keyspace.keys_of, region.reach):
-            return False
-    return counted
+    members = tuple(members)
+    return bool(members) and all(
+        arguments_within(environment.concepts.get(m), keyspace.keys_of, region.reach)
+        for m in members
+    )
 
 
 def filtered_beside(grain: Iterable[str], keyspace: Keyspace) -> bool:

@@ -300,6 +300,11 @@ election, not the padded fallback.
    - **Seam 66 deleted the order.** A span is owned where its sources'
      copies meet, which also replaces the sink; one whose sources nothing
      reads together has no owner. Nothing is ranked.
+   - **Seam 67 harvested the readers past the merge.** Each consumer of the
+     routing was ablated alone: the optimizer's veto, the WHERE-population
+     and boundary-carry tests, the coalesced-key proof and the cover's
+     carried fallback go (the last takes 33 plans down a CTE and a join);
+     what is left fails rows alone.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5096,6 +5101,99 @@ election, not the padded fallback.
       completion joins, 198 (159 tests) where sources meet, and 12 leave one
       unowned (tpc-h q22 and its grain invariant, the statement-wide gates of
       `test_derived_key_domain`, `test_scalar_aggregate_over_region`).
+
+67. **The extent-free plumbing: what reads the routing past the merge
+    (landed; seam 1's thirteenth measured slice, the first plumbing
+    harvest).**
+    - **The premise.** Seam 55's coverage census found nothing in the
+      plumbing dead, but that was coverage under a ranked election. With
+      nothing ranked, each consumer of the routing was ablated alone over the
+      164 test files that exercise extents, regions, padding, completions
+      and the dimension-chain and derived-key laws (15,117 tests, about five
+      minutes a run).
+    - **Deleted (each alone: 0 failures).** All but the carried fallback
+      move no plan.
+      - The optimizer's value-completeness veto
+        (`value_set_join_upgrade._extent_free`, read at both the rowset
+        boundary and the scan-completeness tests). An optimizer reading a
+        planner stamp was the debt the house rules name, and no narrowing
+        in the suite moves without it.
+      - The WHERE-population test's extent-free read
+        (`grain_utility._is_filter_population`): a side joined on a span its
+        merge declined to extend is judged by its partial marks and region
+        spans, as any other side is, and no plan moves.
+      - The rowset-boundary carry test's extent-free read
+        (`join_resolution._walk_carries`).
+      - The coalesced-key proof's `- extent_free`
+        (`MergeNode`): the coalesced key is the plan's demanded spans,
+        whoever pads them.
+      - With those, `deep_extent_free_spans`, `deep_extent_free_carried`,
+        `_tree_union` and `QueryDatasource.extent_free_carried` (and its
+        trace field) have no reader.
+      - The cover's carried fallback (`ExtentOwnership.owner_of` read
+        `carried` when no span named an owner) and the fold guard's
+        (`strategy_builder`). A carried column is no span: FINAL took it off
+        the domain because the domain carries it, and read the domain's span
+        off another group, then paired the two reads of the domain back
+        null-safely. Without it the cover ranks the column as any other, and
+        both come off one read: 33 dimension-chain and grainless-identity
+        plans lose a CTE and a join, 21 are shorter, 1 longer, rows green
+        (`test_extent_carried_cover`, red on `main`). `owner_of` is inlined.
+        These are the only plans the slice moves.
+      - The GROUPING flag skip in `region_reads.aggregates_over_region`
+        (`GROUPING_FLAGS`): also clean over the 11,733 rollup and grouping
+        tests (statement, TVF, relation, filtered and resolution laws).
+      - The `held` exclusion in `_region_leaves`' input. Seam 63's lead was a
+        region with an OWN domain in one scope and a bucketless one in
+        another. A census over the same files finds none with a leaf since
+        twin regions share their domain (seam 65), so the lead no longer
+        arises and the filter excluded nothing.
+    - **Kept, each failing rows alone** (the measured map for the next
+      slice):
+      - `padded_elsewhere` (6 `test_completion_keeps_its_padding_beside_a_domain_on_its_span`
+        draws, and the lone-source pin).
+      - The carried channel (`ExtentOwnership.suppressed_carried_for`, read
+        by `MergeNode._extent_free_partials` through `SpanScope.held_on`): 8
+        failures, `test_aggregate_by_a_carried_column_pairs_on_it` and
+        `test_unsold_item_counts_no_lines`.
+      - `MergeNode._extent_free_partials` itself (6, the same carried-column
+        test).
+      - Source planning's partial filter
+        (`span_scope.extent_free` in `source_planning`): 33, across the
+        dimension-chain laws, `test_padded_model_matches_prejoined` and
+        `test_full_kept_when_only_coalesced_key_proven`.
+      - `_without_completion_lookups` (`test_a_lookup_does_not_own_a_completion_kept_span`).
+      - The rowset generator's `held_on` widening of scoped partial handles
+        (16, `test_duckdb_rowset_null_group_rejoin`).
+      - `region_reads`: `filtered_beside` (10), `fed_gate` (3), the key-held
+        and `zero_on_empty` terms of `evaluated_over_region` (2 each), the
+        unfed narrowing of `restated_over_region` (4).
+      - `_region_leaves` fails only its three pins, the gate-over-boundary
+        one by a join. Folding leaves into the meet goes against seam 1's
+        target (each region names the leaf holding its rows), so it stays.
+      - `_completion_owner`'s two fallbacks (`Completion.supplies`, then the
+        member read) fail only their pins, but the owner moves: `genus`
+        loses its owner, and `cust_id` goes to the WHERE's scan by the meet.
+        Rows hold, but it is not a no-op, so it stays.
+    - **What it moves.**
+      - Suite: 60,947 passed; the 17 failures are `main`'s (credential-bound
+        BigQuery, Snowflake and GCS tests).
+      - Fuzzer: 540/540.
+      - Corpus (204 statements): 0 moved.
+      - Suite capture under `-n 4`, the readers past the merge alone: 972
+        keys move. The 43 files left after the README's known movers,
+        re-captured single-process on both trees, move only temp paths
+        (file and script sources, `test_unbuilt_sources`) and
+        `test_fixed_value_lifecycle_laws`' column order, which moves 12 keys
+        between two runs of the base tree alone. 0 plans move.
+      - With the carried fallback and the GROUPING skip too, four more
+        files move; single-process, 67 keys in
+        `test_dimension_chain_oracle_laws` (43),
+        `test_grainless_source_identity` (22),
+        `test_aircraftless_model_pairing` and
+        `test_duckdb_nullability_matrix`: 33 fewer CTEs and joins, 21
+        shorter, 8 the same size, 1 longer. Taken alone, the carried
+        fallback moves all but a dozen (`-n 2` noise or the fold guard).
 
 ## Gate used
 

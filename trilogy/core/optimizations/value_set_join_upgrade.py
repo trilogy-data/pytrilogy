@@ -160,12 +160,6 @@ def _on_complete_grain(concept: BuildConcept, side_cte: CTE) -> bool:
     return bool(_grain_addresses(side_cte) & concept.all_spellings)
 
 
-def _extent_free(concept: BuildConcept, side_cte: CTE) -> bool:
-    """The side was planned not to extend the concept's span: a region domain
-    elsewhere holds the rows it lacks, so it carries only part of the key."""
-    return bool(concept.all_spellings & side_cte.source.extent_free_spans)
-
-
 def _own_coverage_partial(
     concept: BuildConcept, side_cte: CTE, graph: DomainGraph
 ) -> bool:
@@ -220,11 +214,6 @@ def _rowset_definition_boundary(
         return False
     addr = concept.address
     if not any(out.address == addr for out in side_cte.output_columns):
-        return False
-    if _extent_free(concept, side_cte) or any(
-        isinstance(parent, CTE) and _extent_free(concept, parent)
-        for parent in side_cte.parent_ctes
-    ):
         return False
     if not side_cte.parent_ctes:
         return not _filters_own_rowset_outputs(concept, side_cte)
@@ -463,7 +452,7 @@ def _complete_values(
     is the planner's proof (`join_resolution.complete_key_domain`)."""
     if not isinstance(side_cte, CTE):
         return False
-    if _row_limited(side_cte) or _extent_free(concept, side_cte):
+    if _row_limited(side_cte):
         return False
     if _own_coverage_partial(concept, side_cte, graph):
         return False

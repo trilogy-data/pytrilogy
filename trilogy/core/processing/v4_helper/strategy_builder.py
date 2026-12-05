@@ -1276,7 +1276,7 @@ def _inlined_by_every_reader(plan: _Plan, reads: _PlannedReads, gid: str) -> boo
     # the cheap set tests first: the reader checks below recurse, and copy the
     # group graph to judge a fold
     ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
-    if gid in {*ownership.owner_by_span.values(), *ownership.carried.values()}:
+    if gid in ownership.owner_by_span.values():
         return False
     final_reads = {c.address for c in reads.mandatory_list} | _row_argument_addresses(
         attrs[FINAL_NODE_ID].condition_atoms

@@ -99,11 +99,10 @@ def elect_extent_owners(
             exposes[gid] = frozenset(owned)
     if not exposes:
         return ExtentOwnership()
-    leaves = _region_leaves(
-        attrs,
-        exposes,
-        {r: k for r, k in (bucketless or {}).items() if r not in held},
-    )
+    # A region with a domain in one scope and a leaf in another would hold
+    # its rows in both, each holder's readers extending; none arises since
+    # twins share their domain.
+    leaves = _region_leaves(attrs, exposes, bucketless or {})
     row_holders = [
         *((gid, r) for gid, twins in domains.items() for r in twins),
         *leaves,

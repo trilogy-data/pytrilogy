@@ -49,8 +49,6 @@ from trilogy.core.processing.condition_utility import (
 from trilogy.core.processing.join_resolution import (
     OUTER_JOIN_TYPES,
     complete_key_domain,
-    deep_extent_free_carried,
-    deep_extent_free_spans,
     held_region_spans,
     preserved_sources,
 )
@@ -569,11 +567,7 @@ def _is_filter_population(
     anything else. A side joined on a region's span to a partner holding that
     region's rows covers only the members its facts bound: a row missing there
     is a member nobody referenced, not a row the WHERE rejected, and the
-    partner stays preserved. The same for an extent-free branch
-    (docs/extent_ownership.md) and what the span's region domain carries (the
-    names of customers WITH an order), which only matters when the other side
-    binds the axis complete; a partner partial on it carries no extension
-    member to preserve. A partner that applied the WHERE itself and holds a
+    partner stays preserved. A partner that applied the WHERE itself and holds a
     region's rows this side lacks keeps them on any key: they passed the
     WHERE there, and are NULL on a key absent on the region (`count(customer_id)
     by status where name = 'cat'` beside `sum(amount) by status`). A partner
@@ -607,14 +601,7 @@ def _is_filter_population(
     held = held_region_spans(source)
     if join_addresses & partner.regions and not join_addresses & held:
         return False
-    if partner.filtered_regions - held:
-        return False
-    suppressed = partial & (
-        deep_extent_free_spans(source) | deep_extent_free_carried(source)
-    )
-    if not (join_addresses & suppressed):
-        return True
-    return bool(join_addresses & partner.partial)
+    return not partner.filtered_regions - held
 
 
 def _join_key_addresses(join: SourceJoin) -> tuple[set[str], set[str]]:

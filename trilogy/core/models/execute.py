@@ -1793,10 +1793,6 @@ class QueryDatasource:
     # them are different relations, and merging the two under one CTE name
     # concatenates their join lists.
     extent_free_spans: frozenset[str] = frozenset()
-    # What those spans' region domains carry, held here for the members the
-    # scan's facts bound only (the names of customers WITH an order). Not
-    # identity: it follows from `extent_free_spans` and the model.
-    extent_free_carried: frozenset[str] = frozenset()
     # COUNT outputs this merge pads on a region's rows (a side holding the
     # region's rows joined to one that was evaluated on the solid rows only):
     # a count over an empty group is 0, so they render coalesced. Not identity.
@@ -2137,10 +2133,6 @@ class QueryDatasource:
             # the LHS is the key the merge folded `other` under, and the joins
             # carried above reference the sides by that identity
             extent_free_spans=self.extent_free_spans,
-            # follows `extent_free_spans`: same-identifier QDSs can disagree
-            # on spans that do not reach the outputs, and a union would claim
-            # an address carried by a span this merge no longer routes
-            extent_free_carried=self.extent_free_carried,
             region_zero_filled=self.region_zero_filled | other.region_zero_filled,
             zero_filled=self.zero_filled | other.zero_filled,
             distinct_counts=self.distinct_counts | other.distinct_counts,
