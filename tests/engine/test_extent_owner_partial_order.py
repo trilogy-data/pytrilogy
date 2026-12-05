@@ -1,10 +1,12 @@
-"""The extent owner is elected by a partial order (`_ExposerOrder`): two
-aggregates by `tail_num`, neither reading the other, tie on what they read,
-and the one reading the model domain (`max(seats)`) owns the padding. The
-per-flight sum then pairs on solid keys, so a tail with no flights and a model
-with no aircraft sum nothing, whether or not `max(seats)` is selected beside
-it. Elected by how many exposers each read, the sum padded flights onto the
-models and summed their seats under a NULL flight."""
+"""Two aggregates by `tail_num`, neither reading the other, and the model's
+rows. A model no aircraft flies (`{model_code}`) and its twin kept by a
+completion share their spans, so the model domain owns both and only what
+reads it pads (seam 65); before, a partial order (`_ExposerOrder`) elected
+the aggregate reading the domain (`max(seats)`). The per-flight sum pairs on
+solid keys, so a tail with no flights and a model with no aircraft sum
+nothing, whether or not `max(seats)` is selected beside it. Elected by how
+many exposers each read, the sum padded flights onto the models and summed
+their seats under a NULL flight."""
 
 import pytest
 

@@ -131,6 +131,12 @@ class ExtentOwnership:
     # owners that hold a bucketless region domain's rows, which their readers
     # carry too (`extent_ownership._region_leaves`)
     leaves: frozenset[str] = frozenset()
+    # completion-kept spans owned where their partial source joins, unranked
+    # (`extent_ownership._completion_owner`)
+    joined: frozenset[str] = frozenset()
+    # spans owned by the one exposer reading every other, unranked
+    # (`extent_ownership._sink`)
+    sunk: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:

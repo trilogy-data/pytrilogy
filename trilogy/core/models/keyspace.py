@@ -19,6 +19,9 @@ class Completion:
     source: str
     spans: frozenset[str]
     emptied_by: frozenset[str] = frozenset()
+    # the requested columns only this source binds: a group holding one is
+    # where the source is joined (`extent_ownership._completion_owner`)
+    supplies: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,17 @@ class Keyspace:
             - own
         )
 
+    def completion_supplies(self, span: str) -> frozenset[str]:
+        """What only the live completions keeping `span` apart bind."""
+        return frozenset().union(
+            *(
+                c.supplies
+                for r in self.live_regions
+                for c in r.completions
+                if span in c.spans and not c.emptied_by
+            )
+        )
+
     def carries_output(self, region: Region) -> bool:
         """An extension row of ``region`` holds a value for some output."""
         return self._output_within(region.own_reach)
@@ -246,6 +260,10 @@ class Keyspace:
 
     def region_of(self, spans: frozenset[str]) -> Region | None:
         return next((r for r in self.regions if r.spans == spans), None)
+
+    def regions_of(self, spans: frozenset[str]) -> tuple[Region, ...]:
+        """Every region `spans` keep apart: twins share a domain."""
+        return tuple(r for r in self.regions if r.spans == spans)
 
     def keys_of(self, address: str) -> frozenset[str]:
         return self.keys_by_address.get(address, frozenset())

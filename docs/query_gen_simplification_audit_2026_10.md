@@ -289,6 +289,14 @@ election, not the padded fallback.
      elections, 188 tests) rank a span of a bucketless region domain. Naming the region
      leaves alone does not retire the election: a completion must first name
      where the complete source's rows join it.
+   - **Seam 64 named it.** A completion-kept span is owned where its partial
+     source joins (`_completion_owner`), without a rank. Ranking elections
+     fall from 1,733 to 340, and all but one of the rest are spans of a
+     region with rows of its own.
+   - **Seam 65 took most of the rest.** Twin regions share their domain, and
+     a span one exposer reads every other of is owned by that sink. Ranking
+     elections fall from 340 to 39, and the order loses its members and
+     domain steps.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -4874,6 +4882,158 @@ election, not the padded fallback.
         The change cannot reach a plan without a bucketless domain, so
         those moves are run-context noise (the sweep, dashboard and law
         files the README lists).
+
+
+64. **A completion-kept span is owned where its partial source joins
+    (landed; seam 1's tenth measured slice, and its completion half).**
+    - **The census, re-taken on `main` (`election_census_plugin`, whole
+      suite, 59,304 passed).** 1,733 ranking elections in 1,052 tests.
+      1,394 rank only spans of a region kept by a completion: a partial
+      source beside one holding every member (`genus_fits ~genus` beside
+      `genus_info`, `notes ~cust_id` beside `customers`). 339 rank a span of
+      a region with rows of its own.
+    - **Most of them were never a ranking.** In the global-fallback and
+      dimension-chain laws (387 of those elections), one exposer reads every
+      other in 371, or only one group exposes the span. The downstream step
+      already picks that sink without a count. In the other 16, the trees'
+      row stream and the species dimension tie, neither holding `genus` as a
+      member, and the larger id decided. Reversed, the row stream owned the
+      span.
+    - **The rule (`_completion_owner`).** A completion-kept span has no rows
+      of its own. Every row is the complete source's, and the padding that
+      keeps it is the partial source's join onto those rows. So it is owned
+      where that join is, and nothing ranks it:
+      - The exposer reading every other owns it. Every exposer is then its
+        ancestor, so wherever the partial source is joined may pad, and the
+        rows reach the owner once.
+      - Where none reads them all, the top exposer reading a column only the
+        partial source binds owns it (`Completion.supplies`, the requested
+        columns only that source binds, which `keyspace._completions` already
+        computed to decide the completion is needed). In the 16 that is the
+        species dimension, which reads `genus_a`.
+      - Failing that, the top reading the span off a source binding it (a
+        member, not a column carried to join on). In the rule-soundness
+        laws the row stream reading `notes` is a lookup and owns nothing. Of
+        the WHERE's `sum(amount) by cust_id` and its `returned` test, the
+        aggregate reads `cust_id` off `orders`. In the unnest laws, an
+        aggregate beside the UNNEST it does not read.
+      - A span none of these names stays elected. The lookup exclusion
+        (`_without_completion_lookups`) runs first, as before.
+
+      The spans ride on `ExtentOwnership.joined`, and the census reads them
+      as unranked. `test_completion_owner` pins each rule, the tie-breaks
+      with the id's order reversed. The partial-source rule is red on `main`
+      that way: the row stream owns `genus`.
+    - **What it retires (the census over the 31 files that rank).** Ranking
+      elections fall from 1,733 to 340, in 295 tests. Completion-kept ones
+      fall from 1,394 to 1: two sibling aggregates in
+      `test_union_dim_pushdown` both hold the span, and the id decides. The
+      339 own-row elections are untouched. Each step still decides some:
+      downstream 204, domain 27, members 18, row stream 4, and the id 6.
+    - **What did not work.**
+      - The span held as a member deciding the tie alone, without the
+        partial source's column: the 16 fall back to the id. The row stream
+        and the dimension both carry `genus` as an output.
+      - Routing a domain's span padded elsewhere only through a completion
+        (`padded_elsewhere`) through the same rule. In the two laws it
+        retires 12 of the 192 own-row elections and moves no plan. Too
+        little to carry.
+      - Carrying each domain's own region on its bucket
+        (`GroupBucket.extent_region`) instead of `Keyspace.region_of(spans)`.
+        Two live regions can share their spans (`{model_code}` and
+        `{model_code, tail_num}`, both `~[model_code, tail_num]`).
+        `region_of` names the first, so a domain built for the second is
+        read as the first's, and the second is ranked as a region without a
+        domain. Carried, the domain feed and condition placement read the
+        right region. 26 dimension-chain plans grow and rows stay green, but
+        no ranking retires: the other twin is then the one ranked. A lead
+        (handoff).
+    - **What it moves.**
+      - Suite: 59,311 passed; the 17 failures are `main`'s
+        (credential-bound).
+      - Fuzzer: 540/540.
+      - Corpus (204 statements, tpc-ds aggregates included): 0 moved.
+      - Suite capture under `-n 3`: 472 keys move, 4 larger, all in
+        `test_cli_consistency` (its statement count varies). The rest are
+        the sweep files the README lists, and ten law and gate files
+        re-captured single-process on both trees: byte-identical but temp
+        paths (`test_unbuilt_sources`).
+      - The 31 files that rank, re-captured on both trees under the same
+        `-n 3`: byte-identical but `test_gcat::test_environment` (column
+        order, same length).
+
+65. **Twin regions share their domain, and a sink owns its span (landed;
+    seam 1's eleventh measured slice).**
+    - **The census, re-taken on `main` (`election_census_plugin`, whole
+      suite, 60,164 passed).** 340 ranking elections in 295 tests, as seam 64
+      left them. A new census (`rank_shape_plugin`: per ranked span, the
+      regions keeping it apart, whether another live region shares their
+      spans, and the domain kind each got) sorted the 194 in the
+      dimension-chain and aircraftless-pairing laws:
+      - 177 were spans of **twin regions**: `{model_code}` (a model no
+        aircraft flies) and `{model_code, tail_num}`, both `~[model_code]`,
+        one of them often kept only by a completion. The domain was named by
+        `Keyspace.region_of(spans)`, the first twin, so the other read as a
+        region without a domain, and its spans were ranked as
+        `padded_elsewhere`. The domain then overwrote the ranked owner, whose
+        ancestors kept their permission to pad.
+      - Most of the rest had one exposer reading every other, which the
+        downstream step picks without a count.
+    - **The rules.**
+      - **A domain holds every region its spans keep apart**
+        (`Keyspace.regions_of`). A domain is built from its spans' dimension,
+        so its rows are both twins' rows. Two OWN domains for twins share a
+        bucket id (`extent:<spans>`), the overwrite seam 64 flagged: in the
+        dimension-chain laws all 52 such pairs have identical members, so
+        they are one domain, and the overwrite loses nothing.
+      - **The exposer reading every other owns the span** (`_sink`,
+        `ExtentOwnership.sunk`), as for a completion-kept span (seam 64).
+        Every exposer is its ancestor and may pad, and the rows reach it
+        once. A domain's span padded elsewhere is sunk among its other
+        exposers: the domain holds its own region's rows already, and the
+        sink pads the domainless region's.
+      - **Two steps deleted.** The census ablation then showed the members
+        and domain steps deciding no election in the suite. Each was ablated
+        alone, so both were dropped together and the 34 tests that still rank
+        re-captured: 0 plans move. `_ExposerOrder.held` and `domain_side` go
+        with them.
+
+      `test_extent_sink_owner` pins both rules (red on `main`): the twin's
+      span is not permitted on the row stream beside its domain, and the
+      per-flight aggregate's input owns `tail_num` beside the model domain.
+      `test_extent_owner_partial_order`'s shape is now owned by the twin
+      rule, not the domain step.
+    - **What it retires.** Ranking elections fall from 340 (295 tests) to 39
+      (34 tests): downstream decides 35, the row stream 4, the id 4. Left:
+      PADDED regions (`test_padded_null_pairing`, `test_derived_key_domain`,
+      `test_scalar_aggregate_over_region`,
+      `test_outer_padding_null_not_a_value`, tpc-h q22,
+      `test_row_preserving_grain_invariant`); a domain's span padded
+      elsewhere beside two sibling aggregate inputs (18 dimension-chain
+      tests); and seam 64's one completion (`test_union_dim_pushdown`). Each
+      is a tie between exposers neither of which reads the other.
+    - **What did not work.** Nothing was tried and dropped; the twin naming at
+      the other four `region_of` sites (domain feed, span carrying, condition
+      placement) was left alone, since seam 64 measured that moving it grows
+      26 plans and the election no longer needs it.
+    - **What it moves.**
+      - Suite: 60,164 passed; the 18 failures are `main`'s (credential-bound
+        BigQuery, Snowflake and GCS tests, and `test_copy_perf`).
+      - Fuzzer: 540/540.
+      - Corpus (204 statements, tpc-ds aggregates included): 0 moved.
+      - Suite capture under `-n 2`: 184 keys move. Re-captured
+        single-process on both trees, 48 do: 41 dimension-chain laws (33
+        smaller, 8 larger by CTEs, joins or length), `test_unbuilt_sources`
+        (temp paths), and three pins:
+        `test_a_cover_keeps_the_flights_a_padded_lookup_key_drops` and
+        `test_both_value_and_span_padding_pair_their_values` smaller,
+        `test_a_sum_by_airport_sums_no_padding` one CTE fewer and two joins
+        more (the row stream no longer FULL-joins the aircraft and model to
+        pad). The rest are the sweep files and the README's known movers.
+        Rows stay green throughout: the moved plans are all under row
+        oracles. Where they grow, the padding left a branch that no longer
+        owns it, and the per-flight sum splits its carrier half from its
+        seats half.
 
 
 ## Gate used

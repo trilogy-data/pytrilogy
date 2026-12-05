@@ -783,20 +783,20 @@ def _completions(
         # stacks), never the partial ones completing each other
         return ()
     held: frozenset[str] = frozenset().union(*(s.carried.keys() for s in complete))
-    return tuple(
-        Completion(
-            source=s.identifier,
-            spans=causes[s.identifier],
-            # NULL on every row of the region this source has no match for
-            emptied_by=rejected & (s.carried.keys() - held),
-        )
-        for s in sources
-        if causes[s.identifier]
-        and (
-            (s.bound.keys() & requested_roots) - held
-            or _bridges(s, present, entities, facts)
-        )
-    )
+    out: list[Completion] = []
+    for s in sources:
+        supplies = (s.bound.keys() & requested_roots) - held
+        if causes[s.identifier] and (supplies or _bridges(s, present, entities, facts)):
+            out.append(
+                Completion(
+                    source=s.identifier,
+                    spans=causes[s.identifier],
+                    # NULL on every row of the region this source has no match for
+                    emptied_by=rejected & (s.carried.keys() - held),
+                    supplies=frozenset(supplies),
+                )
+            )
+    return tuple(out)
 
 
 def _connected(

@@ -180,7 +180,8 @@ def test_a_walk_keyed_off_a_pruned_left_keeps_its_widened_type(
     _assert_matches_raw_rows(seed)
 
 
-def _assert_matches_raw_rows(seed: int) -> None:
+def draw_select(seed: int) -> tuple[str, list[dict], list[str], list[str], str]:
+    """The seed's model, raw rows, attributes, measures and select."""
     rng = random.Random(seed)
     text, rows = _draw(rng)
     attrs = rng.sample(ATTRS, rng.randint(1, 3))
@@ -188,9 +189,13 @@ def _assert_matches_raw_rows(seed: int) -> None:
     # is read off the dimensions
     measures = [rng.choice(["n", "s"])] + (["mx"] if rng.random() < 0.4 else [])
     select = ", ".join([*attrs, *(f"{MEASURES[m]} as {m}" for m in measures)])
+    return text, rows, attrs, measures, f"select {select};"
+
+
+def _assert_matches_raw_rows(seed: int) -> None:
+    text, rows, attrs, measures, query = draw_select(seed)
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(text)
-    query = f"select {select};"
     got = [tuple(r) for r in fetch_rows(executor, query)]
     assert _sorted(got) == _sorted(_oracle(rows, attrs, measures)), (query, text)
 
@@ -322,14 +327,11 @@ def test_an_unaircrafted_model_adds_no_flight_values(seed: int):
 
 
 def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> None:
-    rng = random.Random(seed)
-    text, rows = _draw(rng)
-    attrs = rng.sample(ATTRS, rng.randint(1, 3))
-    measures = [rng.choice(["n", "s"])] + (["mx"] if rng.random() < 0.4 else [])
-    select = ", ".join([*attrs, *(f"{MEASURES[m]} as {m}" for m in measures)])
+    text, rows, attrs, measures, query = draw_select(seed)
+    select = query.removeprefix("select ").removesuffix(";")
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(extend(text))
-    got = [tuple(r) for r in fetch_rows(executor, f"select {select};")]
+    got = [tuple(r) for r in fetch_rows(executor, query)]
     flights = {row[: len(attrs)]: row for row in _oracle(rows, attrs, measures)}
     shown: dict[tuple, list[dict]] = defaultdict(list)
     for row in got:
