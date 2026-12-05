@@ -309,6 +309,8 @@ election, not the padded fallback.
      extension row carries; the election supplies only the spans a domain
      holds. It also closed seed 526: a split aggregate builds its
      peer-bound region.
+   - **Seam 69 narrowed seam 68's region to the defect's shape**, which
+     takes back the 45 plans it grew.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
