@@ -244,6 +244,13 @@ def _aggregates_a_constant(function: Any) -> bool:
     )
 
 
+def _content(c: BuildConcept) -> BuildConcept:
+    """A rowset handle's body column (`s.o0` computed here is a `count`)."""
+    while isinstance(c.lineage, BuildRowsetItem):
+        c = c.lineage.content
+    return c
+
+
 def _aggregates_rows(cte: Any) -> bool:
     """A CTE computing an aggregate over the rows it reads, including a
     summary column it re-sums to a coarser grain."""
@@ -252,7 +259,7 @@ def _aggregates_rows(cte: Any) -> bool:
     rolled = {c.address for c in cte.rollup_concepts}
     return any(
         (
-            c.derivation == Derivation.AGGREGATE
+            _content(c).derivation == Derivation.AGGREGATE
             and (c.address in rolled or not cte.source_map.get(c.address))
         )
         # a value over a partial this CTE re-sums (`count(id) - max(h)`)
