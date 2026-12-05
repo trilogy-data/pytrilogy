@@ -3682,7 +3682,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 - **`joins`: keyless joins** (0.3.567). The `joins` family's largest group
   of failures, 838 of its 1,002 raises on main, was the planner refusing a
   keyless join it had built itself. On seeds 0-20,000 (40,000 queries) the
-  round fixes 939, leaving 963 wrong answers and 180 raises (from 1,080 and
+  round fixes 939, leaving 959 wrong answers and 180 raises (from 1,076 and
   1,002). No query main answered right is answered wrong; 39 that raised on
   main now return wrong rows, each in an open lead below. Queries right on
   both sides cost 202 more joins (0.1%). The other families plan as on main
