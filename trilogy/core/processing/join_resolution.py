@@ -6,7 +6,6 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from itertools import permutations
-from operator import attrgetter
 from typing import Any
 
 from trilogy.constants import (
@@ -2124,7 +2123,7 @@ def complete_key_domain(
     if ds.condition is not None:
         return False
     if rowset_boundaries and _rowset_boundary(ds, address):
-        return address not in deep_extent_free_spans(ds)
+        return True
     unnests = [j for j in ds.joins if isinstance(j, UnnestJoin)]
     if unnests and len(unnests) == len(ds.joins) and len(ds.datasources) == 1:
         lists = _unnested_list(unnests, address)
@@ -2266,32 +2265,6 @@ def _rowset_boundary(ds: QueryDatasource, address: str) -> bool:
             c.address == address for sub in ds.datasources for c in sub.output_concepts
         )
     )
-
-
-def _tree_union(
-    ds: DataSource, attr: Callable[[QueryDatasource], frozenset[str]]
-) -> frozenset[str]:
-    if not isinstance(ds, QueryDatasource):
-        return frozenset()
-    out = attr(ds)
-    for sub in ds.datasources:
-        out |= _tree_union(sub, attr)
-    return out
-
-
-def deep_extent_free_spans(ds: DataSource) -> frozenset[str]:
-    """Spans anything in this source's tree was built not to extend.
-
-    Kept off the identifier (unlike a scan's own ``extent_free_spans``, which
-    is identity): a wrapper does not change what it wraps, and folding the
-    inherited set into wrapper names splits CTEs that should stay shared."""
-    return _tree_union(ds, attrgetter("extent_free_spans"))
-
-
-def deep_extent_free_carried(ds: DataSource) -> frozenset[str]:
-    """What the region domains of `deep_extent_free_spans` carry: held in this
-    source's tree for the members its facts bound only."""
-    return _tree_union(ds, attrgetter("extent_free_carried"))
 
 
 def _is_authored_pair(pair: ConceptPair, members: Collection[str]) -> bool:

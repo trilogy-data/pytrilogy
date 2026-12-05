@@ -165,9 +165,6 @@ class ExtentOwnership:
                 out[address] = spans
         return out
 
-    def owner_of(self, address: str) -> str | None:
-        return self.owner_by_span.get(address) or self.carried.get(address)
-
 
 @dataclass
 class FinalAssemblyContract:

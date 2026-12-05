@@ -40,8 +40,12 @@ every other of is owned by that sink (`_sink`). Ranking elections fell from
 none, are deleted. Seam 66 deleted the order: a span no other rule names is
 owned where its sources' copies meet (`_meet`), which also replaces the sink
 rule, and a span whose sources nothing reads together has no owner. The
-election ranks nothing. A set of verdicts exists to stop them being
-re-opened.
+election ranks nothing. Seam 67 began the plumbing harvest: every reader
+of the routing past the merge (the optimizer's veto, the WHERE-population
+test, the boundary carry test, the coalesced-key proof) is deleted, with
+`deep_extent_free_spans` and `QueryDatasource.extent_free_carried`, and no
+plan moves. The cover no longer reads a domain's carried column off the
+domain, which takes 33 dimension-chain plans down a CTE and a join. A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -311,10 +315,10 @@ passed two render defects the laws caught.
 
 ## 5. Seam 1: extension rows as a first-class row source (re-measured)
 
-The one large item left: about 2,100 lines across `region_domains.py`,
+The one large item left: about 2,000 lines across `region_domains.py`,
 `extent_ownership.py`, `region_reads.py` and the extent-free plumbing. The
-ranked owner election that blocked it is gone (seam 66), so that plumbing is
-now the target.
+ranked owner election that blocked it is gone (seam 66), and seam 67
+harvested what read the routing past the merge.
 
 **Where it stands after seam 66 (census over the whole suite).** Nothing is
 ranked. Each elected span is owned by its domain or leaf, where a
@@ -339,10 +343,23 @@ What seam 1 needs next:
   pad (the statement's, and the WHERE's own scan for a statement-wide gate).
   They are row-correct padded per branch; a domain for them would be the
   modelled answer.
-- **The plumbing.** With no rank to preserve, the extent-free carrying
-  (`environment.extent_free_spans`, `MergeNode` capture), `padded_elsewhere`
-  and the region-read helpers are the next harvest. Measure each against the
-  dimension-chain and derived-key laws before deleting.
+- **The plumbing (seam 67 harvested the dead half).** Every consumer of the
+  routing was ablated alone (audit, seam 67). Past the merge nothing reads it
+  now. What is left fails rows alone, so it is a redesign, not a harvest:
+  - the routing's inputs to the merge: `SpanScope.extent_free` in source
+    planning (33 law failures), `MergeNode._extent_free_partials` and the
+    carried channel feeding it (`suppressed_carried_for`, `held_on`), and
+    `QueryDatasource.extent_free_spans` as identity;
+  - `padded_elsewhere` and `_without_completion_lookups` in the election;
+  - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
+    `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
+    of `restated_over_region`).
+
+  The next cut is structural: the carried channel exists because a domain's
+  carried columns are held on an extent-free branch for the members its
+  facts bound only. A leaf that owns those columns (as it owns its spans)
+  would mark them PARTIAL itself, and `suppressed_carried_for`,
+  `extent_free_carried` and `held_on` could go together.
 
 The history, seam 55 on (whole suite, laws included):
 
@@ -556,12 +573,11 @@ What is left of seam 1:
 
   Seam 66 owns every span left there by the meet, or leaves it unowned.
 
-  Lead: a region can have an OWN domain in one scope and a bucketless one
-  in another. Seam 63 leaves those to the domain. A first cut that gave the
-  bucketless scope's leaf the spans too made 26 aircraftless/unflown
-  dimension-chain plans smaller (a CTE and a join each, rows green), but it
-  wrote the domain and the leaf over each other in `owner_by_span`. That
-  needs a rule saying which one owns the span before it lands.
+  Closed by seam 67: a region with an OWN domain in one scope and a
+  bucketless one in another no longer arises with a leaf (twins share their
+  domain since seam 65), so the exclusion that kept it from `_region_leaves`
+  is gone. Applied now, seam 63's first cut (the leaf owning the span too)
+  moves no plan.
 
 ## Closed: do not re-chase
 

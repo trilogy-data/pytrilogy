@@ -791,18 +791,15 @@ class MergeNode(StrategyNode):
             partial_addresses |= source_outputs & source_partial
         branch_proofs &= output_addresses
         branch_proofs -= complete_addresses & partial_addresses
-        # The same for this merge's own WHERE over a `~` key it pads for whose
-        # extension rows the plan returns: the extension row carries the
+        # The same for this merge's own WHERE over a `~` key whose extension
+        # rows the plan returns: the extension row carries the
         # dimension's key, so `customer_id in (2, 3)` keeps the customer with
         # no order and says nothing about the fact side. Proven non-null is
         # the coalesced key, not a side's column.
         coalesced = (
             complete_addresses
             & partial_addresses
-            & (
-                self.span_scope.keyspace.output_demanded_spans
-                - self.span_scope.extent_free
-            )
+            & self.span_scope.keyspace.output_demanded_spans
         )
         proofs -= coalesced
         side_proofs -= coalesced
@@ -1334,7 +1331,6 @@ class MergeNode(StrategyNode):
             hidden_concepts=self.hidden_concepts,
             ordering=self.ordering,
             extent_free_spans=self.span_scope.extent_free,
-            extent_free_carried=frozenset(self.span_scope.extent_free_carried),
             region_zero_filled=zero_filled,
         )
         return qds

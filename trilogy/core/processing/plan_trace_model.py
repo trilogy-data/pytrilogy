@@ -291,7 +291,6 @@ class QdsTrace:
     region_spans: list[str]
     zero_filled: list[str]
     extent_free_spans: list[str]
-    extent_free_carried: list[str]
     joins: list[JoinTrace | UnnestTrace]
     datasources: list[QdsTrace | QdsRef | TableRef]
     inputs: list[str] = field(default_factory=list)
@@ -1205,7 +1204,6 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         region_spans=sorted(source.region_spans),
         zero_filled=sorted(source.zero_filled),
         extent_free_spans=sorted(source.extent_free_spans),
-        extent_free_carried=sorted(source.extent_free_carried),
         joins=joins,
         datasources=[_qds(d, seen) for d in source.datasources],
         inputs=addresses(source.input_concepts),
