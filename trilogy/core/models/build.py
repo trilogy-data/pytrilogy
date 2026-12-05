@@ -435,6 +435,29 @@ def _rowset_determines(
         known |= new
 
 
+def _fans_out_past(
+    graph: Any,
+    concepts: Mapping[str, Concept],
+    pseudonyms: Mapping[str, set[str]],
+    lineage: BuildAggregateWrapper,
+    kept: set[str],
+    address: str,
+) -> bool:
+    """`address` is another rowset's column than the one the aggregate reads,
+    and the `by` fixes no row of its rowset: grouped by it, a row read would
+    count once per partner row. Read once per row of its own rowset, the
+    aggregate is the same at the rest of its `by` alone."""
+    own = {_rowset_name(c) for c in lineage.function.concept_arguments}
+    other = _rowset_name(concepts[address]) if address in concepts else None
+    if other is None or len(own) != 1 or other in own or None in own:
+        return False
+    return not all(
+        _rowset_determines(graph, concepts, pseudonyms, kept, column)
+        for column, concept in concepts.items()
+        if _rowset_name(concept) == other
+    )
+
+
 def _same_rowset(
     addresses: set[str], concepts: Mapping[str, Concept], target: str
 ) -> set[str]:
@@ -3815,12 +3838,19 @@ class Factory:
         # Statement joins declare SUBSET/INCOMPARABLE, never EQUAL, so the
         # closure is the same for a datasource column and a query's concept.
         graph = assemble_full_graph(self.environment, self.domain_graph)
-        pseudonyms = {c.address: set(c.pseudonyms) for c in lineage.by if c.pseudonyms}
+        paired = defaultdict(set)
+        for source, target, _ in self.scoped_joins:
+            paired[source].add(target)
+            paired[target].add(source)
+        for c in lineage.by:
+            paired[c.address] |= c.pseudonyms
+        concepts = self.environment.concepts
         kept = {c.address for c in lineage.by}
         for address in sorted(kept):
             rest = kept - {address}
-            if graph.determines(rest, address) and _rowset_determines(
-                graph, self.environment.concepts, pseudonyms, rest, address
+            if graph.determines(rest, address) and (
+                _rowset_determines(graph, concepts, paired, rest, address)
+                or _fans_out_past(graph, concepts, paired, lineage, kept, address)
             ):
                 kept.discard(address)
         if len(kept) == len(lineage.by):

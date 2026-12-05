@@ -345,7 +345,7 @@ FOUND_SEEDS: list[int] = []
 OPEN: dict[tuple[int, str], str | None] = {
     **{
         (s, m): None
-        for s in (40, 80, 90, 167, 227, 245, 248, 295, 345, 348, 351)
+        for s in (40, 80, 90, 227, 245, 248, 295, 345, 348, 351)
         for m in MODELS
     },
     **{

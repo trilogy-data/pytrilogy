@@ -2214,8 +2214,18 @@ def _group_in_active_relation(
         if reads_pin
         else scope.group_relatable | scope.pin_sealed_relatable
     )
+    # nor does a sibling aggregate over those same joined rows: FINAL pairs two
+    # completed relations, padding neither side's rows
     return any(
-        other_gid != gid and other_gid not in below and (mates & other_relatable)
+        other_gid != gid
+        and other_gid not in below
+        and (mates & other_relatable)
+        and not (
+            below
+            and scope.buckets.get(other_gid) is not None
+            and scope.buckets[other_gid].derivation in _EMITS_GROUP_BY
+            and below & nx.ancestors(scope.lineage_ancestors_graph, other_gid)
+        )
         for other_gid, other_relatable in group_relatable.items()
     )
 
