@@ -156,10 +156,12 @@ def _ranked_spans(result, attrs, keyspace) -> set[str]:
     padded_elsewhere = frozenset().union(
         *(r.spans | r.live_completes for r in keyspace.live_regions if r not in held)
     )
+    # a completion-kept span is owned where its partial source joins, unranked
     return {
         span
         for span, owner in result.owner_by_span.items()
-        if (owner not in domains and owner not in leaves) or span in padded_elsewhere
+        if span not in result.joined
+        and ((owner not in domains and owner not in leaves) or span in padded_elsewhere)
     }
 
 
