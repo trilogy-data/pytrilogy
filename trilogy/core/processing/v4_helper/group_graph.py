@@ -2372,14 +2372,6 @@ def _concept_sets(
     scan_advertisable_members = [
         m for m in demand.scan_relation_members if m not in all_primary_members
     ]
-    # the keys siblings are grouped by: a grouped side pairs with one on it
-    grouped_axes = frozenset().union(
-        *(
-            f.grain
-            for g, f in facts.items()
-            if g != FINAL_NODE_ID and f.derivation in GROUPING_DERIVATIONS
-        )
-    )
     for gid in topo:
         if gid == FINAL_NODE_ID:
             continue
@@ -2459,22 +2451,8 @@ def _concept_sets(
                         fact.native_grain,
                         addr,
                     )
-                    # a key with no concept node (a source grain the ROOT
-                    # advertises, `order_id` under `amount`) is invisible to
-                    # the concept-graph FD; the model's FD carries it through
-                    # a row stream keyed finer (item -> order). So is a
-                    # region's span every fact binding it names among its
-                    # keys (orders and returns both `~customer_id`): the
-                    # stream's own fact determines it
-                    or (
-                        pointwise
-                        and (addr not in concept_attrs or addr in region_join_keys)
-                        and bool(fact.native_grain)
-                        and strict_fd_determines(environment, fact.native_grain, addr)
-                    )
-                    or (
-                        addr in grouped_axes
-                        and _groups_through_hidden_key(fact, addr, environment)
+                    or _model_fd_preserves(
+                        fact, addr, concept_attrs, region_join_keys, environment
                     )
                 ):
                     cap.add(addr)
@@ -2550,21 +2528,30 @@ def _concept_sets(
     )
 
 
-def _groups_through_hidden_key(
-    fact: GroupFacts, address: str, environment: BuildEnvironment
+def _model_fd_preserves(
+    fact: GroupFacts,
+    address: str,
+    concept_attrs: dict[str, ConceptAttrs],
+    region_join_keys: frozenset[str],
+    environment: BuildEnvironment,
 ) -> bool:
-    """A grouping's keys determine a root property a sibling is grouped by
-    through a key no group reads (`customer -> address -> state`): the concept
-    graph has no node for the hop, the model's FD does. Grouping by it too
-    keeps the rows, and the sibling pairs with this side on it."""
-    concept = environment.concepts.get(address)
-    return (
-        fact.derivation in GROUPING_DERIVATIONS
-        and bool(fact.native_grain)
-        and concept is not None
-        and concept.derivation == Derivation.ROOT
-        and strict_fd_determines(environment, fact.native_grain, address)
-    )
+    """The model's FD, the one the join plan pairs on, carries what the
+    concept-graph FD cannot see: a hop through a key the statement never names
+    (`customer -> address -> state`, `item -> order`).
+
+    A grouped stream carries anything its grain determines but a region's
+    span: grouping by one makes the stream a reader of the region's rows. A
+    pointwise stream carries only what has no concept node, or a span every
+    fact binding it names among its keys (orders and returns both
+    `~customer_id`): the stream's own fact determines it."""
+    if not fact.native_grain:
+        return False
+    if fact.derivation in GROUPING_DERIVATIONS:
+        if address in region_join_keys:
+            return False
+    elif address in concept_attrs and address not in region_join_keys:
+        return False
+    return strict_fd_determines(environment, fact.native_grain, address)
 
 
 def build_group_graph(

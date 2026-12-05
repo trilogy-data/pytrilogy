@@ -101,3 +101,77 @@ def test_share_of_non_rollable_state_total():
     assert [float(v) for r in rows for v in r[2:4]] == pytest.approx(
         [17.5, 35.0, 70.0, 35.0, 10.0, 50 / 3, 20.0, 50 / 3]
     )
+
+
+DANGLING = """
+key customer_id int;
+key address_id int;
+property address_id.state string?;
+
+datasource customers (c_id: customer_id, c_addr: ~?address_id)
+grain (customer_id)
+query '''
+select 1 c_id, 10 c_addr union all select 2, 10 union all
+select 3, 30 union all select 4, null''';
+
+datasource addresses (a_id: ~address_id, a_state: state)
+grain (address_id)
+query '''select 10 a_id, 'VT' a_state''';
+
+key item_id int;
+property item_id.sales_price float?;
+
+datasource store_sales (item_id: item_id, cust: ~?customer_id, price: sales_price)
+grain (item_id)
+query '''
+select 1 item_id, 1 cust, 30.0 price union all select 2, 2, 70.0 union all
+select 3, 3, 7.0 union all select 4, 4, 3.0 union all select 5, 99, 1.0''';
+"""
+
+TWO_HOP = """
+key customer_id int;
+key address_id int;
+key zip string;
+property zip.state string?;
+
+datasource customers (c_id: customer_id, c_addr: address_id)
+grain (customer_id)
+query '''select 1 c_id, 10 c_addr union all select 2, 10 union all select 3, 20''';
+
+datasource addresses (a_id: address_id, a_zip: zip)
+grain (address_id)
+query '''select 10 a_id, '05401' a_zip union all select 20, '10001' ''';
+
+datasource zips (z: zip, s: state)
+grain (zip)
+query '''select '05401' z, 'VT' s union all select '10001', 'NY' ''';
+
+key item_id int;
+property item_id.sales_price float?;
+
+datasource store_sales (item_id: item_id, cust: customer_id, price: sales_price)
+grain (item_id)
+query '''
+select 1 item_id, 1 cust, 30.0 price union all select 2, 2, 70.0 union all
+select 3, 3, 10.0''';
+"""
+
+
+def test_a_customer_without_a_state_keeps_its_sales():
+    rows = _run(DANGLING)
+    assert [(r[0], r[1], float(r[2]), float(r[3])) for r in rows] == [
+        (1, "VT", 30.0, 100.0),
+        (2, "VT", 70.0, 100.0),
+        (3, None, 7.0, 11.0),
+        (4, None, 3.0, 11.0),
+        (99, None, 1.0, 11.0),
+    ]
+
+
+def test_share_through_two_hidden_keys():
+    rows = _run(TWO_HOP)
+    assert [(r[0], r[1], float(r[2]), float(r[3])) for r in rows] == [
+        (1, "VT", 30.0, 100.0),
+        (2, "VT", 70.0, 100.0),
+        (3, "NY", 10.0, 10.0),
+    ]
