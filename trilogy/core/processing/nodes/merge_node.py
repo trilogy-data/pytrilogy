@@ -852,6 +852,7 @@ class MergeNode(StrategyNode):
             filtered_ids=filtered_ids,
             padding_proofs=padding_proofs,
             coalescing_keys=coalescing,
+            relation_keys=set(self.environment.all_scoped_join_group_members()),
             accepts_null=self.preexisting_conditions is not None
             and not all(
                 padding_disjuncts(atom)

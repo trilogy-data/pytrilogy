@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.567.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.568.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 1,145 failing queries of 40,000 in 0-20,000 (area 4c).
+still holds 685 failing queries of 40,000 in 0-20,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1055,10 +1055,23 @@ question of whether the inner select alone is right: run it bare.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
 - `joins` (`test_oracle_joins_laws.py`, 0.3.567), largest first:
-  - 180 raises remain of 1,002 (0.3.567 fixed the keyless joins of a total
-    column and of a column read off an aggregate's groups). `Missing source
-    reference` (39, 133, 136) is now the largest named group; group the rest
-    by message before reducing.
+  - 22 raises remain (0.3.568 fixed the `Missing source reference` group, a
+    window folding a rowset side it cannot pair, and `Invalid join
+    configuration`, mirrored FINAL joins). `keyless join` is the largest
+    group left; group the rest by message before reducing.
+  - 2334 (`subset join r.species = t.species where r.species = 'Quercus'`
+    beside `sum(t.w0) by r.v0`) was right on main only through an unsound
+    narrowing: the rollup re-joins its groups to `t`'s rows on `t.w0` and
+    fans out. 1527, 2553, 3472, 7404, 8085, 10551 and 16950 raised on main
+    and are wrong now: a WHERE not reapplied beside keyed aggregates (the
+    NULL-accepting WHERE lead below; `where r.v0 = 4` shows B with NULL
+    aggregates).
+  - A NULL key's membership in a declared relation has two readings: the
+    join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
+    declaration drops the violating rows; the joins oracle reads NULL as no
+    value. 0.3.568 has the generator fall back to `union join` where they
+    disagree (371 seeds of 20,000) instead of picking one; decide it for the
+    language before narrowing on NULL keys.
   - A WHERE aggregate keyed by the other side's column (`where max(r.v0) by
     t.city = 5`; 618, 6319, 7716, 10330) raised on main and is wrong now.
   - `_rowset_columns_off_own_rows` (`final_cover.py`) moves a rowset column

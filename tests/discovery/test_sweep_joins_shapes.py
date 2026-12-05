@@ -22,6 +22,18 @@ that fixes neither group's (`shared_key_that_fixes_nothing`). A group with a
 lookup to some holder keeps its columns; one hosting the WHERE alone does
 not.
 
+0.3.568: a window over the joined rows ranks one joined row's columns
+(`window_reads_joined_rows`): folded into a window over `t.city` alone,
+`t`'s rowset was joined to `r` on nothing. It ranks the rows the WHERE kept
+(`window_ranks_kept_joined_rows`), so a WHERE on one side's column is its
+input filter; left to FINAL it ranked rows the WHERE rejected, and the
+column FINAL read off the window had no source. `r.k` under a `subset join`
+reads the joined key as under a `union join` (`key_reads_either_side`):
+read as `r`'s own column, `where r.k = v` dropped the row of `t` alone.
+Two merges of the same rowsets joined each way round (`r LEFT JOIN t`, `t
+RIGHT JOIN r`) are one relation, and folded into one CTE they joined each
+side onto the other: a cycle no base could be read off.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -42,7 +54,65 @@ TAG = (
     "with t as select tag, count(tree_id) as w0;\n"
 )
 
+FORM_B = (
+    "rowset r <- select tree_form, max(height) as v0 where city = 'B';\n"
+    "with t as select tree_form, city, count(tree_id) as w0;\n"
+)
+TAG_TOTALS = (
+    "with r as select tag, max(height) as v0, sum(height) as v1;\n"
+    "with t as select tag, count(tree_id) as w0 where tag = 'x';\n"
+)
+
 CASES = [
+    # a window over `t.city` beside `r`'s key: one joined row's, not crossed
+    (
+        FORM_B + "select r.tree_form, t.city, rank t.city order by t.city asc "
+        "as p0 union join r.tree_form = t.tree_form;",
+        [("broadleaf", "A", 1), ("broadleaf", "B", 2), ("linden", "B", 2)]
+        + [(None, "A", 1)],
+    ),
+    # ranks the two kept rows
+    (
+        FORM_B + "select r.tree_form, t.city, rank t.city order by r.tree_form "
+        "asc as p0 union join r.tree_form = t.tree_form where t.city = 'A';",
+        [("broadleaf", "A", 1), (None, "A", 2)],
+    ),
+    (
+        FORM_B + "select r.tree_form, t.city, rank t.city order by r.tree_form "
+        "asc as p0 union join r.tree_form = t.tree_form where r.v0 = 7;",
+        [("broadleaf", "A", 1), ("broadleaf", "B", 1)],
+    ),
+    # `r.tag` passed through the window beside a WHERE total
+    (
+        TAG_TOTALS + "select r.tag, rank r.tag order by r.tag asc as p0 "
+        "union join r.tag = t.tag where sum(t.w0) by * > 0;",
+        [("x", 1), ("y", 2)],
+    ),
+    (
+        TAG_TOTALS + "select r.tag, t.w0, rank r.tag order by r.tag asc as p0 "
+        "union join r.tag = t.tag where sum(r.v1) by * > 0;",
+        [("x", 4, 1), ("y", None, 2)],
+    ),
+    # two merges of `r` and `t`, one joined each way round, fold to one join
+    (
+        (
+            "with r as select city, species, count(tree_id) as v0 where city = 'B';\n"
+            "rowset t <- select city, count(tree_id) as w0;\n"
+            "select r.species, t.w0, max(t.w0) as p0, count(r.species) as p1 "
+            "union join r.city = t.city;"
+        ),
+        [("Acer", 2, 2, 1), ("Tilia", 2, 2, 1), (None, 4, 4, 0)],
+    ),
+    # linden is `t`'s alone: `r.tree_form` is the joined key there
+    (
+        (
+            "with r as select tree_form, sum(height) as v0 where city = 'B' and "
+            "species = 'Acer';\nwith t as select tree_form, sum(height) as w0;\n"
+            "select r.v0, t.w0 subset join r.tree_form = t.tree_form "
+            "where r.tree_form = 'linden';"
+        ),
+        [(None, 2)],
+    ),
     # every species back, padded
     (
         SPECIES + "select t.species, r.v0, sum(t.w1) as p0 union join "

@@ -1677,6 +1677,7 @@ def _grouping_barrier_host(
     row_inputs: set[str],
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
+    row_windows: frozenset[str] = frozenset(),
 ) -> str | None:
     """The last group at which the atom's inputs still exist as raw columns.
 
@@ -1696,9 +1697,19 @@ def _grouping_barrier_host(
     nothing gets dropped and the only candidate left is the GROUP BY where both
     probes reconverge as raw columns. That group is still the right host: the
     `all(...)` below is vacuously true, and the GROUP BY / grain checks carry
-    the decision on their own."""
+    the decision on their own.
+
+    A window over the joined rows (`row_windows`) is such a barrier too: it
+    ranks the rows the WHERE kept, so the atom is its pre-window input filter
+    (`Rowsets.window_ranks_kept_joined_rows`)."""
     for gid in candidates:
         bucket = buckets.get(gid)
+        if gid in row_windows:
+            if dropped_hosts and all(
+                host in nx.ancestors(group_graph, gid) for host in dropped_hosts
+            ):
+                return gid
+            continue
         if bucket is None or bucket.derivation not in _EMITS_GROUP_BY:
             continue
         # a WHERE aggregate's input reads every row, whatever the WHERE keeps
@@ -2326,7 +2337,12 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
         barrier = _grouping_barrier_host(
-            relation_candidates, dropped_hosts, row_inputs, group_graph, buckets
+            relation_candidates,
+            dropped_hosts,
+            row_inputs,
+            group_graph,
+            buckets,
+            frozenset(g for g in relation_candidates if _window_over_rows(g, scope)),
         )
         # An atom spanning two boundaries (`w.wk is not null or c.ck is
         # not null`) is hostable at neither one, so every candidate can

@@ -5094,6 +5094,20 @@ def _topological_order(group_graph: nx.DiGraph, group_edges: EdgeMap) -> list[st
         ) from exc
 
 
+def _pass_window_columns(node: StrategyNode, provided: list[BuildConcept]) -> None:
+    """A window keeps its input's rows, so a column it owes FINAL that its
+    input holds (`r.tag` beside `rank r.tag` under `union join r.tag = t.tag`)
+    is a real output, not a bridge: a FINAL-deferred WHERE wraps the window in
+    a merge that reads the column off the window's CTE."""
+    if not isinstance(node, WindowNode):
+        return
+    held = {c.address for p in node.parents for c in p.output_concepts}
+    out = {c.address for c in node.output_concepts}
+    passed = [c for c in provided if c.address not in out and c.address in held]
+    if passed:
+        node.set_output_concepts(unique(node.output_concepts + passed, "address"))
+
+
 def _bridge_pseudonyms(node: StrategyNode, provided: list[BuildConcept]) -> None:
     """Add the merge-canonical concepts as hidden bridge outputs on a sole FINAL
     contributor so the CTE layer can map every requested alias of a merged key
@@ -5320,6 +5334,8 @@ def _fold_descendant_contributors(
     per_group, rendered = cover.per_group, cover.rendered
     passthroughs = cover.passthroughs
     grouped: GroupedRowMemo = {}
+    relations = environment.scoped_join_relations()
+    relation_keys = environment.all_scoped_join_group_members()
     for b_gid in list(per_group.keys()):
         if b_gid not in per_group or attrs[b_gid].derivation not in (
             Derivation.BASIC,
@@ -5351,9 +5367,41 @@ def _fold_descendant_contributors(
                 concept_satisfiable(c, closure) for c in s_concepts
             ):
                 continue
+            # nor a side whose relation key the window's grain misses, when
+            # it pairs with a contributor the window never read (`t` beside
+            # `r` under `union join r.k = t.k`, ranked over `t.city` alone):
+            # its columns are one joined row's
+            if (
+                closure is not None
+                and not rendered.get(s_gid, frozenset()) & relation_keys <= closure
+                and _pairs_past(
+                    s_gid, b_gid, per_group, rendered, relations, group_graph
+                )
+            ):
+                continue
             per_group[b_gid].extend(s_concepts)
             passthroughs.setdefault(b_gid, []).extend(s_concepts)
             del per_group[s_gid]
+
+
+def _pairs_past(
+    s_gid: str,
+    b_gid: str,
+    per_group: dict[str, list[BuildConcept]],
+    rendered: dict[str, frozenset[str]],
+    relations: Sequence[frozenset[str]],
+    group_graph: nx.DiGraph,
+) -> bool:
+    """`s_gid` pairs through a scoped relation with a FINAL contributor that
+    `b_gid` does not read, so `b_gid`'s rows are not the joined rows."""
+    held = rendered.get(s_gid, frozenset())
+    mates = frozenset().union(*(r - held for r in relations if r & held))
+    read = nx.ancestors(group_graph, b_gid)
+    return any(
+        rendered.get(o, frozenset()) & mates
+        for o in per_group
+        if o not in (s_gid, b_gid) and o not in read
+    )
 
 
 def _distinct_rows(node: StrategyNode, elements: set[str]) -> StrategyNode:
@@ -7056,6 +7104,7 @@ def _assemble_sole_contributor(
     to the output grain, under the WHERE deferred onto FINAL."""
     mandatory_addresses = {c.address for c in mandatory_list}
     sole_node = built[gid]
+    _pass_window_columns(sole_node, per_group[gid])
     # A sole contributor can CONTAIN the completion merge (the ratio BASIC
     # over `subset join a.wk = b.wk` pairs both boundaries internally), so
     # the subset-side key it carries is complete here even though the
