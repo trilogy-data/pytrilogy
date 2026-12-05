@@ -3357,9 +3357,11 @@ def _pair_modifiers(
     key: str,
     keys: set[str],
     padded_for: frozenset[str],
+    outer_padded: bool = False,
 ) -> list[Modifier]:
     """How `key` pairs `left` with `right`, one of the `keys` the join is on;
-    `padded_for` is the regions earlier joins padded `left` for."""
+    `padded_for` is the regions earlier joins padded `left` for, and
+    `outer_padded` whether an earlier join null-extends `left` at all."""
     facts = merge.facts
     left_facts, right_facts = facts.side(left), facts.side(right)
     partial = [Modifier.PARTIAL] if key in left_facts.partials else []
@@ -3372,8 +3374,10 @@ def _pair_modifiers(
         )
     ):
         return partial
-    if _pairs_region_padding(padded_for, right_facts, key) or _padded_alike(
-        left_facts, right_facts, key, keys, facts.absent_beside
+    if (
+        _pairs_region_padding(padded_for, right_facts, key)
+        or _padded_alike(left_facts, right_facts, key, keys, facts.absent_beside)
+        or _pairs_relation_padding(merge, left, key, outer_padded, right_facts)
     ):
         return [Modifier.NULLABLE, *partial]
     left_source, right_source = merge.sources[left], merge.sources[right]
@@ -3394,6 +3398,19 @@ def _pair_modifiers(
             ),
         )
         + partial
+    )
+
+
+def _pairs_relation_padding(
+    merge: _Merge, left: str, key: str, outer_padded: bool, right: SideFacts
+) -> bool:
+    """A rowset column read off a side the relation's outer join padded is
+    NULL on the other rowset's rows alone; a side grouping the joined rows by
+    it holds those rows in its NULL group (`Rowsets.total_column_padded`)."""
+    return (
+        outer_padded
+        and key in right.nullables
+        and merge.concepts[(left, key)].derivation == Derivation.ROWSET
     )
 
 
@@ -4673,6 +4690,7 @@ def get_node_joins(
                             concept,
                             v,
                             padded_sides.get(k, frozenset()),
+                            k in outer_padded,
                         ),
                     )
                     for k, v in sorted(

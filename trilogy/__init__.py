@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from trilogy.executor import Executor
     from trilogy.parser import parse
 
-__version__ = "0.3.566"
+__version__ = "0.3.567"
 
 __all__ = [
     "CONFIG",

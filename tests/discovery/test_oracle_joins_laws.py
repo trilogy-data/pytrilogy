@@ -341,16 +341,10 @@ def shape9(seed: int) -> tuple[str, list[tuple]]:
 
 SEEDS = 400
 MODELS = ("base", "summary")
-FOUND_SEEDS: list[int] = []
+FOUND_SEEDS: list[int] = [463, 2316, 10726, 10905]
 OPEN: dict[tuple[int, str], str | None] = {
-    **{
-        (s, m): None
-        for s in (40, 80, 90, 227, 245, 248, 295, 345, 348, 351)
-        for m in MODELS
-    },
-    **{
-        (s, m): "keyless join" for s in (14, 28, 96, 191, 288, 325, 385) for m in MODELS
-    },
+    **{(s, m): None for s in (40, 80, 90, 245, 248, 295, 345, 351) for m in MODELS},
+    (96, "base"): None,
     **{(s, m): "Missing source reference" for s in (39, 133, 136) for m in MODELS},
 }
 

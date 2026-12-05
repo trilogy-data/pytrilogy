@@ -13,6 +13,15 @@ input alone, every joined row was shown. A WHERE aggregate reads every row
 `subset join`'s superset keys stay (`subset_join_keeps_superset_keys`); read
 partial off the subset side's handle, a value of `r` was joined back INNER.
 
+0.3.567: a column of `r` holding a `by *` total is a column of `r`'s rows,
+NULL on a row of `t` alone (`total_column_padded`); claimed one row, it was
+joined to `t` on nothing, a keyless join. The columns shown are one joined
+row's (`shown_columns_are_one_rows`); read off an aggregate grouped by one of
+them beside the other's rowset, they were paired on nothing, or on a column
+that fixes neither group's (`shared_key_that_fixes_nothing`). A group with a
+lookup to some holder keeps its columns; one hosting the WHERE alone does
+not.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -68,19 +77,23 @@ CASES = [
     ),
     # the total read no row
     (
-        "with r as select tag, sum(height) as v0 where height > 2;\n"
-        "with t as select tag, tree_form, count(tree_id) as w0 "
-        "where species != 'Acer';\n"
-        "select t.w0, r.v0 union join r.tag = t.tag "
-        "where t.w0 is null and sum(t.w0) by * < 8;",
+        (
+            "with r as select tag, sum(height) as v0 where height > 2;\n"
+            "with t as select tag, tree_form, count(tree_id) as w0 "
+            "where species != 'Acer';\n"
+            "select t.w0, r.v0 union join r.tag = t.tag "
+            "where t.w0 is null and sum(t.w0) by * < 8;"
+        ),
         [(None, 7)],
     ),
     # Quercus and Ulmus dropped
     (
-        "with r as select species, count(tree_id) as v0 where city = 'B';\n"
-        "with t as select species, city, count(tree_id) as w0;\n"
-        "select r.species, t.w0, r.v0, count(t.city) as p0 "
-        "subset join r.species = t.species;",
+        (
+            "with r as select species, count(tree_id) as v0 where city = 'B';\n"
+            "with t as select species, city, count(tree_id) as w0;\n"
+            "select r.species, t.w0, r.v0, count(t.city) as p0 "
+            "subset join r.species = t.species;"
+        ),
         [
             ("Acer", 1, 1, 1),
             ("Acer", 2, 1, 1),
@@ -88,6 +101,80 @@ CASES = [
             ("Tilia", 1, 1, 1),
             ("Ulmus", 1, None, 1),
         ],
+    ),
+    # NULL on the forms `r` lacks: raised a keyless join
+    (
+        (
+            "with r as select tree_form, count(species) by * as v0 "
+            "where tree_form = 'linden';\n"
+            "with t as select tree_form, max(height) as w0;\n"
+            "select r.v0, t.tree_form union join r.tree_form = t.tree_form;"
+        ),
+        [(1, "linden"), (None, "broadleaf"), (None, None)],
+    ),
+    (
+        (
+            "with r as select tree_form, max(height) by * as v0 "
+            "where tree_form = 'linden';\n"
+            "with t as select tree_form, max(height) as w0;\n"
+            "select r.v0, t.tree_form, t.w0 union join r.tree_form = t.tree_form;"
+        ),
+        [(2, "linden", 2), (None, "broadleaf", 7), (None, None, None)],
+    ),
+    # `t.w0` read off the aggregate's groups: raised a keyless join
+    (
+        (
+            "with r as select tag, count(tree_id) as v0;\n"
+            "with t as select tag, count(tree_id) as w0;\n"
+            "select t.w0, r.v0, min(r.v0) by t.w0 as p0 subset join r.tag = t.tag;"
+        ),
+        [(4, 4, 4), (2, 2, 2)],
+    ),
+    (
+        (
+            "with r as select tag, count(tree_id) as v0 where city = 'A';\n"
+            "with t as select tag, count(tree_id) as w0;\n"
+            "select t.w0, r.v0, max(r.v0) by t.w0 as p0 union join r.tag = t.tag;"
+        ),
+        [(4, 3, 3), (2, 1, 1)],
+    ),
+    # paired on `tag`, which fixes neither `v0` nor `w0`: six rows on main
+    (
+        (
+            "with r as select city, tag, count(tree_id) as v0;\n"
+            "with t as select city, max(height) as w0;\n"
+            "select r.tag, r.v0, t.w0, min(r.v0) by t.w0, r.tag as p0 "
+            "union join r.city = t.city;"
+        ),
+        [("x", 3, 5, 3), ("y", 1, 5, 1), ("x", 1, 7, 1), ("y", 1, 7, 1)],
+    ),
+    # each aggregate is a lookup off `t`, not off each other: a NULL-group row
+    (
+        (
+            "with r as select tree_id, sum(height) as v0;\n"
+            "with t as select tree_id, count(tree_id) as w0, max(height) as w1 "
+            "where tag = 'x';\n"
+            "select t.tree_id, t.w0, r.v0, max(r.v0) as p0, avg(t.w1) by t.w0 as p1 "
+            "subset join t.tree_id = r.tree_id;"
+        ),
+        [
+            ("a1", 1, 3, 3, 10 / 3),
+            ("a2", None, None, None, None),
+            ("a3", 1, 5, 5, 10 / 3),
+            ("a4", 1, None, None, 10 / 3),
+            ("b1", None, 7, 7, None),
+            ("b2", 1, 2, 2, 10 / 3),
+        ],
+    ),
+    # `r.tag` read off the WHERE aggregate's groups: a rejected tag came back
+    (
+        (
+            "with r as select tag, max(height) as v0 where species != 'Acer';\n"
+            "with t as select tag, tree_id, sum(height) as w0 where tag = 'x';\n"
+            "select t.tree_id, r.tag, r.v0, min(r.v0) as p0 subset join "
+            "t.tag = r.tag where sum(r.v0) by r.tag >= 10;"
+        ),
+        [],
     ),
 ]
 

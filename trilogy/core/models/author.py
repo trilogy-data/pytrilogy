@@ -1754,6 +1754,9 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
             # an inline `(select ...)` scalar subquery is one row by construct,
             # whatever its body's grain: it cross-joins beside anything
             return Granularity.SINGLE_ROW
+        elif isinstance(lineage, (RowsetItem, BuildRowsetItem)) and grain.components:
+            # a total's handle is a column of each body row: a join pads it
+            return Granularity.MULTI_ROW
         elif derivation == Derivation.AGGREGATE:
             if all(x == ALL_ROWS_ADDRESS for x in grain.components):
                 return Granularity.SINGLE_ROW
