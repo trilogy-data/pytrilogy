@@ -54,6 +54,19 @@ Extent routing is now a decision, taken once, before any node is built.
    region's rows, so what reads it has them already, and the aggregate beside
    it pairs on solid keys. No step counts anything, and the id only makes the
    order total: reversed, it moves no plan (seam 58 of the audit).
+   A span kept only by a completion (`Keyspace.completion_kept_spans`) is
+   not ranked at all (seam 64 of the audit). It has no rows of its own: every
+   row is the complete source's, and the padding that keeps it is the join of
+   the partial source onto those rows. So it is owned where that join is
+   (`_completion_owner`). Where one exposer reads every other, it owns the
+   span, and every exposer is an ancestor that may pad on the way to it.
+   Where none does, the owner is the top exposer reading a column only the
+   partial source binds (`Completion.supplies`: `genus_a`, which only
+   `genus_fits` holds, read by the species dimension beside the trees' row
+   stream). Failing that, it is the top reading the span off a source binding
+   it, as a member rather than a column carried to join on (a WHERE's
+   `sum(amount) by cust_id` beside a `returned` test carrying `cust_id`). A
+   span none of these names stays elected.
    A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
    a completion (`Keyspace.completion_kept_spans`: `notes` beside
    `customers`). Owning one would complete the lookup's partial source against
@@ -75,7 +88,8 @@ does the group a bucketless domain's kind names (`_region_leaves`): the
 scope's row stream for a ROW_STREAM region, or the rowset boundary for a
 BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
 a reader of the leaf where one holds it (seam 63 of the audit). RELATION and
-PADDED regions are still elected.
+PADDED regions are still elected. So is a domain's span that also pads where
+a region without a domain needs it (`padded_elsewhere`).
 
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`.
 

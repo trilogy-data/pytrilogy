@@ -30,8 +30,11 @@ re-traced: a FINAL that pairs a region's row on a key absent there, and an
 INNER that read a join key off a side an earlier join padded. Seam 63
 carried each region's `DomainKind` to the election: a ROW_STREAM or
 BOUNDARY region is owned by the group holding its rows, as a domain group
-owns its spans, and is no longer ranked. A set of verdicts exists to stop
-them being re-opened.
+owns its spans, and is no longer ranked. Seam 64 took the completion half out
+of the ranking: a completion-kept span is owned where its partial source
+joins (`_completion_owner`), and ranking elections fell from 1,733 to 340,
+every one but one a span of a region with rows of its own. A set of verdicts
+exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -303,8 +306,19 @@ passed two render defects the laws caught.
 
 The one large item left: about 2,100 lines across `region_domains.py`,
 `extent_ownership.py`, `region_reads.py` and the extent-free plumbing. The
-ranked owner election (`elect_extent_owners`) is what blocks it. Seam 55
-re-measured it over the whole suite, laws included:
+ranked owner election (`elect_extent_owners`) is what blocks it.
+
+**Where it stands after seam 64 (census over the whole suite).** 340 ranking
+elections in 295 tests, down from 1,733 in 1,052. One ranks a completion-kept
+span (two sibling aggregates both holding it, `test_union_dim_pushdown`). The
+other 339 rank a span of a region with rows of its own: a RELATION or
+PADDED region, an own-rows region with no domain, or a domain's span padded
+where a region without a domain needs it (`padded_elsewhere`). In the
+dimension-chain laws, most of the last kind are twin regions (below). The
+order's steps still each decide some (downstream 204, domain 27, members 18,
+row stream 4, the id 6), so none can be deleted yet.
+
+The history, seam 55 on (whole suite, laws included):
 
 - 2,175 elections (1,183 tests) rank an owner for some span (1,616 after
   seams 56 and 57).
@@ -379,7 +393,32 @@ aggregate stays as it was: its row on the region is the region's own.
 draws, each with the unflown model (`main` fails 66, the branch 10, all
 strict xfails of defects `main` shares).
 
+Seam 64 closed the completion half. A completion-kept span has no rows of
+its own: every row is the complete source's, and its padding is the partial
+source's join onto them. So it is owned where that join is
+(`_completion_owner`): the exposer reading every other (true of 371 of the
+387 such elections in the two laws that hold most of them), else the top
+reading a column only the partial source binds (`Completion.supplies`), else
+the top reading the span off a source binding it. Before, the id decided 16
+of them. No plan moved (suite, corpus, fuzzer).
+
 What is left of seam 1:
+
+- **Twin regions: two live regions with the same spans (a lead from seam
+  64).** The dimension-chain keyspace can hold `{model_code}` and
+  `{model_code, tail_num}`, both `~[model_code, tail_num]`. Three facts:
+  - A domain is named by its spans (`Keyspace.region_of`, five call sites),
+    which gives the first. A domain built for the second is read as the
+    first's, and the second is ranked as a region without a domain
+    (`padded_elsewhere`).
+  - Two OWN domains for twins share one bucket id (`extent:<spans>`), so the
+    second overwrites the first in `buckets` (2 of 272 unflown-tail seeds).
+  - Carrying each domain's own region (`GroupBucket.extent_region`) fixes
+    the naming but grows 26 dimension-chain plans (rows green) and retires
+    no ranking: the other twin is then the one ranked.
+
+  The rule to write down first is what one domain holds when two regions
+  share its spans: both regions' rows, or one domain per region.
 
 - **Closed by seam 60: a unique property's span.** A lookup now enters a
   source through a unique property of its grain key that it holds `~`
