@@ -5089,8 +5089,13 @@ election, not the padded fallback.
     - **Census.** `election_census_plugin` records, per election, the
       `joined`, `met` and `unowned` spans; the ranked-span plugins
       (`rank_shape_plugin`, `leaf_census_plugin`) are deleted.
-    - **What it moves.** SUITE_LINE Fuzzer FUZZ_LINE. Corpus (206
-      statements, tpc-ds aggregates included): CORPUS_LINE.
+    - **What it moves.** Suite: 60,170 passed; the 17 failures are `main`'s
+      credential-bound BigQuery, Snowflake and GCS tests. Fuzzer: 540/540.
+      Corpus (206 statements, tpc-ds aggregates included): 0 moved. The
+      census over the whole suite: 1,400 elections own a span where a
+      completion joins, 198 (159 tests) where sources meet, and 12 leave one
+      unowned (tpc-h q22 and its grain invariant, the statement-wide gates of
+      `test_derived_key_domain`, `test_scalar_aggregate_over_region`).
 
 ## Gate used
 
