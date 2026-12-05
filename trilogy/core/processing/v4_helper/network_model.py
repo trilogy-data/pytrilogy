@@ -514,6 +514,8 @@ class SolutionCost:
     # a twin the WHERE pre-filters (IMPLIED_EXACT), or a pre-filtered table
     # beside a coarser source that applies the same WHERE.
     dominated_reads: int
+    # Non-terminal keys a pair needs to connect at all; one a pair joined on a
+    # terminal merely shares is not charged.
     connectors: int
     derived_joins: int
 
