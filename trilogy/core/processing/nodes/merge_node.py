@@ -30,7 +30,7 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
-    padding_disjuncts,
+    side_padding_proofs,
 )
 from trilogy.core.processing.grain_utility import (
     JoinProofs,
@@ -833,8 +833,9 @@ class MergeNode(StrategyNode):
                 own = [a for a in request_atoms if any(a == b for b in applied)]
                 if own:
                     filtered_ids.add(source.identifier)
+                    columns = {c.address for c in source.output_concepts}
                     padding_proofs[source.identifier] = [
-                        padding_disjuncts(atom) for atom in own
+                        side_padding_proofs(atom, columns) for atom in own
                     ]
         # Authored coalescing (union/full) relations declare row intent: only
         # the provably-row-identical narrowing pass may tighten them, the same
