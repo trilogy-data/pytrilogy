@@ -1291,7 +1291,10 @@ class MergeNode(StrategyNode):
                 grain_basis, environment=self.environment, padded=padded
             )
         joined_partials = merge_partial_addresses(
-            final_datasets, joins, final_output_concepts
+            final_datasets,
+            joins,
+            final_output_concepts,
+            self.environment.domain_graph.subset_sources(),
         )
         extent_free = self._extent_free_partials(
             final_datasets, final_output_concepts, joins

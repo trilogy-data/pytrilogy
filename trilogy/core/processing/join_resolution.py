@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from functools import cached_property, partial
 from itertools import permutations
@@ -2006,10 +2007,11 @@ def merge_partial_addresses(
     datasets: list[DataSource],
     joins: list[SourceJoin | UnnestJoin],
     outputs: list[BuildConcept],
+    subsets: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """Output addresses a merge binds partially, from its sides' own stamps
     and the resolved join types. A fully preserved side binding the address
-    (or a pseudonym of it) complete makes it complete (the merge coalesces every present member);
+    (or a pseudonym of it that is no declared subset) complete makes it complete (the merge coalesces every present member);
     with no such side the rows come from the matched intersection, so any
     partial binding keeps the address partial."""
     preserved = preserved_sources(datasets, joins)
@@ -2032,7 +2034,7 @@ def merge_partial_addresses(
         address = concept.address
         # a side binding a pseudonym binds the address: a `subset join`'s
         # handle renders off the superset side's column
-        names = {address} | set(concept.pseudonyms)
+        names = {address} | (concept.pseudonyms - subsets)
         sides = [
             (kept, not (output - partial) & names)
             for kept, output, partial in bound
