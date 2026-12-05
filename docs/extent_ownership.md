@@ -48,12 +48,10 @@ Extent routing is now a decision, taken once, before any node is built.
    group below another reads a strict subset of what the other reads, and two
    groups reading incomparable sets tie however large either is. Ties break
    toward the statement's own row stream over a scan the WHERE reads for
-   itself, then toward the group holding a superset of the spans as members
-   (the dimension span) over one merely carrying them as join columns, then
-   toward a group that is or reads a region domain: the domain holds the
-   region's rows, so what reads it has them already, and the aggregate beside
-   it pairs on solid keys. No step counts anything, and the id only makes the
-   order total: reversed, it moves no plan (seam 58 of the audit).
+   itself. No step counts anything, and the id only makes the order total
+   (seam 58 of the audit). Two more steps, the spans held as members and a
+   group that is or reads a region domain, decided no election once twins
+   share their domain and sinks own their spans, and are gone (seam 65).
    A span kept only by a completion (`Keyspace.completion_kept_spans`) is
    not ranked at all (seam 64 of the audit). It has no rows of its own: every
    row is the complete source's, and the padding that keeps it is the join of
@@ -67,6 +65,12 @@ Extent routing is now a decision, taken once, before any node is built.
    it, as a member rather than a column carried to join on (a WHERE's
    `sum(amount) by cust_id` beside a `returned` test carrying `cust_id`). A
    span none of these names stays elected.
+   Any other span one exposer reads every other of is owned by that sink
+   (`_sink`, seam 65 of the audit): the rows reach it once, every exposer is
+   an ancestor that may pad on the way, and the downstream step would pick it
+   anyway, so nothing is ranked. A domain's span that also pads where a
+   region without a domain needs it (`padded_elsewhere`) is sunk among its
+   other exposers: the domain holds its own region's rows already.
    A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
    a completion (`Keyspace.completion_kept_spans`: `notes` beside
    `customers`). Owning one would complete the lookup's partial source against
@@ -83,7 +87,11 @@ Extent routing is now a decision, taken once, before any node is built.
    reach the owner somehow. Every other group is **extent-free** for that span.
 
 Before any of this, a region whose rows one group already holds is not
-elected. A region domain's own group (`DomainKind.OWN`) owns its spans. So
+elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
+it holds every region those spans keep apart: twins (`{model_code}` and
+`{model_code, tail_num}`, both `~[model_code]`) are rows of one dimension,
+which the domain is built from, so neither is a region without a domain
+(`Keyspace.regions_of`, seam 65). So
 does the group a bucketless domain's kind names (`_region_leaves`): the
 scope's row stream for a ROW_STREAM region, or the rowset boundary for a
 BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
