@@ -3647,9 +3647,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     grouping barrier, and FINAL showed every joined row
     (`Rowsets.total_hosted_alone`). A WHERE that rejects NULL is applied at
     FINAL too when the rows shown reach it past the barrier and no keyed
-    aggregate read the unfiltered rows (`Rowsets.total_and_rows_read_kept_rows`).
-    A NULL-accepting WHERE (`r.k is null or ...`) is left open: FINAL reads
-    NULL where the plan padded.
+    aggregate read the unfiltered rows (`Rowsets.total_and_rows_read_kept_rows`):
+    either the barrier is the only aggregate beside FINAL, or it is a total
+    over the joined keys and every sibling aggregate is keyed by the rows
+    shown. A NULL-accepting WHERE (`r.k is null or ...`) is left open: FINAL
+    reads NULL where the plan padded.
   - A WHERE aggregate's condition-phase input was elected the barrier host,
     so its rows were filtered before the aggregate read them (seed 70;
     `Rowsets.where_aggregate_reads_every_row`).
@@ -3657,10 +3659,19 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     partial off `r`'s handle, ignoring that `t`'s pseudonym binds the key
     complete, and joined back INNER: the keys `r` lacks were dropped
     (`Rowsets.subset_join_read_inner`; 141;
-    `Rowsets.subset_join_keeps_superset_keys`).
+    `Rowsets.subset_join_keeps_superset_keys`). Only a pseudonym that is no
+    declared subset binds a key complete: `merge sat_launch into ~id` leaves
+    `id` partial where only satellites bind it.
+  - An aggregate's `by` was reduced by the global FD graph, which reads a
+    rowset column as its base column: `t.tree_id` determined `r.city` through
+    `tree_id -> city` though the rowsets join on species alone (12693, a
+    keyless join on main; 303). Each column is now dropped only when the
+    others determine it within one rowset's rows, crossing to another rowset
+    only through a join key's pseudonym.
   - Not fixed: an aggregate of one side fanned out over a sibling's rows
     (`Rowsets.joined_aggregate_reads_each_row_once`, 345), @OPENWRONG@, keyless
-    joins (14, 28, 96, 191, 288, 303, 325, 385) and missing source references
+    joins (14, 28, 96, 191, 288, 325, 385, and 14535 beside a coarser sibling
+    aggregate) and missing source references
     (39, 133, 136).
 
 ## Limits
