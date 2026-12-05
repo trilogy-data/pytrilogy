@@ -360,7 +360,10 @@ def _solution_for(
     for left, right in joined_pairs(network, sources):
         keys = network.join_keys(left, right)
         join_keys[(left, right)] = keys
-        connectors |= keys - target_set
+        # a pair already joined on a terminal does not need a column both
+        # merely carry (a shared freshness stamp) to connect
+        if not keys & target_set:
+            connectors |= keys
         for key in keys:
             # A link key is never a stored column on either side (it is reached
             # through a connector subplan), so it always counts as a derived join.
