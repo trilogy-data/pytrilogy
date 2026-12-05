@@ -1711,14 +1711,28 @@ def _grouping_barrier_host(
     return None
 
 
+def _keys_host(barrier: GroupBucket, host: GroupBucket) -> bool:
+    """FINAL can read the host's rows at the barrier's grain: a `by *` total,
+    or a grain holding the host's keys. Keyed finer (`r.v0, t.w1` over a
+    rowset keyed by species) FINAL re-joins the host on no key."""
+    return _is_global(barrier) or set(host.grain_components) <= set(
+        barrier.grain_components
+    )
+
+
 def _reaches_final_past(
     barrier: str, hosts: list[str], group_graph: nx.DiGraph
 ) -> bool:
-    """Some of `hosts` reaches FINAL by a path that avoids `barrier`."""
+    """Some of `hosts` the barrier does not feed reaches FINAL by a path that
+    avoids it: a host the barrier feeds reads its filtered rows."""
     if FINAL_NODE_ID not in group_graph:
         return False
     rest = group_graph.subgraph(n for n in group_graph if n != barrier)
-    return any(nx.has_path(rest, host, FINAL_NODE_ID) for host in hosts)
+    return any(
+        not nx.has_path(group_graph, barrier, host)
+        and nx.has_path(rest, host, FINAL_NODE_ID)
+        for host in hosts
+    )
 
 
 def _movable_row_inputs(
@@ -2296,7 +2310,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 [
                     h
                     for h in dropped_hosts
-                    if h in buckets and shown & set(buckets[h].primary_members)
+                    if h in buckets
+                    and shown & set(buckets[h].primary_members)
+                    and _keys_host(buckets[barrier], buckets[h])
                 ],
                 group_graph,
             )
