@@ -2372,6 +2372,14 @@ def _concept_sets(
     scan_advertisable_members = [
         m for m in demand.scan_relation_members if m not in all_primary_members
     ]
+    # the keys siblings are grouped by: a grouped side pairs with one on it
+    grouped_axes = frozenset().union(
+        *(
+            f.grain
+            for g, f in facts.items()
+            if g != FINAL_NODE_ID and f.derivation in GROUPING_DERIVATIONS
+        )
+    )
     for gid in topo:
         if gid == FINAL_NODE_ID:
             continue
@@ -2464,7 +2472,10 @@ def _concept_sets(
                         and bool(fact.native_grain)
                         and strict_fd_determines(environment, fact.native_grain, addr)
                     )
-                    or _groups_through_hidden_key(fact, addr, environment)
+                    or (
+                        addr in grouped_axes
+                        and _groups_through_hidden_key(fact, addr, environment)
+                    )
                 ):
                     cap.add(addr)
         io.capability[gid] = cap
@@ -2542,10 +2553,10 @@ def _concept_sets(
 def _groups_through_hidden_key(
     fact: GroupFacts, address: str, environment: BuildEnvironment
 ) -> bool:
-    """A grouping's keys determine a root property through a key no group
-    reads (`customer -> address -> state`): the concept graph has no node for
-    the hop, the model's FD does. Grouping by it too keeps the rows, so a
-    sibling by the property pairs with this side on it."""
+    """A grouping's keys determine a root property a sibling is grouped by
+    through a key no group reads (`customer -> address -> state`): the concept
+    graph has no node for the hop, the model's FD does. Grouping by it too
+    keeps the rows, and the sibling pairs with this side on it."""
     concept = environment.concepts.get(address)
     return (
         fact.derivation in GROUPING_DERIVATIONS
