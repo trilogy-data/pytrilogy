@@ -297,6 +297,9 @@ election, not the padded fallback.
      a span one exposer reads every other of is owned by that sink. Ranking
      elections fall from 340 to 39, and the order loses its members and
      domain steps.
+   - **Seam 66 deleted the order.** A span is owned where its sources'
+     copies meet, which also replaces the sink; one whose sources nothing
+     reads together has no owner. Nothing is ranked.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5035,6 +5038,59 @@ election, not the padded fallback.
         owns it, and the per-flight sum splits its carrier half from its
         seats half.
 
+
+66. **The election ranks nothing: a span is owned where its sources meet
+    (landed; seam 1's twelfth measured slice, closing the ranked election).**
+    - **The 39 left by seam 65.** Each was a tie between exposers neither of
+      which reads the other: PADDED regions (the statement's row stream and
+      a WHERE's own scan each padding the region), a domain's span padded
+      elsewhere beside two sibling aggregate inputs (the dimension-chain
+      laws, `test_outer_padding_null_not_a_value`), and one completion
+      (`test_union_dim_pushdown`). Taking the owner away from all of them
+      (each branch pads) moved plans and lost rows only in
+      `test_padded_null_pairing`, where the `sum(target) by bucket` beside
+      the WHERE padded the bucket no order names and paired it with the
+      value-NULL bucket's target. A PADDED leaf on the row stream (readers
+      pad, as for ROW_STREAM) lost the same rows.
+    - **The rule: the meet** (`_meet`, `ExtentOwnership.met`). Every ROOT
+      exposer of a span (but its domain) joins the dimension and pads its own
+      copy of the region's rows. The first exposer that is or reads every one
+      of them is where the copies meet; it owns the span, the sources are its
+      ancestors and pad, and every reader past it pairs on solid keys. In
+      `test_padded_null_pairing` that is the WHERE's test, which reads both
+      the statement's rows and the WHERE's scan; the sum beside it reads only
+      the first. A lone source is its own meet.
+    - **No owner** (`ExtentOwnership.unowned`). Where no one exposer is the
+      meet (two row streams nothing reads together: a statement-wide gate's
+      scan beside the statement's rows), the span has no owner and each
+      branch pads it, as a span no group exposes is padded. Of the 39, 27 are
+      met and 12 unowned; re-captured single-process on both trees, 0 plans
+      move, tpc-h included.
+    - **Deleted:** `_ExposerOrder`, `ELECTION_STEPS`, the id tie-break and the
+      joint rule (a group exposing every ranked span took them all).
+    - **The meet replaces the sink** (seam 65's `_sink`, `sunk`, 131 tests).
+      The sink is the exposer reading every other; the meet is the first one
+      reading every source, so the groups between them padded too. Swapped,
+      one statement moves (`where customer_id >= avg(customer_id) by * and
+      status is null`, pinned in three files): a LEFT join of the gate's
+      grouped rows becomes INNER, rows green. The other captured moves are
+      temp paths (`tree_reporting`) and `test_gcat`'s column order.
+    - **What did not work.** Folding `_completion_owner` into the meet: three
+      `test_unnest_filter_laws` draws lose rows. A completion's rows are the
+      complete source's, which its partial source joins; its ROOT exposers
+      are not the copies' sources. It stays.
+    - **Pins.** `test_extent_meet_owner` holds the meet (the WHERE's test
+      owns the bucket, the sum beside it pads nothing) and the unowned span
+      (both streams pad). `test_extent_twin_and_lone_source` (was
+      `test_extent_sink_owner`) holds the lone source: the row stream owns
+      `tail_num` beside the model domain, and the `group(seats) by id`
+      between it and the per-flight aggregate pairs on solid keys (red on
+      `main`, where the sink owned it).
+    - **Census.** `election_census_plugin` records, per election, the
+      `joined`, `met` and `unowned` spans; the ranked-span plugins
+      (`rank_shape_plugin`, `leaf_census_plugin`) are deleted.
+    - **What it moves.** SUITE_LINE Fuzzer FUZZ_LINE. Corpus (206
+      statements, tpc-ds aggregates included): CORPUS_LINE.
 
 ## Gate used
 

@@ -24,15 +24,14 @@ the span off a source binding it. Its owner keeps the other branches' joins on
 solid keys. A lookup (a ROOT group only FINAL reads) never owns a
 completion-kept span, and a span only lookups expose is padded nowhere
 (`ExtentOwnership.unpadded`): FINAL joins the partial source onto rows that
-already hold every member. A span one exposer reads every other of is owned by
-that sink (`_sink`): its rows reach it once, and every exposer is an ancestor
-that may pad on the way. Any other demanded span (a region whose domain names
-no group, RELATION or PADDED or none, and a completion-kept span no rule above
-names) is owned where its sources meet (`_meet`): the first exposer reading
-every ROOT exposer of the span, each of which pads its own copy of the
-region's rows. Where no one exposer is that meet (two row streams nothing
-reads together), the span has no owner and each branch pads it, as for a span
-no group exposes. Nothing is ranked. A base-region completion alone
+already hold every member. Any other demanded span (a region whose domain
+names no group: RELATION, PADDED, none; a domain's span a region without one
+also needs; a completion-kept span no rule above names) is owned where its
+sources meet (`_meet`): the first exposer that is or reads every ROOT exposer
+of the span, each of which pads its own copy of the region's rows. Where no
+one exposer is that meet (two row streams nothing reads together), the span
+has no owner and each branch pads it, as for a span no group exposes. Nothing
+is ranked. A base-region completion alone
 (`Keyspace.base_only_completes`: returns beside lines) has no owner: its
 padding keeps rows every branch already holds, so each branch pads it. It is
 the same judgment ``_cover_groups_for_mandatory`` applies to already-built
@@ -152,21 +151,14 @@ def elect_extent_owners(
         if (owner := _completion_owner(span, exposes, reads, attrs, keyspace))
     }
     joined = frozenset(owner_by_span)
-    # Where one exposer reads every other, the rows reach it once and every
-    # exposer is an ancestor that may pad on the way: a fact of the graph, not
-    # a rank. A domain's span padded elsewhere is sunk among the others: the
-    # domain holds its own region's rows already.
-    sunk = {
-        span: owner
-        for span in sorted(elected - joined)
-        if (owner := _sink(span, exposes, reads, domain_of_span.get(span)))
-    }
-    owner_by_span.update(sunk)
-    # Every other span is owned where the copies its sources pad meet; one
-    # whose sources no exposer reads together has no owner.
+    # Every other span is owned where the copies its sources pad meet: those
+    # sources are the meet's ancestors and pad on the way, and every reader
+    # past it pairs on solid keys. A domain's span padded elsewhere meets
+    # among its other exposers: the domain holds its own region's rows
+    # already. One whose sources no exposer reads together has no owner.
     met = {
         span: owner
-        for span in sorted(elected - joined - sunk.keys())
+        for span in sorted(elected - joined)
         if (owner := _meet(span, exposes, reads, attrs, domain_of_span.get(span)))
     }
     owner_by_span.update(met)
@@ -192,7 +184,6 @@ def elect_extent_owners(
         unpadded=unpadded,
         leaves=frozenset(gid for gid, _ in leaves),
         joined=joined,
-        sunk=frozenset(sunk),
         met=frozenset(met),
         unowned=unowned,
     )
@@ -218,18 +209,6 @@ def _completion_owner(
                 tops, frozenset(g for g in tops if read & set(attrs[g].members))
             )
     return tops[0] if len(tops) == 1 else None
-
-
-def _sink(
-    span: str,
-    exposes: dict[str, frozenset[str]],
-    reads: dict[str, frozenset[str]],
-    domain: str | None,
-) -> str | None:
-    """The one exposer of `span` (other than its domain) reading every other."""
-    exposers = {g for g, owned in exposes.items() if span in owned} - {domain}
-    sinks = [g for g in exposers if exposers - {g} <= reads[g]]
-    return sinks[0] if len(sinks) == 1 else None
 
 
 def _meet(

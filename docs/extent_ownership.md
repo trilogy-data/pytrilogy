@@ -55,22 +55,21 @@ Extent routing is now a decision, taken once, before any node is built.
    it, as a member rather than a column carried to join on (a WHERE's
    `sum(amount) by cust_id` beside a `returned` test carrying `cust_id`). A
    span none of these names goes on to the rules below.
-   Any other span one exposer reads every other of is owned by that sink
-   (`_sink`, seam 65 of the audit): the rows reach it once, and every
-   exposer is an ancestor that may pad on the way. A domain's span that also
-   pads where a region without a domain needs it (`padded_elsewhere`) is
-   sunk among its other exposers: the domain holds its own region's rows
-   already.
    Any other span is owned where its sources' copies **meet** (`_meet`,
    seam 66 of the audit). Every ROOT exposer of the span but its domain (the
    statement's row stream, a scan the WHERE reads for itself) joins the
    dimension and pads its own copy of the region's rows. The first exposer
    that is or reads every one of them is where those copies reach one group:
    it owns the span, the sources are its ancestors and pad on the way, and
-   every reader past it pairs on solid keys. A lone source is its own meet:
+   every reader past it pairs on solid keys. A domain's span that also pads
+   where a region without a domain needs it (`padded_elsewhere`) meets among
+   its other exposers: the domain holds its own region's rows already. The
+   meet replaced seam 65's sink rule (the exposer reading every other owns
+   the span), which named a group below the meet, so the groups between the
+   two padded too. A lone source is its own meet:
    the row stream owns the `tail_num` of an aircraft no flight names beside
-   the model domain, and the two aggregate inputs reading it pair on solid
-   keys. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
+   the model domain, and a `group(seats) by id` between it and the
+   per-flight aggregate pairs on solid keys. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
    test reads the statement's rows and the WHERE's own scan, so it owns the
    bucket no order names, and the `sum(target) by bucket` beside it, which
    reads only the statement's rows, pads nothing: its padding would pair
