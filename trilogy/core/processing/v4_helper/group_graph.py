@@ -2464,6 +2464,7 @@ def _concept_sets(
                         and bool(fact.native_grain)
                         and strict_fd_determines(environment, fact.native_grain, addr)
                     )
+                    or _groups_through_hidden_key(fact, addr, environment)
                 ):
                     cap.add(addr)
         io.capability[gid] = cap
@@ -2535,6 +2536,23 @@ def _concept_sets(
         outputs={gid: frozenset(io.outputs[gid]) for gid in groups},
         inputs={gid: frozenset(io.inputs[gid]) for gid in groups},
         pin_anchors=pin_anchors,
+    )
+
+
+def _groups_through_hidden_key(
+    fact: GroupFacts, address: str, environment: BuildEnvironment
+) -> bool:
+    """A grouping's keys determine a root property through a key no group
+    reads (`customer -> address -> state`): the concept graph has no node for
+    the hop, the model's FD does. Grouping by it too keeps the rows, so a
+    sibling by the property pairs with this side on it."""
+    concept = environment.concepts.get(address)
+    return (
+        fact.derivation in GROUPING_DERIVATIONS
+        and bool(fact.native_grain)
+        and concept is not None
+        and concept.derivation == Derivation.ROOT
+        and strict_fd_determines(environment, fact.native_grain, address)
     )
 
 
