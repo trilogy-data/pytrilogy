@@ -1715,7 +1715,7 @@ def _grouping_barrier_host(
 def _final_reads_unfiltered_aggregate(
     barrier: str, group_graph: nx.DiGraph, buckets: dict[str, GroupBucket]
 ) -> bool:
-    """A keyed aggregate besides the barrier feeds FINAL: it read the joined
+    """An aggregate besides the barrier feeds FINAL: it read the joined
     rows the barrier never filtered, so a FINAL reapply filters its output,
     not its input (`count(r.city)` beside a `by *` total, under a WHERE on
     `r.v0`). A WHERE on the join key reaches it through either side."""
@@ -1723,7 +1723,6 @@ def _final_reads_unfiltered_aggregate(
         node != barrier
         and node in buckets
         and buckets[node].derivation == Derivation.AGGREGATE
-        and not _is_global(buckets[node])
         for node in group_graph.predecessors(FINAL_NODE_ID)
     )
 

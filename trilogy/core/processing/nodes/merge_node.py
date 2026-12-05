@@ -30,6 +30,7 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    padding_disjuncts,
     side_padding_proofs,
 )
 from trilogy.core.processing.grain_utility import (
@@ -854,6 +855,11 @@ class MergeNode(StrategyNode):
             filtered_ids=filtered_ids,
             padding_proofs=padding_proofs,
             coalescing_keys=coalescing,
+            accepts_null=self.preexisting_conditions is not None
+            and not all(
+                padding_disjuncts(atom)
+                for atom in decompose_condition(self.preexisting_conditions)
+            ),
             domain_keys=domain_keys,
         )
 
