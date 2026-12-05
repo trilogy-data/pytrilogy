@@ -1,12 +1,13 @@
-"""Two spans the extent election no longer ranks (seam 65 of
+"""Two spans the extent election no longer ranks (seams 65 and 66 of
 `docs/query_gen_simplification_audit_2026_10.md`).
 
 - Twin regions (two live regions kept apart by the same spans) share one
   domain: it is built from the spans' dimension and holds both kinds of row,
   so neither twin is a region without a domain padded elsewhere.
-- A span one exposer reads every other of is owned by that sink: every
-  exposer is its ancestor and may pad, and the rows reach it once. A domain's
-  span padded elsewhere is sunk among the other exposers."""
+- A domain's span padded elsewhere is owned where its other sources' copies
+  meet. Its one other source, the row stream, is its own meet: it pads, and
+  the per-flight aggregate's input below it pads only as a reader of the
+  domain."""
 
 import pytest
 
@@ -67,20 +68,23 @@ def test_twin_regions_share_their_domain(monkeypatch: pytest.MonkeyPatch):
     assert span not in ownership.permitted_for(_row_stream(attrs))
 
 
-def test_the_exposer_reading_every_other_owns_the_span(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
     """`tail_num` is the domain's span, and also keeps unflown aircraft
     (`{aircraft_id, model_code}`, no domain) apart. Beside the domain, the
-    per-flight aggregate's input reads every other exposer, so it pads."""
+    row stream is the span's one other source, so it owns the span; the
+    `group(seats) by id` between it and the per-flight aggregate's input
+    pairs on solid keys."""
     ownership, graph, attrs, _ = _elect(148, monkeypatch)
     span = "local.tail_num"
-    assert span in ownership.sunk
-    exposers = {
+    assert span in ownership.met
+    stream = _row_stream(attrs)
+    assert span in ownership.permitted_for(stream)
+    (regroup,) = [
         g
         for g, a in attrs.items()
-        if g in graph and span in {*a.output_concepts, *a.members}
-    } - {ownership.owner_by_span[span], "final"}
-    (sink,) = [g for g in exposers if exposers - {g} <= nx.ancestors(graph, g)]
-    assert attrs[sink].reason != RootReason.ROW_STREAM
-    assert all(span in ownership.permitted_for(g) for g in exposers)
+        if g in graph
+        and span in a.output_concepts
+        and stream in nx.ancestors(graph, g)
+        and span not in a.members
+    ]
+    assert span not in ownership.permitted_for(regroup)
