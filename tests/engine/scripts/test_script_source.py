@@ -748,3 +748,43 @@ file `./fib.py`;
     uv_run_calls = [sql for sql in recorded_sql if "uv_run(" in sql]
     assert len(uv_run_calls) == 1
     assert any("CREATE TEMP TABLE" in sql for sql in recorded_sql)
+
+
+def test_validation_runs_one_script_once_across_aliases_and_concepts(tmp_path: Path):
+    fib = (Path(__file__).parent / "fib.py").as_posix()
+    (tmp_path / "fib_model.preql").write_text(f"""
+key fib_index int;
+property fib_index.value int;
+
+datasource fib_numbers(index:fib_index, fibonacci: value)
+grain (fib_index)
+file `{fib}`;
+
+datasource fib_indexes(index:fib_index)
+grain (fib_index)
+file `{fib}`;
+""")
+    executor = Dialects.DUCK_DB.default_executor(
+        environment=Environment(working_path=tmp_path),
+        conf=DuckDBConfig(enable_python_datasources=True),
+    )
+    executor.parse_text("import fib_model as left;\nimport fib_model as right;")
+
+    recorded_sql: list[str] = []
+    original_execute_raw_sql = executor.execute_raw_sql
+
+    def tracking_execute_raw_sql(command, variables=None, local_concepts=None):
+        recorded_sql.append(str(command))
+        return original_execute_raw_sql(
+            command, variables=variables, local_concepts=local_concepts
+        )
+
+    executor.execute_raw_sql = tracking_execute_raw_sql  # type: ignore[method-assign]
+
+    results = validate_environment(
+        executor.environment, scope=ValidationScope.ALL, exec=executor
+    )
+
+    assert not [r for r in results if r.result]
+    assert any("complete_values" in (r.generated_query or "") for r in results)
+    assert len([sql for sql in recorded_sql if "uv_run(" in sql]) == 1

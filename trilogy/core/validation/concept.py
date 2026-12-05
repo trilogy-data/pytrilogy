@@ -55,6 +55,14 @@ def _partial_binding_error(
     )
 
 
+def _validation_sources(
+    exec: Executor, sources: list[BuildDatasource]
+) -> list[BuildDatasource]:
+    """Script sources read through the run's validation cache, so a script
+    behind many concepts (or aliases) runs once per validation run."""
+    return [exec.get_validation_cached_datasource(ds) for ds in sources]
+
+
 def missing_values_sql(
     exec: Executor,
     env: Environment,
@@ -168,6 +176,8 @@ def validate_multi_datasource_concept(
     ]
     if len(sources) <= 1:
         return []
+    if exec:
+        sources = _validation_sources(exec, sources)
     completes = [ds for ds in sources if _is_complete(concept, ds)]
     if _is_summed(check):
         return _validate_summed(concept, check, completes, env, exec)
@@ -305,7 +315,9 @@ def validate_binding_fds(
             )
             continue
         keys = [build_env.concepts[a] for a in sorted(determinants)]
-        sql = binding_violation_sql(exec, env, concept, keys, sources)
+        sql = binding_violation_sql(
+            exec, env, concept, keys, _validation_sources(exec, sources)
+        )
         result = exec.execute_raw_sql(sql)
         columns = list(result.keys())
         rows = result.fetchmany(SAMPLE_LIMIT)

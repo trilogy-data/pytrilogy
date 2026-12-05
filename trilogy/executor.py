@@ -325,9 +325,8 @@ class Executor:
             instance_id=self._instance_id,
         )
         self.connection = self.connect()
-        self._validation_datasource_cache: (
-            dict[str, Datasource | BuildDatasource] | None
-        ) = None
+        # rendered source SQL -> temp table holding its rows
+        self._validation_datasource_cache: dict[str, str] | None = None
         self._validation_temp_tables: list[str] = []
         # True while a build runs with its datasource's `assert` clauses
         # deliberately skipped (refresh --skip-validation).
@@ -597,16 +596,18 @@ class Executor:
         if not isinstance(address, Address) or not address.type.is_program:
             return datasource
 
-        cached = cache.get(datasource.identifier)
-        if cached is not None:
-            return cast(ValidationDatasourceT, cached)
-
-        table_name = f"__trilogy_validation_cache_{datasource.safe_identifier}"
-        quote = self.generator.QUOTE_CHARACTER
+        # Keyed by the rendered source, not the datasource: one script imported
+        # under many aliases runs once per validation scope.
         source_sql = self.generator.render_source(address)
-        self.execute_raw_sql(
-            f"CREATE TEMP TABLE {quote}{table_name}{quote} AS SELECT * FROM {source_sql}"
-        )
+        table_name = cache.get(source_sql)
+        if table_name is None:
+            table_name = f"__trilogy_validation_cache_{len(cache)}"
+            quote = self.generator.QUOTE_CHARACTER
+            self.execute_raw_sql(
+                f"CREATE TEMP TABLE {quote}{table_name}{quote} AS SELECT * FROM {source_sql}"
+            )
+            cache[source_sql] = table_name
+            self._validation_temp_tables.append(table_name)
 
         cached_address = Address(location=table_name, type=AddressType.TABLE)
         cached_datasource: Datasource | BuildDatasource
@@ -615,9 +616,6 @@ class Executor:
             cached_datasource.address = cached_address
         else:
             cached_datasource = dc_replace(datasource, address=cached_address)
-
-        cache[datasource.identifier] = cached_datasource
-        self._validation_temp_tables.append(table_name)
         return cast(ValidationDatasourceT, cached_datasource)
 
     def update_datasource(
