@@ -6,7 +6,7 @@ the contributors that actually merge. See `docs/join_axis_audit_2026_10.md`.
 """
 
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -498,6 +498,62 @@ def elect_cover(
     )
 
 
+def _with_mates(
+    addresses: Iterable[str], relations: Sequence[frozenset[str]]
+) -> set[str]:
+    """`addresses` with every member of an authored relation they meet: one
+    joined key under each side's name."""
+    held = set(addresses)
+    return held.union(*(r for r in relations if r & held))
+
+
+def _handle_closure(
+    seed: Iterable[str],
+    relations: Sequence[frozenset[str]],
+    environment: BuildEnvironment,
+) -> set[str]:
+    """What `seed` determines among rowset handles: a handle is fixed by its
+    rowset's keys. Local to the handles, so no base column crosses rowsets
+    (`tree_id -> city` would tie `t.tree_id` to `r.city`)."""
+    closure = _with_mates(seed, relations)
+    while True:
+        grown = _with_mates(
+            closure
+            | {
+                address
+                for address, c in environment.concepts.items()
+                if c.derivation == Derivation.ROWSET
+                and c.keys
+                and set(c.keys) <= closure
+            },
+            relations,
+        )
+        if grown == closure:
+            return closure
+        closure = grown
+
+
+def _pairs_losslessly(
+    held: Mapping[str, set[str]],
+    gid: str,
+    other: str,
+    exposed: dict[str, frozenset[str]],
+    relations: Sequence[frozenset[str]],
+    environment: BuildEnvironment,
+) -> bool:
+    """Two groups paired on the columns they share hold the joined rows'
+    tuples only where those columns fix one group's shown columns: the pairing
+    is then a lookup. Otherwise it crosses every value of one with every value
+    of the other per shared key (`Rowsets.group_key_read_off_the_aggregate`)."""
+    shared = _with_mates(exposed[gid], relations) & _with_mates(
+        exposed[other], relations
+    )
+    if not shared:
+        return False
+    fixed = _handle_closure(shared, relations, environment)
+    return held[gid] <= fixed or held[other] <= fixed
+
+
 def _rowset_columns_off_own_rows(
     per_group: dict[str, list[BuildConcept]],
     attrs: dict[str, GroupAttrs],
@@ -506,22 +562,22 @@ def _rowset_columns_off_own_rows(
     groups: Collection[str],
     environment: BuildEnvironment,
 ) -> dict[str, list[BuildConcept]]:
-    """Selected columns of two rowsets are one joined row's: an aggregate
-    grouped by one of them (`min(r.v0) by t.w0`) holds its groups, not the
-    rows beside it, so where it shares no key with the group holding the
-    other columns, the column is read off its own rowset's boundary, which
-    pairs with the other through the relation
-    (`Rowsets.group_key_read_off_the_aggregate`)."""
+    """Selected columns of two rowsets are one joined row's
+    (`Rowsets.shown_columns_are_one_rows`). An aggregate grouped by one of
+    them holds its groups, not the rows beside it: where no pairing with
+    another group holding shown columns is a lookup, the plan cannot reach it
+    losslessly, so its rowset columns are read off their own rowsets'
+    boundaries, which pair through the relation."""
     columns = {
         c.address
         for c in mandatory_list
         if c.derivation == Derivation.ROWSET and not c.is_aggregate
     }
-    holders = [
-        gid
+    held = {
+        gid: columns & {c.address for c in concepts}
         for gid, concepts in per_group.items()
-        if columns & {c.address for c in concepts}
-    ]
+    }
+    holders = [gid for gid, cs in held.items() if cs]
     if len(holders) < 2:
         return per_group
     boundaries = {
@@ -530,17 +586,19 @@ def _rowset_columns_off_own_rows(
         if attrs[gid].derivation == Derivation.ROWSET
         for a in attrs[gid].primary_members
     }
-
     relations = environment.scoped_join_relations()
-
-    def axis(gid: str) -> set[str]:
-        return set(exposed[gid]).union(*(r for r in relations if r & exposed[gid]))
-
     apart = {
         gid
         for gid in holders
         if attrs[gid].derivation in GROUPING_DERIVATIONS
-        and not any(axis(gid) & axis(o) for o in holders if o != gid)
+        and (
+            _scope_and_phase(attrs[gid].label)[1] == "condition"
+            or not any(
+                _pairs_losslessly(held, gid, o, exposed, relations, environment)
+                for o in holders
+                if o != gid
+            )
+        )
     }
     out: dict[str, list[BuildConcept]] = defaultdict(list)
     for gid, concepts in per_group.items():

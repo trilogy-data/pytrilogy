@@ -90,7 +90,8 @@ Two rowsets joined (`union join r.k = t.k`) read their full join:
   (`total_read_as_one_row`).
 - `shown_columns_are_one_rows`: the columns shown are one joined row's; read
   `t.w0` off an aggregate grouped by it beside `r.v0` off `r`, every pair
-  met (`group_key_read_off_the_aggregate`).
+  met (`group_key_read_off_the_aggregate`), and paired on a column that fixes
+  neither side's, every pair of that column met (`shared_key_that_fixes_nothing`).
 
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
 oracle family), `test_oracle_nested_laws.py` (`nested`: a rowset over a
@@ -599,6 +600,27 @@ theorem group_key_read_off_the_aggregate :
     ((fullJoin 0 0 rByTag rByTag).map (fun x => [tCol 1 x, rCol 1 x])).eraseDups.length = 2 ∧
       (rByTag.flatMap (fun t => rByTag.map (fun r => [col 1 t, col 1 r]))).eraseDups.length
         = 4 := by
+  decide
+
+/-- Sharing a column is not enough: `r` keyed by `(city, tag)`, joined to `t`
+on `city`. The aggregate `by t.w0, r.tag` and `r` share `tag`, which fixes
+neither `w0` nor `v0`, so paired on it every `v0` of a tag met every `w0` of
+that tag: six tuples where the joined rows hold four. A pairing is exact
+only as a lookup, its shared columns fixing one side's. -/
+def rCityTag : List Row :=
+  [[some 1, some 1, some 3], [some 1, some 2, some 1], [some 2, some 1, some 1],
+   [some 2, some 2, some 1]]
+def tCity : List Row := [[some 1, some 5], [some 2, some 7]]
+
+theorem shared_key_that_fixes_nothing :
+    ((fullJoin 0 0 rCityTag tCity).map
+        (fun x => [rCol 1 x, rCol 2 x, tCol 1 x])).eraseDups.length = 4 ∧
+      (let joined := fullJoin 0 0 rCityTag tCity
+       let groups := (joined.map (fun x => [tCol 1 x, rCol 1 x])).eraseDups
+       let rs := (rCityTag.map (fun r => [col 1 r, col 2 r])).eraseDups
+       (groups.flatMap (fun g => (rs.filter (fun r => r.head? == g.tail.head?)).map
+          (fun r => [r.head?.join, r.tail.head?.join, g.head?.join]))).eraseDups.length)
+        = 6 := by
   decide
 
 end Rowsets

@@ -3682,10 +3682,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 - **`joins`: keyless joins** (0.3.565). The `joins` family's largest group
   of failures, 838 of its 1,002 raises on main, was the planner refusing a
   keyless join it had built itself. On seeds 0-20,000 (40,000 queries) the
-  round fixes 937, leaving 965 wrong answers and 180 raises (from 1,080 and
+  round fixes 939, leaving 963 wrong answers and 180 raises (from 1,080 and
   1,002). No query main answered right is answered wrong; 39 that raised on
   main now return wrong rows, each in an open lead below. Queries right on
-  both sides cost 174 more joins (0.1%). The other families plan as on main
+  both sides cost 202 more joins (0.1%). The other families plan as on main
   (`rowsets` and `nested` 0-2,000, +4 and +6 joins; the six older families
   0-1,000).
   - A column of `r` holding a `by *` total or an `over ()` window was
@@ -3699,11 +3699,19 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     groups and `r.v0` off `r`, which share no key, so the FINAL paired them
     on nothing (191; `Rowsets.group_key_read_off_the_aggregate`). The
     columns shown are one joined row's
-    (`Rowsets.shown_columns_are_one_rows`): where an aggregate holding a
-    rowset column shares no key with the group holding another, the column
-    is read off its own rowset, which pairs through the relation. Moved
-    beside a shared key, it lost the aggregate's zero fill (2316), so it
-    stays there.
+    (`Rowsets.shown_columns_are_one_rows`). Two groups paired on the columns
+    they share hold those tuples only where the shared columns fix one
+    group's shown columns, through the rowset handles they key: the pairing
+    is a lookup. Paired on `r.tag` beside `t` keyed by `city`, `r.v0` and
+    `t.w0` crossed per tag (`Rowsets.shared_key_that_fixes_nothing`). An
+    aggregate with no lookup to any other group holding shown columns, or
+    one hosting the WHERE alone (a rejected tag came back through it, 6929),
+    has its rowset columns read off their own rowsets, which pair through the
+    relation. Lookups need only reach every holder: `max(r.v0)` keyed by
+    `r.tree_id` and `avg(t.w1) by t.w0` each look `t` up, not each other
+    (13823). A shared key that fixes nothing was the first rule's escape
+    hatch: moved beside a key that is a lookup, a count lost its zero fill
+    (2316).
   - Read off its own rowset, a column the relation pads is NULL on the
     other rowset's rows alone, and an aggregate grouped by it holds those
     rows in its NULL group: the two now pair null-safely (10905), as region

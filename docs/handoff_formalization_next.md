@@ -1062,10 +1062,16 @@ question of whether the inner select alone is right: run it bare.
   - A WHERE aggregate keyed by the other side's column (`where max(r.v0) by
     t.city = 5`; 618, 6319, 7716, 10330) raised on main and is wrong now.
   - `_rowset_columns_off_own_rows` (`final_cover.py`) moves a rowset column
-    off an aggregate only when the aggregate shares no key with the group
-    holding the other columns; moved beside a shared key, a count lost its
-    zero fill (2316). A real per-side join of the shown columns would drop
-    the condition.
+    off an aggregate that has no lookup pairing (the shared columns fix one
+    side's shown columns through the rowset handles they key) with any other
+    group holding shown columns, or that hosts the WHERE alone. The closure
+    is local to rowset handles; a base FD crossing rowsets is not used.
+    Where a pairing is not provably a lookup the plan reads the column off its
+    rowset and joins once more (1107: `r.species` beside `r` keyed by
+    `(city, species)`), 28 queries of 40,000.
+  - Shown columns read off unfiltered rowset boundaries beside a filtered
+    aggregate lose the WHERE (`t.tree_id = 'a1' or r.v1 >= 10`; 12059, wrong
+    on main too).
   - A `by` is reduced per rowset (`_fd_minimal_lineage`): a column goes only
     when the rest determine it inside one rowset's rows, crossing to another
     only through a join key, or when it is another rowset's column whose rows
