@@ -13,16 +13,19 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.562.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.563.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
-180,000, `filters` (a `?` as a select target) to 700,000 and `rowsets` (one
-of those selects as `with r as <select>`, read back as a table) to 96,000;
-the PR of each round holds its sweep totals. `filters` and `windows` are nearly
+180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
+of those selects as `with r as <select>`, read back as a table) to 96,000 and
+`nested` (that read itself named `s` and read back) to 40,000; the PR of each
+round holds its sweep totals. `filters` and `windows` are nearly
 spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 16
 failing queries of 192,000 in 0-96,000 at 0.3.562 (19 on main), nearly all the
-inner select's own or the harness (below), so it is nearly spent too: the next
-round should widen the generator (constant bodies, rowsets over rowsets).
+inner select's own or the harness (below). `nested` held 669 failing queries
+of 80,000 in 0-40,000 on main and holds 5 (each the harness or a wrapped
+select's), so the next round should sweep it past 40,000 or widen it again:
+a join of two rowsets, a multiselect body, a rowset read under a `merge`.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1029,6 +1032,13 @@ question of whether the inner select alone is right: run it bare.
   in area 4b; reduce it first.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
   suite, not the generator); the generator still writes none.
+- `nested` (`test_oracle_nested_laws.py`) left after 0.3.563: 38152 is the
+  29554 harness rounding; 8628 (summary) and 1210 are the wrapped selects'.
+- Redefining a rowset in one script (`with s as ...` twice) re-plans the
+  statements before it against the later definition: `select count(s.species)`
+  then `with s as select r.city, ...` raises `Could not resolve connections`
+  for the first select. The sweep plans each query on a fresh model and never
+  sees it; decide whether a statement reads the definitions before it.
 - A constant-only select resolves to the constant dataset
   (`SelectNode._resolve`); 0.3.561 keeps it off that path under a limit or a
   filtering parent. Any other node that resolves constants that way (a
@@ -1044,8 +1054,8 @@ question of whether the inner select alone is right: run it bare.
   breaks (a key on some lines, NULL on others); a NULL-tolerant FD ("a
   ticket has at most one non-NULL customer") would do, beside the INNER
   join q46 makes on the customer.
-- The generator writes no rowset over a rowset, no `rowset` keyword form,
-  no multiselect body and no join of two rowsets.
+- The generators write no multiselect body and no join of two rowsets
+  (`nested` writes a rowset over a rowset and the `rowset` keyword form).
 
 ### 5. ClickHouse (`Padding.lean`)
 

@@ -3593,6 +3593,35 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (`MergeTwinScans`), seed 2102 from 2 scans to 1.
   - Not fixed: 73345 (raises; three ingredients together), 54171, 68226,
     73510, 74039 and 75995 (the wrapped select's own), 29554 (the harness).
+- **`nested`: a rowset over a rowset** (0.3.563). A new family
+  (`tests/discovery/test_oracle_nested_laws.py`) names the `rowsets` read of
+  `r` as `s` (`with s as` or `rowset s <-`) and reads `s` back: grouped,
+  aggregated, ranked, filtered, tested against `r` (`s.city in r.city`), or
+  as a set for a base select. On main seeds 0-40,000 (80,000 queries) hold
+  660 wrong answers, 7 raises and 2 invalid; the round fixes 664 and breaks
+  none, with -1,160 joins, -3,400 CTEs and no query scanning more.
+  `rowsets` 0-24,000 plans as on main but for -10 joins, and seeds 0-4,000
+  of the six older families plan as on main.
+  - `r.v0`, a count `r` keys by `(city, species)`, read into `s` beside
+    `r.city` alone was keyed by `s.city`: the rowset rule that keys a keyless
+    value column by the grain gave a column of the grain itself the other
+    grain columns as keys. So `s`'s rows claimed one per city, a select of
+    `s.city` under a WHERE kept a row per `v0`, a sum by `s.city` split, and a
+    `by *` total was read per row (`Rowsets.identity_column_keyed_by_siblings`;
+    889; 648 of the 664). Such a column is a property of the rowset's rows,
+    with no keys.
+  - Grouped by a `by *` column of `r`, `s`'s count over an `r` holding no
+    row returned one row of 0 (`Rowsets.total_key_read_as_grand_total`;
+    32981, 37649): the total drops out of the GROUP BY, and the empty-group
+    guard (`count(*) > 0`) did not see an aggregate computed under a rowset
+    handle. It reads the handle's body column now
+    (`Rowsets.total_key_over_no_rows`).
+  - A body with no keys (`select r.v0, rank r.v0 order by max(r.v0) by r.v0`
+    over a one-row `r`) claimed the rank column's grain, so a total over `s`
+    rendered at a keyed grain and raised (9770, 27926, 37350). Such a body is
+    one row: its boundary claims no grain.
+  - Not fixed: 38152 (the 29554 harness rounding), 1210 (`windows`), 8628
+    (`expressions`, summary).
 
 ## Limits
 
