@@ -3679,7 +3679,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     joins (14, 28, 96, 191, 288, 325, 385, and 14535 beside a coarser sibling
     aggregate) and missing source references
     (39, 133, 136).
-- **`joins`: keyless joins** (0.3.565). The `joins` family's largest group
+- **`joins`: keyless joins** (0.3.567). The `joins` family's largest group
   of failures, 838 of its 1,002 raises on main, was the planner refusing a
   keyless join it had built itself. On seeds 0-20,000 (40,000 queries) the
   round fixes 939, leaving 963 wrong answers and 180 raises (from 1,080 and

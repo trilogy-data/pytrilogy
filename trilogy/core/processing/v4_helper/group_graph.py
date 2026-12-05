@@ -2451,18 +2451,8 @@ def _concept_sets(
                         fact.native_grain,
                         addr,
                     )
-                    # a key with no concept node (a source grain the ROOT
-                    # advertises, `order_id` under `amount`) is invisible to
-                    # the concept-graph FD; the model's FD carries it through
-                    # a row stream keyed finer (item -> order). So is a
-                    # region's span every fact binding it names among its
-                    # keys (orders and returns both `~customer_id`): the
-                    # stream's own fact determines it
-                    or (
-                        pointwise
-                        and (addr not in concept_attrs or addr in region_join_keys)
-                        and bool(fact.native_grain)
-                        and strict_fd_determines(environment, fact.native_grain, addr)
+                    or _model_fd_preserves(
+                        fact, addr, concept_attrs, region_join_keys, environment
                     )
                 ):
                     cap.add(addr)
@@ -2536,6 +2526,32 @@ def _concept_sets(
         inputs={gid: frozenset(io.inputs[gid]) for gid in groups},
         pin_anchors=pin_anchors,
     )
+
+
+def _model_fd_preserves(
+    fact: GroupFacts,
+    address: str,
+    concept_attrs: dict[str, ConceptAttrs],
+    region_join_keys: frozenset[str],
+    environment: BuildEnvironment,
+) -> bool:
+    """The model's FD, the one the join plan pairs on, carries what the
+    concept-graph FD cannot see: a hop through a key the statement never names
+    (`customer -> address -> state`, `item -> order`).
+
+    A grouped stream carries anything its grain determines but a region's
+    span: grouping by one makes the stream a reader of the region's rows. A
+    pointwise stream carries only what has no concept node, or a span every
+    fact binding it names among its keys (orders and returns both
+    `~customer_id`): the stream's own fact determines it."""
+    if not fact.native_grain:
+        return False
+    if fact.derivation in GROUPING_DERIVATIONS:
+        if address in region_join_keys:
+            return False
+    elif address in concept_attrs and address not in region_join_keys:
+        return False
+    return strict_fd_determines(environment, fact.native_grain, address)
 
 
 def build_group_graph(

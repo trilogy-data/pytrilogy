@@ -40,20 +40,10 @@ Extent routing is now a decision, taken once, before any node is built.
    completion is still elected: its owner keeps the other branches' joins on
    solid keys, and padding it everywhere grows about 40 plans by a CTE and a
    join (seam 56 of the audit).
-2. **Who owns each span.** A partial order over the groups that expose the key
-   (`_ExposerOrder`), each step keeping the candidates it cannot tell apart
-   (`ELECTION_STEPS`). The most downstream wins: its rows have already absorbed
-   everything upstream, so routing extent there keeps one copy instead of one
-   per branch. Downstream is inclusion of the exposers each group reads, so a
-   group below another reads a strict subset of what the other reads, and two
-   groups reading incomparable sets tie however large either is. Ties break
-   toward the statement's own row stream over a scan the WHERE reads for
-   itself. No step counts anything, and the id only makes the order total
-   (seam 58 of the audit). Two more steps, the spans held as members and a
-   group that is or reads a region domain, decided no election once twins
-   share their domain and sinks own their spans, and are gone (seam 65).
+2. **Who owns each span.** No rank: each rule below names one group or
+   none, and nothing counts or compares (seam 66 of the audit).
    A span kept only by a completion (`Keyspace.completion_kept_spans`) is
-   not ranked at all (seam 64 of the audit). It has no rows of its own: every
+   owned where its partial source joins (seam 64 of the audit). It has no rows of its own: every
    row is the complete source's, and the padding that keeps it is the join of
    the partial source onto those rows. So it is owned where that join is
    (`_completion_owner`). Where one exposer reads every other, it owns the
@@ -64,13 +54,31 @@ Extent routing is now a decision, taken once, before any node is built.
    stream). Failing that, it is the top reading the span off a source binding
    it, as a member rather than a column carried to join on (a WHERE's
    `sum(amount) by cust_id` beside a `returned` test carrying `cust_id`). A
-   span none of these names stays elected.
-   Any other span one exposer reads every other of is owned by that sink
-   (`_sink`, seam 65 of the audit): the rows reach it once, every exposer is
-   an ancestor that may pad on the way, and the downstream step would pick it
-   anyway, so nothing is ranked. A domain's span that also pads where a
-   region without a domain needs it (`padded_elsewhere`) is sunk among its
-   other exposers: the domain holds its own region's rows already.
+   span none of these names goes on to the rules below.
+   Any other span is owned where its sources' copies **meet** (`_meet`,
+   seam 66 of the audit). Every ROOT exposer of the span but its domain (the
+   statement's row stream, a scan the WHERE reads for itself) joins the
+   dimension and pads its own copy of the region's rows. The first exposer
+   that is or reads every one of them is where those copies reach one group:
+   it owns the span, the sources are its ancestors and pad on the way, and
+   every reader past it pairs on solid keys. A domain's span that also pads
+   where a region without a domain needs it (`padded_elsewhere`) meets among
+   its other exposers: the domain holds its own region's rows already. The
+   meet replaced seam 65's sink rule (the exposer reading every other owns
+   the span), which named a group below the meet, so the groups between the
+   two padded too. A lone source is its own meet:
+   the row stream owns the `tail_num` of an aircraft no flight names beside
+   the model domain, and a `group(seats) by id` between it and the
+   per-flight aggregate pairs on solid keys. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
+   test reads the statement's rows and the WHERE's own scan, so it owns the
+   bucket no order names, and the `sum(target) by bucket` beside it, which
+   reads only the statement's rows, pads nothing: its padding would pair
+   with the value-NULL bucket's target.
+   Where no one exposer is that meet (two row streams nothing reads
+   together: `avg(customer_id) by *`, scanned for the WHERE, beside the
+   statement's own rows), the span has **no owner**
+   (`ExtentOwnership.unowned`) and each branch pads it, as a span no group
+   exposes is padded.
    A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
    a completion (`Keyspace.completion_kept_spans`: `notes` beside
    `customers`). Owning one would complete the lookup's partial source against
@@ -79,11 +87,7 @@ Extent routing is now a decision, taken once, before any node is built.
    owner and is padded nowhere (`ExtentOwnership.unpadded`). The exclusion is
    for completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
-3. **Keep the families together.** A group exposing *every* span takes them all.
-   Split ownership manufactures the same member in two branches, and the FINAL
-   merge can then only reunite them by pairing padding null-safely, which is the
-   cross-family hazard the reunion machinery exists to survive.
-4. **Who may pad.** The owner and its ancestors: the extension rows have to
+3. **Who may pad.** The owner and its ancestors: the extension rows have to
    reach the owner somehow. Every other group is **extent-free** for that span.
 
 Before any of this, a region whose rows one group already holds is not
@@ -96,8 +100,8 @@ does the group a bucketless domain's kind names (`_region_leaves`): the
 scope's row stream for a ROW_STREAM region, or the rowset boundary for a
 BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
 a reader of the leaf where one holds it (seam 63 of the audit). RELATION and
-PADDED regions are still elected. So is a domain's span that also pads where
-a region without a domain needs it (`padded_elsewhere`).
+PADDED regions are elected by the rules above, and so is a domain's span that
+also pads where a region without a domain needs it (`padded_elsewhere`).
 
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`.
 

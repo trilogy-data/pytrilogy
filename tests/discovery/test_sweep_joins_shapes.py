@@ -13,7 +13,7 @@ input alone, every joined row was shown. A WHERE aggregate reads every row
 `subset join`'s superset keys stay (`subset_join_keeps_superset_keys`); read
 partial off the subset side's handle, a value of `r` was joined back INNER.
 
-0.3.565: a column of `r` holding a `by *` total is a column of `r`'s rows,
+0.3.567: a column of `r` holding a `by *` total is a column of `r`'s rows,
 NULL on a row of `t` alone (`total_column_padded`); claimed one row, it was
 joined to `t` on nothing, a keyless join. The columns shown are one joined
 row's (`shown_columns_are_one_rows`); read off an aggregate grouped by one of

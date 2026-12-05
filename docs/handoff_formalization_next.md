@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.565.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.567.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -1054,8 +1054,8 @@ question of whether the inner select alone is right: run it bare.
   join q46 makes on the customer.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
-- `joins` (`test_oracle_joins_laws.py`, 0.3.565), largest first:
-  - 180 raises remain of 1,002 (0.3.565 fixed the keyless joins of a total
+- `joins` (`test_oracle_joins_laws.py`, 0.3.567), largest first:
+  - 180 raises remain of 1,002 (0.3.567 fixed the keyless joins of a total
     column and of a column read off an aggregate's groups). `Missing source
     reference` (39, 133, 136) is now the largest named group; group the rest
     by message before reducing.
@@ -1084,7 +1084,7 @@ question of whether the inner select alone is right: run it bare.
     the raw joined stream (345, `Rowsets.joined_aggregate_reads_each_row_once`;
     the strategy builder, with no optimization on). 248 is the same over
     `sum(t.w0) by t.tree_id`; 3077 and 15756 (`avg(r.v0)` at `r.species,
-    t.species`) raised before 0.3.565.
+    t.species`) raised before 0.3.567.
   - A NULL-accepting WHERE beside a `by *` total or a `by` aggregate
     (`r.k is null or r.k = 'a3'`, `t.w1 is null`; 40, 80, 2228, 2799) is hosted at
     the grouping barrier only, so FINAL shows unfiltered rows. Reapplied at

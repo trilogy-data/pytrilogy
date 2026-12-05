@@ -37,7 +37,11 @@ every one but one a span of a region with rows of its own. Seam 65 took most
 of the rest: twin regions share their domain, and a span one exposer reads
 every other of is owned by that sink (`_sink`). Ranking elections fell from
 340 to 39, and the order's members and domain steps, which then decided
-none, are deleted. A set of verdicts exists to stop them being re-opened.
+none, are deleted. Seam 66 deleted the order: a span no other rule names is
+owned where its sources' copies meet (`_meet`), which also replaces the sink
+rule, and a span whose sources nothing reads together has no owner. The
+election ranks nothing. A set of verdicts exists to stop them being
+re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -309,28 +313,36 @@ passed two render defects the laws caught.
 
 The one large item left: about 2,100 lines across `region_domains.py`,
 `extent_ownership.py`, `region_reads.py` and the extent-free plumbing. The
-ranked owner election (`elect_extent_owners`) is what blocks it.
+ranked owner election that blocked it is gone (seam 66), so that plumbing is
+now the target.
 
-**Where it stands after seam 65 (census over the whole suite).** 39 ranking
-elections in 34 tests, down from 340 in 295 (seam 64) and 2,175 (seam 55).
-The order is two steps now, downstream and the row stream (`ELECTION_STEPS`);
-downstream decides 35 of the 39, the row stream 4, the id 4. What still ranks:
+**Where it stands after seam 66 (census over the whole suite).** Nothing is
+ranked. Each elected span is owned by its domain or leaf, where a
+completion's partial source joins (`_completion_owner`, 762 tests), or where
+its sources' copies meet (`_meet`): the first exposer that is or reads every
+ROOT exposer of the span. The 39 elections the order still ranked after seam
+65 split 27 met and 12 unowned (two row streams nothing reads together:
+`test_derived_key_domain`'s statement-wide gates, `test_scalar_aggregate_over_region`,
+`test_row_preserving_grain_invariant`'s tpc-h query). An unowned span is padded
+by each branch, as one no group exposes is. No plan moved. The meet also
+replaced seam 65's sink rule (131 tests): it names the group where the copies
+first meet, the sink the group below every exposer, and the groups between
+them padded too. One statement moves (an INNER where a LEFT was), rows green.
+`_completion_owner` does not fold into the meet: three unnest-filter laws lose
+rows (a completion's rows are the complete source's, not its sources'
+copies). `election_census_plugin` lists each election's `joined`, `met` and
+`unowned` spans, with the shape and exposers of the unowned.
 
-- **PADDED regions** (`test_padded_null_pairing`, `test_derived_key_domain`,
-  `test_scalar_aggregate_over_region`, `test_outer_padding_null_not_a_value`,
-  tpc-h q22, `test_row_preserving_grain_invariant`): the padded plan stands in
-  for the domain, and no exposer reads every other.
-- **A domain's span padded elsewhere beside two sibling aggregates** (the
-  dimension-chain laws, 18 tests): `tail_num` is the model domain's span and
-  also keeps unflown aircraft apart (`{aircraft_id, model_code}`, no domain).
-  Of its other exposers, two aggregate inputs both read the row stream and
-  neither reads the other.
-- **The one completion** (`test_union_dim_pushdown`): two sibling aggregates
-  both hold the span.
+What seam 1 needs next:
 
-Each of these is a genuine tie between incomparable exposers. Retiring them
-needs a leaf for a PADDED region (its rows are whichever join pads them), and
-a rule for which sibling aggregate's input joins the domainless region.
+- **The unowned spans.** Each is a PADDED region two independent row streams
+  pad (the statement's, and the WHERE's own scan for a statement-wide gate).
+  They are row-correct padded per branch; a domain for them would be the
+  modelled answer.
+- **The plumbing.** With no rank to preserve, the extent-free carrying
+  (`environment.extent_free_spans`, `MergeNode` capture), `padded_elsewhere`
+  and the region-read helpers are the next harvest. Measure each against the
+  dimension-chain and derived-key laws before deleting.
 
 The history, seam 55 on (whole suite, laws included):
 
@@ -542,7 +554,7 @@ What is left of seam 1:
     scan and pinned BASICs. No rowset exposes it, so the boundary cannot
     be its leaf.
 
-  `leaf_census_plugin` lists every span still ranked, by shape.
+  Seam 66 owns every span left there by the meet, or leaves it unowned.
 
   Lead: a region can have an OWN domain in one scope and a bucketless one
   in another. Seam 63 leaves those to the domain. A first cut that gave the

@@ -134,9 +134,12 @@ class ExtentOwnership:
     # completion-kept spans owned where their partial source joins, unranked
     # (`extent_ownership._completion_owner`)
     joined: frozenset[str] = frozenset()
-    # spans owned by the one exposer reading every other, unranked
-    # (`extent_ownership._sink`)
-    sunk: frozenset[str] = frozenset()
+    # spans owned where the copies their ROOT exposers pad meet
+    # (`extent_ownership._meet`)
+    met: frozenset[str] = frozenset()
+    # elected spans no rule names one owner for: no group owns them, and
+    # each branch pads them
+    unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
