@@ -490,9 +490,69 @@ def elect_cover(
         elif owner in ownership.leaves and readers:
             winner = readers[0]
         per_group[winner].append(concept)
-    return _keys_off_one_tuple(
+    per_group = _keys_off_one_tuple(
         per_group, exposed, mandatory_list, groups, group_graph, group_edges
     )
+    return _rowset_columns_off_own_rows(
+        per_group, attrs, exposed, mandatory_list, groups, environment
+    )
+
+
+def _rowset_columns_off_own_rows(
+    per_group: dict[str, list[BuildConcept]],
+    attrs: dict[str, GroupAttrs],
+    exposed: dict[str, frozenset[str]],
+    mandatory_list: Sequence[BuildConcept],
+    groups: Collection[str],
+    environment: BuildEnvironment,
+) -> dict[str, list[BuildConcept]]:
+    """Selected columns of two rowsets are one joined row's: an aggregate
+    grouped by one of them (`min(r.v0) by t.w0`) holds its groups, not the
+    rows beside it, so where it shares no key with the group holding the
+    other columns, the column is read off its own rowset's boundary, which
+    pairs with the other through the relation
+    (`Rowsets.group_key_read_off_the_aggregate`)."""
+    columns = {
+        c.address
+        for c in mandatory_list
+        if c.derivation == Derivation.ROWSET and not c.is_aggregate
+    }
+    holders = [
+        gid
+        for gid, concepts in per_group.items()
+        if columns & {c.address for c in concepts}
+    ]
+    if len(holders) < 2:
+        return per_group
+    boundaries = {
+        a: gid
+        for gid in groups
+        if attrs[gid].derivation == Derivation.ROWSET
+        for a in attrs[gid].primary_members
+    }
+
+    relations = environment.scoped_join_relations()
+
+    def axis(gid: str) -> set[str]:
+        return set(exposed[gid]).union(*(r for r in relations if r & exposed[gid]))
+
+    apart = {
+        gid
+        for gid in holders
+        if attrs[gid].derivation in GROUPING_DERIVATIONS
+        and not any(axis(gid) & axis(o) for o in holders if o != gid)
+    }
+    out: dict[str, list[BuildConcept]] = defaultdict(list)
+    for gid, concepts in per_group.items():
+        for c in concepts:
+            moved = (
+                gid in apart
+                and c.address in columns
+                and c.address not in attrs[gid].primary_members
+                and c.address in boundaries
+            )
+            out[boundaries[c.address] if moved else gid].append(c)
+    return out
 
 
 def _keys_off_one_tuple(

@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.564.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.565.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 2,082 failing queries of 40,000 in 0-20,000 (area 4c).
+still holds 1,145 failing queries of 40,000 in 0-20,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1054,11 +1054,18 @@ question of whether the inner select alone is right: run it bare.
   join q46 makes on the customer.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
-- `joins` (`test_oracle_joins_laws.py`, 0.3.564), largest first:
-  - Keyless joins (14, 28, 96, 191, 288, 325, 385) and `Missing source
-    reference` (39, 133, 136) raise; most of the family's raises. Several
-    (5379, 6319, 14535, 16464) are an aggregate of one rowset grouped by the
-    other's columns.
+- `joins` (`test_oracle_joins_laws.py`, 0.3.565), largest first:
+  - 180 raises remain of 1,002 (0.3.565 fixed the keyless joins of a total
+    column and of a column read off an aggregate's groups). `Missing source
+    reference` (39, 133, 136) is now the largest named group; group the rest
+    by message before reducing.
+  - A WHERE aggregate keyed by the other side's column (`where max(r.v0) by
+    t.city = 5`; 618, 6319, 7716, 10330) raised on main and is wrong now.
+  - `_rowset_columns_off_own_rows` (`final_cover.py`) moves a rowset column
+    off an aggregate only when the aggregate shares no key with the group
+    holding the other columns; moved beside a shared key, a count lost its
+    zero fill (2316). A real per-side join of the shown columns would drop
+    the condition.
   - A `by` is reduced per rowset (`_fd_minimal_lineage`): a column goes only
     when the rest determine it inside one rowset's rows, crossing to another
     only through a join key, or when it is another rowset's column whose rows
@@ -1070,9 +1077,10 @@ question of whether the inner select alone is right: run it bare.
     beside `max(r.v0) by t.w0, r.tag, r.v0` fuses the aggregate groups over
     the raw joined stream (345, `Rowsets.joined_aggregate_reads_each_row_once`;
     the strategy builder, with no optimization on). 248 is the same over
-    `sum(t.w0) by t.tree_id`.
+    `sum(t.w0) by t.tree_id`; 3077 and 15756 (`avg(r.v0)` at `r.species,
+    t.species`) raised before 0.3.565.
   - A NULL-accepting WHERE beside a `by *` total or a `by` aggregate
-    (`r.k is null or r.k = 'a3'`, `t.w1 is null`; 40, 80, 348) is hosted at
+    (`r.k is null or r.k = 'a3'`, `t.w1 is null`; 40, 80, 2228, 2799) is hosted at
     the grouping barrier only, so FINAL shows unfiltered rows. Reapplied at
     FINAL it read NULL where the plan padded (7429, 8224, 8623, 8907), so
     0.3.564 reapplies only NULL-rejecting atoms, and only with no keyed
