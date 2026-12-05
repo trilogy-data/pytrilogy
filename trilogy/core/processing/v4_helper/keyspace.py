@@ -1079,9 +1079,9 @@ def _split_aggregates(
     absent: frozenset[str] = frozenset()
     for address, (_, derivation, _) in declared.items():
         concept = environment.concepts.get(address)
-        if derivation != Derivation.AGGREGATE or concept is None:
-            continue
-        if not isinstance(concept.lineage, BuildAggregateWrapper):
+        if derivation != Derivation.AGGREGATE or not (
+            concept and isinstance(concept.lineage, BuildAggregateWrapper)
+        ):
             continue
         keys = frozenset().union(
             *(
