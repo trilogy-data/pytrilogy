@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from dataclasses import replace as dc_replace
 from datetime import date, datetime
@@ -404,6 +404,76 @@ def concept_collection_equivalent_addresses(
     for concept in concepts:
         addresses.update(concept.equivalent_addresses)
     return addresses
+
+
+def _rowset_determines(
+    graph: Any,
+    concepts: Mapping[str, Concept],
+    pseudonyms: Mapping[str, set[str]],
+    determinants: set[str],
+    target: str,
+) -> bool:
+    """The global FD closure, read within one rowset's rows at a time: it
+    crosses rowsets only where a join pairs a column with its pseudonym:
+    `t.tree_id` fixes `t.species`, the key `r` joins on, so `r.v0`; it fixes
+    no `r.city`, though `tree_id` determines `city`."""
+    known = set(determinants)
+    while True:
+        known |= {a for k in known for a in pseudonyms.get(k, ())}
+        if target in known or graph.determines(
+            _same_rowset(known, concepts, target), target
+        ):
+            return True
+        new = {
+            key
+            for key in pseudonyms
+            if key not in known
+            and graph.determines(_same_rowset(known, concepts, key), key)
+        }
+        if not new:
+            return False
+        known |= new
+
+
+def _fans_out_past(
+    graph: Any,
+    concepts: Mapping[str, Concept],
+    pseudonyms: Mapping[str, set[str]],
+    lineage: BuildAggregateWrapper,
+    kept: set[str],
+    address: str,
+) -> bool:
+    """`address` is another rowset's column than the one the aggregate reads,
+    and the `by` fixes no row of its rowset: grouped by it, a row read would
+    count once per partner row. Read once per row of its own rowset, the
+    aggregate is the same at the rest of its `by` alone."""
+    own = {_rowset_name(c) for c in lineage.function.concept_arguments}
+    other = _rowset_name(concepts[address]) if address in concepts else None
+    if other is None or len(own) != 1 or other in own or None in own:
+        return False
+    return not all(
+        _rowset_determines(graph, concepts, pseudonyms, kept, column)
+        for column, concept in concepts.items()
+        if _rowset_name(concept) == other
+    )
+
+
+def _same_rowset(
+    addresses: set[str], concepts: Mapping[str, Concept], target: str
+) -> set[str]:
+    name = _rowset_name(concepts[target]) if target in concepts else None
+    return {
+        a
+        for a in addresses
+        if (_rowset_name(concepts[a]) if a in concepts else None) == name
+    }
+
+
+def _rowset_name(concept: Concept | BuildConcept) -> str | None:
+    lineage = concept.lineage
+    if isinstance(lineage, BuildRowsetItem):
+        return lineage.rowset.name
+    return lineage.rowset.name if isinstance(lineage, RowsetItem) else None
 
 
 def concepts_to_build_grain_concepts(
@@ -3768,7 +3838,21 @@ class Factory:
         # Statement joins declare SUBSET/INCOMPARABLE, never EQUAL, so the
         # closure is the same for a datasource column and a query's concept.
         graph = assemble_full_graph(self.environment, self.domain_graph)
-        kept = graph.fd_minimal(c.address for c in lineage.by)
+        paired = defaultdict(set)
+        for source, target, _ in self.scoped_joins:
+            paired[source].add(target)
+            paired[target].add(source)
+        for c in lineage.by:
+            paired[c.address] |= c.pseudonyms
+        concepts = self.environment.concepts
+        kept = {c.address for c in lineage.by}
+        for address in sorted(kept):
+            rest = kept - {address}
+            if graph.determines(rest, address) and (
+                _rowset_determines(graph, concepts, paired, rest, address)
+                or _fans_out_past(graph, concepts, paired, lineage, kept, address)
+            ):
+                kept.discard(address)
         if len(kept) == len(lineage.by):
             return lineage
         return dc_replace(lineage, by=[c for c in lineage.by if c.address in kept])

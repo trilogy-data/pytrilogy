@@ -1500,6 +1500,15 @@ def gather_non_null_proofs(cond: BoolExpr) -> set[str]:
     return _proves_non_null(cond, between=True)
 
 
+def padding_disjuncts(atom: BoolExpr) -> list[set[str]]:
+    """An AND atom as the columns each of its disjuncts forces non-null: one
+    set for a plain atom, none when some disjunct forces nothing."""
+    if proof := gather_non_null_proofs(atom):
+        return [proof]
+    groups = gather_or_groups(atom)
+    return groups[0] if groups else []
+
+
 def gather_or_groups(cond: BoolExpr) -> list[list[set[str]]]:
     """Per-OR-atom disjunct proof sets, for side-level (not concept-level)
     proofs. ``(a.x = 1 OR a.y = 2)`` proves no single concept non-null, but
@@ -1569,3 +1578,33 @@ def opaque_binding_addresses(source: ProofSource | None) -> set[str]:
     out: set[str] = set()
     _scan_opaque_bindings(source, out, set())
     return out
+
+
+def side_padding_proofs(atom: BoolExpr, columns: set[str]) -> list[set[str]]:
+    """`padding_disjuncts` kept to the side's own columns: a column the side
+    neither holds nor derives from one it holds (the partner's `year`) is read
+    off the partner on a padded row."""
+    concepts = {c.address: c for c in atom.concept_arguments}
+    return [
+        {
+            address
+            for address in proof
+            if address in columns
+            or (address in concepts and _derives_from(concepts[address], columns))
+        }
+        for proof in padding_disjuncts(atom)
+    ]
+
+
+def _derives_from(concept: BuildConcept, columns: set[str]) -> bool:
+    seen: set[str] = set()
+    stack = list(concept.lineage.concept_arguments) if concept.lineage else []
+    while stack:
+        current = stack.pop()
+        if current.address in columns:
+            return True
+        if current.address in seen or not current.lineage:
+            continue
+        seen.add(current.address)
+        stack.extend(current.lineage.concept_arguments)
+    return False

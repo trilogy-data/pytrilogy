@@ -30,6 +30,8 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    padding_disjuncts,
+    side_padding_proofs,
 )
 from trilogy.core.processing.grain_utility import (
     JoinProofs,
@@ -810,6 +812,7 @@ class MergeNode(StrategyNode):
         # filters (a rowset's internal WHERE) are not request atoms and keep
         # their deliberate preservation.
         filtered_ids: set[str] = set()
+        padding_proofs: dict[str, list[list[set[str]]]] = {}
         if self.preexisting_conditions is not None:
             from trilogy.core.processing.v4_helper.condition_placement import (
                 holds_on_absent_group,
@@ -828,8 +831,13 @@ class MergeNode(StrategyNode):
             ] + [atom for atom in rendered if holds_on_absent_group(atom)]
             for source in final_datasets:
                 applied = row_applied_atoms(source)
-                if any(any(atom == a for a in applied) for atom in request_atoms):
+                own = [a for a in request_atoms if any(a == b for b in applied)]
+                if own:
                     filtered_ids.add(source.identifier)
+                    columns = {c.address for c in source.output_concepts}
+                    padding_proofs[source.identifier] = [
+                        side_padding_proofs(atom, columns) for atom in own
+                    ]
         # Authored coalescing (union/full) relations declare row intent: only
         # the provably-row-identical narrowing pass may tighten them, the same
         # registry veto `get_join_type` honors. A `merge` declares identity,
@@ -845,7 +853,13 @@ class MergeNode(StrategyNode):
             key_proofs=key_proofs,
             key_sources=key_sources,
             filtered_ids=filtered_ids,
+            padding_proofs=padding_proofs,
             coalescing_keys=coalescing,
+            accepts_null=self.preexisting_conditions is not None
+            and not all(
+                padding_disjuncts(atom)
+                for atom in decompose_condition(self.preexisting_conditions)
+            ),
             domain_keys=domain_keys,
         )
 
@@ -1277,7 +1291,10 @@ class MergeNode(StrategyNode):
                 grain_basis, environment=self.environment, padded=padded
             )
         joined_partials = merge_partial_addresses(
-            final_datasets, joins, final_output_concepts
+            final_datasets,
+            joins,
+            final_output_concepts,
+            self.environment.domain_graph.subset_sources(),
         )
         extent_free = self._extent_free_partials(
             final_datasets, final_output_concepts, joins

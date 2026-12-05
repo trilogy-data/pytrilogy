@@ -207,6 +207,7 @@ def get_all_parent_partial(
             for c in all_concepts
             if (
                 any(c.address in addrs for addrs in partial_addrs)
+                and not _bound_complete_by_pseudonym(c, parents)
                 and all(
                     c.address in p.partial_lcl
                     for p in parents
@@ -219,6 +220,18 @@ def get_all_parent_partial(
             )
         ],
         "address",
+    )
+
+
+def _bound_complete_by_pseudonym(
+    concept: BuildConcept, parents: list["StrategyNode"]
+) -> bool:
+    """A parent binds a pseudonym of `concept` complete: a `subset join`'s
+    handle renders off the superset side's column."""
+    return any(
+        name in p.output_lcl and name not in p.partial_lcl
+        for name in concept.pseudonyms
+        for p in parents
     )
 
 

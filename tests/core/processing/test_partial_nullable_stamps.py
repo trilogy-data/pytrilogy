@@ -103,6 +103,7 @@ class _Side:
 class _Concept:
     def __init__(self, address: str):
         self.address = address
+        self.pseudonyms: set[str] = set()
 
 
 def _join(left: _Side, right: _Side, join_type: JoinType) -> SourceJoin:

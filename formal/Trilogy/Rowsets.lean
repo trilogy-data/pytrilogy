@@ -69,10 +69,28 @@ Rows are lists of `Option Nat` columns (a NULL is `none`).
   row per group, none when `r` holds none; with the group dropped its count
   was a grand total, one row of 0 (`total_key_read_as_grand_total`).
 
+Two rowsets joined (`union join r.k = t.k`) read their full join:
+
+- `where_filters_a_union_join`: a WHERE on `t`'s columns keeps no row `t`
+  pads; filtered below `t`'s aggregate and full-joined back to `r`, the
+  rejected keys came back padded (`filtered_side_padded_back`).
+- `key_reads_either_side`: `r.k = v` reads the joined row's key, a row of `t`
+  alone included; read off `r`'s column the join went INNER
+  (`key_read_off_one_side`).
+- `subset_join_keeps_superset_keys`: a `subset join` keeps every key of the
+  superset side; joined back INNER on a value of `r`, the keys `r` lacks were
+  dropped (`subset_join_read_inner`).
+- `total_and_rows_read_kept_rows`: a `by *` total and the rows shown both
+  read the WHERE-kept rows; hosted on the total's input alone, every joined
+  row was shown (`total_hosted_alone`).
+- `joined_aggregate_reads_each_row_once`: an aggregate of `t`'s column reads
+  each row of `t` once, however many rows of `r` it joined (open).
+
 Checked by `tests/discovery/test_oracle_rowsets_laws.py` (the `rowsets`
 oracle family), `test_oracle_nested_laws.py` (`nested`: a rowset over a
-rowset) and the shapes of `tests/discovery/test_sweep_rowsets_shapes.py` and
-`test_sweep_nested_shapes.py`.
+rowset), `test_oracle_joins_laws.py` (`joins`: two rowsets joined) and the
+shapes of `tests/discovery/test_sweep_rowsets_shapes.py`,
+`test_sweep_nested_shapes.py` and `test_sweep_joins_shapes.py`.
 -/
 
 namespace Trilogy
@@ -421,6 +439,124 @@ theorem total_key_over_no_rows (rows : List Row) :
 
 theorem total_key_read_as_grand_total :
     groupedCounts [] = [] ∧ [([] : List Row).length] = [0] := by decide
+
+/-! ## Two rowsets joined (`union join r.k = t.k`)
+
+A joined row is a row of `r`, a row of `t`, or both, paired on the key with a
+NULL pairing a NULL. A truthful `subset`/`equal` declaration joins the same
+rows: it only says which side has every key. -/
+
+abbrev Joined := Option Row × Option Row
+
+/-- The full join of `rs` and `ts` on `r.i = t.j`, NULL pairing NULL. -/
+def fullJoin (i j : Nat) (rs ts : List Row) : List Joined :=
+  (rs.flatMap fun r =>
+      match ts.filter (fun t => col j t == col i r) with
+      | [] => [(some r, none)]
+      | ms => ms.map fun t => (some r, some t)) ++
+    (ts.filter fun t => !rs.any (fun r => col i r == col j t)).map fun t => (none, some t)
+
+/-- The key of a joined row: one value, read off whichever side has it. -/
+def joinKey (i j : Nat) (x : Joined) : Option Nat :=
+  match x with
+  | (some r, _) => col i r
+  | (none, some t) => col j t
+  | (none, none) => none
+
+/-- `t.c` on a joined row: NULL where `t` is padding. -/
+def tCol (c : Nat) (x : Joined) : Option Nat := x.2.bind (col c)
+
+/-- A WHERE on `t`'s columns keeps joined rows; one that fails on a NULL keeps
+no row `t` pads, so no row of `r` alone. -/
+theorem where_filters_a_union_join (i j c : Nat) (p : Nat → Bool) (rs ts : List Row) :
+    ∀ x ∈ (fullJoin i j rs ts).filter (fun x => (tCol c x).any p), x.2.isSome := by
+  intro x hx
+  simp only [List.mem_filter] at hx
+  rcases x with ⟨a, b⟩
+  cases b <;> simp_all [tCol]
+
+/-- `r`: `(species, min h)`; `t`: `(species, sum h)`. `where t.w1 < 2` keeps no
+row: no species sums below 2. Filtered first and full-joined back to `r`, every
+species of `r` came back padded. -/
+def rSpecies : List Row := [[some 1, some 3], [some 2, some 2]]
+def tSpecies : List Row := [[some 1, some 10], [some 2, some 2]]
+
+theorem filtered_side_padded_back :
+    ((fullJoin 0 0 rSpecies tSpecies).filter (fun x => (tCol 1 x).any (· < 2))).length = 0 ∧
+      (fullJoin 0 0 rSpecies (tSpecies.filter (fun t => (col 1 t).any (· < 2)))).length = 2 := by
+  decide
+
+/-- `where r.k = v` reads the joined row's key: a row of `t` alone holding `v`
+passes. Read off `r`'s own column it is NULL there and dropped. -/
+theorem key_reads_either_side (i j : Nat) (t : Row) :
+    joinKey i j (none, some t) = col j t := rfl
+
+def rTag : List Row := [[some 1, some 10]]
+def tTag : List Row := [[some 1, some 4], [some 2, some 2]]
+
+theorem key_read_off_one_side :
+    ((fullJoin 0 0 rTag tTag).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
+      ((fullJoin 0 0 rTag tTag).filter (fun x => x.1.bind (col 0) == some 2)).length = 0 := by
+  decide
+
+/-- `subset join r.k = t.k`: every key of `t` is a key of a joined row, the
+ones `r` lacks included. -/
+theorem subset_join_keeps_superset_keys (i j : Nat) (rs ts : List Row) (t : Row)
+    (h : t ∈ ts) : ∃ x ∈ fullJoin i j rs ts, joinKey i j x = col j t := by
+  by_cases hr : rs.any (fun r => col i r == col j t)
+  · obtain ⟨r, hr, he⟩ := List.any_eq_true.mp hr
+    refine ⟨(some r, some t), ?_, by simp [joinKey, eq_of_beq he]⟩
+    simp only [fullJoin, List.mem_append, List.mem_flatMap]
+    refine Or.inl ⟨r, hr, ?_⟩
+    have ht : t ∈ ts.filter (fun t => col j t == col i r) := by
+      simp [List.mem_filter, h, eq_of_beq he]
+    generalize ts.filter (fun t => col j t == col i r) = ms at ht ⊢
+    cases ms with
+    | nil => simp at ht
+    | cons m rest => exact List.mem_map.mpr ⟨t, ht, rfl⟩
+  · refine ⟨(none, some t), ?_, rfl⟩
+    simp only [fullJoin, List.mem_append, List.mem_map, List.mem_filter]
+    exact Or.inr ⟨t, ⟨h, by simpa using hr⟩, rfl⟩
+
+/-- `r` keyed by species holding Acer; `t` by species holding Acer and Tilia.
+A value of `r` beside a count over the joined rows: joined back INNER on the
+key (both read partial), Tilia, which `r` lacks, was dropped. -/
+def rAcer : List Row := [[some 1, some 1]]
+def tAcerTilia : List Row := [[some 1, some 2], [some 2, some 1]]
+
+theorem subset_join_read_inner :
+    ((fullJoin 0 0 rAcer tAcerTilia).map (joinKey 0 0)) = [some 1, some 2] ∧
+      ((rAcer.filter fun r => tAcerTilia.any (fun t => col 0 t == col 0 r)).map (col 0)) =
+        [some 1] := by
+  decide
+
+/-- A `by *` total over the joined rows and the rows the select shows both
+read the WHERE-kept rows. Hosted on the total's input alone, the shown rows
+were every joined row. -/
+theorem total_and_rows_read_kept_rows (p : Joined → Bool) (xs : List Joined) :
+    (xs.filter p).all p := by
+  simp [List.all_filter]
+
+def cityR : List Row := [[some 1, some 4], [some 2, some 2]]
+def cityT : List Row := [[some 1, some 5], [some 2, some 7]]
+
+theorem total_hosted_alone :
+    ((fullJoin 0 0 cityR cityT).filter (fun x => joinKey 0 0 x == some 1)).length = 1 ∧
+      (fullJoin 0 0 cityR cityT).length = 2 := by
+  decide
+
+/-- An aggregate of `t`'s column reads each row of `t` once, however many rows
+of `r` it joined: `r` holds `(x, broadleaf)` and `(x, linden)`, both with
+`v0 = 1`, beside `t`'s one row of `x`. Summed over the joined rows of the
+group `(x, 1)` it counted that row twice (open in the `joins` family). -/
+def rTwo : List Row := [[some 1, some 1, some 1], [some 1, some 2, some 1]]
+def tOne : List Row := [[some 1, some 3]]
+
+theorem joined_aggregate_reads_each_row_once :
+    (((fullJoin 0 0 rTwo tOne).filterMap (·.2)).eraseDups.map (fun t => (col 1 t).getD 0)).sum
+        = 3 ∧
+      (((fullJoin 0 0 rTwo tOne).filterMap (·.2)).map (fun t => (col 1 t).getD 0)).sum = 6 := by
+  decide
 
 end Rowsets
 end Trilogy

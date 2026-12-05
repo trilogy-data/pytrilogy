@@ -129,7 +129,7 @@ def where_cond(rng, names, kinds, rows, keys, depth):
 
 
 def rcol(name: str, prefix: str = "r") -> str:
-    return f"{prefix}.{name}"
+    return f"{prefix}.{name}" if prefix else name
 
 
 def cond_text(c, top: bool = False, prefix: str = "r") -> str:
