@@ -192,6 +192,15 @@ does not name yet (seam 63).
 LEAF_CENSUS=/tmp/leaf.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p leaf_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
+`rank_shape_plugin.py` sorts every ranked span by the regions keeping it
+apart: whether each has rows of its own, whether another live region shares
+its spans (`twin`), and the domain kind each region got (`none` where no
+scope gave it one), with the owner and every exposer (seam 65).
+
+```bash
+RANK_SHAPE=/tmp/rs.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p rank_shape_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```
+
 ## Collapse census
 
 `collapse_census_plugin.py` records each filter collapse

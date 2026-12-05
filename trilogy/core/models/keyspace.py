@@ -261,6 +261,10 @@ class Keyspace:
     def region_of(self, spans: frozenset[str]) -> Region | None:
         return next((r for r in self.regions if r.spans == spans), None)
 
+    def regions_of(self, spans: frozenset[str]) -> tuple[Region, ...]:
+        """Every region `spans` keep apart: twins share a domain."""
+        return tuple(r for r in self.regions if r.spans == spans)
+
     def keys_of(self, address: str) -> frozenset[str]:
         return self.keys_by_address.get(address, frozenset())
 

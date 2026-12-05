@@ -140,14 +140,15 @@ def _incomparable(span, result, group_graph_, attrs, keyspace) -> dict:
 
 
 def _ranked_spans(result, attrs, keyspace) -> set[str]:
+    # a domain holds every region its spans keep apart (twins share one)
     domains = {
-        g: keyspace.region_of(a.extent_spans)
+        g: keyspace.regions_of(a.extent_spans)
         for g, a in attrs.items()
         if a.extent_spans
     }
     # a bucketless domain's leaf owns its spans as a domain group does
     leaves = result.leaves
-    held = set(domains.values()) | {
+    held = {r for twins in domains.values() for r in twins} | {
         r
         for r in keyspace.live_regions
         if r.spans
@@ -156,11 +157,13 @@ def _ranked_spans(result, attrs, keyspace) -> set[str]:
     padded_elsewhere = frozenset().union(
         *(r.spans | r.live_completes for r in keyspace.live_regions if r not in held)
     )
-    # a completion-kept span is owned where its partial source joins, unranked
+    # a completion-kept span is owned where its partial source joins, and a
+    # span one exposer reads every other of by that sink, unranked
+    unranked = result.joined | result.sunk
     return {
         span
         for span, owner in result.owner_by_span.items()
-        if span not in result.joined
+        if span not in unranked
         and ((owner not in domains and owner not in leaves) or span in padded_elsewhere)
     }
 
