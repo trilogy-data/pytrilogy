@@ -13,20 +13,17 @@ The `trilogy` team takes security bugs seriously. Thank you for improving
 the security of `trilogy`; we appreciate responsible disclosure and will
 acknowledge your contribution.
 
-To report a vulnerability, [open an issue](https://github.com/trilogy-data/pytrilogy/issues/new)
-titled "Security report" that includes **only**:
+To report a vulnerability, use GitHub's
+[private vulnerability reporting](https://github.com/trilogy-data/pytrilogy/security/advisories/new)
+(the **Report a vulnerability** button on the repository's Security tab). Your
+report is visible only to you and the maintainers.
 
-* that you have found a potential security issue, and
-* a point of contact (for example an email address or other handle) we can
-  use to reach you privately.
-
-**Do not include details** of the vulnerability, affected code, or a proof of
-concept in the issue - it is public. A maintainer will reach out to you through
-your point of contact to collect the details privately and discuss next steps.
+**Do not open a public issue** for a security problem. A maintainer will respond
+on the private advisory and discuss next steps with you there.
 
 ## Disclosure Policy
 
-Once we have the details of a report, a maintainer will coordinate the fix and
+When we receive a report, a maintainer will coordinate the fix and
 release process:
 
 * Confirm the problem and determine the affected versions.
