@@ -305,6 +305,10 @@ election, not the padded fallback.
      and boundary-carry tests, the coalesced-key proof and the cover's
      carried fallback go (the last takes 33 plans down a CTE and a join);
      what is left fails rows alone.
+   - **Seam 68 retired the carried channel.** The keyspace says what an
+     extension row carries; the election supplies only the spans a domain
+     holds. It also closed seed 526: a split aggregate builds its
+     peer-bound region.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5194,6 +5198,54 @@ election, not the padded fallback.
         `test_duckdb_nullability_matrix`: 33 fewer CTEs and joins, 21
         shorter, 8 the same size, 1 longer. Taken alone, the carried
         fallback moves all but a dozen (`-n 2` noise or the fold guard).
+
+68. **The carried channel reads the keyspace; a split aggregate builds its
+    region (landed; seam 1's fourteenth measured slice).**
+    - **The carried channel.** A merge declining to extend a span marks
+      what the span's region carries PARTIAL with it
+      (`MergeNode._extent_free_partials`, through `SpanScope.held_on`). Which
+      columns those were came from the election: `ExtentOwnership.carried`
+      mapped each region domain's primary members to the domain, and
+      `suppressed_carried_for` turned that into a per-group address map
+      (`SpanScope.extent_free_carried`). The keyspace already says what an
+      extension row of a region carries (`Keyspace.carried_on`), so the
+      address map, `carried` and `suppressed_carried_for` are deleted.
+    - **The premise the election still supplies is one span set.** Read off
+      the keyspace alone, the rule also marks a column of a region no domain
+      holds: `group(seats) by id` declines `model_code` because its values
+      are absent there (`absent_spans`), not because a domain holds the
+      model's rows, and marking `seats` partial kept a FULL join
+      `test_a_narrowed_merge_lets_its_consumer_narrow_the_merge_it_joins`
+      narrows (rows unchanged). So a group's scope carries the suppressed
+      spans a region domain owns (`SpanScope.held_elsewhere`, from
+      `ExtentOwnership.domain_spans`), and the keyspace answers which
+      columns ride them. No plan moves (capture below).
+    - **Seed 526 closed (`UNREGIONED_TWICE_PADDED` is gone).** Every binding
+      of `model_code` is `~` and no `group ... by` reads it, so seam 61's gate
+      built no region, each aggregate's input padded its own copy of the
+      unaircrafted model's row, and FINAL paired the copies on a `tail_num`
+      both padded, with plain `=`: two AIRBUS rows. A peer-bound region is
+      now also built where the statement's aggregates split on it
+      (`keyspace._split_aggregates`): one's arguments all held on the row
+      (`max(seats)`), another's not (`count(id)`), read off the aggregate's
+      own arguments, not its `by`. Seam 62's FINAL definedness change is not
+      needed, and the seed-220 pin seam 63 traced to a re-anchored row stream
+      passes: seams 63 to 67 removed that cause. Red on `main`:
+      `test_a_peer_bound_key_is_a_region_beside_split_aggregates`, and the
+      strict xfail on 526.
+    - **What it moves.**
+      - Suite: 61,001 passed, 0 failed (base 60,998, the difference the new
+        test and the 526 xfail).
+      - Fuzzer: 540/540. Corpus (206 statements): 0 moved.
+      - Suite capture under `-n 4` both trees, then the 26 moved files
+        single-process on both: 71 keys move, all in
+        `test_dimension_chain_oracle_laws` (the plain law 24, the
+        unaircrafted model 24, the unflown tail 23). With the new gate off,
+        0 move, so all 71 are the split-aggregate region and none the
+        carried channel. 45 gain CTEs, 13 lose some; 55 are longer, 16
+        shorter. Every row oracle stays green: the region costs the plan its
+        domain feed where the data happen to hold no unaircrafted model,
+        which the planner cannot tell from the bindings.
 
 ## Gate used
 

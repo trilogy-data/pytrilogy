@@ -300,24 +300,8 @@ def _aircraft_bind_models_partially(seed: int) -> bool:
     return not re.search(r"model_code: \??model_code\)", text)
 
 
-# wrong on main too: where every binding of `model_code` is `~` and no
-# `group ... by` reads it, the keyspace has no region for the unaircrafted
-# model, so each aggregate's input pads its own copy of the model's row and
-# FINAL pairs the two on a `tail_num` absent on both
-UNREGIONED_TWICE_PADDED = {526}
-
-
 @pytest.mark.parametrize(
-    "seed",
-    [
-        (
-            pytest.param(s, marks=pytest.mark.xfail(strict=True))
-            if s in UNREGIONED_TWICE_PADDED
-            else s
-        )
-        for s in range(SEEDS)
-        if _aircraft_bind_models_partially(s)
-    ],
+    "seed", [s for s in range(SEEDS) if _aircraft_bind_models_partially(s)]
 )
 def test_an_unaircrafted_model_adds_no_flight_values(seed: int):
     """The model table keeps its own binding. Where it binds `model_code` whole

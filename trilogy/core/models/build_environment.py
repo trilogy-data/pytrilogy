@@ -149,8 +149,10 @@ class SpanScope:
     # group: spans this group may NOT extend (another group or the plan
     # above owns those extension members)
     extent_free: frozenset[str] = frozenset()
-    # group: address -> the extent-free spans whose region domain carries it
-    extent_free_carried: dict[str, frozenset[str]] = field(default_factory=dict)
+    # group: the extent-free spans whose region's rows a domain group holds;
+    # what an extension row of the region carries is held here only for the
+    # members this group's facts bound
+    held_elsewhere: frozenset[str] = frozenset()
 
     @property
     def extendable(self) -> frozenset[str]:
@@ -162,9 +164,12 @@ class SpanScope:
         return self.keyspace.in_play_spans - self.extent_free
 
     def held_on(self, address: str, spans: set[str] | frozenset[str]) -> bool:
-        """`address` is one of `spans`, or a region domain of one carries it."""
-        return address in spans or bool(
-            self.extent_free_carried.get(address, frozenset()) & spans
+        """`address` is one of `spans`, or an extension row of a region a
+        domain elsewhere holds for one of them carries it."""
+        held = spans & self.held_elsewhere
+        return address in spans or any(
+            r.spans & held and self.keyspace.carried_on(address, r)
+            for r in self.keyspace.live_regions
         )
 
 

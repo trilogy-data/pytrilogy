@@ -789,3 +789,13 @@ def test_a_peer_bound_key_is_no_region_without_a_grouping():
     members: no region, and the plan keeps its shape."""
     keyspace = _keyspace(PEER_MODELS, "select model_maker, count(id) as n;")
     assert not _extensions(keyspace)
+
+
+def test_a_peer_bound_key_is_a_region_beside_split_aggregates():
+    """`max(seats)` reads the model's row and `count(id)` does not: without a
+    region each aggregate's input pads its own copy of the model's row."""
+    keyspace = _keyspace(
+        PEER_MODELS, "select model_maker, count(id) as n, max(seats) as mx;"
+    )
+    (extension,) = _extensions(keyspace)
+    assert extension.spans == frozenset({"local.model_code"})
