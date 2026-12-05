@@ -56,12 +56,10 @@ def _partial_binding_error(
 
 
 def _validation_sources(
-    exec: Executor | None, sources: list[BuildDatasource]
+    exec: Executor, sources: list[BuildDatasource]
 ) -> list[BuildDatasource]:
     """Script sources read through the run's validation cache, so a script
     behind many concepts (or aliases) runs once per validation run."""
-    if exec is None:
-        return sources
     return [exec.get_validation_cached_datasource(ds) for ds in sources]
 
 
@@ -178,7 +176,8 @@ def validate_multi_datasource_concept(
     ]
     if len(sources) <= 1:
         return []
-    sources = _validation_sources(exec, sources)
+    if exec:
+        sources = _validation_sources(exec, sources)
     completes = [ds for ds in sources if _is_complete(concept, ds)]
     if _is_summed(check):
         return _validate_summed(concept, check, completes, env, exec)
