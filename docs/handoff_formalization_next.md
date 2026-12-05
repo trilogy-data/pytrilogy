@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 685 failing queries of 40,000 in 0-20,000 (area 4c).
+still holds 515 failing queries of 40,000 in 0-20,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1059,13 +1059,18 @@ question of whether the inner select alone is right: run it bare.
     window folding a rowset side it cannot pair, and `Invalid join
     configuration`, mirrored FINAL joins). `keyless join` is the largest
     group left; group the rest by message before reducing.
-  - 2334 (`subset join r.species = t.species where r.species = 'Quercus'`
-    beside `sum(t.w0) by r.v0`) was right on main only through an unsound
-    narrowing: the rollup re-joins its groups to `t`'s rows on `t.w0` and
-    fans out. 1527, 2553, 3472, 7404, 8085, 10551 and 16950 raised on main
-    and are wrong now: a WHERE not reapplied beside keyed aggregates (the
-    NULL-accepting WHERE lead below; `where r.v0 = 4` shows B with NULL
-    aggregates).
+  - 1527, 2553, 3472, 7404, 8085 and 16950 raised on main (a render guard
+    on mirrored joins, or `Missing source reference`) and are wrong now; each
+    is a lead below that main answers wrong without the raise. 1527 and
+    8085 are the fan-out of `sum(t.w0)`/`count(r.tree_id)` over the joined
+    stream (`select r.tree_id, t.w0, count(r.tree_id) union join r.tag =
+    t.tag` is 4 for 1 on main). 3472 and 7404 are the WHERE hosted at the
+    grouping barriers while FINAL shows the rowsets' own rows: reapplying it
+    at FINAL when every sibling aggregate is hosted fixed 7404 but cost a
+    join on 40 seeds, and read a relation key's padded side (767). 2553 and
+    16950 rank rows a WHERE on the window's own grain rejects: hosting it
+    below the window fixed them but broke 2530, 8866, 11084, where FINAL is
+    the window and drops its own copy of the atom.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

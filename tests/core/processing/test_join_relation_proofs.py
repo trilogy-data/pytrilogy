@@ -19,4 +19,4 @@ def test_relation_without_pairs_keeps_its_proofs():
 
 def test_nothing_reaches_a_missing_final():
     graph = nx.DiGraph([("rows", "total")])
-    assert not _reaches_final_past("total", ["rows"], graph)
+    assert not _reaches_final_past(("total",), ["rows"], graph)

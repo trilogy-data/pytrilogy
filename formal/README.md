@@ -3748,9 +3748,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     taken as proof `r` was present, so the join narrowed to `r`'s rows and
     dropped the row of `t` alone; a WHERE on any statement-scoped relation
     key now proves no endpoint (`JoinProofs.relation_keys`; 1388, 1672,
-    2493). Main was right on 2334 by that narrowing alone: its rollup of
-    `sum(t.w0)` re-joins its groups to `t`'s rows on `t.w0` and fans out,
-    and the narrowed join filtered the extra rows; it is open.
+    2493). Main was right on 2334 by that narrowing alone; the barrier
+    entry below fixes its rollup.
   - Decided: whether a NULL key is a member of a declared relation has two
     readings. The join matrix (`tests/join_matrix`) reads it as one, so a
     NULL group only the subset side holds breaks the declaration and drops;
@@ -3761,6 +3760,16 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     through different FINAL contributors) when no right side repeats, and
     the render raised `Invalid join configuration`. `get_query_node` now
     coalesces mirrored joins as it does repeated right sides (11536).
+  - A WHERE hosted before a GROUP BY (the barrier above a dropped rowset
+    host) filters every sibling aggregate over the joined rows, and of a
+    rollup chain the finest: hosted on `sum(t.w0) by r.v0` rolled up from
+    the select's `sum(t.w0)` (`Rollup.reaggregated_sum_is_partial`), it left
+    the finer unfiltered, and the rollup re-joined it to `t`'s rows on
+    `t.w0` (2334; main was right only through the narrowing above). A
+    sibling hosted alone left the other reading unfiltered rows.
+  - An INNER join key a CTE's own FULL join pads is NULL there, whatever its
+    producer proves: `SimplifyNullSafeJoins` turned a gate's `is not
+    distinct from` into `=` and dropped its NULL group (10551).
 
 ## Limits
 

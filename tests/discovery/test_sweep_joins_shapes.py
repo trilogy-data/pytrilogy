@@ -32,7 +32,10 @@ reads the joined key as under a `union join` (`key_reads_either_side`):
 read as `r`'s own column, `where r.k = v` dropped the row of `t` alone.
 Two merges of the same rowsets joined each way round (`r LEFT JOIN t`, `t
 RIGHT JOIN r`) are one relation, and folded into one CTE they joined each
-side onto the other: a cycle no base could be read off.
+side onto the other: a cycle no base could be read off. A WHERE hosted
+before the GROUP BY filters the finest select aggregate's input: on the
+coarser one rolled up from its groups it left the finer unfiltered, and
+the rollup re-joined them to the rows on a value they share.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -64,6 +67,16 @@ TAG_TOTALS = (
 )
 
 CASES = [
+    # `sum(t.w0) by r.v0` rolls up the select's `sum(t.w0)`: both filtered
+    (
+        (
+            "rowset r <- select species, max(height) as v0 where city = 'A';\n"
+            "with t as select species, count(tree_id) as w0 where tag = 'x';\n"
+            "select r.v0, t.w0, sum(t.w0) by r.v0 as p0, sum(t.w0) as p1 "
+            "subset join r.species = t.species where r.species = 'Quercus';"
+        ),
+        [(5, 1, 1, 1)],
+    ),
     # a window over `t.city` beside `r`'s key: one joined row's, not crossed
     (
         FORM_B + "select r.tree_form, t.city, rank t.city order by t.city asc "

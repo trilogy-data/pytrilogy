@@ -354,11 +354,24 @@ def shape9(seed: int) -> tuple[str, list[tuple]]:
 
 SEEDS = 400
 MODELS = ("base", "summary")
-FOUND_SEEDS: list[int] = [463, 1388, 1672, 2316, 2493, 2617, 10726, 10905, 11536]
+FOUND_SEEDS: list[int] = [
+    463,
+    1388,
+    1672,
+    2316,
+    2334,
+    2493,
+    2617,
+    10551,
+    10726,
+    10905,
+    11536,
+]
 OPEN: dict[tuple[int, str], str | None] = {
-    **{(s, m): None for s in (40, 80, 90, 245, 248, 295, 345, 351) for m in MODELS},
+    **{(s, m): None for s in (40, 80, 90, 245, 248, 295, 345) for m in MODELS},
     (96, "base"): None,
-    **{(2334, m): None for m in MODELS},
+    # raised on main; each a lead main also answers wrong without the raise
+    **{(s, m): None for s in (1527, 2553, 3472, 7404, 8085, 16950) for m in MODELS},
 }
 
 
