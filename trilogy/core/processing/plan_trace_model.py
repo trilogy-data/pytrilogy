@@ -122,7 +122,7 @@ class SpanScopeTrace:
     owned: list[str]
     unextended: list[str]
     extent_free: list[str]
-    extent_free_carried: dict[str, list[str]]
+    held_elsewhere: list[str]
 
 
 @dataclass(frozen=True)
@@ -958,9 +958,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
         owned=sorted(scope.owned),
         unextended=sorted(scope.unextended),
         extent_free=sorted(scope.extent_free),
-        extent_free_carried={
-            k: sorted(v) for k, v in sorted(scope.extent_free_carried.items())
-        },
+        held_elsewhere=sorted(scope.held_elsewhere),
     )
 
 

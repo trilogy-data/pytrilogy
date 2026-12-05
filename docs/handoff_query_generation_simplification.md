@@ -45,7 +45,11 @@ of the routing past the merge (the optimizer's veto, the WHERE-population
 test, the boundary carry test, the coalesced-key proof) is deleted, with
 `deep_extent_free_spans` and `QueryDatasource.extent_free_carried`, and no
 plan moves. The cover no longer reads a domain's carried column off the
-domain, which takes 33 dimension-chain plans down a CTE and a join. A set of verdicts exists to stop them being re-opened.
+domain, which takes 33 dimension-chain plans down a CTE and a join. Seam 68
+retired the carried channel (the keyspace says what an extension row carries;
+the election supplies only the spans a domain holds, `held_elsewhere`) and
+closed seed 526: a peer-bound key whose aggregates split on it builds its
+region. A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -347,19 +351,22 @@ What seam 1 needs next:
   routing was ablated alone (audit, seam 67). Past the merge nothing reads it
   now. What is left fails rows alone, so it is a redesign, not a harvest:
   - the routing's inputs to the merge: `SpanScope.extent_free` in source
-    planning (33 law failures), `MergeNode._extent_free_partials` and the
-    carried channel feeding it (`suppressed_carried_for`, `held_on`), and
+    planning (33 law failures), `MergeNode._extent_free_partials` (the
+    columns it marks with a span now come off the keyspace, seam 68;
+    `held_elsewhere` is the one span set the election still feeds it), and
     `QueryDatasource.extent_free_spans` as identity;
   - `padded_elsewhere` and `_without_completion_lookups` in the election;
   - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
     `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
     of `restated_over_region`).
 
-  The next cut is structural: the carried channel exists because a domain's
-  carried columns are held on an extent-free branch for the members its
-  facts bound only. A leaf that owns those columns (as it owns its spans)
-  would mark them PARTIAL itself, and `suppressed_carried_for`,
-  `extent_free_carried` and `held_on` could go together.
+  Seam 68 took the carried channel's per-address map: the keyspace answers
+  which columns ride a span (`Keyspace.carried_on`). What is left of it is
+  `held_elsewhere`, the spans a region domain owns that this group may not
+  extend. The keyspace alone over-marks there (a span `absent_spans`
+  declines, which no domain holds, kept a FULL join), so the next cut is a
+  rule that tells a declined span a domain holds from one a grouping's
+  absence declines without asking the election.
 
 The history, seam 55 on (whole suite, laws included):
 
@@ -517,33 +524,17 @@ What is left of seam 1:
   proofs then narrowed the `max(seats)` input's own join. A left that an
   earlier join of the merge pads now comes after every other left holding
   the key (`_padded_before`), so the unpadded one speaks for both.
-- **An unregioned twice-padded model** (`UNREGIONED_TWICE_PADDED`, seed 526
-  of the unaircrafted-model law, strict xfail; `main` too). Every binding of
-  `model_code` is `~`, and no `group ... by` reads it, so seam 61's gate builds
-  no region. The count's and the `max(seats)` input's joins each pad their
-  own copy of the model's row, and FINAL pairs them on a `tail_num` both pad,
-  for no region. What seam 62 tried:
-  - Widening the gate to split aggregates builds the region. The rule is one
-    aggregate whose *argument* is held on the row (`max(seats)`) beside one
-    whose argument is absent (`count(id)`). Read the arguments
-    (`lineage.function.concept_arguments`), not `lineage_reads`, which adds
-    the `by` keys and so reads every grouped aggregate as absent.
-  - FINAL then needs the absent test by definedness
-    (`keyspace.defined_on(k, region)` over `keys_of`), not by entity
-    membership. Here `tail_num` is a unique property of `aircraft_id`, not an
-    entity. With both changes 526 passes.
-  - But the wider gate also re-plans the seed-220 pin
-    (`test_an_extension_row_pairs_on_the_key_present_on_it`), and the
-    tailless flight's group drops out. So the gate needs a narrower premise
-    (only where no region holds the key at all?), plus a pass over the laws
-    and the README plan.
-  - Seam 63 re-traced the seed-220 break. With the region built, the
-    count's input is no longer the flights. It is the model/aircraft domain
-    (`model FULL JOIN aircraft`) LEFT-joined to the flights that INNER-join
-    the aircraft, so the tailless flight never reaches the count. The gate
-    is not the defect. A region built for a split aggregate re-anchors the
-    other aggregate's row stream on the domain. Fix that before widening
-    the gate.
+- **Closed by seam 68: an unregioned twice-padded model** (seed 526 of the
+  unaircrafted-model law). Every binding of `model_code` is `~` and no
+  `group ... by` reads it, so seam 61's gate built no region, and FINAL
+  paired the two aggregates' padded copies of the model's row on a
+  `tail_num` both padded. A peer-bound region is now also built where the
+  aggregates split on it (`keyspace._split_aggregates`: one's arguments held
+  on the row, another's not). Seam 62's FINAL definedness test was not
+  needed, and the seed-220 pin seam 63 traced to a re-anchored row stream
+  passes since seams 63-67. It grows 45 dimension-chain plans by the
+  region's domain feed (13 shrink), rows green: the lead is a cheaper feed
+  where the region is built only for a split aggregate.
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,

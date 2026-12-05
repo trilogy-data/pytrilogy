@@ -173,13 +173,10 @@ def elect_extent_owners(
     for span, owner in domain_of_span.items():
         _permit(permitted, span, {owner} | nx.descendants(group_graph, owner))
     owner_by_span.update(domain_of_span)
-    carried = {
-        address: gid for gid in domains for address in attrs[gid].primary_members
-    }
     return ExtentOwnership(
         owner_by_span=owner_by_span,
         permitted=permitted,
-        carried=carried,
+        domain_spans=frozenset(s for s, g in domain_of_span.items() if g in domains),
         unpadded=unpadded,
         leaves=frozenset(gid for gid, _ in leaves),
         joined=joined,

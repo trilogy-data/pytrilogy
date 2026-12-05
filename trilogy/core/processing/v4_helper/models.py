@@ -122,9 +122,9 @@ class ExtentOwnership:
     owner_by_span: dict[str, str] = field(default_factory=dict)
     # gid -> spans that group may extend (it owns them, or an owner is downstream)
     permitted: dict[str, frozenset[str]] = field(default_factory=dict)
-    # address -> the region domain group carrying it: on an extension row only
-    # that group has the member's value
-    carried: dict[str, str] = field(default_factory=dict)
+    # spans a region domain group owns: an extension row of the region holds
+    # what it carries there alone
+    domain_spans: frozenset[str] = frozenset()
     # spans no group pads: a completion-kept span only lookups expose
     # (`extent_ownership._without_completion_lookups`)
     unpadded: frozenset[str] = frozenset()
@@ -150,20 +150,6 @@ class ExtentOwnership:
 
     def suppressed_for(self, gid: str) -> frozenset[str]:
         return self.spans - self.permitted_for(gid)
-
-    def suppressed_carried_for(self, gid: str) -> dict[str, frozenset[str]]:
-        """address -> the spans `gid` may not extend whose domain carries it."""
-        suppressed = self.suppressed_for(gid)
-        out: dict[str, frozenset[str]] = {}
-        for address, domain in self.carried.items():
-            spans = frozenset(
-                span
-                for span, owner in self.owner_by_span.items()
-                if owner == domain and span in suppressed
-            )
-            if spans and domain != gid:
-                out[address] = spans
-        return out
 
 
 @dataclass

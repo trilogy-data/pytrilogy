@@ -3976,7 +3976,7 @@ def _raise_if_rowset_islanded(
 
 
 def _final_span_scope(scope: SpanScope) -> SpanScope:
-    return dc_replace(scope, extent_free=scope.owned, extent_free_carried={})
+    return dc_replace(scope, extent_free=scope.owned, held_elsewhere=frozenset())
 
 
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
@@ -4002,7 +4002,7 @@ def _group_span_scope(
         extent_free=ownership.suppressed_for(gid)
         | scope.owned
         | absent_spans(group, scope.keyspace),
-        extent_free_carried=ownership.suppressed_carried_for(gid),
+        held_elsewhere=ownership.suppressed_for(gid) & ownership.domain_spans,
     )
 
 

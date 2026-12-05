@@ -164,7 +164,11 @@ Declining to extend narrows the branch, and it has to say so: the merge marks
 every suppressed span it holds a `~` binding for as PARTIAL
 (`MergeNode._extent_free_partials`). That is what makes the assembly above
 preserve the owner instead of INNER-joining it against a branch that no longer
-pads itself to the full domain. Past the merge, nothing reads the routing
+pads itself to the full domain. What an extension row of the span's region
+carries is marked with it where a region domain holds those rows
+(`SpanScope.held_elsewhere`): the keyspace says which columns that is
+(`Keyspace.carried_on`), and the election only which spans a domain holds
+(seam 68 of the audit). Past the merge, nothing reads the routing
 itself: seam 67 of the audit deleted the extent-free reads of the
 WHERE-population test (`grain_utility._is_filter_population`), the
 rowset-boundary carry test, the coalesced-key proof and the optimizer's
