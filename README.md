@@ -459,7 +459,7 @@ the toml, and naming a script the run does not manage is an error.
 ## More Resources
 
 - [Interactive demo](https://trilogydata.dev/demo/)
-- [Public model repository](https://github.com/trilogydata/trilogy-public-models) - Great place for modeling examples
+- [Public model repository](https://github.com/trilogy-data/trilogy-public-models) - Great place for modeling examples
 - [Full documentation](https://trilogydata.dev/)
 
 ## Python API Integration

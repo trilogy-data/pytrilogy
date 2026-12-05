@@ -15,8 +15,7 @@ Note that by _not_ including a description, you are asking reviewers to do extra
 
 ## Checklist
 
-<!-- TODO: Update the link below to point to your project's contributing guidelines -->
-- [ ] I have read the contributing guidelines
+- [ ] I have read the [contributing guidelines](https://github.com/trilogy-data/pytrilogy/blob/main/CONTRIBUTING.md)
 - [ ] Existing issues have been referenced (where applicable)
 - [ ] I have verified this change is not present in other open pull requests
 - [ ] Functionality is documented
