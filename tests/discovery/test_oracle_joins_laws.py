@@ -349,9 +349,7 @@ OPEN: dict[tuple[int, str], str | None] = {
         for m in MODELS
     },
     **{
-        (s, m): "keyless join"
-        for s in (14, 28, 96, 191, 288, 303, 325, 385)
-        for m in MODELS
+        (s, m): "keyless join" for s in (14, 28, 96, 191, 288, 325, 385) for m in MODELS
     },
     **{(s, m): "Missing source reference" for s in (39, 133, 136) for m in MODELS},
 }

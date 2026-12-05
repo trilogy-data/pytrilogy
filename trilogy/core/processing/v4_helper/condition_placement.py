@@ -1727,6 +1727,28 @@ def _final_reads_unfiltered_aggregate(
     )
 
 
+def _siblings_keyed_by_rows(
+    barrier: str,
+    shown: set[str],
+    group_graph: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+) -> bool:
+    """Every aggregate beside the barrier groups by each column the select
+    shows, so its rows are the select's and the key WHERE reaches its input
+    through either side; one grouped coarser (`max(r.v0) by t.w0` beside
+    `r.v0`) read rows FINAL never filtered."""
+    aggregates = [
+        buckets[node]
+        for node in group_graph.predecessors(FINAL_NODE_ID)
+        if node != barrier
+        and node in buckets
+        and buckets[node].derivation == Derivation.AGGREGATE
+    ]
+    computed = {a for bucket in aggregates for a in bucket.primary_members}
+    computed |= set(buckets[barrier].primary_members)
+    return all(shown - computed <= bucket.grain_components for bucket in aggregates)
+
+
 def _reaches_final_past(
     barrier: str, hosts: list[str], group_graph: nx.DiGraph
 ) -> bool:
@@ -2317,6 +2339,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 (
                     _is_global(buckets[barrier])
                     and row_inputs <= scope.scoped_join_member_addresses
+                    and _siblings_keyed_by_rows(barrier, shown, group_graph, buckets)
                     or not _final_reads_unfiltered_aggregate(
                         barrier, group_graph, buckets
                     )
