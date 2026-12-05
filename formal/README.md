@@ -3622,6 +3622,46 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     one row: its boundary claims no grain.
   - Not fixed: 38152 (the 29554 harness rounding), 1210 (`windows`), 8628
     (`expressions`, summary).
+- **`joins`: two rowsets joined** (0.3.564). A new family
+  (`tests/discovery/test_oracle_joins_laws.py`) joins a `rowsets` select `r`
+  to a grouped select `t` (`union`, `subset` or `equal join` on a shared
+  column, each declaration true of the data) and reads both: their columns, an
+  aggregate of either side, a `by *` total, a WHERE, HAVING, `order by` and
+  `limit`. The oracle full-joins the two rowsets, NULL pairing NULL, reads
+  `r.k` as the joined key (`is null` on it as a presence probe) and an
+  aggregate of a side once per row of that side. On main seeds 0-20,000
+  (40,000 queries) hold @WRONG@ wrong answers and @RAISE@ raises; the round
+  fixes @FIXED@ and breaks none, at @JOINS@ joins.
+  - A WHERE on one side's columns was applied below that side's aggregate,
+    then the filtered aggregate was full-joined back to the other rowset: the
+    keys it rejected came back padded (`Rowsets.filtered_side_padded_back`;
+    `where t.w1 < 2` returned every species). The union join now drops a
+    side's padding when the WHERE that side applied rejects it off the key
+    (`Rowsets.where_filters_a_union_join`), reading only that side's own
+    columns: `year`, read off the anchor, keeps a rowset's padded tickets.
+  - `where r.k = v` on the union key narrowed the relation's own join to
+    INNER, dropping a row of `t` alone holding `v`
+    (`Rowsets.key_read_off_one_side`): the relation's pairing reads the key
+    coalesced, so its proofs no longer narrow it (`Rowsets.key_reads_either_side`).
+  - A `by *` total beside two joined rowsets took the WHERE at its input, the
+    grouping barrier, and FINAL showed every joined row
+    (`Rowsets.total_hosted_alone`). A WHERE that rejects NULL is applied at
+    FINAL too when the rows shown reach it past the barrier and no keyed
+    aggregate read the unfiltered rows (`Rowsets.total_and_rows_read_kept_rows`).
+    A NULL-accepting WHERE (`r.k is null or ...`) is left open: FINAL reads
+    NULL where the plan padded.
+  - A WHERE aggregate's condition-phase input was elected the barrier host,
+    so its rows were filtered before the aggregate read them (seed 70;
+    `Rowsets.where_aggregate_reads_every_row`).
+  - A `subset join` value of `r` beside a count over the joined rows was read
+    partial off `r`'s handle, ignoring that `t`'s pseudonym binds the key
+    complete, and joined back INNER: the keys `r` lacks were dropped
+    (`Rowsets.subset_join_read_inner`; 141;
+    `Rowsets.subset_join_keeps_superset_keys`).
+  - Not fixed: an aggregate of one side fanned out over a sibling's rows
+    (`Rowsets.joined_aggregate_reads_each_row_once`, 345), @OPENWRONG@, keyless
+    joins (14, 28, 96, 191, 288, 303, 325, 385) and missing source references
+    (39, 133, 136).
 
 ## Limits
 

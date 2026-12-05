@@ -13,19 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.563.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.564.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
-of those selects as `with r as <select>`, read back as a table) to 96,000 and
-`nested` (that read itself named `s` and read back) to 40,000; the PR of each
-round holds its sweep totals. `filters` and `windows` are nearly
-spent (9 and 15 failing queries per 80,000 on main). `rowsets` holds 16
-failing queries of 192,000 in 0-96,000 at 0.3.562 (19 on main), nearly all the
-inner select's own or the harness (below). `nested` held 669 failing queries
-of 80,000 in 0-40,000 on main and holds 5 (each the harness or a wrapped
-select's), so the next round should sweep it past 40,000 or widen it again:
-a join of two rowsets, a multiselect body, a rowset read under a `merge`.
+of those selects as `with r as <select>`, read back as a table) to 96,000,
+`nested` (that read itself named `s` and read back) to 40,000 and `joins`
+(two rowsets under a query-scoped join) to 20,000; the PR of each round holds
+its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
+queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
+80,000 (each the harness or a wrapped select's). `joins` is not spent: it
+still holds @JOINSLEFT@ failing queries of 40,000 in 0-20,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1054,8 +1052,33 @@ question of whether the inner select alone is right: run it bare.
   breaks (a key on some lines, NULL on others); a NULL-tolerant FD ("a
   ticket has at most one non-NULL customer") would do, beside the INNER
   join q46 makes on the customer.
-- The generators write no multiselect body and no join of two rowsets
-  (`nested` writes a rowset over a rowset and the `rowset` keyword form).
+- The generators write no multiselect body (`nested` writes a rowset over a
+  rowset, `joins` a join of two).
+- `joins` (`test_oracle_joins_laws.py`, 0.3.564), largest first:
+  - Keyless joins (14, 28, 96, 191, 288, 303, 325, 385) and `Missing source
+    reference` (39, 133, 136) raise; most of the family's raises.
+  - An aggregate of one side fans out over a sibling's rows: `sum(t.w1)`
+    beside `max(r.v0) by t.w0, r.tag, r.v0` fuses the aggregate groups over
+    the raw joined stream (345, `Rowsets.joined_aggregate_reads_each_row_once`;
+    the strategy builder, with no optimization on). 248 is the same over
+    `sum(t.w0) by t.tree_id`.
+  - A NULL-accepting WHERE beside a `by *` total or a `by` aggregate
+    (`r.k is null or r.k = 'a3'`, `t.w1 is null`; 40, 80, 348) is hosted at
+    the grouping barrier only, so FINAL shows unfiltered rows. Reapplied at
+    FINAL it read NULL where the plan padded (7429, 8224, 8623, 8907), so
+    0.3.564 reapplies only NULL-rejecting atoms, and only with no keyed
+    aggregate beside the barrier (4721). Hosting the WHERE on the joined rows
+    below every consumer is the real fix.
+  - 90 (a `subset join` projection shows a NULL key), 167 (`rank` over a
+    `max ... by`), 227, 295, 351: unreduced.
+  - Decided out of the family, a semantics question for the language: a side
+    read only by a WHERE or a `by *` total (`select t.w0 where r.v0 > 0`
+    returns only matched rows; `select t.w0, avg(r.v0) by *` reads `t`
+    alone). The generator makes the group show a non-key column of both sides.
+  - The engine's aggregate of a side reads each of that side's rows once
+    (per-side dedupe), not once per joined row; the oracle follows it
+    (`agg_value` over `side_rows`).
+  - `nested` past 40,000 is unswept.
 
 ### 5. ClickHouse (`Padding.lean`)
 
