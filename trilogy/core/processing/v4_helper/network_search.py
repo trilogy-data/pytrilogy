@@ -355,15 +355,17 @@ def _solution_for(
     assignments = _assign(network, sources, targets)
     join_keys: dict[tuple[str, str], frozenset[str]] = {}
     connectors: set[str] = set()
+    # a pair already joined on a terminal needs no column both merely carry (a
+    # shared freshness stamp) to connect: such a column is kept, never charged
+    bridging: set[str] = set()
     derived_joins = 0
     target_set = set(targets)
     for left, right in joined_pairs(network, sources):
         keys = network.join_keys(left, right)
         join_keys[(left, right)] = keys
-        # a pair already joined on a terminal does not need a column both
-        # merely carry (a shared freshness stamp) to connect
+        connectors |= keys - target_set
         if not keys & target_set:
-            connectors |= keys
+            bridging |= keys
         for key in keys:
             # A link key is never a stored column on either side (it is reached
             # through a connector subplan), so it always counts as a derived join.
@@ -414,7 +416,7 @@ def _solution_for(
             for node in sources
             if _dominated_read(network, node, assignments[node] | joined_on[node])
         ),
-        connectors=len(connectors),
+        connectors=len(bridging),
         derived_joins=derived_joins,
     )
     return SourceSolution(
