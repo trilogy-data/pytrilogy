@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds @JOINSLEFT@ failing queries of 40,000 in 0-20,000 (area 4c).
+still holds 2,082 failing queries of 40,000 in 0-20,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1055,8 +1055,17 @@ question of whether the inner select alone is right: run it bare.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
 - `joins` (`test_oracle_joins_laws.py`, 0.3.564), largest first:
-  - Keyless joins (14, 28, 96, 191, 288, 303, 325, 385) and `Missing source
-    reference` (39, 133, 136) raise; most of the family's raises.
+  - Keyless joins (14, 28, 96, 191, 288, 325, 385) and `Missing source
+    reference` (39, 133, 136) raise; most of the family's raises. Several
+    (5379, 6319, 14535, 16464) are an aggregate of one rowset grouped by the
+    other's columns.
+  - A `by` is reduced per rowset (`_fd_minimal_lineage`): a column goes only
+    when the rest determine it inside one rowset's rows, crossing to another
+    only through a join key, or when it is another rowset's column whose rows
+    the `by` does not fix (the aggregate reads its own side once per row, so
+    the column only fans it out; 3238). Main's global closure dropped `r.city`
+    through `t.tree_id -> tree_id -> city` (12693). The fan-out escape stands
+    in for a real per-side dedupe of the aggregate over a join.
   - An aggregate of one side fans out over a sibling's rows: `sum(t.w1)`
     beside `max(r.v0) by t.w0, r.tag, r.v0` fuses the aggregate groups over
     the raw joined stream (345, `Rowsets.joined_aggregate_reads_each_row_once`;
@@ -1067,10 +1076,11 @@ question of whether the inner select alone is right: run it bare.
     the grouping barrier only, so FINAL shows unfiltered rows. Reapplied at
     FINAL it read NULL where the plan padded (7429, 8224, 8623, 8907), so
     0.3.564 reapplies only NULL-rejecting atoms, and only with no keyed
-    aggregate beside the barrier (4721). Hosting the WHERE on the joined rows
-    below every consumer is the real fix.
-  - 90 (a `subset join` projection shows a NULL key), 167 (`rank` over a
-    `max ... by`), 227, 295, 351: unreduced.
+    aggregate beside the barrier (4721), or with siblings keyed by the rows
+    shown (14535). Hosting the WHERE on the joined rows below every consumer
+    is the real fix.
+  - 90 (a `subset join` projection shows a NULL key), 227, 295, 351:
+    unreduced.
   - Decided out of the family, a semantics question for the language: a side
     read only by a WHERE or a `by *` total (`select t.w0 where r.v0 > 0`
     returns only matched rows; `select t.w0, avg(r.v0) by *` reads `t`

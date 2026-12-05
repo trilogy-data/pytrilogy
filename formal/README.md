@@ -3630,8 +3630,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   `limit`. The oracle full-joins the two rowsets, NULL pairing NULL, reads
   `r.k` as the joined key (`is null` on it as a presence probe) and an
   aggregate of a side once per row of that side. On main seeds 0-20,000
-  (40,000 queries) hold @WRONG@ wrong answers and @RAISE@ raises; the round
-  fixes @FIXED@ and breaks none, at @JOINS@ joins.
+  (40,000 queries) hold 1,932 wrong answers and 1,128 raises; the round
+  fixes 978 and breaks none, at 933 more joins (0.7%): 1,080 wrong and 1,002 raises
+  remain.
   - A WHERE on one side's columns was applied below that side's aggregate,
     then the filtered aggregate was full-joined back to the other rowset: the
     keys it rejected came back padded (`Rowsets.filtered_side_padded_back`;
@@ -3667,9 +3668,14 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     `tree_id -> city` though the rowsets join on species alone (12693, a
     keyless join on main; 303). Each column is now dropped only when the
     others determine it within one rowset's rows, crossing to another rowset
-    only through a join key's pseudonym.
+    only through a join key's pseudonym, or when it is another rowset's
+    column whose rows the `by` does not fix: the aggregate reads its own
+    side once per row, so that column only fans it out (3238). Two
+    aggregates over the same joined rows no longer defer each other's WHERE
+    to FINAL, which held none of the WHERE's keys (13830).
   - Not fixed: an aggregate of one side fanned out over a sibling's rows
-    (`Rowsets.joined_aggregate_reads_each_row_once`, 345), @OPENWRONG@, keyless
+    (`Rowsets.joined_aggregate_reads_each_row_once`, 345), NULL-accepting WHEREs
+    beside a padded side (40, 80, 348), keyless
     joins (14, 28, 96, 191, 288, 325, 385, and 14535 beside a coarser sibling
     aggregate) and missing source references
     (39, 133, 136).
