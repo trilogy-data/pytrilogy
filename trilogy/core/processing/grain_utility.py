@@ -482,6 +482,9 @@ class JoinProofs:
     # its disjuncts (`padding_disjuncts`)
     padding_proofs: Mapping[str, list[list[set[str]]]] = field(default_factory=dict)
     coalescing_keys: set[str] = field(default_factory=set)
+    # every statement-scoped relation key: a `subset` one reads as the joined
+    # key too, so a WHERE on it proves no endpoint present
+    relation_keys: set[str] = field(default_factory=set)
     domain_keys: set[str] = field(default_factory=set)
     accepts_null: bool = False
 
@@ -1131,17 +1134,18 @@ def _relation_proofs(join: SourceJoin | UnnestJoin, proofs: JoinProofs) -> JoinP
     rejects a row a later join pads with no key at all. Beside a WHERE atom
     that passes a NULL the merge re-joins its sides FULL above the aggregate
     and leaves that atom below it, so the key proof still narrows."""
+    relation = proofs.coalescing_keys | proofs.relation_keys
     if (
         proofs.accepts_null
         or not isinstance(join, Join)
-        or not _joins_a_coalescing_relation(join, proofs.coalescing_keys)
+        or not _joins_a_coalescing_relation(join, relation)
     ):
         return proofs
     keys = {
         address
         for pair in join.pairs or []
         for address in (pair.left.address, pair.right.address)
-    } & proofs.coalescing_keys
+    } & relation
     if not keys:
         return proofs
     groups = [[d - keys for d in group] for group in proofs.or_groups]

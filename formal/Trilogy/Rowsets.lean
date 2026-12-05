@@ -623,5 +623,42 @@ theorem shared_key_that_fixes_nothing :
         = 6 := by
   decide
 
+/-- A window over the joined rows ranks one joined row's columns: `select
+r.k, t.c, rank t.c` reads the `(k, c)` tuples the joined rows hold. Folded into
+a window over `t.c` alone, `t`'s rows met `r`'s on nothing: every key of `r`
+beside every city, four tuples where the joined rows hold three. -/
+def rForms : List Row := [[some 1], [some 2]]
+def tFormCity : List Row := [[some 1, some 1], [some 3, some 1], [some 2, some 2]]
+
+theorem window_reads_joined_rows :
+    ((fullJoin 0 0 rForms tFormCity).map (fun x => [rCol 0 x, tCol 1 x])).eraseDups.length
+        = 3 ∧
+      (rForms.flatMap (fun r => (tFormCity.map (col 1)).eraseDups.map
+        (fun c => [col 0 r, c]))).length = 4 := by
+  decide
+
+/-- `rank v` among `xs`: one more than the values below it. -/
+def rankOf (v : Nat) (xs : List Nat) : Nat := 1 + (xs.filter (· < v)).length
+
+/-- `where t.c = 1` keeps keys 1 and 3 of the joined rows: 3 ranks second.
+Ranked over every joined row and filtered after, it ranked fourth. -/
+def keysCities : List (Nat × Nat) := [(1, 1), (3, 1), (1, 2), (2, 2)]
+
+theorem window_ranks_kept_joined_rows :
+    (let kept := (keysCities.filter (·.2 == 1)).map (·.1)
+     kept.map (rankOf · kept)) = [1, 2] ∧
+      (let all := keysCities.map (·.1)
+       ((keysCities.filter (·.2 == 1)).map (·.1)).map (rankOf · all)) = [1, 4] := by
+  decide
+
+/-- Under `subset join r.k = t.k` the key reads either side as under a union:
+`r`'s keys are among `t`'s, and `where r.k = 2` keeps the row of `t` alone
+holding 2. Read as `r`'s own column the row was dropped
+(`key_read_off_one_side` is the same pair of sides). -/
+theorem subset_key_reads_either_side :
+    (rTag.map (col 0)).all (fun k => (tTag.map (col 0)).contains k) ∧
+      ((fullJoin 0 0 rTag tTag).filter (fun x => joinKey 0 0 x == some 2)).length = 1 := by
+  decide
+
 end Rowsets
 end Trilogy

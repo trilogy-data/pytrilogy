@@ -168,12 +168,17 @@ class SimplifyNullSafeJoins(OptimizationRule):
                     else set()
                 )
             all_pairs_safe = True
+            # a side this CTE's own outer joins pad is NULL on the rows they
+            # add, whatever its producer proves
+            padded = _null_padded_sources(cte)
             for pair in join.pairs:
                 safe = (
                     not pair.left.equivalent_addresses.isdisjoint(local_proofs)
                     or not pair.right.equivalent_addresses.isdisjoint(local_proofs)
-                    or proven_non_null(pair.left, pair.node)
-                    or proven_non_null(pair.right, join.right)
+                    or pair.node.name not in padded
+                    and proven_non_null(pair.left, pair.node)
+                    or join.right.name not in padded
+                    and proven_non_null(pair.right, join.right)
                 )
                 all_pairs_safe = all_pairs_safe and safe
                 if safe and Modifier.NULLABLE in pair.modifiers:

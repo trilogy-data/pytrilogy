@@ -87,18 +87,31 @@ def side_select(rng: random.Random, column: str, label: str = "w"):
 
 def relation(rng: random.Random, column: str, r_rows, t_rows, r_names, t_names):
     """A declaration the rows make true: `union` always, `subset a = b` where
-    a's values are among b's, `equal` where they are the same."""
-    r_values = {row[r_names.index(column)] for row in r_rows} - {None}
-    t_values = {row[t_names.index(column)] for row in t_rows} - {None}
+    a's values are among b's, `equal` where they are the same. Whether a NULL
+    key is a member is two readings: the join matrix reads it as one, so a
+    NULL group one side alone holds breaks the declaration and drops
+    (`tests/join_matrix`); this family's oracle reads it as no value. Where
+    the readings split the declaration falls back to `union`."""
+    r_all = {row[r_names.index(column)] for row in r_rows}
+    t_all = {row[t_names.index(column)] for row in t_rows}
+    r_values, t_values = r_all - {None}, t_all - {None}
     left, right = f"r.{column}", f"t.{column}"
-    options = [f"union join {left} = {right}"]
+    union = f"union join {left} = {right}"
+    options = [union]
     if t_values <= r_values:
         options.append(f"subset join {right} = {left}")
     if r_values <= t_values:
         options.append(f"subset join {left} = {right}")
     if r_values == t_values:
         options.append(f"equal join {left} = {right}")
-    return rng.choice(options)
+    chosen = rng.choice(options)
+    if chosen.startswith("subset join r."):
+        agree = None not in r_all - t_all
+    elif chosen.startswith("subset join t."):
+        agree = None not in t_all - r_all
+    else:
+        agree = chosen == union or (None in r_all) == (None in t_all)
+    return chosen if agree else union
 
 
 def joined_rows(column, r_names, r_rows, t_names, t_rows) -> list[dict]:
@@ -341,11 +354,24 @@ def shape9(seed: int) -> tuple[str, list[tuple]]:
 
 SEEDS = 400
 MODELS = ("base", "summary")
-FOUND_SEEDS: list[int] = [463, 2316, 10726, 10905]
+FOUND_SEEDS: list[int] = [
+    463,
+    1388,
+    1672,
+    2316,
+    2334,
+    2493,
+    2617,
+    10551,
+    10726,
+    10905,
+    11536,
+]
 OPEN: dict[tuple[int, str], str | None] = {
-    **{(s, m): None for s in (40, 80, 90, 245, 248, 295, 345, 351) for m in MODELS},
+    **{(s, m): None for s in (40, 80, 90, 245, 248, 295, 345) for m in MODELS},
     (96, "base"): None,
-    **{(s, m): "Missing source reference" for s in (39, 133, 136) for m in MODELS},
+    # raised on main; each a lead main also answers wrong without the raise
+    **{(s, m): None for s in (1527, 2553, 3472, 7404, 8085, 16950) for m in MODELS},
 }
 
 

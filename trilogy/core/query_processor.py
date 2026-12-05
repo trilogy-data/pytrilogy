@@ -287,6 +287,17 @@ def datasource_to_query_datasource(datasource: BuildDatasource) -> QueryDatasour
     )
 
 
+def _mirrored_joins(joins: list[Join | UnnestJoin]) -> bool:
+    """Two joins each bringing in a side the other pairs off."""
+    edges = {
+        (p.node.name, j.right.name)
+        for j in joins
+        if isinstance(j, Join)
+        for p in j.pairs or []
+    }
+    return any((right, left) in edges for left, right in edges)
+
+
 def generate_cte_name(full_name: str, name_map: dict[str, str]) -> str:
     cte_names = generate_cte_names()
     if CONFIG.human_identifiers:
@@ -480,9 +491,10 @@ def _datasource_to_cte(
         for join in query_datasource.joins
     ]
     # two merged copies of one datasource can each join a CTE from their own
-    # base; rendered as is, that CTE is aliased twice
+    # base; rendered as is, that CTE is aliased twice, or each side is joined
+    # onto the other (`a LEFT JOIN b` beside `b RIGHT JOIN a`)
     rights = [j.right.name for j in final_joins if isinstance(j, Join)]
-    if len(rights) != len(set(rights)):
+    if len(rights) != len(set(rights)) or _mirrored_joins(final_joins):
         final_joins = coalesce_duplicate_joins(final_joins)
 
     base_name, base_alias = resolve_cte_base_name_and_alias_v2(
