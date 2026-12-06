@@ -396,8 +396,7 @@ def _cap_gate_joins(
         if not isinstance(join, Join) or join.right.identifier not in gates:
             continue
         if any(
-            p.left.address != p.right.address
-            and {p.left.address, p.right.address} <= set(coalescing)
+            {p.left.address, p.right.address} & set(coalescing)
             for p in join.pairs or []
         ):
             continue

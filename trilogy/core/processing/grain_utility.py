@@ -737,6 +737,7 @@ def downgrade_join_for_proofs(
     stream: frozenset[str] = frozenset(),
     key_proofs: set[str] | None = None,
     key_sources: Mapping[str, str] | None = None,
+    coalescing_keys: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """Narrow a FULL when ``proofs`` (concepts forced non-null in every
     surviving row) rule out the padded rows it preserves: only the side
@@ -744,7 +745,9 @@ def downgrade_join_for_proofs(
     bound partially or opaquely proves nothing (``_unprovable_addresses``):
     a value the region domain carries is partial on the solid stream, and a
     WHERE over it keeps the domain's rows. The key tuple forces a side only
-    where it binds every key completely (`_partial_keys`).
+    where it binds every key completely (`_partial_keys`): never a `union`
+    relation's key, which neither side holds every value of (a non-NULL
+    coalesced key is either side's, `Rowsets.side_gate_keeps_its_side`).
 
     ``side_proofs`` and ``or_groups`` are the full harvest (``IS NOT NULL``
     included). They prove a side only through a column no other dataset of
@@ -777,13 +780,17 @@ def downgrade_join_for_proofs(
     right_keyed = proofs | _paired_key_reads(
         join, [join.right], left_sources, key_proofs, key_sources
     )
+    left_partial = _partial_keys(left_sources, left_keys) | (left_keys & coalescing_keys)
+    right_partial = _partial_keys([join.right], right_keys) | (
+        right_keys & coalescing_keys
+    )
     left_forced = (
         _side_forced(
             left_keyed,
             [],
             left_only,
             left_keys,
-            _partial_keys(left_sources, left_keys),
+            left_partial,
         )
         or _side_forced(
             side_proofs | proofs,
@@ -795,9 +802,7 @@ def downgrade_join_for_proofs(
         or _side_forced(
             side_proofs, or_groups, left_exclusive, set(), _opaque_addresses(streamed)
         )
-        or _key_tuple_forced(
-            side_proofs, left_keys, _partial_keys(left_sources, left_keys)
-        )
+        or _key_tuple_forced(side_proofs, left_keys, left_partial)
         or _keys_force(key_proofs, join, streamed, final_datasets, key_sources)
     )
     right_forced = (
@@ -806,7 +811,7 @@ def downgrade_join_for_proofs(
             [],
             right_only,
             right_keys,
-            _partial_keys([join.right], right_keys),
+            right_partial,
         )
         or _side_forced(
             side_proofs | proofs, or_groups, right_exclusive, set(), right_unprovable
@@ -818,9 +823,7 @@ def downgrade_join_for_proofs(
             set(),
             _opaque_addresses([join.right]),
         )
-        or _key_tuple_forced(
-            side_proofs, right_keys, _partial_keys([join.right], right_keys)
-        )
+        or _key_tuple_forced(side_proofs, right_keys, right_partial)
         or _keys_force(key_proofs, join, [join.right], final_datasets, key_sources)
     )
     join.join_type = unpadded_join_type(join.join_type, left_forced, right_forced)
@@ -1188,6 +1191,7 @@ def narrow_join_types(
             stream,
             proofs.key_proofs,
             proofs.key_sources,
+            proofs.coalescing_keys,
         )
         downgrade_join_for_proofs(join, own.branch_proofs, final_datasets)
         force_domain_sides(join, proofs.domain_keys, stream)

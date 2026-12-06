@@ -37,6 +37,18 @@ before the GROUP BY filters the finest select aggregate's input: on the
 coarser one rolled up from its groups it left the finer unfiltered, and
 the rollup re-joined them to the rows on a value they share.
 
+0.3.570: a scalar over a join key reads the joined key
+(`scalar_reads_joined_key`). A WHERE on a side's column under a `union join`
+is a WHERE on the joined rows (`null_test_reads_joined_rows`): pushed inside
+the side's rowset, the other side's padded rows passed it, and a side's WHERE
+gate keyed by its own key is that side's rows (`side_gate_keeps_its_side`).
+FINAL reapplies it beside any rowset's unfiltered column, not only the
+atom's own (`shown_rows_read_kept_rows`), never where every shown column
+came off a filtered aggregate (re-read there, `r.k` is `r`'s own key), and
+never re-joins a side a contributor already read (`completed_axis_read_once`).
+A window over an aggregate's groups ranks the groups the WHERE kept
+(`window_ranks_kept_groups`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -417,6 +429,96 @@ CASES = [
             "union join r.tree_id = t.tree_id;"
         ),
         [(4, 2, 4, 2), (None, 7, None, 7)],
+    ),
+    # 0.3.570: `upper(r.species)` reads the joined key: NULL on `t`'s rows
+    (
+        "with r as select species, sum(height) as v1 where city = 'B';\n"
+        "with t as select species, max(height) as w0;\n"
+        "select upper(r.species) as u, t.w0 union join r.species = t.species;",
+        [("ACER", 7), ("QUERCUS", 5), ("TILIA", 2), ("ULMUS", None)],
+    ),
+    # both aggregates filtered: FINAL re-read `r.city` off `r`'s own rows
+    (
+        "rowset r <- select city, sum(height) as v1 where city = 'A';\n"
+        "rowset t <- select city, count(tree_id) as w0 where city = 'B';\n"
+        "select r.v1, t.w0, avg(r.v1) by * as p0, max(r.v1) as p1 "
+        "union join r.city = t.city where r.city = 'B';",
+        [(None, 2, None, None)],
+    ),
+    # `t`'s gate is `t`'s rows: capped LEFT, `t` was dropped beside an empty `r`
+    (
+        "with r as select city, tree_form, max(height) as v1 where city = 'C';\n"
+        "with t as select tree_form, max(height) as w0 where city = 'A';\n"
+        "select r.v1, r.tree_form, t.w0, count(r.city) as p0 union join "
+        "r.tree_form = t.tree_form where sum(t.w0) by t.tree_form >= 5;",
+        [(None, "broadleaf", 5, 0)],
+    ),
+    # a NULL-holding atom over the superset's key is reapplied at FINAL
+    (
+        "with r as select tree_id, count(tree_id) as v0;\n"
+        "with t as select tree_id, tag, max(height) as w0;\n"
+        "select r.v0, t.tag, sum(r.v0) by * as p0 subset join t.tree_id = "
+        "r.tree_id where r.tree_id is null or r.tree_id = 'a3';",
+        [(1, "x", 1)],
+    ),
+    # `t.w0` is read off `t`'s unfiltered rows: `r.big` reapplied at FINAL
+    (
+        "with r as select city, height > 2 as big, max(height) as v0 "
+        "where city = 'A';\n"
+        "with t as select city, sum(height) as w0;\n"
+        "select t.city, r.v0, t.w0, min(t.w0) by t.city as p0, max(t.w0) as p1 "
+        "union join r.city = t.city where r.big = true;",
+        [("A", 5, 8, 8, 8)],
+    ),
+    # an OR across both sides, hosted on the aggregate alone
+    (
+        "with r as select tree_form, sum(height) as v0, max(height) as v1 "
+        "where species != 'Acer';\n"
+        "rowset t <- select tree_form, max(height) as w0, count(tree_id) as w1;\n"
+        "select r.v1, r.tree_form, t.w1, max(r.v0) as p0 union join "
+        "r.tree_form = t.tree_form where r.tree_form = 'linden' or t.w0 > 10;",
+        [(2, "linden", 1, 2)],
+    ),
+    # the aggregate read both sides: `r` re-joined to complete the axis came
+    # back with the city the WHERE rejected
+    (
+        "rowset r <- select city, count(tree_id) as v0 where city = 'B';\n"
+        "with t as select city, tree_form, count(tree_id) as w0 "
+        "where city = 'A';\n"
+        "select t.w0, t.city, r.v0, avg(t.w0) as p0 union join r.city = t.city "
+        "where not (t.city is null);",
+        [(1, "A", None, 1), (3, "A", None, 3)],
+    ),
+    # `t.tag is null` filtered `t`'s rows below the join: `r`'s padded passed
+    (
+        "with r as select species, tree_id, count(tree_id) as v0;\n"
+        "with t as select species, tag, max(height) as w0;\n"
+        "select r.tree_id, t.w0, max(r.v0) as p0 union join "
+        "r.species = t.species where t.tag is null;",
+        [],
+    ),
+    # `r`'s gate under a union join is `r`'s rows: Tilia, `t`'s padding, kept
+    (
+        "with r as select species, sum(height) as v0;\n"
+        "rowset t <- select species, sum(height) as w0 where city = 'A';\n"
+        "select r.species, r.v0, t.w0, count(t.w0) as c union join "
+        "r.species = t.species where max(r.v0) by r.species < 8;",
+        [("Quercus", 5, 5, 1), ("Tilia", 2, None, 0)],
+    ),
+    # ranked the groups the WHERE rejects
+    (
+        "rowset r <- select city, max(height) as v1 where city = 'A';\n"
+        "with t as select city, species, sum(height) as w0;\n"
+        "select r.v1, t.w0, rank t.w0 over r.v1 order by max(t.w0) by r.v1, "
+        "t.w0 asc as p0 union join r.city = t.city where t.w0 = 5;",
+        [(5, 5, 1)],
+    ),
+    (
+        "rowset r <- select city, max(height) as v1 where city = 'A';\n"
+        "with t as select city, species, sum(height) as w0;\n"
+        "select r.v1, t.w0, rank t.w0 over r.v1 order by max(t.w0) by r.v1, "
+        "t.w0 asc as p0 union join r.city = t.city where t.w0 is null;",
+        [(5, None, 1)],
     ),
 ]
 
