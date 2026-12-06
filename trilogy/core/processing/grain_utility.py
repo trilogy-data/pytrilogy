@@ -745,9 +745,11 @@ def downgrade_join_for_proofs(
     bound partially or opaquely proves nothing (``_unprovable_addresses``):
     a value the region domain carries is partial on the solid stream, and a
     WHERE over it keeps the domain's rows. The key tuple forces a side only
-    where it binds every key completely (`_partial_keys`): never a `union`
-    relation's key, which neither side holds every value of (a non-NULL
-    coalesced key is either side's, `Rowsets.side_gate_keeps_its_side`).
+    where it binds every key completely (`_partial_keys`). A key read off the
+    join's own rows proves no side of a `union` key, which neither side holds
+    every value of (a non-NULL coalesced key is either side's,
+    `Rowsets.side_gate_keeps_its_side`); a WHERE proof on the key's own side
+    still forces it.
 
     ``side_proofs`` and ``or_groups`` are the full harvest (``IS NOT NULL``
     included). They prove a side only through a column no other dataset of
@@ -804,7 +806,9 @@ def downgrade_join_for_proofs(
         or _side_forced(
             side_proofs, or_groups, left_exclusive, set(), _opaque_addresses(streamed)
         )
-        or _key_tuple_forced(side_proofs, left_keys, left_partial)
+        or _key_tuple_forced(
+            side_proofs, left_keys, _partial_keys(left_sources, left_keys)
+        )
         or _keys_force(key_proofs, join, streamed, final_datasets, key_sources)
     )
     right_forced = (
@@ -825,7 +829,9 @@ def downgrade_join_for_proofs(
             set(),
             _opaque_addresses([join.right]),
         )
-        or _key_tuple_forced(side_proofs, right_keys, right_partial)
+        or _key_tuple_forced(
+            side_proofs, right_keys, _partial_keys([join.right], right_keys)
+        )
         or _keys_force(key_proofs, join, [join.right], final_datasets, key_sources)
     )
     join.join_type = unpadded_join_type(join.join_type, left_forced, right_forced)
