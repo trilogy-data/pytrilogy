@@ -176,7 +176,6 @@ def elect_extent_owners(
     return ExtentOwnership(
         owner_by_span=owner_by_span,
         permitted=permitted,
-        domain_spans=frozenset(s for s, g in domain_of_span.items() if g in domains),
         unpadded=unpadded,
         leaves=frozenset(gid for gid, _ in leaves),
         joined=joined,

@@ -5284,6 +5284,41 @@ election, not the padded fallback.
         three variants grow, by the one CTE the fix needs. 16 plans lose
         CTEs, and 4 trade a CTE for a join.
 
+70. **The carried marks without the election (landed; seam 1's sixteenth
+    measured slice).**
+    - **The premise.** Seam 68 left one span set the election fed the merge:
+      `SpanScope.held_elsewhere`, the suppressed spans a region domain owns
+      (`ExtentOwnership.domain_spans`). The merge marks what an extension row
+      of such a span's region carries PARTIAL with the span
+      (`MergeNode._extent_free_partials`, through `SpanScope.held_on`).
+      Read off the keyspace alone, the rule over-marked one case: a span a
+      grouping declines because none of its values exists on the region
+      (`absent_spans`: `group(seats) by id` beside a model no flight reaches).
+      No group holds that region's rows for it, and marking `seats` partial
+      kept a FULL join `test_a_narrowed_merge_lets_its_consumer_narrow_the_merge_it_joins`
+      narrows.
+    - **The rule.** That case is a fact about the group, not about who owns
+      the span. The scope records it (`SpanScope.absent`, set where
+      `absent_spans` is: the group's own scope and its slice of a padding
+      ROOT), and `held_on` reads every declined span but those:
+      `extent_free - absent`. `held_elsewhere` and
+      `ExtentOwnership.domain_spans` are deleted; the election now feeds the
+      merge only which spans a group may not extend (`suppressed_for`).
+    - **What widens, and what that moves.** A declined span a meet or
+      completion owner holds, a span the reading plan owns (`scope.owned`,
+      FINAL included), and a region domain's spans under an aggregate
+      evaluated over the region now also mark their carried columns. Each is
+      a span whose region's rows another group does hold, so the marks say
+      what the merge actually holds.
+    - **What did not work.** `padded_elsewhere` re-ablated under the new rule
+      still fails the 6 `test_completion_keeps_its_padding_beside_a_domain_on_its_span`
+      draws (the unordered customer's row is lost): `order_id` is both the
+      customer domain's span and the key `returns` completes `lines` on, two
+      row sources on one span. The rowset generator's `held_on` widening
+      still fails its 16 `test_duckdb_rowset_null_group_rejoin` draws.
+      Neither is a harvest.
+    - **What it moves.** MEASURE_PLACEHOLDER
+
 ## Gate used
 
 ```

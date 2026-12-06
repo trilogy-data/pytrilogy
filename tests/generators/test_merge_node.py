@@ -140,3 +140,24 @@ def test_moved_contributor_joins_the_plan_only_when_planned(
     _plan_moved_contributor(merge, other, stream, origin, plan)
     assert merge.planned_pairs.sides[id(other)] == {"o"}
     assert merge.planned_pairs.between(frozenset({"o"}), frozenset({"r"})) == {"k"}
+
+
+def test_a_declined_span_carries_what_its_region_holds_unless_absence_declined_it():
+    region = Region(
+        present=frozenset({"model_code"}),
+        spans=frozenset({"model_code"}),
+        reach=frozenset({"model_code"}),
+    )
+    keyspace = Keyspace(
+        regions=(Region(present=frozenset({"model_code", "id"})), region),
+        keys_by_address={"model_name": frozenset({"model_code"})},
+    )
+    held = SpanScope(keyspace=keyspace, extent_free=frozenset({"model_code"}))
+    assert held.held_on("model_name", {"model_code"})
+    absent = SpanScope(
+        keyspace=keyspace,
+        extent_free=frozenset({"model_code"}),
+        absent=frozenset({"model_code"}),
+    )
+    assert absent.held_on("model_code", {"model_code"})
+    assert not absent.held_on("model_name", {"model_code"})
