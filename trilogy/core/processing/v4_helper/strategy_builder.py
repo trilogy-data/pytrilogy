@@ -5806,6 +5806,19 @@ def _reads_inner_aggregate_rows(
     )
 
 
+def _scoped_join_twins(
+    environment: BuildEnvironment, grain: frozenset[str]
+) -> set[str]:
+    """The other members of a scoped join relation a grain key is in: one
+    value on every joined row, so a dedup keeps them at no cost, and a reader
+    above (a WHERE keyed on `r.city` beside `t.city`) still finds its key."""
+    twins: set[str] = set()
+    for relation in environment.scoped_join_relations():
+        if relation & grain:
+            twins |= relation
+    return twins - grain
+
+
 def _ignores_repeated_rows(
     outputs: list[BuildConcept], primary_addrs: set[str], grain: frozenset[str]
 ) -> bool:
@@ -8758,7 +8771,9 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             outputs, parents, a.aggregate_input_grain, environment
         )
     ):
-        normalize_addrs = set(a.aggregate_input_grain)
+        normalize_addrs = set(a.aggregate_input_grain) | _scoped_join_twins(
+            environment, a.aggregate_input_grain
+        )
         aggregate_arg_addrs: set[str] = set()
         for c in outputs:
             normalize_addrs.add(c.address)

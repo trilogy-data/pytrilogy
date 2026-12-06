@@ -291,6 +291,17 @@ CASES = [
             ("b2", 1, 2),
         ],
     ),
+    # the deduped input keeps `r.city`, so FINAL proves its padding fails the
+    # WHERE: without it the re-joined `r.v1` brought back every city (36913)
+    (
+        (
+            "with r as select city, max(height) as v0, sum(height) as v1;\n"
+            "with t as select city, species, max(height) as w0;\n"
+            "select t.city, r.v1, t.w0, avg(r.v0) as p0 union join r.city = t.city "
+            "where min(r.v1) by r.city <= 2;"
+        ),
+        [],
+    ),
     # `r.v1` read off `r` past the filtered aggregates: every species shown
     (
         (
