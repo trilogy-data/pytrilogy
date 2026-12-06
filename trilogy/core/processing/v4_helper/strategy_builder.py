@@ -1368,9 +1368,6 @@ def _fold_into_readers(
     """Take `gid` out of the plan: its readers read its parents, and nothing
     else names it."""
     _read_parents_in_place(group_graph, group_edges, attrs, gid)
-    final = attrs[FINAL_NODE_ID]
-    if final.extent_ownership is not None:
-        final.extent_ownership.permitted.pop(gid, None)
     logger.info(f"[v4] {gid} is computed inline by its readers; not built")
     trace_group_graph(f"inlined {gid}", group_graph, group_edges, attrs)
 
