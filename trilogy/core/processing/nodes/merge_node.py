@@ -969,10 +969,6 @@ class MergeNode(StrategyNode):
         # holding rows no planned group's
         held: dict[str, frozenset[str] | None] = {}
         final_joins: list[NodeJoin] | None = self.node_joins
-        # Two parents built under different extent ownership carry distinct
-        # identifiers; when their resolved joins came out the same they are one
-        # relation and fold like any other identifier match.
-        by_shape: dict[tuple, str] = {}
         # a condition's row argument is read by the row stream like an output
         merge_output_addresses = {c.address for c in self.output_concepts} | (
             {c.address for c in self.conditions.row_arguments}
@@ -985,8 +981,6 @@ class MergeNode(StrategyNode):
         for parent, source in zip(self.parents, parent_sources):
             elsewhere = _supplied_elsewhere(source, parent_sources)
             key = source.identifier
-            if isinstance(source, QueryDatasource) and key not in merged:
-                key = by_shape.setdefault(source.shape, key)
             (lookup_keys if id(parent) in self.lookups else row_keys).add(key)
             if id(parent) in self.gates:
                 gate_keys.add(key)
@@ -1327,7 +1321,6 @@ class MergeNode(StrategyNode):
             condition=self.conditions,
             hidden_concepts=self.hidden_concepts,
             ordering=self.ordering,
-            extent_free_spans=self.span_scope.extent_free,
             region_zero_filled=zero_filled,
         )
         return qds

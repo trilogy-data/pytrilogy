@@ -47,7 +47,7 @@ def _elect(seed: int, monkeypatch: pytest.MonkeyPatch) -> Election:
     executor.parse_text(text)
     got = [tuple(r) for r in fetch_rows(executor, query)]
     assert _sorted(got) == _sorted(_oracle(rows, attrs, measures)), query
-    (election,) = [e for e in spy.seen if e[0].owner_by_span]
+    (election,) = [e for e in spy.seen if e[0].holders]
     return election
 
 
@@ -60,12 +60,12 @@ def test_twin_regions_share_their_domain(monkeypatch: pytest.MonkeyPatch):
     """`{model_code}` (the model's own rows) and `{model_code, tail_num}`
     (kept by a completion) are both `~[model_code]`. The domain holds them
     both, so the row stream beside it pairs on solid keys."""
-    ownership, _, attrs, keyspace = _elect(22, monkeypatch)
+    ownership, graph, attrs, keyspace = _elect(22, monkeypatch)
     span = "local.model_code"
     twins = keyspace.regions_of(frozenset({span}))
     assert len(twins) == 2
-    assert attrs[ownership.owner_by_span[span]].reason == RootReason.REGION
-    assert span not in ownership.permitted_for(_row_stream(attrs))
+    assert attrs[ownership.holders[span]].reason == RootReason.REGION
+    assert span not in ownership.extends(_row_stream(attrs), graph)
 
 
 def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
@@ -78,7 +78,7 @@ def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
     span = "local.tail_num"
     assert span in ownership.met
     stream = _row_stream(attrs)
-    assert span in ownership.permitted_for(stream)
+    assert span in ownership.extends(stream, graph)
     (regroup,) = [
         g
         for g, a in attrs.items()
@@ -87,4 +87,4 @@ def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
         and stream in nx.ancestors(graph, g)
         and span not in a.members
     ]
-    assert span not in ownership.permitted_for(regroup)
+    assert span not in ownership.extends(regroup, graph)

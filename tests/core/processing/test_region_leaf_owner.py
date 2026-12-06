@@ -25,7 +25,7 @@ def _leaf(model: str, query: str, span: str):
     info, _ = plan(model, query)
     ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
     assert ownership is not None
-    owner = ownership.owner_by_span[span]
+    owner = ownership.holders[span]
     assert owner in ownership.leaves
     return info, ownership, owner
 
@@ -38,17 +38,17 @@ def test_a_row_stream_region_is_owned_by_the_row_stream():
     )
     assert info.group_attrs[owner].reason == RootReason.ROW_STREAM
     for reader in nx.descendants(info.group_graph, owner) - {FINAL_NODE_ID}:
-        assert "local.ticket" in ownership.permitted_for(reader)
+        assert "local.ticket" in ownership.extends(reader, info.group_graph)
 
 
 def test_a_boundary_region_is_owned_by_the_boundary():
-    _, ownership, owner = _leaf(
+    info, ownership, owner = _leaf(
         _MODEL,
         "with r as select user_id, state, line_id; select r.user_id, r.line_id;",
         "r.user_id",
     )
     assert owner.startswith("grp:rowset:")
-    assert ownership.permitted_for(owner) == {"r.user_id"}
+    assert ownership.extends(owner, info.group_graph) == {"r.user_id"}
 
 
 def test_a_gate_reading_the_boundary_stands_in_for_it():
@@ -79,6 +79,6 @@ def test_a_relation_region_keeps_its_election(monkeypatch):
         " select customer_id, status, r.status"
         " union join r.customer_id = customer_id where status is null;"
     )
-    owned = [e for e in elections if "local.customer_id" in e.owner_by_span]
+    owned = [e for e in elections if "local.customer_id" in e.sinks]
     assert owned
     assert not any(e.leaves for e in owned)

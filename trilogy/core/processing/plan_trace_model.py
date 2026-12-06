@@ -290,7 +290,6 @@ class QdsTrace:
     nullable: list[str]
     region_spans: list[str]
     zero_filled: list[str]
-    extent_free_spans: list[str]
     joins: list[JoinTrace | UnnestTrace]
     datasources: list[QdsTrace | QdsRef | TableRef]
     inputs: list[str] = field(default_factory=list)
@@ -1203,7 +1202,6 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         nullable=addresses(source.nullable_concepts),
         region_spans=sorted(source.region_spans),
         zero_filled=sorted(source.zero_filled),
-        extent_free_spans=sorted(source.extent_free_spans),
         joins=joins,
         datasources=[_qds(d, seen) for d in source.datasources],
         inputs=addresses(source.input_concepts),

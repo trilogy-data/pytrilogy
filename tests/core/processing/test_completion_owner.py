@@ -27,7 +27,7 @@ def _ownership(model: str, query: str) -> tuple[ExtentOwnership, dict]:
 
 def test_the_exposer_reading_every_other_owns_the_span():
     ownership, attrs = _ownership(NOTES, "select cust_id, note, sum(amount) as s;")
-    owner = ownership.owner_by_span["local.cust_id"]
+    owner = ownership.sinks["local.cust_id"]
     assert "local.cust_id" in ownership.joined
     assert attrs[owner].derivation == Derivation.AGGREGATE
 
@@ -43,7 +43,7 @@ def test_the_group_reading_the_partial_source_owns_the_span(
     monkeypatch.setattr(extent_ownership, "max", last, raising=False)
     model, query, expected, _ = shape(46)
     ownership, attrs = _ownership(model, query)
-    owner = ownership.owner_by_span["local.genus"]
+    owner = ownership.sinks["local.genus"]
     assert "local.genus" in ownership.joined
     assert attrs[owner].reason == RootReason.ENTITY
     assert "local.genus_a" in attrs[owner].members
@@ -68,9 +68,7 @@ def test_the_group_reading_the_span_off_its_source_owns_it(
     executor_for(SPLIT).generate_sql(
         "where (returned = true) or (sum(amount) by cust_id > 4) select note;"
     )
-    (ownership, attrs), *_ = [
-        (o, a) for o, a in spy.seen if "local.cust_id" in o.owner_by_span
-    ]
-    owner = ownership.owner_by_span["local.cust_id"]
+    (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "local.cust_id" in o.sinks]
+    owner = ownership.sinks["local.cust_id"]
     assert "local.cust_id" in ownership.joined
     assert attrs[owner].derivation == Derivation.AGGREGATE
