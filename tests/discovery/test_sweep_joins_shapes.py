@@ -319,6 +319,29 @@ CASES = [
         ),
         [("b1", 7, None, None)],
     ),
+    # reapplied at FINAL, a `subset` relation's re-join read padding as NULL
+    (
+        (
+            "with r as select tree_form, sum(height) as v0 where tag = 'x';\n"
+            "with t as select tree_form, count(tree_id) as w0 where city = 'A';\n"
+            "select t.tree_form, r.tree_form, r.v0, t.w0, min(t.w0) as p0 "
+            "subset join t.tree_form = r.tree_form where r.v0 is null;"
+        ),
+        [(None, None, None, 1, 1)],
+    ),
+    # ... as did a probe of a key the select does not show
+    (
+        (
+            "with r as select tree_id, count(tree_id) as v0;\n"
+            "with t as select tree_id, tree_form, sum(height) as w0 "
+            "where city = 'A';\n"
+            "select t.tree_form, r.v0, max(r.v0) as p0 "
+            "union join r.tree_id = t.tree_id where t.tree_id is null "
+            "order by p0 desc nulls last, r.v0 desc nulls first, "
+            "t.tree_form asc nulls first limit 1;"
+        ),
+        [(None, 1, 1)],
+    ),
     # a filter's virtual computed in a scan folded into its twin: a KeyError
     (
         (
