@@ -40,10 +40,6 @@ jobs:
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
         with:
           python-version: "3.13"
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements.txt
-            requirements-test.txt
       - name: Set up Rust
         # The vgi crate needs rust >= 1.97.
         uses: actions-rust-lang/setup-rust-toolchain@150fca883cd4034361b621bd4e6a9d34e5143606  # v1.15.4
@@ -59,16 +55,16 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements.txt
+            requirements-test.txt
             pyproject.toml
       - name: Install pytrilogy with the vgi extra
+        # One uv resolve over everything, as the build jobs do: pip, given a
+        # constraint set no release satisfies, quietly falls back to a DuckDB
+        # dev build Query.Farm serves no shellfs for (#1224). uv refuses instead.
+        # tests/modeling/vgi_http serves a python worker over HTTP.
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install wheel maturin==1.10.2
-          python -m pip install -r requirements.txt
-          python -m pip install -r requirements-test.txt
-          python -m pip install -e ".[vgi]"
-          # tests/modeling/vgi_http serves a python worker over HTTP.
-          python -m pip install "vgi-rpc[http]"
+          uv pip install --system wheel maturin==1.10.2
+          uv pip install --system -r requirements.txt -r requirements-test.txt -e ".[vgi]" "vgi-rpc[http]"
       - name: Build the conformance binary with the vgi feature
         # One binary serves both suites: the one-shot conformance run and the
         # resident (--vgi) one.
