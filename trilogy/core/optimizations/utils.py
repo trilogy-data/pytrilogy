@@ -107,6 +107,7 @@ def carry_child_state(parent: CTE, cte: CTE) -> None:
     if cte.grouping_sets is not None:
         parent.grouping_sets = cte.grouping_sets
     parent.distinct_counts = parent.distinct_counts | cte.distinct_counts
+    parent.at_grain_aggregates = parent.at_grain_aggregates | cte.at_grain_aggregates
     parent.partial_sources = {**parent.partial_sources, **cte.partial_sources}
     nullable_addresses = {c.address for c in parent.nullable_concepts}
     for column in cte.nullable_concepts:

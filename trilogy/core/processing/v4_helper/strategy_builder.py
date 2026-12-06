@@ -5778,6 +5778,14 @@ def _add_aggregate_needed_concepts(
                 _add_needed_concept(needed, row_input)
 
 
+def _scalar_of_aggregate(concept: BuildConcept) -> bool:
+    if concept.derivation == Derivation.AGGREGATE:
+        return True
+    return concept.derivation == Derivation.BASIC and any(
+        _scalar_of_aggregate(c) for c in concept.concept_arguments
+    )
+
+
 def _reads_inner_aggregate_rows(
     outputs: list[BuildConcept],
     primary_addrs: set[str],
@@ -5797,12 +5805,38 @@ def _reads_inner_aggregate_rows(
     )
 
 
-def _scalar_of_aggregate(concept: BuildConcept) -> bool:
-    if concept.derivation == Derivation.AGGREGATE:
-        return True
-    return concept.derivation == Derivation.BASIC and any(
-        _scalar_of_aggregate(c) for c in concept.concept_arguments
-    )
+def _scoped_join_twins(
+    environment: BuildEnvironment, grain: frozenset[str]
+) -> set[str]:
+    """The other members of a scoped join relation a grain key is in, which
+    pair with it wherever both sides hold the row."""
+    twins: set[str] = set()
+    for relation in environment.scoped_join_relations():
+        if relation & grain:
+            twins |= relation
+    return twins - grain
+
+
+def _applied_condition_reads(parents: list[StrategyNode]) -> set[str]:
+    """Every concept the WHERE a parent already applied reads, through
+    lineage: `min(r.v1) by r.city <= 2` reads `r.city`. A twin it reads kept
+    through the dedup lets FINAL prove the aggregate side's padding fails it,
+    as it does over the undeduped rows (36913)."""
+    stack = [
+        c
+        for p in parents
+        if p.preexisting_conditions is not None
+        for c in p.preexisting_conditions.concept_arguments
+    ]
+    seen: set[str] = set()
+    while stack:
+        c = stack.pop()
+        if c.address in seen:
+            continue
+        seen.add(c.address)
+        if c.lineage:
+            stack.extend(c.lineage.concept_arguments)
+    return seen
 
 
 def _parent_supplied_args(
@@ -8713,27 +8747,36 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # arguments before the aggregate runs. This is generic across aggregate
     # functions: the normalization preserves both the input-grain keys and
     # the argument columns the aggregate will read.
-    if (
+    repeats_input = (
         derivation == Derivation.AGGREGATE
-        and a.aggregate_input_grain
-        and (
-            a.aggregate_input_grain != a.grain_components
-            or _reads_inner_aggregate_rows(
-                outputs,
-                primary_addrs,
-                a.aggregate_input_grain,
-                environment.partial_sources,
-            )
-        )
-        and parents
+        and bool(a.aggregate_input_grain)
+        and bool(parents)
         and not _aggregate_inputs_are_row_preserving(
             outputs, primary_addrs, parents, environment.partial_sources
         )
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
-    ):
-        normalize_addrs = set(a.aggregate_input_grain)
+    )
+    # An input grain that is the group's own is one input row per group: each
+    # aggregate is that row's value, read off the repeated rows without a dedup
+    # (`QueryDatasource.at_grain_aggregates`). A subtotal row spans many groups.
+    at_grain = (
+        repeats_input
+        and a.aggregate_input_grain == a.grain_components
+        and not any(environment.pass_of(c) is not None for c in outputs)
+        and not _reads_inner_aggregate_rows(
+            outputs,
+            primary_addrs,
+            a.aggregate_input_grain,
+            environment.partial_sources,
+        )
+    )
+    if repeats_input and not at_grain:
+        normalize_addrs = set(a.aggregate_input_grain) | (
+            _scoped_join_twins(environment, a.aggregate_input_grain)
+            & _applied_condition_reads(parents)
+        )
         aggregate_arg_addrs: set[str] = set()
         for c in outputs:
             normalize_addrs.add(c.address)
@@ -8899,6 +8942,12 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         )
         if node is not None and derivation == Derivation.AGGREGATE:
             node.distinct_counts = frozenset(a.aggregate_distinct_addrs)
+            if at_grain:
+                node.at_grain_aggregates = frozenset(
+                    c.address
+                    for c in outputs
+                    if c.address in primary_addrs and c.is_aggregate
+                )
         if node is not None and element_filters:
             node = _join_element_filters(node, element_filters, environment)
     # a generator may hand back a parent's node; that one keeps its group

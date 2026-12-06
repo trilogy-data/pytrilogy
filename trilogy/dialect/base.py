@@ -1926,6 +1926,16 @@ class BaseDialect:
                         or _aggregates_a_constant(c.lineage.function)
                     ):
                         rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
+                    elif (
+                        isinstance(cte, CTE)
+                        and c.address in cte.at_grain_aggregates
+                        and args
+                    ):
+                        # one input row per group: that row's value
+                        values = [
+                            self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args
+                        ]
+                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](values, [])
                     else:
                         rval = self.FUNCTION_MAP[operator](args, [])
                 elif _aggregate_collapse_safe(cte, c.lineage):

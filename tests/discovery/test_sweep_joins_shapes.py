@@ -259,6 +259,165 @@ CASES = [
         ),
         [],
     ),
+    # `r`'s row repeats over `t`'s four rows of `x`: counted 4 on main
+    (
+        (
+            "with r as select tag, tree_id, sum(height) as v0;\n"
+            "with t as select tag, species, count(tree_id) as w0 where tag = 'x';\n"
+            "select r.tree_id, t.w0, count(r.tree_id) as p0 union join r.tag = t.tag;"
+        ),
+        [
+            ("a1", 1, 1),
+            ("a2", None, 1),
+            ("a3", 1, 1),
+            ("a4", 1, 1),
+            ("b1", None, 1),
+            ("b2", 1, 1),
+        ],
+    ),
+    # the same repeat under a sum: summed 4 times on main
+    (
+        (
+            "with r as select tag, tree_id, sum(height) as v0;\n"
+            "with t as select tag, species, count(tree_id) as w0 where tag = 'x';\n"
+            "select r.tree_id, t.w0, sum(r.v0) as p0 union join r.tag = t.tag;"
+        ),
+        [
+            ("a1", 1, 3),
+            ("a2", None, None),
+            ("a3", 1, 5),
+            ("a4", 1, None),
+            ("b1", None, 7),
+            ("b2", 1, 2),
+        ],
+    ),
+    # the deduped input keeps `r.city`, so FINAL proves its padding fails the
+    # WHERE: without it the re-joined `r.v1` brought back every city (36913)
+    (
+        (
+            "with r as select city, max(height) as v0, sum(height) as v1;\n"
+            "with t as select city, species, max(height) as w0;\n"
+            "select t.city, r.v1, t.w0, avg(r.v0) as p0 union join r.city = t.city "
+            "where min(r.v1) by r.city <= 2;"
+        ),
+        [],
+    ),
+    # two tags of a city share `r.v0`: summed once per (city, v0), not per tag
+    (
+        (
+            "with r as select city, tag, max(1) as v0;\n"
+            "rowset t <- select city, sum(height) as w0;\n"
+            "select t.city, r.v0, t.w0, sum(t.w0) as p1 union join r.city = t.city;"
+        ),
+        [("A", 1, 8, 8), ("B", 1, 9, 9)],
+    ),
+    # `r.v0` claims `tree_form` but `r` has a row per species: summed per row
+    # (36154)
+    (
+        (
+            "with r as select species, tree_form, "
+            "avg(max(height)) over (partition by tree_form) as v0;\n"
+            "with t as select species, tree_form, count(tree_id) as w0, "
+            "max(height) as w1 where height > 2;\n"
+            "select r.tree_form, r.v0, t.tree_form, sum(r.v0) as p0 "
+            "subset join t.species = r.species;"
+        ),
+        [
+            ("broadleaf", 6, "broadleaf", 12),
+            (None, None, None, None),
+            ("linden", 2, None, 2),
+        ],
+    ),
+    # the averaged `r.v0` is one value per `r.city`, so repeats leave it alone
+    # and no dedup is needed (1784)
+    (
+        (
+            "rowset r <- select city, count(tree_id) * count_distinct(tag) by city as v0 "
+            "order by v0 desc nulls first, city desc nulls last limit 3;\n"
+            "with t as select city, tag, max(height) as w0 where city = 'A';\n"
+            "select r.city, r.v0, t.w0, max(t.w0) as p0, avg(r.v0) as p1 "
+            "subset join t.city = r.city;"
+        ),
+        [("A", 8, 5, 5, 8), ("A", 8, None, None, 8), ("B", 4, None, None, 4)],
+    ),
+    # `r.v1` read off `r` past the filtered aggregates: every species shown
+    (
+        (
+            "with r as select species, count(tree_id) as v0, sum(height) as v1 "
+            "where city = 'A';\n"
+            "with t as select species, count(tree_id) as w0, max(height) as w1 "
+            "where tag = 'x';\n"
+            "select r.species, r.v1, t.w0, max(r.v0) as p0, sum(t.w1) by * as p1 "
+            "union join r.species = t.species where r.species = 'Tilia';"
+        ),
+        [("Tilia", None, 1, None, 2)],
+    ),
+    # a WHERE holding on NULL, hosted at the aggregate alone: every row shown
+    (
+        (
+            "with r as select tree_id, count(tree_id) as v0 where city = 'B';\n"
+            "rowset t <- select tree_id, count(tree_id) as w0 where tag = 'x';\n"
+            "select r.v0, t.w0, avg(t.w0) by t.w0 as p0 "
+            "union join r.tree_id = t.tree_id where r.v0 is null;"
+        ),
+        [(None, 1, 1)],
+    ),
+    (
+        (
+            "rowset r <- select tree_form, max(height) as v0;\n"
+            "with t as select tree_form, city, sum(height) as w0, "
+            "count(tree_id) as w1 where city = 'B';\n"
+            "select r.tree_form, r.v0, t.w1, min(t.w1) by r.tree_form as p0 "
+            "union join r.tree_form = t.tree_form where r.v0 is null;"
+        ),
+        [(None, None, None, None)],
+    ),
+    # a presence test of a shown key: every joined row came back
+    (
+        (
+            "with r as select tree_id, max(height) as v0, sum(height) as v1 "
+            "where city = 'B';\n"
+            "rowset t <- select tree_id, sum(height) as w0, max(height) as w1 "
+            "where species != 'Acer';\n"
+            "select t.tree_id, r.v1, t.w1, avg(t.w1) by t.tree_id as p0 "
+            "union join r.tree_id = t.tree_id where t.tree_id is null;"
+        ),
+        [("b1", 7, None, None)],
+    ),
+    # reapplied at FINAL, a `subset` relation's re-join read padding as NULL
+    (
+        (
+            "with r as select tree_form, sum(height) as v0 where tag = 'x';\n"
+            "with t as select tree_form, count(tree_id) as w0 where city = 'A';\n"
+            "select t.tree_form, r.tree_form, r.v0, t.w0, min(t.w0) as p0 "
+            "subset join t.tree_form = r.tree_form where r.v0 is null;"
+        ),
+        [(None, None, None, 1, 1)],
+    ),
+    # ... as did a probe of a key the select does not show
+    (
+        (
+            "with r as select tree_id, count(tree_id) as v0;\n"
+            "with t as select tree_id, tree_form, sum(height) as w0 "
+            "where city = 'A';\n"
+            "select t.tree_form, r.v0, max(r.v0) as p0 "
+            "union join r.tree_id = t.tree_id where t.tree_id is null "
+            "order by p0 desc nulls last, r.v0 desc nulls first, "
+            "t.tree_form asc nulls first limit 1;"
+        ),
+        [(None, 1, 1)],
+    ),
+    # a filter's virtual computed in a scan folded into its twin: a KeyError
+    (
+        (
+            "with r as select tree_id, min(height) + max(height) by species as v0 "
+            "where tree_id in (tree_id ? city = 'B') having v0 <= 10;\n"
+            "with t as select tree_id, max(height) as w0 where city = 'B';\n"
+            "select r.v0, t.w0, avg(r.v0) as p0, min(t.w0) as p1 "
+            "union join r.tree_id = t.tree_id;"
+        ),
+        [(4, 2, 4, 2), (None, 7, None, 7)],
+    ),
 ]
 
 
