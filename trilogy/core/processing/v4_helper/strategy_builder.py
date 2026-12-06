@@ -105,6 +105,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.group_node import counted_key
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
@@ -130,6 +131,7 @@ from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
     NESTED_DEPTHS,
+    REPEAT_BLIND_AGGREGATES,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
@@ -5776,6 +5778,25 @@ def _add_aggregate_needed_concepts(
                 _add_needed_concept(needed, row_input)
 
 
+def _ignores_repeated_rows(
+    outputs: list[BuildConcept], primary_addrs: set[str], grain: frozenset[str]
+) -> bool:
+    """Every aggregate here reads a row repeated by a join as it reads it once:
+    a repeat-blind one (`max`), or a count of one of its own group keys, 0 or
+    1 per group. Only a sum or a count of other values tells repeats apart."""
+    for c in outputs:
+        if c.address not in primary_addrs or not c.is_aggregate:
+            continue
+        if not isinstance(c.lineage, BuildAggregateWrapper):
+            return False
+        if c.lineage.function.operator in REPEAT_BLIND_AGGREGATES:
+            continue
+        counted = counted_key(c)
+        if counted is None or not counted.equivalent_addresses & grain:
+            return False
+    return True
+
+
 def _parent_supplied_args(
     concept: BuildConcept, primary_addrs: set[str], partials: Mapping[str, BuildConcept]
 ) -> list[BuildConcept]:
@@ -8687,6 +8708,12 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     if (
         derivation == Derivation.AGGREGATE
         and a.aggregate_input_grain
+        and (
+            a.aggregate_input_grain != a.grain_components
+            or not _ignores_repeated_rows(
+                outputs, primary_addrs, a.aggregate_input_grain
+            )
+        )
         and parents
         and not _aggregate_inputs_are_row_preserving(
             outputs, primary_addrs, parents, environment.partial_sources

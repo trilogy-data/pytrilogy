@@ -343,6 +343,24 @@ def _aggregate_over_collapsed_filter(
     return any(cte.filter_collapses_to_grain(x) for x in agg.function.concept_arguments)
 
 
+def _counts_a_group_key(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
+    """A count of one of the group's own keys (`count(k)` or `count(k ? c)`
+    by `k`) is 0 or 1 per group: whether a row holds the key. Rows repeated
+    below the group cannot change it, so it renders as that presence test."""
+    function = agg.function
+    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
+        return False
+    counted = function.arguments[0]
+    if not isinstance(counted, BuildConcept):
+        return False
+    if isinstance(counted.lineage, BuildFilterItem) and isinstance(
+        counted.lineage.content, BuildConcept
+    ):
+        counted = counted.lineage.content
+    keys = {a for k in cte.group_concepts for a in k.equivalent_addresses}
+    return bool(counted.equivalent_addresses & keys)
+
+
 def _aggregate_over_rollup(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
     """True when an argument is a partial this CTE re-aggregates to a grain
     within its own (`sum(max(h) by city)` grouped by city): the re-aggregate
@@ -1926,6 +1944,9 @@ class BaseDialect:
                         or _aggregates_a_constant(c.lineage.function)
                     ):
                         rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
+                    elif _counts_a_group_key(cte, c.lineage):
+                        present = self.FUNCTION_MAP[FunctionType.MAX](args, [])
+                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator]([present], [])
                     else:
                         rval = self.FUNCTION_MAP[operator](args, [])
                 elif _aggregate_collapse_safe(cte, c.lineage):
