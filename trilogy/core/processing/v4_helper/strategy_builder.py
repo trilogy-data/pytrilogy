@@ -110,6 +110,7 @@ from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
 from .concept_graph import (
+    _function_of,
     _relation_mates,
     _scope_and_phase,
     _statement_scoped_relation_members,
@@ -5778,6 +5779,33 @@ def _add_aggregate_needed_concepts(
                 _add_needed_concept(needed, row_input)
 
 
+def _scalar_of_aggregate(concept: BuildConcept) -> bool:
+    if concept.derivation == Derivation.AGGREGATE:
+        return True
+    return concept.derivation == Derivation.BASIC and any(
+        _scalar_of_aggregate(c) for c in concept.concept_arguments
+    )
+
+
+def _reads_inner_aggregate_rows(
+    outputs: list[BuildConcept],
+    primary_addrs: set[str],
+    grain: frozenset[str],
+    partials: Mapping[str, BuildConcept],
+) -> bool:
+    """Every aggregate here reads only inner aggregates at `grain` and scalars of
+    its keys, so its input rows are one per key: a finer parent fans them out."""
+    args = [
+        arg
+        for c in outputs
+        if c.address in primary_addrs and isinstance(c.lineage, BuildAggregateWrapper)
+        for arg in _parent_supplied_args(c, primary_addrs, partials)
+    ]
+    return any(_scalar_of_aggregate(a) for a in args) and all(
+        _function_of(a, set(grain)) for a in args
+    )
+
+
 def _ignores_repeated_rows(
     outputs: list[BuildConcept], primary_addrs: set[str], grain: frozenset[str]
 ) -> bool:
@@ -8712,6 +8740,12 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             a.aggregate_input_grain != a.grain_components
             or not _ignores_repeated_rows(
                 outputs, primary_addrs, a.aggregate_input_grain
+            )
+            or _reads_inner_aggregate_rows(
+                outputs,
+                primary_addrs,
+                a.aggregate_input_grain,
+                environment.partial_sources,
             )
         )
         and parents
