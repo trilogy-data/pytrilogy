@@ -2489,7 +2489,8 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # padding (767), and elsewhere it costs FINAL a join
             rejects_null = bool(padding_disjuncts(atom))
             # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
-            # `t`'s unfiltered rows beside `r.big = true` too
+            # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
+            # nor a `subset` key, which FINAL reads off one side's padding
             boundaries = dropped_hosts + [
                 g
                 for g in group_graph
@@ -2497,6 +2498,10 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 and g not in dropped_hosts
                 and buckets[g].derivation == Derivation.ROWSET
                 and not probes
+                and (
+                    _coalescing_scope(scope)
+                    or not row_inputs & scope.scoped_join_member_addresses
+                )
             ]
             # FINAL shows a rowset's column past every barrier: the atom must
             # reach it, holding on NULL or not (where FINAL's rows are joined)
