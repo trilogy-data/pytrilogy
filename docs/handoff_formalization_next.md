@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 565 failing queries of 120,000 in 0-60,000 (area 4c).
+still holds 569 failing queries of 120,000 in 0-60,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,7 +1067,7 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Fixed in 0.3.570 (418 queries, 210 seeds, of 0-60,000; 54051 broke): a
+  - Fixed in 0.3.570 (416 queries, 208 seeds, of 0-60,000; 54051 broke): a
     scalar over a `union join` key reads every side; a WHERE is reapplied at
     FINAL when it shows any rowset's unfiltered column or every host is a
     barrier; a rowset boundary relates through its own join keys; a gate on a

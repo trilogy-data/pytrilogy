@@ -3823,9 +3823,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: union keys read every side, gates keep their side** (0.3.570).
   Swept seeds 0-60,000 (120,000 queries, base and summary models; 40,000-60,000
-  new to the family): 418 queries that were wrong on main are right (210
+  new to the family): 416 queries that were wrong on main are right (208
   seeds), and 2 that were right broke (54051, below). Main holds 983 failing
-  queries in that range, the branch 565.
+  queries in that range, the branch 569.
   - A scalar over a `union join` key reads the coalesced key
     (`Rowsets.scalar_reads_joined_key`, `Rowsets.scalar_computed_on_one_side`).
     `upper(r.species)` was computed on `r`'s rows and padded after, so a row
@@ -3868,8 +3868,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     9331, 9365, 9536, 16950). Not when the WHERE reads a join key, where it
     already held (8866, 11084), nor the window's partition, which keeps or
     drops whole partitions (46077).
-  - Cost: 4,222 fewer joins and 2,323 fewer CTEs over the 120,000 queries.
-    Of the queries right on both, 4,300 take fewer joins and 266 more.
+  - Cost: 4,256 fewer joins and 2,325 fewer CTEs over the 120,000 queries.
+    Of the queries right on both, 4,438 take fewer joins and 262 more.
   - Still open: a NULL-holding WHERE under `subset` (812, 2332, 5052,
     54051), a WHERE aggregate keyed by the other side's non-key column
     (7056, 5000), window ranks with join-key atoms (1891, 2553), and
