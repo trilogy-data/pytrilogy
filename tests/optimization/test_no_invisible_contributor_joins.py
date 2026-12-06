@@ -76,7 +76,7 @@ def test_a_covered_contributor_folds_on_what_its_siblings_are_stated_to_hold() -
     environment = SimpleNamespace(all_scoped_join_group_members=frozenset)
     lookup, rows = _stub({"customer_id"}), _stub({"order_id"})
     parents = [lookup, rows]
-    args = (environment, {"customer_id", "order_id"}, {id(lookup)}, set())
+    args = (environment, {"customer_id", "order_id"}, {id(lookup)})
     unread = [frozenset(), frozenset()]
     owed = [{"customer_id"}, {"order_id", "customer_id"}]
     assert _fold_covered_contributors(parents, *args, owed, unread) == [rows]
