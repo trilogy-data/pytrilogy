@@ -5815,9 +5815,11 @@ def _ignores_repeated_rows(
     for c in outputs:
         if c.address not in primary_addrs or not c.is_aggregate:
             continue
-        if not isinstance(c.lineage, BuildAggregateWrapper):
-            return False
-        if c.lineage.function.operator in REPEAT_BLIND_AGGREGATES:
+        lineage = c.lineage
+        if (
+            isinstance(lineage, BuildAggregateWrapper)
+            and lineage.function.operator in REPEAT_BLIND_AGGREGATES
+        ):
             continue
         counted = counted_key(c)
         if counted is None or not counted.equivalent_addresses & grain:

@@ -48,6 +48,7 @@ from trilogy.core.enums import (
     NullSort,
     Ordering,
     PersistMode,
+    Purpose,
     ShowCategory,
     UnnestMode,
     WindowType,
@@ -345,8 +346,9 @@ def _aggregate_over_collapsed_filter(
 
 def _counts_a_group_key(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
     """A count of one of the group's own keys (`count(k)` or `count(k ? c)`
-    by `k`) is 0 or 1 per group: whether a row holds the key. Rows repeated
-    below the group cannot change it, so it renders as that presence test."""
+    by `k`) counts its values, so it is 0 or 1 per group: whether a row holds
+    the key. Rows repeated below the group cannot change it, so it renders as
+    that presence test. A count of a property counts rows."""
     function = agg.function
     if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
         return False
@@ -357,6 +359,8 @@ def _counts_a_group_key(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bo
         counted.lineage.content, BuildConcept
     ):
         counted = counted.lineage.content
+    if counted.purpose != Purpose.KEY:
+        return False
     keys = {a for k in cte.group_concepts for a in k.equivalent_addresses}
     return bool(counted.equivalent_addresses & keys)
 

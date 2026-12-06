@@ -275,6 +275,22 @@ CASES = [
             ("b2", 1, 1),
         ],
     ),
+    # the same repeat under a sum: summed 4 times on main
+    (
+        (
+            "with r as select tag, tree_id, sum(height) as v0;\n"
+            "with t as select tag, species, count(tree_id) as w0 where tag = 'x';\n"
+            "select r.tree_id, t.w0, sum(r.v0) as p0 union join r.tag = t.tag;"
+        ),
+        [
+            ("a1", 1, 3),
+            ("a2", None, None),
+            ("a3", 1, 5),
+            ("a4", 1, None),
+            ("b1", None, 7),
+            ("b2", 1, 2),
+        ],
+    ),
     # `r.v1` read off `r` past the filtered aggregates: every species shown
     (
         (
