@@ -1107,10 +1107,11 @@ question of whether the inner select alone is right: run it bare.
     in for a real per-side dedupe of the aggregate over a join.
   - An aggregate of one side fanned out over a sibling's rows (345, 248,
     1527, 8085): the input dedup to the aggregate's grain was skipped when
-    that grain was the group's own. 0.3.569 skips it only where every
-    aggregate ignores repeated rows (`_ignores_repeated_rows`). The dedup is
-    the cost: 186 queries main had right take one more join. Proving the
-    joined parent already unique at the input grain
+    that grain was the group's own. 0.3.569 lets the planner's input grain
+    decide: finer than the group, the input is deduped to it; the group's
+    own, the aggregate is recorded in `at_grain_aggregates` and renders as
+    `f(MAX(arg))` with no dedup. The cost left is 58 queries with more joins
+    (+62). Proving the joined parent already unique at a finer input grain
     (`_parents_already_at_input_grain`) across a join would win them back.
   - 90 (a `subset join` projection shows a NULL key), 227: unreduced.
   - Decided out of the family, a semantics question for the language: a side

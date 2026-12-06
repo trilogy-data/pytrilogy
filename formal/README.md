@@ -3802,19 +3802,24 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     once per row it joined: `count(r.tree_id)` by `r.tree_id, t.w0` was 4 for
     one tree (8085), and `sum(r.v0)` by the same keys summed it 4 times (248,
     345, 1527). The planner skipped bringing the input to its grain whenever
-    that grain was the group's own. It now skips only when every aggregate
-    ignores repeated rows: a repeat-blind one (`max`) or a count of a group
-    key, which renders as whether the group holds the key (0 or 1). Kept
-    unconditional, the extra step cost TPC-DS 29 and 78 a third more SQL.
+    that grain was the group's own. One grain rule now decides, with no
+    per-function cases: where the planner's input grain is finer than the
+    group, the input is brought to it first; where it is the group's own,
+    each group has one input row repeated by the join, so the planner records
+    the aggregate (`at_grain_aggregates`) and it renders as that row's value,
+    `f(MAX(arg))`, without a dedup step. A rowset member is read at its
+    rowset's identity, so a rowset behaves as the select it wraps (1784,
+    36154).
   - `MergeTwinScans` folded a scan whose filter virtual is computed in the
     scan (no read of its own) into its twin and raised a `KeyError` (9981).
     Such a scan is no twin.
-  - Cost: 186 queries main had right (of 80,000) take one more join. 25 are
-    a WHERE reapplied where FINAL in fact read filtered rows but no
-    barrier's grain proves it; the rest are the input dedup, kept only where
-    an aggregate tells repeated rows apart. The dedup keeps a key's join twin
-    the applied WHERE reads (`r.city` beside `t.city`), or FINAL cannot prove
-    the side's padding fails that WHERE (36913).
+  - Cost: 58 queries (of 80,000) take more joins than main, none fewer
+    (+62 joins, +12 CTEs). About 25 are a WHERE reapplied where FINAL in fact
+    read filtered rows but no barrier's grain proves it; the rest bring an
+    aggregate's input to a grain finer than its group across a join. The
+    dedup keeps a key's join twin the applied WHERE reads (`r.city` beside
+    `t.city`), or FINAL cannot prove the side's padding fails that WHERE
+    (36913).
 
 ## Limits
 
