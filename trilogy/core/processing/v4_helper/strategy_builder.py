@@ -5251,8 +5251,8 @@ def _add_partial_completion_contributors(
       join the merge even though it covers no mandatory output (bare-member
       projection).
 
-    A coalescing mate is not added beside a contributor that already reads
-    its boundary: that contributor's rows are the completed axis, filtered by
+    A coalescing mate is not added beside a contributor that shows the member
+    and already reads the mate's boundary: that contributor's rows are the completed axis, filtered by
     the WHERE, and the boundary joined again pads back the rows it rejected
     (`Rowsets.completed_axis_read_once`).
 
@@ -5313,7 +5313,8 @@ def _add_partial_completion_contributors(
             if provider is None:
                 continue
             if expose is _outputs and any(
-                provider in nx.ancestors(group_graph, gid) for gid in chosen
+                triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
+                for gid in chosen
             ):
                 continue
             per_group.setdefault(provider, [])
