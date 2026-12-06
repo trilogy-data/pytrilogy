@@ -31,11 +31,7 @@ sources meet (`_meet`): the first exposer that is or reads every ROOT exposer
 of the span, each of which pads its own copy of the region's rows. Where no
 one exposer is that meet (two row streams nothing reads together), the span
 has no owner and each branch pads it, as for a span no group exposes. Nothing
-is ranked. A base-region completion alone
-(`Keyspace.base_only_completes`: returns beside lines) has no owner: its
-padding keeps rows every branch already holds, so each branch pads it. It is
-the same judgment ``_cover_groups_for_mandatory`` applies to already-built
-nodes. The cover consumes this result rather than re-deriving it, since a
+is ranked. The cover consumes this result rather than re-deriving it, since a
 predicted election that diverges from the actual one leaves a contributor
 dangling at render time.
 """
@@ -127,13 +123,7 @@ def elect_extent_owners(
             if r not in {region for _, region in row_holders}
         )
     )
-    # A base-region completion needs no owner (`Keyspace.base_only_completes`),
-    # though a group holding its span still exposes it.
-    elected = (
-        ownable
-        - (domain_of_span.keys() - padded_elsewhere)
-        - keyspace.base_only_completes
-    )
+    elected = ownable - (domain_of_span.keys() - padded_elsewhere)
     # A lookup does not own a completion-kept span: its rows are the
     # complete source's, which the groups it is looked up from already hold.
     exposes = _without_completion_lookups(
