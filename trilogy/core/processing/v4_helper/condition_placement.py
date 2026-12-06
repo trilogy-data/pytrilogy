@@ -2865,7 +2865,9 @@ def plan_condition_placements(
                 own |= set(member_attrs.keys)
                 relatable |= set(member_attrs.keys) | set(member_attrs.pseudonyms)
         group_own_keys[gid] = own
-        group_relatable[gid] = relatable
+        group_relatable[gid] = relatable | _rowset_relation_keys(
+            members, buckets[gid], attrs_by_address, environment
+        )
     # Every concept that is the RHS set of some membership (`x in <set>`) in this
     # query, and the groups that PRODUCE one. A membership must never be injected
     # on a group that produces a set: the set is a side-channel subselect that
@@ -2951,6 +2953,30 @@ def plan_condition_placements(
     placements.extend(_pin_input_placements(placements, scope))
     _check_final_atoms_precede_aggregates(placements, mandatory_list, environment)
     return placements
+
+
+def _rowset_relation_keys(
+    members: set[str],
+    bucket: GroupBucket,
+    attrs_by_address: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+) -> set[str]:
+    """A rowset boundary pairs on its rowset's relation keys whatever columns
+    it lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`."""
+    if bucket.derivation != Derivation.ROWSET:
+        return set()
+    names = {
+        ca.rowset_name
+        for m in members
+        if (ca := attrs_by_address.get(m)) is not None and ca.rowset_name
+    }
+    return {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
 
 
 def _drop_covered_final_reapplies(
