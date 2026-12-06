@@ -3823,7 +3823,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: union keys read every side, gates keep their side** (0.3.570).
   Swept seeds 0-60,000 (120,000 queries, base and summary models; 40,000-60,000
-  new to the family): SWEEP_SUMMARY
+  new to the family): 418 queries that were wrong on main are right (210
+  seeds), and 2 that were right broke (54051, below). Main holds 983 failing
+  queries in that range, the branch 565.
   - A scalar over a `union join` key reads the coalesced key
     (`Rowsets.scalar_reads_joined_key`, `Rowsets.scalar_computed_on_one_side`).
     `upper(r.species)` was computed on `r`'s rows and padded after, so a row
@@ -3831,34 +3833,47 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     reads every member of the coalescing relation its arguments name, unless
     it is a presence probe.
   - A WHERE beside a rowset FINAL shows is reapplied when FINAL reads a
-    column off any rowset's unfiltered rows, not only the barriers it dropped
-    (779, 5740, 6212, 9410), and when every candidate host is a barrier
-    (1088, 3009, 4552, 9810). A column a barrier groups by or keys on counts
-    as filtered (`_barrier_columns`, 40202). A NULL-holding WHERE on the
-    superset keys of a `subset join` holds at FINAL too (40).
+    column off any rowset's unfiltered rows, not only the boundaries it
+    dropped (779, 5740, 6212, 9410), and under `union` when every candidate
+    host is itself a barrier (1088, 3009, 4552, 9810). An atom on a join key
+    or its presence whose shown columns a barrier computes or groups by is
+    not reapplied (`_barrier_columns`, 40202). A presence probe keeps main's
+    placement: past a barrier it reads one side's padding (4920, 50292). A
+    NULL-holding WHERE on the superset keys of a `subset join` holds at
+    FINAL too (40). Under `subset` the every-host-a-barrier rule broke
+    13435, 15937, 25820, 57872, so it is `union` only.
   - A WHERE holding on NULL over a rowset's column reads the joined rows
-    (`Rowsets.null_test_reads_joined_rows`): a rowset boundary is now
-    relatable through the scoped join keys of its own rowset, so `t.c is
-    null` is not pushed inside `t` (3441, 639, 2862, 4889, 5245, 6109, 7724,
-    8595).
+    (`Rowsets.null_test_reads_joined_rows`): a rowset boundary is relatable
+    through the scoped join keys of its own rowset, whatever columns it
+    lists, so `t.c is null` is not pushed inside `t` (3441, 639, 2862, 4889,
+    5245, 6109, 7724, 8595, and 19 more past 10,000). It also lets a
+    NULL-rejecting WHERE on a rowset's column filter inside that rowset, and
+    is most of the cost win below. Under `subset` a NULL test it defers is
+    not reapplied at FINAL (the open category below), which broke 54051;
+    holding it back for that case cost 19 fixes.
   - A WHERE aggregate keyed by one side's key keeps that side's rows
     (`Rowsets.side_gate_keeps_its_side`): `_cap_gate_joins` capped a gate's
     join to the select's side even on a coalesced key, and lost the rows of
     the other side (40938, 618, 2397, 8164). A union key also proves no side
     present when typing joins (`downgrade_join_for_proofs`), so 8164's join
     stays FULL.
-  - An aggregate whose input already holds the completed key is not joined
-    again to complete it (`Rowsets.completed_axis_read_once`): the
-    re-join brought back a city the WHERE rejected (3684, 8228, 8420).
+  - An aggregate that shows the completed key and already reads its mate's
+    boundary is not joined to that boundary again
+    (`Rowsets.completed_axis_read_once`): the re-join brought back a city
+    the WHERE rejected (3684, 8228, 8420). Skipped also where another
+    contributor shows the key, it lost `t`'s side of the key (981, 28994).
   - A window over an aggregate's groups ranks the kept groups
     (`Rowsets.window_ranks_kept_groups`): the aggregate's group is a barrier
     for a WHERE its window ranks, so the WHERE filters its input (3781, 5757,
     9331, 9365, 9536, 16950). Not when the WHERE reads a join key, where it
-    already held (8866, 11084).
-  - Still open: a NULL-holding WHERE under `subset` (812, 2332, 5052),
-    a WHERE aggregate keyed by the other side's non-key column (7056, 5000),
-    window ranks with join-key atoms (1891, 2553), and keyless-join raises
-    (6453, 7946, 40487).
+    already held (8866, 11084), nor the window's partition, which keeps or
+    drops whole partitions (46077).
+  - Cost: 4,222 fewer joins and 2,323 fewer CTEs over the 120,000 queries.
+    Of the queries right on both, 4,300 take fewer joins and 266 more.
+  - Still open: a NULL-holding WHERE under `subset` (812, 2332, 5052,
+    54051), a WHERE aggregate keyed by the other side's non-key column
+    (7056, 5000), window ranks with join-key atoms (1891, 2553), and
+    keyless-join raises (6453, 7946, 40487).
 
 ## Limits
 

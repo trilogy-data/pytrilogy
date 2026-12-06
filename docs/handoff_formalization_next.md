@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds HANDOFF_FAILING (area 4c).
+still holds 565 failing queries of 120,000 in 0-60,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,7 +1067,7 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Fixed in 0.3.570 (about 36 of the 76 failing seeds in 0-10,000): a
+  - Fixed in 0.3.570 (418 queries, 210 seeds, of 0-60,000; 54051 broke): a
     scalar over a `union join` key reads every side; a WHERE is reapplied at
     FINAL when it shows any rowset's unfiltered column or every host is a
     barrier; a rowset boundary relates through its own join keys; a gate on a
@@ -1075,8 +1075,8 @@ question of whether the inner select alone is right: run it bare.
     window over an aggregate's groups ranks the kept groups.
   - Left after 0.3.570, largest first:
     - A NULL-holding WHERE under `subset` (812, 2332, 2599, 5052, 5585,
-      8441, 8572, 8669, 8887): FINAL FULL-joins the subset side after it was
-      filtered, so the padded side passes. Reapplied unguarded it fixed 812
+      8441, 8572, 8669, 8887, 54051): FINAL FULL-joins the subset side after
+      it was filtered, so the padded side passes. Reapplied unguarded it fixed 812
       and 2332 and broke 7429, 19118, 35255. Hosting the WHERE on one
       joined-rows node is still the real fix.
     - A WHERE aggregate keyed by the other side's non-key column (7056,
@@ -1089,10 +1089,10 @@ question of whether the inner select alone is right: run it bare.
     - Wrong values on right rows: 2329, 3077.
   - 30 raises remain: `keyless join` (12: 6453, 7946, ...) and `Missing
     source reference` (3: 1294, 4207, 28096) are the groups.
-  - 2553 and 16950 raised on main and are wrong now. They
-    rank rows a WHERE on the window's own grain rejects: hosting it below
-    the window fixed them but broke 2530, 8866, 11084, where FINAL is the
-    window and drops its own copy of the atom.
+  - 2553 raised on main and is wrong now. It ranks rows a WHERE on a join
+    key rejects: 0.3.570 makes the ranked aggregate a barrier (16950 is
+    fixed) except for an atom on a join key, since there FINAL is the window
+    and drops its own copy of the atom (8866, 11084).
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

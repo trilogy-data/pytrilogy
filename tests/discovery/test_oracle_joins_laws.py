@@ -394,12 +394,23 @@ FOUND_SEEDS: list[int] = [
     16950,
     40202,
     40938,
+    # right on main, broken by an earlier draft of 0.3.570's placements
+    981,
+    4920,
+    8564,
+    13435,
+    23687,
+    30548,
+    46077,
 ]
 OPEN: dict[tuple[int, str], str | None] = {
     **{(s, m): None for s in (90,) for m in MODELS},
     (96, "base"): None,
     # raised on main; each a lead main also answers wrong without the raise
     **{(s, m): None for s in (2553,) for m in MODELS},
+    # a NULL test under `subset`: a boundary relating through its join keys
+    # defers it, and FINAL, re-joining the side padded, does not reapply it
+    **{(s, m): None for s in (54051,) for m in MODELS},
 }
 
 
