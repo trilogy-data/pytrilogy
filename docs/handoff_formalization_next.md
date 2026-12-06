@@ -1076,9 +1076,11 @@ question of whether the inner select alone is right: run it bare.
   - Left after 0.3.570, largest first:
     - A NULL-holding WHERE under `subset` (812, 2332, 2599, 5052, 5585,
       8441, 8572, 8669, 8887, 54051): FINAL FULL-joins the subset side after
-      it was filtered, so the padded side passes. Reapplied unguarded it fixed 812
-      and 2332 and broke 7429, 19118, 35255. Hosting the WHERE on one
-      joined-rows node is still the real fix.
+      it was filtered, so the padded side passes. Reapplied unguarded it
+      fixed 812 and 2332 and broke 7429, 19118, 35255. 54051 broke in
+      0.3.570 (strict xfail): the boundary now defers the atom, which FINAL
+      does not reapply. Hosting the WHERE on one joined-rows node is still
+      the real fix.
     - A WHERE aggregate keyed by the other side's non-key column (7056,
       5000, 7448, 7716, 8247): the gate is cross-joined on `1=1`.
     - Window ranks whose WHERE reads a join key (1891, 2553; wrong on main
