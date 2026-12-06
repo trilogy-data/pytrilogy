@@ -660,5 +660,42 @@ theorem subset_key_reads_either_side :
       ((fullJoin 0 0 rTag tTag).filter (fun x => joinKey 0 0 x == some 2)).length = 1 := by
   decide
 
+/-- A count of `r`'s key reads `r`'s rows once each, so it counts the key's
+values: `r` holds `(x, a1)`, `t` four rows of `x`. In the group `(a1, 1)` the
+joined rows repeat `r`'s row four times; counted over them it was 4, where
+`r` has one row (8085). -/
+def rOneTree : List Row := [[some 1, some 1]]
+def tFour : List Row :=
+  [[some 1, some 1], [some 1, some 2], [some 1, some 3], [some 1, some 4]]
+
+theorem key_count_reads_its_values :
+    (((fullJoin 0 0 rOneTree tFour).filterMap (fun x => rCol 1 x)).eraseDups.length = 1) ∧
+      ((fullJoin 0 0 rOneTree tFour).filterMap (fun x => rCol 1 x)).length = 4 := by
+  decide
+
+/-- The rows the select shows are the WHERE-kept joined rows, whatever
+aggregate sits beside them: `where r.k = 2` beside `max(r.v0)` by the key
+keeps the one row `t` alone holds. A column of `r` read off its rowset past
+the aggregate's filtered input showed every key (935). -/
+theorem shown_rows_read_kept_rows :
+    ((fullJoin 0 0 rTag tTag).filter (fun x => joinKey 0 0 x == some 2)).map
+        (fun x => [joinKey 0 0 x, rCol 1 x, tCol 1 x]) = [[some 2, none, some 2]] ∧
+      ((fullJoin 0 0 rTag tTag).map (fun x => [joinKey 0 0 x, rCol 1 x, tCol 1 x])).length
+        = 2 := by
+  decide
+
+/-- A WHERE that holds on NULL keeps joined rows like any other: `where t.c is
+null` keeps the row of `r` alone, where `t` pads `c`, and drops the joined
+one. Hosted at the aggregate beside it alone, FINAL showed both (801, 920);
+reapplied where FINAL re-joins a side it narrowed (`subset`), or reads a
+presence probe off a side FINAL pads, it read padding as a NULL that passed. -/
+def tFirst : List Row := [[some 1, some 5]]
+
+theorem null_test_reads_kept_rows :
+    ((fullJoin 0 0 cityR tFirst).filter (fun x => tCol 1 x == none)).map (joinKey 0 0) =
+        [some 2] ∧
+      ((fullJoin 0 0 cityR tFirst).map (joinKey 0 0)) = [some 1, some 2] := by
+  decide
+
 end Rowsets
 end Trilogy

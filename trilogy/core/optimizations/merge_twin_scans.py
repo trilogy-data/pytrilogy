@@ -237,6 +237,9 @@ class MergeTwinScans(OptimizationRule):
         signature = _signature(cte)
         if signature is None or _inlined_anywhere(cte.name, inverse_map[cte.name]):
             return False, None
+        # a column computed in the scan (a filter's virtual) has no read to move
+        if any(c.address not in cte.source_map for c in cte.output_columns):
+            return False, None
         for consumers in inverse_map.values():
             for consumer in consumers:
                 for twin in consumer.dependency_nodes():

@@ -13,17 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.568.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.569.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 20,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 40,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 515 failing queries of 40,000 in 0-20,000 (area 4c).
+still holds 749 failing queries of 80,000 in 0-40,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1054,23 +1054,31 @@ question of whether the inner select alone is right: run it bare.
   join q46 makes on the customer.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
-- `joins` (`test_oracle_joins_laws.py`, 0.3.567), largest first:
-  - 22 raises remain (0.3.568 fixed the `Missing source reference` group, a
-    window folding a rowset side it cannot pair, and `Invalid join
-    configuration`, mirrored FINAL joins). `keyless join` is the largest
-    group left; group the rest by message before reducing.
-  - 1527, 2553, 3472, 7404, 8085 and 16950 raised on main (a render guard
-    on mirrored joins, or `Missing source reference`) and are wrong now; each
-    is a lead below that main answers wrong without the raise. 1527 and
-    8085 are the fan-out of `sum(t.w0)`/`count(r.tree_id)` over the joined
-    stream (`select r.tree_id, t.w0, count(r.tree_id) union join r.tag =
-    t.tag` is 4 for 1 on main). 3472 and 7404 are the WHERE hosted at the
-    grouping barriers while FINAL shows the rowsets' own rows: reapplying it
-    at FINAL when every sibling aggregate is hosted fixed 7404 but cost a
-    join on 40 seeds, and read a relation key's padded side (767). 2553 and
-    16950 rank rows a WHERE on the window's own grain rejects: hosting it
-    below the window fixed them but broke 2530, 8866, 11084, where FINAL is
-    the window and drops its own copy of the atom.
+- `joins` (`test_oracle_joins_laws.py`, 0.3.569), largest first. Of 749
+  failing queries in 0-40,000, by the rows returned: about 230 show rows the
+  WHERE rejects, 110 return the right rows with wrong values (mostly the
+  fan-out below), 80 miss rows, 15 mix both, 30 raise.
+  - Rows the WHERE rejects, still: the reapply at FINAL (0.3.569) skips a
+    NULL-accepting atom under a `subset`/`equal` relation, a presence probe
+    of a key the select does not show, and every NULL-accepting atom whose
+    only reason is one of the older ones (a `by *` first barrier, or no
+    sibling reading unfiltered rows). Each of those is a FINAL that rebuilds
+    the joined rows from parts and pads them (7429, 8224, 25975). Hosting
+    the WHERE on one joined-rows node every consumer reads is the real fix,
+    and would also drop the 25 redundant reapplies that cost a join.
+  - A scalar over a join key is computed on one side before the join:
+    `not (r.k = v)` (a `coalesce(r.k = v, false)` virtual; 1004) filters
+    `r`'s rowset and narrows the join to keep `r`, and `select upper(r.k)`
+    is NULL on a row of `t` alone. The group graph gives the scalar `r`'s
+    rowset as its only parent; it reads the coalesced key, so its parent is
+    the completion merge.
+  - 30 raises remain: `keyless join` (12: 6453, 7946, ...) and `Missing
+    source reference` (3: 1294, 4207, 28096) are the groups.
+  - 1527, 2553 and 16950 raised on main and are wrong now. 1527 is the
+    fan-out of `sum(t.w0)` over the joined stream (below). 2553 and 16950
+    rank rows a WHERE on the window's own grain rejects: hosting it below
+    the window fixed them but broke 2530, 8866, 11084, where FINAL is the
+    window and drops its own copy of the atom.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no
@@ -1088,8 +1096,8 @@ question of whether the inner select alone is right: run it bare.
     rowset and joins once more (1107: `r.species` beside `r` keyed by
     `(city, species)`), 28 queries of 40,000.
   - Shown columns read off unfiltered rowset boundaries beside a filtered
-    aggregate lose the WHERE (`t.tree_id = 'a1' or r.v1 >= 10`; 12059, wrong
-    on main too).
+    aggregate lose an OR WHERE across sides (`t.tree_id = 'a1' or r.v1 >=
+    10`; 12059, wrong on main too): no barrier hosts it.
   - A `by` is reduced per rowset (`_fd_minimal_lineage`): a column goes only
     when the rest determine it inside one rowset's rows, crossing to another
     only through a join key, or when it is another rowset's column whose rows
@@ -1103,16 +1111,7 @@ question of whether the inner select alone is right: run it bare.
     the strategy builder, with no optimization on). 248 is the same over
     `sum(t.w0) by t.tree_id`; 3077 and 15756 (`avg(r.v0)` at `r.species,
     t.species`) raised before 0.3.567.
-  - A NULL-accepting WHERE beside a `by *` total or a `by` aggregate
-    (`r.k is null or r.k = 'a3'`, `t.w1 is null`; 40, 80, 2228, 2799) is hosted at
-    the grouping barrier only, so FINAL shows unfiltered rows. Reapplied at
-    FINAL it read NULL where the plan padded (7429, 8224, 8623, 8907), so
-    0.3.564 reapplies only NULL-rejecting atoms, and only with no keyed
-    aggregate beside the barrier (4721), or with siblings keyed by the rows
-    shown (14535). Hosting the WHERE on the joined rows below every consumer
-    is the real fix.
-  - 90 (a `subset join` projection shows a NULL key), 227, 295, 351:
-    unreduced.
+  - 90 (a `subset join` projection shows a NULL key), 227: unreduced.
   - Decided out of the family, a semantics question for the language: a side
     read only by a WHERE or a `by *` total (`select t.w0 where r.v0 > 0`
     returns only matched rows; `select t.w0, avg(r.v0) by *` reads `t`
