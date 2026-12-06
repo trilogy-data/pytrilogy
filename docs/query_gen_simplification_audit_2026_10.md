@@ -5399,8 +5399,11 @@ election, not the padded fallback.
       - Extent files, capture against the base: 0 plans (the `-n 4` moves,
         re-captured single-process on both trees, are column and CTE order).
       - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
-      - SUITE_LINE
-      - FUZZER_LINE
+      - Suite: 61,043 passed; the 17 failures are `main`'s credential-bound
+        BigQuery, Snowflake and GCS tests. Suite capture `-n 4` on both
+        trees, then the 24 moved files outside the README's known movers
+        single-process on both (6,367 statements): 0 plans move.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
