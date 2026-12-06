@@ -58,13 +58,11 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
 
 
 def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
-    """One row per group of `keys`: a key among them, a column of the row
-    keyed by some of them, or a scalar of those. A grouped-by metric is not:
-    its rows are its own keys' (`sum(w) by w` sums every row holding `w`)."""
+    """One row per group of `keys`: a column of the row keyed by some of
+    them, or a scalar of those. A grouped-by value is not: its rows are its
+    own keys' (`sum(w) by w` sums every row holding `w`; a union repeats `k`)."""
     if concept.keys:
         return concept.keys <= keys
-    if concept.purpose == Purpose.KEY:
-        return bool(concept.equivalent_addresses & keys)
     return (
         concept.derivation == Derivation.BASIC
         and bool(concept.concept_arguments)
@@ -75,20 +73,21 @@ def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
 def reads_one_value_per_group(agg: BuildAggregateWrapper, keys: set[str]) -> bool:
     """Every argument is fixed by the group keys, so the aggregate's input
     grain is the group's own: one row per group, and the aggregate is that
-    row's value however often a join repeats it. A count reads a filtered
-    key (`count(k ? c)`) as the key."""
+    row's value however often a join repeats it."""
     args = agg.function.arguments
     if not args:
         return False
     for arg in args:
         if not isinstance(arg, BuildConcept):
             return False
-        if (
-            agg.function.operator == FunctionType.COUNT
-            and isinstance(arg.lineage, BuildFilterItem)
-            and isinstance(arg.lineage.content, BuildConcept)
-        ):
-            arg = arg.lineage.content
+        if agg.function.operator == FunctionType.COUNT:
+            if isinstance(arg.lineage, BuildFilterItem) and isinstance(
+                arg.lineage.content, BuildConcept
+            ):
+                arg = arg.lineage.content
+            # a count of a key counts its values, one per group
+            if arg.purpose == Purpose.KEY and arg.equivalent_addresses & keys:
+                continue
         if not fixed_by_keys(arg, keys):
             return False
     return True
