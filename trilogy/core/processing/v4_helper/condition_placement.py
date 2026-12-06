@@ -1680,6 +1680,7 @@ def _grouping_barrier_host(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     row_windows: frozenset[str] = frozenset(),
+    ranked: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """The last groups at which the atom's inputs still exist as raw columns.
 
@@ -1709,16 +1710,42 @@ def _grouping_barrier_host(
     up from a finer one's groups (`sum(t.w0) by r.v0` off `sum(t.w0)` at
     `r.v0, t.w0`) reads them filtered, and FINAL shows the finer one too
     (`Rollup.reaggregated_sum_is_partial`); two sibling aggregates over the
-    joined rows each filter their own input."""
+    joined rows each filter their own input.
+
+    An aggregate whose groups a window numbers (`ranked`) is a barrier even
+    where it groups by the atom's inputs: the window ranks every group, so
+    the atom filters its input (`Rowsets.window_ranks_kept_groups`)."""
     barriers = [
         gid
         for gid in candidates
         if _is_barrier(
-            gid, dropped_hosts, row_inputs, group_graph, buckets, row_windows
+            gid, dropped_hosts, row_inputs, group_graph, buckets, row_windows, ranked
         )
     ]
     return tuple(
         gid for gid in barriers if not nx.ancestors(group_graph, gid) & set(barriers)
+    )
+
+
+def _ranked_aggregates(
+    candidates: list[str],
+    row_windows: frozenset[str],
+    row_inputs: set[str],
+    scope: "_PlacementScope",
+) -> frozenset[str]:
+    """The groups a window over an aggregate's groups reads, for an atom off
+    the join keys: one on a key reads the coalesced key, which the window's
+    own copy at FINAL filters (the window renders as FINAL there)."""
+    if row_inputs & scope.scoped_join_member_addresses:
+        return frozenset()
+    buckets = scope.buckets
+    return frozenset(
+        p
+        for gid in candidates
+        if gid in buckets
+        and buckets[gid].derivation == Derivation.WINDOW
+        and gid not in row_windows
+        for p in scope.group_graph.predecessors(gid)
     )
 
 
@@ -1729,6 +1756,7 @@ def _is_barrier(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     row_windows: frozenset[str],
+    ranked: frozenset[str] = frozenset(),
 ) -> bool:
     ancestors = nx.ancestors(group_graph, gid)
     if gid in row_windows:
@@ -1739,7 +1767,7 @@ def _is_barrier(
         and bucket.derivation in _EMITS_GROUP_BY
         # a WHERE aggregate's input reads every row, whatever the WHERE keeps
         and bucket.depth_label not in NESTED_DEPTHS
-        and not row_inputs <= set(bucket.grain_components)
+        and (gid in ranked or not row_inputs <= set(bucket.grain_components))
         and all(host in ancestors for host in dropped_hosts)
     )
 
@@ -2394,13 +2422,17 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # multi-key `subset join`: the axis columns come out ungrouped
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
+        row_windows = frozenset(
+            g for g in relation_candidates if _window_over_rows(g, scope)
+        )
         barriers = _grouping_barrier_host(
             relation_candidates,
             dropped_hosts,
             row_inputs,
             group_graph,
             buckets,
-            frozenset(g for g in relation_candidates if _window_over_rows(g, scope)),
+            row_windows,
+            _ranked_aggregates(relation_candidates, row_windows, row_inputs, scope),
         )
         # An atom spanning two boundaries (`w.wk is not null or c.ck is
         # not null`) is hostable at neither one, so every candidate can
