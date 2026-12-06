@@ -1817,7 +1817,9 @@ def _null_holds_at_final(scope: "_PlacementScope", row_inputs: set[str]) -> bool
     graph = scope.environment.domain_graph
     if scope.scoped_join_member_addresses <= graph.coalescing_relation_members():
         return True
-    supersets = {a for anchors in graph.declared_subset_anchors().values() for a in anchors}
+    supersets = {
+        a for anchors in graph.declared_subset_anchors().values() for a in anchors
+    }
     return bool(row_inputs) and row_inputs <= supersets
 
 

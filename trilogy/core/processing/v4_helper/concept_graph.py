@@ -2167,13 +2167,13 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         # on a row of `t` alone; a presence probe reads its own side's),
         # reads the axis from each side.
         coalescing = environment.domain_graph.coalescing_relation_members()
-        reads = (
+        reads: set[str] = (
             set()
             if is_presence_probe(concept.address)
             else {c.address for c in concept.concept_arguments} & coalescing
         )
         if not null_sensitive(concept) and not reads:
-            coalescing = frozenset()
+            coalescing = set()
         for addr in sorted((out_grain | reads) & scoped):
             if not _relation_crosses_row_shape_barrier(addr, environment):
                 continue

@@ -780,7 +780,9 @@ def downgrade_join_for_proofs(
     right_keyed = proofs | _paired_key_reads(
         join, [join.right], left_sources, key_proofs, key_sources
     )
-    left_partial = _partial_keys(left_sources, left_keys) | (left_keys & coalescing_keys)
+    left_partial = _partial_keys(left_sources, left_keys) | (
+        left_keys & coalescing_keys
+    )
     right_partial = _partial_keys([join.right], right_keys) | (
         right_keys & coalescing_keys
     )
