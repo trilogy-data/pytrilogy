@@ -578,11 +578,11 @@ class MergeNode(StrategyNode):
                 # from FULL-joining its readers on coalesced keys.
                 host_grain: set[str] | None = None
                 if self.host_stitch:
-                    extendable = self.span_scope.extendable
+                    in_play = self.span_scope.keyspace.in_play_spans
                     licensed_outputs = {
                         c.address
                         for c in self.output_concepts
-                        if c.address in extendable
+                        if c.address in in_play
                     }
                     host_grain = licensed_outputs or set(grain.components)
                 # Domains this node emits: visible outputs and the grain,
@@ -609,9 +609,7 @@ class MergeNode(StrategyNode):
                         demanded_domains |= row_keys(component_concept, environment)
                 # a visible dim attribute licenses its key here only when the
                 # STATEMENT demands that region: `name` under `label` does not
-                demanded_domains -= (
-                    self.span_scope.extent_free | self.span_scope.unextended
-                )
+                demanded_domains -= self.span_scope.unextended
                 if planned_pairs is None:
                     raise ValueError(
                         f"Merge of {[d.identifier for d in dataset_list]} carries "
