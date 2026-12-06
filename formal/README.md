@@ -3773,7 +3773,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: the shown rows are the WHERE's, key counts read values** (0.3.569).
   Swept seeds 0-40,000 (80,000 queries, base and summary models; 20,000-40,000
-  new to the family): 320 queries that were wrong or raised on main are
+  new to the family): 410 queries that were wrong or raised on main are
   right, none that were right broke.
   - The rows a select shows are the WHERE-kept joined rows, whatever
     aggregate sits beside them (`Rowsets.shown_rows_read_kept_rows`). A WHERE
@@ -3809,8 +3809,12 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - `MergeTwinScans` folded a scan whose filter virtual is computed in the
     scan (no read of its own) into its twin and raised a `KeyError` (9981).
     Such a scan is no twin.
-  - Cost: 25 queries main had right (of 80,000) take one more join, where
-    FINAL in fact read filtered rows but no barrier's grain proves it.
+  - Cost: 186 queries main had right (of 80,000) take one more join. 25 are
+    a WHERE reapplied where FINAL in fact read filtered rows but no
+    barrier's grain proves it; the rest are the input dedup, kept only where
+    an aggregate tells repeated rows apart. The dedup keeps a key's join twin
+    the applied WHERE reads (`r.city` beside `t.city`), or FINAL cannot prove
+    the side's padding fails that WHERE (36913).
 
 ## Limits
 

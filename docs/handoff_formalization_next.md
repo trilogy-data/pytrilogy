@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 727 failing queries of 80,000 in 0-40,000 (area 4c).
+still holds 637 failing queries of 80,000 in 0-40,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1054,10 +1054,11 @@ question of whether the inner select alone is right: run it bare.
   join q46 makes on the customer.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
-- `joins` (`test_oracle_joins_laws.py`, 0.3.569), largest first. Of 727
-  failing queries in 0-40,000, by the rows returned: about 210 show rows the
-  WHERE rejects, 110 return the right rows with wrong values (mostly the
-  fan-out below), 80 miss rows, 15 mix both, 30 raise.
+- `joins` (`test_oracle_joins_laws.py`, 0.3.569), largest first. Of 637
+  failing queries in 0-40,000 (607 wrong, 30 raise); the breakdown below by
+  the rows returned predates the input dedup (0.3.569), which fixed 90 more,
+  most of them right rows with wrong values: about 210 show rows the WHERE
+  rejects, 80 miss rows.
   - Rows the WHERE rejects, still: the reapply at FINAL (0.3.569) skips a
     NULL-accepting atom under a `subset`/`equal` relation, and every
     NULL-accepting atom whose
@@ -1074,8 +1075,7 @@ question of whether the inner select alone is right: run it bare.
     the completion merge.
   - 30 raises remain: `keyless join` (12: 6453, 7946, ...) and `Missing
     source reference` (3: 1294, 4207, 28096) are the groups.
-  - 1527, 2553 and 16950 raised on main and are wrong now. 1527 is the
-    fan-out of `sum(t.w0)` over the joined stream (below). 2553 and 16950
+  - 2553 and 16950 raised on main and are wrong now. They
     rank rows a WHERE on the window's own grain rejects: hosting it below
     the window fixed them but broke 2530, 8866, 11084, where FINAL is the
     window and drops its own copy of the atom.
@@ -1105,12 +1105,13 @@ question of whether the inner select alone is right: run it bare.
     the column only fans it out; 3238). Main's global closure dropped `r.city`
     through `t.tree_id -> tree_id -> city` (12693). The fan-out escape stands
     in for a real per-side dedupe of the aggregate over a join.
-  - An aggregate of one side fans out over a sibling's rows: `sum(t.w1)`
-    beside `max(r.v0) by t.w0, r.tag, r.v0` fuses the aggregate groups over
-    the raw joined stream (345, `Rowsets.joined_aggregate_reads_each_row_once`;
-    the strategy builder, with no optimization on). 248 is the same over
-    `sum(t.w0) by t.tree_id`; 3077 and 15756 (`avg(r.v0)` at `r.species,
-    t.species`) raised before 0.3.567.
+  - An aggregate of one side fanned out over a sibling's rows (345, 248,
+    1527, 8085): the input dedup to the aggregate's grain was skipped when
+    that grain was the group's own. 0.3.569 skips it only where every
+    aggregate ignores repeated rows (`_ignores_repeated_rows`). The dedup is
+    the cost: 186 queries main had right take one more join. Proving the
+    joined parent already unique at the input grain
+    (`_parents_already_at_input_grain`) across a join would win them back.
   - 90 (a `subset join` projection shows a NULL key), 227: unreduced.
   - Decided out of the family, a semantics question for the language: a side
     read only by a WHERE or a `by *` total (`select t.w0 where r.v0 > 0`
