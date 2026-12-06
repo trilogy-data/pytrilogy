@@ -303,6 +303,7 @@ class QdsTrace:
     base_datasource: str | None = None
     region_zero_filled: list[str] = field(default_factory=list)
     distinct_counts: list[str] = field(default_factory=list)
+    at_grain_aggregates: list[str] = field(default_factory=list)
     partial_sources: dict[str, str] = field(default_factory=dict)
     presence_marker: str | None = None
     grouping_sets: Json = None
@@ -337,6 +338,7 @@ class CteTrace:
     region_zero_filled: list[str] | None = None
     zero_filled: list[str] | None = None
     distinct_counts: list[str] | None = None
+    at_grain_aggregates: list[str] | None = None
     partial_sources: dict[str, str] | None = None
     grouping_sets: Json = None
     collapsed_filters: list[str] | None = None
@@ -1218,6 +1220,7 @@ def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
         ),
         region_zero_filled=sorted(source.region_zero_filled),
         distinct_counts=sorted(source.distinct_counts),
+        at_grain_aggregates=sorted(source.at_grain_aggregates),
         partial_sources=_partial_sources(source.partial_sources),
         presence_marker=(
             source.presence_marker.address if source.presence_marker else None
@@ -1286,6 +1289,7 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
         region_zero_filled=sorted(c.region_zero_filled),
         zero_filled=sorted(c.zero_filled),
         distinct_counts=sorted(c.distinct_counts),
+        at_grain_aggregates=sorted(c.at_grain_aggregates),
         partial_sources=_partial_sources(c.partial_sources),
         grouping_sets=jsonable(c.grouping_sets),
         collapsed_filters=(
