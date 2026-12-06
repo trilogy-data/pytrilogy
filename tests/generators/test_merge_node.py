@@ -8,6 +8,7 @@ from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, Pairi
 from trilogy.core.processing.v4_helper.strategy_builder import (
     _deep_copy_node,
     _plan_moved_contributor,
+    _slice_scope,
 )
 
 
@@ -161,3 +162,10 @@ def test_a_declined_span_carries_what_its_region_holds_unless_absence_declined_i
     )
     assert absent.held_on("model_code", {"model_code"})
     assert not absent.held_on("model_name", {"model_code"})
+
+
+def test_a_slice_declines_its_absent_spans_as_absent():
+    parent = SpanScope(extent_free=frozenset({"tail_num"}))
+    scope = _slice_scope(parent, frozenset({"model_code"}))
+    assert scope.extent_free == {"tail_num", "model_code"}
+    assert scope.absent == {"model_code"}
