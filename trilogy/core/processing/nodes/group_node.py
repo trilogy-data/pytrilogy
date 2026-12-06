@@ -62,18 +62,12 @@ def repeated_counts(
 ) -> frozenset[str]:
     """The counts of a rowset key whose rows repeat it within a group: the
     rowset's grain holds a column beyond the group keys and the counted key
-    (`with r as select species, tag`, `count(r.species)` by `r.species`), or
-    the group reads another rowset's columns, whose rows repeat it once per
-    row joined. Counting a key counts its values, so those render DISTINCT."""
+    (`with r as select species, tag`, `count(r.species)` by `r.species`).
+    Counting a key counts its values, so those render DISTINCT."""
     # imported lazily: the v4 helpers import this module's package
     from trilogy.core.processing.v4_helper.concept_graph import _rowset_row_identity
 
     keys = {a for c in outputs if not c.is_aggregate for a in c.equivalent_addresses}
-    rowsets = {
-        c.lineage.rowset.name
-        for c in outputs
-        if not c.is_aggregate and isinstance(c.lineage, BuildRowsetItem)
-    }
     out: set[str] = set()
     for concept in outputs:
         if concept.address in skip or (counted := counted_key(concept)) is None:
@@ -83,9 +77,7 @@ def repeated_counts(
         identity = {
             c.address for c in _rowset_row_identity(counted.lineage.rowset, environment)
         }
-        if identity - keys - set(counted.equivalent_addresses) or (
-            rowsets - {counted.lineage.rowset.name}
-        ):
+        if identity - keys - set(counted.equivalent_addresses):
             out.add(concept.address)
     return frozenset(out)
 
