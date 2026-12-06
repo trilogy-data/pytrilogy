@@ -660,10 +660,11 @@ theorem subset_key_reads_either_side :
       ((fullJoin 0 0 rTag tTag).filter (fun x => joinKey 0 0 x == some 2)).length = 1 := by
   decide
 
-/-- A count of `r`'s key reads `r`'s rows once each, so it counts the key's
-values: `r` holds `(x, a1)`, `t` four rows of `x`. In the group `(a1, 1)` the
-joined rows repeat `r`'s row four times; counted over them it was 4, where
-`r` has one row (8085). -/
+/-- An aggregate of `r`'s columns reads `r`'s rows once each: `r` holds
+`(x, a1)`, `t` four rows of `x`. In the group `(a1, 1)` the joined rows repeat
+`r`'s row four times; counted over them `count(r.tree_id)` was 4, where `r`
+has one row (8085). The aggregate's input is first brought to its own grain,
+`r`'s rows; a count of a group key is then whether the group holds it. -/
 def rOneTree : List Row := [[some 1, some 1]]
 def tFour : List Row :=
   [[some 1, some 1], [some 1, some 2], [some 1, some 3], [some 1, some 4]]
@@ -671,6 +672,14 @@ def tFour : List Row :=
 theorem key_count_reads_its_values :
     (((fullJoin 0 0 rOneTree tFour).filterMap (fun x => rCol 1 x)).eraseDups.length = 1) ∧
       ((fullJoin 0 0 rOneTree tFour).filterMap (fun x => rCol 1 x)).length = 4 := by
+  decide
+
+/-- The same repeat under a sum: `sum(r.v0)` by `r.tree_id, t.w0` summed `r`'s
+one row once per row of `t` it joined (248, 345, 1527). Read at `r`'s grain
+it is that row's value. -/
+theorem repeated_row_sums_once :
+    (rOneTree.filterMap (col 1)).sum = 1 ∧
+      ((fullJoin 0 0 rOneTree tFour).filterMap (fun x => rCol 1 x)).sum = 4 := by
   decide
 
 /-- The rows the select shows are the WHERE-kept joined rows, whatever
