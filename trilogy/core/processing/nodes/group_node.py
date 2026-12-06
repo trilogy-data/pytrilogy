@@ -57,7 +57,6 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
     return content if content.purpose == Purpose.KEY else None
 
 
-
 def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
     """One row per group of `keys`: a key among them, a column of the row
     keyed by some of them, or a scalar of those. A grouped-by metric is not:
@@ -93,6 +92,7 @@ def reads_one_value_per_group(agg: BuildAggregateWrapper, keys: set[str]) -> boo
         if not fixed_by_keys(arg, keys):
             return False
     return True
+
 
 def repeated_counts(
     outputs: list[BuildConcept], environment: BuildEnvironment, skip: set[str]

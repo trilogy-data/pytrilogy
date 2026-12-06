@@ -48,7 +48,6 @@ from trilogy.core.enums import (
     NullSort,
     Ordering,
     PersistMode,
-    Purpose,
     ShowCategory,
     UnnestMode,
     WindowType,
@@ -348,6 +347,8 @@ def _aggregate_over_collapsed_filter(
 def _reads_one_value_per_group(
     cte: "CTE | UnionCTE", agg: BuildAggregateWrapper
 ) -> bool:
+    if isinstance(cte, CTE) and cte.grouping_sets:
+        return False
     keys = {a for k in cte.group_concepts for a in k.equivalent_addresses}
     return reads_one_value_per_group(agg, keys)
 

@@ -5841,7 +5841,10 @@ def _applied_condition_reads(parents: list[StrategyNode]) -> set[str]:
 
 
 def _ignores_repeated_rows(
-    outputs: list[BuildConcept], primary_addrs: set[str], grain: frozenset[str]
+    outputs: list[BuildConcept],
+    primary_addrs: set[str],
+    grain: frozenset[str],
+    environment: BuildEnvironment,
 ) -> bool:
     """Every aggregate here reads a row repeated by a join as it reads it once:
     a repeat-blind one (`max`), or a count of one of its own group keys, 0 or
@@ -5852,7 +5855,9 @@ def _ignores_repeated_rows(
         lineage = c.lineage
         if not isinstance(lineage, BuildAggregateWrapper) or not (
             lineage.function.operator in REPEAT_BLIND_AGGREGATES
-            or reads_one_value_per_group(lineage, set(grain))
+            # a subtotal row spans many groups, so it holds many values
+            or environment.pass_of(c) is None
+            and reads_one_value_per_group(lineage, set(grain))
         ):
             return False
     return True
@@ -8772,7 +8777,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         and (
             a.aggregate_input_grain != a.grain_components
             or not _ignores_repeated_rows(
-                outputs, primary_addrs, a.aggregate_input_grain
+                outputs, primary_addrs, a.aggregate_input_grain, environment
             )
             or _reads_inner_aggregate_rows(
                 outputs,
