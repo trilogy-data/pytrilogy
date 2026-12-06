@@ -2448,6 +2448,8 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         row_windows = frozenset(
             g for g in relation_candidates if _window_over_rows(g, scope)
         )
+        # a presence probe reads one side's padding past a barrier (4920, 50292)
+        probes = any(is_presence_probe(a) for a in row_inputs)
         barriers = _grouping_barrier_host(
             relation_candidates,
             dropped_hosts,
@@ -2474,6 +2476,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # under `union` every side pads: a candidate that is itself a
             # barrier still reads unfiltered rows past it
             or _coalescing_scope(scope)
+            and not probes
             and set(candidates) <= set(barriers)
         ) and barriers:
             # a boundary showing an output that reaches FINAL past the barrier
@@ -2486,15 +2489,14 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # padding (767), and elsewhere it costs FINAL a join
             rejects_null = bool(padding_disjuncts(atom))
             # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
-            # `t`'s unfiltered rows beside `r.big = true` too. A presence probe
-            # reads one side's padding there (4920, 50292).
+            # `t`'s unfiltered rows beside `r.big = true` too
             boundaries = dropped_hosts + [
                 g
                 for g in group_graph
                 if g in buckets
                 and g not in dropped_hosts
                 and buckets[g].derivation == Derivation.ROWSET
-                and not any(is_presence_probe(a) for a in row_inputs)
+                and not probes
             ]
             # FINAL shows a rowset's column past every barrier: the atom must
             # reach it, holding on NULL or not (where FINAL's rows are joined)
@@ -2505,10 +2507,12 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 buckets,
                 scope.scoped_join_member_addresses,
             ) and (rejects_null or _null_holds_at_final(scope, row_inputs))
-            # an atom on a join key, every shown column off a barrier: FINAL
-            # reads only filtered rows (re-read there, `r.k` is `r`'s own key,
-            # not the joined one)
-            from_barriers = row_inputs <= scope.scoped_join_member_addresses and (
+            # an atom on a join key or its presence, every shown column off a
+            # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
+            # `r`'s own key, not the joined one)
+            from_barriers = (
+                probes or row_inputs <= scope.scoped_join_member_addresses
+            ) and (
                 shown
                 <= _barrier_columns(
                     barriers, buckets, scope.scoped_join_member_addresses
