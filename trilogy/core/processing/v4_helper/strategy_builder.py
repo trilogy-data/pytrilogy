@@ -5809,14 +5809,35 @@ def _reads_inner_aggregate_rows(
 def _scoped_join_twins(
     environment: BuildEnvironment, grain: frozenset[str]
 ) -> set[str]:
-    """The other members of a scoped join relation a grain key is in: one
-    value on every joined row, so a dedup keeps them at no cost, and a reader
-    above (a WHERE keyed on `r.city` beside `t.city`) still finds its key."""
+    """The other members of a scoped join relation a grain key is in, which
+    pair with it wherever both sides hold the row."""
     twins: set[str] = set()
     for relation in environment.scoped_join_relations():
         if relation & grain:
             twins |= relation
     return twins - grain
+
+
+def _applied_condition_reads(parents: list[StrategyNode]) -> set[str]:
+    """Every concept the WHERE a parent already applied reads, through
+    lineage: `min(r.v1) by r.city <= 2` reads `r.city`. A twin it reads kept
+    through the dedup lets FINAL prove the aggregate side's padding fails it,
+    as it does over the undeduped rows (36913)."""
+    stack = [
+        c
+        for p in parents
+        if p.preexisting_conditions is not None
+        for c in p.preexisting_conditions.concept_arguments
+    ]
+    seen: set[str] = set()
+    while stack:
+        c = stack.pop()
+        if c.address in seen:
+            continue
+        seen.add(c.address)
+        if c.lineage:
+            stack.extend(c.lineage.concept_arguments)
+    return seen
 
 
 def _ignores_repeated_rows(
@@ -8771,8 +8792,9 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             outputs, parents, a.aggregate_input_grain, environment
         )
     ):
-        normalize_addrs = set(a.aggregate_input_grain) | _scoped_join_twins(
-            environment, a.aggregate_input_grain
+        normalize_addrs = set(a.aggregate_input_grain) | (
+            _scoped_join_twins(environment, a.aggregate_input_grain)
+            & _applied_condition_reads(parents)
         )
         aggregate_arg_addrs: set[str] = set()
         for c in outputs:
