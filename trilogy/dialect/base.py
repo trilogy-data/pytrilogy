@@ -110,7 +110,6 @@ from trilogy.core.models.execute import (
     UnnestJoin,
     filter_case_elided,
 )
-from trilogy.core.processing.nodes.group_node import reads_one_value_per_group
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.query_processor import (
     process_call,
@@ -342,15 +341,6 @@ def _aggregate_over_collapsed_filter(
     if not isinstance(cte, CTE):
         return False
     return any(cte.filter_collapses_to_grain(x) for x in agg.function.concept_arguments)
-
-
-def _reads_one_value_per_group(
-    cte: "CTE | UnionCTE", agg: BuildAggregateWrapper
-) -> bool:
-    if isinstance(cte, CTE) and cte.grouping_sets:
-        return False
-    keys = {a for k in cte.group_concepts for a in k.equivalent_addresses}
-    return reads_one_value_per_group(agg, keys)
 
 
 def _aggregate_over_rollup(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
@@ -1936,8 +1926,12 @@ class BaseDialect:
                         or _aggregates_a_constant(c.lineage.function)
                     ):
                         rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
-                    elif _reads_one_value_per_group(cte, c.lineage):
-                        # the input grain is the group's: its one row's value
+                    elif (
+                        isinstance(cte, CTE)
+                        and c.address in cte.at_grain_aggregates
+                        and args
+                    ):
+                        # one input row per group: that row's value
                         values = [
                             self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args
                         ]

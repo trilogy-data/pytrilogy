@@ -7,7 +7,6 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
-from trilogy.core.models.author import SelectLineage
 from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
@@ -56,61 +55,6 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
             return None
         content = inner
     return content if content.purpose == Purpose.KEY else None
-
-
-def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
-    """One row per group of `keys`: a column whose grain lies within them, or
-    a scalar of those. A grouped-by value is not: its rows are its grain's
-    (`sum(w) by w` sums every row holding `w`; a union repeats `k`), and so
-    is a value fixed by fewer keys than its row (a window over `city`)."""
-    # a filter blanks rows of its content, whose rows they stay
-    if isinstance(concept.lineage, BuildFilterItem):
-        content = concept.lineage.content
-        return isinstance(content, BuildConcept) and fixed_by_keys(content, keys)
-    if isinstance(concept.lineage, BuildRowsetItem) and not _rowset_row_grain(
-        concept.lineage
-    ):
-        return False
-    if concept.grain.components:
-        return concept.grain.components <= keys
-    return (
-        concept.derivation == Derivation.BASIC
-        and bool(concept.concept_arguments)
-        and all(fixed_by_keys(a, keys) for a in concept.concept_arguments)
-    )
-
-
-def _rowset_row_grain(item: BuildRowsetItem) -> bool:
-    """The rowset column's grain is its rowset's row: `sum(h) by city` in a
-    select by city is, a window over `tree_form` in a select by species and
-    tree_form is not, though it claims `tree_form`."""
-    select = item.rowset.select
-    return isinstance(select, SelectLineage) and set(
-        item.content.grain.components
-    ) == set(select.grain.components)
-
-
-def reads_one_value_per_group(agg: BuildAggregateWrapper, keys: set[str]) -> bool:
-    """Every argument is fixed by the group keys, so the aggregate's input
-    grain is the group's own: one row per group, and the aggregate is that
-    row's value however often a join repeats it."""
-    args = agg.function.arguments
-    if not args:
-        return False
-    for arg in args:
-        if not isinstance(arg, BuildConcept):
-            return False
-        if agg.function.operator == FunctionType.COUNT:
-            if isinstance(arg.lineage, BuildFilterItem) and isinstance(
-                arg.lineage.content, BuildConcept
-            ):
-                arg = arg.lineage.content
-            # a count of a key counts its values, one per group
-            if arg.purpose == Purpose.KEY and arg.equivalent_addresses & keys:
-                continue
-        if not fixed_by_keys(arg, keys):
-            return False
-    return True
 
 
 def repeated_counts(
@@ -371,6 +315,7 @@ class GroupNode(StrategyNode):
             hidden_concepts=self.hidden_concepts,
             condition=self.conditions,
             ordering=self.ordering,
+            at_grain_aggregates=self.at_grain_aggregates,
             distinct_counts=self.distinct_counts
             | repeated_counts(
                 self.output_concepts,

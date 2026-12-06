@@ -556,6 +556,7 @@ def _datasource_to_cte(
         region_zero_filled=query_datasource.region_zero_filled,
         zero_filled=query_datasource.zero_filled,
         distinct_counts=query_datasource.distinct_counts,
+        at_grain_aggregates=query_datasource.at_grain_aggregates,
         partial_sources=query_datasource.partial_sources,
         grouping_sets=query_datasource.grouping_sets,
         base_name_override=base_name,

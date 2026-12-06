@@ -105,7 +105,6 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
-from trilogy.core.processing.nodes.group_node import reads_one_value_per_group
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
@@ -132,7 +131,6 @@ from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
     NESTED_DEPTHS,
-    REPEAT_BLIND_AGGREGATES,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
@@ -5840,29 +5838,6 @@ def _applied_condition_reads(parents: list[StrategyNode]) -> set[str]:
     return seen
 
 
-def _ignores_repeated_rows(
-    outputs: list[BuildConcept],
-    primary_addrs: set[str],
-    grain: frozenset[str],
-    environment: BuildEnvironment,
-) -> bool:
-    """Every aggregate here reads a row repeated by a join as it reads it once:
-    a repeat-blind one (`max`), or a count of one of its own group keys, 0 or
-    1 per group. Only a sum or a count of other values tells repeats apart."""
-    for c in outputs:
-        if c.address not in primary_addrs or not c.is_aggregate:
-            continue
-        lineage = c.lineage
-        if not isinstance(lineage, BuildAggregateWrapper) or not (
-            lineage.function.operator in REPEAT_BLIND_AGGREGATES
-            # a subtotal row spans many groups, so it holds many values
-            or environment.pass_of(c) is None
-            and reads_one_value_per_group(lineage, set(grain))
-        ):
-            return False
-    return True
-
-
 def _parent_supplied_args(
     concept: BuildConcept, primary_addrs: set[str], partials: Mapping[str, BuildConcept]
 ) -> list[BuildConcept]:
@@ -8771,29 +8746,32 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # arguments before the aggregate runs. This is generic across aggregate
     # functions: the normalization preserves both the input-grain keys and
     # the argument columns the aggregate will read.
-    if (
+    repeats_input = (
         derivation == Derivation.AGGREGATE
-        and a.aggregate_input_grain
-        and (
-            a.aggregate_input_grain != a.grain_components
-            or not _ignores_repeated_rows(
-                outputs, primary_addrs, a.aggregate_input_grain, environment
-            )
-            or _reads_inner_aggregate_rows(
-                outputs,
-                primary_addrs,
-                a.aggregate_input_grain,
-                environment.partial_sources,
-            )
-        )
-        and parents
+        and bool(a.aggregate_input_grain)
+        and bool(parents)
         and not _aggregate_inputs_are_row_preserving(
             outputs, primary_addrs, parents, environment.partial_sources
         )
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
-    ):
+    )
+    # An input grain that is the group's own is one input row per group: each
+    # aggregate is that row's value, read off the repeated rows without a dedup
+    # (`QueryDatasource.at_grain_aggregates`). A subtotal row spans many groups.
+    at_grain = (
+        repeats_input
+        and a.aggregate_input_grain == a.grain_components
+        and not any(environment.pass_of(c) is not None for c in outputs)
+        and not _reads_inner_aggregate_rows(
+            outputs,
+            primary_addrs,
+            a.aggregate_input_grain,
+            environment.partial_sources,
+        )
+    )
+    if repeats_input and not at_grain:
         normalize_addrs = set(a.aggregate_input_grain) | (
             _scoped_join_twins(environment, a.aggregate_input_grain)
             & _applied_condition_reads(parents)
@@ -8963,6 +8941,12 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         )
         if node is not None and derivation == Derivation.AGGREGATE:
             node.distinct_counts = frozenset(a.aggregate_distinct_addrs)
+            if at_grain:
+                node.at_grain_aggregates = frozenset(
+                    c.address
+                    for c in outputs
+                    if c.address in primary_addrs and c.is_aggregate
+                )
         if node is not None and element_filters:
             node = _join_element_filters(node, element_filters, environment)
     # a generator may hand back a parent's node; that one keeps its group
