@@ -53,8 +53,12 @@ region. Seam 70 took the election's last span set out of the merge's
 carried marks: a group declines a span either because another group holds
 its region's rows or because its own grouping's values are absent there
 (`SpanScope.absent`), and only the first carries. `held_elsewhere` and
-`ExtentOwnership.domain_spans` are gone. A set of verdicts exists to stop
-them being re-opened.
+`ExtentOwnership.domain_spans` are gone. Seam 71 re-ablated what reads the
+election past the scope and the extent-free set below it: the fold guard,
+the contributor fold's owner set, `base_only_completes`
+(a base-region completion is elected like any span) and the merge's
+hosting and demanded-domain reads (`SpanScope.extendable`) are deleted,
+with no plan moved. A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -356,7 +360,10 @@ What seam 1 needs next:
   routing was ablated alone (audit, seam 67). Past the merge nothing reads it
   now. What is left fails rows alone, so it is a redesign, not a harvest:
   - the routing's inputs to the merge: `SpanScope.extent_free` in source
-    planning (33 law failures), `MergeNode._extent_free_partials` (the
+    planning (33 law failures), source search's partial exclusion and
+    network build's promotion (10 and 16, seam 71), select-merge's
+    promotion (rows green, 104 plans both ways), the join typing's own
+    `extent_free_spans`, `MergeNode._extent_free_partials` (the
     columns it marks with a span come off the keyspace, seam 68, and the
     spans it carries them for off the group's own absence, seam 70; the
     election feeds it only `suppressed_for`), and
@@ -373,8 +380,12 @@ What seam 1 needs next:
   still feeds the merge is the extent-free set itself (`suppressed_for`).
   The next cut is there: which spans a group may not extend, read off the
   row holders (domain, leaf, completion join, meet) without the
-  `permitted` ancestor/descendant sets. `padded_elsewhere` is the term that
-  resists it: a span that is both a domain's and a completion's
+  `permitted` ancestor/descendant sets. Seam 71 measured that those sets
+  are not one rule written twice: a holder's readers extend (its rows flow
+  down), a meet's ancestors do (its copies flow down to it), and the
+  owner's whole line grows about 20 plans, ancestors alone lose rows. So
+  the cut is a per-kind rule over the owner, not a uniform one.
+  `padded_elsewhere` is the term that resists it: a span that is both a domain's and a completion's
   (`order_id`, which keeps the unordered customer apart and on which
   `returns` completes `lines`) has two row sources, and dropping it loses
   the customer's row (seam 70's re-ablation).
