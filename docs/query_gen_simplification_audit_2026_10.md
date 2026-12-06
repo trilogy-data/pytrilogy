@@ -5317,7 +5317,18 @@ election, not the padded fallback.
       row sources on one span. The rowset generator's `held_on` widening
       still fails its 16 `test_duckdb_rowset_null_group_rejoin` draws.
       Neither is a harvest.
-    - **What it moves.** MEASURE_PLACEHOLDER
+    - **What it moves.**
+      - Fuzzer: 540/540. Corpus (204 statements): 0 moved.
+      - Suite capture over the 214 test files that name extents, regions,
+        padding or completions (18,149 tests), `-n 3` on both trees: 291
+        keys move. The 11 moved files re-captured single-process on both
+        trees move 6 plans (5 dimension-chain laws, and
+        `test_a_span_dimension_is_no_peer_fact`), each the two sides of one
+        null-safe FULL JOIN swapped: the same CTEs, joins and length, rows
+        green. The rest (the oracle spellings, expressions and filter-sweep
+        laws, a gate's CTE order in `test_statement_wide_gate_beside_a_region`)
+        is `-n 3` column and CTE order.
+      - Suite: SUITE_PLACEHOLDER
 
 ## Gate used
 
