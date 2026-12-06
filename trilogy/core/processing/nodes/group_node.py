@@ -7,6 +7,7 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
+from trilogy.core.models.author import SelectLineage
 from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
@@ -58,16 +59,31 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
 
 
 def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
-    """One row per group of `keys`: a column of the row keyed by some of
-    them, or a scalar of those. A grouped-by value is not: its rows are its
-    own keys' (`sum(w) by w` sums every row holding `w`; a union repeats `k`)."""
-    if concept.keys:
-        return concept.keys <= keys
+    """One row per group of `keys`: a column whose grain lies within them, or
+    a scalar of those. A grouped-by value is not: its rows are its grain's
+    (`sum(w) by w` sums every row holding `w`; a union repeats `k`), and so
+    is a value fixed by fewer keys than its row (a window over `city`)."""
+    if isinstance(concept.lineage, BuildRowsetItem) and not _rowset_row_grain(
+        concept.lineage
+    ):
+        return False
+    if concept.grain.components:
+        return concept.grain.components <= keys
     return (
         concept.derivation == Derivation.BASIC
         and bool(concept.concept_arguments)
         and all(fixed_by_keys(a, keys) for a in concept.concept_arguments)
     )
+
+
+def _rowset_row_grain(item: BuildRowsetItem) -> bool:
+    """The rowset column's grain is its rowset's row: `sum(h) by city` in a
+    select by city is, a window over `tree_form` in a select by species and
+    tree_form is not, though it claims `tree_form`."""
+    select = item.rowset.select
+    return isinstance(select, SelectLineage) and set(
+        item.content.grain.components
+    ) == set(select.grain.components)
 
 
 def reads_one_value_per_group(agg: BuildAggregateWrapper, keys: set[str]) -> bool:

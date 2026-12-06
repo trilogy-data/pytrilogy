@@ -311,6 +311,23 @@ CASES = [
         ),
         [("A", 1, 8, 8), ("B", 1, 9, 9)],
     ),
+    # `r.v0` claims `tree_form` but `r` has a row per species: summed per row
+    # (36154)
+    (
+        (
+            "with r as select species, tree_form, "
+            "avg(max(height)) over (partition by tree_form) as v0;\n"
+            "with t as select species, tree_form, count(tree_id) as w0, "
+            "max(height) as w1 where height > 2;\n"
+            "select r.tree_form, r.v0, t.tree_form, sum(r.v0) as p0 "
+            "subset join t.species = r.species;"
+        ),
+        [
+            ("broadleaf", 6, "broadleaf", 12),
+            (None, None, None, None),
+            ("linden", 2, None, 2),
+        ],
+    ),
     # the averaged `r.v0` is one value per `r.city`, so repeats leave it alone
     # and no dedup is needed (1784)
     (
