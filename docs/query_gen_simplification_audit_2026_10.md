@@ -5350,9 +5350,6 @@ election, not the padded fallback.
         `extent_owners`). The region-reads test beside it (a side holding a
         region's rows no survivor holds is never folded) already keeps an
         owner.
-      - The election's `relation_only` exclusion, and
-        `Demand.relation_only` with it. A key carried only to pair with
-        a rowset handle is never a span an exposer pads.
       - `Keyspace.base_only_completes`. A span only a base-region completion
         pads (`returns` beside `lines`) is elected as any other and owned
         where its sources meet. Seam 56 left it unowned; electing it moves no
@@ -5367,6 +5364,13 @@ election, not the padded fallback.
         coalesced-key proof's `- extent_free`; these were the other two of
         the three ways `extendable` was read.
     - **Kept, each failing alone** (the map for the next slice):
+      - The election's `relation_only` exclusion: clean over the extent
+        files, but outside them it loses a row in 2
+        `test_rowset_declared_join_pairing` tests (the superset customer
+        with no subset row, `('cat', 0)`). A key carried only to pair with a
+        rowset handle must not make its group an exposer. The extent file
+        set does not name rowset declared joins, so gate this slice with that
+        file too.
       - FINAL's cover preference for the owner and a leaf's reader
         (`final_cover`): 7 failures.
       - The meet's exclusion of the span's domain (`_meet`): 7.

@@ -55,7 +55,7 @@ its region's rows or because its own grouping's values are absent there
 (`SpanScope.absent`), and only the first carries. `held_elsewhere` and
 `ExtentOwnership.domain_spans` are gone. Seam 71 re-ablated what reads the
 election past the scope and the extent-free set below it: the fold guard,
-the contributor fold's owner set, `relation_only`, `base_only_completes`
+the contributor fold's owner set, `base_only_completes`
 (a base-region completion is elected like any span) and the merge's
 hosting and demanded-domain reads (`SpanScope.extendable`) are deleted,
 with no plan moved. A set of verdicts exists to stop them being re-opened.

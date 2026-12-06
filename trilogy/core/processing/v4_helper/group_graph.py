@@ -2180,6 +2180,12 @@ class Demand:
         )
 
     @cached_property
+    def relation_only(self) -> frozenset[str]:
+        return frozenset(
+            a.address for a in self.concept_attrs.values() if a.relation_only
+        )
+
+    @cached_property
     def lineage_parents(self) -> dict[str, set[str]]:
         return _lineage_parents_by_address(self.concept_edges, self.concept_attrs)
 
@@ -2711,6 +2717,7 @@ def build_group_graph(
         group_graph,
         attrs,
         keyspace,
+        relation_only=demand.relation_only,
         bucketless={d.region: d.kind for d in partition.domains if d.bucket is None},
     )
     trace_group_graph(
