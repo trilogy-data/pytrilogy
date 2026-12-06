@@ -5331,6 +5331,73 @@ election, not the padded fallback.
       - Suite: 61,040 passed; the 17 failures are `main`'s credential-bound
         BigQuery, Snowflake and GCS tests.
 
+71. **The election's readers past the cover, and the merge's extent-free
+    reads, re-ablated (landed; seam 1's seventeenth measured slice, the
+    second plumbing harvest).**
+    - **The premise.** Seams 66 to 70 changed what the election decides and
+      what the merge reads off it, and seam 67's ablation map predates both.
+      Every remaining reader of `ExtentOwnership` past the scope, and every
+      read of `SpanScope.extent_free` below the group, was ablated alone over
+      the 205 test files naming extents, regions, padding, completions or
+      the derived-key and dimension-chain laws (19,122 tests, about five
+      minutes a run), each `-n 4` capture against the base, then the moved
+      files single-process on both trees.
+    - **Deleted (each alone: 0 failures, 0 plans).**
+      - The fold guard (`_inlined_by_every_reader` refused to fold an
+        elected owner). An owner's readers read its rows, and a fold leaves
+        them reading its parents in place.
+      - The contributor fold's owner set (`_fold_covered_contributors`'
+        `extent_owners`). The region-reads test beside it (a side holding a
+        region's rows no survivor holds is never folded) already keeps an
+        owner.
+      - The election's `relation_only` exclusion, and
+        `Demand.relation_only` with it. A key carried only to pair with
+        a rowset handle is never a span an exposer pads.
+      - `Keyspace.base_only_completes`. A span only a base-region completion
+        pads (`returns` beside `lines`) is elected as any other and owned
+        where its sources meet. Seam 56 left it unowned; electing it moves no
+        plan. `test_a_base_region_completion_is_owned_where_its_sources_meet`
+        pins the decision and its rows.
+      - `_fold_into_readers`' clearing of a folded group's permission. A
+        folded group is never built, so nothing reads its entry, and the
+        election's result is no longer mutated after it is taken.
+      - The merge's extent-free reads in join typing's inputs: hosting reads
+        the keyspace's in-play spans (`SpanScope.extendable` is deleted), and
+        the demanded domains drop only `unextended`. Seam 67 deleted the
+        coalesced-key proof's `- extent_free`; these were the other two of
+        the three ways `extendable` was read.
+    - **Kept, each failing alone** (the map for the next slice):
+      - FINAL's cover preference for the owner and a leaf's reader
+        (`final_cover`): 7 failures.
+      - The meet's exclusion of the span's domain (`_meet`): 7.
+      - `_region_leaves`: its 3 pins, as in seam 67.
+      - Source search's partial exclusion (`select_merge_node`, `excluding=`
+        the extent-free spans): 10. Network build's promotion
+        (`network_build`, `promoted=`): 16.
+      - The rowset generator's extent-free body spans (`rs_owned`, 14) and
+        handed-over handles (16, the seam 70 draws).
+      - Select-merge's promotion of the scan's partial nodes
+        (`select_merge_node`, `promoted`): rows green, but 104 plans move
+        (90 shorter or the same size, 14 larger, 11 of them by a CTE). A
+        plan-size question, not a harvest.
+    - **What did not work: one permission rule.** A domain's readers may
+      extend, a meet's ancestors may: the two halves of `permitted` point
+      opposite ways. Permitting the owner's whole line (ancestors and
+      descendants) for every owner fails only `test_a_lone_source_owns_the_span_it_pads`
+      and the lookup pin, but grows about 20 plans by a CTE and a join
+      (`test_rule_soundness_laws`, the class-value laws): a reader past the
+      meet re-pads rows the meet already holds. Permitting only ancestors
+      fails rows across the derived-key, padded-pairing and rowset laws (a
+      domain's readers are where its rows go). So a
+      row holder and a meet are different owners, and the asymmetry is the
+      model, not an artifact of the election.
+    - **What it moves.**
+      - Extent files, capture against the base: 0 plans (the `-n 4` moves,
+        re-captured single-process on both trees, are column and CTE order).
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - SUITE_LINE
+      - FUZZER_LINE
+
 ## Gate used
 
 ```
