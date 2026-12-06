@@ -49,7 +49,12 @@ domain, which takes 33 dimension-chain plans down a CTE and a join. Seam 68
 retired the carried channel (the keyspace says what an extension row carries;
 the election supplies only the spans a domain holds, `held_elsewhere`) and
 closed seed 526: a peer-bound key whose aggregates split on it builds its
-region. A set of verdicts exists to stop them being re-opened.
+region. Seam 70 took the election's last span set out of the merge's
+carried marks: a group declines a span either because another group holds
+its region's rows or because its own grouping's values are absent there
+(`SpanScope.absent`), and only the first carries. `held_elsewhere` and
+`ExtentOwnership.domain_spans` are gone. A set of verdicts exists to stop
+them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -352,21 +357,27 @@ What seam 1 needs next:
   now. What is left fails rows alone, so it is a redesign, not a harvest:
   - the routing's inputs to the merge: `SpanScope.extent_free` in source
     planning (33 law failures), `MergeNode._extent_free_partials` (the
-    columns it marks with a span now come off the keyspace, seam 68;
-    `held_elsewhere` is the one span set the election still feeds it), and
+    columns it marks with a span come off the keyspace, seam 68, and the
+    spans it carries them for off the group's own absence, seam 70; the
+    election feeds it only `suppressed_for`), and
     `QueryDatasource.extent_free_spans` as identity;
   - `padded_elsewhere` and `_without_completion_lookups` in the election;
   - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
     `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
     of `restated_over_region`).
 
-  Seam 68 took the carried channel's per-address map: the keyspace answers
-  which columns ride a span (`Keyspace.carried_on`). What is left of it is
-  `held_elsewhere`, the spans a region domain owns that this group may not
-  extend. The keyspace alone over-marks there (a span `absent_spans`
-  declines, which no domain holds, kept a FULL join), so the next cut is a
-  rule that tells a declined span a domain holds from one a grouping's
-  absence declines without asking the election.
+  The carried channel is closed. Seam 68 took its per-address map (the
+  keyspace answers which columns ride a span, `Keyspace.carried_on`) and
+  seam 70 its span set: every declined span carries but those the group's
+  own grouping's absence declines (`SpanScope.absent`). What the election
+  still feeds the merge is the extent-free set itself (`suppressed_for`).
+  The next cut is there: which spans a group may not extend, read off the
+  row holders (domain, leaf, completion join, meet) without the
+  `permitted` ancestor/descendant sets. `padded_elsewhere` is the term that
+  resists it: a span that is both a domain's and a completion's
+  (`order_id`, which keeps the unordered customer apart and on which
+  `returns` completes `lines`) has two row sources, and dropping it loses
+  the customer's row (seam 70's re-ablation).
 
 The history, seam 55 on (whole suite, laws included):
 

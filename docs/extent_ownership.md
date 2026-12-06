@@ -165,10 +165,12 @@ every suppressed span it holds a `~` binding for as PARTIAL
 (`MergeNode._extent_free_partials`). That is what makes the assembly above
 preserve the owner instead of INNER-joining it against a branch that no longer
 pads itself to the full domain. What an extension row of the span's region
-carries is marked with it where a region domain holds those rows
-(`SpanScope.held_elsewhere`): the keyspace says which columns that is
-(`Keyspace.carried_on`), and the election only which spans a domain holds
-(seam 68 of the audit). Past the merge, nothing reads the routing
+carries is marked with it wherever another group holds those rows: every
+span the merge declines but those its own grouping's absence declines
+(`SpanScope.absent`, `absent_spans`), whose extension rows nobody holds for
+it. The keyspace says which columns ride a span (`Keyspace.carried_on`), and
+nothing about the carried marks reads the election (seams 68 and 70 of the
+audit). Past the merge, nothing reads the routing
 itself: seam 67 of the audit deleted the extent-free reads of the
 WHERE-population test (`grain_utility._is_filter_population`), the
 rowset-boundary carry test, the coalesced-key proof and the optimizer's

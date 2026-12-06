@@ -122,9 +122,6 @@ class ExtentOwnership:
     owner_by_span: dict[str, str] = field(default_factory=dict)
     # gid -> spans that group may extend (it owns them, or an owner is downstream)
     permitted: dict[str, frozenset[str]] = field(default_factory=dict)
-    # spans a region domain group owns: an extension row of the region holds
-    # what it carries there alone
-    domain_spans: frozenset[str] = frozenset()
     # spans no group pads: a completion-kept span only lookups expose
     # (`extent_ownership._without_completion_lookups`)
     unpadded: frozenset[str] = frozenset()
