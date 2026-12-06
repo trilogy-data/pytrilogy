@@ -63,8 +63,12 @@ holder's readers extend and a sink's feeders do (`ExtentOwnership.holders`,
 `sinks`, `extends`), read off the group graph at build time, so the stored
 `permitted` sets are gone; and extent routing left source identity, which
 lets two groupings of one padded join share its CTE (21 plans lose two joins,
-20 trade two joins for a CTE). A set of verdicts exists to stop them being
-re-opened.
+20 trade two joins for a CTE). Seam 73 re-ablated every seam-1 term after
+that identity change: none is free (each fails rows or grows plans alone),
+so what is left is redesign, not harvest. It kept a statement-wide gate's
+padded plan only beside an atom testing a value absent on the region (q22's
+`orders.id is null`), which takes 14 statements down 36 CTEs and 24 joins. A set
+of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -381,6 +385,15 @@ What seam 1 needs next:
   - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
     `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
     of `restated_over_region`).
+
+  Seam 73's map (each alone, after seam 72) is the current one; read it
+  before re-ablating any of these. The two plan-size leads it leaves:
+  select-merge's promotion (net 29 CTEs and 11 joins fewer without it, but
+  10 statements grow a dedup CTE: the scan the promotion regrouped on the
+  request's grain is regrouped past the join instead, as in
+  `test_two_facts_partial_on_one_dimension`), and `_side_facts`' clearing
+  of inherited padding (no CTE or join moves without it, but keys pair
+  null-safely and gcat's narrowed-merge pin gains a LEFT join).
 
   The carried channel is closed. Seam 68 took its per-address map (the
   keyspace answers which columns ride a span, `Keyspace.carried_on`) and

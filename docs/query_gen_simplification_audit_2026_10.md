@@ -315,6 +315,9 @@ election, not the padded fallback.
      readers extend and a sink's feeders do, read off the group graph, so
      the stored `permitted` sets go; and extent routing leaves source
      identity, so two groupings of one padded join share its CTE.
+   - **Seam 73 re-ablated every seam-1 term after seam 72** (none is
+     free) and kept a fed gate's padded plan only beside an absence test,
+     which takes 14 statements down 36 CTEs and 24 joins.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5465,7 +5468,83 @@ election, not the padded fallback.
       - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
       - Fuzzer: 540/540.
       - Extent files (19,738 tests): green.
-      - SUITE_PLACEHOLDER
+      - Suite: 61,102 passed, the same on `main` and on the branch; the 17
+        failures are the credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main`: `-n 4` on both trees moves 566 keys.
+        Every moved file outside the extent files and the README's known
+        movers, re-captured single-process on both trees, moves nothing
+        beyond CTE renames (CTE names follow the source identifier) and
+        column order. The only shape changes are the 73 above.
+
+73. **Seam 1's terms re-ablated after seam 72, and a fed gate keeps the
+    padded plan only beside an absence test (landed; seam 1's nineteenth
+    measured slice).**
+    - **The premise.** Seam 72 took extent routing out of source identity
+      and re-ablated three terms. Every other seam-1 term was last measured
+      before it (seam 71), so a term the identity change made dead would
+      still be standing. Each was ablated alone again (22 toggles), first
+      over 37 extent test paths (5,507 tests, fail-fast), then the
+      rows-green ones over the whole suite.
+    - **No term is free.** Each fails rows or grows plans alone:
+      - Rows: `padded_elsewhere` (the lone-source pin and
+        `test_completion_keeps_its_padding_beside_a_domain_on_its_span`),
+        `_without_completion_lookups` (`test_a_lookup_does_not_own_a_completion_kept_span`),
+        `filtered_beside`, the `zero_on_empty` term of
+        `evaluated_over_region` (`test_rowset_unread_region`), the unfed
+        narrowing of `restated_over_region`, `SpanScope.held_on`'s carried
+        half (8, `test_aggregate_by_a_carried_column_pairs_on_it`,
+        `test_unsold_item_counts_no_lines`), the rowset generator's two
+        `extent_free` reads (`test_region_no_handle_spells`), `held_spans`'
+        extent-free exclusion in `_side_facts`, `_slice_scope`'s absent
+        spans (aircraftless-model laws), `MergeNode._extent_free_partials`,
+        `_extent_free_join` (aircraftless-model laws and a narrowing pin),
+        source planning's partial filter (dimension-chain laws) and the
+        select history's promotion (`test_unmodelled_regions` stops
+        resolving). Source search's partial exclusion and network build's
+        promotion stop first at a join-type pin in
+        `test_planned_join_narrowing` (seam 71 measured 10 and 16 row
+        failures).
+      - Plans only: `_region_leaves` (its three pins; 2 statements grow a
+        CTE and a join, and seam 71 keeps it as seam 1's target shape);
+        `_side_facts`' clearing of inherited padding (`padded_by(extent_free)`):
+        no CTE or join moves over the extent files, keys pair null-safely
+        where they did not (+251 chars over 40 statements), and gcat's
+        `test_a_narrowed_merge_rereads_its_keys` gains a LEFT join;
+        select-merge's promotion (net 29 CTEs and 11 joins fewer over 171
+        moved statements, but 10 grow a dedup CTE: a scan the promotion
+        regrouped on the request's grain is regrouped after the join
+        instead, `test_two_facts_partial_on_one_dimension`); an absent
+        reader's solid-slice test (green, as seam 72 measured).
+      - `fed_gate` alone: 3 pins, q22's size budget (1,477 to 2,262
+        chars), and 62 moved statements, 14 of them in CTEs and joins: 20
+        CTEs and 12 joins fewer in total, but 3 grow.
+    - **The fed gate's premise was half right.** A statement-wide gate the
+      region's rows feed (`avg(bal) by *`) kept the region PADDED on the
+      reading that the padded plan is the smaller one. It is only beside an
+      atom testing a value absent on the region (q22's `orders.id is null`,
+      `reason is null`, `amount > 15 or amount is null`): the domain
+      restates that atom at its join back too, and the padded plan tests it
+      in place. Where every other atom is defined on the region's rows
+      (`status is null`, `activity = 'dormant'`, `coalesce(flag, 1) = 1`,
+      or the gate alone), the OWN domain is 2 to 5 CTEs and joins smaller
+      (`customer_id >= avg(customer_id) by * and status is null`: 7 CTEs
+      and 4 joins to 4 and 2). `_region_domain` now reads the gate only
+      beside such an atom (`_tests_absence`).
+    - **Gate.**
+      - Suite: 61,107 passed (`main` 61,102, with the four new cases and
+        one fewer skip); the 17 failures are `main`'s (credential-bound
+        BigQuery, Snowflake and GCS tests).
+      - Suite capture against `main`: `-n 4` moves 789 keys in 36 files.
+        The 30 files outside the README's known movers, re-captured
+        single-process on both trees, move 25 keys (47 statements) in two
+        files, `test_derived_key_domain` and `test_total_beside_lookup_gate`:
+        14 statements lose 36 CTEs and 24 joins between them, none grows in
+        either, and the rest keep their counts (the domain groups the orders
+        scan on its keys before the join back).
+      - Corpus (204 statements): 0 moved. q22 keeps its plan.
+      - Fuzzer: 540/540.
+      - `test_v4_root_partition` pins the domain kind (OWN beside a defined
+        atom, PADDED beside `order_id is null`) and the rows of both.
 
 ## Gate used
 
