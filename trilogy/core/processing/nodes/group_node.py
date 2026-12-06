@@ -57,6 +57,43 @@ def counted_key(concept: BuildConcept) -> BuildConcept | None:
     return content if content.purpose == Purpose.KEY else None
 
 
+
+def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
+    """One row per group of `keys`: a key among them, a column of the row
+    keyed by some of them, or a scalar of those. A grouped-by metric is not:
+    its rows are its own keys' (`sum(w) by w` sums every row holding `w`)."""
+    if concept.keys:
+        return concept.keys <= keys
+    if concept.purpose == Purpose.KEY:
+        return bool(concept.equivalent_addresses & keys)
+    return (
+        concept.derivation == Derivation.BASIC
+        and bool(concept.concept_arguments)
+        and all(fixed_by_keys(a, keys) for a in concept.concept_arguments)
+    )
+
+
+def reads_one_value_per_group(agg: BuildAggregateWrapper, keys: set[str]) -> bool:
+    """Every argument is fixed by the group keys, so the aggregate's input
+    grain is the group's own: one row per group, and the aggregate is that
+    row's value however often a join repeats it. A count reads a filtered
+    key (`count(k ? c)`) as the key."""
+    args = agg.function.arguments
+    if not args:
+        return False
+    for arg in args:
+        if not isinstance(arg, BuildConcept):
+            return False
+        if (
+            agg.function.operator == FunctionType.COUNT
+            and isinstance(arg.lineage, BuildFilterItem)
+            and isinstance(arg.lineage.content, BuildConcept)
+        ):
+            arg = arg.lineage.content
+        if not fixed_by_keys(arg, keys):
+            return False
+    return True
+
 def repeated_counts(
     outputs: list[BuildConcept], environment: BuildEnvironment, skip: set[str]
 ) -> frozenset[str]:

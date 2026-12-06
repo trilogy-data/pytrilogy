@@ -105,7 +105,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
-from trilogy.core.processing.nodes.group_node import counted_key
+from trilogy.core.processing.nodes.group_node import reads_one_value_per_group
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
@@ -5850,13 +5850,10 @@ def _ignores_repeated_rows(
         if c.address not in primary_addrs or not c.is_aggregate:
             continue
         lineage = c.lineage
-        if (
-            isinstance(lineage, BuildAggregateWrapper)
-            and lineage.function.operator in REPEAT_BLIND_AGGREGATES
+        if not isinstance(lineage, BuildAggregateWrapper) or not (
+            lineage.function.operator in REPEAT_BLIND_AGGREGATES
+            or reads_one_value_per_group(lineage, set(grain))
         ):
-            continue
-        counted = counted_key(c)
-        if counted is None or not counted.equivalent_addresses & grain:
             return False
     return True
 

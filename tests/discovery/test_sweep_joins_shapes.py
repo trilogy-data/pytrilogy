@@ -302,6 +302,27 @@ CASES = [
         ),
         [],
     ),
+    # two tags of a city share `r.v0`: summed once per (city, v0), not per tag
+    (
+        (
+            "with r as select city, tag, max(1) as v0;\n"
+            "rowset t <- select city, sum(height) as w0;\n"
+            "select t.city, r.v0, t.w0, sum(t.w0) as p1 union join r.city = t.city;"
+        ),
+        [("A", 1, 8, 8), ("B", 1, 9, 9)],
+    ),
+    # the averaged `r.v0` is one value per `r.city`, so repeats leave it alone
+    # and no dedup is needed (1784)
+    (
+        (
+            "rowset r <- select city, count(tree_id) * count_distinct(tag) by city as v0 "
+            "order by v0 desc nulls first, city desc nulls last limit 3;\n"
+            "with t as select city, tag, max(height) as w0 where city = 'A';\n"
+            "select r.city, r.v0, t.w0, max(t.w0) as p0, avg(r.v0) as p1 "
+            "subset join t.city = r.city;"
+        ),
+        [("A", 8, 5, 5, 8), ("A", 8, None, None, 8), ("B", 4, None, None, 4)],
+    ),
     # `r.v1` read off `r` past the filtered aggregates: every species shown
     (
         (

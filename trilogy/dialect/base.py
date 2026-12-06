@@ -111,6 +111,7 @@ from trilogy.core.models.execute import (
     UnnestJoin,
     filter_case_elided,
 )
+from trilogy.core.processing.nodes.group_node import reads_one_value_per_group
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.query_processor import (
     process_call,
@@ -344,25 +345,11 @@ def _aggregate_over_collapsed_filter(
     return any(cte.filter_collapses_to_grain(x) for x in agg.function.concept_arguments)
 
 
-def _counts_a_group_key(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
-    """A count of one of the group's own keys (`count(k)` or `count(k ? c)`
-    by `k`) counts its values, so it is 0 or 1 per group: whether a row holds
-    the key. Rows repeated below the group cannot change it, so it renders as
-    that presence test. A count of a property counts rows."""
-    function = agg.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return False
-    counted = function.arguments[0]
-    if not isinstance(counted, BuildConcept):
-        return False
-    if isinstance(counted.lineage, BuildFilterItem) and isinstance(
-        counted.lineage.content, BuildConcept
-    ):
-        counted = counted.lineage.content
-    if counted.purpose != Purpose.KEY:
-        return False
+def _reads_one_value_per_group(
+    cte: "CTE | UnionCTE", agg: BuildAggregateWrapper
+) -> bool:
     keys = {a for k in cte.group_concepts for a in k.equivalent_addresses}
-    return bool(counted.equivalent_addresses & keys)
+    return reads_one_value_per_group(agg, keys)
 
 
 def _aggregate_over_rollup(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
@@ -1948,9 +1935,12 @@ class BaseDialect:
                         or _aggregates_a_constant(c.lineage.function)
                     ):
                         rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
-                    elif _counts_a_group_key(cte, c.lineage):
-                        present = self.FUNCTION_MAP[FunctionType.MAX](args, [])
-                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator]([present], [])
+                    elif _reads_one_value_per_group(cte, c.lineage):
+                        # the input grain is the group's: its one row's value
+                        values = [
+                            self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args
+                        ]
+                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](values, [])
                     else:
                         rval = self.FUNCTION_MAP[operator](args, [])
                 elif _aggregate_collapse_safe(cte, c.lineage):
