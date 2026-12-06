@@ -5328,7 +5328,8 @@ election, not the padded fallback.
         green. The rest (the oracle spellings, expressions and filter-sweep
         laws, a gate's CTE order in `test_statement_wide_gate_beside_a_region`)
         is `-n 3` column and CTE order.
-      - Suite: SUITE_PLACEHOLDER
+      - Suite: 61,040 passed; the 17 failures are `main`'s credential-bound
+        BigQuery, Snowflake and GCS tests.
 
 ## Gate used
 
