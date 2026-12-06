@@ -2183,8 +2183,6 @@ class _PlacementScope:
     attrs_by_address: dict[str, ConceptAttrs]
     group_own_keys: dict[str, set[str]]
     group_relatable: dict[str, set[str]]
-    # a rowset boundary's relation keys it does not list (`_rowset_relation_keys`)
-    rowset_relatable: dict[str, set[str]]
     pin_sealed_relatable: dict[str, set[str]]
     existence_set_producers: set[str]
     subset_sources: set[str]
@@ -2272,7 +2270,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
 
 
 def _group_in_active_relation(
-    gid: str, scope: _PlacementScope, reads_pin: bool, rowset_keys: bool = False
+    gid: str, scope: _PlacementScope, reads_pin: bool
 ) -> bool:
     """True when ``gid`` is one SIDE of a scoped relation whose mate lives
     in a DIFFERENT group of THIS graph, i.e. the completion merge that
@@ -2336,11 +2334,6 @@ def _group_in_active_relation(
         if reads_pin
         else scope.group_relatable | scope.pin_sealed_relatable
     )
-    if rowset_keys:
-        group_relatable = {
-            g: keys | scope.rowset_relatable.get(g, set())
-            for g, keys in group_relatable.items()
-        }
     # nor does a sibling aggregate over those same joined rows: FINAL pairs two
     # completed relations, padding neither side's rows
     return any(
@@ -2400,14 +2393,10 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     # renders at the final select); filtering one boundary by its own
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
     reads_pin = scope.reads_pin(row_inputs)
-    # a boundary relates through its rowset's join keys for an atom FINAL
-    # reads as joined rows: one rejecting NULL, or any under `union`. Under
-    # `subset` FINAL re-joins the side, padded, and a NULL test passes (54051).
-    rowset_keys = bool(padding_disjuncts(atom)) or _coalescing_scope(scope)
     active_relation_hosts = {
         gid
         for gid in candidates
-        if _group_in_active_relation(gid, scope, reads_pin, rowset_keys)
+        if _group_in_active_relation(gid, scope, reads_pin)
         or scope.rowset_boundary_deferred(gid)
     }
     # A flagged NON-rowset host (a FINAL contributor that is one side
@@ -2497,17 +2486,15 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # padding (767), and elsewhere it costs FINAL a join
             rejects_null = bool(padding_disjuncts(atom))
             # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
-            # `t`'s unfiltered rows beside `r.big = true` too. An atom reading
-            # the coalesced axis reads one side's padding there (4920, 50292).
+            # `t`'s unfiltered rows beside `r.big = true` too. A presence probe
+            # reads one side's padding there (4920, 50292).
             boundaries = dropped_hosts + [
                 g
                 for g in group_graph
                 if g in buckets
                 and g not in dropped_hosts
                 and buckets[g].derivation == Derivation.ROWSET
-                and not _reads_post_merge_axis(
-                    row_inputs, scope.scoped_join_member_addresses
-                )
+                and not any(is_presence_probe(a) for a in row_inputs)
             ]
             # FINAL shows a rowset's column past every barrier: the atom must
             # reach it, holding on NULL or not (where FINAL's rows are joined)
@@ -2935,7 +2922,6 @@ def plan_condition_placements(
         attrs_by_address.setdefault(ca.address, ca)
     group_own_keys: dict[str, set[str]] = {}
     group_relatable: dict[str, set[str]] = {}
-    rowset_relatable: dict[str, set[str]] = {}
     for gid, members in group_members.items():
         own = set(members)
         relatable = set(members)
@@ -2945,8 +2931,7 @@ def plan_condition_placements(
                 own |= set(member_attrs.keys)
                 relatable |= set(member_attrs.keys) | set(member_attrs.pseudonyms)
         group_own_keys[gid] = own
-        group_relatable[gid] = relatable
-        rowset_relatable[gid] = _rowset_relation_keys(
+        group_relatable[gid] = relatable | _rowset_relation_keys(
             members, buckets[gid], attrs_by_address, environment
         )
     # Every concept that is the RHS set of some membership (`x in <set>`) in this
@@ -3008,7 +2993,6 @@ def plan_condition_placements(
         attrs_by_address=attrs_by_address,
         group_own_keys=group_own_keys,
         group_relatable=group_relatable,
-        rowset_relatable=rowset_relatable,
         pin_sealed_relatable=_pin_sealed_relatable(
             buckets, group_members, attrs_by_address, lineage_ancestors_graph
         ),
