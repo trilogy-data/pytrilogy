@@ -580,9 +580,7 @@ class MergeNode(StrategyNode):
                 if self.host_stitch:
                     in_play = self.span_scope.keyspace.in_play_spans
                     licensed_outputs = {
-                        c.address
-                        for c in self.output_concepts
-                        if c.address in in_play
+                        c.address for c in self.output_concepts if c.address in in_play
                     }
                     host_grain = licensed_outputs or set(grain.components)
                 # Domains this node emits: visible outputs and the grain,
