@@ -315,6 +315,7 @@ class GroupNode(StrategyNode):
             hidden_concepts=self.hidden_concepts,
             condition=self.conditions,
             ordering=self.ordering,
+            at_grain_aggregates=self.at_grain_aggregates,
             distinct_counts=self.distinct_counts
             | repeated_counts(
                 self.output_concepts,

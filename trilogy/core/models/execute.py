@@ -329,6 +329,8 @@ class CTE:
     zero_filled: frozenset[str] = frozenset()
     # See `QueryDatasource.distinct_counts`.
     distinct_counts: frozenset[str] = frozenset()
+    # See `QueryDatasource.at_grain_aggregates`.
+    at_grain_aggregates: frozenset[str] = frozenset()
     # See `QueryDatasource.partial_sources`.
     partial_sources: dict[str, BuildConcept] = field(default_factory=dict)
     # See `QueryDatasource.grouping_sets`.
@@ -565,6 +567,7 @@ class CTE:
         self.zero_filled = self.zero_filled | other.zero_filled
         self.collapsed_filters = self.collapsed | other.collapsed
         self.distinct_counts = self.distinct_counts | other.distinct_counts
+        self.at_grain_aggregates = self.at_grain_aggregates | other.at_grain_aggregates
         self.partial_sources = {**self.partial_sources, **other.partial_sources}
         self.hidden_concepts = mutually_hidden
         self.existence_source_map = {
@@ -1807,6 +1810,10 @@ class QueryDatasource:
     # the concept is never rewritten and a consumer re-deriving it here renders
     # it the same way. Not identity.
     distinct_counts: frozenset[str] = frozenset()
+    # Aggregate outputs whose input grain is this source's group grain: one
+    # input row per group, repeated by a join below. Each renders as that row's
+    # value (its single-row form over MAX of its arguments) instead of a dedup.
+    at_grain_aggregates: frozenset[str] = frozenset()
     # Each rollup output this source re-aggregates from a parent's column
     # under another address: the finer partial of the same aggregate the
     # statement also demands (`aggregate_rollup.elect_partials`), where a
@@ -2136,6 +2143,7 @@ class QueryDatasource:
             region_zero_filled=self.region_zero_filled | other.region_zero_filled,
             zero_filled=self.zero_filled | other.zero_filled,
             distinct_counts=self.distinct_counts | other.distinct_counts,
+            at_grain_aggregates=self.at_grain_aggregates | other.at_grain_aggregates,
             partial_sources={**self.partial_sources, **other.partial_sources},
             region_spans=self.region_spans | other.region_spans,
             grouping_sets=self.grouping_sets,

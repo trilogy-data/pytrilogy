@@ -48,7 +48,9 @@ from trilogy.core.processing.discovery_utility import (
     _output_is_rootless,
     _scalar_rooted,
 )
-from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
+from trilogy.core.processing.node_generators.presence_probe import (
+    is_presence_probe,
+)
 
 from .concept_graph import computed_origin_relation_members
 from .constants import (
@@ -1779,6 +1781,34 @@ def _siblings_keyed_by_rows(
     return all(shown - computed <= bucket.grain_components for bucket in aggregates)
 
 
+def _null_holds_at_final(scope: "_PlacementScope") -> bool:
+    """An atom holding on NULL reads FINAL's rows as the joined rows only
+    under a coalescing (`union`) relation: a `subset` relation's FINAL
+    re-joins the side it narrowed away, padded."""
+    return scope.scoped_join_member_addresses <= (
+        scope.environment.domain_graph.coalescing_relation_members()
+    )
+
+
+def _shown_past_barriers(
+    barriers: tuple[str, ...],
+    shown: set[str],
+    hosts: list[str],
+    buckets: dict[str, GroupBucket],
+    keys: frozenset[str],
+) -> bool:
+    """A shown column of a rowset no barrier computes or groups by: FINAL
+    reads it off rows no barrier filtered (`r.v1` beside `max(r.v0)` by the
+    join key)."""
+    rows = {a for h in hosts if h in buckets for a in buckets[h].primary_members}
+    covered = set(keys)
+    for gid in barriers:
+        covered |= set(buckets[gid].primary_members) | set(
+            buckets[gid].grain_components
+        )
+    return bool(shown & rows - covered)
+
+
 def _reaches_final_past(
     barriers: tuple[str, ...], hosts: list[str], group_graph: nx.DiGraph
 ) -> bool:
@@ -2383,8 +2413,20 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # decided past the first barrier alone, as before its siblings were
             # hosted: reapplied at FINAL a relation key reads one side's
             # padding (767), and elsewhere it costs FINAL a join
+            rejects_null = bool(padding_disjuncts(atom))
+            # FINAL shows a rowset's column past every barrier: the atom must
+            # reach it, holding on NULL or not (where FINAL's rows are joined)
+            shown_past = _shown_past_barriers(
+                barriers,
+                shown,
+                dropped_hosts,
+                buckets,
+                scope.scoped_join_member_addresses,
+            ) and (rejects_null or _null_holds_at_final(scope))
             past = (
-                (
+                shown_past
+                or rejects_null
+                and (
                     _is_global(buckets[barriers[0]])
                     and row_inputs <= scope.scoped_join_member_addresses
                     and _siblings_keyed_by_rows(
@@ -2394,16 +2436,14 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                         barriers[:1], group_graph, buckets
                     )
                 )
-                and bool(padding_disjuncts(atom))
-                and _reaches_final_past(
-                    barriers,
-                    [
-                        h
-                        for h in dropped_hosts
-                        if h in buckets and shown & set(buckets[h].primary_members)
-                    ],
-                    group_graph,
-                )
+            ) and _reaches_final_past(
+                barriers,
+                [
+                    h
+                    for h in dropped_hosts
+                    if h in buckets and shown & set(buckets[h].primary_members)
+                ],
+                group_graph,
             )
             return [
                 ConditionPlacement(

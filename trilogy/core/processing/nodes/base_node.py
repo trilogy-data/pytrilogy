@@ -402,6 +402,9 @@ class StrategyNode:
     # COUNT outputs an aggregate node renders DISTINCT
     # (`QueryDatasource.distinct_counts`); copies keep it.
     distinct_counts: frozenset[str] = frozenset()
+    # aggregate outputs whose input grain is the group's own
+    # (`QueryDatasource.at_grain_aggregates`); copies keep it.
+    at_grain_aggregates: frozenset[str] = frozenset()
     # Each rollup output re-aggregated from a parent's partial under another
     # address (`QueryDatasource.partial_sources`); copies keep it.
     partial_sources: Mapping[str, BuildConcept] = MappingProxyType({})
@@ -812,6 +815,7 @@ class StrategyNode:
         node.region_spans = self.region_spans
         node.origin_group = self.origin_group
         node.distinct_counts = self.distinct_counts
+        node.at_grain_aggregates = self.at_grain_aggregates
         node.partial_sources = self.partial_sources
         node.grouped_at_source = self.grouped_at_source
         return node
