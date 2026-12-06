@@ -32,14 +32,13 @@ Extent routing is now a decision, taken once, before any node is built.
    attributes. A `~` FK that only shows up as a join axis, or a `~` on a source
    the statement never needs, puts nothing in play, so the election returns
    empty and the whole mechanism is inert (the common case: TPC-DS and TPC-H
-   rarely demand one). A span only a base-region completion pads
-   (`Keyspace.base_only_completes`: `returns` beside `lines`, kept by no
-   extension region) is not elected either: a row its padding keeps is a row
-   of the complete source, which every branch already holds, so each branch
-   pads it and nothing is manufactured twice. A region kept only by a
-   completion is still elected: its owner keeps the other branches' joins on
+   rarely demand one). A span only a base-region completion pads (`returns`
+   beside `lines`, kept by no extension region) is elected as any other:
+   seam 56 of the audit left it unowned, padded in each branch, and seam 71
+   measured that electing it moves no plan. A region kept only by a
+   completion is elected too: its owner keeps the other branches' joins on
    solid keys, and padding it everywhere grows about 40 plans by a CTE and a
-   join (seam 56 of the audit).
+   join (seam 56).
 2. **Who owns each span.** No rank: each rule below names one group or
    none, and nothing counts or compares (seam 66 of the audit).
    A span kept only by a completion (`Keyspace.completion_kept_spans`) is
