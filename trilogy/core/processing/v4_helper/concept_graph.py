@@ -2163,13 +2163,18 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         upstream_addrs = {u.address for u in upstreams}
         scoped = _statement_scoped_relation_members(environment)
         # Under a `union join` every side null-extends, so a NULL-absorbing
-        # scalar reads the axis from each side: the merge pads below it.
-        coalescing = (
-            environment.domain_graph.coalescing_relation_members()
-            if null_sensitive(concept)
-            else frozenset()
+        # scalar, or one reading a member (the coalesced axis: `upper(r.k)`
+        # on a row of `t` alone; a presence probe reads its own side's),
+        # reads the axis from each side.
+        coalescing = environment.domain_graph.coalescing_relation_members()
+        reads = (
+            set()
+            if is_presence_probe(concept.address)
+            else {c.address for c in concept.concept_arguments} & coalescing
         )
-        for addr in sorted(out_grain & scoped):
+        if not null_sensitive(concept) and not reads:
+            coalescing = frozenset()
+        for addr in sorted((out_grain | reads) & scoped):
             if not _relation_crosses_row_shape_barrier(addr, environment):
                 continue
             relation = {addr} | (

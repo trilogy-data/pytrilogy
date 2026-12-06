@@ -382,14 +382,24 @@ def _cap_lookup_joins(
 
 
 def _cap_gate_joins(
-    joins: list[SourceJoin | UnnestJoin], gates: Collection[str]
+    joins: list[SourceJoin | UnnestJoin],
+    gates: Collection[str],
+    coalescing: Collection[str] = frozenset(),
 ) -> None:
     """A WHERE aggregate's own group read beside the statement's rows keeps no
     row of its own: its groups are every row's, never the rows the WHERE kept,
     and a restated gate that holds on NULL passes its padding
-    (`Filters.gate_group_keeps_no_row`)."""
+    (`Filters.gate_group_keeps_no_row`). One paired across a `union join`
+    is keyed by its side's member: its groups are that side's rows of the
+    join (`Rowsets.side_gate_keeps_its_side`)."""
     for join in joins:
         if not isinstance(join, Join) or join.right.identifier not in gates:
+            continue
+        if any(
+            p.left.address != p.right.address
+            and {p.left.address, p.right.address} <= set(coalescing)
+            for p in join.pairs or []
+        ):
             continue
         if join.join_type == JoinType.RIGHT_OUTER:
             join.join_type = JoinType.INNER
@@ -1129,7 +1139,11 @@ class MergeNode(StrategyNode):
             f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
         )
         _cap_lookup_joins(joins, lookup_keys - row_keys)
-        _cap_gate_joins(joins, gate_keys - {k for k in row_keys if k not in gate_keys})
+        _cap_gate_joins(
+            joins,
+            gate_keys - {k for k in row_keys if k not in gate_keys},
+            self.environment.domain_graph.coalescing_relation_members(),
+        )
         if self.planned_join_types is not None:
             keep_planned_join_types(
                 joins,

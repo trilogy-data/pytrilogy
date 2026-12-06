@@ -1781,13 +1781,16 @@ def _siblings_keyed_by_rows(
     return all(shown - computed <= bucket.grain_components for bucket in aggregates)
 
 
-def _null_holds_at_final(scope: "_PlacementScope") -> bool:
-    """An atom holding on NULL reads FINAL's rows as the joined rows only
-    under a coalescing (`union`) relation: a `subset` relation's FINAL
-    re-joins the side it narrowed away, padded."""
-    return scope.scoped_join_member_addresses <= (
-        scope.environment.domain_graph.coalescing_relation_members()
-    )
+def _null_holds_at_final(scope: "_PlacementScope", row_inputs: set[str]) -> bool:
+    """An atom holding on NULL reads FINAL's rows as the joined rows under a
+    coalescing (`union`) relation. A `subset` relation's FINAL re-joins the
+    side it narrowed away, padded; its superset key is the joined key there,
+    so an atom over that key alone reads them too."""
+    graph = scope.environment.domain_graph
+    if scope.scoped_join_member_addresses <= graph.coalescing_relation_members():
+        return True
+    supersets = {a for anchors in graph.declared_subset_anchors().values() for a in anchors}
+    return bool(row_inputs) and row_inputs <= supersets
 
 
 def _shown_past_barriers(
@@ -1801,12 +1804,18 @@ def _shown_past_barriers(
     reads it off rows no barrier filtered (`r.v1` beside `max(r.v0)` by the
     join key)."""
     rows = {a for h in hosts if h in buckets for a in buckets[h].primary_members}
+    return bool(shown & rows - _barrier_columns(barriers, buckets, keys))
+
+
+def _barrier_columns(
+    barriers: tuple[str, ...], buckets: dict[str, GroupBucket], keys: frozenset[str]
+) -> set[str]:
     covered = set(keys)
     for gid in barriers:
         covered |= set(buckets[gid].primary_members) | set(
             buckets[gid].grain_components
         )
-    return bool(shown & rows - covered)
+    return covered
 
 
 def _reaches_final_past(
@@ -2404,7 +2413,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # -> `CASE WHEN x IS NOT NULL THEN 1 ELSE 0`) and silently
         # under-counting. The barrier group is where both probes
         # still exist as raw columns, pre-aggregation: host there.
-        if (dropped_rowset_host or not candidates) and barriers:
+        if (
+            dropped_rowset_host or not candidates or set(candidates) <= set(barriers)
+        ) and barriers:
             # a boundary showing an output that reaches FINAL past the barrier
             # (two joined rowsets beside a `by *` total over them) brings FINAL
             # rows the barrier never filtered. FINAL reads NULL where the plan
@@ -2414,18 +2425,33 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # hosted: reapplied at FINAL a relation key reads one side's
             # padding (767), and elsewhere it costs FINAL a join
             rejects_null = bool(padding_disjuncts(atom))
+            # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
+            # `t`'s unfiltered rows beside `r.big = true` too
+            boundaries = dropped_hosts + [
+                g
+                for g in group_graph
+                if g in buckets
+                and g not in dropped_hosts
+                and buckets[g].derivation == Derivation.ROWSET
+            ]
             # FINAL shows a rowset's column past every barrier: the atom must
             # reach it, holding on NULL or not (where FINAL's rows are joined)
             shown_past = _shown_past_barriers(
                 barriers,
                 shown,
-                dropped_hosts,
+                boundaries,
                 buckets,
                 scope.scoped_join_member_addresses,
-            ) and (rejects_null or _null_holds_at_final(scope))
+            ) and (rejects_null or _null_holds_at_final(scope, row_inputs))
+            # every shown column off a barrier: FINAL reads only filtered rows
+            # (re-read there, `r.k` is `r`'s own key, not the joined one)
+            from_barriers = shown <= _barrier_columns(
+                barriers, buckets, scope.scoped_join_member_addresses
+            )
             past = (
                 shown_past
                 or rejects_null
+                and not from_barriers
                 and (
                     _is_global(buckets[barriers[0]])
                     and row_inputs <= scope.scoped_join_member_addresses
@@ -2440,7 +2466,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 barriers,
                 [
                     h
-                    for h in dropped_hosts
+                    for h in boundaries
                     if h in buckets and shown & set(buckets[h].primary_members)
                 ],
                 group_graph,
