@@ -309,6 +309,8 @@ election, not the padded fallback.
      extension row carries; the election supplies only the spans a domain
      holds. It also closed seed 526: a split aggregate builds its
      peer-bound region.
+   - **Seam 69 narrowed seam 68's region to the defect's shape**, which
+     takes back the 45 plans it grew.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5246,6 +5248,41 @@ election, not the padded fallback.
         shorter. Every row oracle stays green: the region costs the plan its
         domain feed where the data happen to hold no unaircrafted model,
         which the planner cannot tell from the bindings.
+
+69. **Seam 68's split-aggregate region, narrowed to the defect's shape
+    (landed; seam 1's fifteenth measured slice).**
+    - **The premise.** Seam 68 built a peer-bound region wherever one
+      aggregate's arguments are held on the row and another's are not. That
+      closed seed 526, but it also built the region in the 45 dimension-chain
+      plans whose base plan was already right, and grew each of them by the
+      region's domain feed.
+    - **The defect's shape.** Each aggregate's input pads its own copy of
+      the row only where the held aggregate reaches a key the statement pairs
+      them on, absent on the row, without the other's rows: `tail_num` off
+      the aircraft beside `count(id)` over the flights. FINAL then pairs the
+      two copies' padded NULLs with `=`. Two other cases need no region:
+      - Paired only on keys the row holds (`model_name`), the copies meet on
+        the row's own value.
+      - Paired on a key only the other's rows reach (`carrier_name`, through
+        the flights), both aggregates read one padded stream and FINAL pairs
+        null-safely.
+    - **The rule.** `_split_aggregates` keeps seam 68's test and adds both
+      conditions. The paired key must be absent on the row, and it must be
+      reached from the row through sources carrying none of the other
+      aggregate's argument entities (`_reached_without`). The keyspace tests
+      pin both sides: a region where the select pairs on `tail_num`, none
+      where it pairs only on `model_maker`.
+    - **What it moves** (against `main` with seam 68 and the joins
+      formalization):
+      - Suite: 61,040 passed, 0 failed.
+      - Fuzzer: 540/540. Corpus (206 statements): 0 moved.
+      - Suite capture: `-n 4` on both trees, then the moved files
+        single-process on both. 42 plans move, all in
+        `test_dimension_chain_oracle_laws`, and none grows: 39 have fewer
+        CTEs, 28 fewer joins, and all 42 are shorter.
+      - Against the tree before seam 68, with this gate off, only seed 526's
+        three variants grow, by the one CTE the fix needs. 16 plans lose
+        CTEs, and 4 trade a CTE for a join.
 
 ## Gate used
 

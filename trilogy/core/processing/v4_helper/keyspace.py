@@ -933,6 +933,12 @@ def build_keyspace(
     )
     base_sources = witnesses.get(entities, [])
     peer_bound = facts.peer_bound
+    # the row keys the statement's sides pair on
+    paired = frozenset(
+        c.address
+        for c in mandatory_list
+        if c.address in declared and declared[c.address][1] != Derivation.AGGREGATE
+    )
     # a coalescing relation's member is valued on every row, from whichever
     # side the row has
     coalesced = environment.domain_graph.coalescing_relation_members()
@@ -958,7 +964,9 @@ def build_keyspace(
         peers = (
             peer_bound
             if _absent_grouping(full, declared, keys_by_address)
-            or _split_aggregates(full, declared, keys_by_address, environment)
+            or _split_aggregates(
+                full, declared, keys_by_address, paired, facts, environment
+            )
             else frozenset()
         )
         spans_by_witness = {
@@ -1055,24 +1063,61 @@ def _split_aggregates(
     present: frozenset[str],
     declared: dict[str, _Declared],
     keys_by_address: dict[str, frozenset[str]],
+    paired: frozenset[str],
+    facts: ModelFacts,
     environment: BuildEnvironment,
 ) -> bool:
     """One aggregate's arguments are all held on a row holding only `present`
     (`max(seats)` on a model no aircraft flies) and another's are not
-    (`count(id)`): without a region each aggregate's input pads its own copy
-    of the row, and nothing pairs the copies back."""
-    held = {
-        all(
-            keys_by_address.get(a.address, frozenset()) <= present
-            for a in concept.lineage.function.concept_arguments
+    (`count(id)`), and the first reaches a key the statement pairs them on,
+    absent there, without the other's rows (`tail_num`, off the aircraft):
+    each aggregate's input then pads its own copy of the row, and the
+    copies' NULL keys never pair. A key only the other's rows reach
+    (`carrier_name`, through the flights) puts both on one padded stream,
+    and a key the row holds (`model_name`) pairs the copies itself."""
+    held: frozenset[str] = frozenset()
+    absent: frozenset[str] = frozenset()
+    for address, (_, derivation, _) in declared.items():
+        concept = environment.concepts.get(address)
+        if derivation != Derivation.AGGREGATE or not (
+            concept and isinstance(concept.lineage, BuildAggregateWrapper)
+        ):
+            continue
+        keys = frozenset().union(
+            *(
+                keys_by_address.get(a.address, frozenset())
+                for a in concept.lineage.function.concept_arguments
+            )
         )
-        for address, (_, derivation, _) in declared.items()
-        if derivation == Derivation.AGGREGATE
-        and (concept := environment.concepts.get(address)) is not None
-        and isinstance(concept.lineage, BuildAggregateWrapper)
-        and concept.lineage.function.concept_arguments
-    }
-    return held == {True, False}
+        if keys and keys <= present:
+            held |= keys
+        elif keys:
+            absent |= keys - present
+    if not (held and absent):
+        return False
+    reached = _reached_without(present, absent, facts)
+    return any(
+        (keys := keys_by_address.get(a, frozenset()))
+        and not keys <= present
+        and keys <= reached
+        for a in paired
+    )
+
+
+def _reached_without(
+    present: frozenset[str], excluded: frozenset[str], facts: ModelFacts
+) -> frozenset[str]:
+    """What rows holding `present` reach through sources carrying none of
+    `excluded`."""
+    columns = [
+        frozenset(s.carried) for s in facts.sources if not excluded & s.carried.keys()
+    ]
+    reached = set(present)
+    for component in overlap_components(columns):
+        members = frozenset().union(*(columns[i] for i in component))
+        if members & present:
+            reached |= members
+    return frozenset(reached)
 
 
 def _arm_keys(

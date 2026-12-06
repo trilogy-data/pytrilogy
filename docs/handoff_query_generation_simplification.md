@@ -532,9 +532,12 @@ What is left of seam 1:
   aggregates split on it (`keyspace._split_aggregates`: one's arguments held
   on the row, another's not). Seam 62's FINAL definedness test was not
   needed, and the seed-220 pin seam 63 traced to a re-anchored row stream
-  passes since seams 63-67. It grows 45 dimension-chain plans by the
-  region's domain feed (13 shrink), rows green: the lead is a cheaper feed
-  where the region is built only for a split aggregate.
+  passes since seams 63-67. Seam 69 narrowed the gate to the defect's
+  shape: the region is built only where the aggregates pair on a key absent
+  on the row that the held aggregate reaches without the other's rows
+  (`tail_num` off the aircraft; `_reached_without`). Paired on a key the row
+  holds, or one only the flights reach, the base plan pairs the copies
+  already, and seam 68's region there only grew it (45 plans).
 - **Which extension rows show.** The new law asserts values, not presence:
   draws disagree on whether the unflown model's row shows beside a flight
   attribute (seed 78 drops it from `select carrier_name, model_name,

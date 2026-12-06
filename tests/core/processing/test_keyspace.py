@@ -792,10 +792,21 @@ def test_a_peer_bound_key_is_no_region_without_a_grouping():
 
 
 def test_a_peer_bound_key_is_a_region_beside_split_aggregates():
-    """`max(seats)` reads the model's row and `count(id)` does not: without a
-    region each aggregate's input pads its own copy of the model's row."""
+    """`max(seats)` reads the model's row and `count(id)` does not, and the
+    two pair on `tail_num`, absent there: without a region each aggregate's
+    input pads its own copy of the model's row, and the NULL tails never
+    pair."""
     keyspace = _keyspace(
-        PEER_MODELS, "select model_maker, count(id) as n, max(seats) as mx;"
+        PEER_MODELS, "select tail_num, count(id) as n, max(seats) as mx;"
     )
     (extension,) = _extensions(keyspace)
     assert extension.spans == frozenset({"local.model_code"})
+
+
+def test_split_aggregates_paired_on_the_models_own_value_need_no_region():
+    """Paired on `model_maker`, the padded copies meet on the model's own
+    value: the plan keeps its shape."""
+    keyspace = _keyspace(
+        PEER_MODELS, "select model_maker, count(id) as n, max(seats) as mx;"
+    )
+    assert not _extensions(keyspace)
