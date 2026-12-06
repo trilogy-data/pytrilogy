@@ -64,7 +64,7 @@ def test_the_first_exposer_reading_every_source_owns_the_span(
     assert rows == [(3, None, None)]
     span = "local.bucket"
     assert span in ownership.met
-    owner = ownership.owner_by_span[span]
+    owner = ownership.sinks[span]
     sources = {
         g for g in _exposers(span, attrs) if attrs[g].derivation == Derivation.ROOT
     }
@@ -76,7 +76,7 @@ def test_the_first_exposer_reading_every_source_owns_the_span(
         if attrs[g].derivation == Derivation.AGGREGATE
         and not attrs[g].depth_label.name.endswith("1")
     ]
-    assert span not in ownership.permitted_for(total)
+    assert span not in ownership.extends(total, graph)
 
 
 def test_sources_nothing_reads_together_leave_the_span_unowned(
@@ -85,7 +85,7 @@ def test_sources_nothing_reads_together_leave_the_span_unowned(
     """`avg(customer_id) by *` is the WHERE's own scan, which nothing on the
     statement's row stream reads. The two streams each pad the orderless
     customer, so the span has no owner and neither is suppressed."""
-    (ownership, _, attrs), rows = _elect(
+    (ownership, graph, attrs), rows = _elect(
         CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY,
         "where customer_id >= avg(customer_id) by * and order_id is null"
         " select name, count(customer_id) as n;",
@@ -97,4 +97,4 @@ def test_sources_nothing_reads_together_leave_the_span_unowned(
     assert span not in ownership.spans
     reasons = {attrs[g].reason for g in _exposers(span, attrs)}
     assert {RootReason.ROW_STREAM, RootReason.CONDITION} <= reasons
-    assert all(not ownership.suppressed_for(g) for g in _exposers(span, attrs))
+    assert all(not ownership.suppressed_for(g, graph) for g in _exposers(span, attrs))

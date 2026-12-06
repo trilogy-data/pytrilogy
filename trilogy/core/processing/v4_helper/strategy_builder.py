@@ -3988,12 +3988,12 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
 
 
 def _group_span_scope(
-    scope: SpanScope, ownership: ExtentOwnership, gid: str, group: GroupAttrs
+    scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
 ) -> SpanScope:
     absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        extent_free=ownership.suppressed_for(gid) | scope.owned | absent,
+        extent_free=suppressed | scope.owned | absent,
         absent=absent,
     )
 
@@ -7002,7 +7002,7 @@ def _resourced_root_contributor(
     projection_grain: frozenset[str],
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
-    ownership: ExtentOwnership,
+    suppressed: frozenset[str],
     root_request: RootRequest,
     graph: ReferenceGraph,
     history: V4History,
@@ -7051,7 +7051,7 @@ def _resourced_root_contributor(
     # FINAL's scope.
     scope = environment.span_scope
     if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, ownership, gid, attrs[gid])
+        scope = _group_span_scope(scope, suppressed, attrs[gid])
     with under_span_scope(environment, scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
@@ -7751,7 +7751,7 @@ def _assemble_final_node(
             final_merge_grain | carry,
             attrs,
             environment,
-            ownership,
+            ownership.suppressed_for(gid, group_graph),
             root_requests[gid],
             graph,
             history,
@@ -9428,7 +9428,9 @@ def build_strategy_node(
             (
                 _final_span_scope(plan_scope)
                 if a.extent_spans
-                else _group_span_scope(plan_scope, ownership, gid, a)
+                else _group_span_scope(
+                    plan_scope, ownership.suppressed_for(gid, group_graph), a
+                )
             ),
         ):
             node = _build_group(gid, ctx)

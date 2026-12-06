@@ -110,43 +110,59 @@ class GroupInputContract:
 
 @dataclass(frozen=True)
 class ExtentOwnership:
-    """Which group manufactures the extension rows of each ``~``-licensed span.
+    """Where the extension rows of each ``~``-licensed span come from.
 
     Elected on the group graph before any node is built (see
     ``extent_ownership.elect_extent_owners``) and carried on the FINAL sink's
-    attrs, because extent routing is a statement-level decision: exactly one
-    group per span carries that dimension's unmatched members, its ancestors
-    may pad on the way there, and every other group joins on solid keys.
+    attrs, because extent routing is a statement-level decision. An owner is
+    one of two kinds, whose rows flow opposite ways. A holder (a region
+    domain, or the group a bucketless domain names) has the region's rows,
+    and its readers extend the span with them. A sink (where a completion's
+    partial source joins, or where its sources' copies meet) gathers the
+    copies its feeders pad on the way to it. Every other group joins on solid
+    keys. A span may have both: a domain's rows, and a region without one kept
+    apart on the same key (`returns` completing `lines` on the customer
+    domain's `order_id`).
     """
 
-    owner_by_span: dict[str, str] = field(default_factory=dict)
-    # gid -> spans that group may extend (it owns them, or an owner is downstream)
-    permitted: dict[str, frozenset[str]] = field(default_factory=dict)
+    holders: dict[str, str] = field(default_factory=dict)
+    sinks: dict[str, str] = field(default_factory=dict)
     # spans no group pads: a completion-kept span only lookups expose
     # (`extent_ownership._without_completion_lookups`)
     unpadded: frozenset[str] = frozenset()
-    # owners that hold a bucketless region domain's rows, which their readers
-    # carry too (`extent_ownership._region_leaves`)
+    # holders of a bucketless region domain's rows (`extent_ownership._region_leaves`)
     leaves: frozenset[str] = frozenset()
-    # completion-kept spans owned where their partial source joins, unranked
-    # (`extent_ownership._completion_owner`)
+    # sinks where a completion's partial source joins (`_completion_owner`);
+    # every other sink is where its ROOT exposers' copies meet (`_meet`)
     joined: frozenset[str] = frozenset()
-    # spans owned where the copies their ROOT exposers pad meet
-    # (`extent_ownership._meet`)
-    met: frozenset[str] = frozenset()
-    # elected spans no rule names one owner for: no group owns them, and
-    # each branch pads them
+    # elected spans no rule names one owner for: each branch pads them
     unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
-        return frozenset(self.owner_by_span) | self.unpadded
+        return frozenset(self.holders) | frozenset(self.sinks) | self.unpadded
 
-    def permitted_for(self, gid: str) -> frozenset[str]:
-        return self.permitted.get(gid, frozenset())
+    @property
+    def met(self) -> frozenset[str]:
+        return frozenset(self.sinks) - self.joined
 
-    def suppressed_for(self, gid: str) -> frozenset[str]:
-        return self.spans - self.permitted_for(gid)
+    def owner(self, span: str) -> str | None:
+        """The group the span's rows are read off: its holder, else its sink."""
+        return self.holders.get(span) or self.sinks.get(span)
+
+    def extends(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
+        """The spans `gid` pads: a holder's, at or past it; a sink's, at or
+        before it."""
+        upstream = nx.ancestors(group_graph, gid)
+        downstream = nx.descendants(group_graph, gid)
+        return frozenset(
+            span for span, h in self.holders.items() if h == gid or h in upstream
+        ) | frozenset(
+            span for span, s in self.sinks.items() if s == gid or s in downstream
+        )
+
+    def suppressed_for(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
+        return self.spans - self.extends(gid, group_graph)
 
 
 @dataclass
