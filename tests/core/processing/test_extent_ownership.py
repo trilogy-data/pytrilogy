@@ -7,8 +7,9 @@ and tests/engine/test_duckdb_partial_fk_field_report.
 """
 
 from tests.engine.test_duckdb_partial_fk_field_report import MODEL
-from tests.helpers.models import TWO_FAMILIES
+from tests.helpers.models import PARTIAL_PROPERTY_SOURCE, TWO_FAMILIES
 from tests.helpers.planning import plan
+from trilogy import Dialects, Environment
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 
 
@@ -34,17 +35,19 @@ def test_every_span_is_owned_by_its_region_domain():
         if attrs.extent_spans
     }
     assert len(domains) == 2
-    for span, owner in ownership.owner_by_span.items():
+    for span, owner in ownership.holders.items():
         assert domains[owner] == frozenset({span})
         assert span in info.group_attrs[owner].primary_members
-        assert ownership.suppressed_for(owner) == ownership.spans - {span}
+        assert ownership.suppressed_for(owner, info.group_graph) == ownership.spans - {
+            span
+        }
 
     others = [
         gid for gid in info.group_attrs if gid not in domains and gid != FINAL_NODE_ID
     ]
     assert others
     for gid in others:
-        assert ownership.suppressed_for(gid) == ownership.spans
+        assert ownership.suppressed_for(gid, info.group_graph) == ownership.spans
 
 
 def test_dimension_attribute_demands_its_key_span():
@@ -71,6 +74,22 @@ def test_span_reached_only_through_joins_is_owned_by_its_domain():
     info, ownership = _ownership(TWO_FAMILIES, "select state, brand;")
     assert ownership is not None
     assert ownership.spans == frozenset({"local.user_id", "local.product_id"})
-    for span, owner in ownership.owner_by_span.items():
+    for span, owner in ownership.holders.items():
         assert info.group_attrs[owner].extent_spans == frozenset({span})
         assert span in info.group_attrs[owner].carried_keys
+
+
+def test_a_base_region_completion_is_owned_where_its_sources_meet():
+    """`returns` completes `lines` on the base region alone: each line is a
+    row of `lines`, so the span is elected like any other and owned where its
+    sources meet, and every line shows once (seam 71)."""
+    query = "select order_id, item_id, ret_order;"
+    info, ownership = _ownership(PARTIAL_PROPERTY_SOURCE, query)
+    assert ownership is not None
+    (base,) = info.keyspace.regions
+    assert base.live_completes == ownership.met
+    env = Environment()
+    env.parse(PARTIAL_PROPERTY_SOURCE)
+    executor = Dialects.DUCK_DB.default_executor(environment=env)
+    rows = executor.execute_text(query)[-1].fetchall()
+    assert sorted(tuple(r) for r in rows) == [(1, 10, 1), (2, 10, None)]

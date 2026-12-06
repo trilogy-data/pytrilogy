@@ -32,14 +32,13 @@ Extent routing is now a decision, taken once, before any node is built.
    attributes. A `~` FK that only shows up as a join axis, or a `~` on a source
    the statement never needs, puts nothing in play, so the election returns
    empty and the whole mechanism is inert (the common case: TPC-DS and TPC-H
-   rarely demand one). A span only a base-region completion pads
-   (`Keyspace.base_only_completes`: `returns` beside `lines`, kept by no
-   extension region) is not elected either: a row its padding keeps is a row
-   of the complete source, which every branch already holds, so each branch
-   pads it and nothing is manufactured twice. A region kept only by a
-   completion is still elected: its owner keeps the other branches' joins on
+   rarely demand one). A span only a base-region completion pads (`returns`
+   beside `lines`, kept by no extension region) is elected as any other:
+   seam 56 of the audit left it unowned, padded in each branch, and seam 71
+   measured that electing it moves no plan. A region kept only by a
+   completion is elected too: its owner keeps the other branches' joins on
    solid keys, and padding it everywhere grows about 40 plans by a CTE and a
-   join (seam 56 of the audit).
+   join (seam 56).
 2. **Who owns each span.** No rank: each rule below names one group or
    none, and nothing counts or compares (seam 66 of the audit).
    A span kept only by a completion (`Keyspace.completion_kept_spans`) is
@@ -87,8 +86,15 @@ Extent routing is now a decision, taken once, before any node is built.
    owner and is padded nowhere (`ExtentOwnership.unpadded`). The exclusion is
    for completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
-3. **Who may pad.** The owner and its ancestors: the extension rows have to
-   reach the owner somehow. Every other group is **extent-free** for that span.
+3. **Who may pad.** That depends on the owner's kind, because rows flow
+   opposite ways through the two (`ExtentOwnership.extends`, seam 72 of the
+   audit). A **holder** (a region domain, or a leaf below) has the region's
+   rows, so the holder and its readers pad: its rows flow down to them. A
+   **sink** (a completion's join, or a meet) gathers padded copies, so the
+   sink and its feeders pad: their copies flow down to it. Every other group
+   is **extent-free** for that span. Seam 71 measured that neither half
+   stands for both: the owner's whole line for every owner grows about 20
+   plans, and ancestors alone lose rows.
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
@@ -102,11 +108,20 @@ BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
 a reader of the leaf where one holds it (seam 63 of the audit). No region has
 an OWN domain in one scope and a leaf in another since twins share their
 domain (seam 67 measured none); were one to, both would hold its rows and
-each one's readers may pad. RELATION and
-PADDED regions are elected by the rules above, and so is a domain's span that
-also pads where a region without a domain needs it (`padded_elsewhere`).
+each one's readers may pad. These are the holders (`ExtentOwnership.holders`).
+RELATION and PADDED regions are elected by the rules above, and so is a
+domain's span that also pads where a region without a domain needs it
+(`padded_elsewhere`). Such a span has a holder and a sink: two row sources on
+one key (`order_id`, the customer domain's span and the key `returns`
+completes `lines` on). The cover reads the holder's rows
+(`ExtentOwnership.owner`).
 
-The result rides on the FINAL sink's `GroupAttrs.extent_ownership`.
+The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
+group's build reads its extent-free set off it and the group graph
+(`suppressed_for`). A fold after the election rewires a folded group's
+readers onto its parents, which keeps every line between groups that stay:
+over the 19,738 extent-file tests, no build read a set other than the one the
+election would have stored.
 
 ## What extent-free means
 
@@ -179,18 +194,13 @@ value-completeness veto, with `deep_extent_free_spans` and
 
 ## Identity
 
-`QueryDatasource.extent_free_spans` is folded into `_compute_identifier`, for
-the same reason `limit` is: the same sources joined preserving a dimension's
-unmatched members and joined discarding them are different relations. Without
-it a d1 (WHERE-phase) scan and its d0 twin, routed differently because one sits
-on the path to the owner, collide under one CTE name and their join lists
-concatenate. The suffix is added only for spans some source actually binds `~`,
-so scans the routing cannot bite keep their names.
-
-It is deliberately NOT inherited by wrappers. A group or projection over a
-narrowed scan is narrowed too, and says so through its PARTIAL marks, but
-folding the inherited set into wrapper names splits CTEs that should stay
-shared (q29 grew by a third when it did).
+Extent routing is not part of a source's identity (seam 72 of the audit). It
+used to be (`QueryDatasource.extent_free_spans`, for the reason `limit` is):
+a scan routed to pad and its twin routed not to are different relations. They
+still are, but what differs is their joins, and a preserving join is identity
+on its own (`_preserving_`). Two sources the routing split with the same joins
+are one relation: dropping the stamp lets two groupings of one padded join
+share its CTE, and no row moves.
 
 ## One source of truth
 

@@ -1275,9 +1275,6 @@ def _inlined_by_every_reader(plan: _Plan, reads: _PlannedReads, gid: str) -> boo
         return False
     # the cheap set tests first: the reader checks below recurse, and copy the
     # group graph to judge a fold
-    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
-    if gid in ownership.owner_by_span.values():
-        return False
     final_reads = {c.address for c in reads.mandatory_list} | _row_argument_addresses(
         attrs[FINAL_NODE_ID].condition_atoms
     )
@@ -1371,9 +1368,6 @@ def _fold_into_readers(
     """Take `gid` out of the plan: its readers read its parents, and nothing
     else names it."""
     _read_parents_in_place(group_graph, group_edges, attrs, gid)
-    final = attrs[FINAL_NODE_ID]
-    if final.extent_ownership is not None:
-        final.extent_ownership.permitted.pop(gid, None)
     logger.info(f"[v4] {gid} is computed inline by its readers; not built")
     trace_group_graph(f"inlined {gid}", group_graph, group_edges, attrs)
 
@@ -3609,7 +3603,6 @@ def _fold_covered_contributors(
     environment: BuildEnvironment,
     needed: set[str],
     cover_nodes: set[int],
-    extent_owners: set[int],
     columns: list[set[str]],
     reads: list[frozenset[str]],
     absorbed: dict[int, list[StrategyNode]] | None = None,
@@ -3637,9 +3630,9 @@ def _fold_covered_contributors(
 
     - The contributor was elected to cover a mandatory concept. An axis-only
       contributor (`_add_partial_completion_contributors`) is deliberately
-      column-invisible
-      (the axis IS its contribution), and so is an elected extent owner, whose
-      contribution is the span's extension rows. Neither is ever folded.
+      column-invisible (the axis IS its contribution), and is never folded.
+      Nor is one holding a region's rows no survivor holds (`reads`), which
+      covers an extent owner.
     - Dropping it leaves the survivors no less connected: it may be the only
       parent bridging two siblings that share no axis with each other.
     - A surviving sibling renders every needed address it carries, no less
@@ -3659,8 +3652,6 @@ def _fold_covered_contributors(
         if visible[idx] & relation_members:
             continue
         if not _descends_from_any(parent, cover_nodes):
-            continue
-        if _descends_from_any(parent, extent_owners):
             continue
         live = [j for j in range(len(parents)) if j not in dropped]
         others = [j for j in live if j != idx]
@@ -3997,12 +3988,12 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
 
 
 def _group_span_scope(
-    scope: SpanScope, ownership: ExtentOwnership, gid: str, group: GroupAttrs
+    scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
 ) -> SpanScope:
     absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        extent_free=ownership.suppressed_for(gid) | scope.owned | absent,
+        extent_free=suppressed | scope.owned | absent,
         absent=absent,
     )
 
@@ -7023,7 +7014,7 @@ def _resourced_root_contributor(
     projection_grain: frozenset[str],
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
-    ownership: ExtentOwnership,
+    suppressed: frozenset[str],
     root_request: RootRequest,
     graph: ReferenceGraph,
     history: V4History,
@@ -7072,7 +7063,7 @@ def _resourced_root_contributor(
     # FINAL's scope.
     scope = environment.span_scope
     if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, ownership, gid, attrs[gid])
+        scope = _group_span_scope(scope, suppressed, attrs[gid])
     with under_span_scope(environment, scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
@@ -7772,7 +7763,7 @@ def _assemble_final_node(
             final_merge_grain | carry,
             attrs,
             environment,
-            ownership,
+            ownership.suppressed_for(gid, group_graph),
             root_requests[gid],
             graph,
             history,
@@ -7904,7 +7895,6 @@ def _assemble_final_node(
         environment,
         final_needed | filter_only_addrs | _final_gate_keys(attrs, environment),
         {id(built[gid]) for gid, concepts in per_group.items() if concepts},
-        {id(built[gid]) for gid in ownership.owner_by_span.values() if gid in built},
         [side_cols(p) for p in parents],
         _planned_region_reads(group_graph, attrs, parents, origin),
         covered,
@@ -9450,7 +9440,9 @@ def build_strategy_node(
             (
                 _final_span_scope(plan_scope)
                 if a.extent_spans
-                else _group_span_scope(plan_scope, ownership, gid, a)
+                else _group_span_scope(
+                    plan_scope, ownership.suppressed_for(gid, group_graph), a
+                )
             ),
         ):
             node = _build_group(gid, ctx)

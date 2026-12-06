@@ -59,7 +59,7 @@ def _install_election(path: str) -> None:
 
     def recording(group_graph_, attrs, keyspace, *args, **kwargs):
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
-        if result.owner_by_span:
+        if result.holders or result.sinks:
             domains = {g for g, a in attrs.items() if a.extent_spans}
             leaves = result.leaves
             with open(path, "a") as fh:
@@ -73,7 +73,10 @@ def _install_election(path: str) -> None:
                                     if owner in domains
                                     else "leaf" if owner in leaves else "elected"
                                 )
-                                for span, owner in result.owner_by_span.items()
+                                for span, owner in {
+                                    **result.sinks,
+                                    **result.holders,
+                                }.items()
                             },
                             "demanded": sorted(keyspace.output_demanded_spans),
                         }

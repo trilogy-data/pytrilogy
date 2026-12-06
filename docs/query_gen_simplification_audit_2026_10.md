@@ -311,6 +311,10 @@ election, not the padded fallback.
      peer-bound region.
    - **Seam 69 narrowed seam 68's region to the defect's shape**, which
      takes back the 45 plans it grew.
+   - **Seam 72 made the owner's kind the permission rule.** A holder's
+     readers extend and a sink's feeders do, read off the group graph, so
+     the stored `permitted` sets go; and extent routing leaves source
+     identity, so two groupings of one padded join share its CTE.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5330,6 +5334,138 @@ election, not the padded fallback.
         is `-n 3` column and CTE order.
       - Suite: 61,040 passed; the 17 failures are `main`'s credential-bound
         BigQuery, Snowflake and GCS tests.
+
+71. **The election's readers past the cover, and the merge's extent-free
+    reads, re-ablated (landed; seam 1's seventeenth measured slice, the
+    second plumbing harvest).**
+    - **The premise.** Seams 66 to 70 changed what the election decides and
+      what the merge reads off it, and seam 67's ablation map predates both.
+      Every remaining reader of `ExtentOwnership` past the scope, and every
+      read of `SpanScope.extent_free` below the group, was ablated alone over
+      the 205 test files naming extents, regions, padding, completions or
+      the derived-key and dimension-chain laws (19,122 tests, about five
+      minutes a run), each `-n 4` capture against the base, then the moved
+      files single-process on both trees.
+    - **Deleted (each alone: 0 failures, 0 plans).**
+      - The fold guard (`_inlined_by_every_reader` refused to fold an
+        elected owner). An owner's readers read its rows, and a fold leaves
+        them reading its parents in place.
+      - The contributor fold's owner set (`_fold_covered_contributors`'
+        `extent_owners`). The region-reads test beside it (a side holding a
+        region's rows no survivor holds is never folded) already keeps an
+        owner.
+      - `Keyspace.base_only_completes`. A span only a base-region completion
+        pads (`returns` beside `lines`) is elected as any other and owned
+        where its sources meet. Seam 56 left it unowned; electing it moves no
+        plan. `test_a_base_region_completion_is_owned_where_its_sources_meet`
+        pins the decision and its rows.
+      - `_fold_into_readers`' clearing of a folded group's permission. A
+        folded group is never built, so nothing reads its entry, and the
+        election's result is no longer mutated after it is taken.
+      - The merge's extent-free reads in join typing's inputs: hosting reads
+        the keyspace's in-play spans (`SpanScope.extendable` is deleted), and
+        the demanded domains drop only `unextended`. Seam 67 deleted the
+        coalesced-key proof's `- extent_free`; these were the other two of
+        the three ways `extendable` was read.
+    - **Kept, each failing alone** (the map for the next slice):
+      - The election's `relation_only` exclusion: clean over the extent
+        files, but outside them it loses a row in 2
+        `test_rowset_declared_join_pairing` tests (the superset customer
+        with no subset row, `('cat', 0)`). A key carried only to pair with a
+        rowset handle must not make its group an exposer. The extent file
+        set does not name rowset declared joins, so gate this slice with that
+        file too.
+      - FINAL's cover preference for the owner and a leaf's reader
+        (`final_cover`): 7 failures.
+      - The meet's exclusion of the span's domain (`_meet`): 7.
+      - `_region_leaves`: its 3 pins, as in seam 67.
+      - Source search's partial exclusion (`select_merge_node`, `excluding=`
+        the extent-free spans): 10. Network build's promotion
+        (`network_build`, `promoted=`): 16.
+      - The rowset generator's extent-free body spans (`rs_owned`, 14) and
+        handed-over handles (16, the seam 70 draws).
+      - Select-merge's promotion of the scan's partial nodes
+        (`select_merge_node`, `promoted`): rows green, but 104 plans move
+        (90 shorter or the same size, 14 larger, 11 of them by a CTE). A
+        plan-size question, not a harvest.
+    - **What did not work: one permission rule.** A domain's readers may
+      extend, a meet's ancestors may: the two halves of `permitted` point
+      opposite ways. Permitting the owner's whole line (ancestors and
+      descendants) for every owner fails only `test_a_lone_source_owns_the_span_it_pads`
+      and the lookup pin, but grows about 20 plans by a CTE and a join
+      (`test_rule_soundness_laws`, the class-value laws): a reader past the
+      meet re-pads rows the meet already holds. Permitting only ancestors
+      fails rows across the derived-key, padded-pairing and rowset laws (a
+      domain's readers are where its rows go). So a
+      row holder and a meet are different owners, and the asymmetry is the
+      model, not an artifact of the election.
+    - **What it moves.**
+      - Extent files, capture against the base: 0 plans (the `-n 4` moves,
+        re-captured single-process on both trees, are column and CTE order).
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - Suite: 61,043 passed; the 17 failures are `main`'s credential-bound
+        BigQuery, Snowflake and GCS tests. Suite capture `-n 4` on both
+        trees, then the 24 moved files outside the README's known movers
+        single-process on both (6,367 statements): 0 plans move.
+      - Fuzzer: 540/540.
+
+72. **The owner's kind is the permission rule, and extent routing leaves
+    source identity (landed; seam 1's eighteenth measured slice).**
+    - **The premise.** Seam 71 measured that the two halves of `permitted`
+      point opposite ways (a domain's readers extend, a meet's ancestors do)
+      and that neither rule alone serves both. The election wrote both into
+      one stored set per group, and a span that is both a domain's and a
+      meet's (`padded_elsewhere`) had its meet overwritten in `owner_by_span`
+      while the meet's ancestors kept their permission.
+    - **The rule.** `ExtentOwnership` names two kinds of owner. A holder (a
+      region domain, or the leaf a bucketless domain names) has the region's
+      rows, and it and its readers extend. A sink (a completion's join, or a
+      meet) gathers copies, and it and its feeders extend. `extends(gid,
+      group_graph)` reads that off the graph when the group is built, and
+      `suppressed_for` is the rest. `permitted`, `_permit`, `permitted_for`
+      and `owner_by_span` are deleted. The cover reads `owner(span)`, the
+      holder before the sink (as the overwrite did), and `met` is the sinks
+      `_completion_owner` did not name. A `padded_elsewhere` span now has
+      both owners on record.
+    - **Why the graph at build time gives the stored answer.** A fold after
+      the election rewires a folded group's readers onto its parents, which
+      keeps every ancestor line between groups that stay. Measured before
+      landing: the lazy rule beside the stored sets over the extent files
+      (19,738 tests) disagreed for no group.
+    - **Extent routing is not identity.** `QueryDatasource.extent_free_spans`
+      was in `_compute_identifier` (like `limit`), so two scans routed
+      differently never shared a CTE. What the routing changes is a join's
+      type, and a preserving join is identity on its own (`_preserving_`).
+      Dropped, two sources the routing split with the same joins are one
+      relation. The field had no other reader (the trace and the viewer
+      only), so it is deleted, and with it `include_extent`,
+      `_child_identifier` and the merge's `by_shape` fold, which matched
+      sources whose identifiers differed by the stamp alone (a shape now
+      starts with the identifier, so the fold matched nothing new).
+    - **What it moves.** The holder/sink rule alone: 0 plans over the extent
+      files (single-process re-capture of the `-n 4` moves). The identity:
+      the 9 moved files re-captured single-process on both trees move 73
+      plans, rows green, 63 of them dimension-chain laws and derived-key
+      domains. 21 lose two joins at the same CTEs. 20 add a CTE and lose one
+      or two joins: two groupings of one padded join (`cooperative` and
+      `cheerful` over flights, aircraft and models) read one shared join CTE
+      instead of each repeating it. 32 differ in CTE naming and order only.
+    - **Re-ablated after the identity change (each alone, rows green over
+      the extent files; all kept).**
+      - The domain read's widening of its solid parents' scope
+        (`extent_free | domain_spans` in the group build): 17
+        dimension-chain plans grow by two joins.
+      - An absent reader's solid-slice test (`absent - asked.scope.extent_free`
+        to `absent`): 68 plans move, 38 larger.
+      - Select-merge's promotion (`promoted`): most moves are smaller, but a
+        WHERE over a count beside its partial source gains a dedup CTE over
+        the join (`test_unmodelled_regions`, 3 statements), and 10
+        dimension-chain plans grow. Still a plan-size question.
+    - **Gate.**
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - Fuzzer: 540/540.
+      - Extent files (19,738 tests): green.
+      - SUITE_PLACEHOLDER
 
 ## Gate used
 

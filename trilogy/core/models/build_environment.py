@@ -154,15 +154,6 @@ class SpanScope:
     # group holds their rows
     absent: frozenset[str] = frozenset()
 
-    @property
-    def extendable(self) -> frozenset[str]:
-        """Spans a merge under this scope may pad extension rows for. A
-        merge reads it three ways: hosting takes it whole; a region domain
-        also drops `unextended` (nothing demands the region, join typing
-        only); the coalesced-key proof keeps only the spans whose extension
-        rows carry an output (`Keyspace.output_demanded_spans`)."""
-        return self.keyspace.in_play_spans - self.extent_free
-
     def held_on(self, address: str, spans: set[str] | frozenset[str]) -> bool:
         """`address` is one of `spans`, or an extension row of a region held
         elsewhere for one of them carries it: every span this group declines

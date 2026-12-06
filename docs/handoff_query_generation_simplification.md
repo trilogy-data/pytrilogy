@@ -53,8 +53,18 @@ region. Seam 70 took the election's last span set out of the merge's
 carried marks: a group declines a span either because another group holds
 its region's rows or because its own grouping's values are absent there
 (`SpanScope.absent`), and only the first carries. `held_elsewhere` and
-`ExtentOwnership.domain_spans` are gone. A set of verdicts exists to stop
-them being re-opened.
+`ExtentOwnership.domain_spans` are gone. Seam 71 re-ablated what reads the
+election past the scope and the extent-free set below it: the fold guard,
+the contributor fold's owner set, `base_only_completes`
+(a base-region completion is elected like any span) and the merge's
+hosting and demanded-domain reads (`SpanScope.extendable`) are deleted,
+with no plan moved. Seam 72 made the owner's kind the permission rule: a
+holder's readers extend and a sink's feeders do (`ExtentOwnership.holders`,
+`sinks`, `extends`), read off the group graph at build time, so the stored
+`permitted` sets are gone; and extent routing left source identity, which
+lets two groupings of one padded join share its CTE (21 plans lose two joins,
+20 trade two joins for a CTE). A set of verdicts exists to stop them being
+re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -356,11 +366,17 @@ What seam 1 needs next:
   routing was ablated alone (audit, seam 67). Past the merge nothing reads it
   now. What is left fails rows alone, so it is a redesign, not a harvest:
   - the routing's inputs to the merge: `SpanScope.extent_free` in source
-    planning (33 law failures), `MergeNode._extent_free_partials` (the
+    planning (33 law failures), source search's partial exclusion and
+    network build's promotion (10 and 16, seam 71), select-merge's
+    promotion (rows green, 104 plans both ways), the join typing's own
+    `extent_free_spans`, `MergeNode._extent_free_partials` (the
     columns it marks with a span come off the keyspace, seam 68, and the
     spans it carries them for off the group's own absence, seam 70; the
-    election feeds it only `suppressed_for`), and
-    `QueryDatasource.extent_free_spans` as identity;
+    election feeds it only `suppressed_for`), the domain read's widening of
+    its solid parents' scope (17 plans grow by two joins without it, seam 72)
+    and an absent reader's solid-slice test (`absent - asked.scope.extent_free`,
+    68 plans both ways, seam 72). `QueryDatasource.extent_free_spans` is
+    gone (seam 72: a preserving join is identity on its own);
   - `padded_elsewhere` and `_without_completion_lookups` in the election;
   - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
     `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
@@ -370,14 +386,17 @@ What seam 1 needs next:
   keyspace answers which columns ride a span, `Keyspace.carried_on`) and
   seam 70 its span set: every declined span carries but those the group's
   own grouping's absence declines (`SpanScope.absent`). What the election
-  still feeds the merge is the extent-free set itself (`suppressed_for`).
-  The next cut is there: which spans a group may not extend, read off the
-  row holders (domain, leaf, completion join, meet) without the
-  `permitted` ancestor/descendant sets. `padded_elsewhere` is the term that
-  resists it: a span that is both a domain's and a completion's
-  (`order_id`, which keeps the unordered customer apart and on which
-  `returns` completes `lines`) has two row sources, and dropping it loses
-  the customer's row (seam 70's re-ablation).
+  still feeds the merge is the extent-free set itself (`suppressed_for`),
+  and since seam 72 that is a rule over the owner's kind, not a stored set:
+  a holder (domain or leaf) and its readers extend, a sink (completion join
+  or meet) and its feeders do. A span with both (`padded_elsewhere`:
+  `order_id`, the customer domain's span and the key `returns` completes
+  `lines` on) now says so, two owners on one key, rather than a sink the
+  holder overwrote. Dropping that term still loses the unordered
+  customer's row (seam 70's re-ablation). The next cut is the merge side:
+  what `extent_free` decides in source search and join typing, each of
+  which fails rows alone (seam 71's map), so it is a redesign of how a
+  merge learns it is off the owner's line, not a deletion.
 
 The history, seam 55 on (whole suite, laws included):
 

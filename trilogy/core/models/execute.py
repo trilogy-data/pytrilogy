@@ -1790,12 +1790,6 @@ class QueryDatasource:
     # parent QDS being lifted up). Left as None for joins/merges/unions where
     # no single source is "the base".
     base_datasource: BuildDatasource | QueryDatasource | None = None
-    # `~` spans this scan was built NOT to extend (see
-    # v4_helper/extent_ownership.py). Identity, like `limit`: the same sources
-    # joined preserving a dimension's unmatched members and joined discarding
-    # them are different relations, and merging the two under one CTE name
-    # concatenates their join lists.
-    extent_free_spans: frozenset[str] = frozenset()
     # COUNT outputs this merge pads on a region's rows (a side holding the
     # region's rows joined to one that was evaluated on the solid rows only):
     # a count over an empty group is 0, so they render coalesced. Not identity.
@@ -2137,9 +2131,6 @@ class QueryDatasource:
             # only same-identifier QDSs merge, so limits agree; keep it
             limit=self.limit if self.limit is not None else other.limit,
             base_datasource=merged_base,
-            # the LHS is the key the merge folded `other` under, and the joins
-            # carried above reference the sides by that identity
-            extent_free_spans=self.extent_free_spans,
             region_zero_filled=self.region_zero_filled | other.region_zero_filled,
             zero_filled=self.zero_filled | other.zero_filled,
             distinct_counts=self.distinct_counts | other.distinct_counts,
@@ -2165,9 +2156,8 @@ class QueryDatasource:
 
     @property
     def shape(self) -> tuple:
-        """Identity without extent ownership, plus the resolved joins, down the
-        whole tree. Two sources with one shape are one relation: the ownership
-        that distinguishes their identifiers changed no join."""
+        """Identity plus the resolved joins, down the whole tree. Two sources
+        with one shape are one relation."""
         cached = self.__dict__.get("_shape_cache")
         if cached is not None:
             return cached
@@ -2182,19 +2172,11 @@ class QueryDatasource:
             d.shape if isinstance(d, QueryDatasource) else d.identifier
             for d in self.datasources
         )
-        result = (self._compute_identifier(include_extent=False), joins, children)
+        result = (self.identifier, joins, children)
         self.__dict__["_shape_cache"] = result
         return result
 
-    @staticmethod
-    def _child_identifier(
-        child: BuildDatasource | QueryDatasource, include_extent: bool
-    ) -> str:
-        if include_extent or not isinstance(child, QueryDatasource):
-            return child.identifier
-        return child._compute_identifier(include_extent=False)
-
-    def _compute_identifier(self, include_extent: bool = True) -> str:
+    def _compute_identifier(self) -> str:
         if self.source_type == SourceType.UNION:
             # The arms, each addressable by its underlying base table, are what
             # make a union unique. Two unions over the same arms can be merged
@@ -2211,12 +2193,7 @@ class QueryDatasource:
                 if self.set_operator is SetOperator.UNION_ALL
                 else f"_{self.set_operator.name.lower()}ed"
             )
-            return (
-                "_union_".join(
-                    self._child_identifier(d, include_extent) for d in self.datasources
-                )
-                + suffix
-            )
+            return "_union_".join(d.identifier for d in self.datasources) + suffix
         filters = string_to_hash(str(self.condition)) if self.condition else ""
         grain = "_".join(
             [str(c).replace(".", "_") for c in sorted(self.grain.components)]
@@ -2252,18 +2229,6 @@ class QueryDatasource:
             unnested = "_unnest_" + "_".join(
                 sorted(c.address.replace(".", "_") for c in self.join_derived_concepts)
             )
-        # Extent routing is identity for the same reason a limit is, but only
-        # where it can bite: a span nothing here binds `~` joins the same way
-        # either way, so folding it in would rename CTEs for no reason.
-        extent_free = ""
-        if include_extent and self.extent_free_spans:
-            live_spans = self.extent_free_spans & {
-                c.address for d in self.datasources for c in d.partial_concepts
-            }
-            if live_spans:
-                extent_free = "_extent_free_" + "_".join(
-                    sorted(a.replace(".", "_") for a in live_spans)
-                )
         # A preserving join is identity: two merges of the same members that
         # type a join differently (one consumer's scan projects a `~` key the
         # other's does not) are different row sets, and merging their CTEs
@@ -2277,9 +2242,7 @@ class QueryDatasource:
         )
         if outer:
             preserving = f"_preserving_{string_to_hash('|'.join(outer))}"
-        members = sorted(
-            self._child_identifier(d, include_extent) for d in self.datasources
-        )
+        members = sorted(d.identifier for d in self.datasources)
         # Bracketed, or a join of a wrapped side reads as a wrapped join:
         # `A_join_B_at_g` + `_at_g` == `A_join_` + `B_at_g_at_g`.
         joined = "_join_".join(members)
@@ -2290,7 +2253,6 @@ class QueryDatasource:
             + (f"_filtered_by_{filters}" if filters else "")
             + limited
             + unnested
-            + extent_free
             + preserving
             + (
                 f"_sets_{string_to_hash(str(self.grouping_sets))}"
