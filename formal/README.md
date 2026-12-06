@@ -3773,7 +3773,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: the shown rows are the WHERE's, key counts read values** (0.3.569).
   Swept seeds 0-40,000 (80,000 queries, base and summary models; 20,000-40,000
-  new to the family): 298 queries that were wrong or raised on main are
+  new to the family): 320 queries that were wrong or raised on main are
   right, none that were right broke.
   - The rows a select shows are the WHERE-kept joined rows, whatever
     aggregate sits beside them (`Rowsets.shown_rows_read_kept_rows`). A WHERE
@@ -3789,12 +3789,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (`Rowsets.null_test_reads_kept_rows`): `where r.v0 is null`, `not (t.k
     = v)` were never reapplied at FINAL, since FINAL can read padding as a
     NULL that passes. Reapplied everywhere it broke 10 seeds main had
-    right. It is reapplied only for the new reason above, and only where
-    FINAL's rows are the joined rows
-    (`_null_holds_at_final`): under a coalescing (`union`) relation, since a
-    `subset` relation's FINAL re-joins the side it narrowed (7429, 19118,
-    35255), and for a presence probe only of a shown key, since otherwise
-    FINAL re-joins the probed side to read it (8224, 25975, 38526). Widened
+    right. It is reapplied only for the new reason above, and only under a
+    coalescing (`union`) relation (`_null_holds_at_final`), since a `subset`
+    relation's FINAL re-joins the side it narrowed (7429, 19118, 35255).
+    Scoped to that reason, a presence probe of a key the select does not
+    show needs no guard (8224, 3985); guarding it left 22 queries wrong. Widened
     to the older reapply reasons too it fixed 10 more queries and cost 40
     joins on queries main had right.
   - A count of a rowset key counts its values

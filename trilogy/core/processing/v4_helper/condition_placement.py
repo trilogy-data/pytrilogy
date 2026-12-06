@@ -50,7 +50,6 @@ from trilogy.core.processing.discovery_utility import (
 )
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
-    probe_member_address,
 )
 
 from .concept_graph import computed_origin_relation_members
@@ -1782,23 +1781,12 @@ def _siblings_keyed_by_rows(
     return all(shown - computed <= bucket.grain_components for bucket in aggregates)
 
 
-def _null_holds_at_final(
-    row_inputs: set[str], shown: set[str], scope: "_PlacementScope"
-) -> bool:
+def _null_holds_at_final(scope: "_PlacementScope") -> bool:
     """An atom holding on NULL reads FINAL's rows as the joined rows only
     under a coalescing (`union`) relation: a `subset` relation's FINAL
-    re-joins the side it narrowed away, padded. A presence probe reads one
-    side's own key, so only where the select shows it; otherwise FINAL
-    re-joins that side to read it."""
-    environment = scope.environment
-    if not scope.scoped_join_member_addresses <= (
-        environment.domain_graph.coalescing_relation_members()
-    ):
-        return False
-    return all(
-        probe_member_address(a, environment) in shown
-        for a in row_inputs
-        if is_presence_probe(a)
+    re-joins the side it narrowed away, padded."""
+    return scope.scoped_join_member_addresses <= (
+        scope.environment.domain_graph.coalescing_relation_members()
     )
 
 
@@ -2434,7 +2422,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 dropped_hosts,
                 buckets,
                 scope.scoped_join_member_addresses,
-            ) and (rejects_null or _null_holds_at_final(row_inputs, shown, scope))
+            ) and (rejects_null or _null_holds_at_final(scope))
             past = (
                 shown_past
                 or rejects_null

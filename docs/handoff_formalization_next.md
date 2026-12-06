@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 749 failing queries of 80,000 in 0-40,000 (area 4c).
+still holds 727 failing queries of 80,000 in 0-40,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1054,16 +1054,16 @@ question of whether the inner select alone is right: run it bare.
   join q46 makes on the customer.
 - The generators write no multiselect body (`nested` writes a rowset over a
   rowset, `joins` a join of two).
-- `joins` (`test_oracle_joins_laws.py`, 0.3.569), largest first. Of 749
-  failing queries in 0-40,000, by the rows returned: about 230 show rows the
+- `joins` (`test_oracle_joins_laws.py`, 0.3.569), largest first. Of 727
+  failing queries in 0-40,000, by the rows returned: about 210 show rows the
   WHERE rejects, 110 return the right rows with wrong values (mostly the
   fan-out below), 80 miss rows, 15 mix both, 30 raise.
   - Rows the WHERE rejects, still: the reapply at FINAL (0.3.569) skips a
-    NULL-accepting atom under a `subset`/`equal` relation, a presence probe
-    of a key the select does not show, and every NULL-accepting atom whose
+    NULL-accepting atom under a `subset`/`equal` relation, and every
+    NULL-accepting atom whose
     only reason is one of the older ones (a `by *` first barrier, or no
     sibling reading unfiltered rows). Each of those is a FINAL that rebuilds
-    the joined rows from parts and pads them (7429, 8224, 25975). Hosting
+    the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
   - A scalar over a join key is computed on one side before the join:
