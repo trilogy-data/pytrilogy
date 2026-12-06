@@ -63,6 +63,10 @@ def fixed_by_keys(concept: BuildConcept, keys: set[str]) -> bool:
     a scalar of those. A grouped-by value is not: its rows are its grain's
     (`sum(w) by w` sums every row holding `w`; a union repeats `k`), and so
     is a value fixed by fewer keys than its row (a window over `city`)."""
+    # a filter blanks rows of its content, whose rows they stay
+    if isinstance(concept.lineage, BuildFilterItem):
+        content = concept.lineage.content
+        return isinstance(content, BuildConcept) and fixed_by_keys(content, keys)
     if isinstance(concept.lineage, BuildRowsetItem) and not _rowset_row_grain(
         concept.lineage
     ):
