@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 569 failing queries of 120,000 in 0-60,000 (area 4c).
+still holds 565 failing queries of 120,000 in 0-60,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,20 +1067,23 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Fixed in 0.3.570 (416 queries, 208 seeds, of 0-60,000; 54051 broke): a
+  - Fixed in 0.3.570 (418 queries, 209 seeds, of 0-60,000; none broke): a
     scalar over a `union join` key reads every side; a WHERE is reapplied at
     FINAL when it shows any rowset's unfiltered column or every host is a
     barrier; a rowset boundary relates through its own join keys; a gate on a
     coalesced key keeps both sides; a completed key is not re-joined; a
-    window over an aggregate's groups ranks the kept groups.
+    window over an aggregate's groups ranks the kept groups; a NULL test on
+    a `subset join`'s superset side is reapplied at FINAL where every other
+    side's shown column comes off the filtered rows (54051, 32450).
   - Left after 0.3.570, largest first:
     - A NULL-holding WHERE under `subset` (812, 2332, 2599, 5052, 5585,
-      8441, 8572, 8669, 8887, 54051): FINAL FULL-joins the subset side after
-      it was filtered, so the padded side passes. Reapplied unguarded it
-      fixed 812 and 2332 and broke 7429, 19118, 35255. 54051 broke in
-      0.3.570 (strict xfail): the boundary now defers the atom, which FINAL
-      does not reapply. Hosting the WHERE on one joined-rows node is still
-      the real fix.
+      8441, 8572, 8669, 8887): FINAL FULL-joins the subset side after it
+      was filtered, so the padded side passes. Reapplied unguarded it fixed
+      812 and 2332 and broke 7429, 19118, 35255: there the superset side is
+      INNER-joined to the filtered aggregate and the other side's unfiltered
+      rows FULL-joined back, padding it. 0.3.570 reapplies only where every
+      other side's shown column is off the filtered rows. Hosting the WHERE on
+      one joined-rows node is still the real fix.
     - A WHERE aggregate keyed by the other side's non-key column (7056,
       5000, 7448, 7716, 8247): the gate is cross-joined on `1=1`.
     - Window ranks whose WHERE reads a join key (1891, 2553; wrong on main
