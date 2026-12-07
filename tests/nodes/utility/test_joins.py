@@ -397,7 +397,10 @@ def _facts(
                 nullables=frozenset(nullables.get(node, ())),
             )
             for node in {*partials, *nullables}
-        }
+        },
+        demanded_domains=frozenset(
+            k for keys in (*partials.values(), *nullables.values()) for k in keys
+        ),
     )
 
 

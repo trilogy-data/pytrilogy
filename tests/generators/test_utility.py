@@ -39,7 +39,11 @@ def _sides(
 
 
 def _facts(columns: Columns, partials: dict[str, list[str]]) -> JoinFacts:
-    return JoinFacts(sides=_sides(columns, partials), pair_keys=_shared(columns))
+    return JoinFacts(
+        sides=_sides(columns, partials),
+        pair_keys=_shared(columns),
+        demanded_domains=frozenset().union(*columns.values()),
+    )
 
 
 def _resolve(facts: JoinFacts) -> list[JoinOrderOutput]:

@@ -1725,8 +1725,7 @@ def _complete_partial_requested(
         c
         for c in node.partial_concepts
         if c.address in requested
-        and c.address not in request.environment.span_scope.extent_free
-        and c.address not in request.environment.span_scope.unextended
+        and c.address not in request.environment.span_scope.declined
         and (c.derivation != Derivation.BASIC or c.address in stored)
     ]
     if not partial_requested:

@@ -126,6 +126,7 @@ _MERGE_FIELDS = {f.name for f in fields(JoinFacts)} - {"sides"}
 def _join(keys: set[str], joined: Collection[str] = frozenset(), **facts) -> JoinType:
     """Merge-wide `JoinFacts` fields by name, everything else a per-side map."""
     merge = {k: v for k, v in facts.items() if k in _MERGE_FIELDS}
+    merge.setdefault("demanded_domains", frozenset(keys))
     sides = _sides(**{k: v for k, v in facts.items() if k not in _MERGE_FIELDS})
     return get_join_type(_LEFT, _RIGHT, keys, JoinFacts(sides=sides, **merge), joined)
 

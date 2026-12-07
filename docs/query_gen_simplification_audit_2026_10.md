@@ -171,10 +171,11 @@ Partial bindings and region domains:
 - `partial_binding_sources` rowset fallback: `test_duckdb_rowset_null_group_rejoin.py::test_unsold_item_counts_no_lines`.
 - `_extent_free_join` both-sides branch and `_partial_domain_join` host
   branch: 8 plans move, 2 row failures each.
-- `_partial_domain_join` fact-to-dimension grain anchor: the clearest case of
-  row intent re-derived from physical grain rather than the stamp, but
-  load-bearing for an undemanded `~` key
-  (`tests/engine/test_duckdb_partial_key_assembly.py::test_forked_full_column_set`, tpc_h adhoc03).
+- `_partial_domain_join` fact-to-dimension grain anchor: deleted by seam 77.
+  An undemanded `~` key is typed by the one rule for keys a merge does not
+  extend (`_unextended_join`), and its pins
+  (`tests/engine/test_duckdb_partial_key_assembly.py::test_forked_full_column_set`,
+  tpc_h adhoc03) stay green.
 - `absence_atoms`: `tests/generators/test_condition_routing.py`; an `x is
   null` atom over a `~` scan's own column must stay a merge-level test.
 - `split_carried_only_row_streams`, `detach_final_span_domain_producers`,
@@ -318,6 +319,9 @@ election, not the padded fallback.
    - **Seam 73 re-ablated every seam-1 term after seam 72** (none is
      free) and kept a fed gate's padded plan only beside an absence test,
      which takes 14 statements down 36 CTEs and 24 joins.
+   - **Seam 77 began the merge side.** A key a merge does not extend (a
+     span another group owns, a span of an undemanded region, a key it
+     never emits) is typed by one rule; the grain anchor is gone.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5781,6 +5785,66 @@ election, not the padded fallback.
       - Fuzzer: 540/540.
       - Suite: 61,176 passed; the 17 failures are `main`'s credential-bound
         BigQuery, Snowflake and GCS tests.
+
+77. **A key a merge does not extend is typed by one rule (landed; seam 1's
+    twenty-third measured slice, the first on the merge side).**
+    - **The premise.** Two rules said "this `~` mark grants no row intent
+      here". `_extent_free_join` did it for a span another group owns:
+      anchor the side referencing it, whatever the other side is.
+      `_partial_domain_join`'s undemanded branch did it for a `~` key the
+      merge never emits, or a span of a region nothing demands
+      (`SpanScope.unextended`), but only where one side's grain is the join
+      keys (the register's "fact-to-dimension grain anchor").
+    - **Measured first.** A census over the extent files, the join matrix
+      and tpc-h (3,309 tests, about 20,600 typings on a `~` key) typed each
+      pair both ways. Folding the undemanded keys into the extent-free rule
+      changed about 290 typings, all in the dimension-chain laws, in two
+      classes:
+      - 239 the grain anchor kept FULL because the dimension is sourced at
+        another grain: flights beside aircraft stored at `aircraft_id`,
+        joined on `tail_num`, a unique property. The pair is a fact and its
+        dimension; nothing demands the unflown aircraft. The fold anchors the
+        flights.
+      - 53 a `~` lookup keyed by the span (`aircraft_model` binding
+        `~model_code`). `_extent_free_join` handed these on; the grain anchor
+        anchored the other side. The fold now does that itself: a lookup's
+        rows the other side lacks are extension rows.
+    - **The rule.** `_unextended_join` (was `_extent_free_join`) types every
+      key `_unextended` names: a span another group owns, and, unless an
+      authored relation types the pair, a span of an undemanded region or a
+      `~` key the merge never emits. The undemanded branch of
+      `_partial_domain_join` is deleted; that function keeps its host branch
+      and the FULL. `SpanScope.declined` names `extent_free | unextended`,
+      which source planning's completion filter and the rowset boundary
+      spelled out.
+    - **The authored exception is load-bearing.** A first cut folded the two
+      key sets into one field, which let an undemanded span override an
+      authored relation: gcat's `test_join_discovery_two` LEFT-joined the
+      organizations (`org.code` is unextended, and the launch dashboard
+      authors the relation). The fields stay apart and the relation types
+      its keys, as the grain anchor's `not authored` did.
+    - **Measured, not landed.** Treating extent-free `~` bindings as complete
+      at the scan (one promotion instead of the join rule) types about 4,300
+      preserving joins INNER and loses peer facts' FULLs. Feeding
+      `unextended` to `_side_facts` too (padding clearing, held spans) fails
+      17 row tests (dimension-chain laws, the lone-source pin).
+    - **Pins.** Three hand-built unit helpers built `JoinFacts` with no
+      `demanded_domains`, so every key read as undemanded; they now demand
+      their keys, as the merge they stand in for does
+      (`test_join_padding_provenance`, `test_join_walk_plan_order`,
+      `test_utility`, `test_joins`).
+    - **Gate.**
+      - Suite: 61,327 passed (`main` 61,326); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main`: `-n 4` moves 237 keys. Re-captured
+        single-process on both trees (14 files, 5,836 tests), 46 move: 37
+        dimension-chain laws, 3 `test_role_alias_returns_filter`, one each of
+        `test_unentitied_extension_rows` and `test_non_benchmark_queries`, and
+        `test_unbuilt_sources` (temp paths). Over the 45 real ones: 12 joins
+        fewer, 4 CTEs more, 519 chars shorter; 14 grow on some measure. Rows
+        green throughout.
+      - Corpus (206 statements, aggregates included): 0 moved.
+      - Fuzzer: 540/540.
 
 ## Gate used
 

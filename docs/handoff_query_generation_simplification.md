@@ -84,6 +84,10 @@ folded seam 64's completion owner into the meet, so one sink rule owns every
 elected span; the three unnest draws that had kept the two apart were an
 extent-free join anchoring an unnest (a slice of the trees' rows, partial on
 `tree_id`) as if it were a fact referencing the span.
+Seam 77 began the merge side: a `~` key the merge
+does not extend (a span another group owns, a span of an undemanded region,
+a key the merge never emits) is typed by one rule (`_unextended_join`), and
+`_partial_domain_join`'s grain anchor is gone.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -430,7 +434,13 @@ What seam 1 needs next:
   customer's row (seam 70's re-ablation). The next cut is the merge side:
   what `extent_free` decides in source search and join typing, each of
   which fails rows alone (seam 71's map), so it is a redesign of how a
-  merge learns it is off the owner's line, not a deletion.
+  merge learns it is off the owner's line, not a deletion. Seam 77 took
+  the join typing's half: extent-free and undemanded keys are one rule.
+  Measured there and not to re-try without a new premise: promoting
+  extent-free `~` bindings at the scan (4,300 typings go INNER, peer FULLs
+  lost) and reading `unextended` in `_side_facts` (17 row failures). Source
+  search's promotion (network build, select merge, `_complete_partial_requested`)
+  is the other half.
 
 The history, seam 55 on (whole suite, laws included):
 
