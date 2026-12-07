@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from trilogy.telemetry import (
+    BackgroundExporter,
     Detail,
     MultiExporter,
     Operation,
@@ -137,8 +138,11 @@ def test_resolve_exporter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv(ENV_TELEMETRY_HEADERS, "x-key=abc")
     both = resolve_exporter(None)
     assert isinstance(both, MultiExporter)
-    http = both.exporters[1]
+    background = both.exporters[1]
+    assert isinstance(background, BackgroundExporter)
+    http = background.exporter
     assert isinstance(http, OTLPHttpExporter)
+    both.shutdown()
     assert http.url == "http://collector:4318/v1/traces"
     assert http.headers["x-key"] == "abc"
 

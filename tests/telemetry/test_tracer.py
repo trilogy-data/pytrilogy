@@ -180,3 +180,26 @@ def test_inherited_parent_is_the_run_spans_parent():
         pass
     root = by_name(exporter)["run"]
     assert (root.trace_id, root.parent_span_id) == ("a" * 32, "b" * 16)
+
+
+def test_finished_statements_reach_the_exporter_during_the_run():
+    exporter = InMemoryExporter()
+    with tracing(exporter, flush_interval_ns=0):
+        with statement_span("SelectStatement"), span("plan", Operation.PLAN):
+            pass
+        assert [s.name for s in exporter.spans] == ["plan", "SelectStatement"]
+        with span("a.preql", Operation.FILE):
+            with span("parse", Operation.PARSE):
+                pass
+            assert len(exporter.spans) == 2
+        assert [s.name for s in exporter.spans[2:]] == ["parse", "a.preql"]
+    assert exporter.spans[-1].name == "run"
+
+
+def test_flushes_are_no_more_frequent_than_the_interval():
+    exporter = InMemoryExporter()
+    with tracing(exporter, flush_interval_ns=3_600 * 10**9):
+        with statement_span("SelectStatement"):
+            pass
+        assert exporter.spans == []
+    assert len(exporter.spans) == 2

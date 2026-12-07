@@ -7,6 +7,7 @@ from typing import ClassVar
 import pytest
 
 from trilogy.telemetry import (
+    BackgroundExporter,
     InMemoryExporter,
     Location,
     MultiExporter,
@@ -15,6 +16,7 @@ from trilogy.telemetry import (
     OTLPHttpExporter,
     Resource,
     Span,
+    SpanExporter,
     Status,
     read_spans,
     span,
@@ -141,3 +143,64 @@ def test_multi_exporter_reaches_every_exporter_despite_a_failure(tmp_path: Path)
     assert memory.spans == spans
     multi.shutdown()
     assert all(s.status in (Status.OK, Status.ERROR) for s in memory.spans)
+
+
+class GatedExporter(SpanExporter):
+    """Holds every export until released, and fails those named ``bad``."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.names: list[str] = []
+        self.closed = False
+
+    def export(self, spans, resource) -> None:
+        self.started.set()
+        self.release.wait(5)
+        if spans[0].name == "bad":
+            raise RuntimeError("collector down")
+        self.names.extend(s.name for s in spans)
+
+    def shutdown(self) -> None:
+        self.closed = True
+
+
+def named(name: str) -> Span:
+    return Span(name, "a" * 32, "b" * 16, None, 1, 2)
+
+
+def test_background_exporter_does_not_block_and_drains_on_shutdown():
+    inner = GatedExporter()
+    background = BackgroundExporter(inner)
+    for name in ("first", "bad", "last"):
+        background.export([named(name)], Resource({}))
+    assert inner.names == []
+    inner.release.set()
+    background.shutdown()
+    assert inner.names == ["first", "last"] and inner.closed
+
+
+def test_background_exporter_drops_what_it_cannot_queue():
+    inner = GatedExporter()
+    background = BackgroundExporter(inner, drain_seconds=0.05, capacity=1)
+    background.export([named("held")], Resource({}))
+    assert inner.started.wait(5)
+    for name in ("queued", "dropped"):
+        background.export([named(name)], Resource({}))
+    background.shutdown()
+    assert not inner.closed
+    inner.release.set()
+    background.shutdown()
+    assert inner.closed and inner.names == ["held", "queued"]
+
+
+def test_background_exporter_leaves_a_stuck_export_behind():
+    inner = GatedExporter()
+    background = BackgroundExporter(inner, drain_seconds=0.05)
+    background.export([named("held")], Resource({}))
+    assert inner.started.wait(5)
+    background.shutdown()
+    assert not inner.closed
+    inner.release.set()
+    background._thread.join(5)
+    assert inner.names == ["held"]

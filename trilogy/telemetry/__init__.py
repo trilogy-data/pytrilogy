@@ -8,6 +8,7 @@ shipped wire format; ``SpanExporter`` is the seam for any other. See
 """
 
 from trilogy.telemetry.exporters import (
+    BackgroundExporter,
     InMemoryExporter,
     MultiExporter,
     OTLPFileExporter,
@@ -42,6 +43,7 @@ from trilogy.telemetry.tracer import (
 )
 
 __all__ = [
+    "BackgroundExporter",
     "Detail",
     "InMemoryExporter",
     "Location",

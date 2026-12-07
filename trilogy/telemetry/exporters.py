@@ -4,12 +4,14 @@ nothing about wire formats, so a non-OTel backend is one more subclass."""
 from __future__ import annotations
 
 import json
+import queue
 import threading
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from trilogy.constants import logger
 from trilogy.telemetry.model import Resource, Span
 from trilogy.telemetry.otlp import encode_traces
 
@@ -82,6 +84,47 @@ class OTLPHttpExporter(SpanExporter):
         )
         with urllib.request.urlopen(request, timeout=self.timeout):
             pass
+
+
+class BackgroundExporter(SpanExporter):
+    """Exports on a thread of its own, so a slow or unreachable destination
+    costs the run nothing until shutdown, which waits ``drain_seconds`` for
+    what is still queued. A full queue drops the batch."""
+
+    def __init__(
+        self, exporter: SpanExporter, drain_seconds: float = 15.0, capacity: int = 256
+    ) -> None:
+        self.exporter = exporter
+        self.drain_seconds = drain_seconds
+        self._queue: queue.Queue[tuple[Sequence[Span], Resource] | None] = queue.Queue(
+            capacity
+        )
+        self._thread = threading.Thread(
+            target=self._drain, name="trilogy-telemetry", daemon=True
+        )
+        self._thread.start()
+
+    def _drain(self) -> None:
+        while (batch := self._queue.get()) is not None:
+            try:
+                self.exporter.export(*batch)
+            except Exception as e:
+                logger.debug("telemetry export failed: %s", e)
+
+    def export(self, spans: Sequence[Span], resource: Resource) -> None:
+        try:
+            self._queue.put_nowait((list(spans), resource))
+        except queue.Full:
+            logger.debug("telemetry export queue full: dropped %d spans", len(spans))
+
+    def shutdown(self) -> None:
+        try:
+            self._queue.put(None, timeout=self.drain_seconds)
+        except queue.Full:
+            return
+        self._thread.join(self.drain_seconds)
+        if not self._thread.is_alive():
+            self.exporter.shutdown()
 
 
 class MultiExporter(SpanExporter):

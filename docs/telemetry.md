@@ -56,6 +56,7 @@ Every span carries `trilogy.operation` and `trilogy.location`.
 | `plan`, `compile` | local | inside the statement: statement to a query plan, plan to SQL |
 | `query` | remote | inside the statement: one SQL statement sent to the engine, per attempt (`db.system.name`, `trilogy.sql.bytes`) |
 | `fetch` | remote | reading rows back (`trilogy.rows.fetched`) |
+| `source` | remote | inside the query: one run of a script datasource, as the script reported it (see below) |
 
 **A statement is one span even when it is planned ahead.** The CLI plans
 every statement in a script before running the first. The statement's span
@@ -68,9 +69,10 @@ writes). A library caller who fetches from a returned result does so after the
 statement has ended, and that read is not traced.
 
 **Remote and local.** `remote` is time spent waiting on the engine; OTLP
-`kind` is `CLIENT` for those spans and `INTERNAL` otherwise. Remote spans
-never nest, so an operation's remote time is the sum of the remote spans
-under it and its local time is the rest of its duration. Local time is
+`kind` is `CLIENT` for those spans and `INTERNAL` otherwise. An operation's
+remote time is the sum of the outermost remote spans under it (a `source`
+inside a `query` is part of that query's time, not added to it) and its local
+time is the rest of its duration. Local time is
 therefore not only the `parse`/`plan`/`compile` spans: it is everything the
 process did that was not waiting on the engine.
 
@@ -82,10 +84,40 @@ process did that was not waiting on the engine.
 | `trilogy.rows.out` | `query` | rows produced |
 | `trilogy.rows.affected` | `query` | rows a write changed |
 | `trilogy.rows.fetched` | `fetch` | rows this process read back; the CLI stops at its display ceiling |
+| `trilogy.rows.out` | `source` | rows the script wrote |
 
 Without `operators` detail, `trilogy.rows.affected` is the driver's row count
 where it reports one, and `in`/`out` are absent: the engine is the only thing
 that knows them.
+
+## Script datasources
+
+A script datasource built on `trilogy.io` (`run`, `main`, `@source`) reports
+each of its runs, and the run appears as a `source` span under the query that
+ran it: when the script's function started and finished writing, how many rows
+it wrote (`trilogy.rows.out`), and its error if it failed
+(`trilogy.source.script`, `trilogy.source.name`, `trilogy.source.pid`).
+
+While a run is traced, `TRILOGY_TELEMETRY_SPOOL` names a directory; a script
+that finds it leaves one JSON record there per data run (`trilogy/io/telemetry.py`),
+and the tracer turns the records into spans as it flushes
+(`trilogy/telemetry/sources.py`). It is the environment rather than a flag
+because the engine spawns the script, not trilogy, and because a source that
+does not know the variable is unaffected: this is not part of the command-line
+contract.
+
+- **The span starts when the script's code does.** Interpreter start-up and
+  `uv` resolving dependencies come first and are in the query's time only, so a
+  short script's span is much shorter than its query.
+- **The query is matched, not known.** The environment is process-wide, so a
+  record is given to the latest query whose SQL names the script, preferring
+  one that was running when the script started. Two concurrent queries over
+  the same script can swap their source spans; a record no query claims hangs
+  off the run.
+- **Its clock is the script's.** Start and end are the script's wall clock, so
+  they can sit a few milliseconds outside the query's.
+- A script that does not use `trilogy.io`, the rust crate, and a source served
+  resident (`--vgi`) report nothing yet; their time stays inside the query.
 
 ## Operator detail
 
@@ -153,11 +185,23 @@ Pass one to `tracing(...)`, or combine several with `MultiExporter`.
 engine side: return a `QueryProfile` of `OperatorStats` from a warehouse's
 job statistics and register it in `profiler_for`.
 
+## When spans are exported
+
+Finished spans are handed to the exporter as each statement, asset and file
+ends, at most once a second (`flush_interval_ns`), as well as every 512 spans
+and at the end of the run. A run can therefore be watched while it is going:
+a span arrives after its children and before its parent, and the `run` span
+arrives last, so a reader should expect parents it has not seen yet.
+
+The file exporter writes on the calling thread. The HTTP exporter is wrapped
+in `BackgroundExporter`: it posts from a thread of its own, so an unreachable
+endpoint costs the run nothing until the end, where shutdown waits up to 15
+seconds for what is still queued and then gives up.
+
 ## Not covered yet
 
-- `call` statements and python script datasources run as subprocesses; their
-  time is inside the enclosing span, undivided.
+- `call` statements run as subprocesses; their time is inside the enclosing
+  span, undivided. So do script datasources that do not report (above).
 - Rows per trilogy plan node (CTE). The operators are the engine's physical
   plan, which is what it measures.
-- Spans are exported in batches of 512 and at the end of the run, on the
-  calling thread; there is no background exporter.
+

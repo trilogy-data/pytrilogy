@@ -1880,6 +1880,7 @@ class Executor:
         with tracer.span("query", Operation.QUERY, Location.REMOTE, deferred) as opened:
             opened.set(DB_SYSTEM, self.dialect.value)
             opened.set(SQL_BYTES, len(str(statement)))
+            tracer.watch_query(opened, str(statement))
             result = self._run_statement(statement, final_params)
             opened.set(ROWS_AFFECTED, _affected_rows(result))
         if profiler is not None:

@@ -32,6 +32,10 @@ STATEMENT_INDEX = "trilogy.statement.index"
 # time a planned statement sat before it ran, while others were planned
 STATEMENT_WAIT_NS = "trilogy.statement.wait_ns"
 DB_SYSTEM = "db.system.name"
+# A script datasource's own report of one run (``trilogy.telemetry.sources``).
+SOURCE_SCRIPT = "trilogy.source.script"
+SOURCE_NAME = "trilogy.source.name"
+SOURCE_PID = "trilogy.source.pid"
 
 
 class Operation(str, Enum):
@@ -44,6 +48,7 @@ class Operation(str, Enum):
     COMPILE = "compile"
     QUERY = "query"
     FETCH = "fetch"
+    SOURCE = "source"
 
 
 class Location(str, Enum):

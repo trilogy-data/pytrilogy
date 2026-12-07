@@ -114,15 +114,23 @@ def _add_query_rows(summary: OperationSummary, query: Span) -> None:
     summary.operators.extend(flatten_operators(query_operators(query)))
 
 
+def _remote_ns(span: Span, children: dict[str | None, list[Span]]) -> int:
+    """Time under a span that was not this process's. A remote span counts
+    whole: one inside it (a script the engine ran) is part of that time."""
+    if span.location == Location.REMOTE.value:
+        return span.duration_ns
+    return sum(_remote_ns(c, children) for c in children.get(span.span_id, []))
+
+
 def summarize_span(
     span: Span, children: dict[str | None, list[Span]], depth: int
 ) -> OperationSummary:
     summary = OperationSummary(span=span, depth=depth)
+    summary.remote_ns = _remote_ns(span, children)
+    if span.operation == Operation.SOURCE.value:
+        summary.rows_out = _int_attribute(span, ROWS_OUT)
     for _, child in _descendants(span, children):
         operation = child.operation
-        # Remote spans never nest, so their durations add without overlap.
-        if child.location == Location.REMOTE.value:
-            summary.remote_ns += child.duration_ns
         if operation == Operation.QUERY.value:
             _add_query_rows(summary, child)
         if operation == Operation.FETCH.value:
@@ -136,6 +144,7 @@ DEFAULT_OPERATIONS = (
     Operation.FILE,
     Operation.ASSET,
     Operation.STATEMENT,
+    Operation.SOURCE,
 )
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from trilogy.constants import logger
 from trilogy.telemetry.exporters import (
+    BackgroundExporter,
     MultiExporter,
     OTLPFileExporter,
     OTLPHttpExporter,
@@ -57,7 +58,7 @@ def resolve_exporter(
     endpoint = telemetry_endpoint or _env(ENV_TELEMETRY_ENDPOINT)
     if endpoint:
         headers = parse_headers(_env(ENV_TELEMETRY_HEADERS))
-        exporters.append(OTLPHttpExporter(endpoint, headers))
+        exporters.append(BackgroundExporter(OTLPHttpExporter(endpoint, headers)))
     if not exporters:
         return None
     return exporters[0] if len(exporters) == 1 else MultiExporter(exporters)

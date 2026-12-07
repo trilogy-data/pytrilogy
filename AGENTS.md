@@ -102,6 +102,14 @@ rows per statement/operator; OTLP/JSON on the wire. See `docs/telemetry.md`.
 - **A statement is one span from planning to last row**, even when the CLI
   plans every statement first: `planning_span` parks it, `statement_span`
   resumes it, and the gap is `trilogy.statement.wait_ns`.
+- **A script datasource reports its own run** through the environment
+  (`TRILOGY_TELEMETRY_SPOOL`, a directory of JSON records), never the command
+  line, so it stays outside the IO contract. `trilogy/io/telemetry.py` writes,
+  stdlib only; `trilogy/telemetry/sources.py` reads and matches a record to its
+  query by the script's name in the SQL.
+- **Spans are flushed as statements, assets and files end** (at most once a
+  second), and the HTTP exporter posts from a background thread: watching a run
+  must not slow it.
 - **An engine profile is read after the fetch**, not as the statement returns
   (DuckDB counts the last pipeline's rows as they are fetched), so a profiled
   query span is finished late: `Executor.collect_query_profile`.

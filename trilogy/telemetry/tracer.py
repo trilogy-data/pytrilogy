@@ -29,8 +29,15 @@ from trilogy.telemetry.model import (
     Span,
     Status,
 )
+from trilogy.telemetry.sources import SourceSpool, source_span
 
 FLUSH_THRESHOLD = 512
+# Spans reach the exporter as each of these ends, so a run can be watched
+# while it is still going; no more often than the tracer's flush interval.
+FLUSHED_WHEN_DONE = frozenset(
+    o.value for o in (Operation.STATEMENT, Operation.ASSET, Operation.FILE)
+)
+FLUSH_INTERVAL_NS = 1_000_000_000
 MAX_STATUS_MESSAGE = 2000
 
 _TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -66,8 +73,12 @@ class Tracer:
         trace_id: str | None = None,
         parent_span_id: str | None = None,
         detail: Detail = Detail.SPANS,
+        flush_interval_ns: int = FLUSH_INTERVAL_NS,
     ) -> None:
         self.exporter = exporter
+        self.flush_interval_ns = flush_interval_ns
+        # where script datasources report their runs; None until one is opened
+        self.sources: SourceSpool | None = None
         self.resource = resource or Resource({})
         self.trace_id = trace_id or secrets.token_hex(16)
         self.parent_span_id = parent_span_id
@@ -85,6 +96,7 @@ class Tracer:
         # than the monotonic one (Windows), which would let a child span end
         # after its parent.
         self._epoch_ns = time.time_ns() - time.perf_counter_ns()
+        self._flushed_ns = self.now_ns()
 
     def now_ns(self) -> int:
         return self._epoch_ns + time.perf_counter_ns()
@@ -150,6 +162,8 @@ class Tracer:
             span.end_ns = self.now_ns()
             if not defer_finish or span.status == Status.ERROR:
                 self.finish(span)
+            if span.operation in FLUSHED_WHEN_DONE:
+                self.flush_if_due()
 
     def park(self, statement: object, span: Span) -> None:
         """Hold a planned statement's span open until the statement runs."""
@@ -188,8 +202,30 @@ class Tracer:
             except Exception as e:
                 logger.debug("telemetry finalizer failed: %s", e)
 
+    def watch_query(self, query: Span, sql: str) -> None:
+        """Note a query a script datasource's run may belong to."""
+        if self.sources is not None:
+            self.sources.watch(query, sql)
+
+    def _adopt_sources(self) -> None:
+        """Runs that script datasources reported, as spans under their query."""
+        spool = self.sources
+        if spool is None:
+            return
+        fallback = self.root.span_id if self.root else self.parent_span_id
+        for record in spool.records():
+            query = spool.query_of(record)
+            parent = query.span_id if query else fallback
+            self._finished.append(source_span(record, self.trace_id, parent))
+
+    def flush_if_due(self) -> None:
+        if self.now_ns() - self._flushed_ns >= self.flush_interval_ns:
+            self.flush()
+
     def flush(self) -> None:
+        self._flushed_ns = self.now_ns()
         with self._lock:
+            self._adopt_sources()
             batch, self._finished = self._finished, []
         if not batch:
             return
@@ -202,6 +238,8 @@ class Tracer:
         self._finalize()
         self._finish_parked()
         self.flush()
+        if self.sources is not None:
+            self.sources.close()
         try:
             self.exporter.shutdown()
         except Exception as e:
@@ -292,6 +330,14 @@ def planning_span() -> Iterator[Callable[[Sequence[object]], None]]:
         tracer.finish(statement)
 
 
+def open_spool() -> SourceSpool | None:
+    try:
+        return SourceSpool()
+    except OSError as e:
+        logger.debug("script datasource telemetry unavailable: %s", e)
+        return None
+
+
 def traced_fetch(fetch: Callable[[], Sequence[Any]]) -> Sequence[Any]:
     """Read rows off a result, timed as the engine's and counted."""
     with span("fetch", Operation.FETCH, Location.REMOTE) as opened:
@@ -309,9 +355,13 @@ def tracing(
     trace_id: str | None = None,
     parent_span_id: str | None = None,
     detail: Detail = Detail.SPANS,
+    flush_interval_ns: int = FLUSH_INTERVAL_NS,
 ) -> Iterator[Tracer]:
     """Trace everything executed inside the block under one root span."""
-    tracer = Tracer(exporter, resource, trace_id, parent_span_id, detail)
+    tracer = Tracer(
+        exporter, resource, trace_id, parent_span_id, detail, flush_interval_ns
+    )
+    tracer.sources = open_spool()
     previous = get_tracer()
     set_tracer(tracer)
     try:
