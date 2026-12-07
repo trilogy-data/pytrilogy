@@ -1680,6 +1680,7 @@ def _grouping_barrier_host(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     row_windows: frozenset[str] = frozenset(),
+    ranked: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """The last groups at which the atom's inputs still exist as raw columns.
 
@@ -1709,17 +1710,58 @@ def _grouping_barrier_host(
     up from a finer one's groups (`sum(t.w0) by r.v0` off `sum(t.w0)` at
     `r.v0, t.w0`) reads them filtered, and FINAL shows the finer one too
     (`Rollup.reaggregated_sum_is_partial`); two sibling aggregates over the
-    joined rows each filter their own input."""
+    joined rows each filter their own input.
+
+    An aggregate whose groups a window numbers (`ranked`) is a barrier even
+    where it groups by the atom's inputs: the window ranks every group, so
+    the atom filters its input (`Rowsets.window_ranks_kept_groups`)."""
     barriers = [
         gid
         for gid in candidates
         if _is_barrier(
-            gid, dropped_hosts, row_inputs, group_graph, buckets, row_windows
+            gid, dropped_hosts, row_inputs, group_graph, buckets, row_windows, ranked
         )
     ]
     return tuple(
         gid for gid in barriers if not nx.ancestors(group_graph, gid) & set(barriers)
     )
+
+
+def _ranked_aggregates(
+    candidates: list[str],
+    row_windows: frozenset[str],
+    row_inputs: set[str],
+    scope: "_PlacementScope",
+) -> frozenset[str]:
+    """The groups a window over an aggregate's groups reads, for an atom off
+    the join keys: one on a key reads the coalesced key, which the window's
+    own copy at FINAL filters (the window renders as FINAL there)."""
+    if row_inputs & scope.scoped_join_member_addresses:
+        return frozenset()
+    buckets = scope.buckets
+    return frozenset(
+        p
+        for gid in candidates
+        if gid in buckets
+        and buckets[gid].derivation == Derivation.WINDOW
+        and gid not in row_windows
+        and not row_inputs <= _partitions(buckets[gid], scope.environment)
+        for p in scope.group_graph.predecessors(gid)
+    )
+
+
+def _partitions(bucket: GroupBucket, environment: BuildEnvironment) -> set[str]:
+    """The columns every window of the group partitions by: a WHERE on them
+    keeps or drops whole partitions, so ranks hold either side of it."""
+    overs = [
+        {c.address for c in lineage.over}
+        for a in bucket.primary_members
+        if (c := environment.concepts.get(a)) is not None
+        and isinstance(
+            lineage := c.lineage, (BuildNavigationWindowItem, BuildNumberingWindowItem)
+        )
+    ]
+    return set.intersection(*overs) if overs else set()
 
 
 def _is_barrier(
@@ -1729,6 +1771,7 @@ def _is_barrier(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     row_windows: frozenset[str],
+    ranked: frozenset[str] = frozenset(),
 ) -> bool:
     ancestors = nx.ancestors(group_graph, gid)
     if gid in row_windows:
@@ -1739,7 +1782,7 @@ def _is_barrier(
         and bucket.derivation in _EMITS_GROUP_BY
         # a WHERE aggregate's input reads every row, whatever the WHERE keeps
         and bucket.depth_label not in NESTED_DEPTHS
-        and not row_inputs <= set(bucket.grain_components)
+        and (gid in ranked or not row_inputs <= set(bucket.grain_components))
         and all(host in ancestors for host in dropped_hosts)
     )
 
@@ -1781,13 +1824,65 @@ def _siblings_keyed_by_rows(
     return all(shown - computed <= bucket.grain_components for bucket in aggregates)
 
 
-def _null_holds_at_final(scope: "_PlacementScope") -> bool:
-    """An atom holding on NULL reads FINAL's rows as the joined rows only
-    under a coalescing (`union`) relation: a `subset` relation's FINAL
-    re-joins the side it narrowed away, padded."""
+def _coalescing_scope(scope: "_PlacementScope") -> bool:
     return scope.scoped_join_member_addresses <= (
         scope.environment.domain_graph.coalescing_relation_members()
     )
+
+
+def _null_holds_at_final(
+    scope: "_PlacementScope", row_inputs: set[str], filtered: set[str], shown: set[str]
+) -> bool:
+    """An atom holding on NULL reads FINAL's rows as the joined rows under a
+    coalescing (`union`) relation. A `subset` relation's FINAL re-joins the
+    side it narrowed away, padded; its superset key is the joined key there,
+    so an atom over that key alone reads them too."""
+    if _coalescing_scope(scope):
+        return True
+    graph = scope.environment.domain_graph
+    supersets = {
+        a for anchors in graph.declared_subset_anchors().values() for a in anchors
+    }
+    if bool(row_inputs) and row_inputs <= supersets:
+        return True
+    # the superset side's own columns, every other side's shown off the
+    # filtered rows: FINAL pads none of its rows back (54051)
+    names = _rowset_names(row_inputs, scope)
+    others = {
+        a
+        for a in shown - scope.scoped_join_member_addresses
+        if not _rowset_names({a}, scope) <= names
+    }
+    return (
+        len(names) == 1
+        and others <= filtered
+        and bool(sides := _rowset_join_keys(names, scope.environment))
+        and sides <= supersets
+    )
+
+
+def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | None]:
+    return {
+        (
+            c.lineage.rowset.name
+            if (c := scope.environment.concepts.get(a)) is not None
+            and isinstance(c.lineage, BuildRowsetItem)
+            else None
+        )
+        for a in addresses
+    }
+
+
+def _rowset_join_keys(
+    names: set[str | None], environment: BuildEnvironment
+) -> set[str]:
+    return {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
 
 
 def _shown_past_barriers(
@@ -1801,12 +1896,18 @@ def _shown_past_barriers(
     reads it off rows no barrier filtered (`r.v1` beside `max(r.v0)` by the
     join key)."""
     rows = {a for h in hosts if h in buckets for a in buckets[h].primary_members}
+    return bool(shown & rows - _barrier_columns(barriers, buckets, keys))
+
+
+def _barrier_columns(
+    barriers: tuple[str, ...], buckets: dict[str, GroupBucket], keys: frozenset[str]
+) -> set[str]:
     covered = set(keys)
     for gid in barriers:
         covered |= set(buckets[gid].primary_members) | set(
             buckets[gid].grain_components
         )
-    return bool(shown & rows - covered)
+    return covered
 
 
 def _reaches_final_past(
@@ -2385,13 +2486,19 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # multi-key `subset join`: the axis columns come out ungrouped
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
+        row_windows = frozenset(
+            g for g in relation_candidates if _window_over_rows(g, scope)
+        )
+        # a presence probe reads one side's padding past a barrier (4920, 50292)
+        probes = any(is_presence_probe(a) for a in row_inputs)
         barriers = _grouping_barrier_host(
             relation_candidates,
             dropped_hosts,
             row_inputs,
             group_graph,
             buckets,
-            frozenset(g for g in relation_candidates if _window_over_rows(g, scope)),
+            row_windows,
+            _ranked_aggregates(relation_candidates, row_windows, row_inputs, scope),
         )
         # An atom spanning two boundaries (`w.wk is not null or c.ck is
         # not null`) is hostable at neither one, so every candidate can
@@ -2404,7 +2511,15 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # -> `CASE WHEN x IS NOT NULL THEN 1 ELSE 0`) and silently
         # under-counting. The barrier group is where both probes
         # still exist as raw columns, pre-aggregation: host there.
-        if (dropped_rowset_host or not candidates) and barriers:
+        if (
+            dropped_rowset_host
+            or not candidates
+            # under `union` every side pads: a candidate that is itself a
+            # barrier still reads unfiltered rows past it
+            or _coalescing_scope(scope)
+            and not probes
+            and set(candidates) <= set(barriers)
+        ) and barriers:
             # a boundary showing an output that reaches FINAL past the barrier
             # (two joined rowsets beside a `by *` total over them) brings FINAL
             # rows the barrier never filtered. FINAL reads NULL where the plan
@@ -2414,18 +2529,53 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             # hosted: reapplied at FINAL a relation key reads one side's
             # padding (767), and elsewhere it costs FINAL a join
             rejects_null = bool(padding_disjuncts(atom))
+            # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
+            # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
+            # nor a `subset` key, which FINAL reads off one side's padding
+            boundaries = dropped_hosts + [
+                g
+                for g in group_graph
+                if g in buckets
+                and g not in dropped_hosts
+                and buckets[g].derivation == Derivation.ROWSET
+                and not probes
+                and (
+                    _coalescing_scope(scope)
+                    or not row_inputs & scope.scoped_join_member_addresses
+                )
+            ]
             # FINAL shows a rowset's column past every barrier: the atom must
             # reach it, holding on NULL or not (where FINAL's rows are joined)
             shown_past = _shown_past_barriers(
                 barriers,
                 shown,
-                dropped_hosts,
+                boundaries,
                 buckets,
                 scope.scoped_join_member_addresses,
-            ) and (rejects_null or _null_holds_at_final(scope))
+            ) and (
+                rejects_null
+                or _null_holds_at_final(
+                    scope,
+                    row_inputs,
+                    _barrier_columns(barriers, buckets, frozenset()),
+                    shown,
+                )
+            )
+            # an atom on a join key or its presence, every shown column off a
+            # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
+            # `r`'s own key, not the joined one)
+            from_barriers = (
+                probes or row_inputs <= scope.scoped_join_member_addresses
+            ) and (
+                shown
+                <= _barrier_columns(
+                    barriers, buckets, scope.scoped_join_member_addresses
+                )
+            )
             past = (
                 shown_past
                 or rejects_null
+                and not from_barriers
                 and (
                     _is_global(buckets[barriers[0]])
                     and row_inputs <= scope.scoped_join_member_addresses
@@ -2440,7 +2590,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 barriers,
                 [
                     h
-                    for h in dropped_hosts
+                    for h in boundaries
                     if h in buckets and shown & set(buckets[h].primary_members)
                 ],
                 group_graph,
@@ -2839,7 +2989,9 @@ def plan_condition_placements(
                 own |= set(member_attrs.keys)
                 relatable |= set(member_attrs.keys) | set(member_attrs.pseudonyms)
         group_own_keys[gid] = own
-        group_relatable[gid] = relatable
+        group_relatable[gid] = relatable | _rowset_relation_keys(
+            members, buckets[gid], attrs_by_address, environment
+        )
     # Every concept that is the RHS set of some membership (`x in <set>`) in this
     # query, and the groups that PRODUCE one. A membership must never be injected
     # on a group that produces a set: the set is a side-channel subselect that
@@ -2925,6 +3077,30 @@ def plan_condition_placements(
     placements.extend(_pin_input_placements(placements, scope))
     _check_final_atoms_precede_aggregates(placements, mandatory_list, environment)
     return placements
+
+
+def _rowset_relation_keys(
+    members: set[str],
+    bucket: GroupBucket,
+    attrs_by_address: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+) -> set[str]:
+    """A rowset boundary pairs on its rowset's relation keys whatever columns
+    it lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`."""
+    if bucket.derivation != Derivation.ROWSET:
+        return set()
+    names = {
+        ca.rowset_name
+        for m in members
+        if (ca := attrs_by_address.get(m)) is not None and ca.rowset_name
+    }
+    return {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
 
 
 def _drop_covered_final_reapplies(
