@@ -1,3 +1,5 @@
+from google.cloud.bigquery.job import QueryJob
+
 from trilogy import Dialects
 from trilogy.dialect.bigquery_engine import BigQueryConnection
 from trilogy.dialect.bigquery_profile import (
@@ -49,15 +51,14 @@ RESOURCE = {
 }
 
 
-class FakeJob:
-    def __init__(self, loaded: bool = True):
-        self.loaded = loaded
+class FakeClient:
+    project = "p"
 
-    def to_api_repr(self) -> dict:
-        return RESOURCE if self.loaded else {"jobReference": {"jobId": "job_1"}}
 
-    def reload(self) -> None:
-        self.loaded = True
+def finished_job(resource: dict) -> QueryJob:
+    return QueryJob.from_api_repr(
+        {"configuration": {"query": {"query": "select 1"}}, **resource}, FakeClient()
+    )
 
 
 def test_stages_form_a_tree_from_the_output():
@@ -118,17 +119,17 @@ def test_profiler_reads_the_last_job_once():
     connection = BigQueryConnection(client=None)
     profiler = BigQueryProfiler()
     assert profiler.enable(connection)
-    connection.last_job = FakeJob()
+    connection.last_job = finished_job(RESOURCE)
     profile = profiler.last_profile(connection)
     assert profile is not None and profile.rows_out == 89
+    assert profile.attributes["bigquery.slot_ms"] == 48
     assert profiler.last_profile(connection) is None
 
 
-def test_profiler_reloads_a_job_without_statistics():
-    connection = BigQueryConnection(client=None)
-    connection.last_job = FakeJob(loaded=False)
-    profile = BigQueryProfiler().last_profile(connection)
-    assert profile is not None and profile.rows_out == 89
+def test_create_table_as_select_reports_its_output_as_written():
+    query = {"statementType": "CREATE_TABLE_AS_SELECT", "queryPlan": PLAN}
+    profile = bigquery_profile({"statistics": {"query": query}})
+    assert profile.rows_written == 89 and profile.rows_out is None
 
 
 def test_other_connections_are_not_profiled():

@@ -1,6 +1,6 @@
 """BigQuery's job statistics as a ``QueryProfile``.
 
-Read from the finished job's REST resource (``QueryJob.to_api_repr``): the
+Read from the finished job's REST resource (``QueryJob._properties``): the
 query plan's stages become the operators, and the job's bytes, slots and
 timings go on the query span. BigQuery keeps these for every job, so there is
 nothing to switch on; a cached result has no plan."""
@@ -14,6 +14,8 @@ from trilogy.engine import EngineConnection
 from trilogy.telemetry.model import AttributeValue, OperatorStats, QueryProfile
 
 NS_PER_MS = 1_000_000
+# a CTAS reports no affected rows; its output stage's rows are what it wrote
+_WRITES_OUTPUT = {"CREATE_TABLE_AS_SELECT"}
 _INTERNAL_SOURCE = "__"
 
 
@@ -120,11 +122,15 @@ def bigquery_profile(resource: Mapping[str, Any]) -> QueryProfile:
         "bigquery.queued_time_ns": _span_ns(statistics, "creationTime", "startTime"),
     }
     top = operators[0] if operators else None
+    top_rows = None if top is None else top.rows_out
+    writes = affected is not None or query.get("statementType") in _WRITES_OUTPUT
     return QueryProfile(
         operators=operators,
         rows_in=_leaf_rows(operators),
-        rows_out=None if top is None or affected is not None else top.rows_out,
-        rows_written=affected,
+        rows_out=None if writes else top_rows,
+        rows_written=(
+            affected if affected is not None else (top_rows if writes else None)
+        ),
         attributes={k: v for k, v in attributes.items() if v is not None},
     )
 
@@ -149,8 +155,6 @@ class BigQueryProfiler:
         job, connection.last_job = connection.last_job, None
         if job is None:
             return None
-        resource = job.to_api_repr()
-        if "query" not in resource.get("statistics", {}):
-            job.reload()
-            resource = job.to_api_repr()
-        return bigquery_profile(resource)
+        # ``to_api_repr`` is the job's request and carries no statistics;
+        # ``execute`` waited on ``result()``, which loaded them here
+        return bigquery_profile(job._properties)

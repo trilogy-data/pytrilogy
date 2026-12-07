@@ -176,8 +176,7 @@ statement and puts the executed plan on the `query` span as
 
 On BigQuery the profile is the finished job's statistics
 (`trilogy/dialect/bigquery_profile.py`), which BigQuery keeps for every job,
-so there is nothing to switch on and no extra query; at most a `jobs.get` when
-the job came back without them. The query span gets:
+so there is nothing to switch on and no extra query. The query span gets:
 
 | attribute | |
 |---|---|
@@ -193,7 +192,8 @@ read and written, `cpu_time_ns` its slot time, `source` the table it read, and
 its attributes the kinds of its steps, its status and its `duration_ms`. A
 stage feeding two others is placed under the first, so no rows are counted
 twice. `trilogy.rows.in` is what the input stages read; a DML job reports
-`trilogy.rows.affected` from its affected rows. A cached result has no plan.
+`trilogy.rows.affected` from its affected rows, and a `CREATE TABLE ... AS
+SELECT` from its output stage's rows. A cached result has no plan.
 Only the native engine (the default) is profiled: the sqlalchemy-bigquery path
 exposes no job.
 
