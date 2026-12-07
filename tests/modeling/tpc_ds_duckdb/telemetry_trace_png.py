@@ -1,5 +1,5 @@
 """Draw one traced operation as a PNG: its spans on a timeline, coloured by
-where the time went, over the engine's operators with their rows.
+where the time went, over the engine's operators with their cost and rows.
 
     python -m tests.modeling.tpc_ds_duckdb.telemetry_trace_png \\
         docs/telemetry_examples/tpc_ds_query03.otlp.jsonl
@@ -15,14 +15,9 @@ import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.patches import Patch
 
-from trilogy.telemetry import Operation, Span, read_spans
-from trilogy.telemetry.model import (
-    OPERATOR_CPU_NS,
-    OPERATOR_SOURCE,
-    ROWS_IN,
-    ROWS_OUT,
-    Location,
-)
+from trilogy.telemetry import OperatorStats, Span, query_operators, read_spans
+from trilogy.telemetry.model import Location
+from trilogy.telemetry.summary import flatten_operators
 
 NS_PER_MS = 1_000_000
 LOCAL, REMOTE, CPU = "#257de0", "#f47230", "#84b9f3"
@@ -52,9 +47,7 @@ def tree_order(spans: list[Span]) -> list[Span]:
     while stack:
         span = stack.pop()
         ordered.append(span)
-        below = children.get(span.span_id, [])
-        if span.operation != Operation.QUERY.value:
-            below = sorted(below, key=lambda s: s.start_ns)
+        below = sorted(children.get(span.span_id, []), key=lambda s: s.start_ns)
         stack.extend(reversed(below))
     return ordered
 
@@ -106,40 +99,38 @@ def draw_timeline(ax: Axes, spans: list[Span], depth: dict[str, int]) -> None:
     style(ax, "ms since the operation started")
 
 
-def rows_label(span: Span) -> str:
-    rows_in, rows_out = span.attributes.get(ROWS_IN), span.attributes.get(ROWS_OUT)
-    source = str(span.attributes.get(OPERATOR_SOURCE, "")).rsplit(".", 1)[-1]
-    text = f"{rows_in:,} → {rows_out:,} rows"
+def rows_label(operator: OperatorStats) -> str:
+    text = f"{operator.rows_in or 0:,} → {operator.rows_out or 0:,} rows"
+    source = (operator.source or "").rsplit(".", 1)[-1]
     return f"{text}   [{source}]" if source else text
 
 
-def draw_operators(ax: Axes, operators: list[Span], depth: dict[str, int]) -> None:
-    base = min(depth[o.span_id] for o in operators)
-    cpu = [int(o.attributes.get(OPERATOR_CPU_NS, 0)) / NS_PER_MS for o in operators]
+def draw_operators(ax: Axes, operators: list[tuple[int, OperatorStats]]) -> None:
+    cpu = [(o.cpu_ns or 0) / NS_PER_MS for _, o in operators]
     widest = max(cpu) or 1.0
     labels = []
-    for row, (span, value) in enumerate(zip(operators, cpu)):
+    for row, ((level, operator), value) in enumerate(zip(operators, cpu)):
         ax.barh(row, value, height=0.56, color=CPU)
         ax.text(
             value + widest * 0.012,
             row,
-            f"{value:,.1f} ms   {rows_label(span)}",
+            f"{value:,.1f} ms   {rows_label(operator)}",
             va="center",
             fontsize=9,
             color=TEXT,
         )
-        labels.append("   " * (depth[span.span_id] - base) + span.name)
+        labels.append("   " * level + operator.name)
     ax.set_yticks(range(len(operators)), labels, fontsize=9, color=TEXT, ha="left")
     ax.tick_params(axis="y", pad=190)
     ax.set_xlim(0, widest * 1.75)
-    style(ax, "operator CPU ms, summed across threads (not wall time)")
+    style(ax, "CPU ms, summed across threads: a cost, not a position in time")
 
 
 def render(spans: list[Span], title: str, output: Path) -> None:
-    depth = depths(spans)
-    ordered = tree_order(spans)
-    timeline = [s for s in ordered if s.operation != Operation.OPERATOR.value]
-    operators = [s for s in ordered if s.operation == Operation.OPERATOR.value]
+    timeline = tree_order(spans)
+    operators = [
+        entry for span in timeline for entry in flatten_operators(query_operators(span))
+    ]
     heights = [len(timeline) + 1.5, len(operators) + 1.5] if operators else [1]
     fig, axes = plt.subplots(
         len(heights),
@@ -149,12 +140,12 @@ def render(spans: list[Span], title: str, output: Path) -> None:
         squeeze=False,
     )
     fig.patch.set_facecolor("white")
-    draw_timeline(axes[0][0], timeline, depth)
+    draw_timeline(axes[0][0], timeline, depths(spans))
     axes[0][0].set_title(title, loc="left", fontsize=12, color=TEXT, pad=28)
     if operators:
-        draw_operators(axes[1][0], operators, depth)
+        draw_operators(axes[1][0], operators)
         axes[1][0].set_title(
-            "Engine operators of the query span: rows in → rows out",
+            "Engine operators of the query span (data on the span, not spans)",
             loc="left",
             fontsize=10,
             color=TEXT,

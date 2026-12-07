@@ -1,5 +1,6 @@
 from trilogy.dialect.enums import Dialects
 from trilogy.dialect.profile import DuckDBProfiler, duckdb_profile, profiler_for
+from trilogy.telemetry.model import decode_operators, encode_operators
 
 SCAN_V2 = {
     "name": "SEQ_SCAN ",
@@ -43,15 +44,14 @@ def test_duckdb_2_document():
         "duckdb.planner_time_ns": 10_000_000,
         "duckdb.optimizer_time_ns": 20_000_000,
     }
-    group = profile.operators[0].children[0]
+    (group,) = profile.operators
     assert (group.rows_in, group.rows_out, group.cpu_ns) == (90, 4, 1_000_000)
     scan = group.children[0]
     assert (scan.name, scan.operator_type) == ("SEQ_SCAN", "TABLE_SCAN")
     assert (scan.rows_in, scan.rows_out) == (100, 90)
-    assert scan.attributes == {
-        "duckdb.table": "memory.main.t",
-        "trilogy.operator.source": "memory.main.t",
-    }
+    assert scan.source == "memory.main.t"
+    assert scan.attributes == {}
+    assert decode_operators(encode_operators(profile.operators)) == profile.operators
 
 
 def test_duckdb_1_document():

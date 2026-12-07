@@ -12,7 +12,6 @@ from trilogy.telemetry import (
     summarize,
     tracing,
 )
-from trilogy.telemetry.model import OPERATOR_SOURCE, ROWS_IN, ROWS_OUT
 
 
 def test_query_telemetry(engine: Executor):
@@ -32,12 +31,11 @@ def test_query_telemetry(engine: Executor):
 
     q3 = subtree(spans, "query03.preql")
     assert len(q3) < len(spans)
-    scans = {
-        str(s.attributes[OPERATOR_SOURCE]).rsplit(".", 1)[-1]: s
-        for s in q3
-        if OPERATOR_SOURCE in s.attributes
-    }
+    (statement,) = summarize(q3, [Operation.STATEMENT])
+    phases = {s.operation for s in q3 if s.parent_span_id == statement.span.span_id}
+    assert phases == {"plan", "compile", "query"}
+    scans = {o.source.rsplit(".", 1)[-1]: o for _, o in statement.operators if o.source}
     assert set(scans) == {"store_sales", "item", "date_dim"}
     sales = scans["store_sales"]
-    assert sales.attributes[ROWS_IN] > sales.attributes[ROWS_OUT] > 0
+    assert sales.rows_in and sales.rows_out and sales.rows_in > sales.rows_out
     assert "SEQ_SCAN" in render_markdown(q3)

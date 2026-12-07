@@ -163,7 +163,7 @@ def _run_single_statement(
     fetch_size: int,
 ) -> ResultSet | ChartResult | None:
     """Execute and fetch one statement inside its telemetry span."""
-    with statement_span(get_statement_type(query)):
+    with statement_span(get_statement_type(query), query):
         raw_results = exec.execute_statement(query)
         if isinstance(raw_results, ChartResult):
             return raw_results

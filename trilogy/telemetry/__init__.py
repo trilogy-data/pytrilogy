@@ -24,7 +24,12 @@ from trilogy.telemetry.model import (
     Span,
     Status,
 )
-from trilogy.telemetry.summary import read_spans, render_markdown, summarize
+from trilogy.telemetry.summary import (
+    query_operators,
+    read_spans,
+    render_markdown,
+    summarize,
+)
 from trilogy.telemetry.tracer import (
     Tracer,
     current_span,
@@ -53,6 +58,7 @@ __all__ = [
     "Tracer",
     "current_span",
     "get_tracer",
+    "query_operators",
     "read_spans",
     "render_markdown",
     "set_tracer",

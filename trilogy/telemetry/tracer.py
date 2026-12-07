@@ -18,17 +18,13 @@ from trilogy.telemetry.exporters import SpanExporter
 from trilogy.telemetry.model import (
     LOCATION,
     OPERATION,
-    OPERATOR_CPU_NS,
-    OPERATOR_TYPE,
     ROWS_FETCHED,
-    ROWS_IN,
-    ROWS_OUT,
     STATEMENT_TYPE,
+    STATEMENT_WAIT_NS,
     AttributeValue,
     Detail,
     Location,
     Operation,
-    OperatorStats,
     Resource,
     Span,
     Status,
@@ -81,6 +77,9 @@ class Tracer:
         self.root: Span | None = None
         self._finished: list[Span] = []
         self._finalizers: set[Callable[[], None]] = set()
+        # id(statement) -> (statement, its span); the statement is held so
+        # its id cannot be reused while it is parked
+        self._parked: dict[int, tuple[object, Span]] = {}
         self._lock = threading.Lock()
 
     def _parent_id(self, parent: Span | None) -> str | None:
@@ -124,8 +123,14 @@ class Tracer:
         span = self.start(name, operation, location)
         for key, value in attributes.items():
             span.set(key, value)
+        with self.run(span, defer_finish):
+            yield span
+
+    @contextmanager
+    def run(self, span: Span, defer_finish: bool = False) -> Iterator[Span]:
+        """Make a started span current for the block, then end it."""
         token = _CURRENT.set(span)
-        started = time.perf_counter_ns()
+        resumed, started = time.time_ns(), time.perf_counter_ns()
         try:
             yield span
         except BaseException as e:
@@ -136,23 +141,32 @@ class Tracer:
             span.status = Status.OK
         finally:
             _CURRENT.reset(token)
-            span.end_ns = span.start_ns + time.perf_counter_ns() - started
+            span.end_ns = max(resumed, span.start_ns) + time.perf_counter_ns() - started
             if not defer_finish or span.status == Status.ERROR:
                 self.finish(span)
 
-    def record_operators(self, parent: Span, operators: list[OperatorStats]) -> None:
-        """Hang an engine's operator tree under the query span that ran it."""
-        for stats in operators:
-            span = self.start(stats.name, Operation.OPERATOR, Location.REMOTE, parent)
-            span.start_ns, span.end_ns = parent.start_ns, parent.end_ns
-            span.status = Status.OK
-            span.attributes.update(stats.attributes)
-            span.set(OPERATOR_TYPE, stats.operator_type)
-            span.set(ROWS_IN, stats.rows_in)
-            span.set(ROWS_OUT, stats.rows_out)
-            span.set(OPERATOR_CPU_NS, stats.cpu_ns)
+    def park(self, statement: object, span: Span) -> None:
+        """Hold a planned statement's span open until the statement runs."""
+        with self._lock:
+            self._parked[id(statement)] = (statement, span)
+
+    def resume(self, statement: object) -> Span | None:
+        """The span a statement was planned under, with the time it sat
+        between being planned and being run recorded as its wait."""
+        with self._lock:
+            parked = self._parked.pop(id(statement), None)
+        if parked is None or parked[0] is not statement:
+            return None
+        span = parked[1]
+        span.set(STATEMENT_WAIT_NS, max(time.time_ns() - span.end_ns, 0))
+        return span
+
+    def _finish_parked(self) -> None:
+        """Statements planned and never run: their span is their planning."""
+        with self._lock:
+            parked, self._parked = self._parked, {}
+        for _, span in parked.values():
             self.finish(span)
-            self.record_operators(span, stats.children)
 
     def before_shutdown(self, finalizer: Callable[[], None]) -> None:
         """Register work that still has spans to finish when the run ends."""
@@ -180,6 +194,7 @@ class Tracer:
 
     def shutdown(self) -> None:
         self._finalize()
+        self._finish_parked()
         self.flush()
         try:
             self.exporter.shutdown()
@@ -222,18 +237,53 @@ def span(
 
 
 @contextmanager
-def statement_span(statement_type: str) -> Iterator[Span | None]:
-    """The span of one statement. A statement reached through another one's
-    execution (an author statement generating its processed form, a driver
-    that already opened the span) joins the enclosing span instead."""
+def statement_span(
+    statement_type: str, statement: object | None = None
+) -> Iterator[Span | None]:
+    """The span of one statement, from its planning to its last row.
+
+    A statement reached through another one's execution (an author statement
+    generating its processed form, a driver that already opened the span)
+    joins the enclosing span. One that was planned earlier resumes the span
+    its planning opened (see ``planning_span``)."""
+    tracer = _ACTIVE
     enclosing = current_span()
-    if enclosing is not None and enclosing.operation == Operation.STATEMENT.value:
+    if tracer is None:
+        yield None
+    elif enclosing is not None and enclosing.operation == Operation.STATEMENT.value:
         yield enclosing
+    else:
+        planned = tracer.resume(statement) if statement is not None else None
+        opened = planned or tracer.start(statement_type, Operation.STATEMENT)
+        opened.name = statement_type
+        opened.set(STATEMENT_TYPE, statement_type)
+        with tracer.run(opened):
+            yield opened
+
+
+@contextmanager
+def planning_span() -> Iterator[Callable[[Sequence[object]], None]]:
+    """Plan one author statement under the span of the statement it becomes.
+
+    The block plans; it calls the yielded function with what planning
+    produced. The first product keeps the statement's span, parked until
+    ``statement_span`` runs it, so plan and execution are one span even when
+    a caller plans every statement before running any."""
+    tracer = _ACTIVE
+    enclosing = current_span()
+    produced: list[object] = []
+    nested = enclosing is not None and enclosing.operation == Operation.STATEMENT.value
+    if tracer is None or nested:
+        with span("plan", Operation.PLAN):
+            yield produced.extend
         return
-    with span(statement_type, Operation.STATEMENT) as opened:
-        if opened is not None:
-            opened.set(STATEMENT_TYPE, statement_type)
-        yield opened
+    statement = tracer.start("statement", Operation.STATEMENT)
+    with tracer.run(statement, defer_finish=True), tracer.span("plan", Operation.PLAN):
+        yield produced.extend
+    if produced:
+        tracer.park(produced[0], statement)
+    else:
+        tracer.finish(statement)
 
 
 def traced_fetch(fetch: Callable[[], Sequence[Any]]) -> Sequence[Any]:

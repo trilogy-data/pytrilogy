@@ -6,6 +6,7 @@ from trilogy.telemetry import (
     Detail,
     MultiExporter,
     Operation,
+    OperatorStats,
     OTLPFileExporter,
     OTLPHttpExporter,
     Span,
@@ -27,11 +28,13 @@ from trilogy.telemetry.config import (
 from trilogy.telemetry.model import (
     LOCATION,
     OPERATION,
+    QUERY_OPERATORS,
     ROWS_AFFECTED,
     ROWS_FETCHED,
     ROWS_IN,
     ROWS_OUT,
     Status,
+    encode_operators,
 )
 from trilogy.telemetry.summary import read_spans
 
@@ -59,6 +62,15 @@ def make(
     )
 
 
+def profiled(query: Span) -> Span:
+    scan = OperatorStats("scan", "TABLE_SCAN", rows_out=7, rows_in=7, source="t")
+    top = OperatorStats("op", "FILTER", rows_out=3, rows_in=7, children=[scan])
+    query.attributes.update(
+        {ROWS_IN: 7, ROWS_OUT: 3, QUERY_OPERATORS: encode_operators([top])}
+    )
+    return query
+
+
 def tree() -> list[Span]:
     return [
         make("run", None, "run", 0, 100),
@@ -66,8 +78,7 @@ def tree() -> list[Span]:
         make("stmt", "file", "statement", 10, 70),
         make("plan", "stmt", "plan", 10, 20),
         make("q1", "stmt", "query", 20, 30, "remote", **{ROWS_IN: 5, ROWS_AFFECTED: 5}),
-        make("q2", "stmt", "query", 30, 50, "remote", **{ROWS_IN: 7, ROWS_OUT: 3}),
-        make("op", "q2", "operator", 30, 50, "remote", **{ROWS_IN: 7, ROWS_OUT: 3}),
+        profiled(make("q2", "stmt", "query", 30, 50, "remote")),
         make("fetch", "stmt", "fetch", 50, 60, "remote", **{ROWS_FETCHED: 3}),
     ]
 
@@ -83,7 +94,7 @@ def test_remote_and_local_time_split():
     )
     assert (statement.rows_in, statement.rows_out) == (12, 3)
     assert (statement.rows_written, statement.rows_fetched) == (5, 3)
-    assert [span.name for _, span in statement.operators] == ["op"]
+    assert [(d, o.name) for d, o in statement.operators] == [(0, "op"), (1, "scan")]
     assert summaries["run"].remote_ns == 40 * MS
     assert [s.depth for s in summaries.values()] == [0, 1, 2]
 
@@ -102,6 +113,7 @@ def test_markdown():
     assert "| run | run | 100.0 | 40.0 | 60.0 | 40% | 12 | 3 | 5 | 3 | ok |" in report
     assert "## stmt operators" in report
     assert "| op |  | 7 | 3 |  |" in report
+    assert "| &nbsp;&nbsp;scan | t | 7 | 7 |  |" in report
     by_name = render_markdown(tree(), operators_for=["file"])
     assert "## file operators" in by_name and "## stmt operators" not in by_name
 

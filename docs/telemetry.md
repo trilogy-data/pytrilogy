@@ -51,11 +51,21 @@ Every span carries `trilogy.operation` and `trilogy.location`.
 | `run` | local | the invocation; the trace's root |
 | `file` | local | one script, or one managed address of a directory refresh |
 | `asset` | local | one asset's refresh (`trilogy.asset.reason`, `trilogy.asset.kind`) |
-| `statement` | local | one statement (`trilogy.statement.type`) |
-| `parse`, `plan`, `compile` | local | text to statements, statements to a query plan, plan to SQL |
-| `query` | remote | one statement sent to the engine, per attempt (`db.system.name`, `trilogy.sql.bytes`) |
+| `parse` | local | a script's text to statements; shared by every statement in it, so it sits beside them |
+| `statement` | local | one statement, from its planning to its last row (`trilogy.statement.type`) |
+| `plan`, `compile` | local | inside the statement: statement to a query plan, plan to SQL |
+| `query` | remote | inside the statement: one SQL statement sent to the engine, per attempt (`db.system.name`, `trilogy.sql.bytes`) |
 | `fetch` | remote | reading rows back (`trilogy.rows.fetched`) |
-| `operator` | remote | one operator of the engine's executed plan; `operators` detail only |
+
+**A statement is one span even when it is planned ahead.** The CLI plans
+every statement in a script before running the first. The statement's span
+opens at its planning and closes when it has run, and
+`trilogy.statement.wait_ns` is the time it sat in between while the others
+were planned. `summarize` reports a statement's time without that wait.
+
+A `fetch` is inside its statement wherever trilogy does the fetching (the CLI,
+writes). A library caller who fetches from a returned result does so after the
+statement has ended, and that read is not traced.
 
 **Remote and local.** `remote` is time spent waiting on the engine; OTLP
 `kind` is `CLIENT` for those spans and `INTERNAL` otherwise. Remote spans
@@ -68,8 +78,8 @@ process did that was not waiting on the engine.
 
 | attribute | on | meaning |
 |---|---|---|
-| `trilogy.rows.in` | `query`, `operator` | rows read: by the plan's scans, or by one operator from its children |
-| `trilogy.rows.out` | `query`, `operator` | rows produced |
+| `trilogy.rows.in` | `query` | rows read by the plan's scans |
+| `trilogy.rows.out` | `query` | rows produced |
 | `trilogy.rows.affected` | `query` | rows a write changed |
 | `trilogy.rows.fetched` | `fetch` | rows this process read back; the CLI stops at its display ceiling |
 
@@ -80,15 +90,28 @@ that knows them.
 ## Operator detail
 
 `--telemetry-detail operators` asks the engine for its profile of each
-statement and hangs the plan under the `query` span, one `operator` span per
-node, each with `trilogy.operator.type`, rows in and out,
-`trilogy.operator.cpu_time_ns` and, for a scan, `trilogy.operator.source`.
+statement and puts the executed plan on the `query` span as
+`trilogy.query.operators`: a JSON tree, one object per operator.
 
-- Only DuckDB reports one so far (`trilogy/dialect/profile.py`). On any other
-  engine the level behaves as `spans`.
-- An operator span's start and end are its query's. An engine reports CPU
-  time per operator, summed across threads, not when each one ran; read
-  `trilogy.operator.cpu_time_ns` for its cost and ignore its duration.
+```json
+[{"name": "HASH_GROUP_BY", "type": "HASH_GROUP_BY", "rows_in": 975, "rows_out": 89,
+  "cpu_time_ns": 5300000,
+  "children": [{"name": "SEQ_SCAN", "type": "TABLE_SCAN", "source": "memory.main.store_sales",
+                "rows_in": 2880404, "rows_out": 975, "cpu_time_ns": 36000000}]}]
+```
+
+`query_operators(span)` reads it back as `OperatorStats`.
+
+- **Operators are data on the query span, not spans.** An engine reports what
+  each operator cost and moved, not when it ran, and a vectorized engine runs
+  the operators of a pipeline interleaved, so there is no interval to draw.
+  `cpu_time_ns` is summed across threads and can exceed the query's duration.
+  An engine whose stages do have real start and end times could report them
+  as spans; none does yet.
+- `rows_in` is what the operator's children produced (both sides of a join,
+  added), or what a scan read before its filters.
+- Only DuckDB reports a profile so far (`trilogy/dialect/profile.py`). On any
+  other engine the level behaves as `spans`.
 - DuckDB counts the final pipeline's rows as they are fetched, so the profile
   is read after the fetch: before the next statement on that executor, on
   `close`, or when the trace ends. A library caller who wants the query span

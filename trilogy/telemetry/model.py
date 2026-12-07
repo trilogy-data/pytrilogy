@@ -3,9 +3,11 @@ wire format: exporters translate these (see ``trilogy.telemetry.otlp``)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 AttributeValue = str | bool | int | float | Sequence[str]
 
@@ -18,14 +20,17 @@ ROWS_IN = "trilogy.rows.in"
 ROWS_OUT = "trilogy.rows.out"
 ROWS_FETCHED = "trilogy.rows.fetched"
 ROWS_AFFECTED = "trilogy.rows.affected"
-OPERATOR_TYPE = "trilogy.operator.type"
-OPERATOR_SOURCE = "trilogy.operator.source"
-OPERATOR_CPU_NS = "trilogy.operator.cpu_time_ns"
+# The engine's executed plan for a query, as JSON (``encode_operators``).
+# Operators are not spans: an engine reports what each one cost and moved,
+# not when it ran, and a vectorized engine interleaves them anyway.
+QUERY_OPERATORS = "trilogy.query.operators"
 SQL_BYTES = "trilogy.sql.bytes"
 ASSET_REASON = "trilogy.asset.reason"
 ASSET_KIND = "trilogy.asset.kind"
 FILE_PATH = "trilogy.file"
 STATEMENT_INDEX = "trilogy.statement.index"
+# time a planned statement sat before it ran, while others were planned
+STATEMENT_WAIT_NS = "trilogy.statement.wait_ns"
 DB_SYSTEM = "db.system.name"
 
 
@@ -39,9 +44,6 @@ class Operation(str, Enum):
     COMPILE = "compile"
     QUERY = "query"
     FETCH = "fetch"
-    # One physical operator of an engine's query plan. Its rows and CPU time
-    # are measured; its start/end are the enclosing query's, not its own.
-    OPERATOR = "operator"
 
 
 class Location(str, Enum):
@@ -109,9 +111,46 @@ class OperatorStats:
     operator_type: str
     rows_out: int | None = None
     rows_in: int | None = None
+    # summed across threads: a cost, not a duration
     cpu_ns: int | None = None
-    attributes: dict[str, AttributeValue] = field(default_factory=dict)
+    # the table or file a scan read
+    source: str | None = None
+    attributes: dict[str, str] = field(default_factory=dict)
     children: list[OperatorStats] = field(default_factory=list)
+
+    def as_record(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"name": self.name, "type": self.operator_type}
+        optional = {
+            "rows_in": self.rows_in,
+            "rows_out": self.rows_out,
+            "cpu_time_ns": self.cpu_ns,
+            "source": self.source,
+            "attributes": self.attributes or None,
+            "children": [c.as_record() for c in self.children] or None,
+        }
+        record.update({k: v for k, v in optional.items() if v is not None})
+        return record
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, Any]) -> OperatorStats:
+        return cls(
+            name=record["name"],
+            operator_type=record.get("type", record["name"]),
+            rows_out=record.get("rows_out"),
+            rows_in=record.get("rows_in"),
+            cpu_ns=record.get("cpu_time_ns"),
+            source=record.get("source"),
+            attributes=dict(record.get("attributes", {})),
+            children=[cls.from_record(c) for c in record.get("children", [])],
+        )
+
+
+def encode_operators(operators: Sequence[OperatorStats]) -> str:
+    return json.dumps([o.as_record() for o in operators], separators=(",", ":"))
+
+
+def decode_operators(encoded: str) -> list[OperatorStats]:
+    return [OperatorStats.from_record(r) for r in json.loads(encoded)]
 
 
 @dataclass

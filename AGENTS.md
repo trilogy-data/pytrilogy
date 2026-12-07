@@ -96,6 +96,12 @@ rows per statement/operator; OTLP/JSON on the wire. See `docs/telemetry.md`.
   (`trilogy/dialect/profile.py`) for another engine's operator stats.
 - **Off means free, and it never fails a run.** Every instrumentation point is
   a no-op with no tracer active; export and profiler errors are swallowed.
+- **A span is something that has a real start and end.** Engine operators do
+  not (CPU time summed across threads, run interleaved), so they are a JSON
+  tree on the query span (`trilogy.query.operators`), never spans.
+- **A statement is one span from planning to last row**, even when the CLI
+  plans every statement first: `planning_span` parks it, `statement_span`
+  resumes it, and the gap is `trilogy.statement.wait_ns`.
 - **An engine profile is read after the fetch**, not as the statement returns
   (DuckDB counts the last pipeline's rows as they are fetched), so a profiled
   query span is finished late: `Executor.collect_query_profile`.

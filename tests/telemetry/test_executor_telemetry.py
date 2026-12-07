@@ -11,17 +11,20 @@ from trilogy.telemetry import (
     InMemoryExporter,
     QueryProfile,
     Span,
+    query_operators,
     render_markdown,
     summarize,
     tracing,
 )
 from trilogy.telemetry.model import (
     DB_SYSTEM,
-    OPERATOR_TYPE,
+    QUERY_OPERATORS,
     ROWS_AFFECTED,
     ROWS_IN,
     ROWS_OUT,
+    STATEMENT_WAIT_NS,
 )
+from trilogy.telemetry.summary import flatten_operators
 
 MODEL = """
 key a int;
@@ -67,12 +70,17 @@ def test_statement_phases_are_spans(engine: Executor):
     spans = exporter.spans
     for operation in ("run", "parse", "plan", "statement", "compile", "query"):
         assert of(spans, operation), operation
-    assert of(spans, "operator") == []
     (statement,) = of(spans, "statement")
     (query,) = of(spans, "query")
     (compiled,) = of(spans, "compile")
-    assert query.parent_span_id == statement.span_id
-    assert compiled.parent_span_id == statement.span_id
+    (plan,) = of(spans, "plan")
+    assert QUERY_OPERATORS not in query.attributes
+    for phase in (plan, compiled, query):
+        assert phase.parent_span_id == statement.span_id
+        assert statement.start_ns <= phase.start_ns
+        assert phase.end_ns <= statement.end_ns
+    assert statement.name == "ProcessedQuery"
+    assert STATEMENT_WAIT_NS in statement.attributes
     assert query.location == "remote" and compiled.location == "local"
     assert query.attributes[DB_SYSTEM] == "duck_db"
     assert statement.duration_ns >= query.duration_ns
@@ -85,16 +93,19 @@ def test_operator_detail_reports_rows_per_operator(engine: Executor):
     (query,) = of(exporter.spans, "query")
     assert query.attributes[ROWS_OUT] == len(rows) == 5
     assert query.attributes[ROWS_IN] == 1000
-    operators = of(exporter.spans, "operator")
-    ids = {s.span_id for s in operators} | {query.span_id}
-    assert operators and all(o.parent_span_id in ids for o in operators)
-    assert all(o.start_ns == query.start_ns for o in operators)
-    aggregates = [
-        o for o in operators if "GROUP_BY" in str(o.attributes[OPERATOR_TYPE])
-    ]
-    assert [(o.attributes[ROWS_IN], o.attributes[ROWS_OUT]) for o in aggregates] == [
-        (1000, 10)
-    ]
+    assert {s.operation for s in exporter.spans} == {
+        "run",
+        "parse",
+        "statement",
+        "plan",
+        "compile",
+        "query",
+    }
+    operators = [o for _, o in flatten_operators(query_operators(query))]
+    assert operators[0].rows_out == 5
+    aggregates = [o for o in operators if "GROUP_BY" in o.operator_type]
+    assert [(o.rows_in, o.rows_out) for o in aggregates] == [(1000, 10)]
+    assert all(o.cpu_ns is not None for o in operators)
 
 
 def test_profile_is_collected_before_the_next_statement(engine: Executor):
@@ -174,8 +185,8 @@ def test_engine_without_a_profiler_still_traces():
     executor = Dialects.SQLITE.default_executor()
     with tracing(exporter, detail=Detail.OPERATORS):
         assert executor.execute_raw_sql("select 1").fetchall() == [(1,)]
-    assert len(of(exporter.spans, "query")) == 1
-    assert of(exporter.spans, "operator") == []
+    (query,) = of(exporter.spans, "query")
+    assert QUERY_OPERATORS not in query.attributes
     assert executor._profiling is False
 
 
@@ -185,7 +196,7 @@ def test_report_renders(engine: Executor):
         engine.execute_text(SELECT)[-1].fetchall()
     report = render_markdown(exporter.spans, title="T")
     assert report.startswith("# T\n")
-    assert "| operator | source | rows in | rows out | cpu ms |" in report
+    assert "| operator | source | rows in | rows out | cpu ms (all threads) |" in report
     assert "1,000" in report
 
 
@@ -218,7 +229,7 @@ def test_a_failing_profiler_never_fails_the_query(
     assert engine.execute_raw_sql("select 1").fetchall() == [(1,)]
     (query,) = of(exporter.spans, "query")
     assert ROWS_OUT not in query.attributes
-    assert of(exporter.spans, "operator") == []
+    assert QUERY_OPERATORS not in query.attributes
     assert engine._profiling is (None if enables else False)
 
 
@@ -240,3 +251,40 @@ def test_driver_row_count_is_the_fallback():
         executor.execute_raw_sql("create table t (a int)")
         executor.execute_raw_sql("insert into t values (1), (2), (3)")
     assert of(exporter.spans, "query")[-1].attributes[ROWS_AFFECTED] == 3
+
+
+def test_statements_planned_ahead_keep_one_span_each(engine: Executor):
+    exporter = InMemoryExporter()
+    with tracing(exporter):
+        first, second = engine.parse_text(SELECT + "select count(a) as total;")
+        engine.execute_statement(second)
+        engine.execute_statement(first)
+    statements = {s.span_id: s for s in of(exporter.spans, "statement")}
+    assert len(statements) == 2
+    for operation in ("plan", "query"):
+        parents = [s.parent_span_id for s in of(exporter.spans, operation)]
+        assert sorted(parents) == sorted(statements)
+    summaries = [s for s in summarize(exporter.spans) if s.span.span_id in statements]
+    for summary in summaries:
+        waited = summary.span.attributes[STATEMENT_WAIT_NS]
+        assert 0 < waited < summary.span.duration_ns
+        assert summary.total_ns == summary.span.duration_ns - waited
+
+
+def test_a_statement_planned_and_never_run_is_still_exported(engine: Executor):
+    exporter = InMemoryExporter()
+    with tracing(exporter):
+        engine.generate_sql(SELECT)
+    (statement,) = of(exporter.spans, "statement")
+    (plan,) = of(exporter.spans, "plan")
+    assert plan.parent_span_id == statement.span_id
+    assert of(exporter.spans, "query") == []
+
+
+def test_ephemeral_statements_nest_their_query(engine: Executor):
+    exporter = InMemoryExporter()
+    with tracing(exporter):
+        engine.execute_ephemeral(SELECT)
+    (statement,) = of(exporter.spans, "statement")
+    (query,) = of(exporter.spans, "query")
+    assert query.parent_span_id == statement.span_id

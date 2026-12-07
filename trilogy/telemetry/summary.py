@@ -10,16 +10,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from trilogy.telemetry.model import (
-    OPERATOR_CPU_NS,
-    OPERATOR_SOURCE,
+    QUERY_OPERATORS,
     ROWS_AFFECTED,
     ROWS_FETCHED,
     ROWS_IN,
     ROWS_OUT,
+    STATEMENT_WAIT_NS,
     Location,
     Operation,
+    OperatorStats,
     Span,
     Status,
+    decode_operators,
 )
 from trilogy.telemetry.otlp import decode_traces
 
@@ -35,11 +37,15 @@ class OperationSummary:
     rows_out: int | None = None
     rows_written: int | None = None
     rows_fetched: int | None = None
-    operators: list[tuple[int, Span]] = field(default_factory=list)
+    # each query's executed plan, flattened: (depth, operator)
+    operators: list[tuple[int, OperatorStats]] = field(default_factory=list)
 
     @property
     def total_ns(self) -> int:
-        return self.span.duration_ns
+        """Time the operation was being worked on: a statement planned ahead
+        of its turn does not count the time it then sat waiting."""
+        waited = _int_attribute(self.span, STATEMENT_WAIT_NS) or 0
+        return max(self.span.duration_ns - waited, 0)
 
     @property
     def local_ns(self) -> int:
@@ -78,6 +84,20 @@ def _descendants(
         yield from _descendants(child, children, depth + 1)
 
 
+def flatten_operators(
+    operators: Sequence[OperatorStats], depth: int = 0
+) -> Iterable[tuple[int, OperatorStats]]:
+    for operator in operators:
+        yield depth, operator
+        yield from flatten_operators(operator.children, depth + 1)
+
+
+def query_operators(query: Span) -> list[OperatorStats]:
+    """The executed plan a query span carries, if it was profiled."""
+    encoded = query.attributes.get(QUERY_OPERATORS)
+    return decode_operators(encoded) if isinstance(encoded, str) else []
+
+
 def _sum(total: int | None, value: int | None) -> int | None:
     return total if value is None else (total or 0) + value
 
@@ -91,17 +111,15 @@ def _add_query_rows(summary: OperationSummary, query: Span) -> None:
     )
     rows = _int_attribute(query, ROWS_OUT)
     summary.rows_out = rows if rows is not None else summary.rows_out
+    summary.operators.extend(flatten_operators(query_operators(query)))
 
 
 def summarize_span(
     span: Span, children: dict[str | None, list[Span]], depth: int
 ) -> OperationSummary:
     summary = OperationSummary(span=span, depth=depth)
-    for level, child in _descendants(span, children):
+    for _, child in _descendants(span, children):
         operation = child.operation
-        if operation == Operation.OPERATOR.value:
-            summary.operators.append((level, child))
-            continue
         # Remote spans never nest, so their durations add without overlap.
         if child.location == Location.REMOTE.value:
             summary.remote_ns += child.duration_ns
@@ -171,20 +189,14 @@ def _operation_row(summary: OperationSummary) -> list[str]:
     ]
 
 
-def _operator_row(depth: int, span: Span) -> list[str]:
-    cpu = _int_attribute(span, OPERATOR_CPU_NS)
+def _operator_row(depth: int, operator: OperatorStats) -> list[str]:
     return [
-        "&nbsp;&nbsp;" * depth + span.name,
-        str(span.attributes.get(OPERATOR_SOURCE, "")),
-        _count(_int_attribute(span, ROWS_IN)),
-        _count(_int_attribute(span, ROWS_OUT)),
-        "" if cpu is None else _ms(cpu),
+        "&nbsp;&nbsp;" * depth + operator.name,
+        operator.source or "",
+        _count(operator.rows_in),
+        _count(operator.rows_out),
+        "" if operator.cpu_ns is None else _ms(operator.cpu_ns),
     ]
-
-
-def _operator_rows(operators: Sequence[tuple[int, Span]]) -> Iterable[list[str]]:
-    base = min(depth for depth, _ in operators)
-    return (_operator_row(depth - base, span) for depth, span in operators)
 
 
 def render_markdown(
@@ -218,8 +230,8 @@ def render_markdown(
             continue
         lines += ["", f"## {summary.span.name} operators", ""]
         lines += _table(
-            ["operator", "source", "rows in", "rows out", "cpu ms"],
-            _operator_rows(summary.operators),
+            ["operator", "source", "rows in", "rows out", "cpu ms (all threads)"],
+            (_operator_row(depth, o) for depth, o in summary.operators),
         )
     return "\n".join(lines) + "\n"
 

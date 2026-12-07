@@ -116,6 +116,7 @@ from trilogy.render import get_dialect_generator
 from trilogy.staging import StagingConfig
 from trilogy.telemetry.model import (
     DB_SYSTEM,
+    QUERY_OPERATORS,
     ROWS_AFFECTED,
     ROWS_IN,
     ROWS_OUT,
@@ -124,10 +125,12 @@ from trilogy.telemetry.model import (
     Location,
     Operation,
     Span,
+    encode_operators,
 )
 from trilogy.telemetry.tracer import (
     Tracer,
     get_tracer,
+    planning_span,
     span,
     statement_span,
     traced_fetch,
@@ -785,10 +788,20 @@ class Executor:
     ) -> list[PROCESSED_STATEMENT_TYPES]:
         """Process author statements against this executor's environment/hooks.
         Non-generatable members of the union are rejected by the generator."""
-        with span("plan", Operation.PLAN):
-            return self.generator.generate_queries(
-                self.environment, statements, hooks=self.hooks  # type: ignore[arg-type]
-            )
+        if len(statements) != 1:
+            with span("plan", Operation.PLAN):
+                return self._generate_queries(statements)
+        with planning_span() as planned:
+            output = self._generate_queries(statements)
+            planned(output)
+        return output
+
+    def _generate_queries(
+        self, statements: Sequence[STATEMENT_TYPES]
+    ) -> list[PROCESSED_STATEMENT_TYPES]:
+        return self.generator.generate_queries(
+            self.environment, statements, hooks=self.hooks  # type: ignore[arg-type]
+        )
 
     def _generate_sql(self, statements: Sequence[STATEMENT_TYPES]) -> list[str]:
         return [self.generator.compile_statement(x) for x in self._generate(statements)]
@@ -797,7 +810,7 @@ class Executor:
         self,
         statement: PROCESSED_STATEMENT_TYPES | STATEMENT_TYPES,
     ) -> ResultProtocol | None:
-        with statement_span(type(statement).__name__):
+        with statement_span(type(statement).__name__, statement):
             if isinstance(statement, STATEMENT_TYPES):
                 generate = self._generate([statement])
                 if not generate:
@@ -1926,9 +1939,8 @@ class Executor:
             query_span.set(ROWS_IN, profile.rows_in)
             query_span.set(ROWS_OUT, profile.rows_out)
             query_span.set(ROWS_AFFECTED, profile.rows_written)
+            query_span.set(QUERY_OPERATORS, encode_operators(profile.operators))
         tracer.finish(query_span)
-        if profile is not None:
-            tracer.record_operators(query_span, profile.operators)
 
     def _execute_bounded(
         self,
@@ -2165,7 +2177,8 @@ class Executor:
             if not isinstance(statement, GENERATABLE_STATEMENT_TYPES):
                 continue
             for processed in self._generate([statement]):
-                result = self.execute_query(processed)
+                with statement_span(type(processed).__name__, processed):
+                    result = self.execute_query(processed)
         return result
 
     def plan_ephemeral(self, command: str) -> ProcessedQuery:

@@ -1239,7 +1239,7 @@ def execute_script_with_stats(
         start = datetime.now()
         error: Exception | None = None
         try:
-            with statement_span(type(query).__name__):
+            with statement_span(type(query).__name__, query):
                 exec.execute_query(query)
         except Exception as e:
             error = e

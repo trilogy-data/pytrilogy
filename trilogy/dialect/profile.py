@@ -14,8 +14,6 @@ from trilogy.dialect.cancel import _dbapi_connection
 from trilogy.dialect.enums import Dialects
 from trilogy.engine import EngineConnection
 from trilogy.telemetry.model import (
-    OPERATOR_SOURCE,
-    AttributeValue,
     OperatorStats,
     QueryProfile,
 )
@@ -45,7 +43,7 @@ _DUCKDB_WRITERS = frozenset(
 # CTE holds its definition first and emits what the query reading it did.
 _DUCKDB_UNION = "UNION"
 _DUCKDB_CTE = "CTE"
-_EXTRA_INFO = ("Table", "Type", "Join Type", "Function")
+_EXTRA_INFO = ("Type", "Join Type", "Function")
 
 
 class QueryProfiler(Protocol):
@@ -65,18 +63,17 @@ def _first(node: Mapping[str, Any], keys: tuple[str, ...]) -> Any | None:
     return None
 
 
-def _duckdb_attributes(node: Mapping[str, Any]) -> dict[str, AttributeValue]:
+def _duckdb_extra(node: Mapping[str, Any]) -> dict[str, Any]:
     extra = node.get("extra_info")
-    if not isinstance(extra, dict):
-        return {}
-    attributes: dict[str, AttributeValue] = {
-        f"duckdb.{key.lower().replace(' ', '_')}": str(extra[key])
+    return extra if isinstance(extra, dict) else {}
+
+
+def _duckdb_attributes(extra: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        key.lower().replace(" ", "_"): str(extra[key])
         for key in _EXTRA_INFO
         if key in extra
     }
-    if "Table" in extra:
-        attributes[OPERATOR_SOURCE] = str(extra["Table"])
-    return attributes
 
 
 def duckdb_operator(node: Mapping[str, Any]) -> OperatorStats:
@@ -85,6 +82,7 @@ def duckdb_operator(node: Mapping[str, Any]) -> OperatorStats:
     scanned = _first(node, _SCANNED_KEYS)
     timing = _first(node, _TIMING_KEYS)
     name = str(node.get("name") or node.get("operator_name") or "UNKNOWN")
+    extra = _duckdb_extra(node)
     # a table function reports a scan count of zero beside the rows it made
     if scanned and not children:
         rows_in: int | None = int(scanned)
@@ -103,7 +101,8 @@ def duckdb_operator(node: Mapping[str, Any]) -> OperatorStats:
         rows_out=None if rows_out is None else int(rows_out),
         rows_in=rows_in,
         cpu_ns=None if timing is None else int(float(timing) * NS_PER_S),
-        attributes=_duckdb_attributes(node),
+        source=None if "Table" not in extra else str(extra["Table"]),
+        attributes=_duckdb_attributes(extra),
         children=children,
     )
 
@@ -124,15 +123,15 @@ def scanned_rows(operators: Sequence[OperatorStats]) -> int | None:
     return total
 
 
-def top_operator(operators: Sequence[OperatorStats]) -> OperatorStats | None:
-    """The plan's topmost operator that is not a result collector."""
+def without_collectors(operators: Sequence[OperatorStats]) -> list[OperatorStats]:
+    """The plan beneath the collectors DuckDB wraps it in, which count nothing."""
+    output: list[OperatorStats] = []
     for operator in operators:
-        if operator.operator_type not in _DUCKDB_COLLECTORS:
-            return operator
-        below = top_operator(operator.children)
-        if below is not None:
-            return below
-    return None
+        if operator.operator_type in _DUCKDB_COLLECTORS:
+            output.extend(without_collectors(operator.children))
+        else:
+            output.append(operator)
+    return output
 
 
 def _duckdb_seconds(section: Any, key: str) -> int | None:
@@ -157,7 +156,8 @@ def duckdb_profile(payload: Mapping[str, Any]) -> QueryProfile:
             payload.get("optimizer"), "total_time"
         ),
     }
-    top = top_operator(operators)
+    operators = without_collectors(operators)
+    top = operators[0] if operators else None
     # A write reports one row, its count: what it wrote is what it was fed.
     writes = top is not None and top.operator_type in _DUCKDB_WRITERS
     return QueryProfile(

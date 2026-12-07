@@ -10,7 +10,7 @@ from tests.scripts.test_execution_report import (
     read_report,
 )
 from trilogy.scripts.trilogy import cli
-from trilogy.telemetry import Span, get_tracer, read_spans
+from trilogy.telemetry import Span, get_tracer, query_operators, read_spans
 from trilogy.telemetry.config import ENV_TELEMETRY_FILE, ENV_TRACEPARENT
 from trilogy.telemetry.model import ROWS_FETCHED, ROWS_OUT
 
@@ -67,7 +67,7 @@ def test_run_file_writes_a_trace(runner: CliRunner, tmp_path: Path):
     (fetch,) = of(spans, "fetch")
     assert fetch.parent_span_id == statement.span_id
     assert fetch.attributes[ROWS_FETCHED] == 2
-    assert of(spans, "operator")
+    assert query_operators(query)
 
 
 def test_run_directory_traces_every_file(
@@ -84,7 +84,7 @@ def test_run_directory_traces_every_file(
     assert sorted(Path(f.name).name for f in files) == ["a.preql", "b.preql"]
     assert all(f.parent_span_id == root.span_id for f in files)
     assert len(of(spans, "statement")) == 2
-    assert of(spans, "operator") == []
+    assert not any(query_operators(q) for q in of(spans, "query"))
 
 
 def test_refresh_traces_each_asset(runner: CliRunner, tmp_path: Path):
