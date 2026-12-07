@@ -1099,7 +1099,34 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
             surviving.append(atom)
     if len(surviving) == len(atoms):
         return None
-    return _Removal(surviving, [])
+    return _Removal(
+        surviving, _unread_feeders(cte, condition, existence_set, surviving)
+    )
+
+
+def _existence_addresses(condition) -> set[str]:
+    if condition is None:
+        return set()
+    return {x.address for y in condition.existence_arguments for x in y}
+
+
+def _unread_feeders(
+    cte: CTE, condition, feeders: set[str], surviving: list
+) -> list[str]:
+    """The set feeders only the dropped atoms read: their atom was pushed
+    below, so they feed nothing here. A set the select also reads stays."""
+    dropped = _existence_addresses(condition) - _existence_addresses(
+        combine_condition_atoms(surviving)
+    )
+    reads: dict[str, set[str]] = {}
+    for address, names in cte.existence_source_map.items():
+        for name in names:
+            reads.setdefault(name, set()).add(address)
+    return [
+        parent.name
+        for parent in cte.dependency_nodes()
+        if parent.name in feeders and reads.get(parent.name, {""}) <= dropped
+    ]
 
 
 @register_remover("predicate_pushdown.remove")

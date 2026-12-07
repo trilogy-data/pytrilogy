@@ -5546,6 +5546,69 @@ election, not the padded fallback.
       - `test_v4_root_partition` pins the domain kind (OWN beside a defined
         atom, PADDED beside `order_id is null`) and the rows of both.
 
+74. **A set pushed below leaves its feeder, and an unflown model enters
+    beside a key its source binds partially (landed; seam 1's twentieth
+    measured slice).**
+    - **The premise.** Seam 73 left two plan-size leads (select-merge's
+      promotion and `_side_facts`' clearing of inherited padding) and the
+      unowned spans. Each was re-measured; one found a general optimizer
+      defect, and the dimension-chain laws' open row seeds were re-read.
+    - **A set pushed below dropped nothing.** `PredicatePushdownRemove`
+      removed a pushed atom's set from `parent_ctes` only when it was
+      existence-only; a set feeder (a hidden-output scan the atom reads) kept
+      its edge, so the merge above re-projected a scan no atom read and
+      `CollapseSingleParent` could not fold it. The removal now also drops
+      each feeder whose every set address only the dropped atoms read
+      (`_unread_feeders`). A set the select also reads (`CASE WHEN not
+      exists (...)`) keeps its feeder: dropping by the surviving atoms alone
+      lost it (`test_oracle_filters_laws` seeds 7636 and 46633). Corpus: 4
+      statements one CTE fewer each (tpc-ds q23, q58, q83, and
+      `test_derived_key_domain`'s pushed-set shape, now pinned:
+      `test_a_set_pushed_below_drops_its_feeder`). q58's SQL is rebaselined
+      (5,016 to 6,305 chars): the folded select reads the item table
+      directly, and `_having_aliases` declines a HAVING alias beside a raw
+      table, so the HAVING spells its sums out.
+    - **Select-merge's promotion stays.** Its two costs were that stale
+      feeder and a redundant DISTINCT. With the feeder fixed, dropping the
+      promotion grows 10 statements and shrinks 2 over the extent files (net
+      6 CTEs more; `status is null or amount > 15` goes 5 CTEs to 3). It is
+      load-bearing for plan size, not routing residue. Closed.
+    - **`_side_facts`' clearing is the rule.** Without it gcat's narrowed
+      merge's RIGHT join becomes FULL and its keys pair null-safely: a side
+      that already holds the span whole must not inherit its padding.
+      Closed.
+    - **The unowned spans are by design.** The census's remaining unowned
+      spans are only the PADDED absence-test gates seam 73 kept: two row
+      streams (the statement's and the WHERE's scan) each pad the region,
+      and no domain is smaller there. Closed as a lead.
+    - **An unflown model was dropped.** A unique property entered an
+      extension row only beside a peer that bound its key (`_entry`'s
+      `peers`). A model table complete on `model_code`, beside aircraft that
+      bind `~model_code` and flights that hold `tail_num` whole, so had no
+      region: the model no aircraft flies lost its row. A property now
+      enters where the row holds it `~` or where its own source binds any
+      key partially (`binds_partially`), and `peers` leaves `_entry` and
+      `_carried`. The dimension-chain law now asserts the model's presence,
+      not only that it adds no flight values: seeds 78, 156 and 321 go
+      green; 77, 293 and 388 stay strict xfails (a count grouped by
+      `tail_num` alone, which the select shows but the model's row lacks:
+      FINAL pairs it on a NULL tail). `test_keyspace` pins the region.
+      Plans: 93 tests move (+102 CTEs, +18 joins; 89 grow, 23 shrink),
+      nearly all dimension-chain laws, each the new domain delivering the
+      model's rows (`test_a_lone_source_owns_the_span_it_pads` keeps the
+      tails no flight names with a LEFT join, rows green).
+    - **Gate.**
+      - Suite: 61,106 passed (`main` 61,106, with the two new cases and
+        three new strict xfails, one fewer skip); the 17 failures are
+        `main`'s (credential-bound BigQuery, Snowflake and GCS tests).
+      - Suite capture against `main` (`-n 3`, CTE names normalized, tests
+        whose statement count varies under xdist set aside): the feeder fix
+        shrinks 182 tests by 197 CTEs, no join moves and none grows, across
+        the oracle laws, `test_duckdb_subquery` and tpc-ds q23, q58 and q83;
+        the keyspace fix moves the 93 above.
+      - Corpus (204 statements): 4 moved, each one CTE fewer.
+      - Fuzzer: 540/540.
+
 ## Gate used
 
 ```

@@ -67,7 +67,12 @@ lets two groupings of one padded join share its CTE (21 plans lose two joins,
 that identity change: none is free (each fails rows or grows plans alone),
 so what is left is redesign, not harvest. It kept a statement-wide gate's
 padded plan only beside an atom testing a value absent on the region (q22's
-`orders.id is null`), which takes 14 statements down 36 CTEs and 24 joins. A set
+`orders.id is null`), which takes 14 statements down 36 CTEs and 24 joins. Seam
+74 closed seam 73's two plan-size leads and the unowned spans (each is
+load-bearing or by design) and fixed what measuring them found: pushdown
+now drops a set feeder it pushed below (4 corpus statements a CTE fewer),
+and an unflown model enters a region beside a key its own source binds
+partially, so the dimension-chain laws assert its row. A set
 of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -362,10 +367,13 @@ copies). `election_census_plugin` lists each election's `joined`, `met` and
 
 What seam 1 needs next:
 
-- **The unowned spans.** Each is a PADDED region two independent row streams
-  pad (the statement's, and the WHERE's own scan for a statement-wide gate).
-  They are row-correct padded per branch; a domain for them would be the
-  modelled answer.
+- **The unowned spans (closed, seam 74).** Each is a PADDED absence-test
+  gate seam 73 kept: two independent row streams pad it (the statement's,
+  and the WHERE's own scan). A domain there is larger, so they stay.
+- **The aircraftless-model laws' last seeds.** 77, 293 and 388 (strict
+  xfails) group a count by `tail_num` alone, which the select shows but the
+  unflown model's row lacks; FINAL pairs it on a NULL tail and drops the
+  model. Not yet diagnosed past that.
 - **The plumbing (seam 67 harvested the dead half).** Every consumer of the
   routing was ablated alone (audit, seam 67). Past the merge nothing reads it
   now. What is left fails rows alone, so it is a redesign, not a harvest:
@@ -387,13 +395,11 @@ What seam 1 needs next:
     of `restated_over_region`).
 
   Seam 73's map (each alone, after seam 72) is the current one; read it
-  before re-ablating any of these. The two plan-size leads it leaves:
-  select-merge's promotion (net 29 CTEs and 11 joins fewer without it, but
-  10 statements grow a dedup CTE: the scan the promotion regrouped on the
-  request's grain is regrouped past the join instead, as in
-  `test_two_facts_partial_on_one_dimension`), and `_side_facts`' clearing
-  of inherited padding (no CTE or join moves without it, but keys pair
-  null-safely and gcat's narrowed-merge pin gains a LEFT join).
+  before re-ablating any of these. Its two plan-size leads are closed
+  (seam 74): select-merge's promotion saved CTEs only through a stale set
+  feeder pushdown left behind (fixed); with that gone, dropping it grows
+  10 statements and shrinks 2. `_side_facts`' clearing of inherited
+  padding is the rule: without it gcat's RIGHT join turns FULL.
 
   The carried channel is closed. Seam 68 took its per-address map (the
   keyspace answers which columns ride a span, `Keyspace.carried_on`) and

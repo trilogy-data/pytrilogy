@@ -255,15 +255,34 @@ def _with_aircraftless_model(text: str) -> str:
     )
 
 
-@pytest.mark.parametrize("seed", range(SEEDS))
+# the model `_with_aircraftless_model` adds, as the select's attributes read it
+AIRCRAFTLESS_MODEL = {"model_name": "A320", "model_maker": "AIRBUS"}
+# The count beside the model groups by `tail_num` alone, which determines the
+# model on every flight and is absent on the model's row, so FINAL pairs that
+# row on a NULL tail and drops it (flights bind `tail_num` `~?`, the select
+# shows it).
+UNSHOWN_MODEL = {77, 293, 388}
+
+
+def _aircraftless_seed(seed: int):
+    if seed in UNSHOWN_MODEL:
+        return pytest.param(seed, marks=pytest.mark.xfail(strict=True))
+    return seed
+
+
+@pytest.mark.parametrize("seed", [_aircraftless_seed(s) for s in range(SEEDS)])
 def test_an_aircraftless_model_adds_no_flight_values(seed: int):
     """With a model no aircraft flies, every flight group keeps its own values:
     the per-flight sum and the count read the flights, never the model's
     extension row, whose per-flight value is NULL (no flight) and count 0. A
     key holding NULL may show the extension row beside the flights' own NULL
-    group: padding and a value NULL never pair. Which extension rows a select
-    shows is not asserted here."""
-    _assert_flight_values(seed, _with_aircraftless_model)
+    group: padding and a value NULL never pair. A select showing a model
+    attribute shows the model: the model table is complete, so it is a member
+    of the domain, whichever path the flights reach their models by."""
+    shown = _assert_flight_values(seed, _with_aircraftless_model)
+    attrs = draw_select(seed)[2]
+    if AIRCRAFTLESS_MODEL.keys() & set(attrs):
+        assert tuple(AIRCRAFTLESS_MODEL.get(a) for a in attrs) in shown, (attrs, shown)
 
 
 def _with_unflown_tail(text: str) -> str:
@@ -310,7 +329,7 @@ def test_an_unaircrafted_model_adds_no_flight_values(seed: int):
     _assert_flight_values(seed, _with_unaircrafted_model)
 
 
-def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> None:
+def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> set[tuple]:
     text, rows, attrs, measures, query = draw_select(seed)
     select = query.removeprefix("select ").removesuffix(";")
     executor = Dialects.DUCK_DB.default_executor()
@@ -333,6 +352,7 @@ def _assert_flight_values(seed: int, extend: Callable[[str], str]) -> None:
         assert not (rest and solid) or None in key, (select, key, values)
         assert len(rest) <= 1, (select, key, values)
     assert flights.keys() <= shown.keys(), (select, got)
+    return set(shown)
 
 
 def _same_flights(values: dict, own: dict) -> bool:

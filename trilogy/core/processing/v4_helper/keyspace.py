@@ -148,7 +148,7 @@ class ModelFacts:
             return frozenset(source.carried)
         left_out = {without} if isinstance(without, str) else set(without or ())
         rest = tuple(s for s in self.sources if s.identifier not in left_out)
-        return frozenset(_carried(source, rest, matched, self.peer_bound))
+        return frozenset(_carried(source, rest, matched))
 
     def component_of(self, identifier: str) -> frozenset[str]:
         """Every address bound by a source connected to `identifier` through
@@ -167,9 +167,7 @@ class ModelFacts:
         cached = self.reach.get(keys)
         if cached is None:
             seed = _SourceFacts("", frozenset(), False, {k: frozenset() for k in keys})
-            cached = self.reach[keys] = frozenset(
-                _carried(seed, self.sources, peers=self.peer_bound)
-            )
+            cached = self.reach[keys] = frozenset(_carried(seed, self.sources))
         return cached
 
 
@@ -441,7 +439,6 @@ def _carried(
     anchor: _SourceFacts,
     sources: tuple[_SourceFacts, ...],
     matched: bool = False,
-    peers: frozenset[str] = frozenset(),
 ) -> Carried:
     """Every address a row of `anchor` has a value for, by keyed lookup.
 
@@ -463,7 +460,7 @@ def _carried(
                 continue
             if other.grain_is_partial and not matched:
                 continue
-            entry = _entry(other, carried, peers)
+            entry = _entry(other, carried)
             if entry is None:
                 continue
             last = entered_at.get(i)
@@ -480,18 +477,17 @@ def _carried(
     return carried
 
 
-def _entry(
-    source: _SourceFacts, carried: Carried, peers: frozenset[str] = frozenset()
-) -> frozenset[str] | None:
+def _entry(source: _SourceFacts, carried: Carried) -> frozenset[str] | None:
     """The identity of `source` a row carrying `carried` looks it up by, with
     the fewest `~` on its path. A unique property enters only where the row
-    holds it `~`: held whole it keeps none of the source's rows out, and
-    entering would only re-key regions no extension row needs. The exception
-    is a source binding a `peers` key `~`: the lookup is what carries that
-    key onto the row, and without it no region holds a member only the
-    key's other binders name (`flight.tail_num` held whole, the aircraft and
-    the model table both binding `~model_code`)."""
-    enters_peer = any(cause and k in peers for k, cause in source.bound.items())
+    holds it `~`, or where the source binds a key `~`: held whole and binding
+    every key whole, it keeps none of the source's rows out and carries no
+    `~` on, so entering would only re-key regions no extension row needs.
+    Binding a key `~`, the lookup is what carries that key onto the row with
+    the `~` that keeps the key's unmatched members apart (`flight.tail_num`
+    held whole, the aircraft binding `~model_code` beside a complete model
+    table: the model no aircraft flies is a row of its own)."""
+    binds_partially = any(source.bound.values())
     best: frozenset[str] | None = None
     best_cause: frozenset[str] | None = None
     for entry in source.entries:
@@ -499,7 +495,7 @@ def _entry(
             continue
         if (
             entry is not source.grain
-            and not enters_peer
+            and not binds_partially
             and not any(carried[k] for k in entry - source.grain)
         ):
             continue
@@ -553,11 +549,7 @@ def _stamped(sources: tuple[_SourceFacts, ...]) -> tuple[_SourceFacts, ...]:
 
 
 def _stamp(sources: tuple[_SourceFacts, ...]) -> tuple[_SourceFacts, ...]:
-    peers = _peer_bound(sources)
-    return tuple(
-        dataclasses.replace(s, carried=_carried(s, sources, peers=peers))
-        for s in sources
-    )
+    return tuple(dataclasses.replace(s, carried=_carried(s, sources)) for s in sources)
 
 
 def _identifying(
