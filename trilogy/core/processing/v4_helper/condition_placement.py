@@ -1830,7 +1830,9 @@ def _coalescing_scope(scope: "_PlacementScope") -> bool:
     )
 
 
-def _null_holds_at_final(scope: "_PlacementScope", row_inputs: set[str]) -> bool:
+def _null_holds_at_final(
+    scope: "_PlacementScope", row_inputs: set[str], filtered: set[str], shown: set[str]
+) -> bool:
     """An atom holding on NULL reads FINAL's rows as the joined rows under a
     coalescing (`union`) relation. A `subset` relation's FINAL re-joins the
     side it narrowed away, padded; its superset key is the joined key there,
@@ -1841,7 +1843,46 @@ def _null_holds_at_final(scope: "_PlacementScope", row_inputs: set[str]) -> bool
     supersets = {
         a for anchors in graph.declared_subset_anchors().values() for a in anchors
     }
-    return bool(row_inputs) and row_inputs <= supersets
+    if bool(row_inputs) and row_inputs <= supersets:
+        return True
+    # the superset side's own columns, every other side's shown off the
+    # filtered rows: FINAL pads none of its rows back (54051)
+    names = _rowset_names(row_inputs, scope)
+    others = {
+        a
+        for a in shown - scope.scoped_join_member_addresses
+        if not _rowset_names({a}, scope) <= names
+    }
+    return (
+        len(names) == 1
+        and others <= filtered
+        and bool(sides := _rowset_join_keys(names, scope.environment))
+        and sides <= supersets
+    )
+
+
+def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | None]:
+    return {
+        (
+            c.lineage.rowset.name
+            if (c := scope.environment.concepts.get(a)) is not None
+            and isinstance(c.lineage, BuildRowsetItem)
+            else None
+        )
+        for a in addresses
+    }
+
+
+def _rowset_join_keys(
+    names: set[str | None], environment: BuildEnvironment
+) -> set[str]:
+    return {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
 
 
 def _shown_past_barriers(
@@ -2511,7 +2552,15 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 boundaries,
                 buckets,
                 scope.scoped_join_member_addresses,
-            ) and (rejects_null or _null_holds_at_final(scope, row_inputs))
+            ) and (
+                rejects_null
+                or _null_holds_at_final(
+                    scope,
+                    row_inputs,
+                    _barrier_columns(barriers, buckets, frozenset()),
+                    shown,
+                )
+            )
             # an atom on a join key or its presence, every shown column off a
             # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
             # `r`'s own key, not the joined one)

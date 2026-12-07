@@ -763,5 +763,18 @@ theorem window_ranks_kept_groups :
       (([3, 5].filter (· == 5)).map (rankOf · [3, 5])) = [2] := by
   decide
 
+/-- `subset join r.k = t.k`, `r`'s keys among `t`'s: no joined row pads `t`, so
+`t.c is null` holds on a joined row exactly where `t`'s own row does, and
+reapplied at FINAL it reads no padding. Left to the aggregate's input alone,
+FINAL showed every row of `t`, the ones the WHERE rejected included (54051). -/
+def tForms : List Row := [[some 1, some 15], [some 2, some 2], [some 3, none]]
+def rInT : List Row := [[some 1, some 7]]
+
+theorem superset_side_null_test_holds :
+    (fullJoin 0 0 rInT tForms).all (fun x => x.2.isSome) ∧
+      ((fullJoin 0 0 rInT tForms).filter (fun x => tCol 1 x == none)).length = 1 ∧
+      (fullJoin 0 0 [] tForms).length = 3 := by
+  decide
+
 end Rowsets
 end Trilogy

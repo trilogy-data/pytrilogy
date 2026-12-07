@@ -47,7 +47,10 @@ atom's own (`shown_rows_read_kept_rows`), never where every shown column
 came off a filtered aggregate (re-read there, `r.k` is `r`'s own key), and
 never re-joins a side a contributor already read (`completed_axis_read_once`).
 A window over an aggregate's groups ranks the groups the WHERE kept
-(`window_ranks_kept_groups`).
+(`window_ranks_kept_groups`). A NULL test on a `subset join`'s superset
+side holds at FINAL when every other side's column shown comes off the
+filtered rows (`superset_side_null_test_holds`): FINAL pads none of that
+side's rows back, and left unapplied it showed the rows the WHERE rejected.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -519,6 +522,14 @@ CASES = [
         "select r.v1, t.w0, rank t.w0 over r.v1 order by max(t.w0) by r.v1, "
         "t.w0 asc as p0 union join r.city = t.city where t.w0 is null;",
         [(5, None, 1)],
+    ),
+    # FINAL showed the superset side's rows the WHERE rejected (54051)
+    (
+        "with r as select tree_form, max(height) as v0 where city = 'Z';\n"
+        "rowset t <- select tree_form, count(tree_id) as w0, sum(height) as w1;\n"
+        "select t.tree_form, r.v0, t.w1, sum(t.w0) by r.v0 as p0 "
+        "subset join r.tree_form = t.tree_form where t.w1 is null;",
+        [(None, None, None, 1)],
     ),
 ]
 

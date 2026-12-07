@@ -402,15 +402,13 @@ FOUND_SEEDS: list[int] = [
     23687,
     30548,
     46077,
+    54051,
 ]
 OPEN: dict[tuple[int, str], str | None] = {
     **{(s, m): None for s in (90,) for m in MODELS},
     (96, "base"): None,
     # raised on main; each a lead main also answers wrong without the raise
     **{(s, m): None for s in (2553,) for m in MODELS},
-    # a NULL test under `subset`: a boundary relating through its join keys
-    # defers it, and FINAL, re-joining the side padded, does not reapply it
-    **{(s, m): None for s in (54051,) for m in MODELS},
 }
 
 
