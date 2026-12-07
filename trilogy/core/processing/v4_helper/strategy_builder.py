@@ -1449,6 +1449,38 @@ def _may_cover(
     )
 
 
+def _drops_relation_side(
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    pgid: str,
+    node: StrategyNode,
+    other_pgid: str,
+    other: StrategyNode,
+) -> bool:
+    """A WHERE gate over a rowset boundary's rows stands in for it only
+    holding the boundary's join keys: one keyed by `t.city` pairs with no
+    other side of `t.k = r.k`, and in `t`'s place it was crossed with `r` on
+    nothing (`Rowsets.gate_keeps_its_relation`)."""
+    if (
+        attrs[pgid].derivation != Derivation.ROWSET
+        or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
+    ):
+        return False
+    names = {
+        c.lineage.rowset.name
+        for c in node.output_concepts
+        if isinstance(c.lineage, BuildRowsetItem)
+    }
+    keys = {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
+    return bool(keys) and not keys & {c.address for c in other.output_concepts}
+
+
 def _parent_nodes_for(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -1664,6 +1696,9 @@ def _parent_nodes_for(
                 row_feeder=not node.existence_concepts and not node.force_group,
             )
             and my_provides <= provides(other_pgid, other_node)
+            and not _drops_relation_side(
+                attrs, environment, pgid, node, other_pgid, other_node
+            )
             for other_pgid, other_node in candidates
         )
         if not covered_by_descendant:

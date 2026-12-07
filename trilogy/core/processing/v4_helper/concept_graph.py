@@ -138,6 +138,21 @@ def _own_concept(address: str, environment: BuildEnvironment) -> BuildConcept | 
     return concept if concept is not None and concept.address == address else None
 
 
+def _axis_reads(concept: BuildConcept, environment: BuildEnvironment) -> set[str]:
+    """The members a scalar reads, a probe standing for its member: a probe is
+    padded by the merge, so a scalar over it (`not (r.k is not null)`) reads
+    it on the joined rows."""
+    out = set()
+    for arg in concept.concept_arguments:
+        member = (
+            probe_member_address(arg.address, environment)
+            if is_presence_probe(arg.address)
+            else None
+        )
+        out.add(member or arg.address)
+    return out
+
+
 def _rowset_of(concept: BuildConcept) -> str | None:
     """The rowset `concept` is a handle of."""
     lineage = concept.lineage
@@ -2170,7 +2185,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         reads: set[str] = (
             set()
             if is_presence_probe(concept.address)
-            else {c.address for c in concept.concept_arguments} & coalescing
+            else _axis_reads(concept, environment) & coalescing
         )
         if not null_sensitive(concept) and not reads:
             coalescing = set()
