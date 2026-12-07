@@ -637,6 +637,23 @@ CASES = [
         "union join r.tree_id = t.tree_id;",
         [("a1", 0, None), ("a3", 0, None), ("a4", 0, None), ("b2", 0, None)],
     ),
+    # `p0`'s NULL `t.w1` group is the rows of `r` alone: it pairs once `r` joined
+    (
+        "with r as select tree_id, sum(height) as v0;\n"
+        "with t as select tree_id, max(height) as w0, count(tree_id) as w1 "
+        "where height > 2;\n"
+        "select r.tree_id, t.w1, r.v0, sum(r.v0) by t.w1 as p0 union join "
+        "r.tree_id = t.tree_id where min(t.w1) by t.tree_id != 5 "
+        "or sum(t.w0) by * > 8;",
+        [
+            ("a1", 1, 3, 15),
+            ("a2", None, None, 2),
+            ("a3", 1, 5, 15),
+            ("a4", None, None, 2),
+            ("b1", 1, 7, 15),
+            ("b2", None, 2, 2),
+        ],
+    ),
 ]
 
 

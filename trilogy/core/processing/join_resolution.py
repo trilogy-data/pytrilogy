@@ -1773,6 +1773,25 @@ def _stitched(facts: JoinFacts, sides: Iterable[str], walked: set[str]) -> list[
     return [s for s in sides if facts.stitches.get(s, frozenset()) <= walked]
 
 
+def _unawaited(
+    facts: JoinFacts, sides: Iterable[str], unjoined: Collection[str]
+) -> list[str]:
+    """The `sides` not awaiting a guest: a side's NULL group on a guest-padded
+    key stands for the rows of a hosting side lacking that key, so it pairs
+    only once that side has padded the stream (`juicy` grouped by `t.w1`
+    holds a NULL group for rows of `r` alone)."""
+    return [
+        side
+        for side in sides
+        if not any(
+            facts.side(other).hosts
+            and not facts.side(side).guest_padded & facts.side(other).columns
+            for other in unjoined
+            if other != side and facts.side(side).guest_padded
+        )
+    ]
+
+
 def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
     """One walk over the plan's pairings, from `seed` when given. Each step
     joins the side the merge states first (`facts.rank`) among those the plan
@@ -1796,6 +1815,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
             for side in unjoined
             if any(facts.walked_pair(side, left, walked) for left in walked)
         ]
+        touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
         right = min(
             _stitched(facts, whole, eligible_left)
