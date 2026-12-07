@@ -3880,6 +3880,47 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (7056, 5000), window ranks with join-key atoms (1891, 2553), and
     keyless-join raises (6453, 7946, 40487).
 
+- **`joins`: union keys force no side; joined rows are read once** (0.3.571).
+  Swept seeds 0-80,000 (160,000 queries, base and summary models; 60,000-80,000
+  new to the family): 180 queries that were wrong on main are right (90
+  seeds), and none that were right broke. Main holds 760 failing queries in
+  that range (565 in 0-60,000, 195 in 60,000-80,000), the branch 580 (445 and
+  135).
+  - A non-NULL `union` key forces no side present
+    (`Rowsets.union_key_forces_no_side`): the key is either side's, so
+    `where t.tree_id = 'b1'` keeps the row of `r` alone. Read as proof that
+    `t` is present, the join was narrowed INNER and the row dropped (60204).
+    `_coalesced_beside` keeps the key unprovable only where the other side
+    shows a column of its own; a side the WHERE alone reads still narrows.
+  - A scalar over a presence probe reads the joined rows
+    (`Rowsets.probe_scalar_reads_joined_rows`): `not (r.k is not null)` was
+    computed on `r`'s rows, where the probe is never NULL (61441).
+  - A WHERE gate stands in for a scoped-join rowset's boundary only if it
+    holds that rowset's join keys (`Rowsets.gate_keeps_its_relation`): a gate
+    keyed by `t.city` covered `t`, and the aggregate crossed `r` with it on
+    `1=1` (61305, 8247). Restricted to condition-phase gates: any grouping
+    group broke 347.
+  - A side whose rows a merge FULL-joined on the coalesced key is a lookup
+    off those rows (`Rowsets.joined_rows_read_once`, `JoinFacts.read_through`):
+    FULL-joined back, the rows its WHERE rejected came back padded (60615).
+    It holds whichever left the walk pairs the side with, so a side paired
+    with the other rowset is made a lookup off the stream's root too (23072,
+    27477, which an earlier draft broke).
+  - A LEFT lookup nothing later joins onto moves past a later join that pads
+    its stream (`Rowsets.padded_key_groups_read_once`): `min(r.v0) by t.w0`
+    met no row of `r` alone (7716, 7448).
+  - A `by *` total of a `union` rowset reads the joined rows when the WHERE
+    tests its key or holds on NULL over its rowset's columns
+    (`Rowsets.total_reads_joined_rows`): read off the side alone, the total
+    was empty, and its `HAVING count(*) > 0` dropped every row (69864, 63135,
+    67358, 78422, 64812, 63652, 71304). Not for an aggregate the WHERE itself
+    reads: it sees every row, where the padded ones add nothing (70).
+  - Cost: 602 more joins and 390 more CTEs over the 160,000 queries. Of the
+    queries right on both, 546 take more joins (+560) and 92 fewer (-104),
+    nearly all the `by *` total reading the joined rows. Its value differs
+    from the side's own only in being empty: dropping the total's
+    `HAVING count(*) > 0`, or LEFT-joining it, would win them back.
+
 ## Limits
 
 The model is a reference semantics, not a refinement proof of the planner.
