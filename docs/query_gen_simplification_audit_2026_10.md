@@ -5905,7 +5905,17 @@ election, not the padded fallback.
         trees move the 18 above and nothing else.
       - Suite: 61,326 passed; the 17 failures are `main`'s credential-bound
         BigQuery, Snowflake and GCS tests.
-      - SUITE_CAPTURE
+      - Suite capture against `main`: `-n 4` on both trees moves 500 keys.
+        Every moved file outside the README's known movers, re-captured
+        single-process on both trees, moves the 18 above plus two
+        `test_duckdb_aliased_dim_attr_join_axis` statements
+        (`fact_key_beside_dim_attr` and its twin). Those keep their CTEs and
+        joins but regroup the returns scan in its CTE as well as at FINAL,
+        and their rows are unchanged. The returns scan binds the undemanded
+        `~customer_sk`. `_binds_undemanded_span_partially` had kept that
+        one-scan solution on the bridge emitter. Promoted, it goes to
+        `_direct_source`, as an extent-free span's already did, and that path
+        regroups a scan finer than the request. The rest are column order.
       - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
       - Fuzzer: 540/540.
 
