@@ -109,7 +109,9 @@ for op in summarize(spans):          # the same numbers, as objects
 
 `docs/telemetry_examples/` holds the output for the TPC-DS suite at sf=1 on
 DuckDB: `tpc_ds.md` (a row per query), `tpc_ds_query03.md` (one query with
-its operators) and `tpc_ds_query03.otlp.jsonl` (that query as exported).
+its operators), `tpc_ds_query03.otlp.jsonl` (that query as exported) and
+`tpc_ds_query03.png` (that trace drawn, by
+`tests/modeling/tpc_ds_duckdb/telemetry_trace_png.py`).
 Regenerate them with `python -m tests.modeling.tpc_ds_duckdb.telemetry_report`.
 
 ## Another backend
