@@ -810,3 +810,19 @@ def test_split_aggregates_paired_on_the_models_own_value_need_no_region():
         PEER_MODELS, "select model_maker, count(id) as n, max(seats) as mx;"
     )
     assert not _extensions(keyspace)
+
+
+def test_a_model_no_aircraft_flies_is_a_region_beside_flights_holding_tails_whole():
+    """The flights hold `tail_num` whole and the model table binds `model_code`
+    whole: only the aircraft's `~model_code` keeps a model apart, and only
+    the lookup from a flight's tail carries that `~` onto the flights. Not
+    entered, no source's rows were larger than the model's, and the model no
+    aircraft flies had no region of its own: the joins dropped its row."""
+    model = PEER_MODELS.replace(
+        "(model_code: ~model_code, model_maker", "(model_code: model_code, model_maker"
+    )
+    keyspace = _keyspace(model, "select model_maker, count(id) as n;")
+    (extension,) = _extensions(keyspace)
+    assert extension.present == frozenset({"local.model_code"})
+    assert extension.spans == frozenset({"local.model_code"})
+    assert extension.has_own_rows

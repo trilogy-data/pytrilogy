@@ -716,6 +716,16 @@ def test_existence_set_over_carried_values_keeps_its_source(
     )
 
 
+def test_a_set_pushed_below_drops_its_feeder():
+    """Pushdown moves `customer_id in ab_id` into the grouped orders scan; the
+    merge above it no longer reads the set, so it is no longer a parent and
+    the merge folds away instead of re-projecting the scan."""
+    sql = executor_for(CUSTOMERS_DERIVED + _EXISTENCE_SETS).generate_sql(
+        "select customer_id, status where customer_id in ab_id;"
+    )[-1]
+    assert sql.count(" as (\n") == 3, sql
+
+
 # An aggregate by the span beside a row-level atom over the facts: both are
 # FINAL feeders of the domain, and the atom's feeder joins it on the span.
 @pytest.mark.parametrize(

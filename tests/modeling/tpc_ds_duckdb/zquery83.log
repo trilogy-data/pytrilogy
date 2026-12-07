@@ -1,5 +1,5 @@
 query_id = "83"
-gen_length = 5471
+gen_length = 5027
 preql_size = 1541
 comp_size = 2195
 generated_sql = """
@@ -50,31 +50,23 @@ FROM
     INNER JOIN \"memory\".\"date_dim\" as \"sales_return_date_date\" on \"sales_web_returns_unified\".\"WR_RETURNED_DATE_SK\" = \"sales_return_date_date\".\"D_DATE_SK\"
 WHERE
     exists (select 1 from abundant where abundant.\"target_week_seqs\" = \"sales_return_date_date\".\"D_WEEK_SEQ\")
-),
-questionable as (
+)
 SELECT
-    \"cheerful\".\"sales_channel\" as \"sales_channel\",
-    \"cheerful\".\"sales_order_id\" as \"sales_order_id\",
-    \"cheerful\".\"sales_return_quantity\" as \"sales_return_quantity\",
-    \"sales_item_items\".\"I_ITEM_ID\" as \"sales_item_id\"
+    \"sales_item_items\".\"I_ITEM_ID\" as \"item_id\",
+    sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) as \"sr_item_qty\",
+    ( ( (sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"sr_dev\",
+    sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) as \"cr_item_qty\",
+    ( ( (sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"cr_dev\",
+    sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) as \"wr_item_qty\",
+    ( ( (sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"wr_dev\",
+    ( ( sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_return_quantity\" ELSE NULL END) ) / 3.0 as \"average\"
 FROM
     \"memory\".\"item\" as \"sales_item_items\"
-    INNER JOIN \"cheerful\" on \"sales_item_items\".\"I_ITEM_SK\" = \"cheerful\".\"sales_item_sk\")
-SELECT
-    \"questionable\".\"sales_item_id\" as \"item_id\",
-    sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) as \"sr_item_qty\",
-    ( ( (sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"sr_dev\",
-    sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) as \"cr_item_qty\",
-    ( ( (sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"cr_dev\",
-    sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) as \"wr_item_qty\",
-    ( ( (sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) * 1.0) / nullif(( ( sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ), 0) ) / 3.0 ) * 100 as \"wr_dev\",
-    ( ( sum(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ) + sum(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_return_quantity\" ELSE NULL END) ) / 3.0 as \"average\"
-FROM
-    \"questionable\"
+    INNER JOIN \"cheerful\" on \"sales_item_items\".\"I_ITEM_SK\" = \"cheerful\".\"sales_item_sk\"
 GROUP BY
     1
 HAVING
-    count(CASE WHEN \"questionable\".\"sales_channel\" = 'STORE' THEN \"questionable\".\"sales_order_id\" ELSE NULL END) > 0 and count(CASE WHEN \"questionable\".\"sales_channel\" = 'CATALOG' THEN \"questionable\".\"sales_order_id\" ELSE NULL END) > 0 and count(CASE WHEN \"questionable\".\"sales_channel\" = 'WEB' THEN \"questionable\".\"sales_order_id\" ELSE NULL END) > 0
+    count(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_order_id\" ELSE NULL END) > 0 and count(CASE WHEN \"cheerful\".\"sales_channel\" = 'CATALOG' THEN \"cheerful\".\"sales_order_id\" ELSE NULL END) > 0 and count(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_order_id\" ELSE NULL END) > 0
 
 ORDER BY 
     \"item_id\" asc nulls first,

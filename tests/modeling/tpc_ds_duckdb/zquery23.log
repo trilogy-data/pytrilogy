@@ -1,5 +1,5 @@
 query_id = "23"
-gen_length = 6282
+gen_length = 6114
 preql_size = 1595
 comp_size = 2441
 generated_sql = """
@@ -119,28 +119,19 @@ FROM
     INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"sales_web_sales_unified\".\"WS_SOLD_DATE_SK\" = \"sales_sale_date_date\".\"D_DATE_SK\"
 WHERE
     exists (select 1 from divergent where divergent.\"frequent_items_frequent_item_id\" is not distinct from \"sales_web_sales_unified\".\"WS_ITEM_SK\") and exists (select 1 from uneven where uneven.\"best_customers_best_customer_id\" is not distinct from \"sales_web_sales_unified\".\"WS_BILL_CUSTOMER_SK\") and \"sales_sale_date_date\".\"D_YEAR\" = 2000 and \"sales_sale_date_date\".\"D_MOY\" = 2
-),
-late as (
+)
 SELECT
-    \"sales_billing_customer_customers\".\"C_FIRST_NAME\" as \"sales_billing_customer_first_name\",
-    \"sales_billing_customer_customers\".\"C_LAST_NAME\" as \"sales_billing_customer_last_name\",
-    \"sweltering\".\"sales_channel\" as \"sales_channel\",
-    \"sweltering\".\"sales_list_price\" as \"sales_list_price\",
-    \"sweltering\".\"sales_quantity\" as \"sales_quantity\"
+    \"sales_billing_customer_customers\".\"C_LAST_NAME\" as \"c_last_name\",
+    \"sales_billing_customer_customers\".\"C_FIRST_NAME\" as \"c_first_name\",
+    sum(CASE WHEN (\"sweltering\".\"sales_channel\" is not null and \"sweltering\".\"sales_channel\" in ('WEB','CATALOG')) THEN \"sweltering\".\"sales_quantity\" * \"sweltering\".\"sales_list_price\" ELSE NULL END) as \"sales_total\"
 FROM
     \"sweltering\"
-    LEFT OUTER JOIN \"memory\".\"customer\" as \"sales_billing_customer_customers\" on \"sweltering\".\"sales_billing_customer_sk\" = \"sales_billing_customer_customers\".\"C_CUSTOMER_SK\")
-SELECT
-    \"late\".\"sales_billing_customer_last_name\" as \"c_last_name\",
-    \"late\".\"sales_billing_customer_first_name\" as \"c_first_name\",
-    sum(CASE WHEN (\"late\".\"sales_channel\" is not null and \"late\".\"sales_channel\" in ('WEB','CATALOG')) THEN \"late\".\"sales_quantity\" * \"late\".\"sales_list_price\" ELSE NULL END) as \"sales_total\"
-FROM
-    \"late\"
+    LEFT OUTER JOIN \"memory\".\"customer\" as \"sales_billing_customer_customers\" on \"sweltering\".\"sales_billing_customer_sk\" = \"sales_billing_customer_customers\".\"C_CUSTOMER_SK\"
 GROUP BY
     1,
     2
 HAVING
-    \"sales_total\" > 0
+    sum(CASE WHEN (\"sweltering\".\"sales_channel\" is not null and \"sweltering\".\"sales_channel\" in ('WEB','CATALOG')) THEN \"sweltering\".\"sales_quantity\" * \"sweltering\".\"sales_list_price\" ELSE NULL END) > 0
 
 ORDER BY 
     \"c_last_name\" asc nulls first,
