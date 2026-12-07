@@ -385,6 +385,12 @@ def _null_propagating(concept: BuildConcept | None) -> bool:
     )
 
 
+def _tests_absence(
+    addresses: Collection[str], region: Region, keyspace: Keyspace
+) -> bool:
+    return any(not keyspace.defined_on(a, region) for a in addresses)
+
+
 def _region_domain(
     region: Region,
     label: str,
@@ -460,16 +466,21 @@ def _region_domain(
         for address, node_id in zip(b.primary_members, b.primary_node_ids)
         if keyspace.carried_on(address, region)
     }
+    # a statement-wide gate the region's rows feed (`avg(bal) by *`) is
+    # restated over the domain too. Beside an atom testing a value absent on
+    # the region (`order_id is null`), which the domain restates at its join
+    # back as well, the padded plan is the smaller one, and it is right while
+    # nothing takes a value on a padded row
+    gated = not (named or inline) and _tests_absence(
+        condition_arg_addresses, region, keyspace
+    )
     undelivered = sorted(
         address
         for address in condition_arg_addresses
         if not _filters_region_domain(
             address, region, keyspace, set(members), environment, mandatory_list
         )
-        # a statement-wide gate the region's rows feed (`avg(bal) by *`) is
-        # restated over the domain too, but the padded plan is the smaller
-        # one and is right while nothing takes a value on a padded row
-        or (not (named or inline) and fed_gate(address, region, keyspace, environment))
+        or (gated and fed_gate(address, region, keyspace, environment))
     )
     if undelivered:
         logger.info(

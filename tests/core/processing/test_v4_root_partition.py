@@ -241,6 +241,11 @@ def test_entity_cluster_is_peeled_onto_its_key():
             "where bal > avg_bal and order_id is null select count(customer_id) as n;",
             {("local.customer_id",): DomainKind.PADDED},
         ),
+        (
+            _SCALAR,
+            "where bal > avg_bal select customer_id, count(order_id) as n;",
+            {("local.customer_id",): DomainKind.OWN},
+        ),
     ],
 )
 def test_a_demanded_region_says_where_its_rows_come_from(
@@ -474,3 +479,21 @@ def test_a_bridge_through_a_derived_connector_keeps_its_rows():
         (2, 3, "ny", "acme", Decimal("3.0")),
         (3, None, "wa", None, None),
     ]
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("where bal > avg_bal select customer_id, count(order_id) as n;", [(2, 0)]),
+        ("where bal >= avg_bal select customer_id, order_id;", [(2, None)]),
+        (
+            "where bal > avg_bal and order_id is null select count(customer_id) as n;",
+            [(1,)],
+        ),
+    ],
+)
+def test_a_gate_the_region_feeds_reads_the_domain_unless_absence_is_tested(
+    query: str, expected: list[tuple]
+):
+    _, rows = _trace(query, _SCALAR)
+    assert rows == expected
