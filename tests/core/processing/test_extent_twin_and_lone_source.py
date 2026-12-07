@@ -7,7 +7,8 @@
 - A domain's span padded elsewhere is owned where its other sources' copies
   meet. Its one other source, the row stream, is its own meet: it pads, and
   the per-flight aggregate's input below it pads only as a reader of the
-  domain."""
+  domain. Where the region that span keeps apart carries a shown value
+  (seam 75), it has a domain of its own and nothing is met."""
 
 import pytest
 
@@ -74,7 +75,7 @@ def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
     row stream is the span's one other source, so it owns the span; the
     `group(seats) by id` between it and the per-flight aggregate's input
     pairs on solid keys."""
-    ownership, graph, attrs, _ = _elect(148, monkeypatch)
+    ownership, graph, attrs, _ = _elect(79, monkeypatch)
     span = "local.tail_num"
     assert span in ownership.met
     stream = _row_stream(attrs)
@@ -88,3 +89,19 @@ def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
         and span not in a.members
     ]
     assert span not in ownership.extends(regroup, graph)
+
+
+def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Beside `model_name`, the unflown aircraft's row (`{aircraft_id,
+    model_code}`, kept apart by `tail_num`) carries a shown value, so the
+    region is a row of the statement with a domain of its own: nothing is
+    met, and the row stream pads no copy of it."""
+    ownership, graph, attrs, keyspace = _elect(148, monkeypatch)
+    span = "local.tail_num"
+    (region,) = keyspace.regions_of(frozenset({span}))
+    assert keyspace.carries_output(region)
+    assert any(a.extent_spans == region.spans for a in attrs.values())
+    assert not ownership.met
+    assert span not in ownership.extends(_row_stream(attrs), graph)
