@@ -72,8 +72,15 @@ padded plan only beside an atom testing a value absent on the region (q22's
 load-bearing or by design) and fixed what measuring them found: pushdown
 now drops a set feeder it pushed below (4 corpus statements a CTE fewer),
 and an unflown model enters a region beside a key its own source binds
-partially, so the dimension-chain laws assert its row. A set
-of verdicts exists to stop them being re-opened.
+partially, so the dimension-chain laws assert its row. Seam 75 closed
+that law's last seeds: an aggregate below a region domain also groups by
+the key its grouping implies and the region holds
+(`key_aggregates_apart`), and a region's own keys count as present beside
+an absent one (`_absent_beside`), so FINAL pairs the model's row on
+`model_code`. It also made a span spelled by a unique property (`tail_num`
+of aircraft sourced at `aircraft_id`) reach its key and carry the row's
+outputs, so the unflown-tail law asserts the tail's presence too.
+A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -370,10 +377,11 @@ What seam 1 needs next:
 - **The unowned spans (closed, seam 74).** Each is a PADDED absence-test
   gate seam 73 kept: two independent row streams pad it (the statement's,
   and the WHERE's own scan). A domain there is larger, so they stay.
-- **The aircraftless-model laws' last seeds.** 77, 293 and 388 (strict
-  xfails) group a count by `tail_num` alone, which the select shows but the
-  unflown model's row lacks; FINAL pairs it on a NULL tail and drops the
-  model. Not yet diagnosed past that.
+- **The dimension-chain laws' presence (closed, seam 75).** No xfails
+  remain: the aircraftless-model law asserts the model's row, the
+  unflown-tail law the tail's. Seam 75 measured a fold re-sourcing its
+  sink's row stream under its own scope as a candidate cause and found it
+  not needed; do not land it without a draw it decides.
 - **The plumbing (seam 67 harvested the dead half).** Every consumer of the
   routing was ablated alone (audit, seam 67). Past the merge nothing reads it
   now. What is left fails rows alone, so it is a redesign, not a harvest:
@@ -587,12 +595,10 @@ What is left of seam 1:
   (`tail_num` off the aircraft; `_reached_without`). Paired on a key the row
   holds, or one only the flights reach, the base plan pairs the copies
   already, and seam 68's region there only grew it (45 plans).
-- **Which extension rows show.** The new law asserts values, not presence:
-  draws disagree on whether the unflown model's row shows beside a flight
-  attribute (seed 78 drops it from `select carrier_name, model_name,
-  count(id)`; seeds 24 and 143 keep it). The oracle needs a presence rule,
-  which is the keyspace's demand rule written down, before the law can
-  assert it.
+- **Which extension rows show (closed, seams 74 and 75).** The laws assert
+  presence now: a select showing a model attribute shows the aircraftless
+  model (seam 74, its last seeds seam 75), and one showing `tail_num` shows
+  the unflown tail (seam 75).
 - **A region leaf per bucketless domain (seam 63 landed the first half).**
   The election reads each region's `DomainKind`
   (`elect_extent_owners(bucketless=...)`). The scope's row stream owns a

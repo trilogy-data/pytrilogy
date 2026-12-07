@@ -40,6 +40,7 @@ from .extent_ownership import (
     solid_groups,
     takes_a_value_on_padding,
 )
+from .functional_dependency import strict_fd_closure
 from .keyspace import lineage_reads
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
 from .projection import reads_a_rollup
@@ -986,3 +987,57 @@ def detach_final_span_domain_producers(
                     and edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
                 ):
                     remove_edge(group_graph, group_edges, gid, succ)
+
+
+def key_aggregates_apart(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> None:
+    """An aggregate over a region domain's rows keeps apart what the select
+    shows of them. Its grain is the select's, minimized: a shown value its
+    grouping keys imply (`model_name` of a `tail_num`) is no grouping key.
+    On a region those keys are absent on, every row then falls into one NULL
+    group, which no reader pairs back to the value it shows (a count by
+    `tail_num` beside a model no aircraft flies). So it also groups by that
+    value's keys the region holds; they split no group where the grouping
+    keys are present. A select showing nothing more of the region's rows
+    keeps the one NULL group (`select return_id, count(product_id)`)."""
+    contract = attrs[FINAL_NODE_ID].final_contract
+    shown = contract.required_grain if contract else frozenset()
+    for gid, a in attrs.items():
+        if a.derivation != Derivation.AGGREGATE:
+            continue
+        grain = a.grain_components - {ALL_ROWS_ADDRESS}
+        ancestors = nx.ancestors(group_graph, gid)
+        spans = frozenset().union(*(attrs[p].extent_spans for p in ancestors))
+        if not grain or not spans or not shown - grain:
+            continue
+        readable = frozenset().union(
+            *(attrs[p].output_concepts for p in group_graph.predecessors(gid))
+        )
+        implied = (strict_fd_closure(environment, grain) & readable) - grain
+        keys = frozenset(
+            key
+            for region in keyspace.live_regions
+            if region.spans & spans
+            for value in shown - grain
+            if keyspace.defined_on(value, region)
+            for key in implied & region.present & keyspace.keys_of(value)
+            if key not in _apart_by(grain, region, keyspace, environment)
+        ) - set(a.output_concepts)
+        if keys:
+            a.output_concepts = tuple(sorted({*a.output_concepts, *keys}))
+            a.input_concepts = tuple(sorted({*a.input_concepts, *keys}))
+
+
+def _apart_by(
+    grain: frozenset[str],
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """What the grouping keys present on `region` tell its rows apart by."""
+    present = frozenset(g for g in grain if keyspace.defined_on(g, region))
+    return strict_fd_closure(environment, present) | present

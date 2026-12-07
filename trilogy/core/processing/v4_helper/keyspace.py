@@ -163,10 +163,15 @@ class ModelFacts:
     def reach_of(self, keys: frozenset[str]) -> frozenset[str]:
         """Addresses a keyed lookup arrives at from `keys` together: a
         composite-key dimension (`grain (name, variant)`) is entered only
-        with its whole grain, so no span alone reaches its properties."""
+        with its whole grain, so no span alone reaches its properties. Each
+        key is a span, the `~` its own lookup carries: one spelled by a unique
+        property enters the source whose grain it spells (`tail_num` reaches
+        the aircraft sourced at `aircraft_id`, `_entry`)."""
         cached = self.reach.get(keys)
         if cached is None:
-            seed = _SourceFacts("", frozenset(), False, {k: frozenset() for k in keys})
+            seed = _SourceFacts(
+                "", frozenset(), False, {k: frozenset({k}) for k in keys}
+            )
             cached = self.reach[keys] = frozenset(_carried(seed, self.sources))
         return cached
 
@@ -1001,7 +1006,9 @@ def build_keyspace(
                     frozenset(
                         s
                         for s in spans
-                        if canonical.get(s, s) in full or s in coalesced
+                        if canonical.get(s, s) in full
+                        or s in coalesced
+                        or _spells_present_keys(s, full, keys_by_address)
                     ),
                 ),
                 filtered=any(
@@ -1028,6 +1035,15 @@ def build_keyspace(
         & spans_in_play(regions),
         axis_arms=axis_arms,
     )
+
+
+def _spells_present_keys(
+    span: str, present: frozenset[str], keys_by_address: dict[str, frozenset[str]]
+) -> bool:
+    """A span spelled by a unique property of keys present on the row
+    (`tail_num` of `aircraft_id`) is the row's own, as a present key is."""
+    keys = keys_by_address.get(span, frozenset())
+    return bool(keys) and keys <= present
 
 
 def _peer_bound(sources: tuple[_SourceFacts, ...]) -> frozenset[str]:

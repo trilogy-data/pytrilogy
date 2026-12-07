@@ -236,6 +236,69 @@ def test_a_model_only_an_unflown_aircraft_names_is_no_flights_row(
     assert _sorted([tuple(r) for r in rows]) == [("BOEING", 1), (None, 1)]
 
 
+AIRCRAFTLESS = """
+key model_code string;
+property model_code.model_name string;
+datasource aircraft_model (model_code, model_name) grain (model_code)
+query '''SELECT * FROM (VALUES ('M0', 'A320'), ('M1', '737'), ('MX', 'E175'),
+    ('MY', 'E190')) t(model_code, model_name)''';
+key aircraft_id int;
+unique property aircraft_id.tail_num string;
+datasource aircraft (aircraft_id, tail_num, model_code: ~model_code)
+grain (tail_num)
+query '''SELECT * FROM (VALUES (0, 'N0', 'M0'), (1, 'N1', 'M1'))
+    t(aircraft_id, tail_num, model_code)''';
+key id int;
+datasource flight (id, tail_num: ~?tail_num) grain (id)
+query '''SELECT * FROM (VALUES (0, 'N0'), (1, 'N0'), (2, 'N1'), (3, null))
+    t(id, tail_num)''';
+"""
+
+
+UNFLOWN_TAIL = """
+key model_code string;
+property model_code.seats int;
+datasource aircraft_model (model_code: ~model_code, seats) grain (model_code)
+query '''SELECT * FROM (VALUES ('M0', 4)) t(model_code, seats)''';
+key aircraft_id int;
+unique property aircraft_id.tail_num string;
+datasource aircraft (aircraft_id, tail_num, model_code) grain (aircraft_id)
+query '''SELECT * FROM (VALUES (0, 'N0', 'M0'), (9, 'NX', 'M0'))
+    t(aircraft_id, tail_num, model_code)''';
+key id int;
+datasource flight (id, tail_num: ~tail_num) grain (id)
+query '''SELECT * FROM (VALUES (0, 'N0'), (1, 'N0')) t(id, tail_num)''';
+"""
+
+
+def test_a_per_flight_sum_by_tail_shows_the_tail_no_flight_names():
+    """The aircraft are sourced at `aircraft_id`, so the flights' `~tail_num`
+    spans a unique property of their grain: the lookup through it reaches
+    the aircraft, and the select showing `tail_num` asks for the tail. The
+    row stream owns the tail's row, and the sum folds that row stream as its
+    input, so it builds the rows as the row stream does, aircraft kept."""
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(UNFLOWN_TAIL)
+    rows = fetch_rows(executor, "select tail_num, sum(group(seats) by id) as s;")
+    assert _sorted([tuple(r) for r in rows]) == [("N0", 8), ("NX", None)]
+
+
+def test_a_count_by_tail_keeps_each_aircraftless_model_apart():
+    """The count groups by `tail_num`, absent on a model no aircraft flies, so
+    it also groups by the `model_code` the tail implies: each such model is its
+    own row, paired back to its name, and the tailless flight stays its own."""
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(AIRCRAFTLESS)
+    rows = fetch_rows(executor, "select model_name, tail_num, count(id) as n;")
+    assert _sorted([tuple(r) for r in rows]) == [
+        ("737", "N1", 1),
+        ("A320", "N0", 2),
+        ("E175", None, 0),
+        ("E190", None, 0),
+        (None, None, 1),
+    ]
+
+
 def _with_aircraftless_model(text: str) -> str:
     """The draw with a model no aircraft flies. Every aircraft source binds
     `model_code` `~`, which is now true of them, and the model table is
@@ -257,20 +320,9 @@ def _with_aircraftless_model(text: str) -> str:
 
 # the model `_with_aircraftless_model` adds, as the select's attributes read it
 AIRCRAFTLESS_MODEL = {"model_name": "A320", "model_maker": "AIRBUS"}
-# The count beside the model groups by `tail_num` alone, which determines the
-# model on every flight and is absent on the model's row, so FINAL pairs that
-# row on a NULL tail and drops it (flights bind `tail_num` `~?`, the select
-# shows it).
-UNSHOWN_MODEL = {77, 293, 388}
 
 
-def _aircraftless_seed(seed: int):
-    if seed in UNSHOWN_MODEL:
-        return pytest.param(seed, marks=pytest.mark.xfail(strict=True))
-    return seed
-
-
-@pytest.mark.parametrize("seed", [_aircraftless_seed(s) for s in range(SEEDS)])
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_an_aircraftless_model_adds_no_flight_values(seed: int):
     """With a model no aircraft flies, every flight group keeps its own values:
     the per-flight sum and the count read the flights, never the model's
@@ -300,8 +352,13 @@ def _with_unflown_tail(text: str) -> str:
 def test_an_unflown_tail_adds_no_flight_values(seed: int):
     """With a tail no flight names, the per-flight values are the flights':
     the aircraft's padded row is the tail's extension row, which no region
-    named while regions were entered through a source's grain alone."""
-    _assert_flight_values(seed, _with_unflown_tail)
+    named while regions were entered through a source's grain alone. A
+    select showing `tail_num` shows the tail, whichever grain the aircraft
+    are sourced at."""
+    shown = _assert_flight_values(seed, _with_unflown_tail)
+    attrs = draw_select(seed)[2]
+    if "tail_num" in attrs:
+        assert any(key[attrs.index("tail_num")] == "NX" for key in shown), shown
 
 
 def _with_unaircrafted_model(text: str) -> str:

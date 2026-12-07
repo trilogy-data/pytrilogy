@@ -3249,7 +3249,9 @@ def _absent_beside(
     keyspace: Keyspace, canon_node: Callable[[str], str]
 ) -> frozenset[tuple[str, str]]:
     """`JoinFacts.absent_beside` over the requested concepts: a unique
-    property (`tail_num` of `aircraft_id`) is absent where its key is."""
+    property (`tail_num` of `aircraft_id`) is absent where its key is. The
+    region's own keys are present on it, requested or not (`model_code`
+    beside a model no aircraft flies)."""
     keyed = [a for a in keyspace.keys_by_address if keyspace.keys_of(a)]
     return frozenset(
         (canon_node(absent), canon_node(present))
@@ -3257,8 +3259,10 @@ def _absent_beside(
         if region.spans
         for absent in keyed
         if not keyspace.defined_on(absent, region)
-        for present in keyed
-        if keyspace.defined_on(present, region)
+        for present in (
+            *region.present,
+            *(p for p in keyed if keyspace.defined_on(p, region)),
+        )
     )
 
 

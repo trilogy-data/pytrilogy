@@ -111,6 +111,7 @@ from .projection import (
 from .region_domains import (
     detach_final_span_domain_producers,
     feed_region_domains_to_present_scalars,
+    key_aggregates_apart,
     split_carried_only_row_streams,
 )
 from .root_partition import RootPartition, partition_root_demand, trace_buckets
@@ -2708,6 +2709,7 @@ def build_group_graph(
         attrs,
         _concept_sets(group_graph, group_edges, attrs, buckets, demand, stated=sets),
     )
+    key_aggregates_apart(group_graph, attrs, keyspace, environment)
     _refresh_input_contracts(
         group_graph, group_edges, attrs, demand, keyspace.rows_pair_facts
     )
