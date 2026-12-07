@@ -79,7 +79,11 @@ the key its grouping implies and the region holds
 an absent one (`_absent_beside`), so FINAL pairs the model's row on
 `model_code`. It also made a span spelled by a unique property (`tail_num`
 of aircraft sourced at `aircraft_id`) reach its key and carry the row's
-outputs, so the unflown-tail law asserts the tail's presence too.
+outputs, so the unflown-tail law asserts the tail's presence too. Seam 76
+folded seam 64's completion owner into the meet, so one sink rule owns every
+elected span; the three unnest draws that had kept the two apart were an
+extent-free join anchoring an unnest (a slice of the trees' rows, partial on
+`tree_id`) as if it were a fact referencing the span.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -355,11 +359,14 @@ The one large item left: about 2,000 lines across `region_domains.py`,
 ranked owner election that blocked it is gone (seam 66), and seam 67
 harvested what read the routing past the merge.
 
-**Where it stands after seam 66 (census over the whole suite).** Nothing is
-ranked. Each elected span is owned by its domain or leaf, where a
-completion's partial source joins (`_completion_owner`, 762 tests), or where
-its sources' copies meet (`_meet`): the first exposer that is or reads every
-ROOT exposer of the span. The 39 elections the order still ranked after seam
+**Where it stands after seam 76.** Nothing is ranked, and there is one sink
+rule. Each elected span is owned by its domain or leaf, or where its sources'
+copies meet (`_meet`): the first exposer that is or reads every ROOT exposer
+of the span. Seam 76 retired the completion owner (`_completion_owner`, seam
+64) into the meet. Over the extent tests the election census before it read
+4,683 elections: 3,075 with a holder, 1,031 with a completion sink, 1,037
+with a meet, 156 with an unowned span. The rest of this paragraph is seam 66's
+census. The 39 elections the order still ranked after seam
 65 split 27 met and 12 unowned (two row streams nothing reads together:
 `test_derived_key_domain`'s statement-wide gates, `test_scalar_aggregate_over_region`,
 `test_row_preserving_grain_invariant`'s tpc-h query). An unowned span is padded
@@ -367,10 +374,10 @@ by each branch, as one no group exposes is. No plan moved. The meet also
 replaced seam 65's sink rule (131 tests): it names the group where the copies
 first meet, the sink the group below every exposer, and the groups between
 them padded too. One statement moves (an INNER where a LEFT was), rows green.
-`_completion_owner` does not fold into the meet: three unnest-filter laws lose
-rows (a completion's rows are the complete source's, not its sources'
-copies). `election_census_plugin` lists each election's `joined`, `met` and
-`unowned` spans, with the shape and exposers of the unowned.
+Seam 66 found `_completion_owner` would not fold into the meet (three
+unnest-filter laws lose rows); seam 76 traced those to the extent-free join
+typing and folded it. `election_census_plugin` lists each election's `met`
+and `unowned` spans, with the shape and exposers of the unowned.
 
 What seam 1 needs next:
 
