@@ -3931,9 +3931,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: padded keys stay keys; WHERE reaches FINAL past every pad**
   (0.3.572). Swept seeds 0-100,000 (200,000 queries, base and summary models;
-  80,000-100,000 new to the family): @@FIXED@@ queries that were wrong on main
-  are right, and @@BROKE@@. Main holds @@MAIN@@ failing queries in that
-  range (548 in 0-80,000, 140 in 80,000-100,000), the branch @@BRANCH@@.
+  80,000-100,000 new to the family): 298 queries that were wrong on main
+  are right (149 seeds), and none that were right broke. Main holds 687
+  failing queries in that range (547 in 0-80,000, 140 in 80,000-100,000;
+  70 of them raise), the branch 389 (309 and 80; 8 raise).
   - A kept output a contributor bridges hidden (`r.tag` beside its `union`
     mate `t.tag`) is unhidden for the merge that wraps FINAL's WHERE: left
     hidden, the merge had no source for it (`Missing source reference`: 1294,
@@ -3973,7 +3974,12 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (80231, 99418). An atom holding on NULL read FINAL's padding as a pass
     (22786, 40391, 81386), and one keyed off the join key paired on nothing
     there (4920, 24191, 37699).
-  - Cost: @@COST@@
+  - Cost: 548 more joins and 688 more CTEs over the 200,000 queries. Of the
+    queries right on both, 1,508 take more joins (+1,560) and 846 fewer
+    (-1,212). The more are the `union` reapply at FINAL, which joins the
+    WHERE aggregate in once more; where another conjunct FINAL already
+    applies rejects the padding (`r.city = 'B' and max(t.w0) by t.tree_id
+    <= 2`), it is redundant.
   - Still open: a `union` key's own-side dependencies fix no row the other
     side alone holds (`Rowsets.padded_column_fixes_no_row`): `_fd_rows`
     reads `r.species -> r.tree_form` on the coalesced key, and `avg(t.w1)
