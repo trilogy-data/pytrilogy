@@ -7408,9 +7408,7 @@ def _apply_final_conditions(
     # a WHERE argument the contributor carries hidden is read by the WHERE, and
     # a kept output it bridges hidden (`r.tag` beside its `union` mate `t.tag`)
     # by the merge wrapping it
-    if hidden := [
-        c for c in row_concepts + keep if c.address in node.hidden_concepts
-    ]:
+    if hidden := [c for c in row_concepts + keep if c.address in node.hidden_concepts]:
         node = node.copy()
         node.unhide_output_concepts(hidden)
     # A membership (`x in <set>`) deferred onto FINAL is hosted on a merge

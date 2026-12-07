@@ -1042,14 +1042,10 @@ def _aggregate_keys(atom: BoolExpr) -> set[str]:
     }
 
 
-def _keys_shown(
-    keys: set[str], shown: set[str], environment: BuildEnvironment
-) -> bool:
+def _keys_shown(keys: set[str], shown: set[str], environment: BuildEnvironment) -> bool:
     """Every key shown, itself or by a mate it is joined to."""
     groups = environment.scoped_join_relations()
-    return all(
-        k in shown or any(k in g and g & shown for g in groups) for k in keys
-    )
+    return all(k in shown or any(k in g and g & shown for g in groups) for k in keys)
 
 
 def _row_columns(atom: BoolExpr) -> set[str]:
