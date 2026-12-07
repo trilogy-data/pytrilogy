@@ -270,7 +270,7 @@ def _walked(covered: frozenset[tuple[str, str, str]]) -> JoinType:
     )
     facts = JoinFacts(
         sides=sides,
-        unextended_keys=frozenset({_SPAN}),
+        extent_free_keys=frozenset({_SPAN}),
         pair_keys={frozenset({_LEFT, _RIGHT}): frozenset({_SPAN})},
         side_ranks={_LEFT: 0, _RIGHT: 1},
         covered=covered,

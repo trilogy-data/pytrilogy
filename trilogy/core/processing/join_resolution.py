@@ -399,9 +399,9 @@ class JoinFacts:
     # domains the node emits: a `~` key outside this set licenses no extension
     # rows here, so empty means none of them do
     demanded_domains: frozenset[str] = frozenset()
-    # spans this merge does not extend: another group owns them
-    # (`SpanScope.extent_free`), or nothing in the statement demands their
-    # regions (`SpanScope.unextended`)
+    # spans the statement elected another group to own
+    extent_free_keys: frozenset[str] = frozenset()
+    # spans of regions nothing in the statement demands (`SpanScope.unextended`)
     unextended_keys: frozenset[str] = frozenset()
     # (absent, present): a live extension region holds `present` and lacks
     # `absent`, so `absent` determines nothing on its rows
@@ -790,12 +790,17 @@ def _unextended_join(
 
 
 def _unextended(keys: set[str], facts: JoinFacts) -> frozenset[str]:
-    """The keys this merge does not extend: `unextended_keys`, and, unless an
-    authored relation types the pair, `~` keys the node never emits (not a
-    visible output, no grain component keyed by it)."""
+    """The keys this merge does not extend: spans another group owns and,
+    unless an authored relation types the pair, spans of regions nothing in
+    the statement demands and `~` keys the node never emits (not a visible
+    output, no grain component keyed by it)."""
     if facts.authored(keys):
-        return facts.unextended_keys
-    return facts.unextended_keys | (frozenset(keys) - facts.demanded_domains)
+        return facts.extent_free_keys
+    return (
+        facts.extent_free_keys
+        | facts.unextended_keys
+        | (frozenset(keys) - facts.demanded_domains)
+    )
 
 
 def _one_binding(left: SideFacts, right: SideFacts) -> frozenset[str]:
@@ -4613,7 +4618,7 @@ def get_node_joins(
     extent_free_spans: frozenset[str] = frozenset(),
     keyspace: Keyspace | None = None,
     *,
-    declined_spans: frozenset[str] = frozenset(),
+    unextended_spans: frozenset[str] = frozenset(),
     planned_pairs: Mapping[frozenset[str], frozenset[str]],
     side_ranks: Mapping[str, int] | None = None,
     seed: str | None = None,
@@ -4758,7 +4763,8 @@ def get_node_joins(
             frozenset(canon_node(span) for span in spans) for spans in keyspace.families
         ),
         demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
-        unextended_keys=frozenset(canon_node(a) for a in declined_spans),
+        extent_free_keys=frozenset(canon_node(a) for a in extent_free_spans),
+        unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),
