@@ -126,6 +126,15 @@ def test_finalizers_run_before_the_last_flush():
     assert exporter.spans == [late]
 
 
+def test_a_failing_finalizer_does_not_stop_shutdown():
+    exporter = InMemoryExporter()
+    tracer = Tracer(exporter)
+    tracer.before_shutdown(lambda: 1 // 0)
+    tracer.finish(tracer.start("kept", Operation.PLAN))
+    tracer.shutdown()
+    assert [s.name for s in exporter.spans] == ["kept"]
+
+
 class FailingExporter(SpanExporter):
     def export(self, spans, resource) -> None:
         raise RuntimeError("down")

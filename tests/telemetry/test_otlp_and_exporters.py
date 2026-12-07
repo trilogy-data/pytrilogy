@@ -73,6 +73,7 @@ def test_round_trip():
     assert decode_resource(payload) == RESOURCE
     scope = payload["resourceSpans"][0]["scopeSpans"][0]["scope"]
     assert scope == {"name": "trilogy"}
+    assert decode_resource({}) == Resource({})
 
 
 def test_file_exporter_appends_one_request_per_line(tmp_path: Path):

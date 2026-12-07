@@ -102,6 +102,8 @@ def test_markdown():
     assert "| run | run | 100.0 | 40.0 | 60.0 | 40% | 12 | 3 | 5 | 3 | ok |" in report
     assert "## stmt operators" in report
     assert "| op |  | 7 | 3 |  |" in report
+    by_name = render_markdown(tree(), operators_for=["file"])
+    assert "## file operators" in by_name and "## stmt operators" not in by_name
 
 
 def test_parse_headers():

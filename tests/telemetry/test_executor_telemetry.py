@@ -2,10 +2,14 @@ from collections.abc import Iterator
 
 import pytest
 
+import trilogy.executor as executor_module
 from trilogy import Dialects, Executor
+from trilogy.dialect.profile import DuckDBProfiler
+from trilogy.engine import EngineConnection
 from trilogy.telemetry import (
     Detail,
     InMemoryExporter,
+    QueryProfile,
     Span,
     render_markdown,
     summarize,
@@ -183,3 +187,56 @@ def test_report_renders(engine: Executor):
     assert report.startswith("# T\n")
     assert "| operator | source | rows in | rows out | cpu ms |" in report
     assert "1,000" in report
+
+
+class BrokenProfiler:
+    def __init__(self, enables: bool) -> None:
+        self.enables = enables
+
+    def enable(self, connection: EngineConnection) -> bool:
+        if not self.enables:
+            raise RuntimeError("no profiles here")
+        return True
+
+    def disable(self, connection: EngineConnection) -> None:
+        raise RuntimeError("cannot stop")
+
+    def last_profile(self, connection: EngineConnection) -> QueryProfile | None:
+        raise RuntimeError("profile lost")
+
+
+@pytest.mark.parametrize("enables", [True, False])
+def test_a_failing_profiler_never_fails_the_query(
+    engine: Executor, monkeypatch: pytest.MonkeyPatch, enables: bool
+):
+    monkeypatch.setattr(
+        executor_module, "profiler_for", lambda _: BrokenProfiler(enables)
+    )
+    exporter = InMemoryExporter()
+    with tracing(exporter, detail=Detail.OPERATORS):
+        assert len(engine.execute_text(SELECT)[-1].fetchall()) == 5
+    assert engine.execute_raw_sql("select 1").fetchall() == [(1,)]
+    (query,) = of(exporter.spans, "query")
+    assert ROWS_OUT not in query.attributes
+    assert of(exporter.spans, "operator") == []
+    assert engine._profiling is (None if enables else False)
+
+
+def test_unprofiled_connections():
+    sqlite = Dialects.SQLITE.default_executor()
+    profiler = DuckDBProfiler()
+    assert profiler.enable(sqlite.connection) is False
+    assert profiler.last_profile(sqlite.connection) is None
+    profiler.disable(sqlite.connection)
+    sqlite._profiling = True
+    sqlite._stop_profiling()
+    assert sqlite._profiling is None
+
+
+def test_driver_row_count_is_the_fallback():
+    exporter = InMemoryExporter()
+    executor = Dialects.SQLITE.default_executor()
+    with tracing(exporter):
+        executor.execute_raw_sql("create table t (a int)")
+        executor.execute_raw_sql("insert into t values (1), (2), (3)")
+    assert of(exporter.spans, "query")[-1].attributes[ROWS_AFFECTED] == 3
