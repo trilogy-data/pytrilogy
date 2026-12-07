@@ -144,8 +144,11 @@ marks behind. Three things follow, all in
   key nullable here and do not drive preservation or null-safe pairing.
 - **No host, no reunion.** A suppressed span is not a licensed key for hosting
   (`SideFacts.hosts`, `_sole_host` in `join_resolution.py`), and
-  `_extent_free_join` grants its `~` mark no row intent, so an extent-free
-  merge neither hosts extension rows nor preserves to reunite them.
+  `_unextended_join` grants its `~` mark no row intent, so an extent-free
+  merge neither hosts extension rows nor preserves to reunite them. The same
+  rule types a span of a region nothing demands and a `~` key the merge never
+  emits, unless an authored relation types the pair (seam 77 of the audit):
+  each is a key this merge does not extend.
 
 A `group ... by` none of whose values exists on a region
 (`strategy_builder.absent_spans`: `group(seats) by id` beside a model no
