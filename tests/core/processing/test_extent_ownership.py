@@ -87,7 +87,7 @@ def test_a_base_region_completion_is_owned_where_its_sources_meet():
     info, ownership = _ownership(PARTIAL_PROPERTY_SOURCE, query)
     assert ownership is not None
     (base,) = info.keyspace.regions
-    assert base.live_completes == ownership.met
+    assert base.live_completes == ownership.sinks.keys()
     env = Environment()
     env.parse(PARTIAL_PROPERTY_SOURCE)
     executor = Dialects.DUCK_DB.default_executor(environment=env)

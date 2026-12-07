@@ -5703,6 +5703,85 @@ election, not the padded fallback.
       - Corpus (206 statements, aggregates included): 0 moved.
       - Fuzzer: 540/540.
 
+76. **A completion-kept span is owned where its sources meet, and a slice of
+    a side's rows anchors no extension (landed; seam 1's twenty-second
+    measured slice).**
+    - **The census (extent tests, 18,134 tests, before the change).** 4,683
+      elections: 3,075 name a holder, 1,031 a completion sink
+      (`_completion_owner`, 561 tests), 1,037 a meet (527 tests), 156 leave a
+      span unowned and 40 one unpadded.
+    - **The fold, re-measured.** Seam 66 found `_completion_owner` would not
+      fold into the meet: three `test_unnest_filter_laws` draws
+      (`licensed-count_by_species-4/8/9`) lose rows. Re-taken after seams
+      67-75, the fold moves 29 keys over the extent tests, and those three
+      draws are still the only row failures (beside the rule's own pins).
+    - **The cause was the join typing, not the rule.** `species` is
+      completion-kept (`sightings` binds `~species` beside `enrichment`).
+      The completion rule handed it to the count, which reads every other
+      exposer; the meet hands it to the trees' row stream, its one ROOT
+      source, so the count's merge is extent-free for `species`. That merge
+      joins the trees to an unnest of their lists. The unnest is a subset of
+      the trees' rows (an unnest drops the owners whose list is empty), so
+      it is partial on every key, `tree_id` included. `_extent_free_join`
+      read it as a fact referencing the span and preserved it: the trees
+      were right-joined onto it, the WHERE (`ecoregion_id > 1 or city =
+      'B'`) narrowed that to INNER, and every tree with an empty or NULL list
+      that passed on `city` was gone. A binder partial on the other side's
+      own row keys (its grain less the span) holds a slice of those rows,
+      not facts referencing the span, so it anchors nothing and the other
+      rules type the pair. Against `main` alone the slice rule moves no
+      result over the extent tests.
+    - **Deleted:** `_completion_owner`, `_maximal`, `_prefer`,
+      `ExtentOwnership.joined` and `.met`, `Completion.supplies` and
+      `Keyspace.completion_supplies`. One sink rule owns every elected span.
+    - **Kept, re-measured on top of the fold.** `_without_completion_lookups`
+      fails only the plan assertion of `test_a_lookup_does_not_own_a_completion_kept_span`
+      (the notes lookup is completed against `customers` first): a plan-size
+      rule. Dropping the meet fails 15 (rows in `test_derived_key_domain`
+      and `test_padded_null_pairing`), and `padded_elsewhere` 7.
+    - **Seam 1's map re-taken after seams 74-76** (each term alone over the
+      extent tests; failures counted to the first four):
+      - Rows: `filtered_beside` (3), the `zero_on_empty` and unfed terms,
+        `fed_gate`, `SpanScope.held_on`'s carried half, the rowset
+        generator's body spans and handed-over handles, `held_spans`'
+        extent-free exclusion (8), `_extent_free_join` (15),
+        `_slice_scope`'s absent spans, `MergeNode._extent_free_partials`,
+        source planning's partial filter (12), the select history's
+        promotion (`test_two_facts_at_one_grain`), source search's partial
+        exclusion (9) and network build's promotion (8, both at the
+        join-typing pins), `relation_only` (the two rowset declared-join
+        rows), the meet's domain exclusion (the lone-source pin) and FINAL's
+        cover preference.
+      - `_region_leaves`: its three pins, as before.
+      - Rows green over the extent tests: `_side_facts`' clearing of
+        inherited padding (gcat's `test_a_narrowed_merge_rereads_its_keys`
+        still fails without it, seam 74), select-merge's promotion (seam 74:
+        plan size), and the two below.
+      - The absent reader's solid-slice test and the domain read's widening
+        of its solid parents' scope are rows-green but grow plans: captured
+        under `-n 4` against the map's base, 157 and 358 statements move,
+        every one larger by joins (+881 and +1,976), no CTE count changed.
+        Both stay, as plan-size rules.
+      - The WHERE-clause test's row was not toggled in this run (its switch
+        was left unpatched); this seam's earlier run, one plan assertion red,
+        stands.
+    - **Pins.** `test_completion_owner` is rewritten for one rule: the row
+      stream an aggregate reads owns `cust_id`; shape 46's `genus` (the
+      trees' row stream and the species dimension, neither reading the
+      other) is unowned and each branch pads it, rows green; and
+      `test_an_element_gate_keeps_the_trees_with_an_empty_list` holds the
+      slice rule (red without it).
+    - **Gate.**
+      - Extent tests: 18,132 passed. Captured under `-n 4` against the base,
+        289 keys move; re-captured single-process on both trees, 6 do: three
+        `test_dimension_chain_oracle_laws` plans (same CTEs and joins, one
+        key pairs null-safely, +19 to +40 chars; rows green), the rewritten
+        pins and `test_ingest` (a known mover).
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - Fuzzer: 540/540.
+      - Suite: 61,176 passed; the 17 failures are `main`'s credential-bound
+        BigQuery, Snowflake and GCS tests.
+
 ## Gate used
 
 ```

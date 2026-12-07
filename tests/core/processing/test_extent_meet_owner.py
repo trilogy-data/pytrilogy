@@ -35,7 +35,9 @@ def _elect(
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(model)
     rows = sorted_rows(executor, query)
-    (election,) = {id(e[0]): e for e in spy.seen if e[0].met | e[0].unowned}.values()
+    (election,) = {
+        id(e[0]): e for e in spy.seen if e[0].sinks.keys() | e[0].unowned
+    }.values()
     return election, rows
 
 
@@ -63,7 +65,7 @@ def test_the_first_exposer_reading_every_source_owns_the_span(
     )
     assert rows == [(3, None, None)]
     span = "local.bucket"
-    assert span in ownership.met
+    assert span in ownership.sinks
     owner = ownership.sinks[span]
     sources = {
         g for g in _exposers(span, attrs) if attrs[g].derivation == Derivation.ROOT

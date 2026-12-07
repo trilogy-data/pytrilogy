@@ -790,7 +790,6 @@ def _completions(
                     spans=causes[s.identifier],
                     # NULL on every row of the region this source has no match for
                     emptied_by=rejected & (s.carried.keys() - held),
-                    supplies=frozenset(supplies),
                 )
             )
     return tuple(out)

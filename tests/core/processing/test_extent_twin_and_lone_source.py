@@ -77,7 +77,7 @@ def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
     pairs on solid keys."""
     ownership, graph, attrs, _ = _elect(79, monkeypatch)
     span = "local.tail_num"
-    assert span in ownership.met
+    assert span in ownership.sinks
     stream = _row_stream(attrs)
     assert span in ownership.extends(stream, graph)
     (regroup,) = [
@@ -103,5 +103,5 @@ def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
     (region,) = keyspace.regions_of(frozenset({span}))
     assert keyspace.carries_output(region)
     assert any(a.extent_spans == region.spans for a in attrs.values())
-    assert not ownership.met
+    assert not ownership.sinks
     assert span not in ownership.extends(_row_stream(attrs), graph)

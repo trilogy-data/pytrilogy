@@ -41,22 +41,12 @@ Extent routing is now a decision, taken once, before any node is built.
    join (seam 56).
 2. **Who owns each span.** No rank: each rule below names one group or
    none, and nothing counts or compares (seam 66 of the audit).
-   A span kept only by a completion (`Keyspace.completion_kept_spans`) is
-   owned where its partial source joins (seam 64 of the audit). It has no rows of its own: every
-   row is the complete source's, and the padding that keeps it is the join of
-   the partial source onto those rows. So it is owned where that join is
-   (`_completion_owner`). Where one exposer reads every other, it owns the
-   span, and every exposer is an ancestor that may pad on the way to it.
-   Where none does, the owner is the top exposer reading a column only the
-   partial source binds (`Completion.supplies`: `genus_a`, which only
-   `genus_fits` holds, read by the species dimension beside the trees' row
-   stream). Failing that, it is the top reading the span off a source binding
-   it, as a member rather than a column carried to join on (a WHERE's
-   `sum(amount) by cust_id` beside a `returned` test carrying `cust_id`). A
-   span none of these names goes on to the rules below.
-   Any other span is owned where its sources' copies **meet** (`_meet`,
-   seam 66 of the audit). Every ROOT exposer of the span but its domain (the
-   statement's row stream, a scan the WHERE reads for itself) joins the
+   Every elected span is owned where its sources' copies **meet** (`_meet`,
+   seam 66 of the audit), a span kept only by a completion
+   (`Keyspace.completion_kept_spans`) included: seam 64's rule for those (the
+   exposer reading every other, else the one reading a column only the
+   partial source binds) folded into the meet in seam 76. Every ROOT exposer
+   of the span but its domain (the statement's row stream, a scan the WHERE reads for itself) joins the
    dimension and pads its own copy of the region's rows. The first exposer
    that is or reads every one of them is where those copies reach one group:
    it owns the span, the sources are its ancestors and pad on the way, and
@@ -90,7 +80,7 @@ Extent routing is now a decision, taken once, before any node is built.
    opposite ways through the two (`ExtentOwnership.extends`, seam 72 of the
    audit). A **holder** (a region domain, or a leaf below) has the region's
    rows, so the holder and its readers pad: its rows flow down to them. A
-   **sink** (a completion's join, or a meet) gathers padded copies, so the
+   **sink** (a meet) gathers padded copies, so the
    sink and its feeders pad: their copies flow down to it. Every other group
    is **extent-free** for that span. Seam 71 measured that neither half
    stands for both: the owner's whole line for every owner grows about 20
@@ -141,7 +131,11 @@ marks behind. Three things follow, all in
   stands whoever owns the extent. A side keyed by the span itself is its
   dimension, not a peer fact (`aircraft_model` beside `aircraft`, both
   binding `~model_code`): what it holds and the other side lacks are the
-  region's extension rows, so the merge keeps the other side only.
+  region's extension rows, so the merge keeps the other side only. Nor is
+  a side partial on the other side's own row keys a fact: it holds a slice of
+  those rows (an unnest of the trees that have a list, partial on `tree_id`
+  beside the trees), so it anchors nothing and the remaining rules type the
+  pair (seam 76 of the audit).
 - **Inherited padding is absence, not content.** A shared ancestor may
   legitimately pad on the way to the owner (`span_padded_addresses` finds
   exactly the addresses it padded: span-keyed joins and lookups chained off a

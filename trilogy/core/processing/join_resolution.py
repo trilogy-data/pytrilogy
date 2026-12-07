@@ -763,6 +763,12 @@ def _extent_free_join(
         # its own to anchor, and the members it lacks keep the other side's.
         if binder.grain and binder.grain <= span_keys:
             return None, None
+        # A binder partial on the other side's own row keys holds a slice of
+        # its rows (an unnest of the trees with a list), not facts referencing
+        # the span: the slice is no row anchor.
+        other = right_facts if left_binds else left_facts
+        if (own := other.grain - span_keys) and own <= binder.partials:
+            return None, None
         # A binder the other side covers (`JoinFacts.covered`) is INNER in
         # the walk, before the anchoring's stamp reaches the merges above.
         return _preserving(left_binds), None
