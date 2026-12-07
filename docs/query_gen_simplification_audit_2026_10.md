@@ -5891,7 +5891,8 @@ election, not the padded fallback.
         `_side_facts`. They mark another group's rows, and an undemanded
         region has no such rows (seam 77 measured `_side_facts` at 17 row
         failures).
-    - **What moves.** 18 plans, each one CTE smaller at the same joins: 17
+    - **What moves.** 18 plans shrink by one CTE at the same joins (two more
+      regroup a scan; see the gate): 17
       dimension-chain laws and `test_a_sum_beside_the_domain_reader_sums_no_padding`.
       The tails of the undemanded model region were read off a second
       aircraft table (`aircraft_by_aircraft_id`, regrouped to `tail_num`).
