@@ -52,6 +52,18 @@ side holds at FINAL when every other side's column shown comes off the
 filtered rows (`superset_side_null_test_holds`): FINAL pads none of that
 side's rows back, and left unapplied it showed the rows the WHERE rejected.
 
+0.3.571: a `union` key a WHERE proves non-NULL is either side's, so it
+forces neither present beside a side showing columns of its own
+(`union_key_forces_no_side`); narrowed INNER, `r`'s lone row was dropped. A
+scalar over a presence probe reads it on the joined rows
+(`probe_scalar_reads_joined_rows`). A WHERE gate over a rowset's rows does
+not stand in for that rowset unless it holds its join keys
+(`gate_keeps_its_relation`). Rows that read every row of a side through a
+FULL join look that side up (`joined_rows_read_once`), and a lookup keyed on
+a padded column joins after the padding (`padded_key_groups_read_once`). A
+total under a WHERE that keeps a row its rowset pads reads the joined rows
+(`total_reads_joined_rows`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -530,6 +542,70 @@ CASES = [
         "select t.tree_form, r.v0, t.w1, sum(t.w0) by r.v0 as p0 "
         "subset join r.tree_form = t.tree_form where t.w1 is null;",
         [(None, None, None, 1)],
+    ),
+    # 0.3.571: a non-NULL `union` key forced `t` present: `r`'s b1 dropped
+    (
+        "with r as select tree_id, sum(height) as v0;\n"
+        "rowset t <- select tree_id, count(tree_id) as w0 where species != 'Acer';\n"
+        "select t.tree_id, r.v0, t.w0, sum(r.v0) as p0 union join "
+        "r.tree_id = t.tree_id where t.tree_id = 'b1';",
+        [("b1", 7, None, 7)],
+    ),
+    # the probe under `not` was computed on `r`'s rows, where it is never NULL
+    (
+        "with r as select city, species, max(height) as v0 "
+        "where species = 'Acer' having v0 < 6;\n"
+        "with t as select city, tag, max(height) as w0 where tag = 'x';\n"
+        "select r.v0, avg(t.w0) as p0 union join r.city = t.city "
+        "where not (r.city is not null);",
+        [(None, 2)],
+    ),
+    # the gate keyed by `t.city` stood in for `t`: crossed with `r` on 1=1
+    (
+        "with r as select tree_form, max(height) as v0 where tag = 'x';\n"
+        "with t as select tree_form, city, sum(height) as w0 where height > 2;\n"
+        "select r.v0, t.city, count(t.city) as p0 subset join "
+        "t.tree_form = r.tree_form where min(t.w0) by t.city > 6;",
+        [(5, "A", 1), (5, "B", 1)],
+    ),
+    # `t` FULL-joined back to the gated count: its rows came back padded
+    (
+        "with r as select species, tag, max(height) as v2 "
+        "where species = 'Tilia';\n"
+        "with t as select species, sum(height) as w0 where city = 'A';\n"
+        "select r.species, t.w0, count(r.species) as p1 union join "
+        "r.species = t.species where min(r.v2) by r.tag <= 6;",
+        [("Tilia", None, 1)],
+    ),
+    # the group by `t.w0` was joined to `t` before `r`'s lone rows padded it
+    (
+        "rowset r <- select tree_form, count(tree_id) as v0, max(height) as v1;\n"
+        "with t as select tree_form, sum(height) as w0 where height > 2;\n"
+        "select r.v0, t.w0, min(r.v0) by t.w0 as p0 union join "
+        "r.tree_form = t.tree_form where min(r.v1) by t.tree_form < 5;",
+        [(1, None, 1)],
+    ),
+    # a total read `t`'s rows alone under a WHERE a row of `r` alone passes
+    (
+        "with r as select tree_form, max(height) as v0;\n"
+        "with t as select tree_form, max(height) as w0 where city = 'A';\n"
+        "select r.v0, t.w0, sum(t.w0) by * as p0 union join "
+        "r.tree_form = t.tree_form where t.tree_form = 'linden';",
+        [(2, None, None)],
+    ),
+    (
+        "with r as select tree_id, sum(height) as v0 where city = 'A';\n"
+        "with t as select tree_id, species, sum(height) as w0 where tag = 'x';\n"
+        "select r.v0, t.species, sum(t.w0) by * as p0 union join "
+        "r.tree_id = t.tree_id where t.species is null;",
+        [(None, None, None)],
+    ),
+    (
+        "rowset r <- select species, sum(height) by tree_form as v0;\n"
+        "rowset t <- select species, sum(height) as w0 where city = 'B';\n"
+        "select r.v0, t.w0, min(t.w0) by * as p0 union join "
+        "r.species = t.species where t.species is null;",
+        [(15, None, None), (None, None, None)],
     ),
 ]
 
