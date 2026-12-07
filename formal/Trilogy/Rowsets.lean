@@ -830,5 +830,47 @@ theorem total_reads_joined_rows :
       (tCityA.filter (fun t => col 0 t == some 2)).length = 0 := by
   decide
 
+/-- A column of `t` in an aggregate's `by` splits `r`'s rows where `r`'s own
+columns do not fix it: `r`'s two forms share a city and join `t`'s two cities.
+By `t.city, r.city` the min reads two groups; dropped from the `by` as if
+`r.city` fixed it, the groups merged (40487). -/
+def rFormCity : List Row := [[some 1, some 1, some 3], [some 2, some 1, some 1]]
+def tFormCity2 : List Row := [[some 1, some 1], [some 2, some 2]]
+
+theorem partner_column_splits_rows :
+    ((fullJoin 0 0 rFormCity tFormCity2).map (fun x => [tCol 1 x, rCol 1 x])).eraseDups.length
+        = 2 ∧
+      ((fullJoin 0 0 rFormCity tFormCity2).map (fun x => rCol 1 x)).eraseDups.length = 1 := by
+  decide
+
+/-- A `union` key on a row of `r` alone is `r`'s key, beside `t`'s columns
+padded: the key fixes no column of `t` there. Read through `t`'s own
+dependencies, every key held a value of `t` (87373, 88127). -/
+theorem padded_column_fixes_no_row :
+    (fullJoin 0 0 cityR tFirst).map (fun x => (joinKey 0 0 x, tCol 1 x)) =
+        [(some 1, some 5), (some 2, none)] ∧
+      (tFirst.map (col 1)).all (·.isSome) := by
+  decide
+
+/-- A proof on a `union` key keeps the side the key is read off, padded or
+not: `where k = 1` keeps the row `t` alone holds. Read as proof `r` is
+present beside the other side's columns, the join was narrowed and the row
+dropped (88992). -/
+theorem union_key_proof_keeps_padded_side :
+    ((fullJoin 0 0 rCityB tCityA).filter (fun x => joinKey 0 0 x == some 1)).map
+        (·.1.isSome) = [false] := by
+  decide
+
+/-- Under `subset join r.k = t.k` every joined row holds `t`, so a NULL test
+on the key reads `t`'s rows: the row of `t` with no key is kept as it is in
+`t`. Hosted beside a `by *` total alone, FINAL reapplied nothing (83532). -/
+def tNullKey : List Row := [[some 1, some 4], [none, some 2]]
+
+theorem subset_key_null_test_holds :
+    (fullJoin 0 0 rInT tNullKey).all (fun x => x.2.isSome) ∧
+      ((fullJoin 0 0 rInT tNullKey).filter (fun x => joinKey 0 0 x == none)).length =
+        (tNullKey.filter (fun t => col 0 t == none)).length := by
+  decide
+
 end Rowsets
 end Trilogy

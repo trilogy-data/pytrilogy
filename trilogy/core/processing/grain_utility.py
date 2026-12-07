@@ -786,6 +786,13 @@ def downgrade_join_for_proofs(
     streamed = _stream_sources(join, final_datasets, stream)
     left_exclusive = _exclusive_addresses(streamed, final_datasets)
     right_exclusive = _exclusive_addresses([join.right], final_datasets)
+    # a `union` key renders as the coalesce: no side holds it alone
+    left_held = left_exclusive - _coalesced_beside(
+        left_exclusive, coalescing_keys, right_exclusive
+    )
+    right_held = right_exclusive - _coalesced_beside(
+        right_exclusive, coalescing_keys, left_exclusive
+    )
     left_keyed = proofs | _paired_key_reads(
         join, streamed, left_sources, key_proofs, key_sources
     )
@@ -809,12 +816,12 @@ def downgrade_join_for_proofs(
         or _side_forced(
             side_proofs | proofs,
             or_groups,
-            left_exclusive,
+            left_held,
             set(),
             _unprovable_addresses(streamed),
         )
         or _side_forced(
-            side_proofs, or_groups, left_exclusive, set(), _opaque_addresses(streamed)
+            side_proofs, or_groups, left_held, set(), _opaque_addresses(streamed)
         )
         or _key_tuple_forced(
             side_proofs,
@@ -833,12 +840,12 @@ def downgrade_join_for_proofs(
             right_partial,
         )
         or _side_forced(
-            side_proofs | proofs, or_groups, right_exclusive, set(), right_unprovable
+            side_proofs | proofs, or_groups, right_held, set(), right_unprovable
         )
         or _side_forced(
             side_proofs,
             or_groups,
-            right_exclusive,
+            right_held,
             set(),
             _opaque_addresses([join.right]),
         )
@@ -1242,7 +1249,12 @@ def narrow_join_types(
             proofs.key_sources,
             proofs.coalescing_keys,
         )
-        downgrade_join_for_proofs(join, own.branch_proofs, final_datasets)
+        downgrade_join_for_proofs(
+            join,
+            own.branch_proofs,
+            final_datasets,
+            coalescing_keys=proofs.coalescing_keys,
+        )
         force_domain_sides(join, proofs.domain_keys, stream)
         tighten_join_for_filtered_branch(
             join,

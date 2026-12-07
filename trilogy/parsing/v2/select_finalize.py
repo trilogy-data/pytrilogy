@@ -261,7 +261,9 @@ def _calculate_grain(
         local_concepts=local_concepts,
     )
     if select.join_clauses:
-        result = select._collapse_join_keys_in_grain(result)
+        result = select._collapse_join_keys_in_grain(
+            select._keep_padded_join_keys(result, targets)
+        )
     return result
 
 

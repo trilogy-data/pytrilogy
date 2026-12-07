@@ -3929,6 +3929,65 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     `species` join, `min(r.v0) by *`): the shape main crossed with the other
     side on `1=1` (8247, 61305), right there only by its data.
 
+- **`joins`: padded keys stay keys; WHERE reaches FINAL past every pad**
+  (0.3.572). Swept seeds 0-100,000 (200,000 queries, base and summary models;
+  80,000-100,000 new to the family): 298 queries that were wrong on main
+  are right (149 seeds), and none that were right broke. Main holds 687
+  failing queries in that range (547 in 0-80,000, 140 in 80,000-100,000;
+  70 of them raise), the branch 389 (309 and 80; 8 raise).
+  - A kept output a contributor bridges hidden (`r.tag` beside its `union`
+    mate `t.tag`) is unhidden for the merge that wraps FINAL's WHERE: left
+    hidden, the merge had no source for it (`Missing source reference`: 1294,
+    4207, 61501).
+  - Another rowset's column leaves an aggregate's `by` only when the `by`
+    fixes no row of that rowset and the rest of it fixes every column of the
+    aggregate's own (`Rowsets.partner_column_splits_rows`): `min(r.v0) by
+    t.city, r.city` merged the groups `t.city` splits (40487). The second
+    condition alone broke 32696 and 71088, where the first holds.
+  - A join plan's boundary columns are read off rowset outputs, inputs and
+    members, and off grain components only as a fallback: a grain spelled
+    by a mate named the other rowset, and the join lost its axis: `rank r.v0
+    over t.tree_id order by max(r.v0) by t.tree_id` crossed every value of
+    `r` with every tree (6453, 7946, 8066, 9345, 63589).
+  - A padded join key (both sides of a `union`, the target of a `subset`)
+    never leaves a `by` (`_fd_minimal_lineage`) nor the select grain
+    (`_keep_padded_join_keys`): reduced to the side that determines it,
+    a `subset` side's key showed padded rows as NULL (81677, 68147, 78180,
+    78434, law seed 90).
+  - A proof on a `union` key keeps the side it is read off
+    (`Rowsets.union_key_proof_keeps_padded_side`): branch proofs passed
+    no coalescing keys, so `r.species = 'Acer'` narrowed FULL to RIGHT
+    (88992).
+  - A NULL test on a `subset` key, or a presence probe, holds at FINAL
+    (`Rowsets.subset_key_null_test_holds`): hosted beside a `by *` total
+    alone, FINAL showed the rows it rejected (83532, 89410, 94635).
+  - A window over an aggregate's groups reads the WHERE the aggregate
+    applied only when no other rowset's rows join in after it: `rank t.w0
+    over r.v0` under `union join` read `r`'s rows past the aggregate's
+    filtered input (92376, 92859, 92881, 93612, 94700, 95062, 98910, 99197,
+    83909).
+  - `not (x is null)` (`coalesce(x is null, False) = False`) proves `x`
+    non-null, so the reapply at FINAL sees it reject padding (81505).
+  - Under `union`, a WHERE hosted at an aggregate is reapplied at FINAL when
+    FINAL shows a column off a stream the hosts never filtered, the atom
+    rejects padding, and its aggregates are keyed by join keys FINAL shows
+    (80231, 99418). An atom holding on NULL read FINAL's padding as a pass
+    (22786, 40391, 81386), and one keyed off the join key paired on nothing
+    there (4920, 24191, 37699).
+  - Cost: 548 more joins and 688 more CTEs over the 200,000 queries. Of the
+    queries right on both, 1,508 take more joins (+1,560) and 846 fewer
+    (-1,212). The more are the `union` reapply at FINAL, which joins the
+    WHERE aggregate in once more; where another conjunct FINAL already
+    applies rejects the padding (`r.city = 'B' and max(t.w0) by t.tree_id
+    <= 2`), it is redundant.
+  - Still open: a `union` key's own-side dependencies fix no row the other
+    side alone holds (`Rowsets.padded_column_fixes_no_row`): `_fd_rows`
+    reads `r.species -> r.tree_form` on the coalesced key, and `avg(t.w1)
+    by r.species, t.tag` renders as a grain match (87373, 88127, 90946,
+    97527). Skipping the row fixed them and stranded `where t.tree_form =
+    'linden'` past the aggregates (31656). More in
+    `docs/handoff_formalization_next.md` area 4c.
+
 ## Limits
 
 The model is a reference semantics, not a refinement proof of the planner.

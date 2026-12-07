@@ -963,6 +963,16 @@ def _uncovered_exposing_output_contributor(
         )
         return row_inputs <= final_exposable and (
             shown_unfiltered
+            # under `union` every side pads: a shown column off a stream the
+            # hosts never filtered brings FINAL that stream's rows. FINAL
+            # re-applies an atom rejecting its padding, keyed by the join
+            # key it shows (a gate by another key pairs on nothing there)
+            or bool(looked_up)
+            and bool(scope.scoped_join_member_addresses)
+            and _coalescing_scope(scope)
+            and bool(padding_disjuncts(atom))
+            and _aggregate_keys(atom) <= scope.scoped_join_member_addresses
+            and _keys_shown(_aggregate_keys(atom), mandatory_addrs, environment)
             or (not suppliers and _gate_keys_own_its_rows(atom, environment))
             or not any(build_fd_determines_all(environment, own, keys) for own in held)
         )
@@ -1033,6 +1043,12 @@ def _aggregate_keys(atom: BoolExpr) -> set[str]:
         if c.is_aggregate
         for k in pairing_keys(c.grain.components)
     }
+
+
+def _keys_shown(keys: set[str], shown: set[str], environment: BuildEnvironment) -> bool:
+    """Every key shown, itself or by a mate it is joined to."""
+    groups = environment.scoped_join_relations()
+    return all(k in shown or any(k in g and g & shown for g in groups) for k in keys)
 
 
 def _row_columns(atom: BoolExpr) -> set[str]:
@@ -1843,7 +1859,11 @@ def _null_holds_at_final(
     supersets = {
         a for anchors in graph.declared_subset_anchors().values() for a in anchors
     }
-    if bool(row_inputs) and row_inputs <= supersets:
+    # a presence probe is NULL exactly where FINAL pads its side
+    if bool(row_inputs) and (
+        row_inputs <= supersets | scope.scoped_join_member_addresses
+        or all(is_presence_probe(a) for a in row_inputs)
+    ):
         return True
     # the superset side's own columns, every other side's shown off the
     # filtered rows: FINAL pads none of its rows back (54051)

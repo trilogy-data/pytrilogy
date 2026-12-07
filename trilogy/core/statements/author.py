@@ -368,8 +368,38 @@ class SelectStatement(HasUUID, SelectTypeMixin):
             local_concepts=local_concepts,
         )
         if self.join_clauses:
-            result = self._collapse_join_keys_in_grain(result)
+            result = self._collapse_join_keys_in_grain(
+                self._keep_padded_join_keys(result, targets)
+            )
         return result
+
+    def _keep_padded_join_keys(self, grain: Grain, targets: list) -> Grain:
+        """A selected join key a row of the other side alone pads (either side
+        of a `union`, the subset side of a `subset`) is the joined key there,
+        while its own side's columns are NULL: they determine it on its side's
+        rows only, so it stays (`Rowsets.padded_column_fixes_no_row`)."""
+        padded = {
+            address
+            for join in self.join_clauses
+            if join.authored in (JoinType.UNION, JoinType.SUBSET)
+            for address in (
+                (join.source_address, join.target_address)
+                if join.authored == JoinType.UNION
+                else (join.target_address,)
+            )
+        }
+        kept = [
+            t.address
+            for t in targets
+            if t.address in padded and t.address not in grain.components
+        ]
+        if not kept:
+            return grain
+        return Grain(
+            components=grain.components | set(kept),
+            component_order=[*grain.component_order, *kept],
+            where_clause=grain.where_clause,
+        )
 
     def _collapse_join_keys_in_grain(self, grain: Grain) -> Grain:
         """Fold each query-scoped JOIN source key into its canonical target

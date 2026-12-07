@@ -444,17 +444,25 @@ def _fans_out_past(
     address: str,
 ) -> bool:
     """`address` is another rowset's column than the one the aggregate reads,
-    and the `by` fixes no row of its rowset: grouped by it, a row read would
-    count once per partner row. Read once per row of its own rowset, the
-    aggregate is the same at the rest of its `by` alone."""
+    the `by` fixes no row of that rowset, and the rest of the `by` fixes the
+    row of the aggregate's own: each group sharing the rest reads that one
+    row, so grouped by `address` the value only repeats (`count(r.tree_id)` by
+    `r.tree_id, t.w0`). Where the rest fixes no row of it, `address` splits
+    its rows by their partners (`min(r.v0)` by `r.city, t.city`;
+    `Rowsets.partner_column_splits_rows`)."""
     own = {_rowset_name(c) for c in lineage.function.concept_arguments}
     other = _rowset_name(concepts[address]) if address in concepts else None
     if other is None or len(own) != 1 or other in own or None in own:
         return False
+    rest = kept - {address}
     return not all(
         _rowset_determines(graph, concepts, pseudonyms, kept, column)
         for column, concept in concepts.items()
         if _rowset_name(concept) == other
+    ) and all(
+        _rowset_determines(graph, concepts, pseudonyms, rest, column)
+        for column, concept in concepts.items()
+        if _rowset_name(concept) in own
     )
 
 
@@ -3846,7 +3854,12 @@ class Factory:
             paired[c.address] |= c.pseudonyms
         concepts = self.environment.concepts
         kept = {c.address for c in lineage.by}
-        for address in sorted(kept):
+        # a padded join key is no function of its side's columns (`r.species`
+        # is NULL where `r.tree_form` is `t`'s), so it stays in the `by`
+        padded = self.domain_graph.coalescing_relation_members() | (
+            self.domain_graph.subset_sources() & set(paired)
+        )
+        for address in sorted(kept - padded):
             rest = kept - {address}
             if graph.determines(rest, address) and (
                 _rowset_determines(graph, concepts, paired, rest, address)
