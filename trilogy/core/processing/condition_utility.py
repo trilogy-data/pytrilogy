@@ -1334,6 +1334,41 @@ def _forced_true_proofs(value: object) -> set[str]:
     return set()
 
 
+def _unwrap_parens(value: object) -> object:
+    while isinstance(value, BuildParenthetical) or (
+        isinstance(value, BuildFunction)
+        and value.operator == FunctionType.PARENTHETICAL
+        and len(value.arguments) == 1
+    ):
+        value = (
+            value.content
+            if isinstance(value, BuildParenthetical)
+            else value.arguments[0]
+        )
+    return value
+
+
+def _forced_false_proofs(value: object) -> set[str]:
+    """`not (x is null)` reads `coalesce(x is null, False) = False`: forcing
+    the null test FALSE forces `x` non-null."""
+    value = _unwrap_parens(value)
+    if (
+        isinstance(value, BuildFunction)
+        and value.operator == FunctionType.COALESCE
+        and all(a is False for a in value.arguments[1:])
+    ):
+        value = _unwrap_parens(value.arguments[0])
+    if not (
+        isinstance(value, BuildComparison) and value.operator == ComparisonOperator.IS
+    ):
+        return set()
+    if is_null_literal(value.right):
+        return concepts_implied_non_null(value.left)
+    if is_null_literal(value.left):
+        return concepts_implied_non_null(value.right)
+    return set()
+
+
 def _non_null_constant(value: object) -> bool:
     """A non-null literal, or a `const` concept bound to one."""
     if (
@@ -1416,6 +1451,10 @@ def comparison_proves_non_null(
                 proofs |= _forced_true_proofs(left)
             if left is True:
                 proofs |= _forced_true_proofs(right)
+            if right is False:
+                proofs |= _forced_false_proofs(left)
+            if left is False:
+                proofs |= _forced_false_proofs(right)
         # Peer through a ``coalesce(PRIMARY, defaults...)`` wrapper when every
         # default statically fails the comparison. The renderer wraps
         # ``count(...)`` in ``coalesce(..., 0)``, so predicates like ``> 0``

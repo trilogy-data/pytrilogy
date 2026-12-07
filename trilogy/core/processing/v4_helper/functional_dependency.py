@@ -82,8 +82,15 @@ def _fd_rows(
     partition arm leaves a column's concept unchanged. A grainless table
     identifies no row, so it determines nothing; its columns carry an empty
     grain, which would read as constants (`Binding.grainless_determines_nothing`)."""
+    # a `union` key is the coalesce of its sides: on a row the other side
+    # alone holds, its own side's columns are NULL and fix it nowhere
+    # (`Rowsets.padded_column_fixes_no_row`)
+    padded = environment.domain_graph.coalescing_relation_members()
     for concept in environment.concepts.values():
-        yield _row(concept, _concept_grain(concept))
+        grain = _concept_grain(concept)
+        if concept.address in padded and concept.address not in grain:
+            continue
+        yield _row(concept, grain)
     for datasource in environment.datasources.values():
         grain = frozenset(datasource.grain.components)
         determinants = datasource.row_determinants

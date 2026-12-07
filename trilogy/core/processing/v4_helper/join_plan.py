@@ -596,18 +596,12 @@ def _boundary_columns(
     group: GroupAttrs, environment: BuildEnvironment
 ) -> frozenset[str]:
     """Every column of the rowsets a rowset group belongs to: its boundary
-    carries them all, projected or not (an axis-only side projects none)."""
-    names = {
-        c.lineage.rowset.name
-        for addr in {
-            *group.output_concepts,
-            *group.input_concepts,
-            *group.members,
-            *group.grain_components,
-        }
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-    }
+    carries them all, projected or not (an axis-only side projects none, and
+    is named by its grain). A grain spelled by a join key's mate (`t` keyed by
+    `r.tag`) names the mate's rowset, whose columns `t`'s rows do not hold."""
+    names = _rowset_names(
+        {*group.output_concepts, *group.input_concepts, *group.members}, environment
+    ) or _rowset_names(set(group.grain_components), environment)
     if not names:
         return frozenset()
     return frozenset(
@@ -615,6 +609,15 @@ def _boundary_columns(
         for c in environment.concepts.values()
         if isinstance(c.lineage, BuildRowsetItem) and c.lineage.rowset.name in names
     )
+
+
+def _rowset_names(addresses: set[str], environment: BuildEnvironment) -> set[str]:
+    return {
+        c.lineage.rowset.name
+        for addr in addresses
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+    }
 
 
 def _over_own_rows(group: GroupAttrs) -> frozenset[str]:

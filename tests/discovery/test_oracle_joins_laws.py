@@ -428,7 +428,6 @@ FOUND_SEEDS: list[int] = [
     28767,
 ]
 OPEN: dict[tuple[int, str], str | None] = {
-    **{(s, m): None for s in (90,) for m in MODELS},
     (96, "base"): None,
     # raised on main; each a lead main also answers wrong without the raise
     **{(s, m): None for s in (2553,) for m in MODELS},
