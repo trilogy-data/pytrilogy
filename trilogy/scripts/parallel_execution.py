@@ -26,6 +26,8 @@ from trilogy.scripts.dependency import (
     create_script_nodes,
     edge_condition,
 )
+from trilogy.telemetry.model import Operation
+from trilogy.telemetry.tracer import span
 from trilogy.utility import safe_open
 
 
@@ -692,6 +694,12 @@ def _report_node_fields(node: ExecutionNode) -> dict[str, Any]:
     }
 
 
+def _node_label(node: object) -> str:
+    if isinstance(node, ManagedRefreshNode):
+        return node.address
+    return str(node.path) if isinstance(node, ScriptNode) else str(node)
+
+
 def _report_file_start(node: ExecutionNode) -> None:
     emit_report("file_start", **_report_node_fields(node))
 
@@ -831,24 +839,25 @@ def run_parallel_execution(
         emit_report("file_start", file=single_label, node_kind="script")
         single_start = datetime.now()
         try:
-            refresh_count = run_single_script_execution(
-                files=files,
-                directory=directory,
-                input_type=input_type,
-                input_name=input_name,
-                edialect=edialect,
-                param=cli_params.param,
-                conn_args=cli_params.conn_args,
-                debug=cli_params.debug,
-                execution_mode=execution_mode,
-                config=config,
-                refresh_params=cli_params.refresh_params,
-                debug_file=cli_params.debug_file,
-                row_limit=cli_params.row_limit,
-                show_scopes=cli_params.show_scopes,
-                query_timeout=cli_params.timeout,
-                dry_run=cli_params.dry_run,
-            )
+            with span(single_label, Operation.FILE):
+                refresh_count = run_single_script_execution(
+                    files=files,
+                    directory=directory,
+                    input_type=input_type,
+                    input_name=input_name,
+                    edialect=edialect,
+                    param=cli_params.param,
+                    conn_args=cli_params.conn_args,
+                    debug=cli_params.debug,
+                    execution_mode=execution_mode,
+                    config=config,
+                    refresh_params=cli_params.refresh_params,
+                    debug_file=cli_params.debug_file,
+                    row_limit=cli_params.row_limit,
+                    show_scopes=cli_params.show_scopes,
+                    query_timeout=cli_params.timeout,
+                    dry_run=cli_params.dry_run,
+                )
         except BaseException as e:
             _report_single_script_outcome(
                 single_label,
@@ -950,7 +959,8 @@ def run_parallel_execution(
             lambda lbl: tracker.update_node_label(node, lbl)
         )
         try:
-            return execution_fn(exec, node, True)
+            with span(_node_label(node), Operation.FILE):
+                return execution_fn(exec, node, True)
         finally:
             reset_progress_label_callback(token)
 

@@ -47,6 +47,7 @@ from trilogy.scripts.click_utils import (
     dry_run_option,
     report_options,
     state_file_option,
+    telemetry_options,
     validate_dialect,
 )
 from trilogy.scripts.common import (
@@ -70,6 +71,7 @@ from trilogy.scripts.parallel_execution import (
     ParallelExecutionSummary,
     run_parallel_execution,
 )
+from trilogy.telemetry.config import telemetry_run
 from trilogy.utility import safe_open
 
 
@@ -1125,6 +1127,7 @@ def run_refresh_command(cli_params: CLIRuntimeParams) -> ParallelExecutionSummar
     help="Build into this deployment environment (overrides the activated one)",
 )
 @report_options
+@telemetry_options
 @state_file_option
 @argument("conn_args", nargs=-1, type=UNPROCESSED)
 @pass_context
@@ -1146,6 +1149,9 @@ def refresh(
     environment: str | None,
     report_file: str | None,
     run_id: str | None,
+    telemetry_file: str | None,
+    telemetry_endpoint: str | None,
+    telemetry_detail: str | None,
     state_input: str | None,
     state_file: str | None,
     state_partition: tuple[str, ...],
@@ -1193,17 +1199,26 @@ def refresh(
     )
 
     try:
-        with report_run(
-            "refresh",
-            report_file,
-            run_id,
-            target=str(input)[:200],
-            dialect=dialect,
-            parallelism=parallelism,
-            config_path=str(config) if config else None,
-            # Stamped on run_start so a report consumer can tell an invocation
-            # that wrote nothing on purpose from one that did the work.
-            dry_run=dry_run or None,
+        with (
+            report_run(
+                "refresh",
+                report_file,
+                run_id,
+                target=str(input)[:200],
+                dialect=dialect,
+                parallelism=parallelism,
+                config_path=str(config) if config else None,
+                # Stamped on run_start so a report consumer can tell an invocation
+                # that wrote nothing on purpose from one that did the work.
+                dry_run=dry_run or None,
+            ) as sink,
+            telemetry_run(
+                "refresh",
+                telemetry_file,
+                sink.run_id if sink else run_id,
+                telemetry_endpoint,
+                telemetry_detail,
+            ),
         ):
             from trilogy.execution.envs import env_activation_scope
             from trilogy.execution.state.phases import phase_recording

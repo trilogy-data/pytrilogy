@@ -243,6 +243,42 @@ def report_options(fn: Callable) -> Callable:
     )(fn)
 
 
+def telemetry_options(fn: Callable) -> Callable:
+    """``--telemetry-file`` / ``--telemetry-endpoint`` / ``--telemetry-detail``:
+    operational telemetry (spans) for the invocation, as OTLP/JSON."""
+    fn = click.option(
+        "--telemetry-detail",
+        "telemetry_detail",
+        type=click.Choice(["spans", "operators"]),
+        default=None,
+        help=(
+            "'operators' also records the engine's per-operator rows and time "
+            "where it reports them (DuckDB) (env: TRILOGY_TELEMETRY_DETAIL; "
+            "default: spans)."
+        ),
+    )(fn)
+    fn = click.option(
+        "--telemetry-endpoint",
+        "telemetry_endpoint",
+        default=None,
+        help=(
+            "POST spans to this OTLP/HTTP endpoint as JSON "
+            "(env: TRILOGY_TELEMETRY_ENDPOINT; headers from "
+            "TRILOGY_TELEMETRY_HEADERS as key=value,key=value)."
+        ),
+    )(fn)
+    return click.option(
+        "--telemetry-file",
+        "telemetry_file",
+        type=click.Path(),
+        default=None,
+        help=(
+            "Append spans to this path as OTLP/JSON lines "
+            "(env: TRILOGY_TELEMETRY_FILE). See docs/telemetry.md."
+        ),
+    )(fn)
+
+
 def state_file_option(fn: Callable) -> Callable:
     """``--state-input`` / ``--state-file`` / ``--state-partition``: the
     persisted-state round trip for run/refresh — read recorded asset state in,

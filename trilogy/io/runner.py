@@ -41,6 +41,7 @@ from trilogy.io.errors import (
     ContractError,
 )
 from trilogy.io.sinks import Format, write
+from trilogy.io.telemetry import reporting
 
 METADATA_PREFIX = "trilogy."
 
@@ -328,11 +329,12 @@ def run(
                 )
             )
             return 0
-        write(
-            resolve(selected.fn, invocation, selected.schema, selected.watermark),
-            invocation.fmt,
-            invocation.output,
-        )
+        with reporting(selected.name) as report:
+            report.rows = write(
+                resolve(selected.fn, invocation, selected.schema, selected.watermark),
+                invocation.fmt,
+                invocation.output,
+            )
         return 0
     except SystemExit as e:  # argparse already reported the problem
         return int(e.code or 0)

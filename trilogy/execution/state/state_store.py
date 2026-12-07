@@ -54,6 +54,8 @@ from trilogy.execution.state.watermarks import (
     schema_mismatch,
     within_allowed_lag,
 )
+from trilogy.telemetry.model import ASSET_KIND, ASSET_REASON, Operation
+from trilogy.telemetry.tracer import span
 
 LOGGER_PREFIX = "[STATE_STORE]"
 
@@ -1152,6 +1154,32 @@ class RefreshAssetError(RuntimeError):
 
 
 def _execute_one_asset(
+    executor: "Executor",
+    store: StateStore,
+    asset: StaleAsset,
+    pending_sql_ds_ids: set[str],
+    on_refresh: Callable[[str, str], None] | None,
+    on_refresh_query: Callable[[str, str], None] | None,
+    dry_run: bool,
+    skip_assertions: frozenset[str] = frozenset(),
+) -> None:
+    with span(asset.datasource_id, Operation.ASSET) as opened:
+        if opened is not None:
+            opened.set(ASSET_REASON, asset.reason)
+            opened.set(ASSET_KIND, asset.kind.value)
+        _run_one_asset(
+            executor,
+            store,
+            asset,
+            pending_sql_ds_ids,
+            on_refresh,
+            on_refresh_query,
+            dry_run,
+            skip_assertions,
+        )
+
+
+def _run_one_asset(
     executor: "Executor",
     store: StateStore,
     asset: StaleAsset,

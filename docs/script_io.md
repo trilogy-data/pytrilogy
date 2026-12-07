@@ -309,6 +309,16 @@ trilogy.contract    trilogy.pushdown    trilogy.watermark
 Only what is known before the first batch belongs there -- the schema is written
 first, so row counts cannot be.
 
+### Telemetry
+
+When the consumer traces its run it names a directory in the environment
+(`TRILOGY_TELEMETRY_SPOOL`), and `run` leaves one JSON record there per data
+run: script, source name, pid, start and end, rows written, error. The consumer
+turns it into a span under the query (see `docs/telemetry.md`). It is the
+environment, not a flag, so it is outside the command-line contract: a source
+that does not know it is unaffected. Stdlib only, never fails a run
+(`trilogy/io/telemetry.py`). Python only so far.
+
 ### Errors
 
 A failing source exits **65** and writes one machine-readable line to stderr
@@ -622,6 +632,10 @@ Benchmarks live in `local_scripts/vgi_benchmark/`. Windows warm medians, full
 The current transport also stages ~290MB to disk per 10M-row scan on Windows.
 
 ## Not done yet
+
+**Telemetry from rust and resident sources.** Only the python wrapper's
+one-shot path reports its runs (`TRILOGY_TELEMETRY_SPOOL`); the `trilogy-io`
+crate and `--vgi` workers do not.
 
 **VGI filter pushdown.** Resident workers take the planner's predicates through
 `args`, exactly as the other transports do. VGI can also hand a worker DuckDB's
