@@ -1709,9 +1709,39 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
         {node: side.grain for node, side in facts.sides.items()},
         facts.read_through,
     )
-    output = _lookups_past_padding(output)
+    output = _lookups_past_padding(_read_through_lookups(output, facts.read_through))
     restore_full_join_providers(output)
     return output
+
+
+def _read_through_lookups(
+    joins: list[JoinOrderOutput], read_through: frozenset[tuple[str, str, str]]
+) -> list[JoinOrderOutput]:
+    """A FULL join of a side the stream's root read every row of
+    (`JoinFacts.read_through`) is a lookup off the root, whichever left the walk
+    paired it with: the side's rows the root lacks are ones its WHERE rejected,
+    and preserved they come back padded (23072)."""
+    if not joins or len(joins[0].lefts) != 1:
+        return joins
+    first = joins[0]
+    root = (
+        first.right if first.type == JoinType.RIGHT_OUTER else next(iter(first.lefts))
+    )
+    out = [first]
+    for index, join in enumerate(joins[1:], 1):
+        keys = set().union(*join.keys.values())
+        if (
+            join.type == JoinType.FULL
+            and keys
+            and all((root, join.right, k) in read_through for k in keys)
+            and not any(
+                prior.type in (JoinType.INNER, JoinType.RIGHT_OUTER)
+                for prior in joins[1:index]
+            )
+        ):
+            join = replace(join, type=JoinType.LEFT_OUTER, keys={root: keys})
+        out.append(join)
+    return out
 
 
 def _lookups_past_padding(joins: list[JoinOrderOutput]) -> list[JoinOrderOutput]:

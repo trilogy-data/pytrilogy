@@ -607,6 +607,21 @@ CASES = [
         "r.species = t.species where t.species is null;",
         [(15, None, None), (None, None, None)],
     ),
+    # a side the joined rows read through, FULL-joined off another side
+    (
+        "with r as select tag, count(tree_id) as v0;\n"
+        "rowset t <- select tag, sum(height) as w0;\n"
+        "select t.tag, t.w0, r.v0, avg(r.v0) as p0 union join "
+        "r.tag = t.tag where t.w0 is null;",
+        [],
+    ),
+    (
+        "rowset r <- select tree_id, max(height) as v0, sum(height) as v1;\n"
+        "rowset t <- select tree_id, count(tree_id) as w0;\n"
+        "select t.w0, r.tree_id, r.v1, avg(r.v1) as p0 union join "
+        "r.tree_id = t.tree_id where t.w0 is null;",
+        [],
+    ),
 ]
 
 
