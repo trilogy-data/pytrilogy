@@ -50,7 +50,10 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,
 )
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_utility import (
+    decompose_condition,
+    padding_disjuncts,
+)
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
 from trilogy.core.processing.node_generators.presence_probe import (
     axis_scalar_reads,
@@ -923,6 +926,32 @@ def _aggregates_a_coalescing_member(
     )
 
 
+def _where_keeps_padded_rows(input_grain: frozenset[str], walk: "_Walk") -> bool:
+    """A WHERE keeps a `union join` row its rowset pads where it tests the
+    joined key, or holds on NULL over a column of that rowset: an aggregate
+    of the rowset under it reads the joined rows
+    (`Rowsets.total_reads_joined_rows`)."""
+    environment = walk.environment
+    axis = input_grain & environment.domain_graph.coalescing_relation_members()
+    if not axis:
+        return False
+    reads = {
+        (probe_member_address(a, environment) if is_presence_probe(a) else a)
+        for a in walk.where_reads
+    }
+    if axis & reads:
+        return True
+    names = {n for a in axis if (n := _rowset_name_of(a, environment))}
+    return any(
+        _rowset_name_of(a, environment) in names for a in walk.null_holding_reads
+    )
+
+
+def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
+    concept = environment.concepts.get(address)
+    return _rowset_of(concept) if concept is not None else None
+
+
 def _aggregate_axis_members(
     concept: BuildConcept,
     environment: BuildEnvironment,
@@ -1720,8 +1749,9 @@ class _Walk:
     scan_computed: frozenset[str] = frozenset()
     # the outputs this plan was asked for
     demanded: frozenset[str] = frozenset()
-    # the row arguments of its WHERE
+    # the row arguments of its WHERE, and of its atoms that hold on NULL
     where_reads: frozenset[str] = frozenset()
+    null_holding_reads: frozenset[str] = frozenset()
 
     @cached_property
     def root_like(self) -> frozenset[str]:
@@ -2056,12 +2086,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             dimension_grain
             or (not reaggregated and null_sensitive(concept))
             or _aggregates_a_coalescing_member(concept, environment)
-            # a WHERE on the joined key keeps a row of the other side alone
-            or bool(
-                aggregate_input_grain
-                & walk.where_reads
-                & environment.domain_graph.coalescing_relation_members()
-            )
+            or _where_keeps_padded_rows(aggregate_input_grain, walk)
         )
         # A grouping()/grouping_id() identity is a key of its pass, not a row
         # reader: widening it from its own argument (a grouping key) names
@@ -2867,6 +2892,13 @@ def build_concept_graph(
         demanded=frozenset(c.address for c in mandatory_list),
         where_reads=frozenset(
             c.address for clause in conditions for c in clause.row_arguments
+        ),
+        null_holding_reads=frozenset(
+            c.address
+            for clause in conditions
+            for atom in decompose_condition(clause.conditional)
+            if not padding_disjuncts(atom)
+            for c in atom.row_arguments
         ),
     )
     # Outer SELECT: blank-phase label "".
