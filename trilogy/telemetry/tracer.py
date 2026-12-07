@@ -81,6 +81,13 @@ class Tracer:
         # its id cannot be reused while it is parked
         self._parked: dict[int, tuple[object, Span]] = {}
         self._lock = threading.Lock()
+        # One clock for every timestamp: the wall clock can be far coarser
+        # than the monotonic one (Windows), which would let a child span end
+        # after its parent.
+        self._epoch_ns = time.time_ns() - time.perf_counter_ns()
+
+    def now_ns(self) -> int:
+        return self._epoch_ns + time.perf_counter_ns()
 
     def _parent_id(self, parent: Span | None) -> str | None:
         parent = parent or _CURRENT.get() or self.root
@@ -98,7 +105,7 @@ class Tracer:
             trace_id=self.trace_id,
             span_id=secrets.token_hex(8),
             parent_span_id=self._parent_id(parent),
-            start_ns=time.time_ns(),
+            start_ns=self.now_ns(),
             attributes={OPERATION: operation.value, LOCATION: location.value},
         )
 
@@ -130,7 +137,6 @@ class Tracer:
     def run(self, span: Span, defer_finish: bool = False) -> Iterator[Span]:
         """Make a started span current for the block, then end it."""
         token = _CURRENT.set(span)
-        resumed, started = time.time_ns(), time.perf_counter_ns()
         try:
             yield span
         except BaseException as e:
@@ -141,7 +147,7 @@ class Tracer:
             span.status = Status.OK
         finally:
             _CURRENT.reset(token)
-            span.end_ns = max(resumed, span.start_ns) + time.perf_counter_ns() - started
+            span.end_ns = self.now_ns()
             if not defer_finish or span.status == Status.ERROR:
                 self.finish(span)
 
@@ -158,7 +164,7 @@ class Tracer:
         if parked is None or parked[0] is not statement:
             return None
         span = parked[1]
-        span.set(STATEMENT_WAIT_NS, max(time.time_ns() - span.end_ns, 0))
+        span.set(STATEMENT_WAIT_NS, self.now_ns() - span.end_ns)
         return span
 
     def _finish_parked(self) -> None:
