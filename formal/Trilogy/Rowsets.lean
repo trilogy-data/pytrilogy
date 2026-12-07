@@ -820,10 +820,11 @@ theorem padded_key_groups_read_once :
       (tCityA.map (col 1)).all (·.isSome) := by
   decide
 
-/-- A total under a WHERE that keeps a row `t` pads reads the joined rows:
-`where t.k = 2` keeps the row of `r` alone, so a total of `t.w0` is NULL over
-one row. Read off `t`'s rows under the key, it had no row and the select
-returned none (69864, 64812, 63652). -/
+/-- A total under a WHERE that keeps a row `t` pads is over that row too:
+`where t.k = 2` keeps the row of `r` alone, where `t`'s own rows under the
+key are none. INNER-joined, the empty total returned no row (69864, 64812,
+63652); LEFT-joined as a lookup it is NULL there, which a `sum` is over no
+row, but a `count` is 0, so a count reads the joined rows. -/
 theorem total_reads_joined_rows :
     ((fullJoin 0 0 rCityB tCityA).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
       (tCityA.filter (fun t => col 0 t == some 2)).length = 0 := by

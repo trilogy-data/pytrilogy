@@ -3882,10 +3882,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: union keys force no side; joined rows are read once** (0.3.571).
   Swept seeds 0-80,000 (160,000 queries, base and summary models; 60,000-80,000
-  new to the family): 180 queries that were wrong on main are right (90
+  new to the family): 212 queries that were wrong on main are right (106
   seeds), and none that were right broke. Main holds 760 failing queries in
-  that range (565 in 0-60,000, 195 in 60,000-80,000), the branch 580 (445 and
-  135).
+  that range (565 in 0-60,000, 195 in 60,000-80,000), the branch 548 (417 and
+  131).
   - A non-NULL `union` key forces no side present
     (`Rowsets.union_key_forces_no_side`): the key is either side's, so
     `where t.tree_id = 'b1'` keeps the row of `r` alone. Read as proof that
@@ -3909,17 +3909,25 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - A LEFT lookup nothing later joins onto moves past a later join that pads
     its stream (`Rowsets.padded_key_groups_read_once`): `min(r.v0) by t.w0`
     met no row of `r` alone (7716, 7448).
-  - A `by *` total of a `union` rowset reads the joined rows when the WHERE
-    tests its key or holds on NULL over its rowset's columns
-    (`Rowsets.total_reads_joined_rows`): read off the side alone, the total
-    was empty, and its `HAVING count(*) > 0` dropped every row (69864, 63135,
-    67358, 78422, 64812, 63652, 71304). Not for an aggregate the WHERE itself
-    reads: it sees every row, where the padded ones add nothing (70).
-  - Cost: 602 more joins and 390 more CTEs over the 160,000 queries. Of the
-    queries right on both, 546 take more joins (+560) and 92 fewer (-104),
-    nearly all the `by *` total reading the joined rows. Its value differs
-    from the side's own only in being empty: dropping the total's
-    `HAVING count(*) > 0`, or LEFT-joining it, would win them back.
+  - A `by *` total under a `union join` is a lookup: LEFT-joined on
+    nothing, NULL on a row of the other side, which it never read (69864,
+    63135, 67358, 78422, 64812, 63652, 71304). INNER, a total empty over its
+    own side dropped every row of the other. A count is 0 over no rows, not
+    NULL, so a count still reads the joined rows when the WHERE tests its key
+    or holds on NULL over its rowset's columns
+    (`Rowsets.total_reads_joined_rows`); not one the WHERE itself reads (70).
+  - A side grouped by a key the other side pads (`sum(r.v0) by t.w1`, whose
+    NULL group is the rows of `r` alone) joins after that side: walked
+    first, its NULL group paired with nothing and came back a row of its own
+    (14598).
+  - A WHERE gate keyed by a `subset` or `merge` mate of a rowset's join key
+    holds that key, and stands in for the rowset (685): the mate is the key on
+    every row. A `union` mate is NULL on the other side's rows, and does not.
+  - Cost: 220 more joins and 219 more CTEs over the 160,000 queries. Of the
+    queries right on both, 186 take more joins (+190) and 70 fewer (-80).
+    The rest are gates keyed off the join key (`max(t.w1) by r.city` over a
+    `species` join, `min(r.v0) by *`): the shape main crossed with the other
+    side on `1=1` (8247, 61305), right there only by its data.
 
 ## Limits
 

@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 580 failing queries of 160,000 in 0-80,000 (area 4c).
+still holds 548 failing queries of 160,000 in 0-80,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1096,10 +1096,11 @@ question of whether the inner select alone is right: run it bare.
     - Raises: `keyless join` (6453, 7946, 8066, 9345, 40487, 63589, 73510),
       `Missing source reference` (1294, 4207, 61501), `could not resolve`
       (73345).
-    - Cost: a `by *` total reading the joined rows (0.3.571) costs a join on
-      546 queries of 160,000. It differs from the side's own total only in
-      being empty: dropping its `HAVING count(*) > 0`, or LEFT-joining it,
-      would win them back.
+    - Cost: 186 queries right on main take a join more (+190 of 160,000),
+      all a WHERE gate keyed off a rowset's join key (`max(t.w1) by r.city`
+      over a `species` join) no longer standing in for the rowset. Proving
+      when such a gate holds every row the rowset's boundary does would win
+      them back.
     - Wrong values on right rows: 2329, 3077.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
