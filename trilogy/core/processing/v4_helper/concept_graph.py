@@ -1720,6 +1720,8 @@ class _Walk:
     scan_computed: frozenset[str] = frozenset()
     # the outputs this plan was asked for
     demanded: frozenset[str] = frozenset()
+    # the row arguments of its WHERE
+    where_reads: frozenset[str] = frozenset()
 
     @cached_property
     def root_like(self) -> frozenset[str]:
@@ -2054,6 +2056,12 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             dimension_grain
             or (not reaggregated and null_sensitive(concept))
             or _aggregates_a_coalescing_member(concept, environment)
+            # a WHERE on the joined key keeps a row of the other side alone
+            or bool(
+                aggregate_input_grain
+                & walk.where_reads
+                & environment.domain_graph.coalescing_relation_members()
+            )
         )
         # A grouping()/grouping_id() identity is a key of its pass, not a row
         # reader: widening it from its own argument (a grouping key) names
@@ -2857,6 +2865,9 @@ def build_concept_graph(
             conditions, scan_filtered_roots, environment
         ),
         demanded=frozenset(c.address for c in mandatory_list),
+        where_reads=frozenset(
+            c.address for clause in conditions for c in clause.row_arguments
+        ),
     )
     # Outer SELECT: blank-phase label "".
     for concept in mandatory_list:
