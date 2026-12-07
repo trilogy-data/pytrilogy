@@ -13,6 +13,7 @@ from trilogy.telemetry.model import (
     SOURCE_NAME,
     SOURCE_PID,
     SOURCE_SCRIPT,
+    ErrorDetail,
     Operation,
     Status,
 )
@@ -141,6 +142,10 @@ def test_reported_runs_are_exported_under_their_query():
     )
 
 
+def refuse_spool(errors: ErrorDetail) -> None:
+    raise OSError("no temp dir")
+
+
 def test_a_tracer_without_a_spool_ignores_sources(monkeypatch: pytest.MonkeyPatch):
     exporter = InMemoryExporter()
     tracer = Tracer(exporter)
@@ -149,10 +154,7 @@ def test_a_tracer_without_a_spool_ignores_sources(monkeypatch: pytest.MonkeyPatc
     tracer.shutdown()
     assert exporter.spans == []
 
-    def refuse() -> None:
-        raise OSError("no temp dir")
-
-    monkeypatch.setattr("trilogy.telemetry.tracer.SourceSpool", refuse)
+    monkeypatch.setattr("trilogy.telemetry.tracer.SourceSpool", refuse_spool)
     assert open_spool() is None
 
 

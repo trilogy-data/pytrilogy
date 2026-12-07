@@ -94,6 +94,9 @@ rows per statement/operator; OTLP/JSON on the wire. See `docs/telemetry.md`.
 - **Stdlib only, no OpenTelemetry package.** The OTLP encoding is by hand in
   `otlp.py`; `SpanExporter` is the seam for another backend, `QueryProfiler`
   (`trilogy/dialect/profile.py`) for another engine's operator stats.
+- **Error text is configurable.** A failed span keeps `"<type>: <message>"`
+  unless `ErrorDetail.TYPE` (`--telemetry-errors type`) asks for the name
+  only, on trilogy's spans and on script datasources' records alike.
 - **Off means free, and it never fails a run.** Every instrumentation point is
   a no-op with no tracer active; export and profiler errors are swallowed.
 - **A span is something that has a real start and end.** Engine operators do

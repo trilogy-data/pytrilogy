@@ -25,6 +25,7 @@ from trilogy.telemetry import (
     Span,
     render_markdown,
     span,
+    statement_span,
     traced_fetch,
     tracing,
 )
@@ -40,13 +41,17 @@ def query_files() -> list[Path]:
 
 
 def run_query(engine: Executor, path: Path) -> None:
-    """One query as a production run would trace it: a file span holding the
-    statement, with the result fetched inside it."""
+    """One query as ``trilogy run`` traces it: a file span holding each
+    statement, every statement fetching its rows inside its own span
+    (``single_execution._run_single_statement``)."""
     engine.environment = Environment(working_path=working_path)
     with span(path.name, Operation.FILE):
-        results = engine.execute_text(path.read_text())
-        traced_fetch(results[-1].fetchall)
-        engine.collect_query_profile()
+        for statement in engine.parse_text(path.read_text()):
+            with statement_span(type(statement).__name__, statement):
+                result = engine.execute_statement(statement)
+                if result is not None:
+                    traced_fetch(result.fetchall)
+                engine.collect_query_profile()
 
 
 def trace_queries(engine: Executor, paths: list[Path]) -> list[Span]:

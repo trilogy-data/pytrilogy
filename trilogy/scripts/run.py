@@ -222,6 +222,7 @@ def run(
     telemetry_file: str | None,
     telemetry_endpoint: str | None,
     telemetry_detail: str | None,
+    telemetry_errors: str | None,
     state_input: str | None,
     state_file: str | None,
     state_partition: tuple[str, ...],
@@ -276,6 +277,7 @@ def run(
                 sink.run_id if sink else run_id,
                 telemetry_endpoint,
                 telemetry_detail,
+                telemetry_errors,
             ),
         ):
             cli_params = CLIRuntimeParams(

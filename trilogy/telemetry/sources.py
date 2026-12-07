@@ -26,6 +26,7 @@ from trilogy.telemetry.model import (
     SOURCE_NAME,
     SOURCE_PID,
     SOURCE_SCRIPT,
+    ErrorDetail,
     Location,
     Operation,
     Span,
@@ -35,6 +36,7 @@ from trilogy.telemetry.model import (
 # The same name ``trilogy.io.telemetry`` reads; not imported from there, since
 # ``trilogy.io`` costs a pyarrow import. tests/telemetry holds the two equal.
 SPOOL_ENV = "TRILOGY_TELEMETRY_SPOOL"
+ERRORS_ENV = "TRILOGY_TELEMETRY_ERRORS"
 WATCHED_QUERIES = 64
 
 
@@ -46,7 +48,20 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def source_span(record: dict[str, Any], trace_id: str, parent_id: str | None) -> Span:
+def _error(record: dict[str, Any], errors: ErrorDetail) -> str | None:
+    error = _text(record.get("error"))
+    if error is None or errors == ErrorDetail.MESSAGE:
+        return error
+    # a script on an older trilogy.io sends no error_type
+    return _text(record.get("error_type")) or error.partition(":")[0]
+
+
+def source_span(
+    record: dict[str, Any],
+    trace_id: str,
+    parent_id: str | None,
+    errors: ErrorDetail = ErrorDetail.MESSAGE,
+) -> Span:
     """The span of one run of a script, as the script reported it."""
     script, name = _text(record.get("script")) or "source", _text(record.get("source"))
     label = Path(script).name
@@ -67,7 +82,7 @@ def source_span(record: dict[str, Any], trace_id: str, parent_id: str | None) ->
     span.set(SOURCE_NAME, name)
     span.set(SOURCE_PID, _int(record.get("pid")))
     span.set(ROWS_OUT, _int(record.get("rows")))
-    error = _text(record.get("error"))
+    error = _error(record, errors)
     span.status = Status.ERROR if error else Status.OK
     span.status_message = error
     return span
@@ -85,10 +100,14 @@ def _read(path: Path) -> dict[str, Any] | None:
 class SourceSpool:
     """The directory scripts report into, for as long as a run is traced."""
 
-    def __init__(self) -> None:
+    def __init__(self, errors: ErrorDetail = ErrorDetail.MESSAGE) -> None:
         self.directory = Path(tempfile.mkdtemp(prefix="trilogy-telemetry-"))
-        self._previous = os.environ.get(SPOOL_ENV)
+        self._previous = {
+            name: os.environ.get(name) for name in (SPOOL_ENV, ERRORS_ENV)
+        }
         os.environ[SPOOL_ENV] = str(self.directory)
+        # tells the script itself not to write the message down
+        os.environ[ERRORS_ENV] = errors.value
         self._queries: deque[tuple[Span, str]] = deque(maxlen=WATCHED_QUERIES)
         self._lock = threading.Lock()
 
@@ -116,8 +135,9 @@ class SourceSpool:
         return next(iter(running or named), None)
 
     def close(self) -> None:
-        if self._previous is None:
-            os.environ.pop(SPOOL_ENV, None)
-        else:
-            os.environ[SPOOL_ENV] = self._previous
+        for name, previous in self._previous.items():
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
         shutil.rmtree(self.directory, ignore_errors=True)

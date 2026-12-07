@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 SPOOL_ENV = "TRILOGY_TELEMETRY_SPOOL"
+# "type" keeps an error's exception name only: its text can carry data
+ERRORS_ENV = "TRILOGY_TELEMETRY_ERRORS"
 RECORD_VERSION = 1
 MAX_ERROR_LENGTH = 2000
 
@@ -32,7 +34,10 @@ class RunReport:
 def run_record(
     report: RunReport, start_ns: int, end_ns: int, error: BaseException | None
 ) -> dict[str, Any]:
-    failure = f"{type(error).__name__}: {error}"[:MAX_ERROR_LENGTH] if error else None
+    name = type(error).__name__ if error else None
+    failure = f"{name}: {error}"[:MAX_ERROR_LENGTH] if error else None
+    if os.environ.get(ERRORS_ENV) == "type":
+        failure = name
     return {
         "version": RECORD_VERSION,
         "script": sys.argv[0],
@@ -42,6 +47,7 @@ def run_record(
         "end_ns": end_ns,
         "rows": report.rows,
         "error": failure,
+        "error_type": name,
     }
 
 
