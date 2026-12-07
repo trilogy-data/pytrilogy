@@ -126,6 +126,7 @@ _MERGE_FIELDS = {f.name for f in fields(JoinFacts)} - {"sides"}
 def _join(keys: set[str], joined: Collection[str] = frozenset(), **facts) -> JoinType:
     """Merge-wide `JoinFacts` fields by name, everything else a per-side map."""
     merge = {k: v for k, v in facts.items() if k in _MERGE_FIELDS}
+    merge.setdefault("demanded_domains", frozenset(keys))
     sides = _sides(**{k: v for k, v in facts.items() if k not in _MERGE_FIELDS})
     return get_join_type(_LEFT, _RIGHT, keys, JoinFacts(sides=sides, **merge), joined)
 
@@ -269,7 +270,7 @@ def _walked(covered: frozenset[tuple[str, str, str]]) -> JoinType:
     )
     facts = JoinFacts(
         sides=sides,
-        extent_free_keys=frozenset({_SPAN}),
+        unextended_keys=frozenset({_SPAN}),
         pair_keys={frozenset({_LEFT, _RIGHT}): frozenset({_SPAN})},
         side_ranks={_LEFT: 0, _RIGHT: 1},
         covered=covered,

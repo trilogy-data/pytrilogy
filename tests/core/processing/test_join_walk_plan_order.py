@@ -425,6 +425,7 @@ def _returns_facts(**returns) -> JoinFacts:
             frozenset({"ds~returns", "ds~orders"}): order,
         },
         side_ranks={"ds~returns": 0, "ds~orders": 1, "ds~lines": 2},
+        demanded_domains=keys,
     )
 
 

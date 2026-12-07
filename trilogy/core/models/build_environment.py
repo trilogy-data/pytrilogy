@@ -154,6 +154,12 @@ class SpanScope:
     # group holds their rows
     absent: frozenset[str] = frozenset()
 
+    @property
+    def declined(self) -> frozenset[str]:
+        """Spans this group does not extend: another group owns them, or
+        nothing in the statement demands their regions."""
+        return self.extent_free | self.unextended
+
     def held_on(self, address: str, spans: set[str] | frozenset[str]) -> bool:
         """`address` is one of `spans`, or an extension row of a region held
         elsewhere for one of them carries it: every span this group declines

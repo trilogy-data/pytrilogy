@@ -232,9 +232,7 @@ def resolve_rowset(
     # in its spelling.
     witness = history.read_rowset_witness(lineage.rowset.name)
     owned = (
-        witness.body_spans_of(
-            environment.span_scope.extent_free | environment.span_scope.unextended
-        )
+        witness.body_spans_of(environment.span_scope.declined)
         if witness is not None
         else frozenset()
     )
