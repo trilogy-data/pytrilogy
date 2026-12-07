@@ -83,6 +83,8 @@ import pytest
 
 from tests.discovery.test_oracle_sweep_laws import BASE, SUMMARY, normalize
 from trilogy import Dialects
+from trilogy.core.statements.author import SelectStatement
+from trilogy.parser import parse_text
 
 SPECIES = (
     "with r as select species, min(height) as v0;\n"
@@ -737,3 +739,16 @@ def test_gate_keyed_by_subset_mate_covers_rowset():
         "where min(r.v0) by t.tag > 1;"
     )[-1]
     assert sql.count(" JOIN ") == 1
+
+
+def test_select_grain_matches_parsed_grain_under_union():
+    env, _ = parse_text(BASE)
+    env, statements = parse_text(
+        "with r as select tag, count(tree_id) as v0;\n"
+        "with t as select tag, species;\n"
+        "select r.tag, t.tag, r.v0 union join r.tag = t.tag;",
+        env,
+    )
+    select = statements[-1]
+    assert isinstance(select, SelectStatement)
+    assert select.calculate_grain(env, select.local_concepts) == select.grain

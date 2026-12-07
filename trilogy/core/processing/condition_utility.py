@@ -1358,14 +1358,12 @@ def _forced_false_proofs(value: object) -> set[str]:
         and all(a is False for a in value.arguments[1:])
     ):
         value = _unwrap_parens(value.arguments[0])
-    if not (
-        isinstance(value, BuildComparison) and value.operator == ComparisonOperator.IS
+    if (
+        isinstance(value, BuildComparison)
+        and value.operator == ComparisonOperator.IS
+        and is_null_literal(value.right)
     ):
-        return set()
-    if is_null_literal(value.right):
         return concepts_implied_non_null(value.left)
-    if is_null_literal(value.left):
-        return concepts_implied_non_null(value.right)
     return set()
 
 
@@ -1453,8 +1451,6 @@ def comparison_proves_non_null(
                 proofs |= _forced_true_proofs(right)
             if right is False:
                 proofs |= _forced_false_proofs(left)
-            if left is False:
-                proofs |= _forced_false_proofs(right)
         # Peer through a ``coalesce(PRIMARY, defaults...)`` wrapper when every
         # default statically fails the comparison. The renderer wraps
         # ``count(...)`` in ``coalesce(..., 0)``, so predicates like ``> 0``
