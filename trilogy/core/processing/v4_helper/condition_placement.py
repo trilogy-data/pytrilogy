@@ -967,6 +967,7 @@ def _uncovered_exposing_output_contributor(
             # hosts never filtered brings FINAL that stream's rows, and FINAL
             # re-applies the atom where it shows its aggregates' keys
             or bool(looked_up)
+            and bool(scope.scoped_join_member_addresses)
             and _coalescing_scope(scope)
             and _keys_shown(_aggregate_keys(atom), mandatory_addrs, environment)
             or (not suppliers and _gate_keys_own_its_rows(atom, environment))
