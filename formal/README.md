@@ -3938,29 +3938,21 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     mate `t.tag`) is unhidden for the merge that wraps FINAL's WHERE: left
     hidden, the merge had no source for it (`Missing source reference`: 1294,
     4207, 61501).
-  - A cover standing in for one rowset keeps every other ROWSET sibling of a
-    related rowset it does not also stand in for
-    (`Rowsets.gate_keeps_its_relation`): `rank r.v0 over t.tree_id order by
-    max(r.v0) by t.tree_id` dropped `t`'s side and crossed every value of `r`
-    with every tree (6453, 7946, 8066). Covers that stand in for both sides
-    still drop it (347 kept its rows once).
-  - Another rowset's column leaves an aggregate's `by` only when the rest of
-    the `by` fixes every column of the aggregate's own rowset
-    (`Rowsets.partner_column_splits_rows`): `min(r.v0) by t.city, r.city`
-    merged the groups `t.city` splits (40487).
+  - Another rowset's column leaves an aggregate's `by` only when the `by`
+    fixes no row of that rowset and the rest of it fixes every column of the
+    aggregate's own (`Rowsets.partner_column_splits_rows`): `min(r.v0) by
+    t.city, r.city` merged the groups `t.city` splits (40487). The second
+    condition alone broke 32696 and 71088, where the first holds.
   - A join plan's boundary columns are read off rowset outputs, inputs and
     members, and off grain components only as a fallback: a grain spelled
-    by a mate named the other rowset, and the join lost its axis (9345,
-    63589).
+    by a mate named the other rowset, and the join lost its axis: `rank r.v0
+    over t.tree_id order by max(r.v0) by t.tree_id` crossed every value of
+    `r` with every tree (6453, 7946, 8066, 9345, 63589).
   - A padded join key (both sides of a `union`, the target of a `subset`)
     never leaves a `by` (`_fd_minimal_lineage`) nor the select grain
     (`_keep_padded_join_keys`): reduced to the side that determines it,
     a `subset` side's key showed padded rows as NULL (81677, 68147, 78180,
     78434, law seed 90).
-  - A `union` key's own-side dependencies fix no row the other side alone
-    holds (`Rowsets.padded_column_fixes_no_row`): `_fd_rows` read `t.tag ->
-    t.species` on the coalesced key, and `avg(t.w1) by r.species, t.tag`
-    rendered as a grain match (87373, 88127, 90946, 97527).
   - A proof on a `union` key keeps the side it is read off
     (`Rowsets.union_key_proof_keeps_padded_side`): branch proofs passed
     no coalescing keys, so `r.species = 'Acer'` narrowed FULL to RIGHT
@@ -3976,11 +3968,19 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - `not (x is null)` (`coalesce(x is null, False) = False`) proves `x`
     non-null, so the reapply at FINAL sees it reject padding (81505).
   - Under `union`, a WHERE hosted at an aggregate is reapplied at FINAL when
-    FINAL shows a column off a stream the hosts never filtered and shows the
-    atom's aggregate keys or their mates (80231, 81985, 89209, 91908,
-    99418). Where FINAL lacks those keys it raised a keyless join (4920).
+    FINAL shows a column off a stream the hosts never filtered, the atom
+    rejects padding, and its aggregates are keyed by join keys FINAL shows
+    (80231, 99418). An atom holding on NULL read FINAL's padding as a pass
+    (22786, 40391, 81386), and one keyed off the join key paired on nothing
+    there (4920, 24191, 37699).
   - Cost: @@COST@@
-  - Still open: see `docs/handoff_formalization_next.md` area 4c.
+  - Still open: a `union` key's own-side dependencies fix no row the other
+    side alone holds (`Rowsets.padded_column_fixes_no_row`): `_fd_rows`
+    reads `r.species -> r.tree_form` on the coalesced key, and `avg(t.w1)
+    by r.species, t.tag` renders as a grain match (87373, 88127, 90946,
+    97527). Skipping the row fixed them and stranded `where t.tree_form =
+    'linden'` past the aggregates (31656). More in
+    `docs/handoff_formalization_next.md` area 4c.
 
 ## Limits
 

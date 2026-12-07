@@ -964,11 +964,14 @@ def _uncovered_exposing_output_contributor(
         return row_inputs <= final_exposable and (
             shown_unfiltered
             # under `union` every side pads: a shown column off a stream the
-            # hosts never filtered brings FINAL that stream's rows, and FINAL
-            # re-applies the atom where it shows its aggregates' keys
+            # hosts never filtered brings FINAL that stream's rows. FINAL
+            # re-applies an atom rejecting its padding, keyed by the join
+            # key it shows (a gate by another key pairs on nothing there)
             or bool(looked_up)
             and bool(scope.scoped_join_member_addresses)
             and _coalescing_scope(scope)
+            and bool(padding_disjuncts(atom))
+            and _aggregate_keys(atom) <= scope.scoped_join_member_addresses
             and _keys_shown(_aggregate_keys(atom), mandatory_addrs, environment)
             or (not suppliers and _gate_keys_own_its_rows(atom, environment))
             or not any(build_fd_determines_all(environment, own, keys) for own in held)

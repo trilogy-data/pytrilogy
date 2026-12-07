@@ -1456,7 +1456,6 @@ def _drops_relation_side(
     node: StrategyNode,
     other_pgid: str,
     other: StrategyNode,
-    siblings: Sequence[tuple[str, StrategyNode]] = (),
 ) -> bool:
     """A WHERE gate over a rowset boundary's rows stands in for it only
     holding the boundary's join keys: one keyed by `t.city` pairs with no
@@ -1465,30 +1464,25 @@ def _drops_relation_side(
     does not coalesce (`subset`, `merge`) is the key on every row, so a gate
     keyed by `t.k` holds `r.k` too; a `union` mate is NULL on the other
     side's rows."""
-    if attrs[pgid].derivation != Derivation.ROWSET:
+    if (
+        attrs[pgid].derivation != Derivation.ROWSET
+        or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
+    ):
         return False
-    names = _rowset_names_of(node)
-    keys = _rowset_keys(environment, names)
-    if not keys or _held_keys(environment, keys) & {
-        c.address for c in other.output_concepts
-    }:
-        return False
-    # any cover, beside another side of the relation it leaves a parent and
-    # would be crossed with (`rank r.v0 order by max(r.v0) by t.tree_id`: `t`
-    # is the only bridge from `r` to the aggregate's `t.tree_id`)
-    return _scope_and_phase(attrs[other_pgid].label)[1] == "condition" or any(
-        attrs[g].derivation == Derivation.ROWSET
-        and bool(_rowset_keys(environment, _rowset_names_of(n) - names))
-        for g, n in siblings
-        if g not in (pgid, other_pgid)
-    )
-
-
-def _rowset_names_of(node: StrategyNode) -> set[str]:
-    return {
+    names = {
         c.lineage.rowset.name
         for c in node.output_concepts
         if isinstance(c.lineage, BuildRowsetItem)
+    }
+    keys = {
+        addr
+        for addr in environment.all_scoped_join_group_members()
+        if (c := environment.concepts.get(addr)) is not None
+        and isinstance(c.lineage, BuildRowsetItem)
+        and c.lineage.rowset.name in names
+    }
+    return bool(keys) and not _held_keys(environment, keys) & {
+        c.address for c in other.output_concepts
     }
 
 
@@ -1498,16 +1492,6 @@ def _rowsets_at(environment: BuildEnvironment, addresses: Iterable[str]) -> set[
         for a in addresses
         if (c := environment.concepts.get(a)) is not None
         and isinstance(c.lineage, BuildRowsetItem)
-    }
-
-
-def _rowset_keys(environment: BuildEnvironment, names: set[str]) -> set[str]:
-    return {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
     }
 
 
@@ -1736,17 +1720,7 @@ def _parent_nodes_for(
             )
             and my_provides <= provides(other_pgid, other_node)
             and not _drops_relation_side(
-                attrs,
-                environment,
-                pgid,
-                node,
-                other_pgid,
-                other_node,
-                [
-                    (g, n)
-                    for g, n in candidates
-                    if not provides(g, n) <= provides(other_pgid, other_node)
-                ],
+                attrs, environment, pgid, node, other_pgid, other_node
             )
             for other_pgid, other_node in candidates
         )

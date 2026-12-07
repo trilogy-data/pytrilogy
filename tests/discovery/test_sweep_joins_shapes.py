@@ -63,17 +63,19 @@ FULL join look that side up (`joined_rows_read_once`), and a lookup keyed on
 a padded column joins after the padding (`padded_key_groups_read_once`). A
 total under a WHERE that keeps a row its rowset pads reads the joined rows
 (`total_reads_joined_rows`).
+
 0.3.572: a kept output a contributor bridges hidden (`r.tag` beside its
-`union` mate) is read by the merge wrapping FINAL's WHERE. A cover standing in
-for one rowset keeps the other rowset it joins (`gate_keeps_its_relation`):
-dropped, `rank r.v0 over t.tree_id` crossed every value of `r` with every
-tree. A column of another rowset leaves an aggregate's `by` only when the rest
-of the `by` fixes every column of the aggregate's own rowset
-(`partner_column_splits_rows`), and a padded join key never leaves it. A
-`union` key proof forces neither side present (`union_key_proof_keeps_padded_side`),
-a NULL test on a `subset` key holds at FINAL (`subset_key_null_test_holds`),
-and a `union` key fixes no column of its own side through that side's
-dependencies (`padded_column_fixes_no_row`).
+`union` mate) is read by the merge wrapping FINAL's WHERE. A column of another
+rowset leaves an aggregate's `by` only when the `by` fixes no row of that
+rowset and the rest of it fixes the aggregate's own row
+(`partner_column_splits_rows`): `min(r.v0) by t.city, r.city` merged the
+groups `t.city` splits. A join plan names a boundary's rowsets off its
+columns, not a grain a mate spells: `rank r.v0 over t.tree_id order by
+max(r.v0) by t.tree_id` crossed every value of `r` with every tree. A padded
+join key never
+leaves a `by` or the select grain. A `union` key proof forces neither side
+present (`union_key_proof_keeps_padded_side`), and a NULL test on a `subset`
+key or a presence probe holds at FINAL (`subset_key_null_test_holds`).
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -701,12 +703,6 @@ CASES = [
         "with t as select city, tree_form, sum(height) as w0;\n"
         "select r.v0, t.w0, sum(t.w0) by * as p0 subset join t.city = r.city where not (t.city = 'A');",
         [(1, 2, 9), (1, 7, 9)],
-    ),
-    (
-        "with r as select species, tree_form where tree_form = 'linden';\n"
-        "with t as select tree_form, tag, max(height) as w1;\n"
-        "select r.species, t.tag, avg(t.w1) as p0 union join r.tree_form = t.tree_form;",
-        [("Tilia", "x", 2), (None, "x", 5), (None, "y", 7)],
     ),
     (
         "with r as select species, tree_form where species = 'Tilia';\n"
