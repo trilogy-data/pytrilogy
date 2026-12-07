@@ -5225,6 +5225,7 @@ def _add_partial_completion_contributors(
     attrs: dict[str, GroupAttrs],
     rendered: dict[str, frozenset[str]],
     environment: BuildEnvironment,
+    group_graph: nx.DiGraph,
 ) -> None:
     """A mandatory scoped-join member completes through its group-mate's
     boundary: add as an axis-only contributor a group rendering a COMPLETE
@@ -5240,6 +5241,11 @@ def _add_partial_completion_contributors(
       demanded member projects the unified axis, so every side's boundary must
       join the merge even though it covers no mandatory output (bare-member
       projection).
+
+    A coalescing mate is not added beside a contributor that shows the member
+    and already reads the mate's boundary: that contributor's rows are the completed axis, filtered by
+    the WHERE, and the boundary joined again pads back the rows it rejected
+    (`Rowsets.completed_axis_read_once`).
 
     Decided off what each group renders (`renders.renders`). Edits
     `per_group` in place."""
@@ -5295,9 +5301,15 @@ def _add_partial_completion_contributors(
                 ),
                 None,
             )
-            if provider is not None:
-                per_group.setdefault(provider, [])
-                chosen.add(provider)
+            if provider is None:
+                continue
+            if expose is _outputs and any(
+                triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
+                for gid in chosen
+            ):
+                continue
+            per_group.setdefault(provider, [])
+            chosen.add(provider)
 
 
 def _fold_descendant_contributors(
@@ -7533,7 +7545,7 @@ def _elect_final_cover(
     if not cover.per_group:
         return cover
     _add_partial_completion_contributors(
-        groups, cover.per_group, attrs, rendered, environment
+        groups, cover.per_group, attrs, rendered, environment, group_graph
     )
     plan = _Plan(group_graph, group_edges, attrs)
     _fold_descendant_contributors(plan, cover, environment)

@@ -706,5 +706,75 @@ theorem null_test_reads_kept_rows :
       ((fullJoin 0 0 cityR tFirst).map (joinKey 0 0)) = [some 1, some 2] := by
   decide
 
+/-- A scalar over a join key reads the joined key: `upper(r.k)` on a row of `t`
+alone is `upper` of `t`'s key. Computed on `r`'s rows and padded after, it was
+NULL there (1004, 40595). -/
+theorem scalar_reads_joined_key (f : Nat → Nat) (i j : Nat) (t : Row) :
+    (joinKey i j (none, some t)).map f = (col j t).map f := rfl
+
+theorem scalar_computed_on_one_side :
+    ((fullJoin 0 0 rTag tTag).map (fun x => (joinKey 0 0 x).map (· + 1))) =
+        [some 2, some 3] ∧
+      ((fullJoin 0 0 rTag tTag).map (fun x => (rCol 0 x).map (· + 1))) = [some 2, none] := by
+  decide
+
+/-- A WHERE holding on NULL over `t`'s column reads the joined rows: `t.c is
+null` keeps no row where every row of `t` holds `c`. Pushed inside `t`'s
+rowset, it filtered `t` to nothing and `r`'s rows, padded, passed (3441). -/
+def rKeys : List Row := [[some 1], [some 2]]
+def tTagged : List Row := [[some 1, some 4], [some 2, some 2]]
+
+theorem null_test_reads_joined_rows :
+    ((fullJoin 0 0 rKeys tTagged).filter (fun x => tCol 1 x == none)).length = 0 ∧
+      ((fullJoin 0 0 rKeys (tTagged.filter (fun t => col 1 t == none))).filter
+        (fun x => tCol 1 x == none)).length = 2 := by
+  decide
+
+/-- A WHERE aggregate keyed by `t`'s key groups `t`'s rows of the join: beside
+an empty `r` the joined rows are `t`'s, and the gate keeps the form summing 5.
+Capped to keep only `r`'s rows, as a gate beside the select's rows is, it kept
+none (40938). -/
+def tGate : List Row := [[some 1, some 5]]
+
+theorem side_gate_keeps_its_side :
+    ((fullJoin 0 0 [] tGate).filter (fun x => (tCol 1 x).any (· ≥ 5))).length = 1 ∧
+      (([] : List Row).length = 0) := by
+  decide
+
+/-- An aggregate over the WHERE-kept joined rows already holds the completed
+key: `not (t.k is null)` keeps `t`'s city. Joined again to `r` to complete the
+key, `r`'s rejected city came back padded (3684). -/
+def rCityB : List Row := [[some 2, some 2]]
+def tCityA : List Row := [[some 1, some 3]]
+
+theorem completed_axis_read_once :
+    ((fullJoin 0 0 rCityB tCityA).filter (·.2.isSome)).map (joinKey 0 0) = [some 1] ∧
+      (fullJoin 0 0 rCityB
+          (((fullJoin 0 0 rCityB tCityA).filter (·.2.isSome)).filterMap (·.2))).map
+        (joinKey 0 0) = [some 2, some 1] := by
+  decide
+
+/-- A window over an aggregate's groups ranks the groups the WHERE kept:
+`where t.w0 = 5` keeps one group, ranked first. Ranked over every group and
+filtered after, it ranked second (3781). -/
+theorem window_ranks_kept_groups :
+    (let kept := [3, 5].filter (· == 5)
+     kept.map (rankOf · kept)) = [1] ∧
+      (([3, 5].filter (· == 5)).map (rankOf · [3, 5])) = [2] := by
+  decide
+
+/-- `subset join r.k = t.k`, `r`'s keys among `t`'s: no joined row pads `t`, so
+`t.c is null` holds on a joined row exactly where `t`'s own row does, and
+reapplied at FINAL it reads no padding. Left to the aggregate's input alone,
+FINAL showed every row of `t`, the ones the WHERE rejected included (54051). -/
+def tForms : List Row := [[some 1, some 15], [some 2, some 2], [some 3, none]]
+def rInT : List Row := [[some 1, some 7]]
+
+theorem superset_side_null_test_holds :
+    (fullJoin 0 0 rInT tForms).all (fun x => x.2.isSome) ∧
+      ((fullJoin 0 0 rInT tForms).filter (fun x => tCol 1 x == none)).length = 1 ∧
+      (fullJoin 0 0 [] tForms).length = 3 := by
+  decide
+
 end Rowsets
 end Trilogy
