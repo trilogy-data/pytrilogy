@@ -668,3 +668,16 @@ def run(model: str, query: str) -> list:
 @pytest.mark.parametrize("query, expected", CASES)
 def test_joined_rowset_shape(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+def test_gate_keyed_by_subset_mate_covers_rowset():
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(
+        "with r as select tag, count(tree_id) / (max(height) - min(height)) as v0;\n"
+        "rowset t <- select tag, count(tree_id) as w0;\n"
+        "select t.w0, r.v0, rank r.v0 over t.w0 order by max(r.v0) by t.w0, "
+        "r.v0 asc nulls last as p0 subset join t.tag = r.tag "
+        "where min(r.v0) by t.tag > 1;"
+    )[-1]
+    assert sql.count(" JOIN ") == 1

@@ -1460,7 +1460,10 @@ def _drops_relation_side(
     """A WHERE gate over a rowset boundary's rows stands in for it only
     holding the boundary's join keys: one keyed by `t.city` pairs with no
     other side of `t.k = r.k`, and in `t`'s place it was crossed with `r` on
-    nothing (`Rowsets.gate_keeps_its_relation`)."""
+    nothing (`Rowsets.gate_keeps_its_relation`). A key's mate in a group that
+    does not coalesce (`subset`, `merge`) is the key on every row, so a gate
+    keyed by `t.k` holds `r.k` too; a `union` mate is NULL on the other
+    side's rows."""
     if (
         attrs[pgid].derivation != Derivation.ROWSET
         or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
@@ -1478,7 +1481,18 @@ def _drops_relation_side(
         and isinstance(c.lineage, BuildRowsetItem)
         and c.lineage.rowset.name in names
     }
-    return bool(keys) and not keys & {c.address for c in other.output_concepts}
+    return bool(keys) and not _held_keys(environment, keys) & {
+        c.address for c in other.output_concepts
+    }
+
+
+def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    held = set(keys)
+    for group in environment.scoped_join_relations():
+        if group & keys and not group & coalescing:
+            held |= group
+    return held
 
 
 def _parent_nodes_for(
