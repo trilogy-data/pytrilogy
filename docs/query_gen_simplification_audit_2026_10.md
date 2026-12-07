@@ -5671,8 +5671,37 @@ election, not the padded fallback.
       unflown models, each its own row),
       `test_a_per_flight_sum_by_tail_shows_the_tail_no_flight_names`, and
       `test_keyspace::test_a_span_spelled_by_a_unique_property_reaches_its_key`.
+    - **The first cut keyed apart too much.** Grouping by every implied
+      key a region holds split `select return_id, count(product_id)`'s NULL
+      return group (`test_null_padded_key_groups_the_lines_it_does_not_name`):
+      there the lines no return names and the product no line names are one
+      group, since the select shows nothing else of them. The key is added
+      only for a shown value the grain minimization pruned (`model_name`
+      beside `tail_num`) that the region holds.
+    - **One election moves to seam 1's target shape.** Seed 148 of the plain
+      law (`carrier_name, tail_num, model_name, sum(...)`) pinned the
+      lone-source meet: the row stream owned `tail_num` for the unflown
+      aircraft's region. That region now carries a shown value, so it is a
+      domain of its own (a holder), nothing is met, and the plan loses two
+      joins. The meet pin moves to seed 79, where the row stream still owns
+      the span (`_meet` still decides seeds 79, 280 and 438).
     - **Gate.**
+      - Suite (on the commit before the narrowing): 61,175 passed; 19
+        failures, 17 of them `main`'s credential-bound BigQuery, Snowflake
+        and GCS tests, the other two the keyed-apart split and the meet pin
+        above, both closed since (CI holds the final run).
+      - Suite capture against `main` over the 65 files any of the four
+        changes fires in (1,973 tests; `_absent_beside`'s set changes in
+        1,947, mostly without moving a plan): 114 statements change shape,
+        net 133 CTEs and 29 joins more, all but 4 in the dimension-chain
+        laws (unflown tail 75, plain law 38, the two model laws 54 moved in
+        all, counting same-shape moves). They grow by the domain that now
+        delivers a region's rows (seam 74's pattern). Outside the laws:
+        `test_unentitied_extension_rows` (two plans 2 joins fewer, one of
+        them a CTE more) and `test_a_having_over_an_align_narrows_it` (6 to
+        8 CTEs). Rows are green throughout.
       - Corpus (206 statements, aggregates included): 0 moved.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
