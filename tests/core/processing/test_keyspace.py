@@ -826,3 +826,30 @@ def test_a_model_no_aircraft_flies_is_a_region_beside_flights_holding_tails_whol
     assert extension.present == frozenset({"local.model_code"})
     assert extension.spans == frozenset({"local.model_code"})
     assert extension.has_own_rows
+
+
+UNFLOWN_TAILS = """
+key model_code string;
+property model_code.seats int;
+datasource aircraft_model (model_code, seats) grain (model_code) address aircraft_model;
+key aircraft_id int;
+unique property aircraft_id.tail_num string;
+key id int;
+datasource flight (id, tail_num: ~tail_num) grain (id) address flight;
+datasource aircraft (aircraft_id, tail_num, model_code)
+grain (aircraft_id) address aircraft;
+"""
+
+
+def test_a_span_spelled_by_a_unique_property_reaches_its_key():
+    """The flights bind `tail_num` `~` and the aircraft are sourced at
+    `aircraft_id`: the span is a unique property of the aircraft's grain, and
+    the lookup through it reaches the aircraft and its model, so the tail no
+    flight names is a row the select showing `tail_num` asks for."""
+    keyspace = _keyspace(
+        UNFLOWN_TAILS, "select tail_num, sum(group(seats) by id) as s;"
+    )
+    (extension,) = _extensions(keyspace)
+    assert extension.spans == frozenset({"local.tail_num"})
+    assert extension.own_reach == frozenset({"local.aircraft_id", "local.model_code"})
+    assert keyspace.output_demanded_spans == frozenset({"local.tail_num"})

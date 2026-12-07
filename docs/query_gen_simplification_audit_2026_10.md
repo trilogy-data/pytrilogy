@@ -5609,6 +5609,71 @@ election, not the padded fallback.
       - Corpus (204 statements): 4 moved, each one CTE fewer.
       - Fuzzer: 540/540.
 
+75. **An aggregate over a region domain keys its rows apart, and a span
+    spelled by a unique property reaches its key (landed; seam 1's
+    twenty-first measured slice).**
+    - **The premise.** Seam 74 left the aircraftless-model law's last three
+      seeds (77, 293, 388) as strict xfails: a count grouped by `tail_num`
+      alone beside a model no aircraft flies, which FINAL paired on a NULL
+      tail and dropped. Traced, it is two defects, one on each side of the
+      FINAL join. Measuring presence on the sibling law (an unflown tail)
+      then found a third, in the keyspace.
+    - **The count grouped every extension row into one NULL group.** Both
+      region domains (`{model_code}` and `{model_code, tail_num}`) are one
+      `aircraft_model LEFT JOIN aircraft` scan since seam 72, so the count's
+      input holds the unflown model's row, with `tail_num` and
+      `carrier_code` padding. Grouped by the select's minimized grain
+      (`carrier_name, tail_num`: `tail_num` implies the model on every
+      flight), every such model's row lands in one `(NULL, NULL)` group no
+      reader can pair back to its model. An aggregate below a region domain
+      now also groups by the keys its grouping implies and a region holds,
+      where the grouping keys present there do not already tell the rows
+      apart (`region_domains.key_aggregates_apart`): `model_code`, which
+      splits no group where `tail_num` is present. Where the region holds
+      the tail (seed 262 of the unaircrafted law, the model a completion of
+      `{model_code, tail_num}`) nothing is added: the first cut added it
+      there too, and FINAL turned its LEFT join FULL.
+    - **FINAL then pruned the key it needed.** `reduce_concept_pairs` keeps a
+      pair FD-implied by another only when that other pairs null-safely, and
+      `tail_num` pairs null-safely only beside a key present on a region it
+      is absent on (`_padded_alike`, seam 62). `_absent_beside` read its
+      present keys off the requested concepts alone; `model_code` is not
+      requested, so `(tail_num, model_code)` was never a pair, and FINAL
+      joined on a strict `tail_num` and dropped the model. A region's own
+      keys are present on it, requested or not.
+    - **An unflown tail went unshown where the aircraft are sourced at
+      `aircraft_id`.** A presence check over the unflown-tail law (draws
+      whose select shows `tail_num`) found `NX` missing in 14 of 213, every
+      one with `tail_num` a unique property of the aircraft's grain rather
+      than its grain. Two keyspace reads stopped at the property:
+      - `ModelFacts.reach_of` seeded each span with an empty `~` cause, so
+        `_entry` (seam 74: a unique property enters only where the row holds
+        it `~`) declined the aircraft's `tail_num` alternate, and the span
+        reached nothing: `select tail_num, sum(group(seats) by id)` demanded
+        no span. A span is the `~` its own lookup carries; it is now its own
+        cause.
+      - `Region.own_reach` counted a span only when it is a present key, so
+        the region `{aircraft_id, model_code} ~[tail_num]` carried no
+        output, and `undemanded_spans` marked `tail_num` unextended. A span
+        spelled by a unique property of present keys is the row's own
+        (`_spells_present_keys`).
+      Each alone moves nothing that matters: with the demand alone, 4 draws
+      that showed the tail through a padded plan stop (193 shown); a first
+      cut that also let an aggregate folding its sink's row stream build it
+      as the sink recovered those (201) but was not needed once the region
+      carries the output, and is not landed. Both reads together: 213 of
+      213.
+    - **Rows.** No xfails remain in the dimension-chain laws. The
+      aircraftless-model law asserts every draw's model row, and the
+      unflown-tail law now asserts the tail's presence where the select
+      shows `tail_num`. Pins (each red on `main`):
+      `test_a_count_by_tail_keeps_each_aircraftless_model_apart` (two
+      unflown models, each its own row),
+      `test_a_per_flight_sum_by_tail_shows_the_tail_no_flight_names`, and
+      `test_keyspace::test_a_span_spelled_by_a_unique_property_reaches_its_key`.
+    - **Gate.**
+      - Corpus (206 statements, aggregates included): 0 moved.
+
 ## Gate used
 
 ```
