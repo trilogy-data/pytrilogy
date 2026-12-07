@@ -926,14 +926,17 @@ def _aggregates_a_coalescing_member(
     )
 
 
-def _where_keeps_padded_rows(input_grain: frozenset[str], walk: "_Walk") -> bool:
+def _where_keeps_padded_rows(
+    concept: BuildConcept, input_grain: frozenset[str], walk: "_Walk"
+) -> bool:
     """A WHERE keeps a `union join` row its rowset pads where it tests the
     joined key, or holds on NULL over a column of that rowset: an aggregate
     of the rowset under it reads the joined rows
-    (`Rowsets.total_reads_joined_rows`)."""
+    (`Rowsets.total_reads_joined_rows`). One the WHERE reads sees every row,
+    where the padded ones add nothing to it."""
     environment = walk.environment
     axis = input_grain & environment.domain_graph.coalescing_relation_members()
-    if not axis:
+    if not axis or concept.address in walk.where_reads:
         return False
     reads = {
         (probe_member_address(a, environment) if is_presence_probe(a) else a)
@@ -2086,7 +2089,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             dimension_grain
             or (not reaggregated and null_sensitive(concept))
             or _aggregates_a_coalescing_member(concept, environment)
-            or _where_keeps_padded_rows(aggregate_input_grain, walk)
+            or _where_keeps_padded_rows(concept, aggregate_input_grain, walk)
         )
         # A grouping()/grouping_id() identity is a key of its pass, not a row
         # reader: widening it from its own argument (a grouping key) names
