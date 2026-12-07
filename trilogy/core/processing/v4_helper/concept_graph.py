@@ -50,7 +50,10 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,
 )
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_utility import (
+    decompose_condition,
+    padding_disjuncts,
+)
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
 from trilogy.core.processing.node_generators.presence_probe import (
     axis_scalar_reads,
@@ -136,6 +139,21 @@ def _own_concept(address: str, environment: BuildEnvironment) -> BuildConcept | 
     collapsed merge member resolves to its canonical instead."""
     concept = environment.concepts.get(address)
     return concept if concept is not None and concept.address == address else None
+
+
+def _axis_reads(concept: BuildConcept, environment: BuildEnvironment) -> set[str]:
+    """The members a scalar reads, a probe standing for its member: a probe is
+    padded by the merge, so a scalar over it (`not (r.k is not null)`) reads
+    it on the joined rows."""
+    out = set()
+    for arg in concept.concept_arguments:
+        member = (
+            probe_member_address(arg.address, environment)
+            if is_presence_probe(arg.address)
+            else None
+        )
+        out.add(member or arg.address)
+    return out
 
 
 def _rowset_of(concept: BuildConcept) -> str | None:
@@ -906,6 +924,39 @@ def _aggregates_a_coalescing_member(
         isinstance(arg, BuildConcept) and arg.address in coalescing
         for arg in sourced_function_arguments(concept, environment.partial_sources)
     )
+
+
+def _where_keeps_padded_rows(
+    concept: BuildConcept, input_grain: frozenset[str], walk: "_Walk"
+) -> bool:
+    """A WHERE keeps a `union join` row its rowset pads where it tests the
+    joined key, or holds on NULL over a column of that rowset: an aggregate
+    of the rowset under it reads the joined rows
+    (`Rowsets.total_reads_joined_rows`). One the WHERE reads sees every row,
+    where the padded ones add nothing to it. Only a count: 0 over no rows,
+    where any other is NULL, as the side's own total LEFT-joined on nothing
+    reads on a row it never held (`_keyless_type`)."""
+    if not concept.zero_on_empty:
+        return False
+    environment = walk.environment
+    axis = input_grain & environment.domain_graph.coalescing_relation_members()
+    if not axis or concept.address in walk.where_reads:
+        return False
+    reads = {
+        (probe_member_address(a, environment) if is_presence_probe(a) else a)
+        for a in walk.where_reads
+    }
+    if axis & reads:
+        return True
+    names = {n for a in axis if (n := _rowset_name_of(a, environment))}
+    return any(
+        _rowset_name_of(a, environment) in names for a in walk.null_holding_reads
+    )
+
+
+def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
+    concept = environment.concepts.get(address)
+    return _rowset_of(concept) if concept is not None else None
 
 
 def _aggregate_axis_members(
@@ -1705,6 +1756,9 @@ class _Walk:
     scan_computed: frozenset[str] = frozenset()
     # the outputs this plan was asked for
     demanded: frozenset[str] = frozenset()
+    # the row arguments of its WHERE, and of its atoms that hold on NULL
+    where_reads: frozenset[str] = frozenset()
+    null_holding_reads: frozenset[str] = frozenset()
 
     @cached_property
     def root_like(self) -> frozenset[str]:
@@ -2039,6 +2093,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             dimension_grain
             or (not reaggregated and null_sensitive(concept))
             or _aggregates_a_coalescing_member(concept, environment)
+            or _where_keeps_padded_rows(concept, aggregate_input_grain, walk)
         )
         # A grouping()/grouping_id() identity is a key of its pass, not a row
         # reader: widening it from its own argument (a grouping key) names
@@ -2170,7 +2225,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         reads: set[str] = (
             set()
             if is_presence_probe(concept.address)
-            else {c.address for c in concept.concept_arguments} & coalescing
+            else _axis_reads(concept, environment) & coalescing
         )
         if not null_sensitive(concept) and not reads:
             coalescing = set()
@@ -2842,6 +2897,16 @@ def build_concept_graph(
             conditions, scan_filtered_roots, environment
         ),
         demanded=frozenset(c.address for c in mandatory_list),
+        where_reads=frozenset(
+            c.address for clause in conditions for c in clause.row_arguments
+        ),
+        null_holding_reads=frozenset(
+            c.address
+            for clause in conditions
+            for atom in decompose_condition(clause.conditional)
+            if not padding_disjuncts(atom)
+            for c in atom.row_arguments
+        ),
     )
     # Outer SELECT: blank-phase label "".
     for concept in mandatory_list:

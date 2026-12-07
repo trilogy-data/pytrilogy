@@ -408,6 +408,9 @@ class JoinFacts:
     absent_beside: frozenset[tuple[str, str]] = frozenset()
     # an arm key of a merged attribute -> the attribute it reaches
     span_families: Mapping[str, str] = field(default_factory=dict)
+    # the statement declares a `union join`: its stream holds rows of one side
+    # a total over the other never read
+    union_join: bool = False
     # two sides -> the keys the join plan pairs them on, each a column both
     # hold; a pair it does not name pairs on nothing
     pair_keys: Mapping[frozenset[str], frozenset[str]] = field(default_factory=dict)
@@ -438,6 +441,10 @@ class JoinFacts:
     # a function of `rows`' grain, so every `rows` row passing them has a
     # `filtered` partner on `key` (`_gated_twins`)
     gated_covered: frozenset[tuple[str, str, str]] = frozenset()
+    # (rows, side, key): `rows` are a merge's past filters and groups that
+    # preserved every row of `side` on the coalesced `key`, so a `side` row
+    # `rows` lacks is one they rejected (`_read_every_row`)
+    read_through: frozenset[tuple[str, str, str]] = frozenset()
 
     def side(self, node: str) -> SideFacts:
         return self.sides.get(node) or _NO_FACTS
@@ -1127,6 +1134,14 @@ def _decide_join_type(
     # UNION-declared keys (query-scoped `full join` / `union join`, non-partial
     # merges): neither domain contains the other, so FULL with the key
     # coalesced; the registry also vetoes narrowing, and keeps the key complete.
+    if all_connecting_keys and all(
+        (left, right, k) in facts.read_through for k in all_connecting_keys
+    ):
+        return JoinType.LEFT_OUTER, "read_through"
+    if all_connecting_keys and all(
+        (right, left, k) in facts.read_through for k in all_connecting_keys
+    ):
+        return JoinType.RIGHT_OUTER, "read_through"
     if _independent_full_keys(left, right, all_connecting_keys, facts):
         return JoinType.FULL, "full_join_keys"
 
@@ -1186,12 +1201,20 @@ def ensure_content_preservation(
     authored_axis_keys: frozenset[str] = frozenset(),
     demanded_domains: frozenset[str] = frozenset(),
     grains: Mapping[str, frozenset[str]] | None = None,
+    read_through: frozenset[tuple[str, str, str]] = frozenset(),
 ) -> None:
     """`grains` is each side's grain: a right its join's keys identify is a
-    lookup, whose unmatched rows are its domain's, not an axis's content."""
+    lookup, whose unmatched rows are its domain's, not an axis's content. A
+    right that read every row of the stream (`JoinFacts.read_through`) keeps
+    its own rows only: the stream's others are the ones it rejected."""
     for idx, review_join in enumerate(joins):
         predecessors = joins[:idx]
         if review_join.type == JoinType.FULL:
+            continue
+        if review_join.type == JoinType.RIGHT_OUTER and all(
+            keys and all((review_join.right, left, k) in read_through for k in keys)
+            for left, keys in review_join.keys.items()
+        ):
             continue
         has_prior_left = False
         has_prior_right = False
@@ -1687,14 +1710,86 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
         facts.axis_keys,
         facts.demanded_domains,
         {node: side.grain for node, side in facts.sides.items()},
+        facts.read_through,
     )
+    output = _lookups_past_padding(_read_through_lookups(output, facts.read_through))
     restore_full_join_providers(output)
     return output
+
+
+def _read_through_lookups(
+    joins: list[JoinOrderOutput], read_through: frozenset[tuple[str, str, str]]
+) -> list[JoinOrderOutput]:
+    """A FULL join of a side the stream's root read every row of
+    (`JoinFacts.read_through`) is a lookup off the root, whichever left the walk
+    paired it with: the side's rows the root lacks are ones its WHERE rejected,
+    and preserved they come back padded (23072)."""
+    if not joins or len(joins[0].lefts) != 1:
+        return joins
+    first = joins[0]
+    root = (
+        first.right if first.type == JoinType.RIGHT_OUTER else next(iter(first.lefts))
+    )
+    out = [first]
+    for index, join in enumerate(joins[1:], 1):
+        keys = set().union(*join.keys.values())
+        if (
+            join.type == JoinType.FULL
+            and keys
+            and all((root, join.right, k) in read_through for k in keys)
+            and not any(
+                prior.type in (JoinType.INNER, JoinType.RIGHT_OUTER)
+                for prior in joins[1:index]
+            )
+        ):
+            join = replace(join, type=JoinType.LEFT_OUTER, keys={root: keys})
+        out.append(join)
+    return out
+
+
+def _lookups_past_padding(joins: list[JoinOrderOutput]) -> list[JoinOrderOutput]:
+    """A LEFT lookup nothing later joins onto moves past a later join that
+    pads the stream it reads its key off: on the padded rows the key reads
+    NULL, which the lookup's own NULL group answers (`min(r.v0) by t.w0` on
+    a row of `r` alone, `Rowsets.padded_key_groups_read_once`). Joined
+    before, it met no padded row."""
+    out = list(joins)
+    for join in list(joins):
+        index = out.index(join)
+        rest = out[index + 1 :]
+        if (
+            join.type != JoinType.LEFT_OUTER
+            or any(join.right in later.lefts | set(later.redundant) for later in rest)
+            or not any(later.type in PADS_LEFT_JOIN_TYPES for later in rest)
+        ):
+            continue
+        out.remove(join)
+        out.append(join)
+    return out
 
 
 def _stitched(facts: JoinFacts, sides: Iterable[str], walked: set[str]) -> list[str]:
     """The `sides` whose stitches (`JoinFacts.stitches`) are all walked."""
     return [s for s in sides if facts.stitches.get(s, frozenset()) <= walked]
+
+
+def _unawaited(
+    facts: JoinFacts, sides: Iterable[str], unjoined: Collection[str]
+) -> list[str]:
+    """The `sides` not awaiting a guest: a side's NULL group on a guest-padded
+    key stands for the rows of a hosting side lacking that key, so it pairs
+    only once that side has padded the stream (`juicy` grouped by `t.w1`
+    holds a NULL group for rows of `r` alone)."""
+    return [
+        side
+        for side in sides
+        if not any(
+            facts.side(other).hosts
+            and not facts.side(side).guest_padded & facts.side(other).columns
+            for other in unjoined
+            if other != side and facts.side(side).guest_padded
+        )
+    ]
 
 
 def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
@@ -1720,6 +1815,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
             for side in unjoined
             if any(facts.walked_pair(side, left, walked) for left in walked)
         ]
+        touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
         right = min(
             _stitched(facts, whole, eligible_left)
@@ -1741,7 +1837,11 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         elif eligible_left:
             # a second island: its seed joins on nothing and the keyless-join
             # guard judges it
-            output.append(JoinOrderOutput(right=right, type=JoinType.INNER, keys={}))
+            output.append(
+                JoinOrderOutput(
+                    right=right, type=_island_type(right, eligible_left, facts), keys={}
+                )
+            )
         eligible_left.add(right)
         walked.append(right)
 
@@ -1761,13 +1861,34 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
                 JoinOrderOutput(
                     left=min(eligible_left, key=facts.rank),
                     right=ds,
-                    type=JoinType.INNER if one_row else JoinType.FULL,
+                    type=_keyless_type(ds, one_row, facts),
                     keys={},
                     matched_left=_total_beside_its_rows(ds, eligible_left, facts),
                 )
             )
         eligible_left.add(ds)
     return output
+
+
+def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
+    """A one-row side cross-joins, never pads: empty, its input was. Not under
+    a `union join`, whose stream holds rows a total of one side never read (a
+    row of `r` alone beside `avg(t.w0) by *`): there it is a lookup, NULL on
+    those rows; `narrow_keyless_joins` makes a WHERE gate's INNER again."""
+    if not one_row:
+        return JoinType.FULL
+    if facts.union_join and facts.side(total).one_row:
+        return JoinType.LEFT_OUTER
+    return JoinType.INNER
+
+
+def _island_type(right: str, walked: Collection[str], facts: JoinFacts) -> JoinType:
+    """A second island joins on nothing: INNER, unless one side is a total
+    under a `union join` and the other holds rows (`_keyless_type`)."""
+    totals = [facts.side(x).one_row for x in walked]
+    if not facts.union_join or facts.side(right).one_row == all(totals):
+        return JoinType.INNER
+    return JoinType.LEFT_OUTER if facts.side(right).one_row else JoinType.RIGHT_OUTER
 
 
 def _total_beside_its_rows(
@@ -2731,7 +2852,9 @@ def narrow_keyless_joins(
     group of its own rows, so the result has that group when any of them
     does, as a union-merged key keeps a key from either side. A `gates`
     total (one only the WHERE reads) is not the select's group: it holds a
-    row whether or not the WHERE keeps any, so it never keeps the join outer."""
+    row whether or not the WHERE keeps any, so it never keeps the join outer.
+    A total LEFT-joined as a lookup (`_keyless_type`) stays LEFT: it pads no
+    row when the stream is empty."""
     left_has_rows = False
     all_totals = True
     keyed_seen = False
@@ -2756,7 +2879,13 @@ def narrow_keyless_joins(
         all_totals = all_totals and right_single
         all_totals = all_totals and join.right.identifier not in gates
         if (left_has_rows or right_has_rows) and not all_totals:
-            join.join_type = JoinType.INNER
+            join.join_type = (
+                JoinType.LEFT_OUTER
+                if right_single
+                and join.right.identifier not in gates
+                and join.join_type == JoinType.LEFT_OUTER
+                else JoinType.INNER
+            )
         left_has_rows = left_has_rows or right_has_rows
 
 
@@ -3594,7 +3723,9 @@ def _covered_keys(
     ds_node_map: Mapping[str, DataSource],
     ds_concept_map: Mapping[tuple[str, str], BuildConcept],
     environment: BuildEnvironment,
+    vetoed_nodes: frozenset[str] = frozenset(),
 ) -> tuple[
+    frozenset[tuple[str, str, str]],
     frozenset[tuple[str, str, str]],
     frozenset[tuple[str, str, str]],
     frozenset[tuple[str, str, str]],
@@ -3624,6 +3755,7 @@ def _covered_keys(
     declared = graph.declared_relation_keys()
     out: set[tuple[str, str, str]] = set()
     gated: set[tuple[str, str, str]] = set()
+    through: set[tuple[str, str, str]] = set()
     for sub, sub_facts in sides.items():
         for key in sub_facts.columns:
             sub_concept = ds_concept_map[(sub, key)]
@@ -3631,6 +3763,8 @@ def _covered_keys(
                 if sup == sub or key not in sup_facts.columns:
                     continue
                 sup_concept = ds_concept_map[(sup, key)]
+                if key in vetoed_nodes and _read_every_row(key, sub, sup, carries):
+                    through.add((sub, sup, key))
                 related = graph.canonical(sub_concept.address) in declared
                 if (
                     key not in sub_facts.partials
@@ -3669,7 +3803,13 @@ def _covered_keys(
                         boundary.add((sub, sup, key))
                     if rule_b:
                         proven.add((sub, sup, key))
-    return frozenset(out), frozenset(boundary), frozenset(proven), frozenset(gated)
+    return (
+        frozenset(out),
+        frozenset(boundary),
+        frozenset(proven),
+        frozenset(gated),
+        frozenset(through),
+    )
 
 
 _WITHIN = (ResolvedRelation.SUBSET, ResolvedRelation.EQUAL)
@@ -3817,6 +3957,29 @@ def _joined_within(
     return all(
         not isinstance(p, UnnestJoin) and p.identifier in equated for p in providers
     ) and _nulls_pair(key, sub, sup, sides, carries)
+
+
+def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
+    """`rows` are a merge's past filters and groups (`_merged_rows`) that
+    FULL-joined `side` on the coalesced `key`: every `side` row reached the
+    merge, so one `rows` lacks was filtered away there. Joined back to `rows`
+    on the key, `side` is a lookup; preserved, it padded the rows a WHERE
+    gate rejected back in (`Rowsets.joined_rows_read_once`)."""
+    merge = _merged_rows(carries.nodes[rows])
+    if merge is None:
+        return False
+    target = carries.nodes[side].identifier
+    address = carries.concepts[(rows, key)].address
+    providers = merge.source_map.get(address, set())
+    if target not in {p.identifier for p in providers if not isinstance(p, UnnestJoin)}:
+        return False
+    return any(
+        isinstance(join, Join)
+        and join.join_type == JoinType.FULL
+        and target
+        in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
+        for join in merge.joins
+    )
 
 
 def _merged_rows(ds: DataSource) -> QueryDatasource | None:
@@ -4570,8 +4733,10 @@ def get_node_joins(
             for ds_node, side in sides.items()
         }
     declared = frozenset(canon_node(a) for a in _declared_subset_keys(environment))
-    covered, boundary_covered, proven_covered, gated_covered = _covered_keys(
-        sides, ds_node_map, ds_concept_map, environment
+    covered, boundary_covered, proven_covered, gated_covered, read_through = (
+        _covered_keys(
+            sides, ds_node_map, ds_concept_map, environment, frozenset(full_join_keys)
+        )
     )
     span_families = {
         canon_node(key): canon_node(axis)
@@ -4608,6 +4773,7 @@ def get_node_joins(
         unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
+        union_join=bool(environment.domain_graph.coalescing_relation_members()),
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
         seed=f"ds~{seed}" if seed else None,
@@ -4617,6 +4783,7 @@ def get_node_joins(
         boundary_covered=boundary_covered,
         proven_covered=proven_covered,
         gated_covered=gated_covered,
+        read_through=read_through,
     )
     facts = replace(
         facts,

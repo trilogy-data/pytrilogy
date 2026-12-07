@@ -404,6 +404,28 @@ FOUND_SEEDS: list[int] = [
     46077,
     32450,
     54051,
+    # 0.3.571
+    7448,
+    7716,
+    8247,
+    60204,
+    60615,
+    61305,
+    61441,
+    62488,
+    63135,
+    63652,
+    64812,
+    67358,
+    69864,
+    71304,
+    78422,
+    # right on main, broken by an earlier draft of 0.3.571's read-through
+    11014,
+    23072,
+    24888,
+    27477,
+    28767,
 ]
 OPEN: dict[tuple[int, str], str | None] = {
     **{(s, m): None for s in (90,) for m in MODELS},

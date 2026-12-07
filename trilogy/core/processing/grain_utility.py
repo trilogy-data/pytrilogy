@@ -51,6 +51,7 @@ from trilogy.core.processing.join_resolution import (
     complete_key_domain,
     held_region_spans,
     preserved_sources,
+    single_row_source,
 )
 from trilogy.core.processing.utility import (
     applied_atoms,
@@ -675,6 +676,15 @@ def _key_tuple_forced(proofs: set[str], keys: set[str], unprovable: set[str]) ->
     return bool(keys) and keys <= proofs and not keys & unprovable
 
 
+def _coalesced_beside(
+    keys: set[str], coalescing_keys: frozenset[str] | set[str], other: set[str]
+) -> set[str]:
+    """A non-NULL `union` key is either side's: it forces a side present only
+    where the other side shows nothing of its own, a side the WHERE alone reads
+    (`Rowsets.union_key_forces_no_side`)."""
+    return keys & coalescing_keys if other else set()
+
+
 def _exclusive_addresses(
     sources: list[GrainSource], final_datasets: list[GrainSource]
 ) -> set[str]:
@@ -807,7 +817,10 @@ def downgrade_join_for_proofs(
             side_proofs, or_groups, left_exclusive, set(), _opaque_addresses(streamed)
         )
         or _key_tuple_forced(
-            side_proofs, left_keys, _partial_keys(left_sources, left_keys)
+            side_proofs,
+            left_keys,
+            _partial_keys(left_sources, left_keys)
+            | _coalesced_beside(left_keys, coalescing_keys, right_exclusive),
         )
         or _keys_force(key_proofs, join, streamed, final_datasets, key_sources)
     )
@@ -830,7 +843,10 @@ def downgrade_join_for_proofs(
             _opaque_addresses([join.right]),
         )
         or _key_tuple_forced(
-            side_proofs, right_keys, _partial_keys([join.right], right_keys)
+            side_proofs,
+            right_keys,
+            _partial_keys([join.right], right_keys)
+            | _coalesced_beside(right_keys, coalescing_keys, left_exclusive),
         )
         or _keys_force(key_proofs, join, [join.right], final_datasets, key_sources)
     )
@@ -845,10 +861,12 @@ def downgrade_directional_join_for_proofs(
     stream: frozenset[str] = frozenset(),
     key_proofs: frozenset[str] | set[str] = frozenset(),
     key_sources: Mapping[str, str] | None = None,
+    coalescing_keys: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """A LEFT/RIGHT whose padded side is forced present by ``proofs`` keeps
     no padded row, so it is INNER. Partial and opaque bindings on the padded
-    side prove nothing (``_unprovable_addresses``)."""
+    side prove nothing (``_unprovable_addresses``), nor does a `union` key
+    beside a preserved side showing columns of its own (`_coalesced_beside`)."""
     if not isinstance(join, Join):
         return
     if join.join_type not in (JoinType.LEFT_OUTER, JoinType.RIGHT_OUTER):
@@ -863,6 +881,11 @@ def downgrade_directional_join_for_proofs(
         if join.join_type == JoinType.LEFT_OUTER
         else (left_all - right_all, left_keys, _left_join_sources(join, final_datasets))
     )
+    kept_sources = (
+        _stream_sources(join, final_datasets, stream)
+        if join.join_type == JoinType.LEFT_OUTER
+        else [join.right]
+    )
     if join.join_type == JoinType.RIGHT_OUTER:
         padded_sources = _stream_sources(join, final_datasets, stream)
         padded_only |= _exclusive_addresses(padded_sources, final_datasets)
@@ -872,7 +895,12 @@ def downgrade_directional_join_for_proofs(
             or_groups,
             padded_only,
             padded_keys,
-            _unprovable_addresses(padded_sources),
+            _unprovable_addresses(padded_sources)
+            | _coalesced_beside(
+                padded_keys,
+                coalescing_keys,
+                _exclusive_addresses(kept_sources, final_datasets),
+            ),
         )
         or _side_forced(
             proofs,
@@ -960,8 +988,12 @@ def tighten_join_for_filtered_branch(
     `where_filters_a_union_join`). `stream` is everything joined before: a
     region an earlier join brought in holds rows the right side never has
     (a bucket no order references, beside a total per customer), whichever
-    side the keys are read off."""
+    side the keys are read off. A total LEFT-joined on nothing is a lookup
+    under a `union join` (`_keyless_type`): the stream holds rows of a side
+    its WHERE never read."""
     if not isinstance(join, Join) or not filtered_ids:
+        return
+    if _keyless_total_lookup(join):
         return
     join_addresses = {
         address
@@ -1005,6 +1037,15 @@ def tighten_join_for_filtered_branch(
         for identifier in left_ids
     )
     join.join_type = unpadded_join_type(join.join_type, left_filtered, right_filtered)
+
+
+def _keyless_total_lookup(join: Join) -> bool:
+    return (
+        join.join_type == JoinType.LEFT_OUTER
+        and not join.pairs
+        and not join.concepts
+        and single_row_source(join.right)
+    )
 
 
 def _binds_subset(source: GrainSource, address: str) -> bool:
@@ -1235,6 +1276,7 @@ def narrow_directional_join_types(
             streams.get(id(join), frozenset()),
             proofs.key_proofs,
             proofs.key_sources,
+            proofs.coalescing_keys,
         )
     narrow_joins_read_by_inner(joins)
 

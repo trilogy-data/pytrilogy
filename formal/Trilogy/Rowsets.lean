@@ -776,5 +776,59 @@ theorem superset_side_null_test_holds :
       (fullJoin 0 0 [] tForms).length = 3 := by
   decide
 
+/-- A non-NULL `union` key is either side's: `where t.k = 2` keeps the row
+of `r` alone. Read as proof that `t` is present, the join was narrowed INNER
+and the row dropped (60204). -/
+theorem union_key_forces_no_side :
+    ((fullJoin 0 0 rCityB tCityA).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
+      ((fullJoin 0 0 rCityB tCityA).filter
+        (fun x => joinKey 0 0 x == some 2 && x.2.isSome)).length = 0 := by
+  decide
+
+/-- A scalar over a presence probe reads it on the joined rows: `not (r.k is
+not null)` keeps the row of `t` alone. Computed on `r`'s own rows, where `r`
+is always present, it kept none (61441). -/
+theorem probe_scalar_reads_joined_rows :
+    ((fullJoin 0 0 rCityB tCityA).filter (fun x => !x.1.isSome)).length = 1 ∧
+      (rCityB.filter (fun _ => !true)).length = 0 := by
+  decide
+
+/-- A WHERE gate keyed by `t.city` keeps joined rows, each a row of `t` paired
+with `r` on the key. Standing in for `t`'s rowset, it was crossed with every
+row of `r` on nothing (61305). -/
+def rFormsV : List Row := [[some 1, some 5], [some 2, some 2]]
+def tCities : List Row := [[some 1, some 1], [some 1, some 2]]
+
+theorem gate_keeps_its_relation :
+    ((fullJoin 0 0 rFormsV tCities).filter (fun x => (tCol 1 x).isSome)).length = 2 ∧
+      (rFormsV.flatMap fun r => tCities.map fun t => (r, t)).length = 4 := by
+  decide
+
+/-- Rows that read every row of `t` through the join hold every key `t` has
+that the WHERE kept: `t` is a lookup beside them. FULL-joined back, the key the
+gate rejected came back padded (60615). -/
+theorem joined_rows_read_once :
+    (let kept := ((fullJoin 0 0 rCityB tCityA).filter (·.1.isSome)).filterMap (·.1)
+     (fullJoin 0 0 kept tCityA).length = 2 ∧ kept.length = 1) := by
+  decide
+
+/-- A column of `t` on the joined rows has a NULL group `t`'s own rows lack:
+the rows of `r` alone. A group by `t.w0` joined to `t` before the join padded
+it met none of them (7716). -/
+theorem padded_key_groups_read_once :
+    (fullJoin 0 0 rCityB tCityA).map (tCol 1) = [none, some 3] ∧
+      (tCityA.map (col 1)).all (·.isSome) := by
+  decide
+
+/-- A total under a WHERE that keeps a row `t` pads is over that row too:
+`where t.k = 2` keeps the row of `r` alone, where `t`'s own rows under the
+key are none. INNER-joined, the empty total returned no row (69864, 64812,
+63652); LEFT-joined as a lookup it is NULL there, which a `sum` is over no
+row, but a `count` is 0, so a count reads the joined rows. -/
+theorem total_reads_joined_rows :
+    ((fullJoin 0 0 rCityB tCityA).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
+      (tCityA.filter (fun t => col 0 t == some 2)).length = 0 := by
+  decide
+
 end Rowsets
 end Trilogy
