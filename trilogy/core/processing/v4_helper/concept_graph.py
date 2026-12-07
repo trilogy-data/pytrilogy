@@ -933,7 +933,11 @@ def _where_keeps_padded_rows(
     joined key, or holds on NULL over a column of that rowset: an aggregate
     of the rowset under it reads the joined rows
     (`Rowsets.total_reads_joined_rows`). One the WHERE reads sees every row,
-    where the padded ones add nothing to it."""
+    where the padded ones add nothing to it. Only a count: 0 over no rows,
+    where any other is NULL, as the side's own total LEFT-joined on nothing
+    reads on a row it never held (`_keyless_type`)."""
+    if not concept.zero_on_empty:
+        return False
     environment = walk.environment
     axis = input_grain & environment.domain_graph.coalescing_relation_members()
     if not axis or concept.address in walk.where_reads:

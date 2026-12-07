@@ -622,6 +622,21 @@ CASES = [
         "r.tree_id = t.tree_id where t.w0 is null;",
         [],
     ),
+    # a count over no rows of `t` is 0 on a row of `r` alone, any other NULL
+    (
+        "with r as select tree_id, count(tree_id) as v1 where tag = 'x';\n"
+        "with t as select tree_id, max(height) as w0 where city = 'A';\n"
+        "select r.v1, t.w0, count(t.w0) by * as p1, sum(t.w0) by * as p2 "
+        "union join r.tree_id = t.tree_id where t.tree_id = 'b2';",
+        [(1, None, 0, None)],
+    ),
+    (
+        "with r as select tree_id, count(tree_id) as v1 where tag = 'x';\n"
+        "with t as select tree_id, max(height) as w0 where city = 'Z';\n"
+        "select r.tree_id, count(t.w0) by * as p1, sum(t.w0) by * as p2 "
+        "union join r.tree_id = t.tree_id;",
+        [("a1", 0, None), ("a3", 0, None), ("a4", 0, None), ("b2", 0, None)],
+    ),
 ]
 
 

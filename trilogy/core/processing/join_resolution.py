@@ -408,6 +408,9 @@ class JoinFacts:
     absent_beside: frozenset[tuple[str, str]] = frozenset()
     # an arm key of a merged attribute -> the attribute it reaches
     span_families: Mapping[str, str] = field(default_factory=dict)
+    # the statement declares a `union join`: its stream holds rows of one side
+    # a total over the other never read
+    union_join: bool = False
     # two sides -> the keys the join plan pairs them on, each a column both
     # hold; a pair it does not name pairs on nothing
     pair_keys: Mapping[frozenset[str], frozenset[str]] = field(default_factory=dict)
@@ -1814,7 +1817,11 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         elif eligible_left:
             # a second island: its seed joins on nothing and the keyless-join
             # guard judges it
-            output.append(JoinOrderOutput(right=right, type=JoinType.INNER, keys={}))
+            output.append(
+                JoinOrderOutput(
+                    right=right, type=_island_type(right, eligible_left, facts), keys={}
+                )
+            )
         eligible_left.add(right)
         walked.append(right)
 
@@ -1834,13 +1841,34 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
                 JoinOrderOutput(
                     left=min(eligible_left, key=facts.rank),
                     right=ds,
-                    type=JoinType.INNER if one_row else JoinType.FULL,
+                    type=_keyless_type(ds, one_row, facts),
                     keys={},
                     matched_left=_total_beside_its_rows(ds, eligible_left, facts),
                 )
             )
         eligible_left.add(ds)
     return output
+
+
+def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
+    """A one-row side cross-joins, never pads: empty, its input was. Not under
+    a `union join`, whose stream holds rows a total of one side never read (a
+    row of `r` alone beside `avg(t.w0) by *`): there it is a lookup, NULL on
+    those rows; `narrow_keyless_joins` makes a WHERE gate's INNER again."""
+    if not one_row:
+        return JoinType.FULL
+    if facts.union_join and facts.side(total).one_row:
+        return JoinType.LEFT_OUTER
+    return JoinType.INNER
+
+
+def _island_type(right: str, walked: Collection[str], facts: JoinFacts) -> JoinType:
+    """A second island joins on nothing: INNER, unless one side is a total
+    under a `union join` and the other holds rows (`_keyless_type`)."""
+    totals = [facts.side(x).one_row for x in walked]
+    if not facts.union_join or facts.side(right).one_row == all(totals):
+        return JoinType.INNER
+    return JoinType.LEFT_OUTER if facts.side(right).one_row else JoinType.RIGHT_OUTER
 
 
 def _total_beside_its_rows(
@@ -2804,7 +2832,9 @@ def narrow_keyless_joins(
     group of its own rows, so the result has that group when any of them
     does, as a union-merged key keeps a key from either side. A `gates`
     total (one only the WHERE reads) is not the select's group: it holds a
-    row whether or not the WHERE keeps any, so it never keeps the join outer."""
+    row whether or not the WHERE keeps any, so it never keeps the join outer.
+    A total LEFT-joined as a lookup (`_keyless_type`) stays LEFT: it pads no
+    row when the stream is empty."""
     left_has_rows = False
     all_totals = True
     keyed_seen = False
@@ -2829,7 +2859,13 @@ def narrow_keyless_joins(
         all_totals = all_totals and right_single
         all_totals = all_totals and join.right.identifier not in gates
         if (left_has_rows or right_has_rows) and not all_totals:
-            join.join_type = JoinType.INNER
+            join.join_type = (
+                JoinType.LEFT_OUTER
+                if right_single
+                and join.right.identifier not in gates
+                and join.join_type == JoinType.LEFT_OUTER
+                else JoinType.INNER
+            )
         left_has_rows = left_has_rows or right_has_rows
 
 
@@ -4713,6 +4749,7 @@ def get_node_joins(
         unextended_keys=frozenset(canon_node(a) for a in unextended_spans),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
+        union_join=bool(environment.domain_graph.coalescing_relation_members()),
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
         seed=f"ds~{seed}" if seed else None,

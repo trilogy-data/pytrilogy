@@ -51,6 +51,7 @@ from trilogy.core.processing.join_resolution import (
     complete_key_domain,
     held_region_spans,
     preserved_sources,
+    single_row_source,
 )
 from trilogy.core.processing.utility import (
     applied_atoms,
@@ -987,8 +988,12 @@ def tighten_join_for_filtered_branch(
     `where_filters_a_union_join`). `stream` is everything joined before: a
     region an earlier join brought in holds rows the right side never has
     (a bucket no order references, beside a total per customer), whichever
-    side the keys are read off."""
+    side the keys are read off. A total LEFT-joined on nothing is a lookup
+    under a `union join` (`_keyless_type`): the stream holds rows of a side
+    its WHERE never read."""
     if not isinstance(join, Join) or not filtered_ids:
+        return
+    if _keyless_total_lookup(join):
         return
     join_addresses = {
         address
@@ -1032,6 +1037,15 @@ def tighten_join_for_filtered_branch(
         for identifier in left_ids
     )
     join.join_type = unpadded_join_type(join.join_type, left_filtered, right_filtered)
+
+
+def _keyless_total_lookup(join: Join) -> bool:
+    return (
+        join.join_type == JoinType.LEFT_OUTER
+        and not join.pairs
+        and not join.concepts
+        and single_row_source(join.right)
+    )
 
 
 def _binds_subset(source: GrainSource, address: str) -> bool:
