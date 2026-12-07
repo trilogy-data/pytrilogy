@@ -87,7 +87,11 @@ extent-free join anchoring an unnest (a slice of the trees' rows, partial on
 Seam 77 began the merge side: a `~` key the merge
 does not extend (a span another group owns, a span of an undemanded region,
 a key the merge never emits) is typed by one rule (`_unextended_join`), and
-`_partial_domain_join`'s grain anchor is gone.
+`_partial_domain_join`'s grain anchor is gone. Seam 78 took the source
+search half: a fact's `~` column on a span the group does not extend
+(`SpanScope.declined`) is one promotion, so the search's `partial_ok`
+channel for undemanded spans is gone, and join typing reads the demanded
+domains alone for them (`JoinFacts.unextended_keys` is gone).
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -438,9 +442,16 @@ What seam 1 needs next:
   the join typing's half: extent-free and undemanded keys are one rule.
   Measured there and not to re-try without a new premise: promoting
   extent-free `~` bindings at the scan (4,300 typings go INNER, peer FULLs
-  lost) and reading `unextended` in `_side_facts` (17 row failures). Source
-  search's promotion (network build, select merge, `_complete_partial_requested`)
-  is the other half.
+  lost) and reading `unextended` in `_side_facts` (17 row failures). Seam
+  78 took source search's half: network build and select merge promote
+  `declined`, which retired the search's `partial_ok` channel, and the
+  merge's demanded domains already leave out `unextended`, which retired
+  `JoinFacts.unextended_keys`. Measured there and load-bearing: dropping
+  `_complete_partial_requested`'s `declined` filter (45 row failures) and
+  the merge's `demanded_domains -= unextended` (25). What reads
+  `extent_free` alone now is the carriers of another group's rows
+  (`MergeNode._extent_free_partials`, the rowset's handed-over handles,
+  `held_on`, `_side_facts`), which `unextended` must not join.
 
 The history, seam 55 on (whole suite, laws included):
 

@@ -322,6 +322,10 @@ election, not the padded fallback.
    - **Seam 77 began the merge side.** A key a merge does not extend (a
      span another group owns, a span of an undemanded region, a key it
      never emits) is typed by one rule; the grain anchor is gone.
+   - **Seam 78 took source search's half.** A fact's `~` column on a span
+     the group does not extend, for either reason, binds as fully as the
+     read needs: one promotion (`declined`), and the `partial_ok` channel
+     and `JoinFacts.unextended_keys` are gone.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5844,6 +5848,65 @@ election, not the padded fallback.
         fewer, 4 CTEs more, 519 chars shorter; 14 grow on some measure. Rows
         green throughout.
       - Corpus (206 statements, aggregates included): 0 moved.
+      - Fuzzer: 540/540.
+
+78. **A span the group does not extend is one promotion in source search
+    (landed; seam 1's twenty-fourth measured slice, the merge side's second
+    and last of its two halves).**
+    - **The premise.** Seam 77 made one join-typing rule for a key a merge
+      does not extend. Source search still spelled the same fact two ways. A
+      span another group owns (`SpanScope.extent_free`) was promoted: network
+      build's candidate and select merge's partial map read the fact's `~`
+      column as a full binding. A span of a region nothing demands
+      (`unextended`) went through a side channel instead: the search's
+      `partial_ok` terminals scored a partial binding as full, and
+      `_binds_undemanded_span_partially` kept such a one-scan solution off
+      `_direct_source`. Both say "the dimension's other members are rows this
+      group does not read".
+    - **The rule.** Network build (`promoted=`), select merge (`promoted`,
+      `excluding=`), the select history's key and the network verdict key
+      read `SpanScope.declined`. Deleted: `SourceNetwork.partial_ok` (its
+      field, signature entry and `full_binders` branch, and the two reads in
+      `network_search`), `build_source_network(partial_ok=)`,
+      `_undemanded_reach_keys` and `_binds_undemanded_span_partially`.
+      `_complete_partial_requested` already read `declined`.
+    - **Join typing's copy was a restatement.** `JoinFacts.unextended_keys`
+      is gone, and `get_node_joins(unextended_spans=)` with it. Its one
+      caller already takes `unextended` out of the demanded domains, so
+      `_unextended`'s `keys - demanded_domains` term held every such key.
+      Ablated alone, it moved no plan over the extent tests (single-process
+      re-capture).
+    - **Measured and kept (each alone over the extent tests).**
+      - `_complete_partial_requested`'s `declined` filter: 45 row failures
+        (dimension-chain laws, `test_licensed_transitive_dim_extends`,
+        `test_padded_model_matches_prejoined`,
+        `test_full_kept_when_only_coalesced_key_proven`).
+      - The merge's `demanded_domains -= unextended`: 25 row failures
+        (`test_address_only_rows_stay_their_own`, the undemanded-region
+        `test_materialization_invariance` cases, tpc-h q9,
+        `test_partial_fact_beside_its_complete_dimension_is_typed_inner`).
+        This is now join typing's only read of `unextended`.
+      - The carriers stay on `extent_free`: `MergeNode._extent_free_partials`,
+        the rowset's handed-over handles, `SpanScope.held_on` and
+        `_side_facts`. They mark another group's rows, and an undemanded
+        region has no such rows (seam 77 measured `_side_facts` at 17 row
+        failures).
+    - **What moves.** 18 plans, each one CTE smaller at the same joins: 17
+      dimension-chain laws and `test_a_sum_beside_the_domain_reader_sums_no_padding`.
+      The tails of the undemanded model region were read off a second
+      aircraft table (`aircraft_by_aircraft_id`, regrouped to `tail_num`).
+      Promoted, the `~model_code` scan the per-flight sum already joins binds
+      them, and FINAL reads that one CTE
+      (`test_an_undemanded_span_reads_the_scan_the_sum_reads`, red on
+      `main`).
+    - **Gate.**
+      - Extent tests (209 files, 18,199 tests): green. Captured under `-n 4`
+        against `main`; the moved files re-captured single-process on both
+        trees move the 18 above and nothing else.
+      - Suite: 61,326 passed; the 17 failures are `main`'s credential-bound
+        BigQuery, Snowflake and GCS tests.
+      - SUITE_CAPTURE
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
       - Fuzzer: 540/540.
 
 ## Gate used

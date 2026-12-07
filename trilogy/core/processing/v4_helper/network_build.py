@@ -815,7 +815,6 @@ def build_source_network(
     conditions: BuildWhereClause | None = None,
     deferred_conditions: BuildWhereClause | None = None,
     arm_local: bool = False,
-    partial_ok: frozenset[str] = frozenset(),
 ) -> SourceNetwork:
     addresses = terminal_addresses(terminals)
     all_addresses = set(addresses)
@@ -877,9 +876,10 @@ def build_source_network(
             owners,
             environment,
             frozenset(concept.address for concept in rollups.get(node, [])),
-            # the spans this group is built not to extend: its region domain
-            # completes them, so the fact's `~` column is a full binding here
-            promoted=environment.span_scope.extent_free,
+            # the spans this group does not extend: another group completes
+            # them, or nothing demands their regions, so the fact's `~` column
+            # is a full binding here
+            promoted=environment.span_scope.declined,
         )
         if candidate is not None and node in owed_by_node:
             candidate = replace(
@@ -935,5 +935,4 @@ def build_source_network(
         join_requirements=_join_requirements(terminals, environment, equivalence),
         axis_families=families,
         subsumed_arms=_subsumed_arms(candidates),
-        partial_ok=frozenset(equivalence.get(a, a) for a in partial_ok),
     )

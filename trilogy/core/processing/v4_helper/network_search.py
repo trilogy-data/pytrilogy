@@ -81,7 +81,7 @@ def _enumerate_covers(
             (
                 node,
                 [
-                    (address, binding.partial and address not in network.partial_ok)
+                    (address, binding.partial)
                     for address, binding in candidate.bindings.items()
                 ],
                 list(candidate.grain),
@@ -197,7 +197,7 @@ def _bound_level(network: SourceNetwork, sources: frozenset[str], address: str) 
     elif network.full_binders(address) & sources:
         return 2
     if any(network.candidates[node].binds(address) for node in sources):
-        return 2 if address in network.partial_ok else 1
+        return 1
     return 0
 
 

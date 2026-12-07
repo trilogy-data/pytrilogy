@@ -149,6 +149,11 @@ marks behind. Three things follow, all in
   rule types a span of a region nothing demands and a `~` key the merge never
   emits, unless an authored relation types the pair (seam 77 of the audit):
   each is a key this merge does not extend.
+- **No completion either.** Source search reads the same set
+  (`SpanScope.declined`): a fact's own `~` column on a span the group does
+  not extend binds as fully as the read needs (network build and select
+  merge promote it, `_complete_partial_requested` leaves it alone), whether
+  another group owns the span or nothing demands its region (seam 78).
 
 A `group ... by` none of whose values exists on a region
 (`strategy_builder.absent_spans`: `group(seats) by id` beside a model no
