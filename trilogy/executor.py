@@ -99,6 +99,7 @@ from trilogy.dialect.metadata import (
     handle_show_statement_outputs,
 )
 from trilogy.dialect.mock import handle_processed_mock_statement
+from trilogy.dialect.profile import QueryProfiler, profiler_for
 from trilogy.dialect.results import BufferedResult, ChartResult, MockResult
 from trilogy.engine import (
     EngineConnection,
@@ -113,6 +114,24 @@ from trilogy.hooks.base_hook import BaseHook
 from trilogy.parser import parse_text
 from trilogy.render import get_dialect_generator
 from trilogy.staging import StagingConfig
+from trilogy.telemetry.model import (
+    DB_SYSTEM,
+    ROWS_AFFECTED,
+    ROWS_IN,
+    ROWS_OUT,
+    SQL_BYTES,
+    Detail,
+    Location,
+    Operation,
+    Span,
+)
+from trilogy.telemetry.tracer import (
+    Tracer,
+    get_tracer,
+    span,
+    statement_span,
+    traced_fetch,
+)
 from trilogy.utility import safe_open, singledispatchmethod
 
 ValidationDatasourceT = TypeVar("ValidationDatasourceT", Datasource, BuildDatasource)
@@ -267,6 +286,15 @@ def _local_stage_reader(target_type: IOType, path: str) -> str:
     return f"read_json('{path}', format = 'array')"
 
 
+def _affected_rows(result: ResultProtocol) -> int | None:
+    """Rows a write changed, where the driver counted them."""
+    from sqlalchemy.engine import CursorResult
+
+    if not isinstance(result, CursorResult) or result.returns_rows:
+        return None
+    return result.rowcount if result.rowcount >= 0 else None
+
+
 def _fire_cancel(fired: threading.Event, cancel: Callable[[], None]) -> None:
     """Timer body for a query timeout: record that we cancelled, then cancel.
 
@@ -331,6 +359,10 @@ class Executor:
         # True while a build runs with its datasource's `assert` clauses
         # deliberately skipped (refresh --skip-validation).
         self._assertions_suspended = False
+        # None until telemetry first asks for operator detail; then whether
+        # the engine agreed to keep profiles for this connection.
+        self._profiling: bool | None = None
+        self._pending_profile: tuple[Tracer, Span, QueryProfiler] | None = None
         # TODO: make generic
         if self.dialect == Dialects.DATAFRAME:
             self.engine.setup(self.environment, self.connection)
@@ -552,6 +584,7 @@ class Executor:
     def close(self) -> None:
         self.generator.teardown()
         if self.connected:
+            self.collect_query_profile()
             self._flush_transaction()
             self.connection.close()
         self.engine.dispose(close=True)
@@ -752,9 +785,10 @@ class Executor:
     ) -> list[PROCESSED_STATEMENT_TYPES]:
         """Process author statements against this executor's environment/hooks.
         Non-generatable members of the union are rejected by the generator."""
-        return self.generator.generate_queries(
-            self.environment, statements, hooks=self.hooks  # type: ignore[arg-type]
-        )
+        with span("plan", Operation.PLAN):
+            return self.generator.generate_queries(
+                self.environment, statements, hooks=self.hooks  # type: ignore[arg-type]
+            )
 
     def _generate_sql(self, statements: Sequence[STATEMENT_TYPES]) -> list[str]:
         return [self.generator.compile_statement(x) for x in self._generate(statements)]
@@ -763,16 +797,17 @@ class Executor:
         self,
         statement: PROCESSED_STATEMENT_TYPES | STATEMENT_TYPES,
     ) -> ResultProtocol | None:
-        if isinstance(statement, STATEMENT_TYPES):
-            generate = self._generate([statement])
-            if not generate:
+        with statement_span(type(statement).__name__):
+            if isinstance(statement, STATEMENT_TYPES):
+                generate = self._generate([statement])
+                if not generate:
+                    return None
+                statement = generate[0]
+
+            if not isinstance(statement, PROCESSED_STATEMENT_TYPES):
                 return None
-            statement = generate[0]
 
-        if not isinstance(statement, PROCESSED_STATEMENT_TYPES):
-            return None
-
-        return self.execute_query(statement)
+            return self.execute_query(statement)
 
     @singledispatchmethod
     def execute_query(self, query) -> ResultProtocol | None:
@@ -912,8 +947,9 @@ class Executor:
         selects, persists, copies, chart layers — must come through here.
         ``generator.compile_statement`` stays side-effect free for the paths
         that only render SQL (``generate_sql``, `show`, metadata)."""
-        self._prepare_query_sources(query)
-        return self.generator.compile_statement(query)
+        with span("compile", Operation.COMPILE):
+            self._prepare_query_sources(query)
+            return self.generator.compile_statement(query)
 
     @execute_query.register
     def _(self, query: ProcessedQuery) -> ResultProtocol | None:
@@ -1666,7 +1702,8 @@ class Executor:
         definition statements (rowsets, concepts, imports, datasources, ...).
         Lets callers warn when a file parses cleanly but has no statement that
         produces output (a definitions-only file does nothing on its own)."""
-        _, parsed = parse_text(command, self.environment, root=root)
+        with span("parse", Operation.PARSE):
+            _, parsed = parse_text(command, self.environment, root=root)
         self._apply_datasource_transform(parsed)
         definitions = [
             x
@@ -1692,7 +1729,8 @@ class Executor:
         None,
     ]:
         """Process a preql text command"""
-        _, parsed = parse_text(command, self.environment, root=root)
+        with span("parse", Operation.PARSE):
+            _, parsed = parse_text(command, self.environment, root=root)
         self._apply_datasource_transform(parsed)
         generatable = [x for x in parsed if isinstance(x, GENERATABLE_STATEMENT_TYPES)]
         while generatable:
@@ -1810,10 +1848,87 @@ class Executor:
             str(error), self.connection
         ) or python_datasource_failure(error)
 
-    def _execute_now(self, statement: Any, final_params: dict | None) -> ResultProtocol:
+    def _run_statement(
+        self, statement: Any, final_params: dict | None
+    ) -> ResultProtocol:
         if final_params:
             return self.connection.execute(statement, final_params)
         return self.connection.execute(statement)
+
+    def _execute_now(self, statement: Any, final_params: dict | None) -> ResultProtocol:
+        tracer = get_tracer()
+        if tracer is None:
+            if self._profiling:
+                self._stop_profiling()
+            return self._run_statement(statement, final_params)
+        self.collect_query_profile()
+        profiler = self._query_profiler(tracer.detail)
+        deferred = profiler is not None
+        with tracer.span("query", Operation.QUERY, Location.REMOTE, deferred) as opened:
+            opened.set(DB_SYSTEM, self.dialect.value)
+            opened.set(SQL_BYTES, len(str(statement)))
+            result = self._run_statement(statement, final_params)
+            opened.set(ROWS_AFFECTED, _affected_rows(result))
+        if profiler is not None:
+            self._pending_profile = (tracer, opened, profiler)
+            tracer.before_shutdown(self.collect_query_profile)
+        return result
+
+    def _query_profiler(self, detail: Detail) -> QueryProfiler | None:
+        """The engine's profiler, switched on the first time it is wanted."""
+        if detail != Detail.OPERATORS:
+            if self._profiling:
+                self._stop_profiling()
+            return None
+        if self._profiling is False:
+            return None
+        profiler = profiler_for(self.dialect)
+        if profiler is None:
+            self._profiling = False
+            return None
+        if self._profiling is None:
+            try:
+                self._profiling = profiler.enable(self.connection)
+            except Exception as e:
+                self.logger.debug("query profiling unavailable: %s", e)
+                self._profiling = False
+        return profiler if self._profiling else None
+
+    def _stop_profiling(self) -> None:
+        """Telemetry no longer wants profiles: stop the engine keeping them."""
+        self._profiling = None
+        profiler = profiler_for(self.dialect)
+        if profiler is None:
+            return
+        try:
+            profiler.disable(self.connection)
+        except Exception as e:
+            self.logger.debug("query profiling could not be disabled: %s", e)
+
+    def collect_query_profile(self) -> None:
+        """Attach the engine's profile of the last statement to its span.
+
+        Deferred rather than read as the statement returns: an engine that
+        streams its final pipeline only counts those rows as they are
+        fetched. Runs before the next statement and on close; a caller that
+        has finished fetching can call it to close the query's span sooner."""
+        pending, self._pending_profile = self._pending_profile, None
+        if pending is None:
+            return
+        tracer, query_span, profiler = pending
+        try:
+            profile = profiler.last_profile(self.connection)
+        except Exception as e:
+            self.logger.debug("query profile read failed: %s", e)
+            profile = None
+        if profile is not None:
+            query_span.attributes.update(profile.attributes)
+            query_span.set(ROWS_IN, profile.rows_in)
+            query_span.set(ROWS_OUT, profile.rows_out)
+            query_span.set(ROWS_AFFECTED, profile.rows_written)
+        tracer.finish(query_span)
+        if profile is not None:
+            tracer.record_operators(query_span, profile.operators)
 
     def _execute_bounded(
         self,
@@ -1961,8 +2076,9 @@ class Executor:
                 result = self.execute_raw_sql(statement, local_concepts=local_concepts)
                 if result.returns_rows:
                     buffered = BufferedResult(
-                        list(result.keys()), list(result.fetchall())
+                        list(result.keys()), list(traced_fetch(result.fetchall))
                     )
+                    self.collect_query_profile()
                 else:
                     buffered = BufferedResult([], [])
             if verify is not None:

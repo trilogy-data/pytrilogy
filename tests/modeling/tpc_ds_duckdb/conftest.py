@@ -34,7 +34,7 @@ def _ensure_dataset(import_path: Path, sf: float) -> None:
     con.close()
 
 
-def _make_engine(sf: float, subdir: str, scratch: Path) -> Executor:
+def _make_engine(sf: float, subdir: str, scratch: Path, debug: bool = True) -> Executor:
     """A DuckDB engine over the sf=N dataset, backed by a file rather than
     loaded into memory.
 
@@ -66,10 +66,14 @@ def _make_engine(sf: float, subdir: str, scratch: Path) -> Executor:
     con.execute(f"IMPORT DATABASE '{import_path}';")
     con.close()
     env = Environment(working_path=working_path)
-    debugger = DebuggingHook(level=INFO, process_other=False, process_ctes=False)
+    hooks = (
+        [DebuggingHook(level=INFO, process_other=False, process_ctes=False)]
+        if debug
+        else []
+    )
     engine: Executor = Dialects.DUCK_DB.default_executor(
         environment=env,
-        hooks=[debugger],
+        hooks=hooks,
         conf=DuckDBConfig(path=str(db_path)),
     )
     engine.execute_raw_sql("SET enable_progress_bar=false;")

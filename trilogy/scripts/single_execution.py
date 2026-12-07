@@ -1,4 +1,5 @@
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from trilogy import Executor
@@ -52,6 +53,7 @@ from trilogy.scripts.display import (
     show_watermarks,
     summarize_definitions,
 )
+from trilogy.telemetry.tracer import statement_span, traced_fetch
 from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
@@ -94,7 +96,7 @@ def execute_single_statement(
     fetch_size = max(cap + 1, DISPLAY_FETCH_CEILING)
 
     try:
-        raw_results = exec.execute_statement(query)
+        raw_results = _run_single_statement(exec, query, fetch_size)
 
         # Handle chart results specially
         if isinstance(raw_results, ChartResult):
@@ -106,13 +108,7 @@ def execute_single_statement(
             )
             return True, raw_results, duration, None
 
-        results = (
-            ResultSet(
-                rows=raw_results.fetchmany(fetch_size), columns=raw_results.keys()
-            )
-            if raw_results
-            else None
-        )
+        results = raw_results
         if results is not None and isinstance(query, ProcessedQuery):
             results.derived_value_scopes = query.derived_value_scopes
             results.plan_warnings = query.plan_warnings
@@ -159,6 +155,23 @@ def execute_single_statement(
             error=e,
         )
         return False, None, duration, e
+
+
+def _run_single_statement(
+    exec: Executor,
+    query: PROCESSED_STATEMENT_TYPES,
+    fetch_size: int,
+) -> ResultSet | ChartResult | None:
+    """Execute and fetch one statement inside its telemetry span."""
+    with statement_span(get_statement_type(query)):
+        raw_results = exec.execute_statement(query)
+        if isinstance(raw_results, ChartResult):
+            return raw_results
+        if not raw_results:
+            return None
+        rows = traced_fetch(partial(raw_results.fetchmany, fetch_size))
+        exec.collect_query_profile()
+        return ResultSet(rows=list(rows), columns=raw_results.keys())
 
 
 def _statement_limit(query: PROCESSED_STATEMENT_TYPES) -> int | None:

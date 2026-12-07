@@ -15,6 +15,7 @@ from trilogy.scripts.click_utils import (
     misplaced_group_value_hint,
     report_options,
     state_file_option,
+    telemetry_options,
     validate_dialect,
 )
 from trilogy.scripts.common import (
@@ -197,6 +198,7 @@ def _format_import(value: str) -> str:
     "executing any of it. Nothing is queried, persisted or created."
 )
 @report_options
+@telemetry_options
 @state_file_option
 @argument("conn_args", nargs=-1, type=UNPROCESSED)
 @pass_context
@@ -217,6 +219,9 @@ def run(
     dry_run: bool,
     report_file: str | None,
     run_id: str | None,
+    telemetry_file: str | None,
+    telemetry_endpoint: str | None,
+    telemetry_detail: str | None,
     state_input: str | None,
     state_file: str | None,
     state_partition: tuple[str, ...],
@@ -246,22 +251,32 @@ def run(
         dialect_enum = None
 
     from trilogy.execution.report import report_run
+    from trilogy.telemetry.config import telemetry_run
 
     try:
         # Input validation lives INSIDE report_run so a --report-file consumer
         # gets the guaranteed fallback summary even for config errors (missing
         # path, misused --import) that die before the file loop.
-        with report_run(
-            "run",
-            report_file,
-            run_id,
-            target=str(input)[:200],
-            dialect=dialect,
-            parallelism=parallelism,
-            config_path=str(config) if config else None,
-            # Stamped on run_start so a report consumer can tell an invocation
-            # that wrote nothing on purpose from one that did the work.
-            dry_run=dry_run or None,
+        with (
+            report_run(
+                "run",
+                report_file,
+                run_id,
+                target=str(input)[:200],
+                dialect=dialect,
+                parallelism=parallelism,
+                config_path=str(config) if config else None,
+                # Stamped on run_start so a report consumer can tell an invocation
+                # that wrote nothing on purpose from one that did the work.
+                dry_run=dry_run or None,
+            ) as sink,
+            telemetry_run(
+                "run",
+                telemetry_file,
+                sink.run_id if sink else run_id,
+                telemetry_endpoint,
+                telemetry_detail,
+            ),
         ):
             cli_params = CLIRuntimeParams(
                 input=_normalize_run_input(input, imports),

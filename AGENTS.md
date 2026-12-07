@@ -86,3 +86,16 @@ Three constraints that are easy to break:
   That one answer decides how everything travels: a contract 2 source gets static
   args and pushdown in `--request`, any other gets plain tokens and flags. See
   "Evolving the contract" in `docs/script_io.md`.
+## Telemetry (trilogy/telemetry)
+
+Spans for what a run did, where the time went (engine vs this process) and
+rows per statement/operator; OTLP/JSON on the wire. See `docs/telemetry.md`.
+
+- **Stdlib only, no OpenTelemetry package.** The OTLP encoding is by hand in
+  `otlp.py`; `SpanExporter` is the seam for another backend, `QueryProfiler`
+  (`trilogy/dialect/profile.py`) for another engine's operator stats.
+- **Off means free, and it never fails a run.** Every instrumentation point is
+  a no-op with no tracer active; export and profiler errors are swallowed.
+- **An engine profile is read after the fetch**, not as the statement returns
+  (DuckDB counts the last pipeline's rows as they are fetched), so a profiled
+  query span is finished late: `Executor.collect_query_profile`.

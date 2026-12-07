@@ -1226,6 +1226,7 @@ def execute_script_with_stats(
     from datetime import datetime
 
     from trilogy.execution.report import emit_statement_end
+    from trilogy.telemetry.tracer import statement_span
 
     with safe_open(script_path) as f:
         queries = exec.parse_text(f.read())
@@ -1238,7 +1239,8 @@ def execute_script_with_stats(
         start = datetime.now()
         error: Exception | None = None
         try:
-            exec.execute_query(query)
+            with statement_span(type(query).__name__):
+                exec.execute_query(query)
         except Exception as e:
             error = e
             raise

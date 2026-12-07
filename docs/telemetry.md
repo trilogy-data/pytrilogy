@@ -1,0 +1,138 @@
+# Operational telemetry
+
+Trilogy can trace a run: every operation in it, how long each took, how much
+of that time was the engine's rather than this process's, and how many rows
+moved. It is off unless a destination is configured, and costs nothing then.
+
+The wire format is OpenTelemetry's OTLP/JSON, written by hand
+(`trilogy/telemetry/otlp.py`) so trilogy takes no OpenTelemetry dependency.
+
+## Turning it on
+
+```bash
+trilogy run etl/ duckdb --telemetry-file .trilogy/trace.jsonl
+trilogy refresh etl/ duckdb --telemetry-endpoint http://collector:4318 --telemetry-detail operators
+```
+
+| flag | environment | |
+|---|---|---|
+| `--telemetry-file` | `TRILOGY_TELEMETRY_FILE` | append OTLP/JSON lines, one `ExportTraceServiceRequest` per line (the format a collector's `otlpjsonfile` receiver reads) |
+| `--telemetry-endpoint` | `TRILOGY_TELEMETRY_ENDPOINT` | POST OTLP/HTTP JSON to `<endpoint>/v1/traces` |
+| | `TRILOGY_TELEMETRY_HEADERS` | `key=value,key=value` headers for the endpoint; credentials belong here, not on the command line |
+| `--telemetry-detail` | `TRILOGY_TELEMETRY_DETAIL` | `spans` (default) or `operators` |
+| `--run-id` | `TRILOGY_RUN_ID` | shared with `--report-file`; see below |
+| | `TRACEPARENT` | a W3C trace context to run under |
+
+Both destinations may be set at once. `run` and `refresh` take the flags.
+
+Correlation: a run id that is 32 hex characters (the generated default is)
+*is* the trace id; any other is hashed to one, and is always on the resource
+as `trilogy.run_id`. With `TRACEPARENT` set, the run joins that trace as a
+child of that span instead.
+
+A telemetry failure never fails a run: a bad destination or a failed export
+is logged at debug level and the run carries on.
+
+From Python:
+
+```python
+from trilogy.telemetry import Detail, OTLPFileExporter, tracing
+
+with tracing(OTLPFileExporter("trace.jsonl"), detail=Detail.OPERATORS):
+    rows = executor.execute_text(query)[-1].fetchall()
+```
+
+## The spans
+
+Every span carries `trilogy.operation` and `trilogy.location`.
+
+| operation | location | what it covers |
+|---|---|---|
+| `run` | local | the invocation; the trace's root |
+| `file` | local | one script, or one managed address of a directory refresh |
+| `asset` | local | one asset's refresh (`trilogy.asset.reason`, `trilogy.asset.kind`) |
+| `statement` | local | one statement (`trilogy.statement.type`) |
+| `parse`, `plan`, `compile` | local | text to statements, statements to a query plan, plan to SQL |
+| `query` | remote | one statement sent to the engine, per attempt (`db.system.name`, `trilogy.sql.bytes`) |
+| `fetch` | remote | reading rows back (`trilogy.rows.fetched`) |
+| `operator` | remote | one operator of the engine's executed plan; `operators` detail only |
+
+**Remote and local.** `remote` is time spent waiting on the engine; OTLP
+`kind` is `CLIENT` for those spans and `INTERNAL` otherwise. Remote spans
+never nest, so an operation's remote time is the sum of the remote spans
+under it and its local time is the rest of its duration. Local time is
+therefore not only the `parse`/`plan`/`compile` spans: it is everything the
+process did that was not waiting on the engine.
+
+**Rows.**
+
+| attribute | on | meaning |
+|---|---|---|
+| `trilogy.rows.in` | `query`, `operator` | rows read: by the plan's scans, or by one operator from its children |
+| `trilogy.rows.out` | `query`, `operator` | rows produced |
+| `trilogy.rows.affected` | `query` | rows a write changed |
+| `trilogy.rows.fetched` | `fetch` | rows this process read back; the CLI stops at its display ceiling |
+
+Without `operators` detail, `trilogy.rows.affected` is the driver's row count
+where it reports one, and `in`/`out` are absent: the engine is the only thing
+that knows them.
+
+## Operator detail
+
+`--telemetry-detail operators` asks the engine for its profile of each
+statement and hangs the plan under the `query` span, one `operator` span per
+node, each with `trilogy.operator.type`, rows in and out,
+`trilogy.operator.cpu_time_ns` and, for a scan, `trilogy.operator.source`.
+
+- Only DuckDB reports one so far (`trilogy/dialect/profile.py`). On any other
+  engine the level behaves as `spans`.
+- An operator span's start and end are its query's. An engine reports CPU
+  time per operator, summed across threads, not when each one ran; read
+  `trilogy.operator.cpu_time_ns` for its cost and ignore its duration.
+- DuckDB counts the final pipeline's rows as they are fetched, so the profile
+  is read after the fetch: before the next statement on that executor, on
+  `close`, or when the trace ends. A library caller who wants the query span
+  closed sooner calls `executor.collect_query_profile()` after fetching.
+- Profiling is switched on for the connection while such a trace is active
+  and off again at the first statement after it.
+
+## Reading a trace
+
+```python
+from trilogy.telemetry import read_spans, render_markdown, summarize
+
+spans = read_spans("trace.jsonl")
+print(render_markdown(spans))        # a table per operation, operators per statement
+for op in summarize(spans):          # the same numbers, as objects
+    print(op.span.name, op.total_ns, op.remote_ns, op.local_ns, op.rows_out)
+```
+
+`docs/telemetry_examples/` holds the output for the TPC-DS suite at sf=1 on
+DuckDB: `tpc_ds.md` (a row per query), `tpc_ds_query03.md` (one query with
+its operators) and `tpc_ds_query03.otlp.jsonl` (that query as exported).
+Regenerate them with `python -m tests.modeling.tpc_ds_duckdb.telemetry_report`.
+
+## Another backend
+
+`SpanExporter` (`trilogy/telemetry/exporters.py`) is the seam. The tracer
+hands it batches of finished `Span`s and a `Resource`, and knows nothing
+about OTLP:
+
+```python
+class MyExporter(SpanExporter):
+    def export(self, spans: Sequence[Span], resource: Resource) -> None: ...
+```
+
+Pass one to `tracing(...)`, or combine several with `MultiExporter`.
+`QueryProfiler` (`trilogy/dialect/profile.py`) is the matching seam on the
+engine side: return a `QueryProfile` of `OperatorStats` from a warehouse's
+job statistics and register it in `profiler_for`.
+
+## Not covered yet
+
+- `call` statements and python script datasources run as subprocesses; their
+  time is inside the enclosing span, undivided.
+- Rows per trilogy plan node (CTE). The operators are the engine's physical
+  plan, which is what it measures.
+- Spans are exported in batches of 512 and at the end of the run, on the
+  calling thread; there is no background exporter.
