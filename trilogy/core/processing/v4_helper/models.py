@@ -117,9 +117,8 @@ class ExtentOwnership:
     attrs, because extent routing is a statement-level decision. An owner is
     one of two kinds, whose rows flow opposite ways. A holder (a region
     domain, or the group a bucketless domain names) has the region's rows,
-    and its readers extend the span with them. A sink (where a completion's
-    partial source joins, or where its sources' copies meet) gathers the
-    copies its feeders pad on the way to it. Every other group joins on solid
+    and its readers extend the span with them. A sink (where its sources'
+    copies meet) gathers the copies its feeders pad on the way to it. Every other group joins on solid
     keys. A span may have both: a domain's rows, and a region without one kept
     apart on the same key (`returns` completing `lines` on the customer
     domain's `order_id`).
@@ -132,19 +131,12 @@ class ExtentOwnership:
     unpadded: frozenset[str] = frozenset()
     # holders of a bucketless region domain's rows (`extent_ownership._region_leaves`)
     leaves: frozenset[str] = frozenset()
-    # sinks where a completion's partial source joins (`_completion_owner`);
-    # every other sink is where its ROOT exposers' copies meet (`_meet`)
-    joined: frozenset[str] = frozenset()
     # elected spans no rule names one owner for: each branch pads them
     unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
         return frozenset(self.holders) | frozenset(self.sinks) | self.unpadded
-
-    @property
-    def met(self) -> frozenset[str]:
-        return frozenset(self.sinks) - self.joined
 
     def owner(self, span: str) -> str | None:
         """The group the span's rows are read off: its holder, else its sink."""

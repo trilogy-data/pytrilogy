@@ -1,6 +1,6 @@
-"""pytest plugin: per extent election, which rule named each elected span's
-owner (`joined`, `met`), and the spans none did (`unowned`, padded by
-every branch), with the shape of each and its exposers.
+"""pytest plugin: per extent election, the elected spans owned where their
+sources meet (`met`), and the spans no one exposer meets (`unowned`, padded
+by every branch), with the shape of each and its exposers.
 
     ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p election_census_plugin tests ...
@@ -58,7 +58,7 @@ def pytest_configure(config) -> None:
 
     def recording(group_graph_, attrs, keyspace, *args, **kwargs):
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
-        rules = {"joined": result.joined, "met": result.met}
+        rules = {"met": frozenset(result.sinks)}
         if not (result.unowned or any(rules.values())):
             return result
         record = {

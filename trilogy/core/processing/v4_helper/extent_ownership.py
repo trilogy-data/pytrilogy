@@ -17,22 +17,17 @@ A region with a domain group of its own is owned by that domain
 dimension's rows, read off one domain. One whose domain has no bucket is held
 by the group holding its rows: the row stream (ROW_STREAM) or the rowset
 boundary (BOUNDARY), whose readers extend as a domain's do (`_region_leaves`).
-Those are the holders. The rest are sinks. A region kept only by a completion
-(a partial source beside the one holding all its rows) is owned where the partial source meets rows holding every
-member (`_completion_owner`): the exposer reading every other, or, where none
-does, the one reading a column only that source binds, else the one reading
-the span off a source binding it. Its owner keeps the other branches' joins on
-solid keys. A lookup (a ROOT group only FINAL reads) never owns a
-completion-kept span, and a span only lookups expose is padded nowhere
+Those are the holders. The rest are sinks. A lookup (a ROOT group only FINAL
+reads) never owns a completion-kept span (a partial source beside the one
+holding all its rows), and a span only lookups expose is padded nowhere
 (`ExtentOwnership.unpadded`): FINAL joins the partial source onto rows that
 already hold every member. Any other demanded span (a region whose domain
 names no group: RELATION, PADDED, none; a domain's span a region without one
-also needs; a completion-kept span no rule above names) is owned where its
-sources meet (`_meet`): the first exposer that is or reads every ROOT exposer
-of the span, each of which pads its own copy of the region's rows. Where no
-one exposer is that meet (two row streams nothing reads together), the span
-has no owner and each branch pads it, as for a span no group exposes. Nothing
-is ranked. The cover consumes this result rather than re-deriving it, since a
+also needs; a completion-kept span) is owned where its sources meet (`_meet`):
+the first exposer that is or reads every ROOT exposer of the span, each of
+which pads its own copy of the region's rows. Where no one exposer is that
+meet (two row streams nothing reads together), the span has no owner and each
+branch pads it, as for a span no group exposes. Nothing is ranked. The cover consumes this result rather than re-deriving it, since a
 predicted election that diverges from the actual one leaves a contributor
 dangling at render time.
 """
@@ -135,53 +130,25 @@ def elect_extent_owners(
     )
     unpadded = elected - frozenset().union(*exposes.values())
     elected -= unpadded
+    # Every span is owned where the copies its sources pad meet: those
+    # sources are the meet's ancestors and pad on the way, and every reader
+    # past it pairs on solid keys. A completion-kept span's copies are the
+    # complete source's rows each source joins its partial one onto. A
+    # domain's span padded elsewhere meets among its other exposers, so it has
+    # a holder and a sink: the domain holds its own region's rows already. One
+    # whose sources no exposer reads together has no owner.
     sinks = {
         span: owner
-        for span in sorted(elected & keyspace.completion_kept_spans)
-        if (owner := _completion_owner(span, exposes, reads, attrs, keyspace))
-    }
-    joined = frozenset(sinks)
-    # Every other span is owned where the copies its sources pad meet: those
-    # sources are the meet's ancestors and pad on the way, and every reader
-    # past it pairs on solid keys. A domain's span padded elsewhere meets
-    # among its other exposers, so it has a holder and a sink: the domain
-    # holds its own region's rows already. One whose sources no exposer
-    # reads together has no owner.
-    sinks.update(
-        (span, owner)
-        for span in sorted(elected - joined)
+        for span in sorted(elected)
         if (owner := _meet(span, exposes, reads, attrs, holders.get(span)))
-    )
+    }
     return ExtentOwnership(
         holders=holders,
         sinks=sinks,
         unpadded=unpadded,
         leaves=frozenset(gid for gid, _ in leaves),
-        joined=joined,
         unowned=elected - sinks.keys(),
     )
-
-
-def _completion_owner(
-    span: str,
-    exposes: dict[str, frozenset[str]],
-    reads: dict[str, frozenset[str]],
-    attrs: dict[str, GroupAttrs],
-    keyspace: Keyspace,
-) -> str | None:
-    """Where a completion-kept span's partial source meets rows holding every
-    member: the exposer reading every other, whose ancestors join the source
-    and may pad. Where none reads them all, the one reading a column only that
-    source binds (`Completion.supplies`), else the one reading the span off a
-    source binding it (a member, not a column carried to join on). None when
-    that names no one group, and the span is elected."""
-    tops = _maximal([g for g, owned in exposes.items() if span in owned], reads)
-    for read in (keyspace.completion_supplies(span), frozenset({span})):
-        if len(tops) > 1:
-            tops = _prefer(
-                tops, frozenset(g for g in tops if read & set(attrs[g].members))
-            )
-    return tops[0] if len(tops) == 1 else None
 
 
 def _meet(
@@ -241,14 +208,6 @@ def _exposer_reads(
         gid: frozenset(nx.ancestors(group_graph, gid) & exposes.keys())
         for gid in exposes
     }
-
-
-def _maximal(candidates: list[str], sets: dict[str, frozenset[str]]) -> list[str]:
-    return [g for g in candidates if not any(sets[g] < sets[o] for o in candidates)]
-
-
-def _prefer(candidates: list[str], preferred: frozenset[str]) -> list[str]:
-    return [gid for gid in candidates if gid in preferred] or candidates
 
 
 def _without_completion_lookups(
