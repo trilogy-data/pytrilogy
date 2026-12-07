@@ -33,7 +33,7 @@ def test_query_telemetry(engine: Executor):
     assert len(q3) < len(spans)
     (statement,) = summarize(q3, [Operation.STATEMENT])
     phases = {s.operation for s in q3 if s.parent_span_id == statement.span.span_id}
-    assert phases == {"plan", "compile", "query"}
+    assert phases == {"plan", "compile", "query", "fetch"}
     scans = {o.source.rsplit(".", 1)[-1]: o for _, o in statement.operators if o.source}
     assert set(scans) == {"store_sales", "item", "date_dim"}
     sales = scans["store_sales"]
