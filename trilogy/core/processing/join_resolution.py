@@ -1726,9 +1726,7 @@ def _lookups_past_padding(joins: list[JoinOrderOutput]) -> list[JoinOrderOutput]
         rest = out[index + 1 :]
         if (
             join.type != JoinType.LEFT_OUTER
-            or any(
-                join.right in later.lefts | set(later.redundant) for later in rest
-            )
+            or any(join.right in later.lefts | set(later.redundant) for later in rest)
             or not any(later.type in PADS_LEFT_JOIN_TYPES for later in rest)
         ):
             continue
@@ -3882,7 +3880,8 @@ def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
         return False
     target = carries.nodes[side].identifier
     address = carries.concepts[(rows, key)].address
-    if target not in {p.identifier for p in merge.source_map.get(address, set())}:
+    providers = merge.source_map.get(address, set())
+    if target not in {p.identifier for p in providers if not isinstance(p, UnnestJoin)}:
         return False
     return any(
         isinstance(join, Join)
