@@ -10,6 +10,9 @@
   pairs it on, so a column a side merely exposes bridges no two groups; read as
   one, the bridge that pairs them was left out and the merge raised a keyless
   join.
+- `formal/Trilogy/Filters.lean` (`gate_row_pads_no_total`): a WHERE gate's
+  `by *` total holds a row whatever the WHERE keeps, so a select total over no
+  kept row joined off it is no row, not one padded row (0.3.573).
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS` (heights 3, NULL,
 5, NULL, 7, 2)."""
@@ -59,6 +62,17 @@ CASES = [
             " min(height) by tree_form = 3;"
         ),
         [("Acer", 7, 1, 7), ("Quercus", 7, 1, 5)],
+    ),
+    # first 302783 (summary), reduced: a total LEFT-joined off the gate's row
+    (
+        "select count(sum(height) by species) as v1 where count(tree_id) by * > 3"
+        " and city = 'C';",
+        [],
+    ),
+    (
+        "select max(height) by * as v0, count(sum(height) by species) as v1 where"
+        " (height > 2 and count(tree_id) by * > 3) and (city = 'B' and city = 'A');",
+        [],
     ),
 ]
 

@@ -10,10 +10,10 @@ SELECT
     avg(\"ws_web_returns\".\"WR_FEE\") as \"avg3\"
 FROM
     \"memory\".\"web_returns\" as \"ws_web_returns\"
-    INNER JOIN \"memory\".\"web_sales\" as \"ws_web_sales\" on \"ws_web_returns\".\"WR_ITEM_SK\" = \"ws_web_sales\".\"WS_ITEM_SK\" AND \"ws_web_returns\".\"WR_ORDER_NUMBER\" = \"ws_web_sales\".\"WS_ORDER_NUMBER\"
     INNER JOIN \"memory\".\"customer_demographics\" as \"ws_return_customer_demographic_customer_demographics\" on \"ws_web_returns\".\"WR_RETURNING_CDEMO_SK\" = \"ws_return_customer_demographic_customer_demographics\".\"CD_DEMO_SK\"
     INNER JOIN \"memory\".\"customer_address\" as \"ws_return_refund_address_customer_address\" on \"ws_web_returns\".\"WR_REFUNDED_ADDR_SK\" = \"ws_return_refund_address_customer_address\".\"CA_ADDRESS_SK\"
     INNER JOIN \"memory\".\"customer_demographics\" as \"ws_return_refund_customer_demographic_customer_demographics\" on \"ws_web_returns\".\"WR_REFUNDED_CDEMO_SK\" = \"ws_return_refund_customer_demographic_customer_demographics\".\"CD_DEMO_SK\"
+    INNER JOIN \"memory\".\"web_sales\" as \"ws_web_sales\" on \"ws_web_returns\".\"WR_ITEM_SK\" = \"ws_web_sales\".\"WS_ITEM_SK\" AND \"ws_web_returns\".\"WR_ORDER_NUMBER\" = \"ws_web_sales\".\"WS_ORDER_NUMBER\"
     INNER JOIN \"memory\".\"date_dim\" as \"ws_sale_date_date\" on \"ws_web_sales\".\"WS_SOLD_DATE_SK\" = \"ws_sale_date_date\".\"D_DATE_SK\"
     LEFT OUTER JOIN \"memory\".\"reason\" as \"ws_return_reason_reason\" on \"ws_web_returns\".\"WR_REASON_SK\" = \"ws_return_reason_reason\".\"R_REASON_SK\"
 WHERE

@@ -389,6 +389,7 @@ def _partition_standard_aggregates(
             bucket.discriminator = ":".join(segments)
         if input_grain:
             bucket.aggregate_input_grain = input_grain
+        bucket.populations = populations
         layer_addrs = {data.address for _, data in layer}
         bucket.aggregate_distinct_addrs = distinct_by_key.get(key, set()) & layer_addrs
         _add_members(bucket, layer)
