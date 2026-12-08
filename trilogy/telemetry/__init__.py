@@ -17,6 +17,7 @@ from trilogy.telemetry.exporters import (
 )
 from trilogy.telemetry.model import (
     Detail,
+    ErrorDetail,
     Location,
     Operation,
     OperatorStats,
@@ -45,6 +46,7 @@ from trilogy.telemetry.tracer import (
 __all__ = [
     "BackgroundExporter",
     "Detail",
+    "ErrorDetail",
     "InMemoryExporter",
     "Location",
     "MultiExporter",

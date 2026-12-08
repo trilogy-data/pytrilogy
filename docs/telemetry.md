@@ -20,6 +20,7 @@ trilogy refresh etl/ duckdb --telemetry-endpoint http://collector:4318 --telemet
 | `--telemetry-endpoint` | `TRILOGY_TELEMETRY_ENDPOINT` | POST OTLP/HTTP JSON to `<endpoint>/v1/traces` |
 | | `TRILOGY_TELEMETRY_HEADERS` | `key=value,key=value` headers for the endpoint; credentials belong here, not on the command line |
 | `--telemetry-detail` | `TRILOGY_TELEMETRY_DETAIL` | `spans` (default) or `operators` |
+| `--telemetry-errors` | `TRILOGY_TELEMETRY_ERRORS` | `message` (default) or `type`; see below |
 | `--run-id` | `TRILOGY_RUN_ID` | shared with `--report-file`; see below |
 | | `TRACEPARENT` | a W3C trace context to run under |
 
@@ -29,6 +30,13 @@ Correlation: a run id that is 32 hex characters (the generated default is)
 *is* the trace id; any other is hashed to one, and is always on the resource
 as `trilogy.run_id`. With `TRACEPARENT` set, the run joins that trace as a
 child of that span instead.
+
+**Errors.** A span that fails is `ERROR`, with the exception as its status
+message: `"<type>: <message>"`, at most 2,000 characters. That text is the
+database's or the script's, and can carry query values or signed URLs into a
+trace file or a collector. `--telemetry-errors type` keeps the exception's
+name only, on trilogy's spans and on script datasources' (which are told
+through `TRILOGY_TELEMETRY_ERRORS`, and never write the message down).
 
 A telemetry failure never fails a run: a bad destination or a failed export
 is logged at debug level and the run carries on.
@@ -66,7 +74,20 @@ were planned. `summarize` reports a statement's time without that wait.
 
 A `fetch` is inside its statement wherever trilogy does the fetching (the CLI,
 writes). A library caller who fetches from a returned result does so after the
-statement has ended, and that read is not traced.
+statement has ended, and that read is not traced, unless the caller holds the
+statement's span open around it, as the TPC-DS example does:
+
+```python
+for statement in executor.parse_text(text):
+    with statement_span(type(statement).__name__, statement):
+        result = executor.execute_statement(statement)
+        if result is not None:
+            traced_fetch(result.fetchall)
+        executor.collect_query_profile()
+```
+
+A `traced_fetch` outside any statement lands on whatever span is current (the
+file, the run), and the statement's summary does not count its rows or time.
 
 **Remote and local.** `remote` is time spent waiting on the engine; OTLP
 `kind` is `CLIENT` for those spans and `INTERNAL` otherwise. An operation's
@@ -142,14 +163,39 @@ statement and puts the executed plan on the `query` span as
   as spans; none does yet.
 - `rows_in` is what the operator's children produced (both sides of a join,
   added), or what a scan read before its filters.
-- Only DuckDB reports a profile so far (`trilogy/dialect/profile.py`). On any
-  other engine the level behaves as `spans`.
+- DuckDB (`trilogy/dialect/profile.py`) and BigQuery (below) report a
+  profile. On any other engine the level behaves as `spans`.
 - DuckDB counts the final pipeline's rows as they are fetched, so the profile
   is read after the fetch: before the next statement on that executor, on
   `close`, or when the trace ends. A library caller who wants the query span
   closed sooner calls `executor.collect_query_profile()` after fetching.
 - Profiling is switched on for the connection while such a trace is active
   and off again at the first statement after it.
+
+### BigQuery
+
+On BigQuery the profile is the finished job's statistics
+(`trilogy/dialect/bigquery_profile.py`), which BigQuery keeps for every job,
+so there is nothing to switch on and no extra query. The query span gets:
+
+| attribute | |
+|---|---|
+| `bigquery.job_id`, `bigquery.location` | to find the job in the console or `INFORMATION_SCHEMA.JOBS` |
+| `bigquery.statement_type`, `bigquery.cache_hit` | |
+| `bigquery.bytes_processed`, `bigquery.bytes_billed` | what the job read, and what it was billed for |
+| `bigquery.slot_ms` | slot time, summed across workers |
+| `bigquery.total_time_ns`, `bigquery.queued_time_ns` | the job's run time, and how long it waited to start |
+
+The operators are the query plan's stages (`S00: Input`, `S03: Join+`, ...),
+as a tree from the output stage. A stage's `rows_in`/`rows_out` are its records
+read and written, `cpu_time_ns` its slot time, `source` the table it read, and
+its attributes the kinds of its steps, its status and its `duration_ms`. A
+stage feeding two others is placed under the first, so no rows are counted
+twice. `trilogy.rows.in` is what the input stages read; a DML job reports
+`trilogy.rows.affected` from its affected rows, and a `CREATE TABLE ... AS
+SELECT` from its output stage's rows. A cached result has no plan.
+Only the native engine (the default) is profiled: the sqlalchemy-bigquery path
+exposes no job.
 
 ## Reading a trace
 

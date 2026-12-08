@@ -244,8 +244,20 @@ def report_options(fn: Callable) -> Callable:
 
 
 def telemetry_options(fn: Callable) -> Callable:
-    """``--telemetry-file`` / ``--telemetry-endpoint`` / ``--telemetry-detail``:
-    operational telemetry (spans) for the invocation, as OTLP/JSON."""
+    """``--telemetry-file`` / ``--telemetry-endpoint`` / ``--telemetry-detail``
+    / ``--telemetry-errors``: operational telemetry (spans) for the
+    invocation, as OTLP/JSON."""
+    fn = click.option(
+        "--telemetry-errors",
+        "telemetry_errors",
+        type=click.Choice(["message", "type"]),
+        default=None,
+        help=(
+            "What a failed span keeps of its exception: 'message' (the default) "
+            "or 'type', its name only, for when error text may carry data "
+            "(env: TRILOGY_TELEMETRY_ERRORS)."
+        ),
+    )(fn)
     fn = click.option(
         "--telemetry-detail",
         "telemetry_detail",
@@ -253,7 +265,7 @@ def telemetry_options(fn: Callable) -> Callable:
         default=None,
         help=(
             "'operators' also records the engine's per-operator rows and time "
-            "where it reports them (DuckDB) (env: TRILOGY_TELEMETRY_DETAIL; "
+            "where it reports them (DuckDB, BigQuery) (env: TRILOGY_TELEMETRY_DETAIL; "
             "default: spans)."
         ),
     )(fn)

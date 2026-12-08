@@ -139,6 +139,8 @@ class BigQueryConnection(NonTransactionalConnection):
     def __init__(self, client: bigquery.Client):
         self.client = client
         self.external_tables: dict[str, Any] = {}
+        # the last query job run, for its statistics (``bigquery_profile``)
+        self.last_job: Any | None = None
 
     def register_external_table(self, name: str, config: Any) -> None:
         self.external_tables[name] = config
@@ -170,6 +172,7 @@ class BigQueryConnection(NonTransactionalConnection):
     def execute(self, statement: Any, parameters: Any | None = None) -> ResultProtocol:
         sql, query_parameters = to_bigquery_sql(statement, parameters)
         job = self.client.query(sql, job_config=self._job_config(sql, query_parameters))
+        self.last_job = job
         # Blocks until the query finishes, so a failed query still raises from
         # here (inside the executor's retry wrapper). The RowIterator it returns
         # then pages server-side, and is bound to its own job rather than to a

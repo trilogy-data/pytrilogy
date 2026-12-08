@@ -1,8 +1,9 @@
 """Per-operator execution statistics, for engines that report them.
 
 A ``QueryProfiler`` turns an engine's own account of the statement it just
-ran into ``OperatorStats``; telemetry hangs those under the query span. Only
-DuckDB has one so far: a warehouse's job statistics would be the next."""
+ran into ``OperatorStats``; telemetry hangs those under the query span.
+DuckDB's is here; BigQuery's, from its job statistics, is in
+``bigquery_profile``."""
 
 from __future__ import annotations
 
@@ -207,4 +208,8 @@ class DuckDBProfiler:
 def profiler_for(dialect: Dialects) -> QueryProfiler | None:
     if dialect == Dialects.DUCK_DB:
         return DuckDBProfiler()
+    if dialect == Dialects.BIGQUERY:
+        from trilogy.dialect.bigquery_profile import BigQueryProfiler
+
+        return BigQueryProfiler()
     return None

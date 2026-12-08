@@ -16,13 +16,20 @@ from trilogy.telemetry.exporters import (
     OTLPHttpExporter,
     SpanExporter,
 )
-from trilogy.telemetry.model import RUN_ID, AttributeValue, Detail, Resource
+from trilogy.telemetry.model import (
+    RUN_ID,
+    AttributeValue,
+    Detail,
+    ErrorDetail,
+    Resource,
+)
 from trilogy.telemetry.tracer import Tracer, parse_traceparent, trace_id_for, tracing
 
 ENV_TELEMETRY_FILE = "TRILOGY_TELEMETRY_FILE"
 ENV_TELEMETRY_ENDPOINT = "TRILOGY_TELEMETRY_ENDPOINT"
 ENV_TELEMETRY_HEADERS = "TRILOGY_TELEMETRY_HEADERS"
 ENV_TELEMETRY_DETAIL = "TRILOGY_TELEMETRY_DETAIL"
+ENV_TELEMETRY_ERRORS = "TRILOGY_TELEMETRY_ERRORS"
 ENV_TRACEPARENT = "TRACEPARENT"
 
 SERVICE_NAME = "trilogy"
@@ -45,6 +52,11 @@ def parse_headers(value: str | None) -> dict[str, str]:
 def resolve_detail(detail: str | None) -> Detail:
     value = detail or _env(ENV_TELEMETRY_DETAIL)
     return Detail(value.lower()) if value else Detail.SPANS
+
+
+def resolve_errors(errors: str | None) -> ErrorDetail:
+    value = errors or _env(ENV_TELEMETRY_ERRORS)
+    return ErrorDetail(value.lower()) if value else ErrorDetail.MESSAGE
 
 
 def resolve_exporter(
@@ -85,6 +97,7 @@ def telemetry_run(
     run_id: str | None,
     telemetry_endpoint: str | None = None,
     detail: str | None = None,
+    errors: str | None = None,
 ) -> Iterator[Tracer | None]:
     """Trace a CLI command when a destination is configured. The run id is
     the report's (``--run-id`` / ``TRILOGY_RUN_ID``), so the two correlate; a
@@ -94,6 +107,7 @@ def telemetry_run(
     try:
         exporter = resolve_exporter(telemetry_file, telemetry_endpoint)
         level = resolve_detail(detail)
+        error_detail = resolve_errors(errors)
     except (OSError, ValueError) as e:
         logger.warning(f"telemetry disabled: {e}")
         exporter = None
@@ -109,5 +123,6 @@ def telemetry_run(
         trace_id=inherited[0] if inherited else trace_id_for(resolved),
         parent_span_id=inherited[1] if inherited else None,
         detail=level,
+        errors=error_detail,
     ) as tracer:
         yield tracer

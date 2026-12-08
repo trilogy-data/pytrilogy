@@ -64,6 +64,21 @@ class Detail(str, Enum):
     OPERATORS = "operators"
 
 
+class ErrorDetail(str, Enum):
+    """How much of an exception an errored span keeps. Its text can carry
+    query values or signed URLs, so ``type`` keeps the exception's name only."""
+
+    MESSAGE = "message"
+    TYPE = "type"
+
+
+def describe_error(error: BaseException, detail: ErrorDetail, limit: int) -> str:
+    name = type(error).__name__
+    if detail == ErrorDetail.TYPE:
+        return name
+    return f"{name}: {error}"[:limit]
+
+
 class Status(str, Enum):
     UNSET = "unset"
     OK = "ok"
