@@ -239,6 +239,14 @@ _CATALOG_WRITE_CONFLICT = "write-write conflict"
 _SETUP_CONFLICT_ATTEMPTS = 5
 
 
+# INSTALL and CREATE EXTENSION REPOSITORY write shared files under
+# ~/.duckdb, outside any catalog, so concurrent executors on a cold extension
+# directory race on them ("Could not remove file ...repo.json") whatever
+# database they use. Serializing setup in-process settles it; after the first
+# executor installs, the rest only LOAD, so the lock is held briefly.
+_DUCKDB_SETUP_LOCK = threading.RLock()
+
+
 def _is_catalog_write_conflict(error: BaseException) -> bool:
     return _CATALOG_WRITE_CONFLICT in str(error)
 
@@ -438,8 +446,9 @@ class Executor:
         """
         for attempt in range(_SETUP_CONFLICT_ATTEMPTS):
             try:
-                self.execute_raw_sql(sql)
-                self.commit()
+                with _DUCKDB_SETUP_LOCK:
+                    self.execute_raw_sql(sql)
+                    self.commit()
                 return
             except Exception as e:
                 if not _is_catalog_write_conflict(e):
@@ -567,9 +576,10 @@ class Executor:
         enabled = isinstance(self.config, DuckDBConfig) and self.config.enable_spatial
         if not enabled:
             return
-        self.execute_raw_sql("INSTALL spatial;")
-        self.execute_raw_sql("LOAD spatial;")
-        self.commit()
+        with _DUCKDB_SETUP_LOCK:
+            self.execute_raw_sql("INSTALL spatial;")
+            self.execute_raw_sql("LOAD spatial;")
+            self.commit()
 
     def _setup_duckdb_sandbox(self) -> None:
         """Last setup step: later statements cannot touch files outside the
