@@ -6204,7 +6204,7 @@ election, not the padded fallback.
         reading another exposer becomes a leaf, and 6
         `test_rowset_declared_join_pairing` plans move.
       - A meet reading no other exposer a holder where its region has rows
-        of its own: GATE.
+        of its own: landed (the gate below). One plan moves.
     - **The rule.** `_meet` names the group where a span's copies meet. If
       it reads no other exposer it is the span's lone source, and for a
       region with rows of its own (not only completion-kept, not only a
@@ -6224,7 +6224,18 @@ election, not the padded fallback.
       above); the unowned spans are copies no exposer reads together. The
       next cut is the multi-source meet: a domain for the region two
       streams pad, or a rule for which stream's copy is the region's.
-    - **Gate.** GATE
+    - **Gate.**
+      - Suite: 61,449 passed (`main` 61,448); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 3` and `-n 2`): 1,045 keys outside
+        the README's known movers moved. Re-captured single-process on both
+        trees, 19 move: a port, column order in the fixed-value laws, and
+        one plan, `test_gcat::test_extra_filter_two`, whose FINAL INNER join
+        swaps its operands (same CTEs, joins and length; an equality join,
+        so the same rows). None grows.
+      - Corpus (204 statements, and the 3 tpc-ds aggregates under their
+        working path): 0 moved.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
