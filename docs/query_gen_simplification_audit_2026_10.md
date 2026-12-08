@@ -6158,7 +6158,18 @@ election, not the padded fallback.
       beside the domain on its span): a group off the domain's line pads
       its own copy, and a value derived on it reads padded rows. The rest
       are thelook plan-size pins and join-narrowing proofs.
-    - **Gate.** See the PR.
+    - **Gate.**
+      - Extent set (111 files, `tests/core/processing`, `tests/generators`;
+        8,880 tests): green, and only the control's order-only noise moves.
+      - Suite: 61,448 passed (`main` 61,447: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main`: `-n 4` moves 407 keys. The 19 moved
+        files outside the README's known movers, re-captured single-process
+        on both trees (7,803 tests), move 26 keys, none in CTEs, joins or
+        length: grain-check column order, a worktree path, a port.
+      - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
