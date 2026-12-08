@@ -206,3 +206,43 @@ def test_rollback_without_an_owned_transaction_is_a_no_op(db_path, tmp_path):
     exec._rollback_transaction()
     assert not exec.connection.in_transaction()
     exec.close()
+
+
+def test_extension_setup_is_serialized_across_executors(tmp_path):
+    """INSTALL and CREATE EXTENSION REPOSITORY write shared files under
+    ~/.duckdb; on a cold directory concurrent executors race on them."""
+    import concurrent.futures
+    import threading
+    import time
+    from unittest.mock import patch
+
+    from trilogy.executor import Executor
+
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def slow_setup(self, sql, *args, **kwargs):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.02)
+        with guard:
+            active -= 1
+
+    executors = [
+        Dialects.DUCK_DB.default_executor(
+            environment=Environment(working_path=tmp_path)
+        )
+        for _ in range(4)
+    ]
+    with (
+        patch.object(Executor, "execute_raw_sql", slow_setup),
+        concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool,
+    ):
+        for f in [pool.submit(e._execute_setup_ddl, "INSTALL x;") for e in executors]:
+            f.result()
+    for e in executors:
+        e.close()
+    assert peak == 1
