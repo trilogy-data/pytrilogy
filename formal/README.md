@@ -4003,6 +4003,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     `where r.v0 is null` beside a `by *` total alone showed every row of the
     superset side (8572, 2332, 5585, 8441, 8887, 61172, 63202, 73467, 74038).
     The superset side's own columns hold there only as before (54051).
+    FINAL skips the reapply where it could not change a row: the
+    barriers' groups (closed over the grains they determine) cover every
+    column shown, and each aggregate beside them reads every superset-side
+    rowset shown (`GroupBucket.populations`), so no row the filter rejected
+    joins back. 11029 plans one JOIN; 93431 and 85933 keep the reapply.
   - A join key FINAL shows past a barrier counts as covered only where a
     barrier holds it, not whenever it is a join member (60648, reduced).
   - A ranked aggregate keyed by a join key renders as its own CTE under
