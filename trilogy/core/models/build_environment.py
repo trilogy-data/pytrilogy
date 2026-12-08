@@ -140,43 +140,31 @@ class SpanScope:
     # plan: its row universe (spans it can pad for, families, witnessed
     # spellings)
     keyspace: Keyspace = field(default_factory=Keyspace)
-    # plan: spans whose extension rows the READING plan holds; no group of
-    # this plan extends them
-    owned: frozenset[str] = frozenset()
     # plan: spans of regions nothing in the statement demands
     unextended: frozenset[str] = frozenset()
-    # group: spans whose extension rows another group, or the plan above,
-    # holds: this group may NOT extend them
+    # spans whose extension rows another group of this plan, or the plan
+    # reading it (a rowset body's reader), holds: no merge built here extends
+    # them, and their padding and rows are not its own
     held: frozenset[str] = frozenset()
     # group: spans it declines because none of its grouping's values exists
-    # on their regions (`absent_spans`), whoever holds their rows
+    # on their regions (`absent_spans`), whoever holds their rows; never held
     absent: frozenset[str] = frozenset()
 
     @property
-    def extent_free(self) -> frozenset[str]:
-        """Spans this group may not extend for a reason of the plan's: their
-        rows are held elsewhere, or its grouping is absent on them."""
-        return self.held | self.absent
-
-    @property
     def declined(self) -> frozenset[str]:
-        """Spans this group does not extend: another group owns them, or
-        nothing in the statement demands their regions. Join typing anchors
-        the side referencing one, and source search reads a fact's `~` column
-        on one as a full binding; a merge, and a rowset boundary handing a
-        region over, mark what they hold of one partial (`carries`)."""
-        return self.extent_free | self.unextended
+        """Spans this group does not extend, for any of three reasons: another
+        group holds their rows, its grouping is absent on them, or nothing in
+        the statement demands their regions. Source search reads a fact's `~`
+        column on one as a full binding; a merge, and a rowset boundary
+        handing a region over, mark what they hold of one partial."""
+        return self.held | self.absent | self.unextended
 
     def carries(self, address: str, spans: set[str] | frozenset[str]) -> bool:
         """`address` is one of `spans`, or an extension row of a region held
-        elsewhere for one of them carries it: every span another group owns
-        but those this group's own absence declines. A region nothing demands
-        has no rows held elsewhere, and its padding carries nothing."""
-        import os
-
-        held = spans & (
-            self.held if "carry" in os.environ.get("XP", "") else self.held - self.absent
-        )
+        elsewhere for one of them carries it. A region the group's absence
+        declines or nothing demands has no rows held for it, and its padding
+        carries nothing."""
+        held = spans & self.held
         return address in spans or any(
             r.spans & held and self.keyspace.carried_on(address, r)
             for r in self.keyspace.live_regions

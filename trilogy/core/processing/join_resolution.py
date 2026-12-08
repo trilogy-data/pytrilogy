@@ -3515,7 +3515,7 @@ def _side_facts(
     environment: BuildEnvironment,
     canon_node: Callable[[str], str],
     host_canon: set[str] | None,
-    scope: SpanScope,
+    held: frozenset[str],
 ) -> tuple[SideFacts, dict[str, BuildConcept]]:
     """One side's facts (bar `span_padding`, which reads every side), and the
     concept it spells each of its columns with."""
@@ -3535,17 +3535,11 @@ def _side_facts(
     }
     stamp = provenance(datasource)
     nullable_nodes = {canon_node(c.address) for c in datasource.nullable_concepts}
-    import os as _os
-    _x = _os.environ.get("XP", "")
-    pad_spans = scope.held if "pad" in _x else scope.extent_free
-    held_ex = scope.held if "hold" in _x else scope.extent_free
-    if pad_spans:
+    if held:
         # a `?` binding's NULL is a value (an undated sale), not padding
         value_null = {c.address for c in datasource.output_concepts if stamp.values(c)}
         nullable_nodes -= {
-            canon_node(a)
-            for a in stamp.padded_by(pad_spans)
-            if a not in value_null
+            canon_node(a) for a in stamp.padded_by(held) if a not in value_null
         }
     padded_nodes = {canon_node(a) for a in stamp.rollup}
     partial_keys: set[str] = set()
@@ -3615,7 +3609,7 @@ def _side_facts(
         held_spans=frozenset(
             canon_node(span)
             for span in held_region_spans(datasource)
-            if span not in held_ex
+            if span not in held
         ),
         filters=tuple(applied_atoms(datasource)),
         leaves=leaf_tables(datasource),
@@ -4635,11 +4629,6 @@ def get_node_joins(
     types the joins; it never chooses a key."""
     scope = scope or SpanScope()
     keyspace = scope.keyspace
-    if __import__("os").environ.get("CENSUS"):
-        with open(__import__("os").environ["CENSUS"] + str(__import__("os").getpid()), "a") as _f:
-            _f.write(
-                f"{len(scope.absent - scope.held)} {len(scope.absent & scope.held)} {len(scope.held)} {len(datasources)}\n"
-            )
 
     # each pseudonym class is one graph node, named by a source's own output
     canonical = environment.address_roots(
@@ -4663,7 +4652,7 @@ def get_node_joins(
         ds_node = f"ds~{datasource.identifier}"
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, scope
+            datasource, environment, canon_node, host_canon, scope.held
         )
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
@@ -4772,14 +4761,7 @@ def get_node_joins(
         demanded_domains=frozenset(
             canon_node(a) for a in set(demanded_domains) - scope.unextended
         ),
-        extent_free_keys=frozenset(
-            canon_node(a)
-            for a in (
-                scope.held
-                if "keys" in __import__("os").environ.get("XP", "")
-                else scope.extent_free
-            )
-        ),
+        extent_free_keys=frozenset(canon_node(a) for a in scope.held | scope.absent),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),
