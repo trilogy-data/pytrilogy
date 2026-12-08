@@ -3982,9 +3982,9 @@ def _joined_within(
 
 def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
     """`rows` are a merge's past filters and groups (`_merged_rows`) that
-    FULL-joined `side` on the coalesced `key`, or RIGHT-joined it as the
-    preserved side: every `side` row reached the merge, so one `rows` lacks
-    was filtered away there. Joined back to `rows` on the key, `side` is a lookup; preserved, it padded the rows a WHERE
+    FULL-joined `side` on the coalesced `key`: every `side` row reached the
+    merge, so one `rows` lacks was filtered away there. Joined back to `rows`
+    on the key, `side` is a lookup; preserved, it padded the rows a WHERE
     gate rejected back in (`Rowsets.joined_rows_read_once`)."""
     merge = _merged_rows(carries.nodes[rows])
     if merge is None:
@@ -3996,13 +3996,9 @@ def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
         return False
     return any(
         isinstance(join, Join)
-        and (
-            join.join_type == JoinType.FULL
-            and target
-            in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
-            or join.join_type == JoinType.RIGHT_OUTER
-            and target == join.right.identifier
-        )
+        and join.join_type == JoinType.FULL
+        and target
+        in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
         for join in merge.joins
     )
 
