@@ -326,6 +326,12 @@ election, not the padded fallback.
      the group does not extend, for either reason, binds as fully as the
      read needs: one promotion (`declined`), and the `partial_ok` channel
      and `JoinFacts.unextended_keys` are gone.
+   - **Seam 79 moved the carriers' own span marks onto `declined`.** The
+     merge's partial marks, the rowset's handed-over regions and the
+     solid-slice test read it, and join typing reads the merge's scope.
+     What still reads `extent_free` alone is the four places a group reads
+     another group's rows (`carries`, `_side_facts`' held spans and
+     inherited padding, `JoinFacts.extent_free_keys`), each load-bearing.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -5919,6 +5925,96 @@ election, not the padded fallback.
         regroups a scan finer than the request. The rest are column order.
       - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
       - Fuzzer: 540/540.
+
+79. **The merge's marks and the rowset boundary read declined spans as one
+    set, and join typing reads the scope (landed; seam 1's twenty-fifth
+    measured slice, the carriers' first).**
+    - **The premise.** Seam 78 made source search read `SpanScope.declined`
+      (`extent_free | unextended`). The carriers below it still read
+      `extent_free` alone, on seam 78's reading that an undemanded region has
+      no rows held elsewhere. That holds for what an extension row *carries*,
+      but a carrier also marks the span itself, and source search now
+      promotes a fact's `~` column on an undemanded span as it does on an
+      owned one. So every remaining group-level read of `extent_free` was
+      ablated alone, and then in turn moved to `declined`, over the 128 test
+      files naming extents, regions, aircraft or the dimension-chain laws
+      (10,709 tests, `-n 4`, about four minutes a run). A control run of the
+      unchanged tree moved 19 keys in 5 files (`test_padded_null_pairing`,
+      `test_unmodelled_regions`, `test_duckdb_partial_key_assembly`,
+      `test_ingest`, `test_mocking`: order only). Those 5 are the noise floor
+      below.
+    - **Landed (each alone, and together, beyond the noise: 0 plans, rows
+      green).**
+      - The merge's partial marks read `declined`
+        (`MergeNode._declined_partials`, was `_extent_free_partials`). A
+        merge that does not extend an undemanded span holds only the
+        members its facts bound, as it does for a span another group owns.
+      - The rowset boundary hands over the regions of `declined`, the same
+        set it plans its body without. Its two reads (the body spans and the
+        handed-over handles) are one list of regions, and
+        `RowsetWitness.body_spans_of` is gone.
+      - An absent reader's solid-slice test reads `declined`
+        (`absent - asked.scope.declined`).
+      - `SideFacts.span_bindings` reads the side's partial marks alone. The
+        `extent_free` term restated them: `_bound_alike` is only asked of a
+        key both sides mark partial.
+      - The merge no longer filters its extent-free marks by
+        `unfiltered_partials` (the consumer proofs' mask). Only a FULL
+        join's operand order moved.
+      - `get_node_joins` takes the merge's `SpanScope` (`scope=`) in place
+        of `extent_free_spans=` and `keyspace=`, and subtracts the
+        undemanded spans from the demanded domains itself, so join typing
+        reads one routing object. `SpanScope.held_on` is renamed `carries`:
+        `Keyspace.held_on` means something else (a value present on a
+        region's row).
+    - **Measured and kept.**
+      - `carries` on `extent_free - absent`: without the `absent` term, 2
+        failures (`test_a_declined_span_carries_what_its_region_holds_unless_absence_declined_it`,
+        `test_a_narrowed_merge_lets_its_consumer_narrow_the_merge_it_joins`).
+        On `declined - absent` (an undemanded region's padding carries what
+        its rows hold): rows green, but 6 dimension-chain plans turn an INNER
+        join FULL and grow by a coalesce; 12 shrink by a few characters.
+      - The rowset's carried handles (`carries`, against membership in the
+        handed-over spans alone): 2 failures (`test_unsold_item_counts_no_lines`).
+      - `_slice_scope`'s `absent` union: 2 failures.
+      - `_declined_partials`' preserved complete binder (a side the joins
+        preserve binding the span whole holds every member): rows green, 180
+        plans move, 96 larger (INNER joins go LEFT, `test_rule_soundness_laws`).
+        Its first test (some side binds the span partially): 6 plans grow.
+      - `_side_facts`' padding clearing on `declined`: rows green, mixed
+        (3 plans lose two joins, 3 grow: an INNER goes RIGHT, a FULL INNER).
+        Together with `carries` on `declined`, the same 3 shrink and the same
+        6 grow.
+      - `_side_facts`' held-span exclusion on `declined`: 17 row failures
+        (the dimension-chain laws, the lone-source pin), seam 77's number.
+        Passing `declined` as join typing's extent-free keys fails the same
+        17, through this exclusion.
+      - `JoinFacts.extent_free_keys` dropped (the demanded domains alone):
+        372 failures.
+    - **What is left reading `extent_free`.** `SpanScope.carries`,
+      `_side_facts` (held spans, inherited padding) and
+      `JoinFacts.extent_free_keys`, plus the scope builders and
+      `_slice_scope`. Each is load-bearing alone above. They are the four
+      places a group reads "another group holds these rows"; everything that
+      only means "this group does not extend the span" now reads `declined`.
+    - **Gate.**
+      - Extent files (128 files, 10,709 tests): green, and the landed set
+        together moves only the control's noise plus one FULL join's
+        operand order (`test_an_unflown_tail_adds_no_flight_values[68]`).
+      - Suite: 61,431 passed (`main` 61,430, with the one new pin); the 17
+        failures are `main`'s credential-bound BigQuery, Snowflake and GCS
+        tests.
+      - Suite capture against `main`: `-n 4` moves 490 keys. The 23 moved
+        files outside the README's known movers, re-captured single-process
+        on both trees (9,797 statements), move 7 keys, none in CTEs, joins or
+        length: the FULL operand order above, and column order or temp names
+        (`test_fixed_value_lifecycle_laws`, `test_duckdb_validate`, the
+        BigQuery and GCS temp tables).
+      - Corpus (208 statements, the tpc-ds aggregates included): 0 moved.
+      - Fuzzer: 540/540.
+      - `test_an_undemanded_span_carries_only_itself` pins the asymmetry: a
+        declined span is marked itself, but what an undemanded region's row
+        carries is not.
 
 ## Gate used
 

@@ -154,14 +154,14 @@ def test_a_declined_span_carries_what_its_region_holds_unless_absence_declined_i
         keys_by_address={"model_name": frozenset({"model_code"})},
     )
     held = SpanScope(keyspace=keyspace, extent_free=frozenset({"model_code"}))
-    assert held.held_on("model_name", {"model_code"})
+    assert held.carries("model_name", {"model_code"})
     absent = SpanScope(
         keyspace=keyspace,
         extent_free=frozenset({"model_code"}),
         absent=frozenset({"model_code"}),
     )
-    assert absent.held_on("model_code", {"model_code"})
-    assert not absent.held_on("model_name", {"model_code"})
+    assert absent.carries("model_code", {"model_code"})
+    assert not absent.carries("model_name", {"model_code"})
 
 
 def test_a_slice_declines_its_absent_spans_as_absent():
@@ -169,3 +169,19 @@ def test_a_slice_declines_its_absent_spans_as_absent():
     scope = _slice_scope(parent, frozenset({"model_code"}))
     assert scope.extent_free == {"tail_num", "model_code"}
     assert scope.absent == {"model_code"}
+
+
+def test_an_undemanded_span_carries_only_itself():
+    region = Region(
+        present=frozenset({"model_code"}),
+        spans=frozenset({"model_code"}),
+        reach=frozenset({"model_code"}),
+    )
+    keyspace = Keyspace(
+        regions=(Region(present=frozenset({"model_code", "id"})), region),
+        keys_by_address={"model_name": frozenset({"model_code"})},
+    )
+    scope = SpanScope(keyspace=keyspace, unextended=frozenset({"model_code"}))
+    assert scope.declined == {"model_code"}
+    assert scope.carries("model_code", scope.declined)
+    assert not scope.carries("model_name", scope.declined)

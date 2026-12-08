@@ -158,13 +158,15 @@ class SpanScope:
         """Spans this group does not extend: another group owns them, or
         nothing in the statement demands their regions. Join typing anchors
         the side referencing one, and source search reads a fact's `~` column
-        on one as a full binding."""
+        on one as a full binding; a merge, and a rowset boundary handing a
+        region over, mark what they hold of one partial (`carries`)."""
         return self.extent_free | self.unextended
 
-    def held_on(self, address: str, spans: set[str] | frozenset[str]) -> bool:
+    def carries(self, address: str, spans: set[str] | frozenset[str]) -> bool:
         """`address` is one of `spans`, or an extension row of a region held
-        elsewhere for one of them carries it: every span this group declines
-        but those its own absence declines."""
+        elsewhere for one of them carries it: every span another group owns
+        but those this group's own absence declines. A region nothing demands
+        has no rows held elsewhere, and its padding carries nothing."""
         held = spans & (self.extent_free - self.absent)
         return address in spans or any(
             r.spans & held and self.keyspace.carried_on(address, r)

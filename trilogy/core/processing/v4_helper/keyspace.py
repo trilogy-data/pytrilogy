@@ -208,10 +208,6 @@ class RowsetWitness:
         """The extension regions `spans` covers."""
         return [r for r in self.regions if r.spans and r.spans <= spans]
 
-    def body_spans_of(self, spans: frozenset[str]) -> frozenset[str]:
-        """The body's spelling of every region `spans` covers."""
-        return frozenset().union(*(r.body_spans for r in self.regions_within(spans)))
-
 
 def rowset_witness(
     name: str,

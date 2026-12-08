@@ -178,14 +178,19 @@ group reads only because the group is there (seam 61): elsewhere the join's
 own padding already shows the members, and no reader groups it.
 
 Declining to extend narrows the branch, and it has to say so: the merge marks
-every suppressed span it holds a `~` binding for as PARTIAL
-(`MergeNode._extent_free_partials`). That is what makes the assembly above
-preserve the owner instead of INNER-joining it against a branch that no longer
-pads itself to the full domain. What an extension row of the span's region
-carries is marked with it wherever another group holds those rows: every
-span the merge declines but those its own grouping's absence declines
-(`SpanScope.absent`, `absent_spans`), whose extension rows nobody holds for
-it. The keyspace says which columns ride a span (`Keyspace.carried_on`), and
+every declined span it holds a `~` binding for as PARTIAL
+(`MergeNode._declined_partials`), whether another group owns it or nothing
+demands its region (seam 79 of the audit). That is what makes the assembly
+above preserve the owner instead of INNER-joining it against a branch that no
+longer pads itself to the full domain. A rowset boundary does the same for
+the regions it hands over, read off the same declined set as the spans its
+body is planned without. What an extension row of the span's region carries
+is marked with it only where another group holds those rows
+(`SpanScope.carries`): every span another group owns but those the group's
+own grouping's absence declines (`SpanScope.absent`, `absent_spans`), whose
+extension rows nobody holds for it. A region nothing demands has no such
+rows; marking what it carries too keeps the same rows but types six
+dimension-chain joins FULL where they were INNER (seam 79). The keyspace says which columns ride a span (`Keyspace.carried_on`), and
 nothing about the carried marks reads the election (seams 68 and 70 of the
 audit). Past the merge, nothing reads the routing
 itself: seam 67 of the audit deleted the extent-free reads of the

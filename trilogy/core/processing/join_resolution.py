@@ -37,6 +37,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
+    SpanScope,
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
@@ -3617,9 +3618,8 @@ def _side_facts(
         row_tables=_row_tables(datasource),
         total_of=_total_input(datasource),
         span_bindings={
-            canon_node(address): partial_binding_sources(datasource, address)
-            for address in extent_free_spans
-            | {c.address for c in datasource.partial_concepts}
+            canon_node(c.address): partial_binding_sources(datasource, c.address)
+            for c in datasource.partial_concepts
         },
     )
     return facts, concepts
@@ -4610,8 +4610,7 @@ def get_node_joins(
     environment: BuildEnvironment,
     host_grain: set[str] | None = None,
     demanded_domains: Collection[str] = frozenset(),
-    extent_free_spans: frozenset[str] = frozenset(),
-    keyspace: Keyspace | None = None,
+    scope: SpanScope | None = None,
     *,
     planned_pairs: Mapping[frozenset[str], frozenset[str]],
     side_ranks: Mapping[str, int] | None = None,
@@ -4619,8 +4618,10 @@ def get_node_joins(
     applied: Sequence[BoolExpr] = (),
     consumer_applied: Sequence[BoolExpr] = (),
 ) -> list[SourceJoin]:
-    """`keyspace` is the plan's, for the spans it can pad for, the spellings a
-    rowset body pads them under and its region partition. `planned_pairs` is
+    """`scope` is the merge's `~` routing: its keyspace (the spans the plan
+    can pad for, the spellings a rowset body pads them under, its region
+    partition), the spans another group owns and those of regions nothing
+    demands, which leave the demanded domains. `planned_pairs` is
     the merge's join plan pair by pair of sides (by datasource identifier):
     two sides pair only on what the plan pairs them on, and a column two sides
     merely share is no key. `side_ranks` is each side's place in the plan's
@@ -4628,7 +4629,8 @@ def get_node_joins(
     (`_stated_order`). `seed` is the side the walk
     starts from when the merge's rows are that side's. Resolve orders and
     types the joins; it never chooses a key."""
-    keyspace = keyspace or Keyspace()
+    scope = scope or SpanScope()
+    keyspace = scope.keyspace
 
     # each pseudonym class is one graph node, named by a source's own output
     canonical = environment.address_roots(
@@ -4652,7 +4654,7 @@ def get_node_joins(
         ds_node = f"ds~{datasource.identifier}"
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, extent_free_spans
+            datasource, environment, canon_node, host_canon, scope.extent_free
         )
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
@@ -4756,8 +4758,12 @@ def get_node_joins(
         region_partition=tuple(
             frozenset(canon_node(span) for span in spans) for spans in keyspace.families
         ),
-        demanded_domains=frozenset(canon_node(a) for a in demanded_domains),
-        extent_free_keys=frozenset(canon_node(a) for a in extent_free_spans),
+        # a visible dim attribute licenses its key only when the STATEMENT
+        # demands that region: `name` under `label` does not
+        demanded_domains=frozenset(
+            canon_node(a) for a in set(demanded_domains) - scope.unextended
+        ),
+        extent_free_keys=frozenset(canon_node(a) for a in scope.extent_free),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),

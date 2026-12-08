@@ -92,6 +92,11 @@ search half: a fact's `~` column on a span the group does not extend
 (`SpanScope.declined`) is one promotion, so the search's `partial_ok`
 channel for undemanded spans is gone, and join typing reads the demanded
 domains alone for them (`JoinFacts.unextended_keys` is gone).
+Seam 79 moved what only means "this group does not extend the span" onto
+`declined` below source search too: the merge's partial marks
+(`_declined_partials`), the rowset boundary's handed-over regions (one list,
+the same as its body's) and the solid-slice test. Join typing takes the
+merge's `SpanScope` whole. No plan moved.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -448,10 +453,19 @@ What seam 1 needs next:
   merge's demanded domains already leave out `unextended`, which retired
   `JoinFacts.unextended_keys`. Measured there and load-bearing: dropping
   `_complete_partial_requested`'s `declined` filter (45 row failures) and
-  the merge's `demanded_domains -= unextended` (25). What reads
-  `extent_free` alone now is the carriers of another group's rows
-  (`MergeNode._extent_free_partials`, the rowset's handed-over handles,
-  `held_on`, `_side_facts`), which `unextended` must not join.
+  the undemanded spans' removal from the demanded domains (25). Seam 79
+  found the carriers' own span marks were not another group's rows: the
+  merge's partial marks and the rowset's handed-over regions read
+  `declined` with no plan moved. What reads `extent_free` alone now is
+  where a group reads another group's rows: `SpanScope.carries` (was
+  `held_on`), `_side_facts`' held spans and inherited padding, and
+  `JoinFacts.extent_free_keys`. Seam 79's map, each alone: `carries` or the
+  padding on `declined` keeps rows but types 6 dimension-chain joins FULL
+  where they were INNER (3 others lose two joins); the held spans on
+  `declined` fail 17 rows; dropping `extent_free_keys` fails 372. So the
+  next cut is not another `declined` read: it is giving "the rows another
+  group holds" a carrier of its own (the region's rows as a source the
+  merge joins), which is the redesign seam 73 named.
 
 The history, seam 55 on (whole suite, laws included):
 

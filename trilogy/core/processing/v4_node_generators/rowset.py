@@ -230,25 +230,17 @@ def resolve_rowset(
     # of that statement, and a body extending them would hand them up as a
     # row source): the body is planned for it without those regions' rows,
     # in its spelling.
+    # The same regions in this plan's spelling are handed over: the boundary
+    # holds their members only where the solid rows bound them, and what a
+    # region held elsewhere carries likewise (`MergeNode._declined_partials`).
     witness = history.read_rowset_witness(lineage.rowset.name)
-    owned = (
-        witness.body_spans_of(environment.span_scope.declined)
+    handed = (
+        witness.regions_within(environment.span_scope.declined)
         if witness is not None
-        else frozenset()
+        else []
     )
-    # the spans handed over, in this plan's spelling: this boundary holds
-    # their members only where the solid rows bound them, and what the
-    # region carries likewise (`MergeNode._extent_free_partials`)
-    owned_handles: frozenset[str] = (
-        frozenset().union(
-            *(
-                r.spans
-                for r in witness.regions_within(environment.span_scope.extent_free)
-            )
-        )
-        if witness is not None
-        else frozenset()
-    )
+    owned = frozenset().union(*(r.body_spans for r in handed))
+    owned_handles: frozenset[str] = frozenset().union(*(r.spans for r in handed))
     plan = plan_nested_select(
         select,
         history,
@@ -463,7 +455,7 @@ def resolve_rowset(
             h
             for h in handles
             if h not in scoped_partial
-            and environment.span_scope.held_on(h.address, owned_handles)
+            and environment.span_scope.carries(h.address, owned_handles)
         )
     # nullability propagates by ADDRESS between nodes, but a rowset handle is a
     # new address wrapping its body content; map through the BuildRowsetItem
