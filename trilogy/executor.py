@@ -547,8 +547,10 @@ class Executor:
             and isinstance(self.config, DuckDBConfig)
             and self.config.python_datasource_transport == PythonDatasourceTransport.VGI
         ):
-            installed = loaded_vgi_version(self.connection, "installed")
-            self._execute_setup_ddl(vgi_setup_sql(installed))
+            # Checked under the lock, or two cold executors both FORCE INSTALL.
+            with _DUCKDB_SETUP_LOCK:
+                installed = loaded_vgi_version(self.connection, "installed")
+                self._execute_setup_ddl(vgi_setup_sql(installed))
             return
         self._execute_setup_ddl(
             get_python_datasource_setup_sql(

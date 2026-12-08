@@ -246,3 +246,48 @@ def test_extension_setup_is_serialized_across_executors(tmp_path):
     for e in executors:
         e.close()
     assert peak == 1
+
+
+def test_cold_vgi_setup_installs_once_and_loads_per_connection(tmp_path):
+    """The installed-version check must share the write's lock, or every cold
+    executor sees no build and FORCE INSTALLs it again."""
+    import concurrent.futures
+    import time
+    from unittest.mock import patch
+
+    from trilogy.dialect.duckdb import VGI_EXTENSION_VERSION
+    from trilogy.executor import Executor
+
+    installed: list[str] = []
+    executed: list[str] = []
+
+    def fake_installed(connection, state="loaded"):
+        return installed[0] if installed else None
+
+    def fake_setup(self, sql, *args, **kwargs):
+        executed.append(sql)
+        if "FORCE INSTALL" in sql:
+            time.sleep(0.02)
+            installed.append(VGI_EXTENSION_VERSION)
+
+    executors = [
+        Dialects.DUCK_DB.default_executor(
+            environment=Environment(working_path=tmp_path)
+        )
+        for _ in range(4)
+    ]
+    for e in executors:
+        e.config = DuckDBConfig(
+            enable_python_datasources=True, python_datasource_transport="vgi"
+        )
+    with (
+        patch("trilogy.dialect.duckdb.loaded_vgi_version", fake_installed),
+        patch.object(Executor, "execute_raw_sql", fake_setup),
+        concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool,
+    ):
+        for f in [pool.submit(e._setup_duckdb_python_datasources) for e in executors]:
+            f.result()
+    for e in executors:
+        e.close()
+    assert sum("FORCE INSTALL" in sql for sql in executed) == 1
+    assert sum(sql.count("LOAD vgi;") for sql in executed) == 4
