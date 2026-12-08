@@ -111,6 +111,13 @@ span map the cover reads). The holders are the region domains alone. A
 domain's span is not also met for a region without a domain
 (`padded_elsewhere` is gone), and a span only lookups expose is not elected
 (`ExtentOwnership.unpadded` is gone). No plan moved.
+Seam 82 found the leaves without their `DomainKind`: a span whose copies
+meet at an exposer reading no other has one group padding it, and where its
+region has rows of its own that lone source holds them as a domain does.
+Leaves are holders (`ExtentOwnership.leaves`, `_region_leaves` and the
+election's `bucketless` argument are gone), a RELATION or PADDED region's
+lone source included. The sinks are the completions and the copies two
+sources pad.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -454,7 +461,7 @@ What seam 1 needs next:
   own grouping's absence declines (`SpanScope.absent`). What the election
   still feeds the merge is the extent-free set itself (`suppressed_for`),
   and since seam 72 that is a rule over the owner's kind, not a stored set:
-  a holder (a domain; a leaf until seam 81) and its readers extend, a sink (completion join
+  a holder (a domain, or since seam 82 a leaf) and its readers extend, a sink (completion join
   or meet) and its feeders do. A span with both (`padded_elsewhere`:
   `order_id`, the customer domain's span and the key `returns` completes
   `lines` on) now says so, two owners on one key, rather than a sink the
@@ -493,9 +500,18 @@ What seam 1 needs next:
   set the merge reads, and that is the election and `region_domains`.
   Seam 81 did that for the two bucketless kinds whose rows one group
   already holds: the ROW_STREAM and BOUNDARY leaves route nothing, and the
-  cover reads them (`ExtentOwnership.leaves`). An OWN domain is next: it is
-  a ROOT leaf already, but its spans are still held from every group off
-  its line, and that fails 157 tests without.
+  cover reads them (`ExtentOwnership.leaves`). An OWN domain is a ROOT leaf
+  already, and its holding is what a leaf's is: its spans held from every
+  group off its line (157 failures without), which seam 81 measured free
+  for a bucketless leaf. Seam 82 therefore went the other way: a leaf is a
+  holder, found as the lone source the meet names for a region with rows of
+  its own, so every group holding a region's rows is routed one way. What
+  is left of the election is the sinks: completion-kept and base-region
+  completion spans (a complete source's rows, so a lookup reading the
+  stream must hold them, or it completes its partial source again), and
+  the copies two sources pad (dropping the meet there loses a row:
+  `TWO_REGIONS`' padded bucket pairs with the value-NULL bucket's sum).
+  The next cut is that multi-source meet.
 
 The history, seam 55 on (whole suite, laws included):
 
@@ -699,6 +715,12 @@ What is left of seam 1:
   domain since seam 65), so the exclusion that kept it from `_region_leaves`
   is gone. Applied now, seam 63's first cut (the leaf owning the span too)
   moves no plan.
+
+  Closed by seam 82: the leaf is the meet that reads no other exposer, for a
+  region with rows of its own, not the group a bucketless `DomainKind`
+  names. That is the same group for ROW_STREAM and BOUNDARY, and also the
+  lone source of a RELATION or PADDED region; a RELATION whose copies meet
+  past every source stays sunk.
 
 ## Closed: do not re-chase
 
