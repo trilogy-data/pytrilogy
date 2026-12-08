@@ -4,11 +4,10 @@
 - Twin regions (two live regions kept apart by the same spans) share one
   domain: it is built from the spans' dimension and holds both kinds of row,
   so neither twin is a region without a domain padded elsewhere.
-- A domain's span padded elsewhere is owned where its other sources' copies
-  meet. Its one other source, the row stream, is its own meet: it pads, and
-  the per-flight aggregate's input below it pads only as a reader of the
-  domain. Where the region that span keeps apart carries a shown value
-  (seam 75), it has a domain of its own and nothing is met."""
+- A domain's span is padded by the domain alone, even where it also keeps a
+  region without a domain apart (seam 81): that region's rows are the
+  domain's. Where it carries a shown value (seam 75), it has a domain of its
+  own."""
 
 import pytest
 
@@ -69,26 +68,21 @@ def test_twin_regions_share_their_domain(monkeypatch: pytest.MonkeyPatch):
     assert span not in ownership.extends(_row_stream(attrs), graph)
 
 
-def test_a_lone_source_owns_the_span_it_pads(monkeypatch: pytest.MonkeyPatch):
+def test_a_domain_span_is_padded_by_its_domain_alone(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """`tail_num` is the domain's span, and also keeps unflown aircraft
-    (`{aircraft_id, model_code}`, no domain) apart. Beside the domain, the
-    row stream is the span's one other source, so it owns the span; the
-    `group(seats) by id` between it and the per-flight aggregate's input
-    pairs on solid keys."""
+    (`{aircraft_id, model_code}`, no domain) apart. That region carries no
+    shown value, so the domain's rows are its rows too: the span is not also
+    met, and neither the row stream nor the `group(seats) by id` reading it
+    pads a copy."""
     ownership, graph, attrs, _ = _elect(79, monkeypatch)
     span = "local.tail_num"
-    assert span in ownership.sinks
-    stream = _row_stream(attrs)
-    assert span in ownership.extends(stream, graph)
-    (regroup,) = [
-        g
-        for g, a in attrs.items()
-        if g in graph
-        and span in a.output_concepts
-        and stream in nx.ancestors(graph, g)
-        and span not in a.members
-    ]
-    assert span not in ownership.extends(regroup, graph)
+    assert span in ownership.holders
+    assert span not in ownership.sinks
+    for gid, a in attrs.items():
+        if gid in graph and span in a.output_concepts and not a.extent_spans:
+            assert span not in ownership.extends(gid, graph)
 
 
 def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(

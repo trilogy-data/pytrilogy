@@ -487,7 +487,7 @@ def elect_cover(
         readers = [g for g in candidates if owner in nx.ancestors(group_graph, g)]
         if owner in candidates and not readers:
             winner = owner
-        elif owner in ownership.leaves and readers:
+        elif addr in ownership.leaves and readers:
             winner = readers[0]
         per_group[winner].append(concept)
     per_group = _keys_off_one_tuple(

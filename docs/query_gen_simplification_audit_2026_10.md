@@ -338,6 +338,11 @@ election, not the padded fallback.
      or absent on the group's grouping). `extent_free`, `absent` and
      `owned` are gone, and the four read `held`. What is left of seam 1 is
      the region's held rows as a leaf the merge joins, not a set it reads.
+   - **Seam 81 made the bucketless regions leaves.** The row stream or
+     boundary holding a ROW_STREAM or BOUNDARY region's rows is a leaf the
+     cover reads, and nothing routes its spans; the region domains are the
+     only holders. `padded_elsewhere` and the unpadded spans go. An OWN
+     domain's holding and the sinks still route (each fails rows alone).
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6086,6 +6091,74 @@ election, not the padded fallback.
         re-captured single-process on both trees (6,686 statements), move 0.
       - Corpus (204 statements): 0 moved.
       - Fuzzer: 540/540.
+
+81. **A bucketless region is a leaf, not a routed span; the holders are the
+    region domains (landed; seam 1's twenty-seventh measured slice, the
+    election's first since seam 76).**
+    - **The premise.** Seam 80 left the held rows as a span set every merge
+      reads (`SpanScope.held`, fed by `ExtentOwnership.suppressed_for`) and
+      named the redesign: the held rows as a leaf the merge joins. Seams 77
+      to 80 changed what a declined span means (a full binding in source
+      search, typed by what the merge holds), so the election's terms seam
+      73 mapped were re-ablated first.
+    - **Census.** An ownership census over the whole suite (61,447 passed)
+      read 5,375 elections in 111 test files: 3,282 with a region-domain
+      holder, 102 with a leaf holder (ROW_STREAM or BOUNDARY), 1,813 with a
+      sink, 41 with a span both held and met (`padded_elsewhere`), 49 with
+      an unpadded span, 341 with an unowned one. Those 111 files plus
+      `tests/core/processing` and `tests/generators` are the extent set
+      below (8,880 tests).
+    - **Measured (each alone over the extent set, against `main`, whose
+      noise is order-only: gcat's `test_environment` and
+      `test_rank_beside_partial_merge`).**
+      - A leaf's spans held from the groups off its line (`suppressed_for`
+        less the leaves'): 0 failures, 0 plans.
+      - The leaves out of the election (their spans elected and met): the
+        3 unit pins of the leaf rule, and one rowset plan grows a CTE and a
+        join (`test_rowset_matches_direct_on_two_families[rowset_query3]`).
+        The growth is the cover's alone: dropping its leaf branch
+        (`final_cover.elect_cover`) moves the same plan.
+      - The cover's leaf branch for every holder (a domain's reader stands
+        in for the domain): rows green, 2 plans grow a CTE, 2 lose two
+        joins. Not landed.
+      - `padded_elsewhere` dropped (a domain's span is never also met): 1
+        unit pin (`test_a_lone_source_owns_the_span_it_pads`), 0 plans.
+        Seam 70's re-ablation had lost the unordered customer's row here;
+        seams 77 to 80 typed that join by what the merge holds.
+      - The unpadded spans held from no group: 0 failures, 0 plans.
+      - `_without_completion_lookups` dropped: 2 pins, 54 plans grow.
+      - The sinks held from no group (every branch pads a met span): 1 row
+        failure (`test_a_lookup_does_not_own_a_completion_kept_span`), 52
+        plans grow and 58 shrink.
+      - A region domain's spans held from no group: 157 failures.
+      - `filtered_beside`: 10 row failures; `fed_gate`: 5 (pins and a
+        domain-kind law); `evaluated_over_region`'s `zero_on_empty`: 12;
+        `restated_over_region`'s unfed narrowing: 4 row failures;
+        `_slice_scope` (the reader's slice sourced under its parent's
+        scope): 11; `_absent_witness_spans`: 9. Each also moves plans both
+        ways. Seam 73's verdict on them stands.
+    - **The rule.** A region domain is the only holder: it holds every
+      region its spans keep apart, a region without a domain included. The
+      group a bucketless domain names (`_region_leaves`) is a leaf
+      (`ExtentOwnership.leaves`, span to group): its rows reach its readers
+      as any source's do, so its spans are neither elected nor declined,
+      and the cover reads them off the leaf or a reader of it. A span only
+      lookups expose is not elected. Deleted: `padded_elsewhere`,
+      `ExtentOwnership.unpadded`, `_meet`'s domain exclusion, and the leaf
+      holders. Holders, sinks and leaves are disjoint, so `owner` reads one
+      map each.
+    - **What is left of seam 1.** The leaves are the end state for two of
+      the five region kinds. The other three route: an OWN domain's spans
+      are held from every group off its line (157 failures without), and a
+      RELATION, PADDED or completion-kept span is met (sinks; 110 plans
+      move without). The next cut is a domain as a leaf: what its holding
+      does that its join back does not, which the 157 failures say is not
+      nothing. Most are `test_derived_key_domain`'s row laws (a derivation
+      below an aggregate, a padded NULL beside the value NULL, a completion
+      beside the domain on its span): a group off the domain's line pads
+      its own copy, and a value derived on it reads padded rows. The rest
+      are thelook plan-size pins and join-narrowing proofs.
+    - **Gate.** See the PR.
 
 ## Gate used
 

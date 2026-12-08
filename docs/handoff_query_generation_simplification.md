@@ -104,6 +104,13 @@ the span's region is this scope's to make: nothing demands it, or the
 group's grouping is absent on it). `extent_free`, `absent` and `owned` are
 gone; the carriers (`carries`, `_side_facts`, `JoinFacts.held_keys`) read
 `held`, and absence types joins as an undemanded region does. No plan moved.
+Seam 81 made the first region kinds leaves rather than routed spans: the
+group a ROW_STREAM or BOUNDARY region names holds its rows as any source
+does, so the election routes nothing for it (`ExtentOwnership.leaves` is a
+span map the cover reads). The holders are the region domains alone. A
+domain's span is not also met for a region without a domain
+(`padded_elsewhere` is gone), and a span only lookups expose is not elected
+(`ExtentOwnership.unpadded` is gone). No plan moved.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -424,13 +431,18 @@ What seam 1 needs next:
     and an absent reader's solid-slice test (`absent - asked.scope.extent_free`,
     68 plans both ways, seam 72). `QueryDatasource.extent_free_spans` is
     gone (seam 72: a preserving join is identity on its own);
-  - `padded_elsewhere` and `_without_completion_lookups` in the election;
+  - `_without_completion_lookups` in the election (54 plans grow without
+    it, seam 81; `padded_elsewhere` and the unpadded spans are gone);
   - every `region_reads` term (`filtered_beside`, `fed_gate`, the held and
     `zero_on_empty` terms of `evaluated_over_region`, the unfed narrowing
     of `restated_over_region`).
 
-  Seam 73's map (each alone, after seam 72) is the current one; read it
-  before re-ablating any of these. Its two plan-size leads are closed
+  Seam 81 re-took the map after seams 77 to 80 (audit, seam 81): every
+  `region_reads` term, `_slice_scope` and `_absent_witness_spans` still
+  fails rows alone, an OWN domain's holding fails 157 tests, and the
+  sinks' holding fails a row and moves 110 plans. Seam 73's map (each
+  alone, after seam 72) holds for the rest; read both before re-ablating
+  any of these. Its two plan-size leads are closed
   (seam 74): select-merge's promotion saved CTEs only through a stale set
   feeder pushdown left behind (fixed); with that gone, dropping it grows
   10 statements and shrinks 2. `_side_facts`' clearing of inherited
@@ -442,12 +454,13 @@ What seam 1 needs next:
   own grouping's absence declines (`SpanScope.absent`). What the election
   still feeds the merge is the extent-free set itself (`suppressed_for`),
   and since seam 72 that is a rule over the owner's kind, not a stored set:
-  a holder (domain or leaf) and its readers extend, a sink (completion join
+  a holder (a domain; a leaf until seam 81) and its readers extend, a sink (completion join
   or meet) and its feeders do. A span with both (`padded_elsewhere`:
   `order_id`, the customer domain's span and the key `returns` completes
   `lines` on) now says so, two owners on one key, rather than a sink the
-  holder overwrote. Dropping that term still loses the unordered
-  customer's row (seam 70's re-ablation). The next cut is the merge side:
+  holder overwrote. Dropping that term lost the unordered customer's row
+  at seam 70; after seams 77 to 80 it moves no plan, and seam 81 deleted
+  it. The next cut is the merge side:
   what `extent_free` decides in source search and join typing, each of
   which fails rows alone (seam 71's map), so it is a redesign of how a
   merge learns it is off the owner's line, not a deletion. Seam 77 took
@@ -478,6 +491,11 @@ What seam 1 needs next:
   the carrier seam 73 named; what is left of seam 1 is making the held rows
   a source the merge joins (the region domain as a leaf) rather than a span
   set the merge reads, and that is the election and `region_domains`.
+  Seam 81 did that for the two bucketless kinds whose rows one group
+  already holds: the ROW_STREAM and BOUNDARY leaves route nothing, and the
+  cover reads them (`ExtentOwnership.leaves`). An OWN domain is next: it is
+  a ROOT leaf already, but its spans are still held from every group off
+  its line, and that fails 157 tests without.
 
 The history, seam 55 on (whole suite, laws included):
 

@@ -14,22 +14,24 @@ discard one through a plain equality.
 A region with a domain group of its own is owned by that domain
 (`DomainKind.OWN`), which holds every region its spans keep apart: twins
 (`{model_code}` and `{model_code, tail_num}`, both `~[model_code]`) are one
-dimension's rows, read off one domain. One whose domain has no bucket is held
-by the group holding its rows: the row stream (ROW_STREAM) or the rowset
-boundary (BOUNDARY), whose readers extend as a domain's do (`_region_leaves`).
-Those are the holders. The rest are sinks. A lookup (a ROOT group only FINAL
-reads) never owns a completion-kept span (a partial source beside the one
-holding all its rows), and a span only lookups expose is padded nowhere
-(`ExtentOwnership.unpadded`): FINAL joins the partial source onto rows that
-already hold every member. Any other demanded span (a region whose domain
-names no group: RELATION, PADDED, none; a domain's span a region without one
-also needs; a completion-kept span) is owned where its sources meet (`_meet`):
-the first exposer that is or reads every ROOT exposer of the span, each of
-which pads its own copy of the region's rows. Where no one exposer is that
-meet (two row streams nothing reads together), the span has no owner and each
-branch pads it, as for a span no group exposes. Nothing is ranked. The cover consumes this result rather than re-deriving it, since a
-predicted election that diverges from the actual one leaves a contributor
-dangling at render time.
+dimension's rows, read off one domain, and so is a region without a domain
+the same span keeps apart. Those are the holders. One whose domain has no
+bucket is a leaf of the group holding its rows: the row stream (ROW_STREAM)
+or the rowset boundary (BOUNDARY) (`_region_leaves`). Its rows reach its
+readers as any source's do, so nothing is routed for it, and the cover reads
+its spans off it. Any other demanded span (a region whose domain names no
+group: RELATION, PADDED, none; a completion-kept span) is owned where its
+sources meet (`_meet`): the first exposer that is or reads every ROOT
+exposer of the span, each of which pads its own copy of the region's rows.
+A lookup (a ROOT group only FINAL reads) is not one of them for a
+completion-kept span (a partial source beside the one holding all its rows),
+and a span only lookups expose is not elected: FINAL joins the partial
+source onto rows that already hold every member. Where no one exposer is
+that meet (two row streams nothing reads together), the span has no owner
+and each branch pads it, as for a span no group exposes. Nothing is ranked.
+The cover consumes this result rather than re-deriving it, since a predicted
+election that diverges from the actual one leaves a contributor dangling at
+render time.
 """
 
 from __future__ import annotations
@@ -91,15 +93,6 @@ def elect_extent_owners(
             exposes[gid] = frozenset(owned)
     if not exposes:
         return ExtentOwnership()
-    # A region with a domain in one scope and a leaf in another would hold
-    # its rows in both, each holder's readers extending; none arises since
-    # twins share their domain.
-    leaves = _region_leaves(attrs, exposes, bucketless or {})
-    row_holders = [
-        *((gid, r) for gid, twins in domains.items() for r in twins),
-        *leaves,
-    ]
-
     reads = _exposer_reads(group_graph, exposes)
 
     # Only a span some group actually delivers can be routed. One nobody
@@ -107,46 +100,45 @@ def elect_extent_owners(
     # stays unmanaged and keeps per-branch padding, because suppressing what
     # has no owner deletes the extension rows outright.
     ownable: frozenset[str] = frozenset().union(*exposes.values())
-    # A region whose rows one group holds (its domain, or the group a
-    # bucketless domain names) is sourced there and nowhere else.
+    # A region with a domain is sourced there and nowhere else: the domain
+    # holds its rows, and only what reads it extends them.
     holders = {
-        span: gid for gid, region in row_holders for span in region.spans & ownable
+        span: gid
+        for gid, twins in domains.items()
+        for region in twins
+        for span in region.spans & ownable
     }
-    # A domain's span also pads elsewhere when a region without a domain
-    # needs it (`returns` completing `lines` on the key a dimension's
-    # extension is kept out by): that padding is elected like any other.
-    padded_elsewhere: frozenset[str] = frozenset().union(
-        *(
-            r.spans | r.live_completes
-            for r in keyspace.live_regions
-            if r not in {region for _, region in row_holders}
-        )
-    )
-    elected = ownable - (holders.keys() - padded_elsewhere)
+    # A bucketless region whose rows one group already holds (the row stream,
+    # or the rowset boundary that padded it) is a leaf: its rows reach
+    # whatever reads it as any source's do, so nothing is routed for it.
+    leaves = {
+        span: gid
+        for gid, region in _region_leaves(attrs, exposes, bucketless or {})
+        for span in region.spans & ownable
+    }
+    elected = ownable - holders.keys() - leaves.keys()
     # A lookup does not own a completion-kept span: its rows are the
     # complete source's, which the groups it is looked up from already hold.
+    # A span only lookups expose is not elected: FINAL joins the partial
+    # source onto rows that already hold every member.
     exposes = _without_completion_lookups(
         exposes, group_graph, attrs, keyspace.completion_kept_spans
     )
-    unpadded = elected - frozenset().union(*exposes.values())
-    elected -= unpadded
-    # Every span is owned where the copies its sources pad meet: those
+    elected &= frozenset().union(*exposes.values())
+    # Every other span is owned where the copies its sources pad meet: those
     # sources are the meet's ancestors and pad on the way, and every reader
     # past it pairs on solid keys. A completion-kept span's copies are the
-    # complete source's rows each source joins its partial one onto. A
-    # domain's span padded elsewhere meets among its other exposers, so it has
-    # a holder and a sink: the domain holds its own region's rows already. One
+    # complete source's rows each source joins its partial one onto. One
     # whose sources no exposer reads together has no owner.
     sinks = {
         span: owner
         for span in sorted(elected)
-        if (owner := _meet(span, exposes, reads, attrs, holders.get(span)))
+        if (owner := _meet(span, exposes, reads, attrs))
     }
     return ExtentOwnership(
         holders=holders,
         sinks=sinks,
-        unpadded=unpadded,
-        leaves=frozenset(gid for gid, _ in leaves),
+        leaves=leaves,
         unowned=elected - sinks.keys(),
     )
 
@@ -156,14 +148,13 @@ def _meet(
     exposes: dict[str, frozenset[str]],
     reads: dict[str, frozenset[str]],
     attrs: dict[str, GroupAttrs],
-    domain: str | None,
 ) -> str | None:
-    """The one exposer of `span` (other than its domain) where its sources'
+    """The one exposer of `span` where its sources'
     copies meet: it is or reads every ROOT exposer, and no other such exposer
     is upstream of it. Each source joining the span pads its own copy of the
     region's rows; they reach the meet once, and every reader past it is
     extent-free. A lone source is its own meet."""
-    exposers = {g for g, owned in exposes.items() if span in owned} - {domain}
+    exposers = {g for g, owned in exposes.items() if span in owned}
     sources = {g for g in exposers if attrs[g].derivation == Derivation.ROOT}
     meets = {g for g in exposers if sources <= reads[g] | {g}}
     first = [g for g in meets if not meets & reads[g]]
@@ -175,8 +166,7 @@ def _region_leaves(
     exposes: dict[str, frozenset[str]],
     bucketless: Mapping[Region, DomainKind],
 ) -> list[tuple[str, Region]]:
-    """The group holding each bucketless region domain's rows, which owns the
-    region's spans as a domain group does: the scope's row stream
+    """The group holding each bucketless region domain's rows: the scope's row stream
     (ROW_STREAM) or the rowset boundary whose body padded the region
     (BOUNDARY). A region whose kind names no one exposer keeps the election,
     and so does a RELATION's: the union machinery builds its rows, and a leaf
