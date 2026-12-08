@@ -192,9 +192,6 @@ class SourceNetwork:
     # not a memo: `_prune_subsumed_arms` reads it to keep an obligation from
     # branching onto arms its own satisfier list already covers with the union.
     subsumed_arms: dict[str, str] = field(default_factory=dict)
-    # Terminals a partial binding answers in full: join keys the request only
-    # reaches through, on spans no region of the statement demands.
-    partial_ok: frozenset[str] = frozenset()
     # Pure memo tables over the immutable candidate set (see `join_keys`).
     _join_key_cache: dict[tuple[str, str], frozenset[str]] = _memo()
     _binding_key_cache: dict[str, frozenset[str]] = _memo()
@@ -259,7 +256,6 @@ class SourceNetwork:
             self.join_requirements,
             tuple(sorted(self.axis_families.items())),
             tuple(sorted(self.subsumed_arms.items())),
-            tuple(sorted(self.partial_ok)),
         )
 
     def fans_out(self, node: str, contributed: frozenset[str]) -> bool:
@@ -351,21 +347,15 @@ class SourceNetwork:
         return cached
 
     def full_binders(self, address: str) -> frozenset[str]:
-        """Candidates binding this address FULLY, or partially where a partial
-        binding answers in full (`partial_ok`). The hot loops ask per (cover,
+        """Candidates binding this address FULLY. The hot loops ask per (cover,
         source, terminal), so this is one membership test against a table sized
         by the candidate set."""
         cached = self._full_binder_cache.get(address)
         if cached is None:
-            binds = (
-                SourceCandidate.binds
-                if address in self.partial_ok
-                else SourceCandidate.binds_fully
-            )
             cached = frozenset(
                 node
                 for node, candidate in self.candidates.items()
-                if binds(candidate, address)
+                if candidate.binds_fully(address)
             )
             self._full_binder_cache[address] = cached
         return cached

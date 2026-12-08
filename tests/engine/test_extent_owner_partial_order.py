@@ -87,6 +87,15 @@ def test_one_aggregate_pads_and_nothing_is_reunited():
     assert "MATERIALIZED" not in sql
 
 
+def test_an_undemanded_span_reads_the_scan_the_sum_reads():
+    """`model_code` is a span of a region nothing here demands, so the tails
+    are read off the `~model_code` scan the per-flight sum already joins, not
+    a second aircraft table that binds nothing the first lacks (seam 78)."""
+    sql = _executor().generate_sql("select tail_num, sum(group(seats) by id) as s;")[-1]
+    assert "aircraft_by_aircraft_id" not in sql
+    assert sql.count("WITH") == 1 and sql.count(" as (") == 5
+
+
 def test_a_sum_by_airport_sums_no_padding():
     """Dimension-chain seed 29, with an aircraft-less model and a flightless
     tail added: their rows carry no flight, so they sum nothing, as the same

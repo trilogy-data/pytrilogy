@@ -495,20 +495,6 @@ def _search_concepts_for_bridge(request: SourceRequest) -> list[BuildConcept]:
     return concepts
 
 
-def _undemanded_reach_keys(
-    request: SourceRequest, concepts: list[BuildConcept]
-) -> frozenset[str]:
-    """Search terminals on a span no region of the statement demands: the
-    fact's own `~` column joins as well as the complete dimension's, and reads
-    as well (a WHERE restricts the output range and never expands it), while
-    the dimension's extra members would be rows nothing reads."""
-    return frozenset(
-        c.address
-        for c in concepts
-        if c.address in request.environment.span_scope.unextended
-    )
-
-
 def _inject_rollup_edges(
     graph: ReferenceGraph,
     concepts: list[BuildConcept],
@@ -554,7 +540,6 @@ def scan_regroups(request: SourceRequest) -> bool:
         request.conditions,
         request.deferred_conditions,
         request.arm_local,
-        partial_ok=_undemanded_reach_keys(request, concepts),
     )
     solution = _memoized_search(network, request.history).solution
     if solution is None:
@@ -634,16 +619,14 @@ def _network_source(
     `_complete_partial_requested` render it without knowing who chose.
     """
     concepts = _search_concepts_for_bridge(request)
-    partial_ok = _undemanded_reach_keys(request, concepts)
     arm_local = request.arm_local
     verdict_key = (
         "-".join(sorted(c.address for c in concepts)),
         f"{request.conditions}|{request.deferred_conditions}",
         defer_single_scan,
         # the promoted `~` keys change which scans bind fully
-        tuple(sorted(request.environment.span_scope.extent_free)),
+        tuple(sorted(request.environment.span_scope.declined)),
         arm_local,
-        tuple(sorted(partial_ok)),
     )
     cached_verdict = request.history.network_verdicts.get(verdict_key)
     if cached_verdict == "none":
@@ -659,7 +642,6 @@ def _network_source(
         request.conditions,
         request.deferred_conditions,
         arm_local,
-        partial_ok=partial_ok,
     )
     result = _memoized_search(network, request.history)
     if plan_trace.active():
@@ -683,7 +665,6 @@ def _network_source(
         and len(result.solution.sources) == 1
         and not (sole := network.candidates[result.solution.sources[0]]).is_union
         and not any(binding.injected for binding in sole.bindings.values())
-        and not _binds_undemanded_span_partially(network, result.solution.sources[0])
         and not _renders_merged_key_inline(
             network, result.solution, request.environment
         )
@@ -882,18 +863,6 @@ def _renders_merged_key_inline(
             if binding is not None and not binding.stored and address in merged:
                 return True
     return False
-
-
-def _binds_undemanded_span_partially(network: SourceNetwork, source: str) -> bool:
-    """The scan reads a span no region demands off its own `~` column
-    (`partial_ok`). `_direct_source` would complete it against the dimension
-    and add the members nothing demands; the bridge emitter keeps the scan's
-    own rows."""
-    bindings = network.candidates[source].bindings
-    return any(
-        address in bindings and bindings[address].partial
-        for address in network.partial_ok
-    )
 
 
 def _is_demoted_merge_key(
