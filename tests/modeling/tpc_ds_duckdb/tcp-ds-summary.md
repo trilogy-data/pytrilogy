@@ -25,23 +25,23 @@ Top 5 queries where PreQL is longest vs reference SQL
 | 89 | 1,586 | 965 | +621 |
 | 64 | 4,382 | 3,783 | +599 |
 
-Trilogy execution is faster than the reference SQL for 37/99 queries. Total Trilogy execution time is 9.227s vs 7.424s reference SQL time.
+Trilogy execution is faster than the reference SQL for 41/99 queries. Total Trilogy execution time is 13.426s vs 12.104s reference SQL time.
 
 | Performance metric | P10 | P50 | P90 |
 | --- | ---: | ---: | ---: |
-| Trilogy - Reference SQL seconds | -0.012s | +0.002s | +0.039s |
-| Trilogy vs Reference SQL | -27.0% | +9.4% | +73.9% |
-| Trilogy / Reference SQL | 0.73x | 1.09x | 1.74x |
+| Trilogy - Reference SQL seconds | -0.023s | +0.003s | +0.085s |
+| Trilogy vs Reference SQL | -26.1% | +6.8% | +85.6% |
+| Trilogy / Reference SQL | 0.74x | 1.07x | 1.86x |
 
 Top 5 queries where reference SQL is fastest vs Trilogy
 
 | Query | Trilogy s | Reference SQL s | Trilogy - Reference SQL |
 | --- | ---: | ---: | ---: |
-| 71 | 0.917s | 0.042s | +0.875s |
-| 78 | 0.471s | 0.284s | +0.188s |
-| 16 | 0.156s | 0.015s | +0.141s |
-| 67 | 0.610s | 0.477s | +0.133s |
-| 87 | 0.236s | 0.103s | +0.133s |
+| 78 | 0.937s | 0.497s | +0.441s |
+| 51 | 0.941s | 0.682s | +0.259s |
+| 09 | 0.636s | 0.392s | +0.244s |
+| 16 | 0.176s | 0.022s | +0.154s |
+| 87 | 0.353s | 0.228s | +0.125s |
 
 ## Alternative Queries
 
@@ -60,18 +60,18 @@ Top 5 queries where PreQL is longest vs reference SQL
 | --- | ---: | ---: | ---: |
 | 30.alt | 1,629 | 1,507 | +122 |
 
-Trilogy execution is faster than the reference SQL for 2/5 queries. Total Trilogy execution time is 2.475s vs 0.373s reference SQL time.
+Trilogy execution is faster than the reference SQL for 2/5 queries. Total Trilogy execution time is 4.433s vs 0.474s reference SQL time.
 
 | Performance metric | P10 | P50 | P90 |
 | --- | ---: | ---: | ---: |
-| Trilogy - Reference SQL seconds | -0.022s | +0.025s | +1.061s |
-| Trilogy vs Reference SQL | -27.7% | +131.2% | +1115.0% |
-| Trilogy / Reference SQL | 0.72x | 2.31x | 12.15x |
+| Trilogy - Reference SQL seconds | -0.021s | +0.032s | +2.021s |
+| Trilogy vs Reference SQL | -22.5% | +104.9% | +1516.0% |
+| Trilogy / Reference SQL | 0.77x | 2.05x | 16.16x |
 
 Top 5 queries where reference SQL is fastest vs Trilogy
 
 | Query | Trilogy s | Reference SQL s | Trilogy - Reference SQL |
 | --- | ---: | ---: | ---: |
-| 97.1 | 1.159s | 0.089s | +1.070s |
-| 97.2 | 1.153s | 0.106s | +1.047s |
-| 30.alt | 0.044s | 0.019s | +0.025s |
+| 97.1 | 2.318s | 0.142s | +2.176s |
+| 97.2 | 1.910s | 0.120s | +1.790s |
+| 30.alt | 0.063s | 0.031s | +0.032s |
