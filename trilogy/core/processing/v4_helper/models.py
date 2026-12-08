@@ -544,6 +544,8 @@ class GroupBucket(_HeldKeys):
     discriminator: str = ""
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()
+    # Rowsets an aggregate's arguments read from: the rows it is computed over.
+    populations: frozenset[str] = frozenset()
     # Member addresses to render COUNT(DISTINCT ...), merged in from a
     # coarser-input-grain sibling whose dedup folds into the aggregate.
     aggregate_distinct_addrs: set[str] = field(default_factory=set)
