@@ -160,11 +160,11 @@ def test_a_declined_span_carries_what_its_region_holds_unless_absence_declined_i
     assert not absent.carries("model_name", {"model_code"})
 
 
-def test_a_slice_declines_its_absent_spans_as_absent():
-    parent = SpanScope(held=frozenset({"tail_num", "model_code"}))
+def test_a_slice_declines_its_absent_spans_as_unextended():
+    parent = SpanScope(held=frozenset({"tail_num"}))
     scope = _slice_scope(parent, frozenset({"model_code"}))
     assert scope.held == {"tail_num"}
-    assert scope.absent == {"model_code"}
+    assert scope.unextended == {"model_code"}
     assert scope.declined == {"tail_num", "model_code"}
 
 

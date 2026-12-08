@@ -121,7 +121,6 @@ class EnvironmentTrace:
 class SpanScopeTrace:
     unextended: list[str]
     held: list[str]
-    absent: list[str]
 
 
 @dataclass(frozen=True)
@@ -957,7 +956,6 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
     return SpanScopeTrace(
         unextended=sorted(scope.unextended),
         held=sorted(scope.held),
-        absent=sorted(scope.absent),
     )
 
 

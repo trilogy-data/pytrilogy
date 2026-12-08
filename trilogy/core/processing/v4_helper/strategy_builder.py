@@ -4036,17 +4036,16 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     parent's, less the spans none of the reader's values exists on
     (`absent_spans`). Any other span the reader may not extend it reads as
     the parent padded it: that padding is absence the reader's merge sheds."""
-    return dc_replace(parent, held=parent.held - absent, absent=parent.absent | absent)
+    return dc_replace(parent, unextended=parent.unextended | absent)
 
 
 def _group_span_scope(
     scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
 ) -> SpanScope:
-    absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        held=(suppressed | scope.held) - absent,
-        absent=absent,
+        held=suppressed | scope.held,
+        unextended=scope.unextended | absent_spans(group, scope.keyspace),
     )
 
 
@@ -8676,7 +8675,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 environment,
                 dc_replace(
                     group_scope,
-                    held=(group_scope.held | domain_spans) - group_scope.absent,
+                    held=group_scope.held | domain_spans,
                 ),
             ):
                 solid_parents = [
