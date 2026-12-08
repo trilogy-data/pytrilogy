@@ -565,21 +565,21 @@ class JoinFacts:
         outer join keeps the rows the missing key would have told apart."""
         lefts = [left for left in walked if self.walked_pair(side, left, walked)]
         held = frozenset().union(*(self.side(left).columns for left in lefts))
-        return not self._awaits_its_key(side, lefts, walked) and all(
+        return all(
             self.chords.get(frozenset({side, left}), frozenset())
             | self.pair_gaps.get(frozenset({side, left}), frozenset())
             <= held
             for left in lefts
         )
 
-    def _awaits_its_key(
-        self, side: str, lefts: list[str], walked: Collection[str]
-    ) -> bool:
+    def awaits_its_key(self, side: str, walked: Collection[str]) -> bool:
         """`side` determines a planned key a walked side holds and it lacks
         (`max(t.w0) by r.species, t.city` reaches `t.tree_form` only through
         `r.species`), and still pairs with a side not walked: joined before
         that side, it meets the walked rows on the rest of the key alone and
-        fans out (84804)."""
+        fans out (84804). Only a preference among whole sides: one passed over
+        alone hands the step to a side that is not whole."""
+        lefts = [left for left in walked if self.walked_pair(side, left, walked)]
         planned = frozenset().union(*self.pair_keys.values())
         facts = self.side(side)
         return any(
@@ -1832,6 +1832,7 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         ]
         touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
+        whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
