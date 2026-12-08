@@ -1716,7 +1716,7 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
     ``ensure_content_preservation`` keeps every later join from dropping the
     rows an earlier one preserved.
     """
-    output = _walk(facts, facts.seed or _read_through_seed(facts))
+    output = _walk(facts, facts.seed)
     seed = None if facts.seed else _preserved_past_inner(output)
     if seed is not None:
         output = _walk(facts, seed)
@@ -1730,21 +1730,6 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
     output = _lookups_past_padding(_read_through_lookups(output, facts.read_through))
     restore_full_join_providers(output)
     return output
-
-
-def _read_through_seed(facts: JoinFacts) -> str | None:
-    """The side that read every row of each other row-bearing side
-    (`JoinFacts.read_through`): the rows it lacks are ones the WHERE rejected,
-    so the walk starts from it and the others are its lookups (89209)."""
-    readers = {rows for rows, _, _ in facts.read_through}
-    for rows in sorted(readers, key=facts.rank):
-        others = [s for s in facts.sides if s != rows and not facts.side(s).one_row]
-        if others and all(
-            any(r == rows and side == s for r, side, _ in facts.read_through)
-            for s in others
-        ):
-            return rows
-    return None
 
 
 def _read_through_lookups(
@@ -3997,9 +3982,9 @@ def _joined_within(
 
 def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
     """`rows` are a merge's past filters and groups (`_merged_rows`) that
-    FULL-joined `side` on the coalesced `key`: every `side` row reached the
-    merge, so one `rows` lacks was filtered away there. Joined back to `rows`
-    on the key, `side` is a lookup; preserved, it padded the rows a WHERE
+    FULL-joined `side` on the coalesced `key`, or RIGHT-joined it as the
+    preserved side: every `side` row reached the merge, so one `rows` lacks
+    was filtered away there. Joined back to `rows` on the key, `side` is a lookup; preserved, it padded the rows a WHERE
     gate rejected back in (`Rowsets.joined_rows_read_once`)."""
     merge = _merged_rows(carries.nodes[rows])
     if merge is None:
@@ -4011,8 +3996,13 @@ def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
         return False
     return any(
         isinstance(join, Join)
-        and target
-        in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
+        and (
+            join.join_type == JoinType.FULL
+            and target
+            in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
+            or join.join_type == JoinType.RIGHT_OUTER
+            and target == join.right.identifier
+        )
         for join in merge.joins
     )
 
