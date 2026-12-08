@@ -1109,9 +1109,13 @@ question of whether the inner select alone is right: run it bare.
       another conjunct FINAL applies already rejects the padding. Placing
       atoms knowing their siblings' FINAL placement would win them back.
       Main's 0.3.571 cost (186 queries, a WHERE gate keyed off a rowset's join
-      key no longer standing in for it) stands, and 0.3.573's (+72 joins over
-      240,000: FINAL reapplies the subset side's NULL test where it was
-      already filtered upstream).
+      key no longer standing in for it) stands. 0.3.573's subset-side reapply
+      is skipped where the barriers' groups (closed over the grains they
+      determine) hold every shown column and each aggregate reads every
+      kept superset-side rowset (`_pads_kept_side`, `_barrier_closure`,
+      `GroupBucket.populations`): +2 joins net over 240,000. Still kept
+      conservatively in 49910, 82466, 95081 (85933's shape); a closure over
+      base FDs might drop them.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

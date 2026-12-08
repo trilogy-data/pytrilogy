@@ -4031,9 +4031,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     other side when that side's keys are among the preserved side's. 812
     needed the superset side's NULL test held unconditionally, which broke
     63216; 89209 needed the reader-seeded walk.
-  - Cost: 72 more joins over the 239,544 queries right on both (78 take one
-    more, 6 one fewer), no CTEs. The more are FINAL reapplying the subset
-    side's NULL test where the side's rows were already filtered upstream.
+  - Cost: 2 more joins and 34 fewer CTEs over the 239,544 queries right on
+    both (8 take one more, 6 one fewer). Of the 8, 49910, 82466 and 95081
+    keep FINAL's reapply where a barrier's groups do not hold every column
+    shown, and 66809 is join order.
 
 ## Limits
 
