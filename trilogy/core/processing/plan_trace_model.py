@@ -121,7 +121,7 @@ class EnvironmentTrace:
 class SpanScopeTrace:
     owned: list[str]
     unextended: list[str]
-    extent_free: list[str]
+    held: list[str]
     absent: list[str]
 
 
@@ -958,7 +958,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
     return SpanScopeTrace(
         owned=sorted(scope.owned),
         unextended=sorted(scope.unextended),
-        extent_free=sorted(scope.extent_free),
+        held=sorted(scope.held),
         absent=sorted(scope.absent),
     )
 

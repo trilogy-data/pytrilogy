@@ -145,13 +145,18 @@ class SpanScope:
     owned: frozenset[str] = frozenset()
     # plan: spans of regions nothing in the statement demands
     unextended: frozenset[str] = frozenset()
-    # group: spans this group may NOT extend (another group or the plan
-    # above owns those extension members)
-    extent_free: frozenset[str] = frozenset()
-    # group: the extent-free spans it declines because none of its grouping's
-    # values exists on their regions (`absent_spans`), not because another
-    # group holds their rows
+    # group: spans whose extension rows another group, or the plan above,
+    # holds: this group may NOT extend them
+    held: frozenset[str] = frozenset()
+    # group: spans it declines because none of its grouping's values exists
+    # on their regions (`absent_spans`), whoever holds their rows
     absent: frozenset[str] = frozenset()
+
+    @property
+    def extent_free(self) -> frozenset[str]:
+        """Spans this group may not extend for a reason of the plan's: their
+        rows are held elsewhere, or its grouping is absent on them."""
+        return self.held | self.absent
 
     @property
     def declined(self) -> frozenset[str]:
@@ -167,7 +172,11 @@ class SpanScope:
         elsewhere for one of them carries it: every span another group owns
         but those this group's own absence declines. A region nothing demands
         has no rows held elsewhere, and its padding carries nothing."""
-        held = spans & (self.extent_free - self.absent)
+        import os
+
+        held = spans & (
+            self.held if "carry" in os.environ.get("XP", "") else self.held - self.absent
+        )
         return address in spans or any(
             r.spans & held and self.keyspace.carried_on(address, r)
             for r in self.keyspace.live_regions

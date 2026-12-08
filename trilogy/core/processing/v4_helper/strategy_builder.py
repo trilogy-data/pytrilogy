@@ -4025,7 +4025,7 @@ def _raise_if_rowset_islanded(
 
 
 def _final_span_scope(scope: SpanScope) -> SpanScope:
-    return dc_replace(scope, extent_free=scope.owned, absent=frozenset())
+    return dc_replace(scope, held=scope.owned, absent=frozenset())
 
 
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
@@ -4040,9 +4040,7 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     parent's, less the spans none of the reader's values exists on
     (`absent_spans`). Any other span the reader may not extend it reads as
     the parent padded it: that padding is absence the reader's merge sheds."""
-    return dc_replace(
-        parent, extent_free=parent.extent_free | absent, absent=parent.absent | absent
-    )
+    return dc_replace(parent, absent=parent.absent | absent)
 
 
 def _group_span_scope(
@@ -4051,7 +4049,7 @@ def _group_span_scope(
     absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        extent_free=suppressed | scope.owned | absent,
+        held=suppressed | scope.owned,
         absent=absent,
     )
 
@@ -8680,9 +8678,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             group_scope = environment.span_scope
             with under_span_scope(
                 environment,
-                dc_replace(
-                    group_scope, extent_free=group_scope.extent_free | domain_spans
-                ),
+                dc_replace(group_scope, held=group_scope.held | domain_spans),
             ):
                 solid_parents = [
                     p for p in parents if p not in domains and p not in feeders
