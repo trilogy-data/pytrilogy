@@ -1749,11 +1749,9 @@ def _ranked_aggregates(
     row_inputs: set[str],
     scope: "_PlacementScope",
 ) -> frozenset[str]:
-    """The groups a window over an aggregate's groups reads, for an atom off
-    the join keys: one on a key reads the coalesced key, which the window's
-    own copy at FINAL filters (the window renders as FINAL there)."""
-    if row_inputs & scope.scoped_join_member_addresses:
-        return frozenset()
+    """The groups a window over an aggregate's groups reads. An atom on a join
+    key too: the window renders as its own CTE, so left to FINAL it filters
+    the ranks, not the rows ranked (1891, 2553)."""
     buckets = scope.buckets
     return frozenset(
         p
@@ -1846,13 +1844,14 @@ def _coalescing_scope(scope: "_PlacementScope") -> bool:
     )
 
 
-def _null_holds_at_final(
-    scope: "_PlacementScope", row_inputs: set[str], filtered: set[str], shown: set[str]
-) -> bool:
+def _null_holds_at_final(scope: "_PlacementScope", row_inputs: set[str]) -> bool:
     """An atom holding on NULL reads FINAL's rows as the joined rows under a
-    coalescing (`union`) relation. A `subset` relation's FINAL re-joins the
-    side it narrowed away, padded; its superset key is the joined key there,
-    so an atom over that key alone reads them too."""
+    coalescing (`union`) relation. Under `subset`, a join key or a presence
+    probe reads them too, and so does an atom over one rowset's columns
+    whichever side it is: FINAL joins that rowset on its key, padded only where
+    the joined rows pad it (`Rowsets.superset_side_null_test_holds`,
+    `subset_side_null_test_holds`), and the rows a barrier filtered look the
+    other side up (`narrowed_join_reads_every_row`)."""
     if _coalescing_scope(scope):
         return True
     graph = scope.environment.domain_graph
@@ -1865,19 +1864,17 @@ def _null_holds_at_final(
         or all(is_presence_probe(a) for a in row_inputs)
     ):
         return True
-    # the superset side's own columns, every other side's shown off the
-    # filtered rows: FINAL pads none of its rows back (54051)
     names = _rowset_names(row_inputs, scope)
-    others = {
-        a
-        for a in shown - scope.scoped_join_member_addresses
-        if not _rowset_names({a}, scope) <= names
-    }
-    return (
-        len(names) == 1
-        and others <= filtered
-        and bool(sides := _rowset_join_keys(names, scope.environment))
-        and sides <= supersets
+    return len(names) == 1 and bool(_rowset_join_keys(names, scope.environment))
+
+
+def _held_join_keys(columns: set[str], scope: "_PlacementScope") -> frozenset[str]:
+    """Every spelling of each join key `columns` hold one of."""
+    return frozenset(
+        addr
+        for canonical, members in scope.scoped_join_key_groups.items()
+        if (group := {canonical, *members}) & columns
+        for addr in group
     )
 
 
@@ -1917,6 +1914,15 @@ def _shown_past_barriers(
     join key)."""
     rows = {a for h in hosts if h in buckets for a in buckets[h].primary_members}
     return bool(shown & rows - _barrier_columns(barriers, buckets, keys))
+
+
+def _keys_barriers_hold(
+    barriers: tuple[str, ...], buckets: dict[str, GroupBucket], scope: "_PlacementScope"
+) -> frozenset[str]:
+    """The join keys some barrier holds a spelling of: past the barrier, FINAL
+    reads them off its filtered rows (`r.tree_id` beside `max(t.w0) by t.w0`
+    is read off `r`'s unfiltered rows)."""
+    return _held_join_keys(_barrier_columns(barriers, buckets, frozenset()), scope)
 
 
 def _barrier_columns(
@@ -2571,16 +2577,8 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                 shown,
                 boundaries,
                 buckets,
-                scope.scoped_join_member_addresses,
-            ) and (
-                rejects_null
-                or _null_holds_at_final(
-                    scope,
-                    row_inputs,
-                    _barrier_columns(barriers, buckets, frozenset()),
-                    shown,
-                )
-            )
+                _keys_barriers_hold(barriers, buckets, scope),
+            ) and (rejects_null or _null_holds_at_final(scope, row_inputs))
             # an atom on a join key or its presence, every shown column off a
             # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
             # `r`'s own key, not the joined one)

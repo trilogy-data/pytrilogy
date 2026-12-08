@@ -712,6 +712,79 @@ CASES = [
         "select r.tree_form, r.species, t.w1, count(r.species) as p0 subset join r.tree_form = t.tree_form;",
         [("broadleaf", None, 7, 0)],
     ),
+    # 812, reduced: `r.v1` shown off `r` beside the superset side's NULL test
+    (
+        "with r as select city, max(height) as v1 where city = 'A';\n"
+        "with t as select city, tree_form, count(tree_id) as w0 where city = 'A';\n"
+        "select r.v1, t.tree_form, min(t.w0) by * as p1 subset join r.city = t.city "
+        "where t.tree_form is null;",
+        [(5, None, 1)],
+    ),
+    # 8572, reduced: the subset side's NULL test reads its padding too
+    (
+        "with r as select species, sum(height) as v0 where tag = 'x';\n"
+        "with t as select species, sum(height) as w0, count(tree_id) as w1;\n"
+        "select t.w0, avg(r.v0) by * as p0 subset join r.species = t.species "
+        "where r.v0 is null;",
+        [(None, None)],
+    ),
+    # 60648, reduced: `r.tree_id` shown off `r`, no barrier holding the key
+    (
+        "rowset r <- select tree_id, tree_form, sum(height) as v0;\n"
+        "with t as select tree_id, count(tree_id) as w0 where tag = 'x';\n"
+        "select r.tree_id, t.w0, max(t.w0) by t.w0 as p0 subset join "
+        "t.tree_id = r.tree_id where r.v0 is null;",
+        [("a2", None, None), ("a4", 1, 1)],
+    ),
+    # 91908, reduced: the gated rows read every row of `r` through a RIGHT join
+    (
+        "with r as select tree_id, tag, count(tree_id) as v0 where city = 'A';\n"
+        "with t as select tree_id, max(height) as w0;\n"
+        "select r.tree_id, r.tag, sum(r.v0) as p0 union join r.tree_id = t.tree_id "
+        "where min(r.v0) by r.tag >= 10;",
+        [],
+    ),
+    # 84804, reduced: `p1`'s groups wait for `r.species` before meeting `t`
+    (
+        "with r as select species, tree_form, sum(case when tag = 'x' then height "
+        "else 0 end) / count(tree_id) as v0 having v0 < 5;\n"
+        "with t as select tree_form, city, sum(height) as w0;\n"
+        "select r.species, r.v0, t.city, max(r.v0) by r.v0 as p0, max(t.w0) by "
+        "r.species, t.city as p1 subset join r.tree_form = t.tree_form;",
+        [
+            ("Acer", 1, "A", 1, 8),
+            ("Acer", 1, "B", 1, 7),
+            ("Tilia", 2, "B", 2, 2),
+            (None, None, "A", None, None),
+        ],
+    ),
+    # 1891, reduced: a key WHERE filters the rows the window ranks
+    (
+        "with r as select tree_id, sum(height) as v0;\n"
+        "with t as select tree_id, tag, max(height) as w0;\n"
+        "select t.tag, t.tree_id, rank t.tree_id over t.tag order by max(r.v0) by "
+        "t.tree_id desc as p0 subset join r.tree_id = t.tree_id "
+        "where t.tree_id = 'b2';",
+        [("x", "b2", 1)],
+    ),
+    (
+        "with r as select city, species, count(tree_id) as v0 where tree_id in "
+        "(tree_id ? count_distinct(tag) by city, tree_form <= 5) having v0 > 3;\n"
+        "with t as select species, sum(height) as w0;\n"
+        "select r.city, r.species, t.w0, rank t.w0 over r.city order by max(t.w0) "
+        "by r.city, r.species, t.w0 desc nulls last as p0 union join "
+        "r.species = t.species where t.species = 'Tilia';",
+        [(None, "Tilia", 2, 1)],
+    ),
+    # 89209: the gated rows seed FINAL, each rowset a lookup off them
+    (
+        "rowset r <- select tree_id, tag, max(height) as v0;\n"
+        "with t as select tree_id, count(tree_id) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select r.tree_id, r.tag, t.w0, sum(r.v0) as p0, max(t.w1) by * as p1 "
+        "union join r.tree_id = t.tree_id where min(t.w1) by r.tag < 0;",
+        [],
+    ),
 ]
 
 

@@ -1661,4 +1661,17 @@ theorem membership_set_projects_no_rows :
     onSpecies.length = 7 ∧ onBoth.length = 5 := by
   decide
 
+/-- `select count(sum(height) by species) as v1 where count(tree_id) by * > 3
+and city = 'C'`: the gate's total holds a row whatever the WHERE keeps, and the
+select's total over no kept row holds none, so the select returns no row.
+LEFT-joined off the gate's row, it came back as one row reading `0`
+(`gate_row_pads_no_total`, 302783). Trees are `(city, height)`. -/
+theorem gate_row_pads_no_total :
+    let trees : List (Nat × Nat) := [(0, 3), (0, 0), (0, 5), (0, 0), (1, 7), (1, 2)]
+    let kept := trees.filter (·.1 == 2)
+    let gate := decide (trees.length > 3)
+    let total : Option Nat := if kept.isEmpty then none else some kept.length
+    gate = true ∧ (if gate then total.toList else []) = [] := by
+  decide
+
 end Trilogy.Filters

@@ -872,5 +872,27 @@ theorem subset_key_null_test_holds :
         (tNullKey.filter (fun t => col 0 t == none)).length := by
   decide
 
+/-- Under `subset join r.k = t.k`, `r`'s keys among `t`'s, a NULL test on `r`'s
+column holds on the row of `t` alone, where `r` pads: it reads the joined rows,
+not `r`'s. Hosted on `r`'s rows beside a `by *` total alone, FINAL showed every
+row of `t` (8572, 2332). -/
+def rSub : List Row := [[some 1, some 3]]
+def tSup : List Row := [[some 1, some 10], [some 2, some 5]]
+
+theorem subset_side_null_test_holds :
+    ((fullJoin 0 0 rSub tSup).filter (fun x => rCol 1 x == none)).length = 1 ∧
+      (rSub.filter (fun r => col 1 r == none)).length = 0 := by
+  decide
+
+/-- `r`'s keys among `t`'s: the full join pads no row of `t`, so a join of the
+two narrowed to keep `t`'s rows alone is the full join, and rows that read it
+read every row of `r`. A side they lack is one the WHERE rejected, as under a
+FULL join (`joined_rows_read_once`); FULL-joined back it came back padded
+(91908, 89209). -/
+theorem narrowed_join_reads_every_row :
+    (fullJoin 0 0 rSub tSup).all (fun x => x.2.isSome) ∧
+      rSub.all (fun r => (fullJoin 0 0 rSub tSup).any (fun x => x.1 == some r)) := by
+  decide
+
 end Rowsets
 end Trilogy

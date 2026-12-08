@@ -565,11 +565,32 @@ class JoinFacts:
         outer join keeps the rows the missing key would have told apart."""
         lefts = [left for left in walked if self.walked_pair(side, left, walked)]
         held = frozenset().union(*(self.side(left).columns for left in lefts))
-        return all(
+        return not self._awaits_its_key(side, lefts, walked) and all(
             self.chords.get(frozenset({side, left}), frozenset())
             | self.pair_gaps.get(frozenset({side, left}), frozenset())
             <= held
             for left in lefts
+        )
+
+    def _awaits_its_key(
+        self, side: str, lefts: list[str], walked: Collection[str]
+    ) -> bool:
+        """`side` determines a planned key a walked side holds and it lacks
+        (`max(t.w0) by r.species, t.city` reaches `t.tree_form` only through
+        `r.species`), and still pairs with a side not walked: joined before
+        that side, it meets the walked rows on the rest of the key alone and
+        fans out (84804)."""
+        planned = frozenset().union(*self.pair_keys.values())
+        facts = self.side(side)
+        return any(
+            (facts.determined & self.side(left).columns & planned)
+            - self.paired(side, left)
+            - facts.columns
+            for left in lefts
+        ) and any(
+            self.paired(side, other)
+            for other in self.sides
+            if other != side and other not in walked
         )
 
 
@@ -1695,7 +1716,7 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
     ``ensure_content_preservation`` keeps every later join from dropping the
     rows an earlier one preserved.
     """
-    output = _walk(facts, facts.seed)
+    output = _walk(facts, facts.seed or _read_through_seed(facts))
     seed = None if facts.seed else _preserved_past_inner(output)
     if seed is not None:
         output = _walk(facts, seed)
@@ -1709,6 +1730,21 @@ def resolve_join_order_v2(facts: JoinFacts) -> list[JoinOrderOutput]:
     output = _lookups_past_padding(_read_through_lookups(output, facts.read_through))
     restore_full_join_providers(output)
     return output
+
+
+def _read_through_seed(facts: JoinFacts) -> str | None:
+    """The side that read every row of each other row-bearing side
+    (`JoinFacts.read_through`): the rows it lacks are ones the WHERE rejected,
+    so the walk starts from it and the others are its lookups (89209)."""
+    readers = {rows for rows, _, _ in facts.read_through}
+    for rows in sorted(readers, key=facts.rank):
+        others = [s for s in facts.sides if s != rows and not facts.side(s).one_row]
+        if others and all(
+            any(r == rows and side == s for r, side, _ in facts.read_through)
+            for s in others
+        ):
+            return rows
+    return None
 
 
 def _read_through_lookups(
@@ -2848,10 +2884,12 @@ def narrow_keyless_joins(
     total (one only the WHERE reads) is not the select's group: it holds a
     row whether or not the WHERE keeps any, so it never keeps the join outer.
     A total LEFT-joined as a lookup (`_keyless_type`) stays LEFT: it pads no
-    row when the stream is empty."""
+    row when the stream is empty. Not off a stream of gates alone: a gate's
+    row stands for no row of the select, so a padded total would be one."""
     left_has_rows = False
     all_totals = True
     keyed_seen = False
+    gates_only = True
     for join in joins:
         if (
             not isinstance(join, Join)
@@ -2862,12 +2900,14 @@ def narrow_keyless_joins(
             left_has_rows = False
             all_totals = False
             keyed_seen = True
+            gates_only = False
             continue
         if join.left is not None and not keyed_seen:
             left_single = single_row_source(join.left)
             left_has_rows = left_has_rows or _gate_total(join.left, gates, left_single)
             all_totals = all_totals and left_single
             all_totals = all_totals and join.left.identifier not in gates
+            gates_only = gates_only and join.left.identifier in gates
         right_single = single_row_source(join.right)
         right_has_rows = _gate_total(join.right, gates, right_single)
         all_totals = all_totals and right_single
@@ -2876,11 +2916,13 @@ def narrow_keyless_joins(
             join.join_type = (
                 JoinType.LEFT_OUTER
                 if right_single
+                and not gates_only
                 and join.right.identifier not in gates
                 and join.join_type == JoinType.LEFT_OUTER
                 else JoinType.INNER
             )
         left_has_rows = left_has_rows or right_has_rows
+        gates_only = gates_only and join.right.identifier in gates
 
 
 def _span_spellings(
@@ -3969,7 +4011,6 @@ def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
         return False
     return any(
         isinstance(join, Join)
-        and join.join_type == JoinType.FULL
         and target
         in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
         for join in merge.joins
@@ -4729,7 +4770,11 @@ def get_node_joins(
     declared = frozenset(canon_node(a) for a in _declared_subset_keys(environment))
     covered, boundary_covered, proven_covered, gated_covered, read_through = (
         _covered_keys(
-            sides, ds_node_map, ds_concept_map, environment, frozenset(full_join_keys)
+            sides,
+            ds_node_map,
+            ds_concept_map,
+            environment,
+            frozenset(full_join_keys) | declared,
         )
     )
     span_families = {
