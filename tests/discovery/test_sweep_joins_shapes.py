@@ -751,7 +751,41 @@ CASES = [
         "where t.tree_id = 'b2';",
         [("x", "b2", 1)],
     ),
+    # 93431: groups by `t.w0` beside `r.v0`: a rejected Tilia row rejoins
+    (
+        "with r as select tree_id, tag, sum(height) as v0, count(tree_id) as v1;\n"
+        "rowset t <- select tree_id, species, count(tree_id) as w0, sum(height) as w1;\n"
+        "select t.w0, r.v0, min(r.v1) by t.w0 as p0 equal join r.tree_id = t.tree_id "
+        "where not (t.species = 'Tilia');",
+        [(1, 3, 1), (1, None, 1), (1, 5, 1), (1, 7, 1)],
+    ),
+    # 85933: `min(r.v1)` over `r` alone beside `t`'s kept rows pads `r`
+    (
+        "rowset r <- select species, tree_form, 1 / count(tree_id) as v0, rank "
+        "tree_form over species order by count(tree_id) by species, tree_form desc "
+        "nulls last as v1, max(height) / (count_distinct(tag) - 1) as v2 where "
+        "species in (species ? species in ('Acer', 'Ulmus')) and not (species in "
+        "(species ? height is not null));\n"
+        "rowset t <- select tree_form, count(tree_id) as w0;\n"
+        "select t.tree_form, r.v1, t.w0, min(r.v0) by t.tree_form as p0, min(r.v1) "
+        "as p1 subset join r.tree_form = t.tree_form where r.v2 is null;",
+        [
+            (None, 1, 1, 1.0, 1),
+            ("broadleaf", None, 4, None, None),
+            ("linden", None, 1, None, None),
+        ],
+    ),
 ]
+
+# 11029: the window's groups by `t.tree_id` hold every row `t.w0 is null` kept,
+# so FINAL does not join `t` back to test it again
+WINDOW_OVER_FILTERED = (
+    "with r as select tag, sum(height) as v0;\n"
+    "with t as select tag, tree_id, count(tree_id) as w0;\n"
+    "select r.tag, r.v0, t.tree_id, rank t.tree_id over r.tag order by max(t.w0) by "
+    "r.tag, r.v0, t.tree_id asc nulls last as p0 equal join r.tag = t.tag where "
+    "t.w0 is null;"
+)
 
 
 def run(model: str, query: str) -> list:
@@ -791,3 +825,12 @@ def test_select_grain_matches_parsed_grain_under_union():
     select = statements[-1]
     assert isinstance(select, SelectStatement)
     assert select.calculate_grain(env, select.local_concepts) == select.grain
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+def test_filtered_side_read_once_skips_final_reapply(model: str):
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE + (SUMMARY if model == "summary" else ""))
+    sql = exec.generate_sql(WINDOW_OVER_FILTERED)[-1]
+    assert sql.count(" JOIN ") == 1
+    assert exec.execute_raw_sql(sql).fetchall() == []
