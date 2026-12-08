@@ -6022,6 +6022,71 @@ election, not the padded fallback.
         declined span is marked itself, but what an undemanded region's row
         carries is not.
 
+80. **The rows another group holds are a set of their own (landed; seam 1's
+    twenty-sixth measured slice, the carriers' second).**
+    - **The premise.** Seam 79 left four readers of `SpanScope.extent_free`
+      alone (`carries`, `_side_facts`' held spans and inherited padding,
+      `JoinFacts.extent_free_keys`) and named the next cut: give "the rows
+      another group holds" a carrier of its own. `extent_free` was one set
+      for two reasons, `suppressed | owned` (another group, or the plan
+      reading this one, holds the rows) and `absent_spans` (none of the
+      group's values exists on the region), with `absent` stored beside it
+      so `carries` could take it back out. A census of the merges join
+      typing reads over the extent files (52,301) found the two apart in
+      101 (an absent span held by no one) and overlapping in 71.
+    - **Measured (each alone over the 131 extent files, 10,712 tests,
+      against a control whose noise is 4 to 5 order-only keys).**
+      - `_side_facts`' inherited-padding clearing on the held rows alone:
+        0 plans.
+      - `_side_facts`' held-span exclusion on the held rows alone: 0 plans.
+      - `carries` on the held rows, with or without the absent spans taken
+        out: 0 plans (the unit pin of the absent case fails without).
+      - Join typing's extent-free keys on the held rows alone: 9 row
+        failures (`test_an_unflown_tail_adds_no_flight_values`,
+        `test_a_witness_own_partial_binding_pads_its_region`,
+        `test_a_narrowing_that_widens_a_consumer_is_backed_out`). Absence
+        types a join.
+      - Join typing on `declined` whole (with the two `_side_facts` reads on
+        the held rows): 0 plans over the extent files, but gcat's
+        `test_join_discovery_two` fails. An authored relation types an
+        undemanded span (seam 77's exception), and `declined` hands it one.
+      - Absence folded into `unextended` (it leaves the demanded domains,
+        and join typing reads the held rows alone): 0 plans, gcat green.
+        An absent span is typed as an undemanded region's: the merge has
+        no row of it to make.
+    - **The rule.** `SpanScope` is the keyspace and two sets. `held`: spans
+      whose rows another group of the plan, or the plan reading it (a
+      rowset body's reader, was `owned`), holds. `unextended`: spans whose
+      regions hold no row for the scope, because nothing in the statement
+      demands them or, for a group, its grouping is absent on them
+      (`absent_spans`). `declined` is their union. The carriers read
+      `held`: `carries` (less `unextended`), both `_side_facts` reads, and
+      join typing (`JoinFacts.held_keys`, was `extent_free_keys`).
+      Deleted: `SpanScope.extent_free`, `absent` and `owned`, and
+      `_final_span_scope` (with `owned` the root's `held`, the FINAL scope is
+      the plan's own). `_slice_scope` and `_group_span_scope` add a group's
+      absent spans to `unextended`, and the region domain's solid merge
+      adds its spans to `held`.
+    - **What is left of seam 1.** The scope now says, per span, why a group
+      does not extend it, and every reader of "another group holds these
+      rows" reads that one set. Each of those readers stands for the held
+      rows as a span set the merge consults; the redesign is to make them
+      a leaf the merge joins (the region domain), which is the election and
+      `region_domains`, not the scope.
+    - **Gate.**
+      - Extent files (131 files, 10,712 tests): green; the landed set moves
+        only the control's noise.
+      - Suite: 61,447 passed (`main` 61,446); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests (`main`'s run
+        also timed out `test_copy_perf` once).
+      - Suite capture against `main`: `-n 4` moves 254 keys in 5 files.
+        `test_validation_laws` is a known mover; the other 4
+        (`test_oracle_spellings_laws`, `test_oracle_sweep_laws`,
+        `test_padded_population_gate`, `test_fixed_value_lifecycle_laws`),
+        re-captured single-process on both trees (6,686 statements), move 0.
+      - Corpus (204 statements): 0 moved.
+      - Fuzzer: 540/540.
+
 ## Gate used
 
 ```
