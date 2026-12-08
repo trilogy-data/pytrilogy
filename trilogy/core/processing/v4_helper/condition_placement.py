@@ -1870,9 +1870,9 @@ def _null_holds_at_final(
     ):
         return True
     names = _rowset_names(row_inputs, scope)
-    if len(names) != 1 or not (sides := _rowset_join_keys(names, scope.environment)):
-        return False
-    if not sides <= supersets:
+    # one rowset's columns alone, on a side of the join
+    sides = _rowset_join_keys(names, scope.environment) if len(names) == 1 else set()
+    if sides and not sides <= supersets:
         return True
     # the superset side's own columns, every other side's shown off the
     # filtered rows: FINAL pads none of its rows back (54051)
@@ -1881,7 +1881,7 @@ def _null_holds_at_final(
         for a in shown - scope.scoped_join_member_addresses
         if not _rowset_names({a}, scope) <= names
     }
-    return others <= filtered
+    return bool(sides) and others <= filtered
 
 
 def _held_join_keys(columns: set[str], scope: "_PlacementScope") -> frozenset[str]:
