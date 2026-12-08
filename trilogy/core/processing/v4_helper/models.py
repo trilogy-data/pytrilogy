@@ -116,31 +116,28 @@ class ExtentOwnership:
     ``extent_ownership.elect_extent_owners``) and carried on the FINAL sink's
     attrs, because extent routing is a statement-level decision. An owner is
     one of two kinds, whose rows flow opposite ways. A holder (a region
-    domain, or the group a bucketless domain names) has the region's rows,
-    and its readers extend the span with them. A sink (where its sources'
-    copies meet) gathers the copies its feeders pad on the way to it. Every other group joins on solid
-    keys. A span may have both: a domain's rows, and a region without one kept
-    apart on the same key (`returns` completing `lines` on the customer
-    domain's `order_id`).
+    domain) has the region's rows, and its readers extend the span with them.
+    A sink (where its sources' copies meet) gathers the copies its feeders
+    pad. Every other group joins on solid keys. A leaf (the group a bucketless
+    region domain names) holds its region's rows as any source holds its own:
+    nothing is routed for it, and the cover reads its spans off it.
     """
 
     holders: dict[str, str] = field(default_factory=dict)
     sinks: dict[str, str] = field(default_factory=dict)
-    # spans no group pads: a completion-kept span only lookups expose
-    # (`extent_ownership._without_completion_lookups`)
-    unpadded: frozenset[str] = frozenset()
-    # holders of a bucketless region domain's rows (`extent_ownership._region_leaves`)
-    leaves: frozenset[str] = frozenset()
+    # span -> the group holding its bucketless region's rows
+    # (`extent_ownership._region_leaves`)
+    leaves: dict[str, str] = field(default_factory=dict)
     # elected spans no rule names one owner for: each branch pads them
     unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
-        return frozenset(self.holders) | frozenset(self.sinks) | self.unpadded
+        return frozenset(self.holders) | frozenset(self.sinks)
 
     def owner(self, span: str) -> str | None:
-        """The group the span's rows are read off: its holder, else its sink."""
-        return self.holders.get(span) or self.sinks.get(span)
+        """The group the span's rows are read off."""
+        return self.holders.get(span) or self.sinks.get(span) or self.leaves.get(span)
 
     def extends(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
         """The spans `gid` pads: a holder's, at or past it; a sink's, at or

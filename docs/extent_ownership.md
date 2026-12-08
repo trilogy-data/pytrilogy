@@ -46,19 +46,14 @@ Extent routing is now a decision, taken once, before any node is built.
    (`Keyspace.completion_kept_spans`) included: seam 64's rule for those (the
    exposer reading every other, else the one reading a column only the
    partial source binds) folded into the meet in seam 76. Every ROOT exposer
-   of the span but its domain (the statement's row stream, a scan the WHERE reads for itself) joins the
+   of the span (the statement's row stream, a scan the WHERE reads for itself) joins the
    dimension and pads its own copy of the region's rows. The first exposer
    that is or reads every one of them is where those copies reach one group:
    it owns the span, the sources are its ancestors and pad on the way, and
-   every reader past it pairs on solid keys. A domain's span that also pads
-   where a region without a domain needs it (`padded_elsewhere`) meets among
-   its other exposers: the domain holds its own region's rows already. The
+   every reader past it pairs on solid keys. The
    meet replaced seam 65's sink rule (the exposer reading every other owns
    the span), which named a group below the meet, so the groups between the
-   two padded too. A lone source is its own meet:
-   the row stream owns the `tail_num` of an aircraft no flight names beside
-   the model domain, and a `group(seats) by id` between it and the
-   per-flight aggregate pairs on solid keys. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
+   two padded too. A lone source is its own meet. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
    test reads the statement's rows and the WHERE's own scan, so it owns the
    bucket no order names, and the `sum(target) by bucket` beside it, which
    reads only the statement's rows, pads nothing: its padding would pair
@@ -72,13 +67,14 @@ Extent routing is now a decision, taken once, before any node is built.
    a completion (`Keyspace.completion_kept_spans`: `notes` beside
    `customers`). Owning one would complete the lookup's partial source against
    the complete one, a CTE and a join, where FINAL can join the partial source
-   onto rows that already hold every member. A span only lookups expose has no
-   owner and is padded nowhere (`ExtentOwnership.unpadded`). The exclusion is
+   onto rows that already hold every member. A span only lookups expose is
+   not elected (seam 81 of the audit: holding it from every group moved no
+   plan once a declined span read as a full binding). The exclusion is
    for completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
 3. **Who may pad.** That depends on the owner's kind, because rows flow
    opposite ways through the two (`ExtentOwnership.extends`, seam 72 of the
-   audit). A **holder** (a region domain, or a leaf below) has the region's
+   audit). A **holder** (a region domain) has the region's
    rows, so the holder and its readers pad: its rows flow down to them. A
    **sink** (a meet) gathers padded copies, so the
    sink and its feeders pad: their copies flow down to it. Every other group
@@ -91,21 +87,22 @@ elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
 it holds every region those spans keep apart: twins (`{model_code}` and
 `{model_code, tail_num}`, both `~[model_code]`) are rows of one dimension,
 which the domain is built from, so neither is a region without a domain
-(`Keyspace.regions_of`, seam 65). So
-does the group a bucketless domain's kind names (`_region_leaves`): the
-scope's row stream for a ROW_STREAM region, or the rowset boundary for a
-BOUNDARY one. Whatever reads that group may pad, and FINAL reads a span off
-a reader of the leaf where one holds it (seam 63 of the audit). No region has
-an OWN domain in one scope and a leaf in another since twins share their
-domain (seam 67 measured none); were one to, both would hold its rows and
-each one's readers may pad. These are the holders (`ExtentOwnership.holders`).
-RELATION and PADDED regions are elected by the rules above, and so is a
-domain's span that also pads where a region without a domain needs it
-(`padded_elsewhere`). Such a span has a holder and a sink: two row sources on
-one key (`order_id`, the customer domain's span and the key `returns`
-completes `lines` on). The cover reads the holder's rows
-(`ExtentOwnership.owner`).
+(`Keyspace.regions_of`, seam 65). Nor is a region without a domain kept
+apart by a domain's span (the `tail_num` of an aircraft no flight names,
+beside the model domain): until seam 81 the span was also met where that
+region's copies met (`padded_elsewhere`), two owners on one key, but with a
+declined span read as a full binding (seams 77 to 80) the domain's rows
+alone keep every row. These are the holders (`ExtentOwnership.holders`).
 
+The group a bucketless domain's kind names (`_region_leaves`: the scope's
+row stream for a ROW_STREAM region, or the rowset boundary for a BOUNDARY
+one) is a **leaf** (`ExtentOwnership.leaves`). It holds its region's rows as
+any source holds its own, and they reach whatever reads it, so nothing is
+routed for the span: no group declines it (seam 81 of the audit; seam 63
+made these holders, and holding their spans from the groups off the leaf's
+line moved no plan once seams 77 to 80 typed a declined span by what the
+merge holds). FINAL reads a leaf's span off a reader of the leaf where one
+holds it. RELATION and PADDED regions are elected by the rules above.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its extent-free set off it and the group graph
 (`suppressed_for`). A fold after the election rewires a folded group's
