@@ -614,9 +614,6 @@ class MergeNode(StrategyNode):
                     component_concept = environment.concepts.get(component)
                     if component_concept is not None:
                         demanded_domains |= row_keys(component_concept, environment)
-                # a visible dim attribute licenses its key here only when the
-                # STATEMENT demands that region: `name` under `label` does not
-                demanded_domains -= self.span_scope.unextended
                 if planned_pairs is None:
                     raise ValueError(
                         f"Merge of {[d.identifier for d in dataset_list]} carries "
@@ -628,8 +625,7 @@ class MergeNode(StrategyNode):
                     environment=environment,
                     host_grain=host_grain,
                     demanded_domains=demanded_domains,
-                    extent_free_spans=self.span_scope.extent_free,
-                    keyspace=self.span_scope.keyspace,
+                    scope=self.span_scope,
                     planned_pairs=planned_pairs,
                     side_ranks=side_ranks or {},
                     seed=_forced_seed(self.force_join_type, side_ranks or {}),
@@ -1296,14 +1292,8 @@ class MergeNode(StrategyNode):
             final_output_concepts,
             self.environment.domain_graph.subset_sources(),
         )
-        extent_free = self._extent_free_partials(
-            final_datasets, final_output_concepts, joins
-        )
         if self.unfiltered_partials is not None:
             joined_partials &= self.unfiltered_partials
-            extent_free = [
-                c for c in extent_free if c.address in self.unfiltered_partials
-            ]
         qds = QueryDatasource(
             input_concepts=self.input_concepts,
             output_concepts=final_output_concepts,
@@ -1325,7 +1315,7 @@ class MergeNode(StrategyNode):
             partial_concepts=unique(
                 self.partial_concepts
                 + [c for c in final_output_concepts if c.address in joined_partials]
-                + extent_free,
+                + self._declined_partials(final_datasets, final_output_concepts, joins),
                 "address",
             ),
             rollup_concepts=rollup_concepts,
@@ -1337,7 +1327,7 @@ class MergeNode(StrategyNode):
         )
         return qds
 
-    def _extent_free_partials(
+    def _declined_partials(
         self,
         sources: list[QueryDatasource | BuildDatasource],
         outputs: list[BuildConcept],
@@ -1347,11 +1337,13 @@ class MergeNode(StrategyNode):
 
         Declining to extend a span (docs/extent_ownership.md) means the key
         column holds just the members the facts below bound; the unmatched
-        members belong to the elected owner. Marking them partial makes the
-        assembly above preserve the owner's rows instead of INNER-joining them
-        away. A side the joins preserve that binds the span complete (the
-        customers beside a `~` notes table) holds every member here."""
-        if not self.span_scope.extent_free:
+        members belong to the elected owner, or to no row of the statement.
+        Marking them partial makes the assembly above preserve the owner's
+        rows instead of INNER-joining them away. A side the joins preserve that
+        binds the span complete (the customers beside a `~` notes table) holds
+        every member here."""
+        declined = self.span_scope.declined
+        if not declined:
             return []
         preserved = preserved_sources(sources, joins)
         partial = {
@@ -1360,7 +1352,7 @@ class MergeNode(StrategyNode):
         }
         bound_partially = {
             span
-            for span in self.span_scope.extent_free
+            for span in declined
             if any(span in partial[source.identifier] for source in sources)
             and not any(
                 source.identifier in preserved
@@ -1374,7 +1366,7 @@ class MergeNode(StrategyNode):
         return [
             concept
             for concept in outputs
-            if self.span_scope.held_on(concept.address, bound_partially)
+            if self.span_scope.carries(concept.address, bound_partially)
         ]
 
     def replace_parents(self, parents: list[StrategyNode]) -> None:

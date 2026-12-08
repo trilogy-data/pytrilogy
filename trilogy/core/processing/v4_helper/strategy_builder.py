@@ -1630,7 +1630,7 @@ def _parent_nodes_for(
         )
         solid = (
             asked is not None
-            and bool(absent - asked.scope.extent_free)
+            and bool(absent - asked.scope.declined)
             and _pads_keys(node, consumer)
         )
         if not (
