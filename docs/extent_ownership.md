@@ -186,10 +186,11 @@ longer pads itself to the full domain. A rowset boundary does the same for
 the regions it hands over, read off the same declined set as the spans its
 body is planned without. What an extension row of the span's region carries
 is marked with it only where another group holds those rows
-(`SpanScope.carries`): every span another group owns but those the group's
-own grouping's absence declines (`SpanScope.absent`, `absent_spans`), whose
-extension rows nobody holds for it. A region nothing demands has no such
-rows; marking what it carries too keeps the same rows but types six
+(`SpanScope.carries`, reading `SpanScope.held`). A span the group's own
+grouping's absence declines (`absent_spans`) is `unextended`, as one of a
+region nothing demands is (seam 80 of the audit): no one holds extension
+rows of it for this group. Marking what an undemanded region carries too
+keeps the same rows but types six
 dimension-chain joins FULL where they were INNER (seam 79). The keyspace says which columns ride a span (`Keyspace.carried_on`), and
 nothing about the carried marks reads the election (seams 68 and 70 of the
 audit). Past the merge, nothing reads the routing

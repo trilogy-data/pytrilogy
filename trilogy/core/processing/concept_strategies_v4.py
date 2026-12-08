@@ -1669,7 +1669,7 @@ def _build_from_graph_traced(
     # this plan extends its spans
     scope = SpanScope(
         keyspace=keyspace,
-        owned=history.owned_spans,
+        held=history.owned_spans,
         unextended=undemanded_spans(keyspace, concept_attrs, environment),
     )
     strategy_node: StrategyNode | None = None

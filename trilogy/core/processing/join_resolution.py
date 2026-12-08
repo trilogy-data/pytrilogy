@@ -358,7 +358,7 @@ class SideFacts:
     # the one table a one-row total reads every row of, bare: the total holds
     # its row exactly when that table holds one (`_total_input`)
     total_of: str | None = None
-    # extent-free span or `~` key -> the leaf tables whose own `~` column
+    # held span or `~` key -> the leaf tables whose own `~` column
     # binds it here
     span_bindings: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # nullable key -> the spans whose extension rows NULL it
@@ -397,12 +397,12 @@ class JoinFacts:
     # the plan's regions in this merge's spelling: a holder unions the spans of
     # every region it reads, so only this says how many families the merge has
     region_partition: tuple[frozenset[str], ...] = ()
-    # domains the node emits and the statement demands (less
+    # domains the node emits and its scope extends (less
     # `SpanScope.unextended`): a `~` key outside this set licenses no
     # extension rows here, so empty means none of them do
     demanded_domains: frozenset[str] = frozenset()
-    # spans the statement elected another group to own
-    extent_free_keys: frozenset[str] = frozenset()
+    # spans whose rows another group holds (`SpanScope.held`)
+    held_keys: frozenset[str] = frozenset()
     # (absent, present): a live extension region holds `present` and lacks
     # `absent`, so `absent` determines nothing on its rows
     absent_beside: frozenset[tuple[str, str]] = frozenset()
@@ -790,13 +790,13 @@ def _unextended_join(
 
 
 def _unextended(keys: set[str], facts: JoinFacts) -> frozenset[str]:
-    """The keys this merge does not extend: spans another group owns and,
+    """The keys this merge does not extend: spans another group holds and,
     unless an authored relation types the pair, every key outside the
-    demanded domains (a span of a region nothing in the statement demands, a
-    `~` key the node never emits)."""
+    demanded domains (a span of a region with no row for the merge's scope,
+    a `~` key the node never emits)."""
     if facts.authored(keys):
-        return facts.extent_free_keys
-    return facts.extent_free_keys | (frozenset(keys) - facts.demanded_domains)
+        return facts.held_keys
+    return facts.held_keys | (frozenset(keys) - facts.demanded_domains)
 
 
 def _one_binding(left: SideFacts, right: SideFacts) -> frozenset[str]:
@@ -3515,7 +3515,7 @@ def _side_facts(
     environment: BuildEnvironment,
     canon_node: Callable[[str], str],
     host_canon: set[str] | None,
-    extent_free_spans: frozenset[str],
+    held: frozenset[str],
 ) -> tuple[SideFacts, dict[str, BuildConcept]]:
     """One side's facts (bar `span_padding`, which reads every side), and the
     concept it spells each of its columns with."""
@@ -3535,13 +3535,11 @@ def _side_facts(
     }
     stamp = provenance(datasource)
     nullable_nodes = {canon_node(c.address) for c in datasource.nullable_concepts}
-    if extent_free_spans:
+    if held:
         # a `?` binding's NULL is a value (an undated sale), not padding
         value_null = {c.address for c in datasource.output_concepts if stamp.values(c)}
         nullable_nodes -= {
-            canon_node(a)
-            for a in stamp.padded_by(extent_free_spans)
-            if a not in value_null
+            canon_node(a) for a in stamp.padded_by(held) if a not in value_null
         }
     padded_nodes = {canon_node(a) for a in stamp.rollup}
     partial_keys: set[str] = set()
@@ -3611,7 +3609,7 @@ def _side_facts(
         held_spans=frozenset(
             canon_node(span)
             for span in held_region_spans(datasource)
-            if span not in extent_free_spans
+            if span not in held
         ),
         filters=tuple(applied_atoms(datasource)),
         leaves=leaf_tables(datasource),
@@ -4654,7 +4652,7 @@ def get_node_joins(
         ds_node = f"ds~{datasource.identifier}"
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, scope.extent_free
+            datasource, environment, canon_node, host_canon, scope.held
         )
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
@@ -4763,7 +4761,7 @@ def get_node_joins(
         demanded_domains=frozenset(
             canon_node(a) for a in set(demanded_domains) - scope.unextended
         ),
-        extent_free_keys=frozenset(canon_node(a) for a in scope.extent_free),
+        held_keys=frozenset(canon_node(a) for a in scope.held),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),

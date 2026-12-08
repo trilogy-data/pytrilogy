@@ -4024,10 +4024,6 @@ def _raise_if_rowset_islanded(
             )
 
 
-def _final_span_scope(scope: SpanScope) -> SpanScope:
-    return dc_replace(scope, extent_free=scope.owned, absent=frozenset())
-
-
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
     """Whether `node` emits rows some key `group` groups by is NULL on by a
     join's padding: the rows a GROUP_TO reader would group under one key."""
@@ -4040,19 +4036,16 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     parent's, less the spans none of the reader's values exists on
     (`absent_spans`). Any other span the reader may not extend it reads as
     the parent padded it: that padding is absence the reader's merge sheds."""
-    return dc_replace(
-        parent, extent_free=parent.extent_free | absent, absent=parent.absent | absent
-    )
+    return dc_replace(parent, unextended=parent.unextended | absent)
 
 
 def _group_span_scope(
     scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
 ) -> SpanScope:
-    absent = absent_spans(group, scope.keyspace)
     return dc_replace(
         scope,
-        extent_free=suppressed | scope.owned | absent,
-        absent=absent,
+        held=suppressed | scope.held,
+        unextended=scope.unextended | absent_spans(group, scope.keyspace),
     )
 
 
@@ -8681,7 +8674,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             with under_span_scope(
                 environment,
                 dc_replace(
-                    group_scope, extent_free=group_scope.extent_free | domain_spans
+                    group_scope,
+                    held=group_scope.held | domain_spans,
                 ),
             ):
                 solid_parents = [
@@ -9434,7 +9428,7 @@ def build_strategy_node(
             for a in _select_addresses(attrs[gid])
         )
     ]
-    with under_span_scope(environment, _final_span_scope(plan_scope)):
+    with under_span_scope(environment, plan_scope):
         cover = _elect_final_cover(
             group_graph, group_edges, attrs, contributors, mandatory_list, environment
         )
@@ -9502,7 +9496,7 @@ def build_strategy_node(
         with under_span_scope(
             environment,
             (
-                _final_span_scope(plan_scope)
+                plan_scope
                 if a.extent_spans
                 else _group_span_scope(
                     plan_scope, ownership.suppressed_for(gid, group_graph), a
@@ -9523,7 +9517,7 @@ def build_strategy_node(
     # The FINAL assembly is where the owner and the extent-free branches meet;
     # it must see every span again to host the owner's rows, except the ones
     # the plan above holds.
-    with under_span_scope(environment, _final_span_scope(plan_scope)):
+    with under_span_scope(environment, plan_scope):
         if not built:
             return None
         plan_trace.set_context("FINAL")

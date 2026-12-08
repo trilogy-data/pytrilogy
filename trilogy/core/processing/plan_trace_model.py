@@ -119,10 +119,8 @@ class EnvironmentTrace:
 
 @dataclass(frozen=True)
 class SpanScopeTrace:
-    owned: list[str]
     unextended: list[str]
-    extent_free: list[str]
-    absent: list[str]
+    held: list[str]
 
 
 @dataclass(frozen=True)
@@ -956,10 +954,8 @@ def _partial_sources(sources: dict[str, BuildConcept]) -> dict[str, str]:
 @off_clock
 def span_scope(scope: SpanScope) -> SpanScopeTrace:
     return SpanScopeTrace(
-        owned=sorted(scope.owned),
         unextended=sorted(scope.unextended),
-        extent_free=sorted(scope.extent_free),
-        absent=sorted(scope.absent),
+        held=sorted(scope.held),
     )
 
 
