@@ -3988,6 +3988,43 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'linden'` past the aggregates (31656). More in
     `docs/handoff_formalization_next.md` area 4c.
 
+- **`joins`: the subset side's NULL test holds at FINAL; gate rows pad no
+  total** (0.3.573). Swept seeds 0-120,000 (240,000 queries, base and summary
+  models; 100,000-120,000 new to the family): 112 queries that were wrong on
+  main are right (56 seeds), and none that were right broke. Main holds 456
+  failing queries in that range (390 in 0-100,000, 66 in 100,000-120,000;
+  8 raise), the branch 344 (292 and 52).
+  - A total LEFT-joined off a stream of WHERE gates alone is INNER
+    (`Filters.gate_row_pads_no_total`): a gate's row stands for no row of the
+    select, so the padded total was one (nightly `first` 302783).
+  - Under `subset`, an atom holding on NULL over the subset side's columns
+    holds at FINAL (`Rowsets.subset_side_null_test_holds`): FINAL FULL-joins
+    that side on its key, padded exactly where the joined rows pad it, so
+    `where r.v0 is null` beside a `by *` total alone showed every row of the
+    superset side (8572, 2332, 5585, 8441, 8887, 61172, 63202, 73467, 74038).
+    The superset side's own columns hold there only as before (54051).
+  - A join key FINAL shows past a barrier counts as covered only where a
+    barrier holds it, not whenever it is a join member (60648, reduced).
+  - A ranked aggregate keyed by a join key renders as its own CTE under
+    `subset`, so a key WHERE filters the groups the window ranks (1891).
+    Under `union` FINAL filters and the guard stays (31987); 2553 is open.
+  - `read_through` covers declared subset keys as well as FULL-declared ones.
+  - A side that determines a planned key a walked side holds, and still pairs
+    with an unwalked side, waits for that side before joining
+    (`JoinFacts._awaits_its_key`): met on the rest of the key alone,
+    `max(t.w0) by r.species, t.city` fanned out (84804, reduced).
+  - Tried and backed out: reading `rows` through any join of the side
+    (INNER pairings drop rows: 53493, 76784, 78572 broke) or a RIGHT join's
+    preserved side (11 `union` seeds broke, 18028 among them); seeding the
+    join walk at the read-through reader (duplicate CTE aliases in 20 seeds).
+    91908 wants the first done soundly: a RIGHT join reads every row of its
+    other side when that side's keys are among the preserved side's. 812
+    needed the superset side's NULL test held unconditionally, which broke
+    63216; 89209 needed the reader-seeded walk.
+  - Cost: 72 more joins over the 239,544 queries right on both (78 take one
+    more, 6 one fewer), no CTEs. The more are FINAL reapplying the subset
+    side's NULL test where the side's rows were already filtered upstream.
+
 ## Limits
 
 The model is a reference semantics, not a refinement proof of the planner.
