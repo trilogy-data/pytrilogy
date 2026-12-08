@@ -332,6 +332,12 @@ election, not the padded fallback.
      What still reads `extent_free` alone is the four places a group reads
      another group's rows (`carries`, `_side_facts`' held spans and
      inherited padding, `JoinFacts.extent_free_keys`), each load-bearing.
+   - **Seam 80 gave those four a set of their own.** `SpanScope` holds
+     `held` (another group, or the reading plan, holds the span's rows) and
+     `unextended` (no row of the region is the scope's to make: undemanded,
+     or absent on the group's grouping). `extent_free`, `absent` and
+     `owned` are gone, and the four read `held`. What is left of seam 1 is
+     the region's held rows as a leaf the merge joins, not a set it reads.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a

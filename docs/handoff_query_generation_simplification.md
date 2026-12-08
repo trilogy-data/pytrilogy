@@ -97,6 +97,13 @@ Seam 79 moved what only means "this group does not extend the span" onto
 (`_declined_partials`), the rowset boundary's handed-over regions (one list,
 the same as its body's) and the solid-slice test. Join typing takes the
 merge's `SpanScope` whole. No plan moved.
+Seam 80 gave the rows another group holds a carrier of their own:
+`SpanScope` is the keyspace and two sets, `held` (another group, or the
+plan reading this one, holds the span's rows) and `unextended` (no row of
+the span's region is this scope's to make: nothing demands it, or the
+group's grouping is absent on it). `extent_free`, `absent` and `owned` are
+gone; the carriers (`carries`, `_side_facts`, `JoinFacts.held_keys`) read
+`held`, and absence types joins as an undemanded region does. No plan moved.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -456,16 +463,21 @@ What seam 1 needs next:
   the undemanded spans' removal from the demanded domains (25). Seam 79
   found the carriers' own span marks were not another group's rows: the
   merge's partial marks and the rowset's handed-over regions read
-  `declined` with no plan moved. What reads `extent_free` alone now is
-  where a group reads another group's rows: `SpanScope.carries` (was
-  `held_on`), `_side_facts`' held spans and inherited padding, and
-  `JoinFacts.extent_free_keys`. Seam 79's map, each alone: `carries` or the
-  padding on `declined` keeps rows but types 6 dimension-chain joins FULL
-  where they were INNER (3 others lose two joins); the held spans on
-  `declined` fail 17 rows; dropping `extent_free_keys` fails 372. So the
-  next cut is not another `declined` read: it is giving "the rows another
-  group holds" a carrier of its own (the region's rows as a source the
-  merge joins), which is the redesign seam 73 named.
+  `declined` with no plan moved. Seam 80 then split the scope by reason
+  instead of by reader: `held` (rows another group holds) and
+  `unextended` (rows no one makes for this scope, a group's absent spans
+  included), with `declined` their union. Every reader that meant "another
+  group holds these rows" reads `held`: `carries` (less `unextended`),
+  `_side_facts`' held spans and inherited padding, and join typing's
+  `held_keys`. A group's absence is typed as an undemanded region is,
+  through the demanded domains. Measured there, each alone over the extent
+  files: `_side_facts` on `held` (both terms), join typing on `declined` (rows
+  green, but gcat's authored `test_join_discovery_two` fails: an authored
+  relation must still type an undemanded span) and on `held` with absence
+  left out of the demanded domains (9 row failures). So the scope is now
+  the carrier seam 73 named; what is left of seam 1 is making the held rows
+  a source the merge joins (the region domain as a leaf) rather than a span
+  set the merge reads, and that is the election and `region_domains`.
 
 The history, seam 55 on (whole suite, laws included):
 
