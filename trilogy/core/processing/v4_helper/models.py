@@ -115,19 +115,15 @@ class ExtentOwnership:
     Elected on the group graph before any node is built (see
     ``extent_ownership.elect_extent_owners``) and carried on the FINAL sink's
     attrs, because extent routing is a statement-level decision. An owner is
-    one of two kinds, whose rows flow opposite ways. A holder (a region
-    domain) has the region's rows, and its readers extend the span with them.
-    A sink (where its sources' copies meet) gathers the copies its feeders
-    pad. Every other group joins on solid keys. A leaf (the group a bucketless
-    region domain names) holds its region's rows as any source holds its own:
-    nothing is routed for it, and the cover reads its spans off it.
+    one of two kinds, whose rows flow opposite ways. A holder has the
+    region's rows, and it and its readers extend the span with them: a region
+    domain, or a leaf (the lone source padding a region with rows of its
+    own). A sink (where its sources' copies meet) gathers the copies its
+    feeders pad. Every other group joins on solid keys.
     """
 
     holders: dict[str, str] = field(default_factory=dict)
     sinks: dict[str, str] = field(default_factory=dict)
-    # span -> the group holding its bucketless region's rows
-    # (`extent_ownership._region_leaves`)
-    leaves: dict[str, str] = field(default_factory=dict)
     # elected spans no rule names one owner for: each branch pads them
     unowned: frozenset[str] = frozenset()
 
@@ -137,7 +133,7 @@ class ExtentOwnership:
 
     def owner(self, span: str) -> str | None:
         """The group the span's rows are read off."""
-        return self.holders.get(span) or self.sinks.get(span) or self.leaves.get(span)
+        return self.holders.get(span) or self.sinks.get(span)
 
     def extends(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
         """The spans `gid` pads: a holder's, at or past it; a sink's, at or

@@ -343,6 +343,14 @@ election, not the padded fallback.
      cover reads, and nothing routes its spans; the region domains are the
      only holders. `padded_elsewhere` and the unpadded spans go. An OWN
      domain's holding and the sinks still route (each fails rows alone).
+   - **Seam 82 found the leaves by the meet.** A span whose copies meet at
+     an exposer reading no other is padded by that one group; where its
+     region has rows of its own, the lone source holds them as a domain
+     does. That names the ROW_STREAM and BOUNDARY leaves without their
+     `DomainKind`, and makes the lone source of a RELATION or PADDED region
+     a leaf too. Leaves are holders: their readers extend and every other
+     group holds the span. The sinks are the completions and the copies two
+     sources pad.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6169,6 +6177,64 @@ election, not the padded fallback.
         on both trees (7,803 tests), move 26 keys, none in CTEs, joins or
         length: grain-check column order, a worktree path, a port.
       - Corpus (206 statements, the tpc-ds aggregates included): 0 moved.
+      - Fuzzer: 540/540.
+
+82. **A lone source holds its region's rows; leaves are holders, found by
+    the meet (landed; seam 1's twenty-eighth measured slice).**
+    - **The premise.** Seam 81 named a leaf off its region's bucketless
+      `DomainKind` (`_region_leaves`: the row stream for ROW_STREAM, the
+      boundary for BOUNDARY) and routed nothing for it, while a RELATION or
+      PADDED span was met. Over the whole suite, 95% of the met spans (304 of
+      the first 319 the census read) were met at the row stream itself: a
+      lone source, which pads its own copy and reads no other.
+    - **Measured.**
+      - Every sink dropped (each branch pads a met span; the cover reads
+        no sink): row loss. `select customer_id, bucket, sum(target) by
+        bucket where coalesce(sum(target) by bucket, 0) = 0` over
+        `TWO_REGIONS` returns `(3, NULL, 5)`: the sum's own padding pairs
+        the orderless customer with the value-NULL bucket's target. The
+        meet of two sources is load-bearing.
+      - Every meet at a ROOT group a holder (its readers extend): a lookup
+        reading the stream completes `notes` against `customers` again
+        (`test_a_lookup_does_not_own_a_completion_kept_span`). A
+        completion-kept span's copies are a complete source's rows, so its
+        readers must hold it.
+      - A meet at a ROOT or ROWSET group a holder where its region has rows
+        of its own: rows green, but a RELATION whose copies meet at a ROOT
+        reading another exposer becomes a leaf, and 6
+        `test_rowset_declared_join_pairing` plans move.
+      - A meet reading no other exposer a holder where its region has rows
+        of its own: landed (the gate below). One plan moves.
+    - **The rule.** `_meet` names the group where a span's copies meet. If
+      it reads no other exposer it is the span's lone source, and for a
+      region with rows of its own (not only completion-kept, not only a
+      base-region completion) it holds them: a leaf, in
+      `ExtentOwnership.holders` beside the region domains, so its readers
+      extend and every group off its line holds the span (seam 81 measured
+      that holding a leaf's spans off its line moves nothing). Every other
+      meet is a sink. That names the same group the ROW_STREAM and BOUNDARY
+      kinds did, so `_region_leaves`, `_holds_rows`, the `bucketless`
+      argument and `ExtentOwnership.leaves` are deleted; `DomainKind` no
+      longer reaches the election. The cover reads a leaf's span off a
+      reader of it where the holder is not a domain group.
+    - **What is left of seam 1.** Holders are every group holding a
+      region's rows: its domain or its lone source. The sinks are the
+      completion-kept and base-region completion spans (a complete source's
+      rows, which no leaf can hold) and the copies two sources pad (the meet
+      above); the unowned spans are copies no exposer reads together. The
+      next cut is the multi-source meet: a domain for the region two
+      streams pad, or a rule for which stream's copy is the region's.
+    - **Gate.**
+      - Suite: 61,449 passed (`main` 61,448); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 3` and `-n 2`): 1,045 keys outside
+        the README's known movers moved. Re-captured single-process on both
+        trees, 19 move: a port, column order in the fixed-value laws, and
+        one plan, `test_gcat::test_extra_filter_two`, whose FINAL INNER join
+        swaps its operands (same CTEs, joins and length; an equality join,
+        so the same rows). None grows.
+      - Corpus (204 statements, and the 3 tpc-ds aggregates under their
+        working path): 0 moved.
       - Fuzzer: 540/540.
 
 ## Gate used

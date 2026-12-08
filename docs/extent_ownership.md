@@ -72,15 +72,24 @@ Extent routing is now a decision, taken once, before any node is built.
    plan once a declined span read as a full binding). The exclusion is
    for completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
+   A meet that reads no other exposer is the one group padding the span:
+   the **lone source**. Where the span's region has rows of its own (not
+   only a completion's), that source holds them as a domain holds its own:
+   it is a **leaf**, and a holder (seam 82 of the audit). Every other meet
+   (a completion-kept span or a base-region completion, whose rows are a
+   complete source's; copies two sources pad) is a **sink**.
 3. **Who may pad.** That depends on the owner's kind, because rows flow
    opposite ways through the two (`ExtentOwnership.extends`, seam 72 of the
-   audit). A **holder** (a region domain) has the region's
+   audit). A **holder** (a region domain, or a leaf) has the region's
    rows, so the holder and its readers pad: its rows flow down to them. A
-   **sink** (a meet) gathers padded copies, so the
+   **sink** (any other meet) gathers padded copies, so the
    sink and its feeders pad: their copies flow down to it. Every other group
    is **extent-free** for that span. Seam 71 measured that neither half
    stands for both: the owner's whole line for every owner grows about 20
-   plans, and ancestors alone lose rows.
+   plans, and ancestors alone lose rows. A lone source's readers may take
+   either side for a region with rows of its own (seam 82 moved no plan),
+   but not for a completion-kept span: a lookup reading the stream would
+   complete its partial source against the complete one again.
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
@@ -94,15 +103,17 @@ region's copies met (`padded_elsewhere`), two owners on one key, but with a
 declined span read as a full binding (seams 77 to 80) the domain's rows
 alone keep every row. These are the holders (`ExtentOwnership.holders`).
 
-The group a bucketless domain's kind names (`_region_leaves`: the scope's
-row stream for a ROW_STREAM region, or the rowset boundary for a BOUNDARY
-one) is a **leaf** (`ExtentOwnership.leaves`). It holds its region's rows as
-any source holds its own, and they reach whatever reads it, so nothing is
-routed for the span: no group declines it (seam 81 of the audit; seam 63
-made these holders, and holding their spans from the groups off the leaf's
-line moved no plan once seams 77 to 80 typed a declined span by what the
-merge holds). FINAL reads a leaf's span off a reader of the leaf where one
-holds it. RELATION and PADDED regions are elected by the rules above.
+A leaf is the group that holds its region's rows as any source holds its
+own: the scope's row stream that pads the region, or the rowset boundary
+whose body padded it. Seam 63 named it off the region's bucketless
+`DomainKind` (ROW_STREAM, BOUNDARY), and seam 81 left its spans unrouted;
+seam 82 found it as the meet that reads no other exposer, which names the
+same group for those kinds and also the lone source of a RELATION or PADDED
+region, and routes it as any holder (holding its spans from the groups off
+its line moved no plan at seam 81). A RELATION whose copies meet past every
+source (the union machinery builds its rows) is sunk. FINAL reads a leaf's
+span off a reader of the leaf where one holds it (`elect_cover`: a holder
+that is not a domain group).
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its extent-free set off it and the group graph
 (`suppressed_for`). A fold after the election rewires a folded group's

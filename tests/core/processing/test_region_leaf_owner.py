@@ -1,15 +1,17 @@
-"""A region domain with no bucket of its own names the group holding its rows:
-the row stream for a ROW_STREAM region, the rowset boundary for a BOUNDARY
-one (seam 63 of `docs/query_gen_simplification_audit_2026_10.md`). That group
-is a leaf: its rows reach its readers as any source's do, so nothing routes
-the span and no group declines it (seam 81); FINAL reads it off the leaf."""
+"""A region with rows of its own and no domain is held by the lone source
+padding it: the row stream, or the rowset boundary whose body padded it
+(seam 82 of `docs/query_gen_simplification_audit_2026_10.md`; seam 63 named
+it off the region's `DomainKind`). That leaf holds the rows as a domain holds
+its own: it and its readers extend the span, every other group holds it, and
+FINAL reads it off the leaf or a reader of it."""
 
-from tests.core.processing.test_v4_root_partition import _MODEL
+from tests.core.processing.test_v4_root_partition import _MODEL, _REV, _REV_KEYS
 from tests.engine.test_rowset_unread_region import FAMILY, FAMILY_MODEL
 from tests.helpers.models import CUSTOMER_ACTIVITY
-from tests.helpers.planning import plan
+from tests.helpers.planning import Spy, plan
 from tests.helpers.rows import customer_twins, executor_for, sorted_rows
 from tests.join_matrix.test_shared_attribute_aggregate_matrix import FORMS, _facts
+from trilogy.core import graph as nx
 from trilogy.core.processing.v4_helper import group_graph
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.extent_ownership import elect_extent_owners
@@ -24,10 +26,12 @@ def _leaf(model: str, query: str, span: str):
     info, _ = plan(model, query)
     ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
     assert ownership is not None
-    owner = ownership.leaves[span]
-    assert span not in ownership.spans
-    for gid in info.group_graph:
-        assert span not in ownership.suppressed_for(gid, info.group_graph)
+    owner = ownership.holders[span]
+    assert not info.group_attrs[owner].extent_spans
+    graph = info.group_graph
+    for gid in graph:
+        on_line = gid == owner or owner in nx.ancestors(graph, gid)
+        assert (span in ownership.suppressed_for(gid, graph)) != on_line
     return info, owner
 
 
@@ -63,7 +67,8 @@ def test_a_gate_reading_the_boundary_stands_in_for_it():
 
 def test_a_relation_region_keeps_its_election(monkeypatch):
     """A key an authored relation coalesces: the union machinery builds its
-    rows, and a leaf there grows the plan by the union's sides."""
+    rows, so its copies meet past every source and no lone source holds
+    them."""
     elections: list[ExtentOwnership] = []
 
     def recording(*args, **kwargs):
@@ -79,4 +84,27 @@ def test_a_relation_region_keeps_its_election(monkeypatch):
     )
     owned = [e for e in elections if "local.customer_id" in e.sinks]
     assert owned
-    assert not any(e.leaves for e in owned)
+    assert not any(e.holders for e in owned)
+
+
+def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
+    """The rowset `r` and the users each pad the region the union keeps
+    apart, and nothing else pads it: each is the lone source of its span, so
+    each holds the region's rows (seam 82; both were sinks)."""
+    spy = Spy(
+        elect_extent_owners,
+        lambda ownership, _, attrs, *args, **kwargs: (ownership, attrs),
+    )
+    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    rows = sorted_rows(executor_for(_MODEL), _REV + _REV_KEYS)
+    assert rows == [
+        (1, 1, "ca", "acme", 5.0),
+        (1, 2, "ca", "zed", 7.0),
+        (2, 3, "ny", "acme", 3.0),
+        (3, None, "wa", None, None),
+    ]
+    (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "r.user_id" in o.spans]
+    assert not ownership.sinks
+    rowset, stream = ownership.holders["r.user_id"], ownership.holders["local.user_id"]
+    assert rowset.startswith("grp:rowset:") and not attrs[rowset].extent_spans
+    assert attrs[stream].reason == RootReason.ROW_STREAM
