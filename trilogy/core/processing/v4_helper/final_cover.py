@@ -483,11 +483,12 @@ def elect_cover(
         winner = candidates[0]
         owner = ownership.owner(addr)
         # a group that READ the owner carries its rows too, and more besides:
-        # a region leaf's reader stands in for it
+        # a reader of a leaf (a holder that is not a domain) stands in for it
         readers = [g for g in candidates if owner in nx.ancestors(group_graph, g)]
+        holder = ownership.holders.get(addr)
         if owner in candidates and not readers:
             winner = owner
-        elif addr in ownership.leaves and readers:
+        elif readers and holder and not attrs[holder].extent_spans:
             winner = readers[0]
         per_group[winner].append(concept)
     per_group = _keys_off_one_tuple(

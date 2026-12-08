@@ -59,7 +59,7 @@ def _install_election(path: str) -> None:
 
     def recording(group_graph_, attrs, keyspace, *args, **kwargs):
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
-        if result.holders or result.sinks or result.leaves:
+        if result.holders or result.sinks:
             with open(path, "a") as fh:
                 fh.write(
                     json.dumps(
@@ -67,8 +67,12 @@ def _install_election(path: str) -> None:
                             "test": _current[0],
                             "election": {
                                 **{span: "elected" for span in result.sinks},
-                                **{span: "leaf" for span in result.leaves},
-                                **{span: "domain" for span in result.holders},
+                                **{
+                                    span: (
+                                        "domain" if attrs[gid].extent_spans else "leaf"
+                                    )
+                                    for span, gid in result.holders.items()
+                                },
                             },
                             "demanded": sorted(keyspace.output_demanded_spans),
                         }

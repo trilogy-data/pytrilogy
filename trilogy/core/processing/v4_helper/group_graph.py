@@ -2720,7 +2720,6 @@ def build_group_graph(
         attrs,
         keyspace,
         relation_only=demand.relation_only,
-        bucketless={d.region: d.kind for d in partition.domains if d.bucket is None},
     )
     trace_group_graph(
         "phases colored, concept sets written, contracts and extent owners set",
