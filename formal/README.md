@@ -4009,10 +4009,15 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     `subset`, so a key WHERE filters the groups the window ranks (1891).
     Under `union` FINAL filters and the guard stays (31987); 2553 is open.
   - `read_through` covers declared subset keys as well as FULL-declared ones.
-  - A side that determines a planned key a walked side holds, and still pairs
-    with an unwalked side, waits for that side before joining
-    (`JoinFacts._awaits_its_key`): met on the rest of the key alone,
-    `max(t.w0) by r.species, t.city` fanned out (84804, reduced).
+  - Among the sides that can join whole, one that determines a planned key
+    a walked side holds, and still pairs with an unwalked side, joins after
+    the others (`JoinFacts.awaits_its_key`): met on the rest of the key
+    alone, `max(t.w0) by r.species, t.city` fanned out (84804, reduced).
+    Passed over when no other side was whole, it handed the step to a side
+    that was not, and a window joined on half its partition fanned out
+    (`filters` 436742, caught by the law suite).
+  - Seeds 0-20,000 of `filters`, `windows` and `first`, A/B against main:
+    none broken, the same joins, 66 fewer CTEs.
   - Tried and backed out: reading `rows` through any join of the side
     (INNER pairings drop rows: 53493, 76784, 78572 broke) or a RIGHT join's
     preserved side (11 `union` seeds broke, 18028 among them); seeding the
