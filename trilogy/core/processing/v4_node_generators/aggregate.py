@@ -61,7 +61,7 @@ def _splits_aggregate_groups(
     still reaches join inference from the other side of the relation."""
     # Local import: v4_helper imports this package.
     from trilogy.core.processing.v4_helper.functional_dependency import (
-        strict_fd_determines,
+        joined_fd_closure,
     )
 
     if not any(c.is_aggregate for c in outputs):
@@ -73,7 +73,7 @@ def _splits_aggregate_groups(
         group = {canonical, *members}
         if group & axis:
             axis |= group
-    return member not in axis and not strict_fd_determines(environment, axis, member)
+    return member not in axis and member not in joined_fd_closure(environment, axis)
 
 
 def outputs_with_scoped_join_mates(

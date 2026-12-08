@@ -1884,13 +1884,18 @@ def _null_holds_at_final(
             shown, names, supersets, scope, barriers, buckets
         ) or not shown <= (_barrier_closure(barriers, buckets, scope))
     # the superset side's own columns, every other side's shown off the
-    # filtered rows: FINAL pads none of its rows back (54051)
+    # filtered rows: FINAL pads none of its rows back (54051). Past `by *`
+    # totals alone FINAL's rows are the joined rows, which never pad that side
+    # (`Rowsets.superset_side_null_test_holds`, 20230).
     others = {
         a
         for a in shown - scope.scoped_join_member_addresses
         if not _rowset_names({a}, scope) <= names
     }
-    return bool(sides) and others <= _barrier_columns(barriers, buckets, frozenset())
+    return bool(sides) and (
+        others <= _barrier_columns(barriers, buckets, frozenset())
+        or all(_is_global(buckets[gid]) for gid in barriers)
+    )
 
 
 def _pads_kept_side(

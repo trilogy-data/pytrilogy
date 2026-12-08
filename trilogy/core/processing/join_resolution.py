@@ -895,7 +895,14 @@ def _nullable_join(
         if left_values != bool(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
-            return _preserving(left_values)
+            padded = left_facts if left_values else right_facts
+            if not _guest_padding_only(keys, padded):
+                return _preserving(left_values)
+            # A NULL group minted only where the statement's join padded the
+            # other side (`p0 by r.big` over the rows of `t` that `r` lacks)
+            # pairs null-safe with those padded rows of the stream
+            # (`Rowsets.padded_key_groups_read_once`).
+            return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
         # null-safe equality), so INNER would shed both extension families.
         if _pads_for_different_members(
@@ -955,6 +962,11 @@ def _nullable_join(
     if unfiltered is not None:
         return _preserving(unfiltered)
     return JoinType.INNER
+
+
+def _guest_padding_only(keys: set[str], side: SideFacts) -> bool:
+    extent = keys & side.extent_nullables
+    return bool(extent) and extent <= side.guest_padded
 
 
 def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -> bool:
@@ -1829,13 +1841,15 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
         whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
+        # an island's seed waits on its guests as a step does
+        seeds = _unawaited(facts, unjoined, unjoined) or unjoined
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
             or _stitched(facts, touching, eligible_left)
             or touching
-            or _stitched(facts, unjoined, eligible_left)
-            or unjoined,
+            or _stitched(facts, seeds, eligible_left)
+            or seeds,
             key=facts.rank,
         )
         if touching:

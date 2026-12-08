@@ -1514,14 +1514,12 @@ def determined_past_nulls(
     """Every component is covered, or determined by covered columns non-null
     on every row (`nullable` as `nullable_spellings`)."""
     from trilogy.core.processing.v4_helper.functional_dependency import (
-        strict_fd_determines,
+        joined_fd_closure,
     )
 
-    determinants = coverage - nullable
+    closure = joined_fd_closure(environment, coverage - nullable)
     return all(
-        component in coverage
-        or strict_fd_determines(environment, determinants, component)
-        for component in components
+        component in coverage or component in closure for component in components
     )
 
 
