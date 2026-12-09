@@ -434,10 +434,15 @@ def _rowset_of(address: str, environment: Environment) -> str | None:
     return None
 
 
-def _rowset_beside(own: set[str], key: str, environment: Environment) -> bool:
+def _rowset_beside(
+    own: set[str], key: str, graph: DomainGraph, environment: Environment
+) -> bool:
     """`key` and the keys `expr` reads are one rowset's columns: a select row
-    holds `key` only off a row of it, which carries the reads too; one it pads
-    lacks both (98818: `r.city` beside `sum(r.v0) by r.tree_form`)."""
+    holds `key` only off a row of it, which carries the reads too; one a join
+    pads lacks both (98818: `r.city` beside `sum(r.v0) by r.tree_form`). A `~`
+    binding pads rows inside the rowset, holding `key` without the reads."""
+    if any(not b.complete for b in graph.binding_edges):
+        return False
     rowsets = {_rowset_of(a, environment) for a in own | {key}}
     return len(rowsets) == 1 and None not in rowsets
 
@@ -505,7 +510,7 @@ def pin_keys(
             k
             for k in keys - own - joined
             if not _always_beside(own, k, graph)
-            and not _rowset_beside(own, k, environment)
+            and not _rowset_beside(own, k, graph, environment)
         }
         if not _co_held_only_beside(own, uncovered, bound) and not _on_every_row(
             own, graph, environment
