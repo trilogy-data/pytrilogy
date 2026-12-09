@@ -827,6 +827,22 @@ CASES = [
         "r.tree_form = t.tree_form where t.w0 is null;",
         [(1, None, 1)],
     ),
+    # 26949: `r.tree_form` fixes `r.v0` only on `r`'s own rows
+    (
+        "with r as select tree_form, max(height) as v0;\n"
+        "with t as select tree_form, tree_id where height > 2;\n"
+        "select r.v0, t.tree_id, sum(r.v0) by t.tree_id as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [(2, None, 2), (7, "a1", 7), (7, "a3", 7), (7, "b1", 7), (None, None, 2)],
+    ),
+    # a guest-padded `t` waits for `r`, which lacks its key, before it seeds
+    (
+        "rowset r <- select tag, city where species = 'Ulmus';\n"
+        "rowset t <- select tag, max(height) as w0 where city = 'B';\n"
+        "select r.city, t.w0, min(t.w0) by r.city as p0 subset join "
+        "r.tag = t.tag where max(t.w0) by r.tag >= 1;",
+        [("A", 2, 2), (None, 7, 7)],
+    ),
 ]
 
 # 11029: the window's groups by `t.tree_id` hold every row `t.w0 is null` kept,

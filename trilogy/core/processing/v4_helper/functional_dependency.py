@@ -278,7 +278,7 @@ def build_fd_closure(
         pending.extend(a for a in reached if a not in blocked)
         for i in facts.row_triggers.get(address, ()):
             target, grain, keys = facts.rows[i]
-            if target in closure:
+            if target in closure or target in blocked:
                 continue
             # Declared keys are an FD even when the concept carries no grain
             # (a filter virtual with keys and an empty grain).

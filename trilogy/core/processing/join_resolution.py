@@ -1800,14 +1800,15 @@ def _unawaited(
     facts: JoinFacts, sides: Iterable[str], unjoined: Collection[str]
 ) -> list[str]:
     """The `sides` not awaiting a guest: a side's NULL group on a guest-padded
-    key stands for the rows of a hosting side lacking that key, so it pairs
-    only once that side has padded the stream (`juicy` grouped by `t.w1`
-    holds a NULL group for rows of `r` alone)."""
+    key stands for the rows of a side lacking that key that hosts them or
+    carries a scoped join key, so it pairs only once that side has padded the
+    stream (`juicy` grouped by `t.w1` holds a NULL group for rows of `r`
+    alone; `min(t.w0) by r.city` for rows keyed by `t.tag` alone)."""
     return [
         side
         for side in sides
         if not any(
-            facts.side(other).hosts
+            (facts.side(other).hosts or facts.side(other).columns & facts.scoped_keys)
             and not facts.side(side).guest_padded & facts.side(other).columns
             for other in unjoined
             if other != side and facts.side(side).guest_padded
