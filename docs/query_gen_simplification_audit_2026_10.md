@@ -6529,7 +6529,24 @@ election, not the padded fallback.
       completion terms (lookups, row sources). Reading the holder off the
       joined side is measured above and does not delete the group-graph
       read.
-    - **Gate.** GATE_PLACEHOLDER
+    - **Gate.**
+      - Suite: 61,639 passed (`main` 61,638: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 862 keys moved in 44 files,
+        4 of them in CTEs or joins. The 34 moved files outside the known
+        noise, re-captured single-process on both trees (11,672 keys), move
+        6, all dimension-chain laws: seed 224 (JOINs 8 to 6, CTEs 11 to 12,
+        32 characters longer: two groupings share one padded join) and seed
+        97 (a FULL JOIN on `(model_code, tail_num)` is LEFT and its key
+        coalesce goes, 23 characters shorter), each scanning every table
+        once, as on `main`. Rows green.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): no query newly wrong,
+        raising or invalid, 0 more joins, 0 more scans; the joins family
+        2 CTEs fewer.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
