@@ -896,9 +896,9 @@ def _nullable_join(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
             padded = left_facts if left_values else right_facts
-            if not _guest_padding_only(keys, padded):
+            if not (facts.scoped_keys and _guest_padding_only(keys, padded)):
                 return _preserving(left_values)
-            # A NULL group minted only where the statement's join padded the
+            # A NULL group minted only where a query-scoped join padded the
             # other side (`p0 by r.big` over the rows of `t` that `r` lacks)
             # pairs null-safe with those padded rows of the stream
             # (`Rowsets.padded_key_groups_read_once`).
