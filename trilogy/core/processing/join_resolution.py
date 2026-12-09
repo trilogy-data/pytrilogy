@@ -57,6 +57,7 @@ from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     is_scalar_condition,
+    padding_disjuncts,
     zero_rejections,
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
@@ -4031,13 +4032,13 @@ def _read_every_row(
 
 
 def _filtered_past(rows: SideFacts, side: DataSource, keys: AbstractSet[str]) -> bool:
-    """`rows` passed a filter reading none of `side`'s columns but the join
-    keys (read alike off either side): one testing `side`'s own NULLs keeps
-    the rows `side` pads, which a lookup into `rows` cannot bring back
-    (18028: `r.species is null`)."""
+    """`rows` passed a filter, none of whose atoms holding on NULL reads
+    `side`'s columns but the join keys (read alike off either side): one
+    testing `side`'s own NULLs keeps the rows `side` pads, which a lookup into
+    `rows` cannot bring back (18028: `r.species is null`)."""
     own = {c.address for c in side.output_concepts} - keys
     return bool(rows.filters) and not any(
-        _reads_any(atom, own) for atom in rows.filters
+        not padding_disjuncts(atom) and _reads_any(atom, own) for atom in rows.filters
     )
 
 
