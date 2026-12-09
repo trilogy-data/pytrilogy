@@ -4040,11 +4040,19 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
 
 
 def _group_span_scope(
-    scope: SpanScope, suppressed: frozenset[str], group: GroupAttrs
+    scope: SpanScope,
+    ownership: ExtentOwnership,
+    gid: str,
+    group_graph: nx.DiGraph,
+    group: GroupAttrs,
 ) -> SpanScope:
+    """The scope a group builds under. A region domain is the FINAL's own
+    rows and keeps the plan's, as its every reader sees it there."""
+    if group.extent_spans:
+        return scope
     return dc_replace(
         scope,
-        held=suppressed | scope.held,
+        held=ownership.held_from(gid, group_graph) | scope.held,
         unextended=scope.unextended | absent_spans(group, scope.keyspace),
     )
 
@@ -7069,7 +7077,6 @@ def _resourced_root_contributor(
     projection_grain: frozenset[str],
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
-    suppressed: frozenset[str],
     root_request: RootRequest,
     graph: ReferenceGraph,
     history: V4History,
@@ -7113,13 +7120,8 @@ def _resourced_root_contributor(
     # The fresh re-source keeps the root group's own WHERE, and is
     # skipped when an atom is one the scan cannot state (its value
     # comes from a constraint parent): `node` alone applies it.
-    # A solid root re-sources under its group's own scope, as it was
-    # built; a region domain is the FINAL's own rows and keeps the
-    # FINAL's scope.
-    scope = environment.span_scope
-    if not attrs[gid].extent_spans:
-        scope = _group_span_scope(scope, suppressed, attrs[gid])
-    with under_span_scope(environment, scope):
+    # The root re-sources under the scope it was built under.
+    with under_span_scope(environment, root_request.scope):
         # a region domain's rows are identified by its spans: a
         # rename it carries (`group_id as g`) adds no grain of its own
         projected = (
@@ -7692,7 +7694,6 @@ def _assemble_final_node(
         feeder_cache=feeder_cache,
     )
 
-    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
     per_group = cover.per_group
     if not per_group:
         first = cover.groups[0]
@@ -7820,7 +7821,6 @@ def _assemble_final_node(
             final_merge_grain | carry,
             attrs,
             environment,
-            ownership.suppressed_for(gid, group_graph),
             root_requests[gid],
             graph,
             history,
@@ -8650,9 +8650,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         if derivation == Derivation.AGGREGATE and domains:
             # an aggregate evaluated OVER a region: its row-stream
             # arguments are computed on the solid rows first, then the
-            # region's rows pad them. The solid merge pairs on solid
-            # keys: this group may extend the spans (it reads the
-            # domain), the merge below the domain may not.
+            # region's rows pad them.
             domain_spans: frozenset[str] = frozenset().union(*reads)
             # a condition feeder keyed by the span (`count(return_id) by
             # item_sk = 0`) is a value per member of the region: it joins
@@ -8670,35 +8668,27 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 and attrs[build.group_id].grain_components
                 <= domain_spans | {ALL_ROWS_ADDRESS}
             ]
-            group_scope = environment.span_scope
-            with under_span_scope(
+            solid_parents = [
+                p for p in parents if p not in domains and p not in feeders
+            ]
+            solid = _pre_merge_parents(
+                solid_parents,
                 environment,
-                dc_replace(
-                    group_scope,
-                    held=group_scope.held | domain_spans,
-                ),
-            ):
-                solid_parents = [
-                    p for p in parents if p not in domains and p not in feeders
-                ]
-                solid = _pre_merge_parents(
-                    solid_parents,
-                    environment,
-                    _region_reads_by_side(group_graph, attrs, solid_parents, origin),
-                    carry_demands=carry_demands,
-                    needed=needed,
-                    group_graph=group_graph,
-                    built=built,
-                    preexisting_conditions=applied,
-                    attrs=attrs,
-                    origin=origin,
-                    candidates=candidates,
-                    bridges=a.bridges,
-                    joined=a.joined_bridges,
-                    keying=a.keying_bridges,
-                    rendered=ctx.folds.rendered,
-                    narrowed=narrowed,
-                )
+                _region_reads_by_side(group_graph, attrs, solid_parents, origin),
+                carry_demands=carry_demands,
+                needed=needed,
+                group_graph=group_graph,
+                built=built,
+                preexisting_conditions=applied,
+                attrs=attrs,
+                origin=origin,
+                candidates=candidates,
+                bridges=a.bridges,
+                joined=a.joined_bridges,
+                keying=a.keying_bridges,
+                rendered=ctx.folds.rendered,
+                narrowed=narrowed,
+            )
             outputs, named_arguments = _name_inline_arguments(
                 outputs, primary_addrs, domain_spans, environment
             )
@@ -9490,18 +9480,10 @@ def build_strategy_node(
         )
         a = attrs[gid]
         # Scope the group's extent routing over its whole build, including the
-        # consumer-side re-sources `_parent_nodes_for` plans below. A region
-        # domain is the FINAL's own rows and is built under the FINAL's scope,
-        # as its every reader sees it there (`_assemble_final_node`).
+        # consumer-side re-sources `_parent_nodes_for` plans below.
         with under_span_scope(
             environment,
-            (
-                plan_scope
-                if a.extent_spans
-                else _group_span_scope(
-                    plan_scope, ownership.suppressed_for(gid, group_graph), a
-                )
-            ),
+            _group_span_scope(plan_scope, ownership, gid, group_graph, a),
         ):
             node = _build_group(gid, ctx)
             if node is not None and _set_read_as_value(

@@ -357,6 +357,12 @@ election, not the padded fallback.
      its readers pair on solid keys. `_meet` and `ExtentOwnership.sinks` are
      gone: every owner is a holder, and a completion has sources, not an
      owner.
+   - **Seam 84 re-ablated the carriers after seam 83.** Of the terms seams
+     73, 80 and 81 measured, only the solid merge's held domain spans are
+     free (5,664 firings, no plan); every other term fails rows alone, as
+     before. `ExtentOwnership.unowned` (read by nothing) is gone, and a
+     group's scope is made in one place. The harvest is done: the rest of
+     seam 1 is the domain as a leaf the merge joins.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6303,6 +6309,74 @@ election, not the padded fallback.
         outcome. The 22 moved files outside the rewritten pins, re-captured
         single-process on both trees (5,210 keys), move 7: temp-table names
         and worktree paths, and gcat's `test_environment`. No plan moves.
+      - Corpus (204 statements): 0 moved.
+      - Fuzzer: 540/540.
+
+84. **The carriers re-ablated after seam 83; the solid merge holds no
+    domain span (landed; seam 1's thirtieth measured slice).**
+    - **The premise.** Seam 83 left the election one rule per span kind and
+      named what remains: the plumbing reading held rows as a span set
+      (`SpanScope.held`, `_side_facts`, `JoinFacts.held_keys`, `carries`,
+      `region_domains`' solid-row terms). Seams 73 and 81 had found each
+      load-bearing, but against an election with meets and sinks.
+    - **The extent set.** A census over the whole suite (61,620 passed)
+      names 110 test files where an election holds or pads a span; with
+      `tests/core/processing` and `tests/generators` that is 8,628 tests.
+      Of the elections, 1,917 pad a completion and one test (two spans of
+      `test_filtered_rowset_keeps_the_superset_rows_it_misses`) leaves a
+      span unowned.
+    - **Measured (each alone over the extent set, against a control whose
+      noise is order-only: gcat's `test_environment` and
+      `test_rank_beside_partial_merge`).**
+      - The solid merge below a region domain adding the domain's spans to
+        `held`: 0 failures, 0 plans, over 5,664 firings in 1,764 tests.
+      - `_side_facts`' held-span exclusion: 21 row failures
+        (`test_duckdb_rowset_null_group_rejoin`, `test_rowset_unread_region`).
+      - `_side_facts`' nullable clearing on held spans: rows green, 12 plans
+        move, 5 longer: the dimension-chain laws pair `model_code` null-safely
+        where it paired on plain equality. Kept: more work than `main`.
+      - `JoinFacts.held_keys`: 356 failures, 1,334 plans.
+      - `SpanScope.carries` on held spans: 9 failures (6
+        `test_aggregate_by_a_carried_column_pairs_on_it`, 2
+        `test_unsold_item_counts_no_lines`, its unit pin), 127 plans.
+      - Completions out of the election: 5 failures (one row,
+        `test_a_lookup_does_not_own_a_completion_kept_span`, and 4 election
+        pins), 50 plans, 51 statements longer.
+      - `_without_completion_lookups`: 2 failures, 55 plans.
+      - The holders out of the election: 162 failures (47
+        `test_derived_key_domain`, 27 dimension-chain laws, 22
+        `test_padded_null_pairing`), 2,274 plans.
+      - `filtered_beside` 10, `fed_gate` 5, `evaluated_over_region`'s
+        `zero_on_empty` 12, `_slice_scope` 11, `_absent_witness_spans` 9
+        failures: seam 81's counts, unchanged.
+    - **The rule.** An aggregate evaluated over a region computes its
+      row-stream arguments on the solid rows and then the domain pads them.
+      The solid merge is built under the group's own scope: the domain's
+      spans are not added to `held` there. Its parents are off the domain's
+      line and were built holding the span (`held_from`), so nothing they
+      emit is padding for the merge to pair or extend.
+      Deleted: that scope, `ExtentOwnership.unowned` (read by nothing: a
+      span no rule elects is padded per branch either way, and the census
+      plugin now derives it), and `_resourced_root_contributor`'s
+      `suppressed` argument (FINAL re-sources a ROOT under its
+      `RootRequest.scope`, the scope it was built under, which made the
+      re-derivation redundant). `suppressed_for` is `held_from`, read once,
+      by `_group_span_scope`, the one place a group's scope is made.
+    - **What is left of seam 1.** Every carrier of the held rows fails rows
+      alone, so the harvest is over. What remains is the redesign seam 81
+      named: a region domain as a leaf the merge joins, which is what the
+      162 failures of holding no domain span describe (a group off the
+      domain's line pads its own copy, and a value derived on it reads padded
+      rows).
+    - **Gate.**
+      - Suite: 61,621 passed (`main` 61,620: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 812 keys moved in 35 files.
+        Re-captured single-process on both trees (10,188 keys), 29 move, none
+        in CTEs or joins: grain-check column order in the fixed-value laws,
+        `test_cli_consistency`'s statement count, temp-table names and paths,
+        gcat's `test_environment`. No plan moves.
       - Corpus (204 statements): 0 moved.
       - Fuzzer: 540/540.
 

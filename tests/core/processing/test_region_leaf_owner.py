@@ -32,7 +32,7 @@ def _leaf(model: str, query: str, span: str):
     graph = info.group_graph
     for gid in graph:
         on_line = gid == owner or owner in nx.ancestors(graph, gid)
-        assert (span in ownership.suppressed_for(gid, graph)) != on_line
+        assert (span in ownership.held_from(gid, graph)) != on_line
     return info, owner
 
 

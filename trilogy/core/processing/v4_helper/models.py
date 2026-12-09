@@ -123,8 +123,6 @@ class ExtentOwnership:
 
     holders: dict[str, str] = field(default_factory=dict)
     completions: dict[str, frozenset[str]] = field(default_factory=dict)
-    # elected spans no rule names a holder for: each branch pads them
-    unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
@@ -138,7 +136,8 @@ class ExtentOwnership:
             span for span, h in self.holders.items() if h == gid or h in upstream
         ) | frozenset(span for span, s in self.completions.items() if gid in s)
 
-    def suppressed_for(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
+    def held_from(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
+        """The spans whose rows another group holds or pads for `gid`."""
         return self.spans - self.extends(gid, group_graph)
 
 

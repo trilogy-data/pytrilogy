@@ -168,8 +168,9 @@ DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest 
 
 `election_census_plugin.py` records, per election, the completion spans each
 source pads alone (`completions`, seam 83; seams 66 to 82 sank them where the
-copies met). A region span no source holds has no owner and each branch pads
-it. Each record lists those `unowned` spans with their shape (a region with rows of its
+copies met). A demanded span a group exposes that no rule elects (seam 84
+retired `ExtentOwnership.unowned`, which only restated that) has no owner and
+each branch pads it. Each record lists those `unowned` spans with their shape (a region with rows of its
 own, a region a completion keeps, a base-region completion) and every
 exposer's derivation, root reason and depth, the shapes a new rule would have
 to name.
