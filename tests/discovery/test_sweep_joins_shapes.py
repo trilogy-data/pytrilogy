@@ -86,6 +86,16 @@ stream holds: it is a lookup, not preserved, and it waits for the side that
 pads (`padded_key_groups_read_once`). Past `by *` totals alone, a NULL test on
 the superset side's column holds at FINAL (`superset_side_null_test_holds`).
 
+0.3.575: a WHERE holding on NULL reads the row of `t` alone, where `r`'s
+columns are NULL (`null_absorbing_where_reads_padded_rows`): pinned only to
+the select keys its reads do not fix, it took `t.tree_id -> t.species` as
+fixing `r.species`, which holds on `r`'s rows only, and was evaluated on `r`'s
+rows. Rows filtered off a join that kept every row of `r` hold every key of
+`r` they did not reject, however the covered rule narrowed that join
+(`narrowed_join_reads_every_row`). A WHERE hosted at an aggregate filters that
+aggregate's rows alone, so beside a `by *` total FINAL still reapplies it
+(`barrier_filters_only_its_rows`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -851,6 +861,43 @@ CASES = [
         "select t.species, r.v0, min(r.v0) by t.species as p0 union join "
         "r.tree_form = t.tree_form;",
         [("Tilia", 2, 2), (None, 15, 15), (None, None, 15)],
+    ),
+    # 5000: `r.tree_form` is `r.species`'s, which `t.tree_id` fixes on `r`'s
+    # rows only, so the NULL-absorbing WHERE is pinned to `t.tree_id` too
+    (
+        "with r as select city, species, tree_form, min(height + 1) as v1 "
+        "where city = 'A';\n"
+        "rowset t <- select species, tree_id, sum(height) as w0;\n"
+        "select r.city, t.w0 union join r.species = t.species where "
+        "not (sum(r.v1) by r.tree_form = 5);",
+        [("A", 3), ("A", 5), ("A", 7), ("A", None), (None, 2)],
+    ),
+    (
+        "with r as select city, species, tree_form, min(height + 1) as v1 "
+        "where city = 'A';\n"
+        "rowset t <- select species, tree_id, sum(height) as w0;\n"
+        "select r.city, t.w0 union join r.species = t.species where "
+        "not (sum(t.w0) by r.tree_form = 5);",
+        [("A", 3), ("A", 5), ("A", 7), ("A", None), (None, 2)],
+    ),
+    # 120503: the filtered aggregate read every row of `r` through the LEFT
+    # join the covered rule narrowed FULL to, so `r` is its lookup
+    (
+        "rowset r <- select tree_id, max(height) as v0;\n"
+        "rowset t <- select tree_id, max(height) as w1 where height > 2;\n"
+        "select r.tree_id, r.v0, avg(r.v0) as p0 union join r.tree_id = "
+        "t.tree_id where t.tree_id is null;",
+        [("a2", None, None), ("a4", None, None), ("b2", 2, 2)],
+    ),
+    # 122736: the WHERE hosted at the `by r.tag` barrier filters it, so FINAL
+    # still reapplies it beside the `by *` total
+    (
+        "with r as select city, tag, min(coalesce(height, 0)) as v0 where "
+        "species != 'Tilia' having v0 = 2;\n"
+        "with t as select city, count(tree_id) as w0;\n"
+        "select r.tag, t.w0, avg(t.w0) by * as p0, avg(t.w0) by r.tag as p1 "
+        "subset join r.city = t.city where r.city = 'B';",
+        [(None, 2, 2, 2)],
     ),
 ]
 

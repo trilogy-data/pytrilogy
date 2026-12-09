@@ -898,5 +898,33 @@ theorem subset_side_null_test_holds :
       (rSub.filter (fun r => col 1 r == none)).length = 0 := by
   decide
 
+/-- A WHERE that holds on NULL (`not (sum(r.v) by r.c = 5)`, two-valued) keeps
+the row of `t` alone, where `r.c` is NULL. Its reads are `r`'s, which `t`'s key
+fixes on `r`'s rows only: evaluated on `r`'s rows and joined back, the row of
+`t` alone was lost (5000). -/
+theorem null_absorbing_where_reads_padded_rows :
+    ((fullJoin 0 0 rOne tThree).filter (fun x => !(rCol 1 x == some 5))).length = 3 ∧
+      (rOne.filter (fun r => !(col 1 r == some 5))).length = 1 := by
+  decide
+
+/-- `r`'s keys among `t`'s superset: the joined rows hold every row of `r`, so
+a LEFT join keeping `r` reads them as the FULL join does. The rows a WHERE kept
+off it hold every key of `r` it did not reject: `r` is their lookup, and
+FULL-joined back the rejected key came back (120503). -/
+theorem narrowed_join_reads_every_row :
+    (fullJoin 0 0 tForms rInT).all (·.1.isSome) ∧
+      (let kept := ((fullJoin 0 0 tForms rInT).filter (·.2.isNone)).filterMap (·.1)
+       kept.length = 2 ∧ (fullJoin 0 0 kept tForms).length = 3) := by
+  decide
+
+/-- A WHERE hosted at an aggregate filters the aggregate's rows, not the rows
+FINAL reads off an unfiltered side: `where k = 2` keeps one row of `t` when
+`r` holds none. Left unapplied at FINAL beside a `by *` total, both rows of `t`
+were shown (122736). -/
+theorem barrier_filters_only_its_rows :
+    ((fullJoin 0 0 [] tSup).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
+      (fullJoin 0 0 [] tSup).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy

@@ -2679,7 +2679,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                         barriers[:1], shown, group_graph, buckets
                     )
                     or not _final_reads_unfiltered_aggregate(
-                        barriers[:1], group_graph, buckets
+                        barriers, group_graph, buckets
                     )
                 )
             ) and _reaches_final_past(
