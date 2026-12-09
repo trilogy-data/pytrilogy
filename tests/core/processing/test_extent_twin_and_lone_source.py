@@ -64,8 +64,8 @@ def test_twin_regions_share_their_domain(monkeypatch: pytest.MonkeyPatch):
     span = "local.model_code"
     twins = keyspace.regions_of(frozenset({span}))
     assert len(twins) == 2
-    holder = ownership.holder(span)
-    assert holder is not None and attrs[holder].reason == RootReason.REGION
+    holders = ownership.holders_of(span)
+    assert holders and all(attrs[h].reason == RootReason.REGION for h in holders)
     assert span not in ownership.reads(_row_stream(attrs), graph)
 
 

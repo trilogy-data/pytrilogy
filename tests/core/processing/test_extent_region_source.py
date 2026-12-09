@@ -36,15 +36,15 @@ def _elect(
     (election,) = {
         id(e[0]): e
         for e in spy.seen
-        if (holder := e[0].holder(span)) and not e[2][holder].extent_spans
+        if any(not e[2][g].extent_spans for g in e[0].holders_of(span))
     }.values()
     return election, rows
 
 
 def _held_by_other_sources(span: str, election: Election) -> None:
     ownership, graph, attrs = election
-    holder = ownership.holder(span)
-    assert holder is not None and attrs[holder].reason == RootReason.ROW_STREAM
+    (holder,) = ownership.holders_of(span)
+    assert attrs[holder].reason == RootReason.ROW_STREAM
     others = {
         g
         for g, a in attrs.items()

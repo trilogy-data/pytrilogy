@@ -135,8 +135,10 @@ class ExtentOwnership:
     def spans(self) -> frozenset[str]:
         return self.held_spans | frozenset(self.completions)
 
-    def holder(self, span: str) -> str | None:
-        return next((g for g, spans in self.holders.items() if span in spans), None)
+    def holders_of(self, span: str) -> frozenset[str]:
+        """Each group holding `span`'s rows: its domains (twins sharing it
+        each hold it), or the one source padding a region without one."""
+        return frozenset(g for g, spans in self.holders.items() if span in spans)
 
     def reads(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
         """The spans of the holders at or above `gid`: its rows."""

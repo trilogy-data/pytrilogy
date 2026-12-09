@@ -27,8 +27,8 @@ def _leaf(model: str, query: str, span: str):
     info, _ = plan(model, query)
     ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
     assert ownership is not None
-    owner = ownership.holder(span)
-    assert owner is not None and not info.group_attrs[owner].extent_spans
+    (owner,) = ownership.holders_of(span)
+    assert not info.group_attrs[owner].extent_spans
     graph = info.group_graph
     for gid in graph:
         on_line = gid == owner or owner in nx.ancestors(graph, gid)
@@ -84,8 +84,8 @@ def test_a_relation_region_is_held_by_the_row_stream(monkeypatch):
         " union join r.customer_id = customer_id where status is null;"
     )
     ownership, attrs = elections[-1]
-    holder = ownership.holder("local.customer_id")
-    assert holder is not None and attrs[holder].reason == RootReason.ROW_STREAM
+    (holder,) = ownership.holders_of("local.customer_id")
+    assert attrs[holder].reason == RootReason.ROW_STREAM
 
 
 def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
@@ -106,11 +106,12 @@ def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
     ]
     (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "r.user_id" in o.spans]
     assert not ownership.completions
-    rowset, stream = ownership.holder("r.user_id"), ownership.holder("local.user_id")
+    ((rowset,), (stream,)) = (
+        ownership.holders_of("r.user_id"),
+        ownership.holders_of("local.user_id"),
+    )
     assert (
-        rowset
-        and stream
-        and rowset.startswith("grp:rowset:")
+        rowset.startswith("grp:rowset:")
         and not attrs[rowset].extent_spans
     )
     assert attrs[stream].reason == RootReason.ROW_STREAM
