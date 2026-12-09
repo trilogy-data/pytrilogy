@@ -1093,11 +1093,12 @@ question of whether the inner select alone is right: run it bare.
       131414, 133300, 135371, 137479, 138254 (unreduced).
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
-    - Cost: 0.3.574's joined closure costs +240 joins over 218 queries, most a
-      `union` rowset joined back on its own grain because `t.tree_id` no
-      longer fixes the coalesced key (4244). A determinant non-NULL on every
-      row it groups (a side's own grain where that side's rows are the only
-      ones grouped) does fix it; teach `joined_fd_closure` that. The `union`
+    - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each
+      sampled is an aggregate reading both sides of a `union`/`subset` join, whose NULL
+      group main split by key (wrong where it holds two). A one-side
+      aggregate keeps the strict closure (`reads_padded_rows`, 4244). The
+      join the guard adds reads the key back for the group; carrying the
+      key's NULL group as its own value instead would win it back. The `union`
       reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
       redundant where another conjunct FINAL applies already rejects the
       padding. Still kept conservatively in 49910, 82466, 95081.

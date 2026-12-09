@@ -4021,12 +4021,15 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   - Past `by *` totals alone, a NULL-holding atom on the superset side's
     columns holds at FINAL (`Rowsets.superset_side_null_test_holds`; 20230,
     5052, 66586, 77613, 21662, 22424); a keyed barrier still reapplies (63216).
-  - Cost: 172 more joins and 641 fewer CTEs over the 279,599 queries right on
-    both; 218 take more joins (+240), 68 fewer. The more are mostly a `union`
-    rowset joined back on its own grain: `t.tree_id` no longer fixes the
-    coalesced `tree_form`, since the NULL `t.tree_id` group holds many keys
-    (4244). A closure that knew the determinant is non-NULL on every row it
-    groups would win them back.
+  - An aggregate whose parents read one side of the join alone holds none
+    of its padding, so there the side's own columns fix the key
+    (`reads_padded_rows`): `count(t.tree_id)` over `t` surfaces
+    `t.tree_form` and FINAL does not join `t` back on its grain (4244).
+  - Cost: 148 more joins and 679 fewer CTEs over the 279,599 queries right on
+    both, no more scans; 194 take more joins (+216), 68 fewer. Those sampled are
+    aggregates reading both sides (`min(r.v0) by t.species`), whose NULL group
+    holds every row the other side lacks: main surfaced the key there and
+    split that group, wrong where it holds two keys (14499, varied).
 
 - **`joins`: the subset side's NULL test holds at FINAL; gate rows pad no
   total** (0.3.573). Swept seeds 0-120,000 (240,000 queries, base and summary
