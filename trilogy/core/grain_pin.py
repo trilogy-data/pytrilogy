@@ -417,10 +417,10 @@ def _always_beside(own: set[str], key: str, graph: DomainGraph) -> bool:
 
 
 def _unpadded_canonical(address: str, graph: DomainGraph) -> str:
-    """A join key's canonical, but for a member whose side a join pads (a
-    `union` member, a `subset` side): the other side's rows hold its group
-    key without its side's rows, so it speaks only for its own."""
-    if address in graph.coalescing_relation_members() | graph.subset_sources():
+    """A join key's canonical, but for a `union` member: the other side's rows
+    hold its group key without its side's rows, so it speaks only for its
+    own."""
+    if address in graph.coalescing_relation_members():
         return address
     return graph.canonical(address)
 
