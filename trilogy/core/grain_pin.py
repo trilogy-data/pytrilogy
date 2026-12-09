@@ -459,7 +459,10 @@ def pin_keys(
             for k in ks
             if k != owner and not (owner and _reads(k, owner, environment, graph))
         }
-        own = {_unpadded_canonical(k, graph) for k in _own_keys(expr, environment, keys, graph)}
+        own = {
+            _unpadded_canonical(k, graph)
+            for k in _own_keys(expr, environment, keys, graph)
+        }
         uncovered = {k for k in keys - own if not _always_beside(own, k, graph)}
         if not _co_held_only_beside(own, uncovered, bound):
             out |= uncovered

@@ -3808,7 +3808,11 @@ def _covered_keys(
                     continue
                 sup_concept = ds_concept_map[(sup, key)]
                 if key in vetoed_nodes and _read_every_row(
-                    key, sub, sup, carries, _filtered_past(sub_facts, ds_node_map[sup], keys)
+                    key,
+                    sub,
+                    sup,
+                    carries,
+                    _filtered_past(sub_facts, ds_node_map[sup], keys),
                 ):
                     through.add((sub, sup, key))
                 related = graph.canonical(sub_concept.address) in declared
@@ -4026,9 +4030,7 @@ def _read_every_row(
     return _keeps_every_row(merge, target, filtered)
 
 
-def _filtered_past(
-    rows: SideFacts, side: DataSource, keys: AbstractSet[str]
-) -> bool:
+def _filtered_past(rows: SideFacts, side: DataSource, keys: AbstractSet[str]) -> bool:
     """`rows` passed a filter reading none of `side`'s columns but the join
     keys (read alike off either side): one testing `side`'s own NULLs keeps
     the rows `side` pads, which a lookup into `rows` cannot bring back
