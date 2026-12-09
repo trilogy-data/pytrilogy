@@ -130,6 +130,11 @@ domain's spans to `held`, and its 5,664 firings move no plan. It is gone, as
 is `ExtentOwnership.unowned` (read by nothing), and FINAL re-sources a ROOT
 under the scope its request was built under. Every other term fails rows
 alone, so what is left of seam 1 is redesign, not harvest.
+Seam 85 began the redesign: a holder (a region domain or a lone source) is a
+leaf its readers read. A group's scope reads the holders at or above it
+(`SpanScope.reads`) and holds every other holder's span (`SpanScope.holds`);
+the election's held set is only the completion spans a group is no source of.
+`ExtentOwnership.extends` and `held_from` are gone. No plan moved.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
