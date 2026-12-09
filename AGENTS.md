@@ -58,6 +58,15 @@ Project uses a build_backend defined in .scripts/build_backend.py, which mostly 
 
 The trilogy/scripts/trilogy.py file is the CLI entrypoint. The CLI is used for management, interactions and other tasks. 
 
+## Planner regressions
+
+More work than main (joins, scans, a lost summary read) on a query main answers
+correctly is a bug, not a cost to write up. Remove it, or find the exact
+condition it is needed under from what the planner already knows; never trade
+a fixed seed for efficiency or back. `oracle_sweep ab` fails on it; one that
+must stay goes in `local_scripts/oracle_sweep/accepted_regressions.json` with
+its reason, and to the user as a question.
+
 ## Script datasources (trilogy/io)
 
 `trilogy/io` is what makes a program a datasource: a function returns anything

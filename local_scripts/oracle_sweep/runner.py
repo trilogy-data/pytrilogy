@@ -88,6 +88,9 @@ MODELS = ("base", "summary")
 # Seeds per task. Fixed, so a `--carry-state` run does not depend on `--jobs`.
 CHUNK = 250
 BAD = ("wrong", "raise", "invalid")
+# more work than the base on a query both answer: a bug unless accepted
+REGRESSIONS = ("more_joins", "more_scans", "summary_lost_more_scans")
+ACCEPTED = Path(__file__).with_name("accepted_regressions.json")
 # Working-tree result files kept: one per state of the source swept.
 TREE_STATES = 6
 NATIVE = "_preql_import_resolver"
@@ -627,7 +630,29 @@ def report(
             for seed, model in keys[:show]:
                 detail = new[(seed, model)].get("error", "")
                 print(f"    {seed}:{model}  {shape(seed)[0]}  {detail}")
-    return not moved["broken"]
+    right = {k for k in base.keys() & new.keys() if not _bad(base, k) | _bad(new, k)}
+    regressed = unaccepted(moved, accepted_regressions(family), right)
+    if regressed:
+        print(
+            f"REGRESSED: {len(regressed)}  {_label(regressed, show)}\n"
+            "  more work than the base on queries both answer. Remove it, or add"
+            f" each seed with the reason it is needed to {ACCEPTED.name}."
+        )
+    return not moved["broken"] and not regressed
+
+
+def accepted_regressions(family: str | None, path: Path = ACCEPTED) -> dict[int, str]:
+    """The family's seeds allowed to cost more than the base, each with why."""
+    if family is None or not path.exists():
+        return {}
+    entries = json.loads(path.read_text()).get(family, {})
+    return {int(seed): why for seed, why in entries.items() if why.strip()}
+
+
+def unaccepted(moved: Record, accepted: dict[int, str], right: set[Key]) -> list[Key]:
+    """Regressed queries right on both sides; a fix's extra work is its price."""
+    regressed = {k for name in REGRESSIONS for k in moved[name]} & right
+    return sorted(k for k in regressed if k[0] not in accepted)
 
 
 def print_bad(family: str, records: dict[Key, Record], show: int = 50) -> int:

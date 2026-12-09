@@ -125,6 +125,21 @@ planned, the seeds that moved: `broken`, `fixed`, `still_bad`, `sql_changed`,
 `summary_lost_more_scans` is the subset of lost reads that also scan the trees
 more: a read lost beside the same scans is not a cost.
 
+Both exit 1 on a `broken` seed and on a regression: a seed in `more_joins`,
+`more_scans` or `summary_lost_more_scans`, where the working tree does more
+work than the base on a query both answer right (a seed the base got wrong
+pays for its fix). A regression is a bug to fix, not a
+cost to report: remove the extra work, or find the exact condition it is
+needed under. One that must stay goes in `accepted_regressions.json` with the
+reason, keyed by family and seed, where review sees it:
+
+```json
+{"joins": {"49910": "FINAL re-checks t's NULL test: no barrier holds r.city"}}
+```
+
+An entry with an empty reason does not count. Entries stop mattering once the
+change lands and the base moves past it; prune them in the next round.
+
 ## State between statements
 
 A select defines its outputs in the environment, and some bugs need an earlier
