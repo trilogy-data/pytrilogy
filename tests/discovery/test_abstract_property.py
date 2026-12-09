@@ -141,3 +141,49 @@ auto lu3 <- coalesce(greatest(lu2, lu2), fallback);
 """)
     results = exec.execute_text("SELECT max(lu3) -> latest where region = 'A';")
     assert results[-1].fetchall() == [(datetime(2024, 1, 15),)]
+
+
+SNAPSHOT_MODEL = """
+property <*>.snap datetime;
+key route_id string;
+key trip_id string;
+
+key schedule_id string;
+property schedule_id.event_time datetime;
+property schedule_id.gap_minutes int;
+auto route_sched <- avg(gap_minutes ? event_time between snap and cast(date_add(snap, minute, 60) as datetime)) by route_id;
+
+datasource schedules (id: schedule_id, route_id: ?route_id, trip_id: ?trip_id, event_time: event_time, gap_minutes: gap_minutes, snap: snap)
+grain (schedule_id)
+query '''select *, timestamp '2026-01-01 10:00' as snap from (values
+  ('s1', 'Red', 'T1', timestamp '2026-01-01 10:05', null),
+  ('s2', 'Red', 'T2', timestamp '2026-01-01 10:15', 10),
+  ('s3', 'Red', 'T3', timestamp '2026-01-01 10:35', 20),
+  ('s4', 'Blue', 'T4', timestamp '2026-01-01 10:20', 30)
+) as t(id, route_id, trip_id, event_time, gap_minutes)''';
+
+key prediction_id string;
+auto route_predictions <- count(prediction_id) by route_id;
+
+datasource predictions (id: prediction_id, route_id: ?route_id, trip_id: ?trip_id, snap: snap)
+grain (prediction_id)
+query '''select 'p1' as id, 'Red' as route_id, 'T2' as trip_id, timestamp '2026-01-01 10:00' as snap''';
+"""
+
+
+def test_fixed_grain_aggregate_reads_abstract_property_off_its_own_rows():
+    """`route_sched`'s filter reads `snap`, which both tables bind. Selected
+    beside `route_predictions`, the aggregate's input must still be the
+    schedules alone, never joined to the predictions on the keys they share."""
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(SNAPSHOT_MODEL)
+    alone = executor.execute_text(
+        "select route_id, route_sched order by route_id asc;"
+    )[-1].fetchall()
+    assert alone == [("Blue", 30.0), ("Red", 15.0)]
+    beside = executor.execute_text(
+        "select route_id, route_predictions, route_sched order by route_id asc;"
+    )[-1].fetchall()
+    assert beside == [("Blue", 0, 30.0), ("Red", 1, 15.0)]
+    sql = executor.generate_sql("select route_id, route_predictions, route_sched;")[-1]
+    assert "INNER JOIN" not in sql
