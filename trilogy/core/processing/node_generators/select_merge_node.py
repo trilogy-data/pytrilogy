@@ -75,7 +75,7 @@ from trilogy.core.processing.nodes import (
     StrategyNode,
 )
 from trilogy.core.processing.utility import padding
-from trilogy.utility import unique
+from trilogy.utility import UniqueList, unique
 
 LOGGER_PREFIX = "[GEN_ROOT_MERGE_NODE]"
 __all__ = [
@@ -311,11 +311,14 @@ def _source_concepts_via_graph(
     conditions: BuildWhereClause | None = None,
     allow_intersection: bool = False,
     filter_conditions: BuildWhereClause | None = None,
+    scalars: Sequence[BuildConcept] = (),
 ) -> SourcedScans:
     """Run the pruned-graph, subgraph, SelectNode pipeline for a list of concepts.
 
     `conditions` drives graph pruning; `filter_conditions`, when set, is what
-    the SelectNodes apply as WHERE instead.
+    the SelectNodes apply as WHERE instead. `scalars` are single-row
+    properties a chosen scan reads off its own rows when it binds them
+    (`_carry_scalars`); they never steer which scans are chosen.
     """
     orig_concepts = list(concepts)
     sourceable_condition_atoms = (
@@ -378,16 +381,24 @@ def _source_concepts_via_graph(
             break
         if not pruned:
             continue
+        scans = _carry_scalars(
+            {
+                k: subgraph_concepts(subgraph, environment, attempt_concepts)
+                for k, subgraph in sub_nodes.items()
+            },
+            pruned,
+            scalars,
+        )
+        scalar_addresses = {c.address for c in scalars}
+        carried = [
+            c for scan in scans.values() for c in scan if c.address in scalar_addresses
+        ]
         # On the augmented attempt the concept set was widened with filter-only
         # columns; the originally requested concepts still define grain so a
         # finer source gets regrouped instead of fanning the request out.
         requested_concepts = (
-            orig_concepts if attempt_concepts is not orig_concepts else None
+            orig_concepts + carried if attempt_concepts is not orig_concepts else None
         )
-        scans = {
-            k: subgraph_concepts(subgraph, environment, attempt_concepts)
-            for k, subgraph in sub_nodes.items()
-        }
         candidates = [
             create_select_node_candidate(
                 k,
@@ -514,6 +525,32 @@ def _source_concepts_via_graph(
             list(built.values()), _graph_join_plan(pruned, built, environment)
         )
     return NO_SCANS
+
+
+def _carry_scalars(
+    scans: dict[str, UniqueList[BuildConcept]],
+    g: ReferenceGraph,
+    scalars: Sequence[BuildConcept],
+) -> dict[str, UniqueList[BuildConcept]]:
+    """A `<*>` property holds one value, so a scan binding it completely reads
+    it off its own rows. Sourced apart, a search picks any binder: one that is
+    another fact's table turns a slice of this scan into a join of both, and
+    the consumer of the slice keeps the join. Each is carried by one scan
+    only, so it never becomes a join key between them."""
+    carried: set[str] = set()
+    out: dict[str, UniqueList[BuildConcept]] = {}
+    for name in sorted(scans):
+        datasource = g.datasources[name]
+        partial = {c.address for c in datasource.partial_concepts}
+        bound = {
+            c.concept.address
+            for c in datasource.columns
+            if c.concept.address not in partial
+        }
+        riders = [s for s in scalars if s.address in bound and s.address not in carried]
+        carried.update(s.address for s in riders)
+        out[name] = unique(scans[name] + riders, "address")
+    return out
 
 
 def _conditions_can_be_sourced_by_components(
@@ -842,7 +879,13 @@ def gen_select_merge_node(
             f"{padding(depth)}{LOGGER_PREFIX} searching for root source graph for concepts {[c.address for c in all_concepts]} and conditions {conditions}"
         )
         found = _source_concepts_via_graph(
-            normals, g, environment, depth, accept_partial, conditions
+            normals,
+            g,
+            environment,
+            depth,
+            accept_partial,
+            conditions,
+            scalars=abstract_props,
         )
         if (
             not found.nodes
@@ -869,6 +912,7 @@ def gen_select_merge_node(
                 depth,
                 accept_partial,
                 conditions,
+                scalars=abstract_props,
             )
         if not found.nodes and conditions:
             # Retry pruning with only the condition atoms implied by some
@@ -887,13 +931,17 @@ def gen_select_merge_node(
                     covered,
                     allow_intersection=True,
                     filter_conditions=conditions,
+                    scalars=abstract_props,
                 )
         if not found.nodes:
             logger.info(f"{padding(depth)}{LOGGER_PREFIX} no covering graph found.")
             return None
         searches.append(found)
 
+    carried = {c.address for node in found.nodes for c in node.output_concepts}
     for p in abstract_props:
+        if p.address in carried:
+            continue
         abstract = _source_concepts_via_graph(
             [p], g, environment, depth + 1, accept_partial, conditions
         )
