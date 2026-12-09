@@ -94,7 +94,10 @@ rows. Rows filtered off a join that kept every row of `r` hold every key of
 `r` they did not reject, however the covered rule narrowed that join
 (`narrowed_join_reads_every_row`). A WHERE hosted at an aggregate filters that
 aggregate's rows alone, so beside a `by *` total FINAL still reapplies it
-(`barrier_filters_only_its_rows`).
+(`barrier_filters_only_its_rows`). A query `subset` join pads its subset side
+as `union` pads either (`subset_side_absorbs_on_padded_rows`): that side's key
+speaks for its own rows only, so a NULL-absorbing read of it is pinned the
+same way.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -898,6 +901,31 @@ CASES = [
         "select r.tag, t.w0, avg(t.w0) by * as p0, avg(t.w0) by r.tag as p1 "
         "subset join r.city = t.city where r.city = 'B';",
         [(None, 2, 2, 2)],
+    ),
+    # the subset side's key holds on its own rows only: CASE's ELSE fires on
+    # the row `r` pads, as under `union`
+    (
+        "with r as select city, species, tree_form, min(height + 1) as v1 "
+        "where city = 'A';\n"
+        "rowset t <- select species, tree_id, sum(height) as w0;\n"
+        "select t.tree_id, case when r.city is null then 'pad' else r.city end "
+        "as c subset join r.species = t.species;",
+        [
+            ("a1", "A"),
+            ("a2", "A"),
+            ("a3", "A"),
+            ("a4", "A"),
+            ("b1", "A"),
+            ("b2", "pad"),
+        ],
+    ),
+    (
+        "with r as select city, species, tree_form, min(height + 1) as v1 "
+        "where city = 'A';\n"
+        "rowset t <- select species, tree_id, sum(height) as w0;\n"
+        "select t.tree_id, t.w0 subset join r.species = t.species where "
+        "coalesce(sum(r.v1) by r.tree_form, 0) = 0;",
+        [("a4", None), ("b2", 2)],
     ),
 ]
 

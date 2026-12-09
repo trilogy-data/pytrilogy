@@ -350,9 +350,9 @@ def _reads(
 
 def _may_pad(graph: DomainGraph) -> bool:
     """A row can lack what another holds only through a `~` binding or a
-    coalescing (union/full) join somewhere in the statement's scope."""
+    padding (union/full/subset) join somewhere in the statement's scope."""
     return any(not b.complete for b in graph.binding_edges) or bool(
-        graph.coalescing_relation_members()
+        graph.padded_members()
     )
 
 
@@ -417,10 +417,10 @@ def _always_beside(own: set[str], key: str, graph: DomainGraph) -> bool:
 
 
 def _unpadded_canonical(address: str, graph: DomainGraph) -> str:
-    """A join key's canonical, but for a `union` member: the other side's rows
-    hold its group key without its side's rows, so it speaks only for its
-    own."""
-    if address in graph.coalescing_relation_members():
+    """A join key's canonical, but for a padded member (`union`, or `subset`'s
+    subset side): the other side's rows hold its group key without its side's
+    rows, so it speaks only for its own."""
+    if address in graph.padded_members():
         return address
     return graph.canonical(address)
 
@@ -459,11 +459,13 @@ def pin_keys(
             for k in ks
             if k != owner and not (owner and _reads(k, owner, environment, graph))
         }
-        own = {
-            _unpadded_canonical(k, graph)
-            for k in _own_keys(expr, environment, keys, graph)
+        read_keys = _own_keys(expr, environment, keys, graph)
+        own = {_unpadded_canonical(k, graph) for k in read_keys}
+        # a select key its reads join on is evaluated on the joined rows
+        joined = {graph.canonical(k) for k in read_keys}
+        uncovered = {
+            k for k in keys - own - joined if not _always_beside(own, k, graph)
         }
-        uncovered = {k for k in keys - own if not _always_beside(own, k, graph)}
         if not _co_held_only_beside(own, uncovered, bound):
             out |= uncovered
     return frozenset(out)

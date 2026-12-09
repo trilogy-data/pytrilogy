@@ -917,6 +917,15 @@ theorem narrowed_join_reads_every_row :
        kept.length = 2 ∧ (fullJoin 0 0 kept tForms).length = 3) := by
   decide
 
+/-- Under `subset join r.k = t.k`, `r`'s keys among `t`'s, `r` pads as a
+`union` side does: the row of `t` alone holds the key without `r`'s rows, so a
+fallback over `r`'s column (`coalesce(r.c, 0)`, a CASE's ELSE) fires there.
+Evaluated on `r`'s rows and joined back it was NULL. -/
+theorem subset_side_absorbs_on_padded_rows :
+    (fullJoin 0 0 rSub tSup).map (fun x => (rCol 1 x).getD 0) = [3, 0] ∧
+      (rSub.map (fun r => (col 1 r).getD 0)) = [3] := by
+  decide
+
 /-- A WHERE hosted at an aggregate filters the aggregate's rows, not the rows
 FINAL reads off an unfiltered side: `where k = 2` keeps one row of `t` when
 `r` holds none. Left unapplied at FINAL beside a `by *` total, both rows of `t`
