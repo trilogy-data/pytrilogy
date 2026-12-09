@@ -154,7 +154,7 @@ class ExtentOwnership:
             (s for s, sources in self.completions.items() if sources & padded),
         )
 
-    def held_from(
+    def unread(
         self, gid: str, group_graph: nx.DiGraph, scans: bool = False
     ) -> frozenset[str]:
         """The spans whose rows `gid` does not read: another group holds them

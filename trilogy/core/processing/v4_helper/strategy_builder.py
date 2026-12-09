@@ -4056,7 +4056,7 @@ def _group_span_scope(
     return dc_replace(
         scope,
         held=scope.held
-        | ownership.held_from(gid, group_graph, group.derivation in ROW_SOURCES),
+        | ownership.unread(gid, group_graph, group.derivation in ROW_SOURCES),
         unextended=scope.unextended | absent_spans(group, scope.keyspace),
     )
 

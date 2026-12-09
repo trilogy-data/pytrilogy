@@ -100,3 +100,17 @@ def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
     assert any(a.extent_spans == region.spans for a in attrs.values())
     assert not ownership.completions
     assert span not in ownership.reads(_row_stream(attrs), graph)
+
+
+def test_domains_sharing_a_span_each_hold_it(monkeypatch: pytest.MonkeyPatch):
+    """`{tail_num}` and `{model_code, tail_num}` each have a domain, and both
+    hold `tail_num` (seam 86): a group reading either reads its rows, so two
+    groupings beside different domains share one padded join."""
+    ownership, graph, attrs, _ = _elect(224, monkeypatch)
+    span = "local.tail_num"
+    holders = ownership.holders_of(span)
+    assert len(holders) == 2
+    assert all(attrs[h].reason == RootReason.REGION for h in holders)
+    for gid in graph:
+        if gid in holders or holders & nx.ancestors(graph, gid):
+            assert span in ownership.reads(gid, graph)

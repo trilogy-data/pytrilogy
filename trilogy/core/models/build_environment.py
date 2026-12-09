@@ -142,7 +142,7 @@ class SpanScope:
     keyspace: Keyspace = field(default_factory=Keyspace)
     # spans whose rows are not this scope's: a holder (a region's domain or
     # lone source) or a completion source it does not read
-    # (`ExtentOwnership.held_from`), or the plan reading this one (a rowset
+    # (`ExtentOwnership.unread`), or the plan reading this one (a rowset
     # body's reader). No merge built here extends them, and their padding and
     # rows are not its own
     held: frozenset[str] = frozenset()

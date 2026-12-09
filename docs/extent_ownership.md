@@ -87,7 +87,7 @@ Extent routing is now a decision, taken once, before any node is built.
    peel off an aggregate over the source) re-scans its table, and
    extending there would complete a second copy against the complete
    source. Every other group is **extent-free** for that span: it holds
-   it (`SpanScope.held`, `ExtentOwnership.held_from`).
+   it (`SpanScope.held`, `ExtentOwnership.unread`).
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
@@ -114,7 +114,7 @@ bucket.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its scope off it and the group graph
 (`strategy_builder._group_span_scope`, the one place a group's scope is
-made): it holds every span it does not read (`ExtentOwnership.held_from`:
+made): it holds every span it does not read (`ExtentOwnership.unread`:
 a holder or completion source it is not at or below). The plan's scope,
 which FINAL and a region domain build under, reads every span, and holds
 only what the plan reading it does (a rowset body's reader). FINAL re-sources a ROOT contributor under the scope
