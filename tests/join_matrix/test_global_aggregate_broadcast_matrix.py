@@ -223,7 +223,7 @@ def test_misgrained_broadcast_is_loud_not_silent(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         aggregate,
         "_splits_aggregate_groups",
-        lambda outputs, member, environment: False,
+        lambda outputs, member, environment, padded=True: False,
     )
     engine: Executor = Dialects.DUCK_DB.default_executor(
         environment=Environment(working_path=tmp_path)

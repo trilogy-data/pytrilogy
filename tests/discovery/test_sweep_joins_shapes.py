@@ -843,6 +843,15 @@ CASES = [
         "r.tag = t.tag where max(t.w0) by r.tag >= 1;",
         [("A", 2, 2), (None, 7, 7)],
     ),
+    # 14499, varied: the NULL group of `t.species` is every row `t` lacks,
+    # broadleaf and the NULL form alike, so it is one group, not one per key
+    (
+        "with r as select tree_form, sum(height) as v0;\n"
+        "rowset t <- select tree_form, species where species = 'Tilia';\n"
+        "select t.species, r.v0, min(r.v0) by t.species as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [("Tilia", 2, 2), (None, 15, 15), (None, None, 15)],
+    ),
 ]
 
 # 11029: the window's groups by `t.tree_id` hold every row `t.w0 is null` kept,
@@ -880,6 +889,19 @@ def test_gate_keyed_by_subset_mate_covers_rowset():
         "where min(r.v0) by t.tag > 1;"
     )[-1]
     assert sql.count(" JOIN ") == 1
+
+
+def test_one_side_aggregate_surfaces_its_key():
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(
+        "rowset r <- select tree_form, count(tree_id) as v0;\n"
+        "rowset t <- select tree_form, tree_id, count(tree_id) as w0;\n"
+        "select t.tree_id, r.v0, count(t.tree_id) as p0 union join "
+        "r.tree_form = t.tree_form;"
+    )[-1]
+    # the base model's species join and the FULL join; no join back onto `t`
+    assert sql.count(" JOIN ") == 2
 
 
 def test_select_grain_matches_parsed_grain_under_union():

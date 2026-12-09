@@ -51,7 +51,10 @@ def _abstract_output_grain(
 
 
 def _splits_aggregate_groups(
-    outputs: list[BuildConcept], member: str, environment: BuildEnvironment
+    outputs: list[BuildConcept],
+    member: str,
+    environment: BuildEnvironment,
+    padded: bool = True,
 ) -> bool:
     """Whether surfacing `member` on an aggregating node adds a GROUP BY key.
 
@@ -62,6 +65,7 @@ def _splits_aggregate_groups(
     # Local import: v4_helper imports this package.
     from trilogy.core.processing.v4_helper.functional_dependency import (
         joined_fd_closure,
+        strict_fd_closure,
     )
 
     if not any(c.is_aggregate for c in outputs):
@@ -73,7 +77,8 @@ def _splits_aggregate_groups(
         group = {canonical, *members}
         if group & axis:
             axis |= group
-    return member not in axis and member not in joined_fd_closure(environment, axis)
+    closure = joined_fd_closure if padded else strict_fd_closure
+    return member not in axis and member not in closure(environment, axis)
 
 
 def outputs_with_scoped_join_mates(
@@ -98,11 +103,24 @@ def outputs_with_scoped_join_mates(
         for c in parent.output_concepts
         if c.address not in parent.hidden_concepts
     }
+    # Local import: v4_helper imports this package.
+    from trilogy.core.processing.v4_helper.functional_dependency import (
+        reads_padded_rows,
+    )
+
+    padded = reads_padded_rows(
+        environment, (c.address for p in parents for c in p.output_concepts)
+    )
     result = list(outputs)
     for member in group_mates:
         if member in present or member not in visible:
             continue
-        if _splits_aggregate_groups(outputs, member, environment):
+        if _splits_aggregate_groups(
+            outputs,
+            member,
+            environment,
+            padded,
+        ):
             continue
         concept = environment.concepts.get(member)
         if concept is not None:

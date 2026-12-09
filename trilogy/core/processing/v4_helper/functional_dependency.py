@@ -428,6 +428,26 @@ def joined_fd_closure(
     return result
 
 
+def _namespace(environment: BuildEnvironment, address: str) -> str:
+    concept = environment.concepts.get(address)
+    return concept.namespace if concept is not None else address.rpartition(".")[0]
+
+
+def reads_padded_rows(environment: BuildEnvironment, addresses: Iterable[str]) -> bool:
+    """Whether rows reading `addresses` may hold a statement join's padding:
+    they read two sides of one of its keys. One side's rows alone hold none,
+    so there its own columns fix the key and `strict_fd_closure` is exact
+    (`count(t.tree_id)` over `t` surfaces `t.tree_form`: 4244)."""
+    keys = _fd_facts(environment).padded_keys
+    if not keys:
+        return False
+    read = {_namespace(environment, a) for a in addresses}
+    return any(
+        len({_namespace(environment, m) for m in key.group} & read) > 1
+        for key in keys.values()
+    )
+
+
 def strict_fd_determines(
     environment: BuildEnvironment, determinants: Iterable[str], address: str
 ) -> bool:
