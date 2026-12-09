@@ -1819,6 +1819,25 @@ def _final_reads_unfiltered_aggregate(
     )
 
 
+def _barrier_keyed_by_shown(
+    barriers: tuple[str, ...],
+    shown: set[str],
+    group_graph: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+) -> bool:
+    """A barrier grouped by every column FINAL shows and does not compute
+    beside it: FINAL's rows are that barrier's, filtered already (202). One
+    grouped coarser (`by r.tag` beside `t.w0`) leaves FINAL reading a side's
+    unfiltered rows (122736)."""
+    computed = {
+        a
+        for node in group_graph.predecessors(FINAL_NODE_ID)
+        if node in buckets and buckets[node].derivation != Derivation.ROWSET
+        for a in buckets[node].primary_members
+    }
+    return any(shown - computed <= buckets[b].grain_components for b in barriers)
+
+
 def _siblings_keyed_by_rows(
     barriers: tuple[str, ...],
     shown: set[str],
@@ -2680,6 +2699,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                     )
                     or not _final_reads_unfiltered_aggregate(
                         barriers, group_graph, buckets
+                    )
+                    and not _barrier_keyed_by_shown(
+                        barriers, shown, group_graph, buckets
                     )
                 )
             ) and _reaches_final_past(

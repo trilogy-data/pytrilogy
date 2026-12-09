@@ -40,11 +40,13 @@ from trilogy.core.models.author import (
     Concept,
     ConceptRef,
     Conditional,
+    FilterItem,
     Function,
     Parenthetical,
     SelectLineage,
     UndefinedConcept,
     WhereClause,
+    WindowItem,
 )
 from trilogy.core.models.environment import Environment
 
@@ -83,6 +85,14 @@ def absorbs_null(expr: Any) -> bool:
     if isinstance(expr, AggregateWrapper):
         return False
     return any(absorbs_null(child) for child in _child_exprs(expr))
+
+
+def reads_nested_value(expr: Any) -> bool:
+    """An aggregate, window or filter in `expr`: a value built as its own
+    concept, at its own grain, not on the rows the expression is read on."""
+    if isinstance(expr, (AggregateWrapper, WindowItem, FilterItem)):
+        return True
+    return any(reads_nested_value(child) for child in _child_exprs(expr))
 
 
 def inline_basic(expr: Any, environment: Environment) -> Any:

@@ -59,6 +59,7 @@ from trilogy.core.grain_pin import (
     inline_basic,
     is_null_absorbing,
     pin_keys,
+    reads_nested_value,
     statement_graph,
 )
 from trilogy.core.models.author import (
@@ -3803,6 +3804,7 @@ class Factory:
         return (
             not self._in_grain_pin
             and is_null_absorbing(expr)
+            and reads_nested_value(expr)
             and bool(self._pin_keys(expr, None))
         )
 

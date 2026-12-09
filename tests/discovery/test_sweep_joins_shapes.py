@@ -999,3 +999,53 @@ def test_filtered_side_read_once_skips_final_reapply(model: str):
     sql = exec.generate_sql(WINDOW_OVER_FILTERED)[-1]
     assert sql.count(" JOIN ") == 1
     assert exec.execute_raw_sql(sql).fetchall() == []
+
+
+# main's join counts: a barrier keyed by every shown column hands FINAL filtered
+# rows (202, 24376), and a row-level WHERE is read on the joined rows (127570)
+READ_ONCE = [
+    (
+        "with r as select species, tag, lead(min(height) by species, tag) over "
+        "(partition by species order by sum(height) by species, tag asc nulls "
+        "first, tag asc nulls first) as v0, dense_rank() over (order by "
+        "min(height) by species, tag desc nulls last, species asc nulls first, "
+        "tag asc nulls last) as v1, avg sum(height) over species order by tag "
+        "desc nulls first as v2 where max(height) by species - min(height) by "
+        "city > 2 order by coalesce(v0, -1) desc nulls last, species desc nulls "
+        "last, tag desc nulls last, v0 asc nulls last, v1 desc nulls last, v2 "
+        "asc nulls first limit 1;\n"
+        "rowset t <- select tag, count(tree_id) as w0, sum(height) as w1;\n"
+        "select t.w0, r.v0, min(t.w1) as p0, count(r.species) as p1 subset join "
+        "r.tag = t.tag where r.v1 != 10;",
+        4,
+        [(4, 7, 10, 1)],
+    ),
+    (
+        "rowset r <- select tag, min(case when tag = 'x' then height else 0 end) "
+        "as v0 where city = 'A' having v0 > 5;\n"
+        "with t as select tag, species, sum(height) as w0 where height > 2;\n"
+        "select t.species, r.v0, max(t.w0) by * as p0, rank r.v0 over t.species "
+        "order by max(t.w0) by t.species, r.v0 desc nulls last as p1 union join "
+        "r.tag = t.tag where r.tag = 'zz';",
+        2,
+        [],
+    ),
+    (
+        "with r as select city, tag, count(tree_id) / (count(tree_id) by city - 2) "
+        "as v0;\n"
+        "with t as select tag, species, max(height) as w0 where tag = 'x';\n"
+        "select r.city, t.w0 subset join t.tag = r.tag where not (t.w0 > 0);",
+        2,
+        [("A", None), ("B", None)],
+    ),
+]
+
+
+@pytest.mark.parametrize("query, joins, expected", READ_ONCE)
+def test_filtered_rows_read_once(query: str, joins: int, expected: list):
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(query)[-1]
+    assert sql.count(" JOIN ") == joins
+    rows = exec.execute_raw_sql(sql).fetchall()
+    assert sorted(normalize(rows), key=repr) == sorted(normalize(expected), key=repr)
