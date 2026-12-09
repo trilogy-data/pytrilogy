@@ -481,7 +481,7 @@ def elect_cover(
             reverse=True,
         )
         winner = candidates[0]
-        holder = ownership.holders.get(addr)
+        holder = ownership.holder(addr)
         # a group that READ the holder carries its rows too, and more
         # besides: the reader furthest down stands in for a source holding
         # its region (a domain is read off itself)

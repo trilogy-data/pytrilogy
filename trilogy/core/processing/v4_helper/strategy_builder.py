@@ -4044,15 +4044,18 @@ def _group_span_scope(
     ownership: ExtentOwnership,
     gid: str,
     group_graph: nx.DiGraph,
-    group: GroupAttrs,
+    attrs: dict[str, GroupAttrs],
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
-    rows and keeps the plan's, as its every reader sees it there."""
+    rows and reads every domain, as its every reader sees it there; any other
+    group reads the domains at or above it."""
+    group = attrs[gid]
     if group.extent_spans:
         return scope
     return dc_replace(
         scope,
-        held=ownership.held_from(gid, group_graph) | scope.held,
+        reads=ownership.reads(gid, group_graph),
+        held=ownership.padded_elsewhere(gid) | scope.held,
         unextended=scope.unextended | absent_spans(group, scope.keyspace),
     )
 
@@ -9478,12 +9481,11 @@ def build_strategy_node(
             built,
             {p: unbuilt[p] for p in group_graph.predecessors(gid) if p in unbuilt},
         )
-        a = attrs[gid]
         # Scope the group's extent routing over its whole build, including the
         # consumer-side re-sources `_parent_nodes_for` plans below.
         with under_span_scope(
             environment,
-            _group_span_scope(plan_scope, ownership, gid, group_graph, a),
+            _group_span_scope(plan_scope, ownership, gid, group_graph, attrs),
         ):
             node = _build_group(gid, ctx)
             if node is not None and _set_read_as_value(

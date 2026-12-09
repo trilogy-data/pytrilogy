@@ -363,6 +363,14 @@ election, not the padded fallback.
      before. `ExtentOwnership.unowned` (read by nothing) is gone, and a
      group's scope is made in one place. The harvest is done: the rest of
      seam 1 is the domain as a leaf the merge joins.
+   - **Seam 85 began the redesign: a holder is a leaf its readers read.**
+     A region domain and a lone source are one kind of holder (group to
+     spans). A group's scope reads the holders at or above it and holds
+     every other holder's span; the election's held set is only the
+     completion spans a group is no source of. `extends` and `held_from`
+     are gone. The domain's holding was already its join back: at every
+     merge but a membership set's FINAL, the domains the election held
+     were exactly those the node did not read.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6377,6 +6385,77 @@ election, not the padded fallback.
         in CTEs or joins: grain-check column order in the fixed-value laws,
         `test_cli_consistency`'s statement count, temp-table names and paths,
         gcat's `test_environment`. No plan moves.
+      - Corpus (204 statements): 0 moved.
+      - Fuzzer: 540/540.
+
+85. **A region's holder is a leaf its readers read; the election holds only
+    completions (landed; seam 1's thirty-first slice, the redesign's first).**
+    - **The premise.** Seam 84 named what is left of seam 1: a region
+      domain as a leaf the merge joins rather than a span set the election
+      routes. The FINAL plan already joins a domain as a leaf: over
+      `TWO_REGIONS`, `select customer_id, bucket, target` is the targets
+      and customers domains FULL-joined onto the orders stream on solid
+      keys. Holding a domain's span from a group (`held_from`, seam 84's 162
+      failures without it) only tells a group off the domain's line that
+      the leaf has those rows.
+    - **Measured.**
+      - A shadow at every merge of `test_derived_key_domain` and
+        `test_padded_null_pairing` (1,865 merges): the domain spans the
+        election held were the domain spans the node does not read
+        (`base_node.region_reads`) at 1,854. The 11 others are a membership
+        set's FINAL (`test_membership_set_sourced_beside_its_probe`,
+        `test_null_probe_is_not_a_member_of_a_filtered_set`): the probe
+        re-sources the customers, so the built FINAL reads no domain node
+        while its group reads the domain group. Read off the node, the FINAL
+        joins the orders INNER and loses the orderless customer (3 row
+        failures). What a group reads is a group-graph fact.
+      - Read off the group graph, a merge also reading its node's
+        `region_reads` changes nothing (`tests/engine`,
+        `tests/core/processing`, `tests/generators`: the same failures with
+        and without), so it is not kept.
+      - The lone-source leaves stamped on their built node as a domain is
+        (`StrategyNode.region_spans`): rows green over `tests/engine` and
+        `tests/core/processing`. Not landed: it deletes nothing on its own.
+      - Twin domains can share a span (`{tail_num}` and `{model_code,
+        tail_num}`, both holding `tail_num`). The span-to-group map held it
+        by the later twin only, so a group reading the other twin held it.
+        Read as "reads either twin", dimension-chain seed 224 moves: two
+        groupings share one padded join (joins 8 to 6, CTEs 11 to 12, 32
+        characters longer), rows green. Not landed: this slice keeps one
+        holder per span, as before.
+    - **The rule.** `ExtentOwnership.holders` maps each holder group (a
+      region domain, twins' spans included, or a region's lone source) to
+      the spans it holds; a span twin domains share is held by one of them,
+      the later, as before. A group's scope reads the holders at or above it
+      (`SpanScope.reads`, `ExtentOwnership.reads`) and holds every other
+      holder's span (`SpanScope.holds`: `held | (holders - reads)`). The
+      plan's scope, which FINAL and each domain build under, reads every
+      holder. `SpanScope.held` is only what is padded elsewhere: the
+      completion spans a group is no source of
+      (`ExtentOwnership.padded_elsewhere`), and the plan reading a rowset
+      body. The cover finds a span's holder by `ExtentOwnership.holder`.
+      Deleted: `ExtentOwnership.extends` and `held_from`, the per-span
+      ancestor walk over holders.
+    - **What is left of seam 1.** Holding is now a read of a leaf, not a
+      routed set, for every region with rows of its own. Completions still
+      route (`padded_elsewhere`): a completion's copies are padded by each
+      source and its readers must hold them (seam 82). The carriers
+      (`_side_facts`, `JoinFacts.held_keys`, `carries`) read `holds`
+      unchanged. The next cut is to read the holder off the side the merge
+      joins (`_side_facts`' `held_spans` already does for a domain) rather
+      than off the scope, which needs the lone source's node stamped
+      (measured above) and FINAL's re-sourced probe to keep its group's
+      reads.
+    - **Gate.**
+      - Suite: 61,638 passed (`main` 61,637: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 168 keys moved in 19 files.
+        Re-captured single-process on both trees, none is a plan: grain-check
+        column order in the fixed-value and validation laws, temp-table
+        names and paths, gcat's `test_environment`, and one
+        `test_composite_key_join` cell that moves with the file's test order
+        (identical alone, on both trees).
       - Corpus (204 statements): 0 moved.
       - Fuzzer: 540/540.
 

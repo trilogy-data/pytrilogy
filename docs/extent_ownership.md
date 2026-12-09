@@ -74,10 +74,13 @@ Extent routing is now a decision, taken once, before any node is built.
    from every group moved no plan once a declined span read as a full
    binding). The exclusion is for completion-kept spans alone: a region with
    rows of its own still needs its lookup to pad (seam 57 of the audit).
-3. **Who may pad.** That depends on the span's kind
-   (`ExtentOwnership.extends`). A **holder** (a region domain, or a leaf)
-   has the region's rows, so the holder and its readers pad: its rows flow
-   down to them. A completion's **sources** pad, and nothing past them: a
+3. **Who may pad.** That depends on the span's kind. A **holder** (a
+   region domain, or a leaf) has the region's rows, so the holder and its
+   readers pad: its rows flow down to them. A holder is a leaf the plan
+   reads, not a routed span: `ExtentOwnership.holders` maps each holder
+   group to its spans, a group's scope reads the holders at or above it
+   (`SpanScope.reads`), and it holds every other holder's span
+   (`SpanScope.holds`; seam 85 of the audit). A completion's **sources** pad, and nothing past them: a
    reader of a source joining a second copy would complete it against the
    complete source again. Every other group is **extent-free** for that
    span.
@@ -92,7 +95,7 @@ apart by a domain's span (the `tail_num` of an aircraft no flight names,
 beside the model domain): until seam 81 the span was also met where that
 region's copies met (`padded_elsewhere`), two owners on one key, but with a
 declined span read as a full binding (seams 77 to 80) the domain's rows
-alone keep every row. These are the holders (`ExtentOwnership.holders`).
+alone keep every row. These are the holders (`ExtentOwnership.holders`), beside the leaves below.
 
 A leaf is the group that holds its region's rows as any source holds its
 own. Seam 63 named it off the region's bucketless `DomainKind` (ROW_STREAM,
@@ -105,9 +108,12 @@ under the WHERE above, the test reading both the row stream and the WHERE's
 scan, so the sum is not joined back onto the padded customer by its NULL
 bucket.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
-group's build reads its extent-free set off it and the group graph
-(`held_from`, in `strategy_builder._group_span_scope`, the one place a
-group's scope is made). FINAL re-sources a ROOT contributor under the scope
+group's build reads its scope off it and the group graph
+(`strategy_builder._group_span_scope`, the one place a group's scope is
+made): the holders it reads (`ExtentOwnership.reads`), and the completion
+spans it is no source of (`ExtentOwnership.padded_elsewhere`, its `held`).
+The plan's scope, which FINAL and a region domain build under, reads every
+holder. FINAL re-sources a ROOT contributor under the scope
 its `RootRequest` was built under, not a second derivation of it. A fold after the election rewires a folded group's
 readers onto its parents, which keeps every line between groups that stay:
 over the 19,738 extent-file tests, no build read a set other than the one the
@@ -186,7 +192,7 @@ longer pads itself to the full domain. A rowset boundary does the same for
 the regions it hands over, read off the same declined set as the spans its
 body is planned without. What an extension row of the span's region carries
 is marked with it only where another group holds those rows
-(`SpanScope.carries`, reading `SpanScope.held`). A span the group's own
+(`SpanScope.carries`, reading `SpanScope.holds`). A span the group's own
 grouping's absence declines (`absent_spans`) is `unextended`, as one of a
 region nothing demands is (seam 80 of the audit): no one holds extension
 rows of it for this group. Marking what an undemanded region carries too

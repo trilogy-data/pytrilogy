@@ -35,17 +35,17 @@ def test_every_span_is_owned_by_its_region_domain():
         if attrs.extent_spans
     }
     assert len(domains) == 2
-    for span, owner in ownership.holders.items():
-        assert domains[owner] == frozenset({span})
-        assert span in info.group_attrs[owner].primary_members
-        assert ownership.held_from(owner, info.group_graph) == ownership.spans - {span}
+    for owner, spans in ownership.holders.items():
+        assert domains[owner] == spans
+        assert spans <= set(info.group_attrs[owner].primary_members)
+        assert ownership.reads(owner, info.group_graph) == spans
 
     others = [
         gid for gid in info.group_attrs if gid not in domains and gid != FINAL_NODE_ID
     ]
     assert others
     for gid in others:
-        assert ownership.held_from(gid, info.group_graph) == ownership.spans
+        assert not ownership.reads(gid, info.group_graph)
 
 
 def test_dimension_attribute_demands_its_key_span():
@@ -72,9 +72,9 @@ def test_span_reached_only_through_joins_is_owned_by_its_domain():
     info, ownership = _ownership(TWO_FAMILIES, "select state, brand;")
     assert ownership is not None
     assert ownership.spans == frozenset({"local.user_id", "local.product_id"})
-    for span, owner in ownership.holders.items():
-        assert info.group_attrs[owner].extent_spans == frozenset({span})
-        assert span in info.group_attrs[owner].carried_keys
+    for owner, spans in ownership.holders.items():
+        assert info.group_attrs[owner].extent_spans == spans
+        assert spans <= set(info.group_attrs[owner].carried_keys)
 
 
 def test_a_base_region_completion_is_padded_by_its_sources():
