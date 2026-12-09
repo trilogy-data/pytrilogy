@@ -106,12 +106,9 @@ def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
     ]
     (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "r.user_id" in o.spans]
     assert not ownership.completions
-    ((rowset,), (stream,)) = (
+    (rowset,), (stream,) = (
         ownership.holders_of("r.user_id"),
         ownership.holders_of("local.user_id"),
     )
-    assert (
-        rowset.startswith("grp:rowset:")
-        and not attrs[rowset].extent_spans
-    )
+    assert rowset.startswith("grp:rowset:") and not attrs[rowset].extent_spans
     assert attrs[stream].reason == RootReason.ROW_STREAM
