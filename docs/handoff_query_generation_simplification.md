@@ -124,6 +124,12 @@ held by its lone source or, among several, the statement's row stream
 A completion (kept, or a base-region one) has no owner: each source pads its
 own copy, alone (`ExtentOwnership.completions`), and its readers pair on
 solid keys. `_meet` and `ExtentOwnership.sinks` are gone.
+Seam 84 re-ablated every seam-1 term after seam 83 over the 110 files that
+elect a span. One was free: the solid merge below a region domain added the
+domain's spans to `held`, and its 5,664 firings move no plan. It is gone, as
+is `ExtentOwnership.unowned` (read by nothing), and FINAL re-sources a ROOT
+under the scope its request was built under. Every other term fails rows
+alone, so what is left of seam 1 is redesign, not harvest.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a

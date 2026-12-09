@@ -130,11 +130,7 @@ def elect_extent_owners(
         for span in sorted(elected - own)
         if (sources := _row_sources(span, exposes, attrs))
     }
-    return ExtentOwnership(
-        holders=holders | leaves,
-        completions=completions,
-        unowned=elected - leaves.keys() - completions.keys(),
-    )
+    return ExtentOwnership(holders=holders | leaves, completions=completions)
 
 
 def _has_own_rows(span: str, keyspace: Keyspace) -> bool:

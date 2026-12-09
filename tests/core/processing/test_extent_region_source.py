@@ -52,7 +52,7 @@ def _held_by_other_sources(span: str, election: Election) -> None:
     }
     assert others
     for gid in others:
-        assert span in ownership.suppressed_for(gid, graph)
+        assert span in ownership.held_from(gid, graph)
 
 
 def test_the_row_stream_holds_a_region_its_where_scan_also_reads(

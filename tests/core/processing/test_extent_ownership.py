@@ -38,16 +38,14 @@ def test_every_span_is_owned_by_its_region_domain():
     for span, owner in ownership.holders.items():
         assert domains[owner] == frozenset({span})
         assert span in info.group_attrs[owner].primary_members
-        assert ownership.suppressed_for(owner, info.group_graph) == ownership.spans - {
-            span
-        }
+        assert ownership.held_from(owner, info.group_graph) == ownership.spans - {span}
 
     others = [
         gid for gid in info.group_attrs if gid not in domains and gid != FINAL_NODE_ID
     ]
     assert others
     for gid in others:
-        assert ownership.suppressed_for(gid, info.group_graph) == ownership.spans
+        assert ownership.held_from(gid, info.group_graph) == ownership.spans
 
 
 def test_dimension_attribute_demands_its_key_span():

@@ -1,6 +1,7 @@
 """pytest plugin: per extent election, the completion spans each source pads
-alone (`completions`), and the region spans no source holds (`unowned`,
-padded by every branch), with the shape of each and its exposers.
+alone (`completions`), and the demanded spans a group exposes that no rule
+names a holder or sources for (`unowned`, padded by every branch, as a span
+never elected is), with the shape of each and its exposers.
 
     ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p election_census_plugin tests ...
@@ -56,10 +57,15 @@ def pytest_configure(config) -> None:
 
     original = extent_ownership.elect_extent_owners
 
-    def recording(group_graph_, attrs, keyspace, *args, **kwargs):
-        result = original(group_graph_, attrs, keyspace, *args, **kwargs)
+    def recording(group_graph_, attrs_, keyspace, *args, **kwargs):
+        result = original(group_graph_, attrs_, keyspace, *args, **kwargs)
         rules = {"completions": frozenset(result.completions)}
-        if not (result.unowned or any(rules.values())):
+        unowned = {
+            s
+            for s in keyspace.output_demanded_spans - result.spans
+            if _exposers(s, attrs_)
+        }
+        if not (unowned or any(rules.values())):
             return result
         record = {
             "test": _current[0],
@@ -68,9 +74,9 @@ def pytest_configure(config) -> None:
                 {
                     "span": s,
                     "shape": _shape(s, keyspace),
-                    "exposers": _exposers(s, attrs),
+                    "exposers": _exposers(s, attrs_),
                 }
-                for s in sorted(result.unowned)
+                for s in sorted(unowned)
             ],
         }
         with open(path, "a") as fh:

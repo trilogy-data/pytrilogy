@@ -53,8 +53,9 @@ Extent routing is now a decision, taken once, before any node is built.
    expose the bucket no order names: the row stream holds it, so the
    WHERE's scan pairs on solid keys, and the WHERE's test, reading the row
    stream, extends it. Where several sources and no row stream expose it,
-   the span has **no owner** (`ExtentOwnership.unowned`) and each branch
-   pads it, as a span no group exposes is padded.
+   the span is not elected and each branch pads it, as a span no group
+   exposes is padded (seam 84 deleted `ExtentOwnership.unowned`, which only
+   listed them).
    A span kept only by a completion (`Keyspace.completion_kept_spans`:
    `notes` beside `customers`), or by a base-region completion (`returns`
    beside `lines`), has no rows of its own: every row is the complete
@@ -105,7 +106,9 @@ scan, so the sum is not joined back onto the padded customer by its NULL
 bucket.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its extent-free set off it and the group graph
-(`suppressed_for`). A fold after the election rewires a folded group's
+(`held_from`, in `strategy_builder._group_span_scope`, the one place a
+group's scope is made). FINAL re-sources a ROOT contributor under the scope
+its `RootRequest` was built under, not a second derivation of it. A fold after the election rewires a folded group's
 readers onto its parents, which keeps every line between groups that stay:
 over the 19,738 extent-file tests, no build read a set other than the one the
 election would have stored.
