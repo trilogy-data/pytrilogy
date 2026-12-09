@@ -147,7 +147,7 @@ class _FDFacts:
     entry_triggers: dict[str, list[str]]
     row_triggers: dict[str, list[int]]
     # each member of a statement join's key a side's padding reaches
-    padded_keys: dict[str, "_PaddedKey"]
+    padded_keys: dict[str, _PaddedKey]
 
     def equivalents_for(
         self, environment: BuildEnvironment, address: str
