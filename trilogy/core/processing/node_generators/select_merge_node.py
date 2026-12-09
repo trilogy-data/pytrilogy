@@ -539,7 +539,7 @@ def _carry_scalars(
     only, so it never becomes a join key between them."""
     carried: set[str] = set()
     out: dict[str, UniqueList[BuildConcept]] = {}
-    for name in sorted(scans):
+    for name, concepts in scans.items():
         datasource = g.datasources[name]
         partial = {c.address for c in datasource.partial_concepts}
         bound = {
@@ -549,7 +549,7 @@ def _carry_scalars(
         }
         riders = [s for s in scalars if s.address in bound and s.address not in carried]
         carried.update(s.address for s in riders)
-        out[name] = unique(scans[name] + riders, "address")
+        out[name] = unique(concepts + riders, "address")
     return out
 
 
