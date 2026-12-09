@@ -36,15 +36,15 @@ def _elect(
     (election,) = {
         id(e[0]): e
         for e in spy.seen
-        if span in e[0].holders and not e[2][e[0].holders[span]].extent_spans
+        if (holder := e[0].holder(span)) and not e[2][holder].extent_spans
     }.values()
     return election, rows
 
 
 def _held_by_other_sources(span: str, election: Election) -> None:
     ownership, graph, attrs = election
-    holder = ownership.holders[span]
-    assert attrs[holder].reason == RootReason.ROW_STREAM
+    holder = ownership.holder(span)
+    assert holder is not None and attrs[holder].reason == RootReason.ROW_STREAM
     others = {
         g
         for g, a in attrs.items()
@@ -52,7 +52,7 @@ def _held_by_other_sources(span: str, election: Election) -> None:
     }
     assert others
     for gid in others:
-        assert span in ownership.held_from(gid, graph)
+        assert span not in ownership.reads(gid, graph)
 
 
 def test_the_row_stream_holds_a_region_its_where_scan_also_reads(

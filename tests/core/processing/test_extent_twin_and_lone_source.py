@@ -64,8 +64,9 @@ def test_twin_regions_share_their_domain(monkeypatch: pytest.MonkeyPatch):
     span = "local.model_code"
     twins = keyspace.regions_of(frozenset({span}))
     assert len(twins) == 2
-    assert attrs[ownership.holders[span]].reason == RootReason.REGION
-    assert span not in ownership.extends(_row_stream(attrs), graph)
+    holder = ownership.holder(span)
+    assert holder is not None and attrs[holder].reason == RootReason.REGION
+    assert span not in ownership.reads(_row_stream(attrs), graph)
 
 
 def test_a_domain_span_is_padded_by_its_domain_alone(
@@ -78,11 +79,11 @@ def test_a_domain_span_is_padded_by_its_domain_alone(
     pads a copy."""
     ownership, graph, attrs, _ = _elect(79, monkeypatch)
     span = "local.tail_num"
-    assert span in ownership.holders
+    assert span in ownership.held_spans
     assert span not in ownership.completions
     for gid, a in attrs.items():
         if gid in graph and span in a.output_concepts and not a.extent_spans:
-            assert span not in ownership.extends(gid, graph)
+            assert span not in ownership.reads(gid, graph)
 
 
 def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
@@ -98,4 +99,4 @@ def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
     assert keyspace.carries_output(region)
     assert any(a.extent_spans == region.spans for a in attrs.values())
     assert not ownership.completions
-    assert span not in ownership.extends(_row_stream(attrs), graph)
+    assert span not in ownership.reads(_row_stream(attrs), graph)

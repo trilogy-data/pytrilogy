@@ -71,7 +71,8 @@ def _install_election(path: str) -> None:
                                     span: (
                                         "domain" if attrs[gid].extent_spans else "leaf"
                                     )
-                                    for span, gid in result.holders.items()
+                                    for gid, spans in result.holders.items()
+                                    for span in spans
                                 },
                             },
                             "demanded": sorted(keyspace.output_demanded_spans),

@@ -121,24 +121,36 @@ class ExtentOwnership:
     own copy, alone. Every other group joins on solid keys.
     """
 
-    holders: dict[str, str] = field(default_factory=dict)
+    # each group holding a region's rows (its domain, or the source padding
+    # it) -> the spans it holds them on: a leaf, extended by what reads it
+    # and held everywhere else (`SpanScope.holds`)
+    holders: dict[str, frozenset[str]] = field(default_factory=dict)
     completions: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
+    def held_spans(self) -> frozenset[str]:
+        return frozenset().union(*self.holders.values())
+
+    @property
     def spans(self) -> frozenset[str]:
-        return frozenset(self.holders) | frozenset(self.completions)
+        return self.held_spans | frozenset(self.completions)
 
-    def extends(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
-        """The spans `gid` pads: a holder's, at or past it; a completion's,
-        at its sources."""
-        upstream = nx.ancestors(group_graph, gid)
+    def holder(self, span: str) -> str | None:
+        return next((g for g, spans in self.holders.items() if span in spans), None)
+
+    def reads(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
+        """The spans of the holders at or above `gid`: its rows."""
+        upstream = nx.ancestors(group_graph, gid) | {gid}
+        return frozenset().union(
+            *(spans for g, spans in self.holders.items() if g in upstream)
+        )
+
+    def padded_elsewhere(self, gid: str) -> frozenset[str]:
+        """The completion spans `gid` is no source of: each source pads its
+        own copy, and `gid` pairs on solid keys."""
         return frozenset(
-            span for span, h in self.holders.items() if h == gid or h in upstream
-        ) | frozenset(span for span, s in self.completions.items() if gid in s)
-
-    def held_from(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
-        """The spans whose rows another group holds or pads for `gid`."""
-        return self.spans - self.extends(gid, group_graph)
+            s for s, sources in self.completions.items() if gid not in sources
+        )
 
 
 @dataclass

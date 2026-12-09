@@ -94,15 +94,13 @@ def elect_extent_owners(
     # stays unmanaged and keeps per-branch padding, because suppressing what
     # has no owner deletes the extension rows outright.
     ownable: frozenset[str] = frozenset().union(*exposes.values())
-    # A region with a domain is sourced there and nowhere else: the domain
-    # holds its rows, and only what reads it extends them.
-    holders = {
-        span: gid
+    # A region with a domain is sourced there and nowhere else: the domain is
+    # a leaf, and only what reads it extends its rows (`SpanScope.holds`).
+    held_by = {
+        gid: frozenset(span for r in twins for span in r.spans) & ownable
         for gid, twins in domains.items()
-        for region in twins
-        for span in region.spans & ownable
     }
-    elected = ownable - holders.keys()
+    elected = ownable - frozenset().union(*held_by.values())
     # A lookup does not own a completion-kept span: its rows are the
     # complete source's, which the groups it is looked up from already hold.
     # A span only lookups expose is not elected: FINAL joins the partial
@@ -120,17 +118,18 @@ def elect_extent_owners(
     # pair on solid keys. A region span no rule names one holder for has
     # none, and each branch pads it.
     own = frozenset(span for span in elected if _has_own_rows(span, keyspace))
-    leaves = {
-        span: leaf
-        for span in sorted(own)
-        if (leaf := _region_source(span, exposes, reads, attrs))
-    }
+    for span in sorted(own):
+        if leaf := _region_source(span, exposes, reads, attrs):
+            held_by[leaf] = held_by.get(leaf, frozenset()) | {span}
     completions = {
         span: sources
         for span in sorted(elected - own)
         if (sources := _row_sources(span, exposes, attrs))
     }
-    return ExtentOwnership(holders=holders | leaves, completions=completions)
+    return ExtentOwnership(
+        holders={gid: spans for gid, spans in held_by.items() if spans},
+        completions=completions,
+    )
 
 
 def _has_own_rows(span: str, keyspace: Keyspace) -> bool:
