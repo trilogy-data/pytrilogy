@@ -438,13 +438,10 @@ def reads_padded_rows(environment: BuildEnvironment, addresses: Iterable[str]) -
     they read two sides of one of its keys. One side's rows alone hold none,
     so there its own columns fix the key and `strict_fd_closure` is exact
     (`count(t.tree_id)` over `t` surfaces `t.tree_form`: 4244)."""
-    keys = _fd_facts(environment).padded_keys
-    if not keys:
-        return False
     read = {_namespace(environment, a) for a in addresses}
     return any(
         len({_namespace(environment, m) for m in key.group} & read) > 1
-        for key in keys.values()
+        for key in _fd_facts(environment).padded_keys.values()
     )
 
 
