@@ -3813,7 +3813,12 @@ def _covered_keys(
                     sub,
                     sup,
                     carries,
-                    _filtered_past(sub_facts, ds_node_map[sup], keys),
+                    _filtered_past(
+                        sub_facts,
+                        ds_node_map[sup],
+                        keys,
+                        key in sup_facts.value_nullables,
+                    ),
                 ):
                     through.add((sub, sup, key))
                 related = graph.canonical(sub_concept.address) in declared
@@ -4031,14 +4036,19 @@ def _read_every_row(
     return _keeps_every_row(merge, target, filtered)
 
 
-def _filtered_past(rows: SideFacts, side: DataSource, keys: AbstractSet[str]) -> bool:
+def _filtered_past(
+    rows: SideFacts, side: DataSource, keys: AbstractSet[str], null_group: bool
+) -> bool:
     """`rows` passed a filter, none of whose atoms holding on NULL reads
     `side`'s columns but the join keys (read alike off either side): one
     testing `side`'s own NULLs keeps the rows `side` pads, which a lookup into
-    `rows` cannot bring back (18028: `r.species is null`)."""
+    `rows` cannot bring back (18028: `r.species is null`). Where `side` keeps
+    a NULL key group, no atom may read its columns: a row `rows` pads reads
+    that group's values, non-null, whatever the atom rejects (139876)."""
     own = {c.address for c in side.output_concepts} - keys
     return bool(rows.filters) and not any(
-        not padding_disjuncts(atom) and _reads_any(atom, own) for atom in rows.filters
+        (null_group or not padding_disjuncts(atom)) and _reads_any(atom, own)
+        for atom in rows.filters
     )
 
 

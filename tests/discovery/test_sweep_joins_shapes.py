@@ -927,6 +927,56 @@ CASES = [
         "coalesce(sum(r.v1) by r.tree_form, 0) = 0;",
         [("a4", None), ("b2", 2)],
     ),
+    # 139876: `t`'s NULL tree_form group passes the WHERE; the linden row `t`
+    # pads must not read it through
+    (
+        "rowset r <- select tree_form, sum(height) as v0 where city = 'B';\n"
+        "rowset t <- select tree_form, count(tree_id) as w0 where city = 'A';\n"
+        "select r.tree_form, t.tree_form, r.v0, t.w0, sum(r.v0) as p0, max(t.w0) "
+        "by t.tree_form as p1 union join r.tree_form = t.tree_form where "
+        "sum(t.w0) by t.tree_form > 0;",
+        [("broadleaf", "broadleaf", 7, 3, 7, 3), (None, None, None, 1, None, 1)],
+    ),
+    # 24171: FINAL shows only columns the two barriers group by or look up
+    (
+        "with r as select city, species ? tree_form = 'broadleaf' as v0, "
+        "count_distinct(tag) as v2;\n"
+        "with t as select city, tree_id, count(tree_id) as w1 where height > 2;\n"
+        "select t.tree_id, t.w1, r.v0, count(t.tree_id) as p0, avg(t.w1) by t.w1 "
+        "as p1 subset join t.city = r.city where r.v2 < 2;",
+        [
+            ("a1", 1, "Quercus", 1, 1),
+            ("a1", 1, None, 1, 1),
+            ("a3", 1, "Quercus", 1, 1),
+            ("a3", 1, None, 1, 1),
+            ("b1", 1, "Acer", 1, 1),
+            ("b1", 1, None, 1, 1),
+        ],
+    ),
+]
+
+# 98818: `r.city` is held only beside `r`'s own rows, so the WHERE is not
+# pinned to it, and the rows `r` pads keep their NULL-absorbed WHERE
+PADDED_WHERE_ROWSET = (
+    "rowset r <- select city, species, tree_form, max(height) by city, species "
+    "as v0, min(height ? city in (city ? sum(height) by species = 6)) as v1 "
+    "where height > 2;\n"
+    "with t as select species, max(height) as w0, sum(height) as w1;\n"
+    "select r.species, r.city, t.w1 {join} join r.species = t.species where "
+    "not (sum(r.v0) by r.tree_form = 8);"
+)
+CASES += [
+    (
+        PADDED_WHERE_ROWSET.format(join=join),
+        [
+            ("Acer", "A", 10),
+            ("Acer", "B", 10),
+            ("Quercus", "A", 5),
+            ("Tilia", None, 2),
+            ("Ulmus", None, None),
+        ],
+    )
+    for join in ("union", "subset")
 ]
 
 # 11029: the window's groups by `t.tree_id` hold every row `t.w0 is null` kept,
@@ -1037,6 +1087,36 @@ READ_ONCE = [
         "select r.city, t.w0 subset join t.tag = r.tag where not (t.w0 > 0);",
         2,
         [("A", None), ("B", None)],
+    ),
+    (
+        "with r as select tag, city, sum(height) as v0 where city = 'A';\n"
+        "with t as select tag, max(height) as w0, count(tree_id) as w1 where "
+        "city = 'A';\n"
+        "select t.tag, r.city, t.w1 subset join r.tag = t.tag where not "
+        "(max(r.v0) by t.tag <= 0);",
+        3,
+        [("x", "A", 3), ("y", "A", 1)],
+    ),
+    (
+        "with r as select city, count(tree_id) as v0 where species != 'Acer';\n"
+        "with t as select city, max(height) as w0, count(tree_id) as w1;\n"
+        "select t.city, r.v0, t.w1, sum(r.v0) as p0, rank t.w1 over t.city order "
+        "by max(t.w1) by t.city, r.v0, t.w1 asc nulls last as p1 subset join "
+        "r.city = t.city where r.city = 'B';",
+        3,
+        [("B", 1, 2, 1, 1)],
+    ),
+    (
+        "with r as select city, tag, sum(height + 1) + sum(height + 1) as v0 where "
+        "not (city in (city ? avg(height) by city, tree_form >= 3)) and tree_id in "
+        "(tree_id ? height between 3 and 7) order by coalesce(v0, -1) desc nulls "
+        "last, city asc nulls first, tag asc nulls first, v0 desc nulls first "
+        "limit 2;\n"
+        "with t as select tag, tree_form, max(height) as w0, sum(height) as w1;\n"
+        "select r.tag, r.city, t.w0, sum(t.w1) as p0, count(r.city) as p1 union "
+        "join r.tag = t.tag where t.tree_form = 'zz' having p1 != 8;",
+        2,
+        [],
     ),
 ]
 

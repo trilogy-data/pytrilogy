@@ -1824,18 +1824,41 @@ def _barrier_keyed_by_shown(
     shown: set[str],
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
+    scope: "_PlacementScope",
 ) -> bool:
     """A barrier grouped by every column FINAL shows and does not compute
-    beside it: FINAL's rows are that barrier's, filtered already (202). One
-    grouped coarser (`by r.tag` beside `t.w0`) leaves FINAL reading a side's
-    unfiltered rows (122736)."""
+    beside it: FINAL's rows are that barrier's, filtered already (202). Not
+    under `union`, several barriers may do so between them, and determine a
+    column of a side each was computed over: FINAL reads it as a lookup on
+    their keys (24171, 1887). A side a barrier never read pads rows it never
+    kept (88998), as `union` FULL-joins a side back (9315, 96). Ones grouped coarser (`by r.tag` beside
+    `t.w0`) leave FINAL reading a side's unfiltered rows (122736)."""
     computed = {
         a
         for node in group_graph.predecessors(FINAL_NODE_ID)
         if node in buckets and buckets[node].derivation != Derivation.ROWSET
         for a in buckets[node].primary_members
     }
-    return any(shown - computed <= buckets[b].grain_components for b in barriers)
+    read = shown - computed
+    grains = [
+        _with_join_peers(set(buckets[b].grain_components), scope.scoped_join_key_groups)
+        for b in barriers
+    ]
+    if any(read <= grain for grain in grains):
+        return True
+    if _coalescing_scope(scope):
+        return False
+    grouped = set().union(*grains)
+    looked_up = _rowset_names(read - grouped, scope)
+    return all(
+        None not in looked_up and looked_up <= buckets[b].populations for b in barriers
+    ) and build_fd_determines_all(scope.environment, grouped, read)
+
+
+def _with_join_peers(columns: set[str], join_groups: dict[str, set[str]]) -> set[str]:
+    """`columns` and every key joined to one of them: FINAL reads a join's
+    keys as one column (5613: `r.tag` beside a barrier grouped by `t.tag`)."""
+    return columns.union(*(group for group in join_groups.values() if group & columns))
 
 
 def _siblings_keyed_by_rows(
@@ -2701,7 +2724,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                         barriers, group_graph, buckets
                     )
                     and not _barrier_keyed_by_shown(
-                        barriers, shown, group_graph, buckets
+                        barriers, shown, group_graph, buckets, scope
                     )
                 )
             ) and _reaches_final_past(

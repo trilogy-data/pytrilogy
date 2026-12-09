@@ -43,6 +43,7 @@ from trilogy.core.models.author import (
     FilterItem,
     Function,
     Parenthetical,
+    RowsetItem,
     SelectLineage,
     UndefinedConcept,
     WhereClause,
@@ -426,6 +427,33 @@ def _always_beside(own: set[str], key: str, graph: DomainGraph) -> bool:
     )
 
 
+def _rowset_of(address: str, environment: Environment) -> str | None:
+    concept = _lookup(address, {}, environment)
+    if concept is not None and isinstance(concept.lineage, RowsetItem):
+        return concept.lineage.rowset.name
+    return None
+
+
+def _rowset_beside(own: set[str], key: str, environment: Environment) -> bool:
+    """`key` and the keys `expr` reads are one rowset's columns: a select row
+    holds `key` only off a row of it, which carries the reads too; one it pads
+    lacks both (98818: `r.city` beside `sum(r.v0) by r.tree_form`)."""
+    rowsets = {_rowset_of(a, environment) for a in own | {key}}
+    return len(rowsets) == 1 and None not in rowsets
+
+
+def _on_every_row(own: set[str], graph: DomainGraph, environment: Environment) -> bool:
+    """The rows `expr` reads are a `subset` join's superset side, which no
+    join pads: every select row holds them (7393: `max(r.v0) by t.tag` under
+    `subset join r.tag = t.tag`)."""
+    if not own or any(not b.complete for b in graph.binding_edges):
+        return False
+    kept = {_rowset_of(a, environment) for a in graph.subset_hosts()}
+    padded = {_rowset_of(a, environment) for a in graph.padded_members()}
+    sides = {_rowset_of(a, environment) for a in own}
+    return None not in sides and sides <= kept - padded
+
+
 def _unpadded_canonical(address: str, graph: DomainGraph) -> str:
     """A join key's canonical, but for a padded member (`union`, or `subset`'s
     subset side): the other side's rows hold its group key without its side's
@@ -474,9 +502,14 @@ def pin_keys(
         # a select key its reads join on is evaluated on the joined rows
         joined = {graph.canonical(k) for k in read_keys}
         uncovered = {
-            k for k in keys - own - joined if not _always_beside(own, k, graph)
+            k
+            for k in keys - own - joined
+            if not _always_beside(own, k, graph)
+            and not _rowset_beside(own, k, environment)
         }
-        if not _co_held_only_beside(own, uncovered, bound):
+        if not _co_held_only_beside(own, uncovered, bound) and not _on_every_row(
+            own, graph, environment
+        ):
             out |= uncovered
     return frozenset(out)
 

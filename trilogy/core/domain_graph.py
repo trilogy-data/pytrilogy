@@ -455,6 +455,17 @@ class DomainGraph:
             and not e.is_identity_merge
         }
 
+    def subset_hosts(self) -> set[str]:
+        """Raw join-key members on the superset side of a query or rowset
+        `subset` join: the side whose rows the join keeps."""
+        return {
+            e.target
+            for e in self.edges
+            if e.relation is DomainRelation.SUBSET
+            and e.provenance is EdgeProvenance.DECLARED
+            and not e.is_identity_merge
+        }
+
     def authored_join_members(self) -> frozenset[str]:
         """Raw endpoints of every query-authored join declaration (`subset` /
         `equal` / `union`, statement or rowset scope). Each is an equality
