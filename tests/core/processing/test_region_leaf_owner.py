@@ -1,7 +1,8 @@
-"""A region with rows of its own and no domain is held by the lone source
-padding it: the row stream, or the rowset boundary whose body padded it
-(seam 82 of `docs/query_gen_simplification_audit_2026_10.md`; seam 63 named
-it off the region's `DomainKind`). That leaf holds the rows as a domain holds
+"""A region with rows of its own and no domain is held by the source padding
+it: its lone source (the row stream, or the rowset boundary whose body padded
+it), or among several the statement's row stream (seams 82 and 83 of
+`docs/query_gen_simplification_audit_2026_10.md`; seam 63 named it off the
+region's `DomainKind`). That leaf holds the rows as a domain holds
 its own: it and its readers extend the span, every other group holds it, and
 FINAL reads it off the leaf or a reader of it."""
 
@@ -65,15 +66,15 @@ def test_a_gate_reading_the_boundary_stands_in_for_it():
     assert sorted_rows(executor, select) == [(3,)]
 
 
-def test_a_relation_region_keeps_its_election(monkeypatch):
-    """A key an authored relation coalesces: the union machinery builds its
-    rows, so its copies meet past every source and no lone source holds
-    them."""
-    elections: list[ExtentOwnership] = []
+def test_a_relation_region_is_held_by_the_row_stream(monkeypatch):
+    """A key an authored relation coalesces: the rowset and the statement's
+    rows each pad it and meet past both. The statement's row stream holds
+    the region's rows (seam 83; it was sunk where the copies met)."""
+    elections: list[tuple[ExtentOwnership, dict]] = []
 
     def recording(*args, **kwargs):
-        elections.append(elect_extent_owners(*args, **kwargs))
-        return elections[-1]
+        elections.append((elect_extent_owners(*args, **kwargs), args[1]))
+        return elections[-1][0]
 
     monkeypatch.setattr(group_graph, "elect_extent_owners", recording)
     derived, _ = customer_twins(CUSTOMER_ACTIVITY)
@@ -82,9 +83,9 @@ def test_a_relation_region_keeps_its_election(monkeypatch):
         " select customer_id, status, r.status"
         " union join r.customer_id = customer_id where status is null;"
     )
-    owned = [e for e in elections if "local.customer_id" in e.sinks]
-    assert owned
-    assert not any(e.holders for e in owned)
+    ownership, attrs = elections[-1]
+    holder = ownership.holders["local.customer_id"]
+    assert attrs[holder].reason == RootReason.ROW_STREAM
 
 
 def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
@@ -104,7 +105,7 @@ def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
         (3, None, "wa", None, None),
     ]
     (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "r.user_id" in o.spans]
-    assert not ownership.sinks
+    assert not ownership.completions
     rowset, stream = ownership.holders["r.user_id"], ownership.holders["local.user_id"]
     assert rowset.startswith("grp:rowset:") and not attrs[rowset].extent_spans
     assert attrs[stream].reason == RootReason.ROW_STREAM

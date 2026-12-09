@@ -79,15 +79,15 @@ def test_span_reached_only_through_joins_is_owned_by_its_domain():
         assert span in info.group_attrs[owner].carried_keys
 
 
-def test_a_base_region_completion_is_owned_where_its_sources_meet():
+def test_a_base_region_completion_is_padded_by_its_sources():
     """`returns` completes `lines` on the base region alone: each line is a
-    row of `lines`, so the span is elected like any other and owned where its
-    sources meet, and every line shows once (seam 71)."""
+    row of `lines`, so the span is elected like any other, each source pads
+    its own copy, and every line shows once (seams 71, 83)."""
     query = "select order_id, item_id, ret_order;"
     info, ownership = _ownership(PARTIAL_PROPERTY_SOURCE, query)
     assert ownership is not None
     (base,) = info.keyspace.regions
-    assert base.live_completes == ownership.sinks.keys()
+    assert base.live_completes == ownership.completions.keys()
     env = Environment()
     env.parse(PARTIAL_PROPERTY_SOURCE)
     executor = Dialects.DUCK_DB.default_executor(environment=env)

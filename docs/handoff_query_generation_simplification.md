@@ -118,6 +118,12 @@ Leaves are holders (`ExtentOwnership.leaves`, `_region_leaves` and the
 election's `bucketless` argument are gone), a RELATION or PADDED region's
 lone source included. The sinks are the completions and the copies two
 sources pad.
+Seam 83 retired the meet. A region with rows of its own and no domain is
+held by its lone source or, among several, the statement's row stream
+(`_region_source`), and FINAL reads its span off the reader furthest down.
+A completion (kept, or a base-region one) has no owner: each source pads its
+own copy, alone (`ExtentOwnership.completions`), and its readers pair on
+solid keys. `_meet` and `ExtentOwnership.sinks` are gone.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
@@ -721,6 +727,10 @@ What is left of seam 1:
   names. That is the same group for ROW_STREAM and BOUNDARY, and also the
   lone source of a RELATION or PADDED region; a RELATION whose copies meet
   past every source stays sunk.
+
+  Closed by seam 83: where several sources pad a region (a RELATION whose
+  copies meet past every source, a PADDED region the WHERE scans too), the
+  statement's row stream holds it, and nothing is sunk.
 
 ## Closed: do not re-chase
 

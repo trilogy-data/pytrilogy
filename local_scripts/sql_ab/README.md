@@ -166,12 +166,10 @@ one of the election's other rules named its owner (seam 1).
 DOMAIN_CENSUS=/tmp/kinds.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p domain_kind_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
 
-`election_census_plugin.py` records, per election, which rule named each
-elected span's owner: where a completion's partial source joins (`joined`,
-seam 64), the exposer reading every other (`sunk`, seam 65), or where the
-copies its ROOT exposers pad meet (`met`, seam 66). Since seam 66 nothing is
-ranked: a span none of them names has no owner and each branch pads it. Each
-record lists those `unowned` spans with their shape (a region with rows of its
+`election_census_plugin.py` records, per election, the completion spans each
+source pads alone (`completions`, seam 83; seams 66 to 82 sank them where the
+copies met). A region span no source holds has no owner and each branch pads
+it. Each record lists those `unowned` spans with their shape (a region with rows of its
 own, a region a completion keeps, a base-region completion) and every
 exposer's derivation, root reason and depth, the shapes a new rule would have
 to name.

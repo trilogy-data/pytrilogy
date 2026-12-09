@@ -351,6 +351,12 @@ election, not the padded fallback.
      a leaf too. Leaves are holders: their readers extend and every other
      group holds the span. The sinks are the completions and the copies two
      sources pad.
+   - **Seam 83 retired the meet.** A region with rows of its own and no
+     domain is held by its lone source or, among several, the statement's
+     row stream; a completion is padded by each of its sources alone, and
+     its readers pair on solid keys. `_meet` and `ExtentOwnership.sinks` are
+     gone: every owner is a holder, and a completion has sources, not an
+     owner.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6235,6 +6241,69 @@ election, not the padded fallback.
         so the same rows). None grows.
       - Corpus (204 statements, and the 3 tpc-ds aggregates under their
         working path): 0 moved.
+      - Fuzzer: 540/540.
+
+83. **The meet is retired: a region is held by its source, a completion is
+    padded by its sources (landed; seam 1's twenty-ninth measured slice).**
+    - **The census (whole suite against `main`, 61,449 passed).** 1,739
+      elections name a sink. Of their sinks, 1,178 are completion-kept spans
+      and 1,017 base-region completions: 1,562 at a lone ROOT source with
+      no feeder, 465 at a ROOT reading another (the row stream reading a
+      WHERE's scan), 166 at an aggregate and 8 at a BASIC over two sources;
+      19 are regions with rows of their own whose
+      copies two sources pad (the multi-source meet seam 82 named). A sink
+      at a lone source with no feeder pads alone: it is already "each
+      source pads its copy".
+    - **A region's copies: the row stream holds them.** At a multi-source
+      meet the statement's row stream (`RootReason.ROW_STREAM`) holds the
+      region, as a lone source does: it and its readers extend, and every
+      other source (a WHERE's own scan, a gate's) pairs on solid keys. The
+      first cut lost a row: over `TWO_REGIONS`, `where coalesce(sum(target)
+      by bucket, 0) = 0` returned `(3, NULL, 5)`. The cover read `bucket`
+      off the first reader of the leaf in its order (the `sum(target) by
+      bucket` beside the WHERE), and FINAL joined the sum onto the
+      orderless customer's padded NULL bucket null-safely. It now reads a
+      leaf's span off the reader furthest down (the WHERE's test, which
+      reads both), the group the sink was: the row holds and the plan is
+      the sink's. Named without the meet (`_region_source`: the exposer no
+      other exposer of the span is upstream of, else the row stream among
+      them), the same rule also holds two sources nothing reads together
+      (`avg(customer_id) by *` scanned for the WHERE beside the statement's
+      rows), which seam 66 left unowned: rows and plan unchanged.
+    - **A completion's copies: each source pads alone.** Every source of a
+      completion-kept or base-region completion span joins the complete
+      source and pads its own copy, so every copy holds every member. Each
+      scan or rowset boundary exposing the span pads it
+      (`ExtentOwnership.completions`, `_row_sources`), and nothing past
+      them does: the groups that met the copies now pair them on solid
+      keys and lose nothing. A lookup is still no source of a
+      completion-kept span (`_without_completion_lookups`), and readers
+      still hold (seam 82: a lookup reading the stream completes `notes`
+      against `customers` again). Two streams nothing reads together each
+      pad their copy, as seam 76's unowned span did.
+    - **The rule.** `ExtentOwnership` is `holders` (a region's domain, or
+      the source holding a region without one: it and its readers extend)
+      and `completions` (span to the sources that pad it, alone).
+      Deleted: `_meet`, `ExtentOwnership.sinks` and `owner`. The cover reads
+      the holder. `extends` is the holder's line, or the completion's
+      sources.
+    - **What is left of seam 1.** The election is now one rule per span
+      kind, with nothing met or ranked: a region's rows are held by one
+      group, a completion's by each source. What remains is the plumbing
+      that reads the held rows as a span set (`SpanScope.held`,
+      `_side_facts`, `JoinFacts.held_keys`, `region_domains`' solid-row
+      terms) rather than as a leaf the merge joins; seams 73 and 81 found
+      each term load-bearing alone. A region span with several sources and
+      no row stream among them is still unowned (each branch pads).
+    - **Gate.**
+      - Suite: 61,449 passed on `main`, the same here less the 10
+        election pins rewritten for the rule; the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 336 keys moved, none in an
+        outcome. The 22 moved files outside the rewritten pins, re-captured
+        single-process on both trees (5,210 keys), move 7: temp-table names
+        and worktree paths, and gcat's `test_environment`. No plan moves.
+      - Corpus (204 statements): 0 moved.
       - Fuzzer: 540/540.
 
 ## Gate used

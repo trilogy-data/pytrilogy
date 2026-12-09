@@ -39,57 +39,47 @@ Extent routing is now a decision, taken once, before any node is built.
    completion is elected too: its owner keeps the other branches' joins on
    solid keys, and padding it everywhere grows about 40 plans by a CTE and a
    join (seam 56).
-2. **Who owns each span.** No rank: each rule below names one group or
-   none, and nothing counts or compares (seam 66 of the audit).
-   Every elected span is owned where its sources' copies **meet** (`_meet`,
-   seam 66 of the audit), a span kept only by a completion
-   (`Keyspace.completion_kept_spans`) included: seam 64's rule for those (the
-   exposer reading every other, else the one reading a column only the
-   partial source binds) folded into the meet in seam 76. Every ROOT exposer
-   of the span (the statement's row stream, a scan the WHERE reads for itself) joins the
-   dimension and pads its own copy of the region's rows. The first exposer
-   that is or reads every one of them is where those copies reach one group:
-   it owns the span, the sources are its ancestors and pad on the way, and
-   every reader past it pairs on solid keys. The
-   meet replaced seam 65's sink rule (the exposer reading every other owns
-   the span), which named a group below the meet, so the groups between the
-   two padded too. A lone source is its own meet. Under `where coalesce(sum(target) by bucket, 0) = 0`, the WHERE's
-   test reads the statement's rows and the WHERE's own scan, so it owns the
-   bucket no order names, and the `sum(target) by bucket` beside it, which
-   reads only the statement's rows, pads nothing: its padding would pair
-   with the value-NULL bucket's target.
-   Where no one exposer is that meet (two row streams nothing reads
-   together: `avg(customer_id) by *`, scanned for the WHERE, beside the
-   statement's own rows), the span has **no owner**
-   (`ExtentOwnership.unowned`) and each branch pads it, as a span no group
-   exposes is padded.
-   A **lookup** (a ROOT group only FINAL reads) never owns a span kept only by
-   a completion (`Keyspace.completion_kept_spans`: `notes` beside
-   `customers`). Owning one would complete the lookup's partial source against
-   the complete one, a CTE and a join, where FINAL can join the partial source
-   onto rows that already hold every member. A span only lookups expose is
-   not elected (seam 81 of the audit: holding it from every group moved no
-   plan once a declined span read as a full binding). The exclusion is
-   for completion-kept spans alone: a region with rows of its own still needs
-   its lookup to pad (seam 57 of the audit).
-   A meet that reads no other exposer is the one group padding the span:
-   the **lone source**. Where the span's region has rows of its own (not
-   only a completion's), that source holds them as a domain holds its own:
-   it is a **leaf**, and a holder (seam 82 of the audit). Every other meet
-   (a completion-kept span or a base-region completion, whose rows are a
-   complete source's; copies two sources pad) is a **sink**.
-3. **Who may pad.** That depends on the owner's kind, because rows flow
-   opposite ways through the two (`ExtentOwnership.extends`, seam 72 of the
-   audit). A **holder** (a region domain, or a leaf) has the region's
-   rows, so the holder and its readers pad: its rows flow down to them. A
-   **sink** (any other meet) gathers padded copies, so the
-   sink and its feeders pad: their copies flow down to it. Every other group
-   is **extent-free** for that span. Seam 71 measured that neither half
-   stands for both: the owner's whole line for every owner grows about 20
-   plans, and ancestors alone lose rows. A lone source's readers may take
-   either side for a region with rows of its own (seam 82 moved no plan),
-   but not for a completion-kept span: a lookup reading the stream would
-   complete its partial source against the complete one again.
+2. **Who owns each span.** No rank: each rule below names one group, a set
+   of groups, or none, and nothing counts or compares (seam 66 of the
+   audit). An elected span is one of two kinds, read off the keyspace.
+   A span of a region with **rows of its own** (not only a completion's) is
+   held by the **source** padding them (`_region_source`, seam 83 of the
+   audit): the exposer no other exposer of the span is upstream of (the
+   lone source: the row stream, the rowset boundary whose body padded it,
+   the lone source of a RELATION or PADDED region), or, among several, the
+   statement's row stream (`RootReason.ROW_STREAM`). That source is a
+   **leaf**, and a holder as a domain is. Under `where coalesce(sum(target)
+   by bucket, 0) = 0`, the statement's rows and the WHERE's own scan both
+   expose the bucket no order names: the row stream holds it, so the
+   WHERE's scan pairs on solid keys, and the WHERE's test, reading the row
+   stream, extends it. Where several sources and no row stream expose it,
+   the span has **no owner** (`ExtentOwnership.unowned`) and each branch
+   pads it, as a span no group exposes is padded.
+   A span kept only by a completion (`Keyspace.completion_kept_spans`:
+   `notes` beside `customers`), or by a base-region completion (`returns`
+   beside `lines`), has no rows of its own: every row is the complete
+   source's, which each source joins its partial one onto. Each **source**
+   (a scan or rowset boundary exposing it, `_row_sources`) pads its own
+   copy, alone (`ExtentOwnership.completions`), and every group reading the
+   copies pairs on solid keys: each copy holds every member, so nothing is
+   lost and nothing is padded twice. Seams 66 to 82 owned these where the
+   copies met (a sink, which padded with its feeders); seam 83 measured that
+   the meet decides no row and no plan size.
+   A **lookup** (a ROOT group only FINAL reads) is not a source of a span
+   kept only by a completion. Owning one would complete the lookup's
+   partial source against the complete one, a CTE and a join, where FINAL
+   can join the partial source onto rows that already hold every member. A
+   span only lookups expose is not elected (seam 81 of the audit: holding it
+   from every group moved no plan once a declined span read as a full
+   binding). The exclusion is for completion-kept spans alone: a region with
+   rows of its own still needs its lookup to pad (seam 57 of the audit).
+3. **Who may pad.** That depends on the span's kind
+   (`ExtentOwnership.extends`). A **holder** (a region domain, or a leaf)
+   has the region's rows, so the holder and its readers pad: its rows flow
+   down to them. A completion's **sources** pad, and nothing past them: a
+   reader of a source joining a second copy would complete it against the
+   complete source again. Every other group is **extent-free** for that
+   span.
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
@@ -104,16 +94,15 @@ declined span read as a full binding (seams 77 to 80) the domain's rows
 alone keep every row. These are the holders (`ExtentOwnership.holders`).
 
 A leaf is the group that holds its region's rows as any source holds its
-own: the scope's row stream that pads the region, or the rowset boundary
-whose body padded it. Seam 63 named it off the region's bucketless
-`DomainKind` (ROW_STREAM, BOUNDARY), and seam 81 left its spans unrouted;
-seam 82 found it as the meet that reads no other exposer, which names the
-same group for those kinds and also the lone source of a RELATION or PADDED
-region, and routes it as any holder (holding its spans from the groups off
-its line moved no plan at seam 81). A RELATION whose copies meet past every
-source (the union machinery builds its rows) is sunk. FINAL reads a leaf's
-span off a reader of the leaf where one holds it (`elect_cover`: a holder
-that is not a domain group).
+own. Seam 63 named it off the region's bucketless `DomainKind` (ROW_STREAM,
+BOUNDARY); seam 82 found it as the meet that reads no other exposer, which
+also names the lone source of a RELATION or PADDED region; seam 83 names it
+without a meet, and names the row stream where several sources pad the
+region. FINAL reads a leaf's span off the reader of the leaf furthest down
+where one holds it (`elect_cover`: a holder that is not a domain group):
+under the WHERE above, the test reading both the row stream and the WHERE's
+scan, so the sum is not joined back onto the padded customer by its NULL
+bucket.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its extent-free set off it and the group graph
 (`suppressed_for`). A fold after the election rewires a folded group's

@@ -1,13 +1,13 @@
-"""pytest plugin: per extent election, the elected spans owned where their
-sources meet (`met`), and the spans no one exposer meets (`unowned`, padded
-by every branch), with the shape of each and its exposers.
+"""pytest plugin: per extent election, the completion spans each source pads
+alone (`completions`), and the region spans no source holds (`unowned`,
+padded by every branch), with the shape of each and its exposers.
 
     ELECTION_CENSUS=/tmp/election.jsonl PYTHONPATH=local_scripts/sql_ab \\
         python -m pytest -p election_census_plugin tests ...
 
-Since seam 66 nothing is ranked: an elected span a rule cannot name one owner
-for has none. The `unowned` records are the shapes to look at when a rule is
-proposed for them.
+Since seam 66 nothing is ranked, and since seam 83 nothing meets: a region
+span a rule cannot name one holder for has none. The `unowned` records are
+the shapes to look at when a rule is proposed for them.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def pytest_configure(config) -> None:
 
     def recording(group_graph_, attrs, keyspace, *args, **kwargs):
         result = original(group_graph_, attrs, keyspace, *args, **kwargs)
-        rules = {"met": frozenset(result.sinks)}
+        rules = {"completions": frozenset(result.completions)}
         if not (result.unowned or any(rules.values())):
             return result
         record = {
