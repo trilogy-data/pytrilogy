@@ -896,12 +896,8 @@ def _nullable_join(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
             padded = left_facts if left_values else right_facts
-            if not (facts.scoped_keys and _guest_padding_only(keys, padded)):
+            if not _guest_padding_only(keys, padded, facts):
                 return _preserving(left_values)
-            # A NULL group minted only where a query-scoped join padded the
-            # other side (`p0 by r.big` over the rows of `t` that `r` lacks)
-            # pairs null-safe with those padded rows of the stream
-            # (`Rowsets.padded_key_groups_read_once`).
             return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
         # null-safe equality), so INNER would shed both extension families.
@@ -964,9 +960,18 @@ def _nullable_join(
     return JoinType.INNER
 
 
-def _guest_padding_only(keys: set[str], side: SideFacts) -> bool:
+def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bool:
+    """`side`'s NULL group on `keys` is minted only where a query-scoped join
+    padded the other side (`p0 by r.big` over the rows of `t` that `r`
+    lacks), so it pairs null-safe with those padded rows of the stream
+    (`Rowsets.padded_key_groups_read_once`). An atom over the joined rows may
+    have dropped them (131051), so the reading waits for none."""
     extent = keys & side.extent_nullables
-    return bool(extent) and extent <= side.guest_padded
+    return (
+        bool(facts.scoped_keys and extent)
+        and not facts.applied + facts.consumer_applied
+        and extent <= side.guest_padded
+    )
 
 
 def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -> bool:
@@ -1843,9 +1848,15 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         whole = [side for side in touching if facts.whole(side, walked)]
         whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
         # A NULL group on a guest-padded key stands for rows a later join
-        # pads, so a side holding one never seeds a tree: seeded, it met the
-        # guest's rows before any were padded (74623, 12995).
-        seeds = [s for s in unjoined if not facts.side(s).guest_padded] or unjoined
+        # pads, so a side awaiting that join seeds no tree unless it holds a
+        # scoped key: seeded, it met the guest's rows before any were padded
+        # (74623, 12995); keyed, it pairs on the key first (96964).
+        unawaited = _unawaited(facts, unjoined, unjoined)
+        seeds = [
+            s
+            for s in unjoined
+            if s in unawaited or facts.side(s).columns & facts.scoped_keys
+        ] or unjoined
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
