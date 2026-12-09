@@ -4708,7 +4708,7 @@ def get_node_joins(
         ds_node = f"ds~{datasource.identifier}"
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, scope.holds
+            datasource, environment, canon_node, host_canon, scope.held
         )
         for node, concept in spelled.items():
             ds_concept_map.setdefault((ds_node, node), concept)
@@ -4821,7 +4821,7 @@ def get_node_joins(
         demanded_domains=frozenset(
             canon_node(a) for a in set(demanded_domains) - scope.unextended
         ),
-        held_keys=frozenset(canon_node(a) for a in scope.holds),
+        held_keys=frozenset(canon_node(a) for a in scope.held),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         union_join=bool(environment.domain_graph.coalescing_relation_members()),

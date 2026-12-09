@@ -1,8 +1,8 @@
 """A completion-kept span (a partial source beside one holding every member)
 has no owner: its rows are the complete source's, so each scan exposing it
-pads its own copy, alone, and every group reading those copies pairs on solid
-keys (seam 83 of `docs/query_gen_simplification_audit_2026_10.md`; seam 76
-owned it where its sources met)."""
+pads its own copy (seam 83 of `docs/query_gen_simplification_audit_2026_10.md`;
+seam 76 owned it where its sources met). A group reading a source reads its
+copy, bar a scan, which pads only its own (seam 86)."""
 
 import random
 
@@ -11,9 +11,10 @@ from tests.engine.test_completion_lookup_owner import MODEL as NOTES
 from tests.helpers.planning import Spy, plan
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from tests.unnest import test_unnest_filter_laws as unnest
+from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.processing.v4_helper import extent_ownership, group_graph
-from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
+from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID, ROW_SOURCES
 from trilogy.core.processing.v4_helper.models import ExtentOwnership, RootReason
 
 
@@ -31,6 +32,33 @@ def test_the_row_stream_an_aggregate_reads_pads_the_span_alone():
     assert attrs[source].reason == RootReason.ROW_STREAM
     rows = fetch_rows(executor_for(NOTES), query)
     assert sorted(rows, key=str) == [(1, "vip", 5), (2, None, 9), (3, None, 1)]
+
+
+def test_a_source_s_reader_reads_its_copy_and_a_scan_below_it_holds_it(
+    monkeypatch,
+):
+    """Under the gate, the orders stream pads `cust_id`. The gate's aggregate
+    reads that copy; the customers peel it feeds re-scans its table, so it
+    holds the span and the notes lookup is not completed again."""
+    spy = Spy(
+        extent_ownership.elect_extent_owners,
+        lambda ownership, graph, attrs, *args, **kwargs: (ownership, graph, attrs),
+    )
+    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    span = "local.cust_id"
+    rows = fetch_rows(
+        executor_for(NOTES), "where sum(amount) by cust_id > 4 select note;"
+    )
+    assert sorted(rows, key=str) == [("vip",), (None,)]
+    ((ownership, graph, attrs),) = [e for e in spy.seen if span in e[0].completions]
+    (source,) = ownership.completions[span]
+    below = {
+        g: attrs[g].derivation in ROW_SOURCES
+        for g in nx.descendants(graph, source) - {FINAL_NODE_ID}
+    }
+    assert set(below.values()) == {True, False}
+    for gid, scans in below.items():
+        assert (span in ownership.unread(gid, graph, scans)) == scans
 
 
 def test_streams_nothing_reads_together_each_pad_the_span():

@@ -371,6 +371,11 @@ election, not the padded fallback.
      are gone. The domain's holding was already its join back: at every
      merge but a membership set's FINAL, the domains the election held
      were exactly those the node did not read.
+   - **Seam 86 put the completions on the same read.** A group reading a
+     completion's source reads its copy, as a holder's readers do; a scan
+     reads only the copy it pads. The election routes no held set
+     (`padded_elsewhere` is gone), and the scope keeps one: `held`. Domains
+     sharing a span each hold it.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6457,6 +6462,90 @@ election, not the padded fallback.
         `test_composite_key_join` cell that moves with the file's test order
         (identical alone, on both trees).
       - Corpus (204 statements): 0 moved.
+      - Fuzzer: 540/540.
+
+86. **A completion's readers read its sources' copies; domains sharing a
+    span each hold it; the scope holds one set (landed; seam 1's
+    thirty-second slice, the redesign's second).**
+    - **The premise.** Seam 85 made a region's holder a leaf its readers
+      read, and left completions routed: a group no source of a completion
+      span held it (`ExtentOwnership.padded_elsewhere`), reader of a source
+      or not. Seam 82 had found the readers must hold, but against an
+      election with sinks; seam 84 measured completions out of the election
+      at 5 failures.
+    - **Measured** (`tests/core/processing` and `tests/engine`, 4,270 tests,
+      then `tests/core`, `tests/engine`, `tests/generators` and
+      `tests/discovery`, 44,829).
+      - Every group reading a source (the group-graph read a holder's
+        readers get): 1 failure, `test_a_lookup_does_not_own_a_completion_kept_span`'s
+        plan pin, rows green. A customers peel below the gate's aggregate
+        over the orders stream re-scans `customers`; extending there
+        completes the notes lookup against `customers` a second time (a CTE
+        and a join `main` does not make). A scan's rows are its scan's: what
+        feeds it hands it keys. With the scan reading only its own copy, 0
+        failures, and 0 of the 204 corpus statements move.
+      - The same scan rule for a holder's readers: 5 row failures in
+        `test_derived_key_domain` (a membership set's probe is a scan below
+        the customers domain and must read it). Not landed: only completion
+        copies are read the scan's way.
+      - `_without_completion_lookups` out (2 failures:
+        `test_the_row_stream_an_aggregate_reads_pads_the_span_alone` and the
+        lookup pin) and `_row_sources` out (every exposer a source: 2
+        failures, `test_completion_owner`): both stay.
+      - Twin domains each holding the spans they share (`{tail_num}` and
+        `{model_code, tail_num}`, seam 85's measurement): over the same
+        44,829 tests, 0 failures; dimension-chain seed 224 is two groupings
+        that share one padded join (JOINs 8 to 6, CTEs 10 to 11, 33
+        characters shorter), rows green. Seed 148 holds `tail_num` twice too
+        and does not move.
+      - The lone source's node stamped with the spans it holds
+        (`StrategyNode.region_spans`, as a domain's is): 0 corpus moves,
+        deletes nothing. A shadow at every merge of `tests/core/processing`
+        (409 merges with a holder) compared the group-graph reads with the
+        holders the merge's sides read off their nodes: 47 differ (13
+        tests), and in every one the group reads a holder no side carries;
+        none the other way. A holder's stamp lands when its group's build
+        ends, so no merge inside that build can read it off a side: the
+        scope must say "this group is the holder" anyway. Source search also
+        reads `declined` before any node is built, so the group-graph read
+        stays. Not landed.
+    - **The rule.** `ExtentOwnership.reads(gid, graph, scans)` is the spans
+      of the holders at or above `gid` and of the completions a source of
+      which it reads; a scan (ROOT or ROWSET, `ROW_SOURCES`) reads only the
+      completion copies it pads. `ExtentOwnership.unread` is the rest of the
+      election's spans, and a group's scope holds them
+      (`_group_span_scope`). `holders` maps each domain to its twins' spans
+      whether another domain holds one too, and the cover reads a span off
+      any of its holders (`ExtentOwnership.holders_of`).
+      Deleted: `ExtentOwnership.padded_elsewhere` and `holder`,
+      `SpanScope.holders`, `reads` and `holds` (the scope's `held` is the
+      one set), `concept_strategies_v4._held_spans`, and the
+      later-twin-wins rule.
+    - **What is left of seam 1.** Every extension span is now a read of the
+      group graph: a holder's readers and a completion source's non-scan
+      readers extend, every other group holds. What still carries the held
+      rows is the merge-side plumbing (`_side_facts`, `JoinFacts.held_keys`,
+      `carries`), each load-bearing alone at seam 84, and the election's two
+      completion terms (lookups, row sources). Reading the holder off the
+      joined side is measured above and does not delete the group-graph
+      read.
+    - **Gate.**
+      - Suite: 61,639 passed (`main` 61,638: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 862 keys moved in 44 files,
+        4 of them in CTEs or joins. The 34 moved files outside the known
+        noise, re-captured single-process on both trees (11,672 keys), move
+        6, all dimension-chain laws: seed 224 (JOINs 8 to 6, CTEs 11 to 12,
+        32 characters longer: two groupings share one padded join) and seed
+        97 (a FULL JOIN on `(model_code, tail_num)` is LEFT and its key
+        coalesce goes, 23 characters shorter), each scanning every table
+        once, as on `main`. Rows green.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): no query newly wrong,
+        raising or invalid, 0 more joins, 0 more scans; the joins family
+        2 CTEs fewer.
       - Fuzzer: 540/540.
 
 ## Gate used

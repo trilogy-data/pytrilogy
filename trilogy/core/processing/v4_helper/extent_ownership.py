@@ -9,17 +9,18 @@ the output through the groups that do. Without that each branch touching the
 key pads its own copy, and the FINAL assembly must either reunite copies
 null-safely or discard one through a plain equality.
 
-A span of a region with rows of its own has one holder, and the holder and
-its readers extend it (`ExtentOwnership.holders`). The holder is the
-region's domain group (`DomainKind.OWN`), which holds every region its spans
-keep apart: twins (`{model_code}` and `{model_code, tail_num}`, both
-`~[model_code]`) are one dimension's rows. A region without a domain is held
+A span of a region with rows of its own is held by a leaf, and the leaf and
+its readers extend it (`ExtentOwnership.holders`). The leaf is the region's
+domain group (`DomainKind.OWN`), which holds every region its spans keep
+apart: twins (`{model_code}` and `{model_code, tail_num}`, both
+`~[model_code]`) are one dimension's rows. Domains sharing a span each hold
+it. A region without a domain is held
 by the source padding it (`_region_source`): its lone source, or among
 several the statement's row stream. A span kept only by a completion (a
 partial source beside one holding every member) or a base-region completion
 has no rows of its own: every source joins the complete source and pads its
-own copy, alone (`ExtentOwnership.completions`), and the groups reading the
-copies pair on solid keys. A lookup (a ROOT group only FINAL reads) is not a
+own copy (`ExtentOwnership.completions`), which its readers read; a scan
+reads only its own (`ExtentOwnership.reads`). A lookup (a ROOT group only FINAL reads) is not a
 source of a completion-kept span, and a span only lookups expose is not
 elected: FINAL joins the partial source onto rows that already hold every
 member. A region span no rule names a holder for has no owner, and each
@@ -45,11 +46,10 @@ from trilogy.core.processing.condition_utility import concepts_implied_non_null
 
 from .constants import (
     FINAL_NODE_ID,
+    ROW_SOURCES,
     ROW_STREAM_DERIVATIONS,
 )
 from .models import ExtentOwnership, GroupAttrs, RootReason
-
-_ROW_SOURCES = (Derivation.ROOT, Derivation.ROWSET)
 
 
 def elect_extent_owners(
@@ -95,15 +95,15 @@ def elect_extent_owners(
     # has no owner deletes the extension rows outright.
     ownable: frozenset[str] = frozenset().union(*exposes.values())
     # A region with a domain is sourced there and nowhere else: the domain is
-    # a leaf, and only what reads it extends its rows (`SpanScope.holds`).
-    # Twin domains sharing a span: one of them, the later, holds it.
-    holder = {
-        span: gid
+    # a leaf, and only what reads it extends its rows (`SpanScope.held`).
+    # Domains sharing a span (`{tail_num}`, `{model_code, tail_num}`) each
+    # hold it: a group reading either reads the span's rows.
+    holders = {
+        gid: spans
         for gid, twins in domains.items()
-        for region in twins
-        for span in region.spans & ownable
+        if (spans := frozenset().union(*(r.spans for r in twins)) & ownable)
     }
-    elected = ownable - holder.keys()
+    elected = ownable - frozenset().union(*holders.values())
     # A lookup does not own a completion-kept span: its rows are the
     # complete source's, which the groups it is looked up from already hold.
     # A span only lookups expose is not elected: FINAL joins the partial
@@ -123,19 +123,13 @@ def elect_extent_owners(
     own = frozenset(span for span in elected if _has_own_rows(span, keyspace))
     for span in sorted(own):
         if leaf := _region_source(span, exposes, reads, attrs):
-            holder[span] = leaf
+            holders[leaf] = holders.get(leaf, frozenset()) | {span}
     completions = {
         span: sources
         for span in sorted(elected - own)
         if (sources := _row_sources(span, exposes, attrs))
     }
-    return ExtentOwnership(
-        holders={
-            gid: frozenset(s for s, g in holder.items() if g == gid)
-            for gid in dict.fromkeys(holder.values())
-        },
-        completions=completions,
-    )
+    return ExtentOwnership(holders=holders, completions=completions)
 
 
 def _has_own_rows(span: str, keyspace: Keyspace) -> bool:
@@ -169,7 +163,7 @@ def _row_sources(
     return frozenset(
         g
         for g, owned in exposes.items()
-        if span in owned and attrs[g].derivation in _ROW_SOURCES
+        if span in owned and attrs[g].derivation in ROW_SOURCES
     )
 
 

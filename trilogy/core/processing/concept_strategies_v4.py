@@ -100,7 +100,7 @@ from trilogy.core.processing.v4_helper.functional_dependency import (
     strict_fd_determines,
     strict_fd_determines_all,
 )
-from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront, PlanFrontKey
+from trilogy.core.processing.v4_helper.models import PlanFront, PlanFrontKey
 from trilogy.core.processing.v4_helper.projection import lineage_existence_parts
 from trilogy.core.processing.v4_helper.region_domains import undemanded_spans
 from trilogy.core.processing.v4_helper.strategy_builder import under_span_scope
@@ -1671,8 +1671,6 @@ def _build_from_graph_traced(
         keyspace=keyspace,
         held=history.owned_spans,
         unextended=undemanded_spans(keyspace, concept_attrs, environment),
-        holders=(held := _held_spans(group_attrs)),
-        reads=held,
     )
     strategy_node: StrategyNode | None = None
     unbuilt_reason: str | None = None
@@ -1869,12 +1867,6 @@ def _search_concepts(
             if info.strategy_node is not None:
                 break
     return info
-
-
-def _held_spans(group_attrs: dict[str, GroupAttrs]) -> frozenset[str]:
-    final = group_attrs.get(FINAL_NODE_ID)
-    ownership = final.extent_ownership if final else None
-    return ownership.held_spans if ownership else frozenset()
 
 
 def search_concepts(

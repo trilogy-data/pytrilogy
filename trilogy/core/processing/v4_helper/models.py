@@ -115,15 +115,16 @@ class ExtentOwnership:
     Elected on the group graph before any node is built (see
     ``extent_ownership.elect_extent_owners``) and carried on the FINAL sink's
     attrs, because extent routing is a statement-level decision. A region
-    with rows of its own has one holder (its domain, or the source padding
-    it), and the holder and its readers extend the span with those rows. A
-    completion's rows are a complete source's: each of its sources pads its
-    own copy, alone. Every other group joins on solid keys.
+    with rows of its own is held by its domain (twin domains each hold the
+    spans they share) or the source padding it, and the holder and its
+    readers extend the span with those rows. A completion's rows are a
+    complete source's: each of its sources pads its own copy, and its
+    readers read that copy. Every other group joins on solid keys.
     """
 
     # each group holding a region's rows (its domain, or the source padding
     # it) -> the spans it holds them on: a leaf, extended by what reads it
-    # and held everywhere else (`SpanScope.holds`)
+    # and held everywhere else (`SpanScope.held`)
     holders: dict[str, frozenset[str]] = field(default_factory=dict)
     completions: dict[str, frozenset[str]] = field(default_factory=dict)
 
@@ -135,22 +136,30 @@ class ExtentOwnership:
     def spans(self) -> frozenset[str]:
         return self.held_spans | frozenset(self.completions)
 
-    def holder(self, span: str) -> str | None:
-        return next((g for g, spans in self.holders.items() if span in spans), None)
+    def holders_of(self, span: str) -> frozenset[str]:
+        """Each group holding `span`'s rows: its domains (twins sharing it
+        each hold it), or the one source padding a region without one."""
+        return frozenset(g for g, spans in self.holders.items() if span in spans)
 
-    def reads(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
-        """The spans of the holders at or above `gid`: its rows."""
+    def reads(
+        self, gid: str, group_graph: nx.DiGraph, scans: bool = False
+    ) -> frozenset[str]:
+        """The spans of the holders at or above `gid`, and of the completions
+        a source of which it reads: its rows. A scan reads only the copies it
+        pads itself: what else feeds it hands it keys, not rows."""
         upstream = nx.ancestors(group_graph, gid) | {gid}
+        padded = {gid} if scans else upstream
         return frozenset().union(
-            *(spans for g, spans in self.holders.items() if g in upstream)
+            *(spans for g, spans in self.holders.items() if g in upstream),
+            (s for s, sources in self.completions.items() if sources & padded),
         )
 
-    def padded_elsewhere(self, gid: str) -> frozenset[str]:
-        """The completion spans `gid` is no source of: each source pads its
-        own copy, and `gid` pairs on solid keys."""
-        return frozenset(
-            s for s, sources in self.completions.items() if gid not in sources
-        )
+    def unread(
+        self, gid: str, group_graph: nx.DiGraph, scans: bool = False
+    ) -> frozenset[str]:
+        """The spans whose rows `gid` does not read: another group holds them
+        (`SpanScope.held`), and `gid` pairs on solid keys."""
+        return self.spans - self.reads(gid, group_graph, scans)
 
 
 @dataclass

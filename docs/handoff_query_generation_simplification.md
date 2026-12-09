@@ -135,6 +135,12 @@ leaf its readers read. A group's scope reads the holders at or above it
 (`SpanScope.reads`) and holds every other holder's span (`SpanScope.holds`);
 the election's held set is only the completion spans a group is no source of.
 `ExtentOwnership.extends` and `held_from` are gone. No plan moved.
+Seam 86 put completions on the same read: a group reading a completion's
+source reads its copy, bar a scan, which reads only the copy it pads (a peel
+below the source re-scans its table). `padded_elsewhere` and the scope's
+`holders`, `reads` and `holds` are gone; the scope holds one set, `held`
+(`ExtentOwnership.unread`). Domains sharing a span each hold it, which takes
+one dimension-chain plan down two joins.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a

@@ -93,6 +93,9 @@ AGGREGATING_DERIVATIONS: set[Derivation] = {
 # extension is an input like any other, so it gets a value, or takes a rank, it
 # has no entity to own. An aggregate is not one: it is evaluated OVER the
 # extended rows (`count(order_id)` is 0 for a customer with no order).
+# a group scanning rows of its own: its rows are its scan's, whatever feeds it
+ROW_SOURCES = (Derivation.ROOT, Derivation.ROWSET)
+
 ROW_STREAM_DERIVATIONS: set[Derivation] = {
     Derivation.BASIC,
     Derivation.FILTER,
