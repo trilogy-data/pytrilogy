@@ -245,6 +245,21 @@ def _padded_keys(environment: BuildEnvironment) -> dict[str, _PaddedKey]:
     return out
 
 
+def _fires(
+    determinants: frozenset[str],
+    target: str,
+    closure: set[str],
+    padding: dict[str, _PaddedKey],
+) -> bool:
+    """`determinants` fix `target`: all are in the closure, and none is a
+    padded member reading through to it, NULL on the rows its side pads."""
+    if not determinants or not determinants <= closure:
+        return False
+    if target not in padding:
+        return True
+    return not any(target in padding[d].blocked for d in determinants if d in padding)
+
+
 def build_fd_closure(
     environment: BuildEnvironment,
     determinants: Iterable[str],
@@ -259,7 +274,10 @@ def build_fd_closure(
     if memoized is not None:
         return memoized
     # A worklist over the rules each new address can fire: the closure is a
-    # least fixpoint, so the order rules fire in cannot change it.
+    # least fixpoint, so the order rules fire in cannot change it. A rule's
+    # padding block is read off all its determinants, never the one that fired
+    # it last, or the closure would follow the seed's hash order (1255).
+    padding = facts.padded_keys if split_padded else {}
     closure: set[str] = set()
     pending = list(seed)
     if include_empty_grain:
@@ -269,7 +287,7 @@ def build_fd_closure(
         if address in closure:
             continue
         closure.add(address)
-        padded = facts.padded_keys.get(address) if split_padded else None
+        padded = padding.get(address)
         blocked = padded.blocked if padded else frozenset()
         reached = (
             *facts.equivalents_for(environment, address),
@@ -278,11 +296,13 @@ def build_fd_closure(
         pending.extend(a for a in reached if a not in blocked)
         for i in facts.row_triggers.get(address, ()):
             target, grain, keys = facts.rows[i]
-            if target in closure or target in blocked:
+            if target in closure:
                 continue
             # Declared keys are an FD even when the concept carries no grain
             # (a filter virtual with keys and an empty grain).
-            if (grain and grain <= closure) or (keys and keys <= closure):
+            if _fires(grain, target, closure, padding) or _fires(
+                keys, target, closure, padding
+            ):
                 pending.append(target)
     result = frozenset(closure)
     facts.closures[memo_key] = result
