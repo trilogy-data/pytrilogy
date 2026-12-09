@@ -1347,6 +1347,9 @@ class BaseDialect:
         self._existence_ref_overrides: dict[str, str] = {}
         # COUNTs a comparison being rendered only tests against zero
         self._zero_tested_counts: frozenset[str] = frozenset()
+        # the query being rendered's CTE names, as one alternation: see stable_key
+        self._cte_names: re.Pattern[str] | None = None
+        self._cte_plans: dict[str, str] = {}
 
     def prepare_sources(
         self, addresses: Iterable[Address], executor: "Executor"
@@ -1679,7 +1682,9 @@ class BaseDialect:
             )
         if len(renders) == 1:
             return renders.pop()
-        return self.FUNCTION_MAP[FunctionType.COALESCE](sorted(renders), [])
+        return self.FUNCTION_MAP[FunctionType.COALESCE](
+            sorted(renders, key=self.stable_key), []
+        )
 
     def _ungrouped_rollup_read(
         self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
@@ -3068,7 +3073,11 @@ class BaseDialect:
 
         if self.GROUP_MODE == GroupMode.AUTO:
             result = sorted(
-                self.render_concept_sql(c, cte, alias=False) for c in cte.group_concepts
+                (
+                    self.render_concept_sql(c, cte, alias=False)
+                    for c in cte.group_concepts
+                ),
+                key=self.stable_key,
             )
             if not result:
                 return constant_output_fallback
@@ -3095,7 +3104,9 @@ class BaseDialect:
                         indices.append(existing_idx)
                 else:
                     fallbacks.append(sql)
-        rendered = [str(i) for i in sorted(indices)] + sorted(fallbacks)
+        rendered = [str(i) for i in sorted(indices)] + sorted(
+            fallbacks, key=self.stable_key
+        )
         if not rendered:
             return constant_output_fallback
         return rendered
@@ -3115,7 +3126,25 @@ class BaseDialect:
             use_map=self.used_map,
             unnest_mode=self.UNNEST_MODE,
             null_wrapper=self.NULL_WRAPPER,
+            sort_key=self.stable_key,
         )
+
+    def _name_ctes(self, ctes: Sequence[CTE | UnionCTE]) -> None:
+        self._cte_plans = {cte.name: cte.source.identifier for cte in ctes}
+        names = sorted(self._cte_plans, key=len, reverse=True)
+        self._cte_names = (
+            re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b")
+            if names
+            else None
+        )
+
+    def stable_key(self, rendered: str) -> str:
+        """Sort key for rendered SQL: each CTE name read as the plan it names.
+        A name is drawn from the session's name map, so it follows what earlier
+        statements planned; sorting the text itself would too."""
+        if self._cte_names is None:
+            return rendered
+        return self._cte_names.sub(lambda m: self._cte_plans[m.group(1)], rendered)
 
     def render_cte(self, cte: CTE | UnionCTE, auto_sort: bool = True) -> CompiledCTE:
         if isinstance(cte, UnionCTE):
@@ -3180,7 +3209,7 @@ class BaseDialect:
                 if c.address not in cte.hidden_concepts
             }
         if auto_sort:
-            render_columns = sorted(select_columns.values(), key=lambda x: x)
+            render_columns = sorted(select_columns.values(), key=self.stable_key)
         else:
             render_columns = list(select_columns.values())
         if not render_columns:
@@ -3320,6 +3349,7 @@ class BaseDialect:
         self,
         query: ProcessedQuery,
     ) -> list[CompiledCTE]:
+        self._name_ctes(query.ctes)
         compiled = [
             self.render_cte(self._expose_inline_unnests(cte)) for cte in query.ctes[:-1]
         ]

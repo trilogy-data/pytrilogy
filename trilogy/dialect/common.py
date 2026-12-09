@@ -322,6 +322,7 @@ def render_join(
     use_map: dict[str, set[str]],
     null_wrapper: NullWrapper,
     unnest_mode: UnnestMode = UnnestMode.CROSS_APPLY,
+    sort_key: Callable[[str], str] | None = None,
 ) -> str | None:
     if isinstance(join, UnnestJoin):
         return _render_unnest_join(
@@ -331,7 +332,8 @@ def render_join(
         sorted(
             _build_joinkeys(
                 join, cte, quote_character, render_expr_func, use_map, null_wrapper
-            )
+            ),
+            key=sort_key,
         )
     )
     right_ref = join.reference_for(cte, join.right, quote_character)

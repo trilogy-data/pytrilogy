@@ -5397,6 +5397,8 @@ class Factory:
             baseline.unit_keys.add((section, key))
             appended = True
         if appended:
+            # a rowset or filter the new units define adds subset edges
+            new.domain_graph = assemble_full_graph(base, self.domain_graph)
             self._env_finish(new)
         baseline.concept_count = len(base.concepts.data)
         return baseline

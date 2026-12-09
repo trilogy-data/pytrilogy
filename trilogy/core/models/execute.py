@@ -752,8 +752,16 @@ class CTE:
         if len(sources) > 1 and self.inner_join_key_sources(concept.address) >= set(
             sources
         ):
-            sources = sorted(sources)[:1]
+            sources = sorted(sources, key=self._plan_of)[:1]
         return [(concept, source) for source in sources]
+
+    def _plan_of(self, source: str) -> str:
+        """The plan a source name stands for: a parent CTE's name is drawn
+        from the session's name map, so choosing by it follows history."""
+        for parent in self.parent_ctes:
+            if parent.name == source:
+                return parent.source.identifier
+        return source
 
     def _preserved_own_read(
         self, concept: BuildConcept, reads: list[tuple[BuildConcept, str]]
@@ -1475,17 +1483,21 @@ def coalesced_key_groups(
 
 
 def preserved_key_pairs(
-    pairs: Iterable[PairT], padded: set[str], source: Callable[[PairT], str]
+    pairs: Iterable[PairT],
+    padded: set[str],
+    source: Callable[[PairT], str],
+    rank: Callable[[PairT], str] | None = None,
 ) -> list[PairT]:
     """Each coalesced key read off one side no earlier join pads, which equals
-    the key on every row; with every side padded the coalesce IS the key."""
+    the key on every row; with every side padded the coalesce IS the key.
+    The side kept is the least by `rank`, by default its `source`."""
     out: list[PairT] = []
     for group in coalesced_key_groups(pairs, source):
         preserved = [pair for pair in group if source(pair) not in padded]
         if len(group) == 1 or not preserved:
             out.extend(group)
             continue
-        out.append(min(preserved, key=source))
+        out.append(min(preserved, key=rank or source))
     return out
 
 

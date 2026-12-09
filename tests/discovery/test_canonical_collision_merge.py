@@ -96,7 +96,7 @@ def test_canonical_collision_s1_arm_sources_own_physical_column():
     # test_merge_unnest_partial_join.
     assert len(re.findall(r'(?:FROM|JOIN)\s+"facts"', sql)) == 1, sql
     assert '"facts"."d2" as "d2"' not in sql, sql
-    assert 'coalesce("facts"."d1","quizzical"."s1") as "s1"' in sql, sql
+    assert 'coalesce("quizzical"."s1","facts"."d1") as "s1"' in sql, sql
 
 
 def test_canonical_collision_s2_arm_sources_own_physical_column():
@@ -106,7 +106,7 @@ def test_canonical_collision_s2_arm_sources_own_physical_column():
     assert "INVALID_REFERENCE_BUG" not in sql, sql
     assert len(re.findall(r'(?:FROM|JOIN)\s+"facts"', sql)) == 1, sql
     assert '"facts"."d1" as "d1"' not in sql, sql
-    assert 'coalesce("facts"."d2","quizzical"."s2") as "s2"' in sql, sql
+    assert 'coalesce("quizzical"."s2","facts"."d2") as "s2"' in sql, sql
 
 
 def test_canonical_collision_single_source_both_columns():
@@ -120,5 +120,5 @@ def test_canonical_collision_single_source_both_columns():
     import re
 
     assert len(re.findall(r'(?:FROM|JOIN)\s+"facts"', sql)) == 2, sql
-    assert 'coalesce("facts"."d1","quizzical"."s1") as "s1"' in sql, sql
-    assert 'coalesce("facts"."d2","thoughtful"."s2") as "s2"' in sql, sql
+    assert 'coalesce("quizzical"."s1","facts"."d1") as "s1"' in sql, sql
+    assert 'coalesce("thoughtful"."s2","facts"."d2") as "s2"' in sql, sql

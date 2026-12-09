@@ -7,7 +7,8 @@ from trilogy.core.models.execute import Join
 def stub_pair(side: str, address: str) -> SimpleNamespace:
     """A join key pair read off CTE `side`, the same concept on both ends."""
     concept = SimpleNamespace(address=address, pseudonyms=set())
-    return SimpleNamespace(node=SimpleNamespace(name=side), left=concept, right=concept)
+    node = SimpleNamespace(name=side, source=SimpleNamespace(identifier=side))
+    return SimpleNamespace(node=node, left=concept, right=concept)
 
 
 def stub_join(

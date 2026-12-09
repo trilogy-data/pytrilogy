@@ -19,7 +19,13 @@ def prune_preserved_join_keys(cte: CTE) -> bool:
     changed = False
     for join, pads in join_padded_ctes(cte):
         if join.pairs:
-            kept = preserved_key_pairs(join.pairs, padded, lambda pair: pair.node.name)
+            # kept by plan, not CTE name: names follow the session's history
+            kept = preserved_key_pairs(
+                join.pairs,
+                padded,
+                lambda pair: pair.node.name,
+                lambda pair: pair.node.source.identifier,
+            )
             if len(kept) != len(join.pairs):
                 join.pairs = kept
                 changed = True
