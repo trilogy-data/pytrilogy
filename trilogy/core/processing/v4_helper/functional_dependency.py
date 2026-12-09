@@ -428,7 +428,7 @@ def joined_fd_closure(
     return result
 
 
-def _namespace(environment: BuildEnvironment, address: str) -> str:
+def _namespace(environment: BuildEnvironment, address: str) -> str | None:
     concept = environment.concepts.get(address)
     return concept.namespace if concept is not None else address.rpartition(".")[0]
 
