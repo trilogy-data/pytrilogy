@@ -3804,15 +3804,18 @@ class Factory:
         return (
             not self._in_grain_pin
             and is_null_absorbing(expr)
-            and reads_nested_value(expr)
             and bool(self._pin_keys(expr, None))
         )
 
     def _nests(self, expr: Any) -> Any:
         """`expr` if it builds as its own concept: an aggregate, window or
-        filter, or an inline NULL-absorbing expression the select pins."""
+        filter, or an inline NULL-absorbing expression the select pins. A
+        compared row expression is read on the joined rows: only a value it
+        nests is built off them (127570)."""
         nested = requires_concept_nesting(expr)
-        return expr if nested is None and self._pins_inline(expr) else nested
+        if nested is None and reads_nested_value(expr) and self._pins_inline(expr):
+            return expr
+        return nested
 
     def _build_aggregate_input(self, base: AggregateWrapper) -> BuildFunction:
         """An aggregate with a `by` reads its own input rowset, keyed on that
