@@ -146,10 +146,8 @@ class _FDFacts:
     # the closure carries both) and the rows whose grain or keys read it
     entry_triggers: dict[str, list[str]]
     row_triggers: dict[str, list[int]]
-    # member -> its `union`/`full` key group: equal only where both sides are
-    # present, so no FD reads one member through another
-    # (`Rowsets.padded_column_fixes_no_row`)
-    coalesced: dict[str, frozenset[str]]
+    # each member of a statement join's key a side's padding reaches
+    padded_keys: dict[str, "_PaddedKey"]
 
     def equivalents_for(
         self, environment: BuildEnvironment, address: str
@@ -207,23 +205,44 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
             bound_on=_bound_on(environment),
             entry_triggers=entry_triggers,
             row_triggers=row_triggers,
-            coalesced=_coalesced_groups(environment),
+            padded_keys=_padded_keys(environment),
             joined={},
         ),
     )
 
 
-def _coalesced_groups(environment: BuildEnvironment) -> dict[str, frozenset[str]]:
-    coalescing = {
-        environment.domain_graph.canonical(address)
-        for address in environment.domain_graph.coalescing_relation_members()
-    }
-    return {
-        member: group
-        for group in environment.scoped_join_relations()
-        if any(environment.domain_graph.canonical(m) in coalescing for m in group)
-        for member in group
-    }
+@dataclass(frozen=True)
+class _PaddedKey:
+    """A member of a statement join's key group, every spelling of the joined
+    key. On a row the join pads, the padded side's columns are NULL while the
+    key is the other side's, so an FD reaches the key off a padded member's
+    own columns on that side's rows only (`Rowsets.padded_column_fixes_no_row`):
+    it is not read through to the others (`blocked`), and the key is fixed
+    once the members no side pads (`required`) are."""
+
+    group: frozenset[str]
+    blocked: frozenset[str]
+    required: frozenset[str]
+
+
+def _padded_keys(environment: BuildEnvironment) -> dict[str, _PaddedKey]:
+    graph = environment.domain_graph
+    coalescing = {graph.canonical(a) for a in graph.coalescing_relation_members()}
+    subsets = graph.subset_sources()
+    out: dict[str, _PaddedKey] = {}
+    for group in environment.scoped_join_relations():
+        if any(graph.canonical(m) in coalescing for m in group):
+            for member in group:
+                out[member] = _PaddedKey(group, group, group)
+            continue
+        padded = group & subsets
+        kept = group - padded
+        if not padded or not kept:
+            continue
+        for member in group:
+            blocked = group if member in padded else frozenset()
+            out[member] = _PaddedKey(group, blocked, kept)
+    return out
 
 
 def build_fd_closure(
@@ -231,11 +250,11 @@ def build_fd_closure(
     determinants: Iterable[str],
     *,
     include_empty_grain: bool = True,
-    split_coalesced: bool = False,
+    split_padded: bool = False,
 ) -> frozenset[str]:
     facts = _fd_facts(environment)
     seed = frozenset(determinants)
-    memo_key = (seed, include_empty_grain, split_coalesced)
+    memo_key = (seed, include_empty_grain, split_padded)
     memoized = facts.closures.get(memo_key)
     if memoized is not None:
         return memoized
@@ -250,11 +269,8 @@ def build_fd_closure(
         if address in closure:
             continue
         closure.add(address)
-        blocked = (
-            facts.coalesced.get(address, frozenset())
-            if split_coalesced
-            else frozenset()
-        )
+        padded = facts.padded_keys.get(address) if split_padded else None
+        blocked = padded.blocked if padded else frozenset()
         reached = (
             *facts.equivalents_for(environment, address),
             *facts.entry_triggers.get(address, ()),
@@ -388,26 +404,26 @@ def joined_fd_closure(
     environment: BuildEnvironment, determinants: Iterable[str]
 ) -> frozenset[str]:
     """`strict_fd_closure` read as groups of a statement's joined rows, where
-    a NULL determinant is one group. A `union` key is its own side's value
-    where the other side pads, while that side's columns are NULL: they fix it
-    on their own rows only. So a coalesced key is fixed where the determinants
-    name it, or fix every side's member without reading one through another
-    (`Rowsets.padded_column_fixes_no_row`)."""
+    a NULL determinant is one group: a joined key is fixed where the
+    determinants name it, or fix each member no side pads without reading
+    through a padded one (`_PaddedKey`)."""
     facts = _fd_facts(environment)
-    groups = facts.coalesced
-    if not groups:
+    keys = facts.padded_keys
+    if not keys:
         return strict_fd_closure(environment, determinants)
     seed = frozenset(determinants)
     memoized = facts.joined.get(seed)
     if memoized is not None:
         return memoized
     named = set(seed)
-    for address in seed:
-        named |= groups.get(address, frozenset())
+    for address in seed & keys.keys():
+        named |= keys[address].group
     closure = build_fd_closure(
-        environment, named, include_empty_grain=False, split_coalesced=True
+        environment, named, include_empty_grain=False, split_padded=True
     )
-    result = frozenset(a for a in closure if a not in groups or groups[a] <= closure)
+    result = frozenset(
+        a for a in closure if a not in keys or keys[a].required <= closure
+    )
     facts.joined[seed] = result
     return result
 

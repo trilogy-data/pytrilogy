@@ -1841,8 +1841,10 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
         whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
-        # an island's seed waits on its guests as a step does
-        seeds = _unawaited(facts, unjoined, unjoined) or unjoined
+        # A NULL group on a guest-padded key stands for rows a later join
+        # pads, so a side holding one never seeds a tree: seeded, it met the
+        # guest's rows before any were padded (74623, 12995).
+        seeds = [s for s in unjoined if not facts.side(s).guest_padded] or unjoined
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
