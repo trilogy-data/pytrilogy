@@ -179,3 +179,33 @@ def test_a_run_names_its_bad_seeds(capsys: pytest.CaptureFixture[str]):
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("wrong 5:summary  select ")
     assert out[1].startswith("raise 7:base  ") and out[1].endswith("boom")
+
+
+def test_more_work_fails_unless_accepted(tmp_path: Path):
+    base = {
+        (1, "base"): OK,
+        (2, "base"): OK,
+        (3, "base"): OK,
+        (4, "base"): {**OK, "status": "wrong"},
+    }
+    new = {
+        (4, "base"): {**OK, "sql": "e", "joins": OK["joins"] + 1},
+        (1, "base"): {**OK, "sql": "b", "joins": OK["joins"] + 1},
+        (2, "base"): {**OK, "sql": "c", "scans": OK["scans"] + 1},
+        (3, "base"): {**OK, "sql": "d", "joins": OK["joins"] - 1},
+    }
+    assert not runner.report(base, new)
+    moved = runner.compare(base, new)
+    right = {(1, "base"), (2, "base"), (3, "base")}
+    assert runner.unaccepted(moved, {}, right) == [(1, "base"), (2, "base")]
+    path = tmp_path / "accepted.json"
+    path.write_text('{"joins": {"1": "FINAL needs the side", "2": " "}}')
+    accepted = runner.accepted_regressions("joins", path)
+    assert accepted == {1: "FINAL needs the side"}
+    assert runner.unaccepted(moved, accepted, right) == [(2, "base")]
+    assert runner.accepted_regressions("filters", path) == {}
+
+
+def test_the_accepted_regressions_parse():
+    for family in runner.FAMILIES:
+        runner.accepted_regressions(family)
