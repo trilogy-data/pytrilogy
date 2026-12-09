@@ -852,6 +852,20 @@ theorem padded_column_fixes_no_row :
       (tFirst.map (col 1)).all (·.isSome) := by
   decide
 
+/-- `r.species → r.k` holds on `r`'s rows, but on the joined rows `r` pads,
+`r.species` is one NULL group over many keys. Grouped by `r.species`, an
+aggregate of `t` read the rows of each key apart: `avg(t.w) by r.species`
+rendered as `t.w` (87373), or as one key's value (88127). -/
+def rOne : List Row := [[some 1, some 9]]
+def tThree : List Row := [[some 1, some 5], [some 2, some 7], [some 3, some 2]]
+
+theorem own_column_fixes_key_on_own_rows :
+    ((fullJoin 0 0 rOne tThree).filter (fun x => rCol 1 x == none)).map (joinKey 0 0) =
+        [some 2, some 3] ∧
+      (rOne.map (fun r => (col 1 r, col 0 r))).eraseDups.length =
+        (rOne.map (col 1)).eraseDups.length := by
+  decide
+
 /-- A proof on a `union` key keeps the side the key is read off, padded or
 not: `where k = 1` keeps the row `t` alone holds. Read as proof `r` is
 present beside the other side's columns, the join was narrowed and the row

@@ -134,7 +134,9 @@ class _FDFacts:
     # function of these facts, so memoizing it here needs no soundness argument
     # beyond the one `_FACTS_CACHE` already makes, and eviction rides on the
     # facts entry.
-    closures: dict[tuple[frozenset[str], bool], frozenset[str]]
+    closures: dict[tuple[frozenset[str], bool, bool], frozenset[str]]
+    # determinants -> `joined_fd_closure` of them
+    joined: dict[frozenset[str], frozenset[str]]
     # grain -> `minimize_build_grain` of it; pure over the closures above.
     minimized: dict[frozenset[str], frozenset[str]]
     # address -> the row determinants of every datasource binding it
@@ -144,6 +146,8 @@ class _FDFacts:
     # the closure carries both) and the rows whose grain or keys read it
     entry_triggers: dict[str, list[str]]
     row_triggers: dict[str, list[int]]
+    # each member of a statement join's key a side's padding reaches
+    padded_keys: dict[str, _PaddedKey]
 
     def equivalents_for(
         self, environment: BuildEnvironment, address: str
@@ -201,8 +205,44 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
             bound_on=_bound_on(environment),
             entry_triggers=entry_triggers,
             row_triggers=row_triggers,
+            padded_keys=_padded_keys(environment),
+            joined={},
         ),
     )
+
+
+@dataclass(frozen=True)
+class _PaddedKey:
+    """A member of a statement join's key group, every spelling of the joined
+    key. On a row the join pads, the padded side's columns are NULL while the
+    key is the other side's, so an FD reaches the key off a padded member's
+    own columns on that side's rows only (`Rowsets.padded_column_fixes_no_row`):
+    it is not read through to the others (`blocked`), and the key is fixed
+    once the members no side pads (`required`) are."""
+
+    group: frozenset[str]
+    blocked: frozenset[str]
+    required: frozenset[str]
+
+
+def _padded_keys(environment: BuildEnvironment) -> dict[str, _PaddedKey]:
+    graph = environment.domain_graph
+    coalescing = {graph.canonical(a) for a in graph.coalescing_relation_members()}
+    subsets = graph.subset_sources()
+    out: dict[str, _PaddedKey] = {}
+    for group in environment.scoped_join_relations():
+        if any(graph.canonical(m) in coalescing for m in group):
+            for member in group:
+                out[member] = _PaddedKey(group, group, group)
+            continue
+        padded = group & subsets
+        kept = group - padded
+        if not padded or not kept:
+            continue
+        for member in group:
+            blocked = group if member in padded else frozenset()
+            out[member] = _PaddedKey(group, blocked, kept)
+    return out
 
 
 def build_fd_closure(
@@ -210,10 +250,11 @@ def build_fd_closure(
     determinants: Iterable[str],
     *,
     include_empty_grain: bool = True,
+    split_padded: bool = False,
 ) -> frozenset[str]:
     facts = _fd_facts(environment)
     seed = frozenset(determinants)
-    memo_key = (seed, include_empty_grain)
+    memo_key = (seed, include_empty_grain, split_padded)
     memoized = facts.closures.get(memo_key)
     if memoized is not None:
         return memoized
@@ -228,11 +269,16 @@ def build_fd_closure(
         if address in closure:
             continue
         closure.add(address)
-        pending.extend(facts.equivalents_for(environment, address))
-        pending.extend(facts.entry_triggers.get(address, ()))
+        padded = facts.padded_keys.get(address) if split_padded else None
+        blocked = padded.blocked if padded else frozenset()
+        reached = (
+            *facts.equivalents_for(environment, address),
+            *facts.entry_triggers.get(address, ()),
+        )
+        pending.extend(a for a in reached if a not in blocked)
         for i in facts.row_triggers.get(address, ()):
             target, grain, keys = facts.rows[i]
-            if target in closure:
+            if target in closure or target in blocked:
                 continue
             # Declared keys are an FD even when the concept carries no grain
             # (a filter virtual with keys and an empty grain).
@@ -316,7 +362,7 @@ def _minimize_build_grain(
             determinants = minimized - {address}
             if not determinants:
                 continue
-            if strict_fd_determines(environment, determinants, address):
+            if address in joined_fd_closure(environment, determinants):
                 minimized.remove(address)
                 changed = True
                 break
@@ -352,6 +398,51 @@ def strict_fd_closure(
 ) -> frozenset[str]:
     """`build_fd_closure` without the grainless concepts anything determines."""
     return build_fd_closure(environment, determinants, include_empty_grain=False)
+
+
+def joined_fd_closure(
+    environment: BuildEnvironment, determinants: Iterable[str]
+) -> frozenset[str]:
+    """`strict_fd_closure` read as groups of a statement's joined rows, where
+    a NULL determinant is one group: a joined key is fixed where the
+    determinants name it, or fix each member no side pads without reading
+    through a padded one (`_PaddedKey`)."""
+    facts = _fd_facts(environment)
+    keys = facts.padded_keys
+    if not keys:
+        return strict_fd_closure(environment, determinants)
+    seed = frozenset(determinants)
+    memoized = facts.joined.get(seed)
+    if memoized is not None:
+        return memoized
+    named = set(seed)
+    for address in seed & keys.keys():
+        named |= keys[address].group
+    closure = build_fd_closure(
+        environment, named, include_empty_grain=False, split_padded=True
+    )
+    result = frozenset(
+        a for a in closure if a not in keys or keys[a].required <= closure
+    )
+    facts.joined[seed] = result
+    return result
+
+
+def _namespace(environment: BuildEnvironment, address: str) -> str | None:
+    concept = environment.concepts.get(address)
+    return concept.namespace if concept is not None else address.rpartition(".")[0]
+
+
+def reads_padded_rows(environment: BuildEnvironment, addresses: Iterable[str]) -> bool:
+    """Whether rows reading `addresses` may hold a statement join's padding:
+    they read two sides of one of its keys. One side's rows alone hold none,
+    so there its own columns fix the key and `strict_fd_closure` is exact
+    (`count(t.tree_id)` over `t` surfaces `t.tree_form`: 4244)."""
+    read = {_namespace(environment, a) for a in addresses}
+    return any(
+        len({_namespace(environment, m) for m in key.group} & read) > 1
+        for key in _fd_facts(environment).padded_keys.values()
+    )
 
 
 def strict_fd_determines(

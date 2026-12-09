@@ -532,12 +532,12 @@ def concepts_to_build_grain_concepts(
     # customer.id -> order.id), or a key a table binds beside its grain.
     if environment is not None:
         from trilogy.core.processing.v4_helper.functional_dependency import (
-            strict_fd_determines,
+            joined_fd_closure,
         )
 
         reduced = set(final)
         for addr in sorted(final):
-            if strict_fd_determines(environment, reduced - {addr} - padded, addr):
+            if addr in joined_fd_closure(environment, reduced - {addr} - padded):
                 reduced.discard(addr)
         final = reduced
 

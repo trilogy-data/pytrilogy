@@ -13,17 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.573.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.574.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 120,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 140,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 344 failing queries of 240,000 in 0-120,000 (area 4c).
+still holds 207 failing queries of 280,000 in 0-140,000 (area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,55 +1067,41 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Left after 0.3.573 (344 failing queries of 240,000; 8 raise), largest
+  - Left after 0.3.574 (207 failing queries of 280,000; 13 raise), largest
     first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
-      (812, 5052, 61748, 66586, 77613): 0.3.573 holds the subset side's at
-      FINAL; holding the superset side's always broke 63216, where FINAL
-      pads rows the filter never saw. Hosting the WHERE on one joined-rows
-      node is still the real fix.
+      beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
+      totals only; a keyed barrier's FINAL pads rows the filter never saw
+      (63216). Hosting the WHERE on one joined-rows node is the real fix.
     - A WHERE hosted at an aggregate under `union`, beside a stream FINAL
       shows unfiltered (81985, 89209, 91908; 53493 and 76784 are right only
       by keeping read-through FULL-only). 91908 wants `_read_every_row` to
       take a RIGHT join whose dropped side's keys are among the preserved
-      side's (a coverage fact `_covered_keys` computes in the same loop);
-      any INNER pairing, or a RIGHT join's preserved side alone, broke 14
-      `union` seeds. 89209 planned right with the join walk seeded at the
-      read-through reader, which emitted duplicate CTE aliases in 20 seeds.
-    - A `union` key's own-side FD (`r.species -> r.tree_form` where
-      `r.tree_form` is coalesced) fixes no row of the other side
-      (`Rowsets.padded_column_fixes_no_row`), and `avg(t.w1) by r.species,
-      t.tag` renders as a grain match (87373, 88127, 90946, 97527). Skipping
-      the row in `_fd_rows` fixed them and left `where t.tree_form =
-      'linden'` with no host before the aggregates (31656): the FD is wrong
-      only on padded rows, so it wants a NULL-aware reading, not removal.
-    - A WHERE aggregate keyed by the other side's non-key column (5000);
-      an aggregate keyed by the other side's padded column where it seeds
-      the stream (60881, 70073, 74260, 74623, 79663).
-    - Window ranks whose WHERE reads a join key under `union` (2553;
-      `subset` fixed in 0.3.573).
+      side's; 89209 planned right with the walk seeded at the read-through
+      reader, which emitted duplicate CTE aliases in 20 seeds.
+    - A padded NULL group read as a lookup (`_guest_padding_only`) only where
+      no atom filters the joined rows: 83855 (a HAVING) wants it, 131051 (a
+      WHERE aggregate keyed by the padded column) broke with it. Gate on the
+      atoms that read the padded key instead.
+    - A WHERE aggregate keyed by the other side's non-key column (5000).
+    - Window ranks: a rowset's hidden column splitting the projection under a
+      window (10735); a WHERE reading a join key under `union` (2553).
     - A presence probe is `coalesce(member)`, so it reads NULL for a present
-      side's NULL key (69996). TPC-DS q97 reads it that way; decide
-      before changing it.
-    - 80,000-100,000 left: 81350, 81833 (a four-way FINAL), 82739, 82857,
-      83855, 83902, 84357, 84804 (keyless join; its reduction is fixed),
-      85452, 87526, 88998, 89013, 89237, 91426, 91605, 92460, 92563, 93663,
-      95637, 95660, 98889, 99281, 99424, 99772; 100,000-120,000 holds 52
-      more, unreduced. Most are the first two groups.
+      side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
+      it that way, decide before changing it).
+    - 120,000-140,000 left: 120503, 122158, 122736, 124972, 125997, 127655,
+      131414, 133300, 135371, 137479, 138254 (unreduced).
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
-    - Cost: the `union` reapply at FINAL joins its WHERE aggregate in once
-      more, +1,560 joins over 1,508 queries right on main, redundant where
-      another conjunct FINAL applies already rejects the padding. Placing
-      atoms knowing their siblings' FINAL placement would win them back.
-      Main's 0.3.571 cost (186 queries, a WHERE gate keyed off a rowset's join
-      key no longer standing in for it) stands. 0.3.573's subset-side reapply
-      is skipped where the barriers' groups (closed over the grains they
-      determine) hold every shown column and each aggregate reads every
-      kept superset-side rowset (`_pads_kept_side`, `_barrier_closure`,
-      `GroupBucket.populations`): +2 joins net over 240,000. Still kept
-      conservatively in 49910, 82466, 95081 (85933's shape); a closure over
-      base FDs might drop them.
+    - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each
+      sampled is an aggregate reading both sides of a `union`/`subset` join, whose NULL
+      group main split by key (wrong where it holds two). A one-side
+      aggregate keeps the strict closure (`reads_padded_rows`, 4244). The
+      join the guard adds reads the key back for the group; carrying the
+      key's NULL group as its own value instead would win it back. The `union`
+      reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
+      redundant where another conjunct FINAL applies already rejects the
+      padding. Still kept conservatively in 49910, 82466, 95081.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

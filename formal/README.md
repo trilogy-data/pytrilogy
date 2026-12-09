@@ -3988,6 +3988,49 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'linden'` past the aggregates (31656). More in
     `docs/handoff_formalization_next.md` area 4c.
 
+- **`joins`: a joined key's own-side column fixes it on that side's rows
+  only; padded NULL groups are lookups** (0.3.574). Swept seeds 0-140,000
+  (280,000 queries, base and summary models; 120,000-140,000 new to the
+  family): 194 queries that were wrong on main are right (97 seeds), and none
+  that were right broke. Main holds 401 failing queries in that range (344 in
+  0-120,000, 57 in 120,000-140,000; 15 raise), the branch 207 (186 and 21).
+  - Under `union` (and `subset`, whose subset side pads too), an FD from one
+    side's column into the join key holds on that side's rows only
+    (`Rowsets.own_column_fixes_key_on_own_rows`): a NULL `r.species` groups
+    every row `r` pads, whatever their key. `joined_fd_closure` reads the
+    strict closure with a padded key reached only through its whole group, and
+    the grouping consumers (`_minimize_build_grain`, `_splits_aggregate_groups`,
+    `determined_past_nulls`, build grain reduction, `_model_fd_preserves`) use
+    it, so `avg(t.w1) by r.species, t.tag` is no grain match (87373, 88127,
+    90946, 97527, 26949). The strict closure is unchanged: applied there it
+    broke the join matrix's union pairing, and skipping the FD row outright
+    stranded a WHERE past the aggregates (31656).
+  - An aggregate grouped by a column a query-scoped join pads holds a NULL
+    group of exactly the stream's padded rows
+    (`Rowsets.padded_key_groups_read_once`): joined on that column it is a
+    lookup into the stream, not a side to preserve, when no atom filters the
+    joined rows (70073, 74260, 81833, 126991; with one, 131051 broke).
+    A grouped stream's NULL group carries what the join pads, so
+    `_model_fd_preserves` reads it through the joined closure (21260, 13501).
+  - A side holding such a NULL group waits, in the join walk, for an unjoined
+    side that lacks the padded column and hosts the rows or carries a scoped
+    join key, and seeds no tree before it unless it holds a scoped key itself:
+    seeded, it met the guest's rows before any were padded (74623, 12995, a
+    reduced `subset` case); keyed, it pairs on the key first (96964, and six
+    rank-window seeds that broke without the exemption).
+  - Past `by *` totals alone, a NULL-holding atom on the superset side's
+    columns holds at FINAL (`Rowsets.superset_side_null_test_holds`; 20230,
+    5052, 66586, 77613, 21662, 22424); a keyed barrier still reapplies (63216).
+  - An aggregate whose parents read one side of the join alone holds none
+    of its padding, so there the side's own columns fix the key
+    (`reads_padded_rows`): `count(t.tree_id)` over `t` surfaces
+    `t.tree_form` and FINAL does not join `t` back on its grain (4244).
+  - Cost: 148 more joins and 679 fewer CTEs over the 279,599 queries right on
+    both, no more scans; 194 take more joins (+216), 68 fewer. Those sampled are
+    aggregates reading both sides (`min(r.v0) by t.species`), whose NULL group
+    holds every row the other side lacks: main surfaced the key there and
+    split that group, wrong where it holds two keys (14499, varied).
+
 - **`joins`: the subset side's NULL test holds at FINAL; gate rows pad no
   total** (0.3.573). Swept seeds 0-120,000 (240,000 queries, base and summary
   models; 100,000-120,000 new to the family): 112 queries that were wrong on

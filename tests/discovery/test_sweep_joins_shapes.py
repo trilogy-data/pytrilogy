@@ -77,6 +77,15 @@ leaves a `by` or the select grain. A `union` key proof forces neither side
 present (`union_key_proof_keeps_padded_side`), and a NULL test on a `subset`
 key or a presence probe holds at FINAL (`subset_key_null_test_holds`).
 
+0.3.574: a `union` key's own-side column fixes it on that side's rows only
+(`own_column_fixes_key_on_own_rows`): grouped by `r.species`, a NULL group of
+the rows `r` pads holds many keys, so `avg(t.w1) by r.species, t.tag` is no
+grain match and its input is not one row per group. An aggregate grouped by a
+column the join pads holds a NULL group of those padded rows, which the
+stream holds: it is a lookup, not preserved, and it waits for the side that
+pads (`padded_key_groups_read_once`). Past `by *` totals alone, a NULL test on
+the superset side's column holds at FINAL (`superset_side_null_test_holds`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -775,6 +784,74 @@ CASES = [
             ("linden", None, 1, None, None),
         ],
     ),
+    # 87373: `r.species` is NULL on every row `r` pads, whatever the key
+    (
+        "with r as select species, tree_form where tree_form = 'linden';\n"
+        "with t as select tree_form, tag, max(height) as w1;\n"
+        "select r.species, t.tag, avg(t.w1) as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [("Tilia", "x", 2), (None, "x", 5), (None, "y", 7)],
+    ),
+    # 88127: the NULL group reads three rows of `t`, not one
+    (
+        "with r as select species, tree_form where tree_form = 'linden';\n"
+        "with t as select tree_form, tag, max(height) as w0;\n"
+        "select r.species, t.w0, avg(t.w0) by r.species as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [("Tilia", 2, 2), (None, 5, 6), (None, 7, 6), (None, None, 6)],
+    ),
+    # 70073: `r` is empty, so the NULL group of `r.big` is city A's padded row
+    (
+        "with r as select city, height > 2 as big, max(height) as v0 where "
+        "max(height) by city is null;\n"
+        "with t as select city, count(tree_id) as w0, max(height) as w1 where "
+        "city = 'A';\n"
+        "select r.big, t.w0, avg(t.w1) by r.big as p0, min(t.w1) by t.w0 as p1 "
+        "subset join r.city = t.city;",
+        [(None, 4, 5, 5)],
+    ),
+    # 74623: a1 is `t`'s alone, in the NULL group of `r.v0` beside a4
+    (
+        "with r as select tree_id, height as v0, count(tree_id) as v1 where "
+        "species != 'Acer';\n"
+        "with t as select tree_id, max(height) as w0 where tag = 'x';\n"
+        "select r.v0, t.tree_id, avg(t.w0) by r.v0 as p0, max(r.v1) by t.tree_id "
+        "as p1 subset join r.tree_id = t.tree_id;",
+        [(2, "b2", 2, 1), (5, "a3", 5, 1), (None, "a1", 3, None), (None, "a4", 3, 1)],
+    ),
+    # 20230: FINAL shows `t`'s rows the WHERE rejected beside the total
+    (
+        "with r as select tree_form, count(tree_id) as v0;\n"
+        "with t as select tree_form, sum(height) as w0;\n"
+        "select r.v0, t.w0, avg(r.v0) by * as p0 subset join "
+        "r.tree_form = t.tree_form where t.w0 is null;",
+        [(1, None, 1)],
+    ),
+    # 26949: `r.tree_form` fixes `r.v0` only on `r`'s own rows
+    (
+        "with r as select tree_form, max(height) as v0;\n"
+        "with t as select tree_form, tree_id where height > 2;\n"
+        "select r.v0, t.tree_id, sum(r.v0) by t.tree_id as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [(2, None, 2), (7, "a1", 7), (7, "a3", 7), (7, "b1", 7), (None, None, 2)],
+    ),
+    # a guest-padded `t` waits for `r`, which lacks its key, before it seeds
+    (
+        "rowset r <- select tag, city where species = 'Ulmus';\n"
+        "rowset t <- select tag, max(height) as w0 where city = 'B';\n"
+        "select r.city, t.w0, min(t.w0) by r.city as p0 subset join "
+        "r.tag = t.tag where max(t.w0) by r.tag >= 1;",
+        [("A", 2, 2), (None, 7, 7)],
+    ),
+    # 14499, varied: the NULL group of `t.species` is every row `t` lacks,
+    # broadleaf and the NULL form alike, so it is one group, not one per key
+    (
+        "with r as select tree_form, sum(height) as v0;\n"
+        "rowset t <- select tree_form, species where species = 'Tilia';\n"
+        "select t.species, r.v0, min(r.v0) by t.species as p0 union join "
+        "r.tree_form = t.tree_form;",
+        [("Tilia", 2, 2), (None, 15, 15), (None, None, 15)],
+    ),
 ]
 
 # 11029: the window's groups by `t.tree_id` hold every row `t.w0 is null` kept,
@@ -812,6 +889,19 @@ def test_gate_keyed_by_subset_mate_covers_rowset():
         "where min(r.v0) by t.tag > 1;"
     )[-1]
     assert sql.count(" JOIN ") == 1
+
+
+def test_one_side_aggregate_surfaces_its_key():
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(
+        "rowset r <- select tree_form, count(tree_id) as v0;\n"
+        "rowset t <- select tree_form, tree_id, count(tree_id) as w0;\n"
+        "select t.tree_id, r.v0, count(t.tree_id) as p0 union join "
+        "r.tree_form = t.tree_form;"
+    )[-1]
+    # the base model's species join and the FULL join; no join back onto `t`
+    assert sql.count(" JOIN ") == 2
 
 
 def test_select_grain_matches_parsed_grain_under_union():

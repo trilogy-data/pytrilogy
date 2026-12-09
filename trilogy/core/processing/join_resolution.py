@@ -895,7 +895,10 @@ def _nullable_join(
         if left_values != bool(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
-            return _preserving(left_values)
+            padded = left_facts if left_values else right_facts
+            if not _guest_padding_only(keys, padded, facts):
+                return _preserving(left_values)
+            return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
         # null-safe equality), so INNER would shed both extension families.
         if _pads_for_different_members(
@@ -955,6 +958,20 @@ def _nullable_join(
     if unfiltered is not None:
         return _preserving(unfiltered)
     return JoinType.INNER
+
+
+def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bool:
+    """`side`'s NULL group on `keys` is minted only where a query-scoped join
+    padded the other side (`p0 by r.big` over the rows of `t` that `r`
+    lacks), so it pairs null-safe with those padded rows of the stream
+    (`Rowsets.padded_key_groups_read_once`). An atom over the joined rows may
+    have dropped them (131051), so the reading waits for none."""
+    extent = keys & side.extent_nullables
+    return (
+        bool(facts.scoped_keys and extent)
+        and not facts.applied + facts.consumer_applied
+        and extent <= side.guest_padded
+    )
 
 
 def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -> bool:
@@ -1788,14 +1805,15 @@ def _unawaited(
     facts: JoinFacts, sides: Iterable[str], unjoined: Collection[str]
 ) -> list[str]:
     """The `sides` not awaiting a guest: a side's NULL group on a guest-padded
-    key stands for the rows of a hosting side lacking that key, so it pairs
-    only once that side has padded the stream (`juicy` grouped by `t.w1`
-    holds a NULL group for rows of `r` alone)."""
+    key stands for the rows of a side lacking that key that hosts them or
+    carries a scoped join key, so it pairs only once that side has padded the
+    stream (`juicy` grouped by `t.w1` holds a NULL group for rows of `r`
+    alone; `min(t.w0) by r.city` for rows keyed by `t.tag` alone)."""
     return [
         side
         for side in sides
         if not any(
-            facts.side(other).hosts
+            (facts.side(other).hosts or facts.side(other).columns & facts.scoped_keys)
             and not facts.side(side).guest_padded & facts.side(other).columns
             for other in unjoined
             if other != side and facts.side(side).guest_padded
@@ -1829,13 +1847,23 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
         touching = _unawaited(facts, touching, unjoined) or touching
         whole = [side for side in touching if facts.whole(side, walked)]
         whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
+        # A NULL group on a guest-padded key stands for rows a later join
+        # pads, so a side awaiting that join seeds no tree unless it holds a
+        # scoped key: seeded, it met the guest's rows before any were padded
+        # (74623, 12995); keyed, it pairs on the key first (96964).
+        unawaited = _unawaited(facts, unjoined, unjoined)
+        seeds = [
+            s
+            for s in unjoined
+            if s in unawaited or facts.side(s).columns & facts.scoped_keys
+        ] or unjoined
         right = min(
             _stitched(facts, whole, eligible_left)
             or whole
             or _stitched(facts, touching, eligible_left)
             or touching
-            or _stitched(facts, unjoined, eligible_left)
-            or unjoined,
+            or _stitched(facts, seeds, eligible_left)
+            or seeds,
             key=facts.rank,
         )
         if touching:
