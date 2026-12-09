@@ -96,11 +96,14 @@ def elect_extent_owners(
     ownable: frozenset[str] = frozenset().union(*exposes.values())
     # A region with a domain is sourced there and nowhere else: the domain is
     # a leaf, and only what reads it extends its rows (`SpanScope.holds`).
-    held_by = {
-        gid: frozenset(span for r in twins for span in r.spans) & ownable
+    # Twin domains sharing a span: one of them, the later, holds it.
+    holder = {
+        span: gid
         for gid, twins in domains.items()
+        for region in twins
+        for span in region.spans & ownable
     }
-    elected = ownable - frozenset().union(*held_by.values())
+    elected = ownable - holder.keys()
     # A lookup does not own a completion-kept span: its rows are the
     # complete source's, which the groups it is looked up from already hold.
     # A span only lookups expose is not elected: FINAL joins the partial
@@ -120,14 +123,17 @@ def elect_extent_owners(
     own = frozenset(span for span in elected if _has_own_rows(span, keyspace))
     for span in sorted(own):
         if leaf := _region_source(span, exposes, reads, attrs):
-            held_by[leaf] = held_by.get(leaf, frozenset()) | {span}
+            holder[span] = leaf
     completions = {
         span: sources
         for span in sorted(elected - own)
         if (sources := _row_sources(span, exposes, attrs))
     }
     return ExtentOwnership(
-        holders={gid: spans for gid, spans in held_by.items() if spans},
+        holders={
+            gid: frozenset(s for s, g in holder.items() if g == gid)
+            for gid in dict.fromkeys(holder.values())
+        },
         completions=completions,
     )
 
