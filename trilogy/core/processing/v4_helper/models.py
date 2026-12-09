@@ -114,37 +114,29 @@ class ExtentOwnership:
 
     Elected on the group graph before any node is built (see
     ``extent_ownership.elect_extent_owners``) and carried on the FINAL sink's
-    attrs, because extent routing is a statement-level decision. An owner is
-    one of two kinds, whose rows flow opposite ways. A holder has the
-    region's rows, and it and its readers extend the span with them: a region
-    domain, or a leaf (the lone source padding a region with rows of its
-    own). A sink (where its sources' copies meet) gathers the copies its
-    feeders pad. Every other group joins on solid keys.
+    attrs, because extent routing is a statement-level decision. A region
+    with rows of its own has one holder (its domain, or the source padding
+    it), and the holder and its readers extend the span with those rows. A
+    completion's rows are a complete source's: each of its sources pads its
+    own copy, alone. Every other group joins on solid keys.
     """
 
     holders: dict[str, str] = field(default_factory=dict)
-    sinks: dict[str, str] = field(default_factory=dict)
-    # elected spans no rule names one owner for: each branch pads them
+    completions: dict[str, frozenset[str]] = field(default_factory=dict)
+    # elected spans no rule names a holder for: each branch pads them
     unowned: frozenset[str] = frozenset()
 
     @property
     def spans(self) -> frozenset[str]:
-        return frozenset(self.holders) | frozenset(self.sinks)
-
-    def owner(self, span: str) -> str | None:
-        """The group the span's rows are read off."""
-        return self.holders.get(span) or self.sinks.get(span)
+        return frozenset(self.holders) | frozenset(self.completions)
 
     def extends(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
-        """The spans `gid` pads: a holder's, at or past it; a sink's, at or
-        before it."""
+        """The spans `gid` pads: a holder's, at or past it; a completion's,
+        at its sources."""
         upstream = nx.ancestors(group_graph, gid)
-        downstream = nx.descendants(group_graph, gid)
         return frozenset(
             span for span, h in self.holders.items() if h == gid or h in upstream
-        ) | frozenset(
-            span for span, s in self.sinks.items() if s == gid or s in downstream
-        )
+        ) | frozenset(span for span, s in self.completions.items() if gid in s)
 
     def suppressed_for(self, gid: str, group_graph: nx.DiGraph) -> frozenset[str]:
         return self.spans - self.extends(gid, group_graph)
