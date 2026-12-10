@@ -58,7 +58,8 @@ rounds have swept clean (`SWEPT_TO`), both families, on main each night, in
 four shards a family. `run` prints each wrong, raising or invalid seed with its
 query and exits 1, and a failing shard uploads its records. A pull request
 that touches the sweep runs the first 4,000 seeds, and 1,000 filters seeds
-through the records jobs.
+through the records jobs, and 500 seeds of each family through `determinism`
+(below).
 
 ## Killed, repeated and concurrent runs
 
@@ -149,3 +150,19 @@ clean model and cannot see those. `--carry-state` keeps one environment per
 shortcut, and its records are cached apart from the clean ones. Its chunks
 are cut at multiples of 250 whatever seeds are asked for, and a chunk missing
 any seed is run whole, so a record does not depend on the range requested.
+
+## Determinism
+
+Users diff the SQL trilogy writes, so a plan must not follow set or dict
+order, which changes with `PYTHONHASHSEED`. `determinism` plans each seed
+under several hash seeds (never cached, `--hash-seeds 0,1` by default) and
+exits 1 naming each query whose SQL or outcome differs; a wrong seed is the
+correctness sweep's to report, not this one's.
+
+```bash
+python -m local_scripts.oracle_sweep determinism --family joins --seeds 0:20000
+PYTHONHASHSEED=7 python -m local_scripts.oracle_sweep show 439 --family joins
+```
+
+The nightly workflow runs it on every family over `DETERMINISM_SEEDS`, against
+hash seed 0 and the run's number, so each night tries another order.

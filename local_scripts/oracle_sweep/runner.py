@@ -502,6 +502,86 @@ def _sweep(
     return out
 
 
+@contextmanager
+def _hash_seed(value: str) -> Iterator[None]:
+    """Spawned workers start under `PYTHONHASHSEED=value`: set and string
+    iteration order follows it, so a plan that depends on it changes."""
+    previous = os.environ.get("PYTHONHASHSEED")
+    os.environ["PYTHONHASHSEED"] = value
+    try:
+        yield
+    finally:
+        if previous is None:
+            del os.environ["PYTHONHASHSEED"]
+        else:
+            os.environ["PYTHONHASHSEED"] = previous
+
+
+def hash_seed_sweeps(
+    family: str,
+    seeds: list[int],
+    hash_seeds: list[str],
+    models: Iterable[str] = MODELS,
+    jobs: int = 0,
+    ref: str | None = None,
+    quiet: bool = False,
+) -> list[dict[Key, Record]]:
+    """Records for `seeds` under each hash seed, never cached. A later run
+    does not execute SQL the first already matched to the oracle."""
+    root = extract_ref(ref)[1] if ref else None
+    runs: list[dict[Key, Record]] = []
+    for value in hash_seeds:
+        if not quiet:
+            print(f"PYTHONHASHSEED={value}", file=sys.stderr)
+        proven = {
+            k: r["sql"] for k, r in (runs or [{}])[0].items() if r["status"] == "ok"
+        }
+        with _hash_seed(value):
+            runs.append(
+                _sweep(
+                    family,
+                    seeds,
+                    list(models),
+                    jobs or os.cpu_count() or 1,
+                    root,
+                    False,
+                    quiet,
+                    proven,
+                    None,
+                )
+            )
+    return runs
+
+
+def drift(runs: list[dict[Key, Record]]) -> list[Key]:
+    """Queries whose SQL or outcome differs between runs."""
+    first, *rest = runs
+    return sorted(
+        k
+        for k, record in first.items()
+        if any(_outcome(run[k]) != _outcome(record) for run in rest)
+    )
+
+
+def _outcome(record: Record) -> tuple[str, str | None]:
+    return record["status"], record.get("sql")
+
+
+def print_drift(family: str, runs: list[dict[Key, Record]], show: int = 50) -> int:
+    """Name each query the hash seed changed; how many there are."""
+    drifted = drift(runs)
+    shape = shape_fn(family)
+    for seed, model in drifted[:show]:
+        outcomes = " / ".join(
+            f"{r[(seed, model)]['status']} {r[(seed, model)].get('sql', '-')}"
+            for r in runs
+        )
+        print(f"drift {seed}:{model}  {outcomes}  {shape(seed)[0]}")
+    if len(drifted) > show:
+        print(f"... (+{len(drifted) - show})")
+    return len(drifted)
+
+
 def generator_probe(family: str, seeds: list[int]) -> str:
     """A digest of what the generators write for a sample of `seeds`: two
     checkouts that agree on it sweep the same queries against the same oracle."""
@@ -723,6 +803,19 @@ def _parser() -> argparse.ArgumentParser:
     join.add_argument("parts", type=Path, nargs="+")
     join.add_argument("--out", type=Path, required=True)
 
+    stable = sub.add_parser(
+        "determinism", help="sweep under several hash seeds; any SQL change fails"
+    )
+    stable.add_argument("--family", choices=list(FAMILIES), default="spellings")
+    stable.add_argument("--seeds", default="0:4000")
+    stable.add_argument("--models", default=",".join(MODELS))
+    stable.add_argument("--jobs", type=int, default=0, help="default: every core")
+    stable.add_argument("--shard", help="i/n: every n-th chunk of the seeds, from i")
+    stable.add_argument("--ref", help="a commit to sweep instead")
+    stable.add_argument(
+        "--hash-seeds", default="0,1", help="PYTHONHASHSEED values to compare"
+    )
+
     fetch = sub.add_parser("import", help="cache a joined export as its commit's")
     fetch.add_argument("source", type=Path)
 
@@ -757,6 +850,18 @@ def main(argv: list[str] | None = None) -> int:
     seeds = parse_seeds(args.seeds)
     if args.shard:
         seeds = shard_seeds(seeds, args.shard)
+    if args.command == "determinism":
+        runs = hash_seed_sweeps(
+            args.family,
+            seeds,
+            args.hash_seeds.split(","),
+            models,
+            args.jobs,
+            args.ref,
+        )
+        # a wrong seed is the correctness sweep's to report, not this one's
+        print(json.dumps(summarize(runs[0])))
+        return 0 if not print_drift(args.family, runs) else 1
     kwargs = {
         "models": models,
         "jobs": args.jobs,
