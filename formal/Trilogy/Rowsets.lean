@@ -935,5 +935,27 @@ theorem barrier_filters_only_its_rows :
       (fullJoin 0 0 [] tSup).length = 2 := by
   decide
 
+/-- `t`'s rows at `(k, v)`: two share key 1. A WHERE gates the rows an
+aggregate reads, so `sum(t.v) by t.k` beside `r` sums only the rows it keeps.
+Hosted at FINAL alone it filtered rows past the aggregate, which summed both
+(84357: 8, not 3). -/
+def tAgg : List Row := [[some 1, some 3], [some 1, some 5]]
+
+def sumV (rows : List Row) : Nat := (rows.filterMap (col 1)).foldl (· + ·) 0
+
+theorem where_gates_aggregate_input :
+    sumV (tAgg.filter (fun r => !(col 1 r == some 5))) = 3 ∧ sumV tAgg = 8 := by
+  decide
+
+/-- Under `subset join t.k = r.k`, `t`'s keys among `r`'s, every row of `t` has
+a partner in `r`. A WHERE that rejects `r`'s row takes the row of `t` beside it
+along: FULL-joined back onto the rows the WHERE kept, `t`'s row came back alone
+(95660). -/
+theorem subset_side_shed_with_partner :
+    (fullJoin 0 0 rOne [[some 1, some 2]]).all (·.1.isSome) ∧
+      (fullJoin 0 0 [] [[some 1, some 2]]).length = 1 ∧
+      ((fullJoin 0 0 [] [[some 1, some 2]]).filter (·.1.isSome)).length = 0 := by
+  decide
+
 end Rowsets
 end Trilogy
