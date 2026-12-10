@@ -1,5 +1,7 @@
+import os
 import shutil
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -209,3 +211,50 @@ def test_more_work_fails_unless_accepted(tmp_path: Path):
 def test_the_accepted_regressions_parse():
     for family in runner.FAMILIES:
         runner.accepted_regressions(family)
+
+
+def test_drift_names_what_the_hash_seed_changed(capsys: pytest.CaptureFixture[str]):
+    first = {
+        (1, "base"): OK,
+        (2, "base"): OK,
+        (3, "base"): {"status": "raise", "error": "x"},
+        (4, "base"): {"status": "raise", "error": "y"},
+    }
+    second = {
+        (1, "base"): OK,
+        (2, "base"): {**OK, "sql": "b"},
+        (3, "base"): OK,
+        (4, "base"): {"status": "raise", "error": "z"},
+    }
+    assert runner.drift([first, second]) == [(2, "base"), (3, "base")]
+    assert runner.print_drift("first", [first, second]) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("drift 2:base  ok a / ok b  select ")
+    assert out[1].startswith("drift 3:base  raise - / ok a  select ")
+
+
+def _child_hash() -> str:
+    return subprocess.run(
+        [sys.executable, "-c", "print(hash('trilogy'))"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def test_a_child_process_takes_the_hash_seed(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
+    with runner._hash_seed("3"):
+        three = _child_hash()
+        assert _child_hash() == three
+    with runner._hash_seed("4"):
+        assert _child_hash() != three
+    assert "PYTHONHASHSEED" not in os.environ
+
+
+def test_hash_seed_sweeps_agree_on_main():
+    runs = runner.hash_seed_sweeps(
+        "first", list(range(6)), ["0", "7"], jobs=1, quiet=True
+    )
+    assert len(runs) == 2 and runs[0].keys() == runs[1].keys()
+    assert runner.drift(runs) == []
