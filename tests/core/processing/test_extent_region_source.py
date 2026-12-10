@@ -8,7 +8,7 @@ import pytest
 
 from tests.engine.test_padded_null_pairing import TWO_REGIONS
 from tests.helpers.models import CUSTOMER_ACTIVITY, CUSTOMERS_DERIVED
-from tests.helpers.planning import Spy
+from tests.helpers.planning import GroupScopes, Spy, group_scopes
 from tests.helpers.rows import sorted_rows
 from trilogy import Dialects
 from trilogy.core import graph as nx
@@ -19,7 +19,7 @@ from trilogy.core.processing.v4_helper.models import (
     RootReason,
 )
 
-Election = tuple[ExtentOwnership, nx.DiGraph, dict[str, GroupAttrs]]
+Election = tuple[ExtentOwnership, nx.DiGraph, dict[str, GroupAttrs], GroupScopes]
 
 
 def _elect(
@@ -30,6 +30,7 @@ def _elect(
         lambda ownership, graph, attrs, *args, **kwargs: (ownership, graph, attrs),
     )
     monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    scopes = group_scopes(monkeypatch)
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(model)
     rows = sorted_rows(executor, query)
@@ -38,11 +39,11 @@ def _elect(
         for e in spy.seen
         if any(not e[2][g].extent_spans for g in e[0].holders_of(span))
     }.values()
-    return election, rows
+    return (*election, scopes), rows
 
 
 def _held_by_other_sources(span: str, election: Election) -> None:
-    ownership, graph, attrs = election
+    ownership, graph, attrs, scopes = election
     (holder,) = ownership.holders_of(span)
     assert attrs[holder].reason == RootReason.ROW_STREAM
     others = {
@@ -51,8 +52,7 @@ def _held_by_other_sources(span: str, election: Election) -> None:
         if g in graph and g != holder and a.reason == RootReason.CONDITION
     }
     assert others
-    for gid in others:
-        assert span not in ownership.reads(gid, graph)
+    assert others <= scopes.held(ownership, span)
 
 
 def test_the_row_stream_holds_a_region_its_where_scan_also_reads(

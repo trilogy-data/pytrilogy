@@ -6,10 +6,12 @@ region's `DomainKind`). That leaf holds the rows as a domain holds
 its own: it and its readers extend the span, every other group holds it, and
 FINAL reads it off the leaf or a reader of it."""
 
+import pytest
+
 from tests.core.processing.test_v4_root_partition import _MODEL, _REV, _REV_KEYS
 from tests.engine.test_rowset_unread_region import FAMILY, FAMILY_MODEL
 from tests.helpers.models import CUSTOMER_ACTIVITY
-from tests.helpers.planning import Spy, plan
+from tests.helpers.planning import Spy, group_scopes, plan
 from tests.helpers.rows import customer_twins, executor_for, sorted_rows
 from tests.join_matrix.test_shared_attribute_aggregate_matrix import FORMS, _facts
 from trilogy.core import graph as nx
@@ -29,10 +31,16 @@ def _leaf(model: str, query: str, span: str):
     assert ownership is not None
     (owner,) = ownership.holders_of(span)
     assert not info.group_attrs[owner].extent_spans
+    with pytest.MonkeyPatch.context() as patch:
+        scopes = group_scopes(patch)
+        executor_for(model).generate_sql(query)
     graph = info.group_graph
-    for gid in graph:
+    built = {gid for o, gid, _ in scopes.seen if o == ownership}
+    assert owner in built
+    reads = scopes.reads(ownership, span)
+    for gid in built:
         on_line = gid == owner or owner in nx.ancestors(graph, gid)
-        assert (span in ownership.reads(gid, graph)) == on_line
+        assert (gid in reads) == on_line
     return info, owner
 
 

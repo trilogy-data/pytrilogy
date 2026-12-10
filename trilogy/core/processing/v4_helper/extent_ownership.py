@@ -10,8 +10,11 @@ key pads its own copy, and the FINAL assembly must either reunite copies
 null-safely or discard one through a plain equality.
 
 A span of a region with rows of its own is held by a leaf, and the leaf and
-its readers extend it (`ExtentOwnership.holders`). The leaf is the region's
-domain group (`DomainKind.OWN`), which holds every region its spans keep
+its readers extend it (`ExtentOwnership.holders`). The leaf's built node is
+stamped with the spans (`StrategyNode.region_spans`), and a reader is a group
+built from a node reading the stamp: what a group extends is read off its
+parents, not the group graph. The leaf is the region's domain group
+(`DomainKind.OWN`), which holds every region its spans keep
 apart: twins (`{model_code}` and `{model_code, tail_num}`, both
 `~[model_code]`) are one dimension's rows. Domains sharing a span each hold
 it. A region without a domain is held
@@ -90,7 +93,7 @@ def elect_extent_owners(
     # has no owner deletes the extension rows outright.
     ownable: frozenset[str] = frozenset().union(*exposes.values())
     # A region with a domain is sourced there and nowhere else: the domain is
-    # a leaf, and only what reads it extends its rows (`SpanScope.held`).
+    # a leaf, and only what is built from it extends its rows (`SpanScope.held`).
     # Domains sharing a span (`{tail_num}`, `{model_code, tail_num}`) each
     # hold it: a group reading either reads the span's rows.
     holders = {

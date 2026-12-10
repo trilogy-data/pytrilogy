@@ -10,7 +10,8 @@ from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.concept_strategies_v4 import (
     search_concepts as search_concepts_v4,
 )
-from trilogy.core.processing.v4_helper.models import BuildInfo
+from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper.models import BuildInfo, ExtentOwnership
 from trilogy.executor import Executor
 from trilogy.parser import parse_text
 
@@ -87,3 +88,36 @@ class Spy:
         else:
             self.seen.append(self.record(result, *args, **kwargs))
         return result
+
+
+class GroupScopes(Spy):
+    """The scope each group of a plan is built under, read off the planner
+    (`strategy_builder._group_span_scope`): what it holds is what no parent
+    it is built from reads the holder of."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            strategy_builder._group_span_scope,
+            lambda scope, _, ownership, gid, *args: (ownership, gid, scope),
+        )
+
+    def held(self, ownership: ExtentOwnership, span: str) -> set[str]:
+        """Every group of `ownership`'s plan holding `span`."""
+        return {
+            gid for o, gid, scope in self.seen if o == ownership and span in scope.held
+        }
+
+    def reads(self, ownership: ExtentOwnership, span: str) -> set[str]:
+        """Every group of `ownership`'s plan extending `span` with its holder's
+        rows."""
+        return {
+            gid
+            for o, gid, scope in self.seen
+            if o == ownership and span not in scope.held
+        }
+
+
+def group_scopes(monkeypatch: Any) -> GroupScopes:
+    spy = GroupScopes()
+    monkeypatch.setattr(strategy_builder, "_group_span_scope", spy)
+    return spy

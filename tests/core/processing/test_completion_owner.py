@@ -9,22 +9,17 @@ import random
 
 from tests.discovery.test_global_fallback_oracle_laws import shape
 from tests.engine.test_completion_lookup_owner import MODEL as NOTES
-from tests.helpers.planning import Spy, plan
+from tests.helpers.planning import GroupScopes, Spy, group_scopes, plan
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from tests.unnest import test_unnest_filter_laws as unnest
-from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.processing.v4_helper import extent_ownership, group_graph
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
-from trilogy.core.processing.v4_helper.models import ExtentOwnership, RootReason
+from trilogy.core.processing.v4_helper.models import RootReason
 
 
-def _holding(ownership: ExtentOwnership, graph: nx.DiGraph, span: str) -> set[str]:
-    return {
-        gid
-        for gid in graph
-        if gid != FINAL_NODE_ID and span in ownership.unread(gid, graph)
-    }
+def _held_anywhere(scopes: GroupScopes, span: str) -> bool:
+    return any(span in scope.held for _, _, scope in scopes.seen)
 
 
 def _spy(monkeypatch) -> Spy:
@@ -36,7 +31,7 @@ def _spy(monkeypatch) -> Spy:
     return spy
 
 
-def test_the_row_stream_an_aggregate_reads_pads_the_span_alone():
+def test_the_row_stream_an_aggregate_reads_pads_the_span_alone(monkeypatch):
     """The orders stream and the sum reading it pad `cust_id`; the customers
     lookup FINAL joins onto them makes no row of it, and nothing holds it."""
     query = "select cust_id, note, sum(amount) as s;"
@@ -46,8 +41,9 @@ def test_the_row_stream_an_aggregate_reads_pads_the_span_alone():
     (lookup,) = ownership.lookups
     assert info.group_attrs[lookup].reason == RootReason.ENTITY
     assert ownership.lookups[lookup] == {"local.cust_id"}
-    assert not _holding(ownership, info.group_graph, "local.cust_id")
+    scopes = group_scopes(monkeypatch)
     rows = fetch_rows(executor_for(NOTES), query)
+    assert scopes.seen and not _held_anywhere(scopes, "local.cust_id")
     assert sorted(rows, key=str) == [(1, "vip", 5), (2, None, 9), (3, None, 1)]
 
 
@@ -58,7 +54,7 @@ def test_a_lookup_beside_a_source_makes_no_row_of_the_span(
     aggregate reads it. FINAL joins the customers peel (which reads the
     aggregate) onto the gated rows: it is a lookup and makes no row of the
     span, so the notes are not completed against `customers` again."""
-    spy = _spy(monkeypatch)
+    spy, scopes = _spy(monkeypatch), group_scopes(monkeypatch)
     span = "local.cust_id"
     rows = fetch_rows(
         executor_for(NOTES), "where sum(amount) by cust_id > 4 select note;"
@@ -70,20 +66,18 @@ def test_a_lookup_beside_a_source_makes_no_row_of_the_span(
         assert attrs[lookup].derivation == Derivation.ROOT
         assert set(graph.successors(lookup)) == {FINAL_NODE_ID}
         assert ownership.lookups[lookup] == {span}
-    assert not _holding(ownership, graph, span)
+    assert not _held_anywhere(scopes, span)
 
 
 def test_streams_nothing_reads_together_each_pad_the_span(monkeypatch):
     """The trees' row stream and the species dimension both expose `genus`,
     and neither reads the other: nothing holds it, each pads its own copy,
     and the rows hold."""
-    spy = _spy(monkeypatch)
+    scopes = group_scopes(monkeypatch)
     model, query, expected, _ = shape(46)
     rows = fetch_rows(executor_for(model), query)
     assert normalize_numbers(rows) == normalize_numbers(expected)
-    assert spy.seen
-    for ownership, graph, _ in spy.seen:
-        assert not _holding(ownership, graph, "local.genus")
+    assert scopes.seen and not _held_anywhere(scopes, "local.genus")
 
 
 def test_an_element_gate_keeps_the_trees_with_an_empty_list(monkeypatch):
@@ -93,14 +87,12 @@ def test_an_element_gate_keeps_the_trees_with_an_empty_list(monkeypatch):
     it again. The unnest is a slice of the trees' rows (partial on
     `tree_id`), not a fact referencing the species: the gate keeps a tree its
     city passes whatever its list holds."""
-    spy = _spy(monkeypatch)
+    scopes = group_scopes(monkeypatch)
     data = unnest.random_data(4)
     executor = unnest._executor("licensed", data)
     query = "select species, count(tree_id) as n where ecoregion_id > 1 or city = 'B';"
     rows = sorted(tuple(r) for r in executor.execute_text(query)[-1].fetchall())
-    assert spy.seen
-    for ownership, graph, _ in spy.seen:
-        assert not _holding(ownership, graph, "local.species")
+    assert scopes.seen and not _held_anywhere(scopes, "local.species")
     passing = random.Random(4)
     _, test = unnest.predicates(passing)[3]
     assert rows == unnest.SHAPES["count_by_species"][1](unnest.kept_trees(data, test))
