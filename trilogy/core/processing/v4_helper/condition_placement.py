@@ -1840,14 +1840,14 @@ def _barrier_keyed_by_shown(
         for a in buckets[node].primary_members
     }
     read = shown - computed
-    grains = [
-        _with_join_peers(set(buckets[b].grain_components), scope.scoped_join_key_groups)
-        for b in barriers
-    ]
+    grains = [set(buckets[b].grain_components) for b in barriers]
     if any(read <= grain for grain in grains):
         return True
     if _coalescing_scope(scope):
         return False
+    grains = [_with_join_peers(g, scope.scoped_join_key_groups) for g in grains]
+    if any(read <= grain for grain in grains):
+        return True
     grouped = set().union(*grains)
     looked_up = _rowset_names(read - grouped, scope)
     return all(

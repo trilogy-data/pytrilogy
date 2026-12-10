@@ -955,6 +955,21 @@ CASES = [
     ),
 ]
 
+# 117030: under `union` FINAL joins `r`'s own rows back beside a barrier
+# grouped by `t.city`, so the WHERE on `t.w0` is reapplied there
+CASES.append(
+    (
+        "rowset r <- select city, tag, rank() over (order by max(height) by city, "
+        "tag desc nulls first) as v0, count_distinct(tag) as v1 where species in "
+        "(species ? height is not null) having v0 = 3;\n"
+        "with t as select city, species, max(height) as w0, count(tree_id) as w1 "
+        "where city = 'B';\n"
+        "select t.species, r.city, r.v0, avg(t.w0) as p0 union join r.city = "
+        "t.city where t.w0 != 8;",
+        [("Acer", "B", None, 7), ("Tilia", "B", None, 2)],
+    )
+)
+
 # 98818: `r.city` is held only beside `r`'s own rows, so the WHERE is not
 # pinned to it, and the rows `r` pads keep their NULL-absorbed WHERE
 PADDED_WHERE_ROWSET = (
@@ -1115,7 +1130,7 @@ READ_ONCE = [
         "with t as select tag, tree_form, max(height) as w0, sum(height) as w1;\n"
         "select r.tag, r.city, t.w0, sum(t.w1) as p0, count(r.city) as p1 union "
         "join r.tag = t.tag where t.tree_form = 'zz' having p1 != 8;",
-        2,
+        3,
         [],
     ),
 ]
