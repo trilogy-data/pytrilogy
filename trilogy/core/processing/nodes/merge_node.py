@@ -62,6 +62,7 @@ from trilogy.core.processing.join_resolution import (
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
     StrategyNode,
+    holder_rows,
     region_reads,
     resolve_concept_map,
     resolve_existence_map,
@@ -420,7 +421,7 @@ def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     it."""
     if not scope.reads:
         return scope
-    joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
+    joined = scope.reads - frozenset().union(*(holder_rows(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
 
 

@@ -2655,7 +2655,7 @@ def _stamp_holder_rescans(node: StrategyNode, reads: frozenset[str]) -> None:
         if isinstance(current, SelectNode) and current.datasource is not None:
             partial = {c.address for c in current.partial_concepts}
             whole = {c.address for c in current.output_concepts} - partial
-            current.region_spans = current.region_spans | (reads & whole)
+            current.holder_rescans = current.holder_rescans | (reads & whole)
         stack.extend(current.parents)
 
 
