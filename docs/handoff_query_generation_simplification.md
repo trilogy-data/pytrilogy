@@ -149,6 +149,18 @@ complete it: the election names its completion-kept spans
 `held` is only another group's region rows. `ExtentOwnership.completions`,
 `_row_sources`, `_without_completion_lookups`, the scan rule and
 `ROW_SOURCES` are gone. No plan moved.
+Seam 88 read the holders off the built leaves: a lone source's node is
+stamped as a domain's is, and a group holds every holder span no parent
+node it is built from reads (`region_reads`). `ExtentOwnership.reads` and
+`unread`, the group-graph walk, are gone. No plan moved.
+Seam 89 read the holder off a merge's own sides: a span the group reads is
+extended only by a merge joining a side that reads the holder's stamp or
+binds the span whole (a re-scan of the holder's table), and is held by
+every other merge in the group (`merge_node.joined_scope`). No plan moved.
+Re-measured after seam 89, every carrier still fails rows alone. Seam 87's
+`_side_facts` on the plan's half and seam 88's slice on `unextended` are
+row-green, but the suite capture moves 5 and 79 dimension-chain plans
+wider, so neither is landed.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a

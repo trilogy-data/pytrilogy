@@ -80,11 +80,15 @@ Extent routing is now a decision, taken once, before any node is built.
    region domain, or a leaf) has the region's rows, so the holder and its
    readers pad: its rows flow down to them. A holder is a leaf the plan
    reads, not a routed span: `ExtentOwnership.holders` maps each holder
-   group to its spans, and a group reads the holders at or above it (seam
-   85 of the audit). Domains sharing a span (`{tail_num}` and `{model_code,
-   tail_num}`) each hold it, so a group reading either reads it (seam 86).
-   Every other group is **extent-free** for the holder's span: it holds it
-   (`SpanScope.held`, `ExtentOwnership.unread`). A completion has no
+   group to its spans, its built node is stamped with them, and a group
+   reads the holders a parent it is built from reads (`SpanScope.reads`,
+   seam 88 of the audit). Domains sharing a span (`{tail_num}` and
+   `{model_code, tail_num}`) each hold it, so a group reading either reads
+   it (seam 86). Within a reader, only a merge joining the holder's rows
+   pads: a side reading the stamp, or one binding the span whole (a re-scan
+   of the holder's table), `merge_node.joined_scope` (seam 89). Every other
+   group is **extent-free** for the holder's span: it holds it
+   (`SpanScope.held`). A completion has no
    holder, so any group may pad it, bar a lookup (above).
 
 Before any of this, a region whose rows one group already holds is not
@@ -194,7 +198,8 @@ longer pads itself to the full domain. A rowset boundary does the same for
 the regions it hands over, read off the same declined set as the spans its
 body is planned without. What an extension row of the span's region carries
 is marked with it only where another group holds those rows
-(`SpanScope.carries`, reading `SpanScope.held`). A span the group's own
+(`SpanScope.carries`, reading `SpanScope.held`; a merge reads it under
+its joined scope). A span the group's own
 grouping's absence declines (`absent_spans`) is `unextended`, as one of a
 region nothing demands is (seam 80 of the audit): no one holds extension
 rows of it for this group. Marking what an undemanded region carries too

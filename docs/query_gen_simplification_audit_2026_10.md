@@ -389,6 +389,16 @@ election, not the padded fallback.
      before. Nothing reads the group graph for extent routing any more
      (`ExtentOwnership.reads` and `unread` are gone); the election names
      the leaves and the built plan says who reads them.
+   - **Seam 89 read the holder off a merge's sides.** A holder span a group
+     reads through a parent is extended only by a merge that joins the
+     holder's rows: a side carrying its stamp (`region_reads`) or binding
+     the span whole, which is a re-scan of the holder's table (the row
+     stream's `customers` beside its WHERE's probe). Anywhere else in the
+     group the merge holds it (`merge_node.joined_scope`). No plan moved.
+     Re-measured after it: every carrier still fails rows alone, and
+     neither seam 87's `_side_facts` on the plan's half nor seam 88's slice
+     on `unextended` is free once the suite capture reads it (5 and 79
+     dimension-chain plans move).
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6721,6 +6731,103 @@ election, not the padded fallback.
         1210) are bad on `main` too. Neither this nor the corpus saw the
         domain variant's extra JOINs, which only the suite capture's
         dimension-chain laws did.
+      - Fuzzer: 540/540.
+
+89. **A merge extends a holder span its group reads only where it joins
+    the holder's rows (landed; seam 1's thirty-fifth slice, the redesign's
+    fifth).**
+    - **The premise.** Seam 88 read a group's holders off the nodes it is
+      built from, but every merge in the group still read that one answer.
+      The redesign wants the holder's rows to be a side the merge joins.
+      Seam 88 measured a merge reading the holder off its own sides and
+      named the blocker: the statement's row stream re-scans `customers` for
+      its WHERE's probe instead of reading the domain's node, so no side of
+      its merge carries the domain.
+    - **Measured** (`tests/core/processing`, `tests/engine` and
+      `tests/generators`, 4,430 tests; 14 control failures are
+      credential-bound).
+      - **A merge holding every holder span no side carries the stamp of**
+        (`region_reads`): 4 row failures. Three are seam 88's membership
+        sets (`test_membership_set_sourced_beside_its_probe`,
+        `test_null_probe_is_not_a_member_of_a_filtered_set`). The fourth is
+        a gate counting the lone source (`count(customer_id) by * > 2 and
+        reason is null`, `test_padded_region_derivation_is_null_on_padding`),
+        which is the same shape. The gate's holder is the condition's
+        customers scan, which the row stream reads through the aggregate
+        parent, and the row stream's merge scans `customers` again beside
+        orders and returns. In both, the side that pads the region is a
+        complete scan of the holder's table, not the holder's node.
+      - **Any side binding a holder span whole counts as the holder's rows,
+        whatever the group reads:** 28 row failures in 42 tests
+        (`test_extent_owner_partial_order`, `test_region_dimension_attributes`,
+        `test_duckdb_rowset_null_group_rejoin`,
+        `test_duckdb_rollup_region_domain`, `test_derived_key_domain`, and
+        two plan pins). A group holding a span has complete scans of its
+        dimension too (the membership query's condition scan of `customers`),
+        and they must not pad.
+      - **The same, only for the spans the group reads through a parent:**
+        0 failures. Suite capture against `main`: 49 keys moved, all known
+        noise. 40 are grain-check column order in the validation laws; the
+        rest are server ports and temp names in `test_unbuilt_sources`, the
+        GCS cache-bust name, `test_cli_consistency`, `test_ingest`,
+        `test_mocking` and the Rust binary's skip turning into a pass. No
+        plan moved.
+    - **The rule.** `SpanScope.reads` is the holder spans a parent the
+      group is built from reads (seam 88's `_parent_reads`). A merge types
+      its joins, marks its partials and reads `carries` under
+      `joined_scope(scope, parents)`, which keeps only the `reads` some side
+      joins: a side whose stamp reads the holder, or a side binding the span
+      whole (a re-scan of the holder's table carries every member, so it
+      is those rows). Every other read span is held at that merge. Seam
+      88's named alternative, having the row stream read the holder's node
+      instead of re-scanning its table, was not tried: it changes which
+      node the stream is built from, where the whole binding changes only
+      how its merge is typed.
+    - **Re-measured on top of the rule, each term alone** (the same 4,430
+      tests, then a suite capture against the rule for any that are
+      row-green).
+      - The merge's partial marks (`_declined_partials`) out: 6 row
+        failures, all `test_aggregate_by_a_carried_column_pairs_on_it`.
+        Its `carries` read as plain membership: the same 6.
+      - The rowset boundary's `carries` read as plain membership: 2
+        (`test_unsold_item_counts_no_lines`).
+      - `JoinFacts.held_keys` empty: 45. `_side_facts`' held set empty: 21.
+      - **Seam 87's `_side_facts` on the plan's half only** (a rowset body's
+        reader, with `SpanScope` split into `plan_held`, `holders` and
+        `reads` and `held` derived from them): rows green, but 5
+        dimension-chain plans move, all wider (seed 197: an INNER becomes
+        a FULL and a LEFT becomes a FULL; seed 221: a RIGHT becomes a FULL;
+        seed 57: an INNER becomes a RIGHT). Not landed. Seam 87 counted row
+        failures, not plans.
+      - **Seam 88's slice padding test on `unextended` instead of
+        `declined`:** rows green, but 79 dimension-chain plans move (the
+        five above among them). Not landed. A slice cut where the reader's
+        absent spans are held elsewhere is sourced under a different scope,
+        and the joins above it are typed differently.
+      - Without either, splitting the scope's set deletes nothing, so the
+        scope keeps one `held` set and adds `reads`.
+    - **What is left of seam 1.** Whether a merge extends a span its group
+      reads now depends on what the merge joins. Spans the group holds
+      still come from the scope, and source search and the rowset boundary
+      read the group's answer, because they decide before any side exists.
+      Every reader of that answer is load-bearing above. What would retire
+      the group's half is source search reading the holder's node, so that
+      the row stream's re-scan is the holder's rows by construction rather
+      than by the whole-binding test. That is the next cut.
+    - **Gate.**
+      - Suite: 61,652 passed (`main` 61,651: a Rust example binary built
+        mid-run turns a skip into a pass); the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 49 keys moved, all known
+        noise. 40 are grain-check column order in the validation laws; the
+        rest are `test_unbuilt_sources`' server port, the GCS cache-bust
+        name, `test_cli_consistency`, `test_ingest`, `test_mocking` and the
+        Rust binary. No plan moved.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
+        1210) are bad on `main` too.
       - Fuzzer: 540/540.
 
 ## Gate used

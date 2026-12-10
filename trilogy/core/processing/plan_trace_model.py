@@ -121,6 +121,7 @@ class EnvironmentTrace:
 class SpanScopeTrace:
     unextended: list[str]
     held: list[str]
+    reads: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -956,6 +957,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
     return SpanScopeTrace(
         unextended=sorted(scope.unextended),
         held=sorted(scope.held),
+        reads=sorted(scope.reads),
     )
 
 
