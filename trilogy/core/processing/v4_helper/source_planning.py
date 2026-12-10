@@ -2639,6 +2639,26 @@ def _mark_grouped_at_source(node: StrategyNode) -> None:
         stack.extend(current.parents)
 
 
+def _stamp_holder_rescans(node: StrategyNode, reads: frozenset[str]) -> None:
+    """A scan binding a holder span the group reads whole is a re-scan of the
+    holder's table: its rows are the holder's, and it is stamped as the holder
+    is (`region_reads`)."""
+    if not reads:
+        return
+    seen: set[int] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, SelectNode) and current.datasource is not None:
+            partial = {c.address for c in current.partial_concepts}
+            whole = {c.address for c in current.output_concepts} - partial
+            current.region_spans = current.region_spans | (reads & whole)
+        stack.extend(current.parents)
+
+
 def plan_source(request: SourceRequest) -> StrategyNode | None:
     """Source ROOT-level concepts through one v4 path.
 
@@ -2651,6 +2671,7 @@ def plan_source(request: SourceRequest) -> StrategyNode | None:
         node = None
     if node is not None:
         _mark_grouped_at_source(node)
+        _stamp_holder_rescans(node, request.environment.span_scope.reads)
     if not plan_trace.active():
         return node
     plan_trace.note_sourced(node)

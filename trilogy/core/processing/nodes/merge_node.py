@@ -414,20 +414,14 @@ def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
 def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     """The scope a merge of `sides` types its joins under. A holder span its
     group reads through a parent (`SpanScope.reads`) is extended only where a
-    side carries the holder's rows (`region_reads`) or binds the span whole,
-    a re-scan of the holder's table; anywhere else the merge holds it."""
+    side carries the holder's rows (`region_reads`): the holder's node, or a
+    re-scan of its table, which source search stamps as the holder's
+    (`source_planning._stamp_holder_rescans`). Anywhere else the merge holds
+    it."""
     if not scope.reads:
         return scope
-    joined = scope.reads - frozenset().union(
-        *(region_reads(side) for side in sides),
-        *(_whole_bindings(side) for side in sides),
-    )
+    joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
-
-
-def _whole_bindings(node: StrategyNode) -> set[str]:
-    partial = {c.address for c in node.partial_concepts}
-    return {c.address for c in node.output_concepts if c.address not in partial}
 
 
 class MergeNode(StrategyNode):
