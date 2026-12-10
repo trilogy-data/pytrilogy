@@ -1111,6 +1111,31 @@ question of whether the inner select alone is right: run it bare.
       reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
       redundant where another conjunct FINAL applies already rejects the
       padding. Still kept conservatively in 49910, 82466, 95081.
+    - Accepted extra joins (0.3.575): 58 seeds (115 queries, +116 joins)
+      cost one join more than main, each listed with its reason in
+      `local_scripts/oracle_sweep/accepted_regressions.json`. They are grouped
+      by shape, not reduced one by one; reduce a few before trusting a group's
+      reason.
+      - `union` beside a window (31 seeds) or past a `by *` total (8): FINAL
+        reapplies the barrier's WHERE past every barrier, where main read only
+        the first (122736, 133300, 92125 were wrong without it). Many are
+        probably redundant: the barrier hosting the WHERE already keys every
+        shown column, or another conjunct FINAL applies rejects the padding.
+        `_barrier_keyed_by_shown` proves that only through one barrier's own
+        rowset (`_looked_up_beside`); a proof across rowsets would win these.
+      - Plain `union` (11): 0.3.575 stopped reading the barriers' join peers as
+        FINAL's columns under `union` (42378, 114278, 117030, 121715, 125523
+        were wrong), so the reapply holds where a peer was the only cover:
+        21295, 30290, 40313, 60294, 104163, 120806, 130350, 136212; 5613 and
+        47703 by peers alone; 40985 through `_shown_past_barriers`. A peer
+        stands for a column on the rows both sides hold; a probe proving the
+        padded rows were rejected first would bring the skip back.
+      - `subset` (3: 47271, 63751, 101734): the subset side pads, so the
+        NULL-absorbing WHERE is pinned (`subset_side_absorbs_on_padded_rows`)
+        and the pin joins its value back. `_keyed_by_select` skips it only
+        where the value is keyed by select keys.
+      - `subset`/`equal` beside a total or window (5: 9894, 18827, 46369,
+        65545, 72240): the same reapply as the `union` group.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

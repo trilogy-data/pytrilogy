@@ -3990,10 +3990,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 
 - **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
   every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept
-  seeds 0-140,000 (280,000 queries, base and summary models): @FIXED@ queries
-  that were wrong on main are right, and none that were right broke. Main
-  holds @MAINBAD@ failing queries in that range (13 raise), the branch @NEWBAD@
-  (@NEWRAISE@ raise).
+  seeds 0-140,000 (280,000 queries, base and summary models): 53 queries
+  that were wrong on main are right (27 seeds), and none that were right broke. Main
+  holds 207 failing queries in that range (13 raise), the branch 154
+  (11 raise).
   - A `union` member keeps its own address when the grain pin asks whether the
     select keys fix a WHERE's reads (`Rowsets.null_absorbing_where_reads_padded_rows`):
     `t.tree_id -> t.species` fixes `r.tree_form` on `r`'s rows only, so
@@ -4024,8 +4024,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     `min(t.w0)` summed rows it rejects (84357). An aggregate reading another
     aggregate the WHERE gates still defers (5276); one computing another
     WHERE atom's value gates no rows (128899, 102741).
-  - Cost: @JOINDELTA@ joins over the @BOTHOK@ queries right on both, @SCANDELTA@
-    scans; @MORE@ queries take more joins, @FEWER@ fewer. The more-joins seeds
+  - Cost: 714 fewer joins and 813 fewer CTEs over the 279,793 queries right on
+    both, no more scans; 115 take more joins (+116), 792 fewer. The more-joins seeds
     are in `local_scripts/oracle_sweep/accepted_regressions.json`: mostly the
     `union` reapply past every barrier, which main skipped by reading only the
     first (a `by *` total); see handoff area 4c.
