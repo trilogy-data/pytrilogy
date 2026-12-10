@@ -169,7 +169,8 @@ of address read a bare name the same way:
   projected back as the column, so the program need not output it. Each
   distinct value is its own run (and its own staged output on BigQuery). The
   source is still one asset, keyed `{column}`. A query that doesn't pin the
-  input fails and names it, so a source with an input can't be read without a
+  input is supplied by a join instead, when one exists (below); one with
+  neither fails and names it, so a source with an input can't be read without a
   query: it has no freshness probe or `--describe` of its own. Such a source
   shares one `--vgi` worker per script, started with no arguments: each call
   carries its own, and a call's arguments take precedence over a worker's.
@@ -181,6 +182,24 @@ of address read a bare name the same way:
 
   where latitude = 1.5 select day, temp;   -- runs forecast.py 1.5
   ```
+
+An input the query does not pin can come from another source it joins to on
+that input: `select city, day, temp` over `cities (city, latitude)` calls
+`forecast` once per distinct latitude in `cities`, under the query's filters
+on `cities` (so `where city = 'a'` calls it once). A table function, on a
+dialect with `LATERAL` (DuckDB), does it in the query itself:
+
+```sql
+FROM (SELECT DISTINCT latitude FROM cities WHERE city = 'a') AS __inputs,
+     LATERAL forecast_fn(__inputs.latitude) AS __call
+```
+
+A program, which DuckDB reads as a table and so cannot take a row's value,
+reads those values first, when the query runs, and is called once per value
+(the reads unioned; none if no value): so its SQL exists only for an executed
+query, and `generate_sql` on one fails saying so. The supplying source must be
+a plain datasource joined on every unpinned input; anything else still fails
+naming the input.
 
 A name that is both a column and a constant is refused as ambiguous, and so is
 a name that is neither: quote it to pass a string.

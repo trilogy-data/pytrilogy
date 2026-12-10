@@ -138,7 +138,6 @@ def test_joins_on_bound_columns(executor: Executor):
     "where",
     [
         "latitude = 1.5",
-        "city = 'a' and latitude = 1.5",
         "(longitude = 1.5 or longitude = 3.0) and latitude = 1.5",
         "longitude > 1.0 and latitude = 1.5",
     ],
@@ -291,3 +290,38 @@ def test_constant_argument_renders_by_name(monkeypatch, backend: ParserBackend):
 def test_invalid_bare_name_arguments(model: str, match: str):
     with pytest.raises(HydrationError, match=match):
         Environment().parse(model)
+
+
+def test_a_joined_source_supplies_unpinned_inputs(executor: Executor):
+    query = "select city, day, temp order by city asc, day asc;"
+    assert "LATERAL" in executor.generate_sql(query)[-1]
+    assert rows(executor, query) == [
+        ("a", 0, 15),
+        ("a", 1, 16),
+        ("a", 2, 17),
+        ("b", 0, 30),
+        ("b", 1, 31),
+        ("b", 2, 32),
+    ]
+
+
+def test_a_filter_on_the_supplying_source_limits_the_calls(executor: Executor):
+    query = "where city = 'a' select city, max(temp) -> hi;"
+    inputs = executor.generate_sql(query)[-1].split("LATERAL")[0]
+    assert '"cities"."city" = \'a\'' in inputs
+    assert rows(executor, query) == [("a", 17)]
+
+
+def test_a_pin_and_a_joined_source_fill_inputs_together(executor: Executor):
+    assert rows(
+        executor,
+        "where city = 'a' and latitude = 1.5 select day, temp order by day asc;",
+    ) == [(0, 15), (1, 16), (2, 17)]
+
+
+def test_without_lateral_each_supplied_value_is_its_own_call(
+    executor: Executor, monkeypatch
+):
+    monkeypatch.setattr(executor.generator, "LATERAL_TABLE_FUNCTIONS", False)
+    query = "select city, max(temp) -> hi order by city asc;"
+    assert rows(executor, query) == [("a", 17), ("b", 32)]
