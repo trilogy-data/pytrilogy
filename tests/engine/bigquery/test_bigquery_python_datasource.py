@@ -3,10 +3,10 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 
+from trilogy.core.address_inputs import collect_source_addresses
 from trilogy.core.enums import AddressType
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import collect_source_addresses
 from trilogy.dialect.bigquery import BigqueryDialect
 from trilogy.dialect.bigquery_engine import BigQueryConnection
 from trilogy.dialect.bigquery_staging import BigQueryPythonStaging

@@ -271,7 +271,7 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
     executor.parse_text(SCRIPT_ARGS_MODEL)
     belfast = executor.environment.datasources["belfast"]
     boston = executor.environment.datasources["boston"]
-    assert belfast.address.script_args == [
+    assert belfast.address.arguments == [
         AddressArgument("USBEL"),
         AddressArgument(3),
     ]
@@ -428,7 +428,7 @@ def test_file_args_survive_a_render_round_trip(target: str):
     reparsed = python_source_executor()
     reparsed.parse_text(header + rendered)
     address = reparsed.environment.datasources["d"].address
-    assert address.script_args == original.script_args
+    assert address.arguments == original.arguments
 
 
 @pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
@@ -448,7 +448,9 @@ def test_named_file_args_are_flags_after_positionals(monkeypatch, backend):
     [
         ("(mode := 'x', 'a')", "cannot follow a named one"),
         ("(source := 'x')", "shadow the contract's own --source"),
-        ("(id)", "cannot bind column `id`"),
+        ("(nope)", "`nope` is neither one of its columns nor a constant"),
+        ("(other)", "`other` is neither one of its columns nor a constant"),
+        ("(many)", r"its value \[1, 2\] is not a single string"),
     ],
 )
 def test_invalid_file_args_are_rejected(args: str, match: str):
@@ -457,8 +459,177 @@ def test_invalid_file_args_are_rejected(args: str, match: str):
     executor = python_source_executor()
     with pytest.raises(HydrationError, match=match):
         executor.parse_text(
-            f"key id int;\ndatasource d (id: id) grain (id) file `./fib.py`{args};"
+            "key id int;\nkey other int;\nconst many <- [1, 2];\n"
+            f"datasource d (id: id) grain (id) file `./fib.py`{args};"
         )
+
+
+def constant_args_executor(**parameters) -> Executor:
+    executor = python_source_executor()
+    executor.environment.set_parameters(**parameters)
+    executor.parse_text(
+        "param region string;\nparam start date default '2024-01-02';\n"
+        "const tier <- 3;\nkey id int;\n"
+        "datasource d (id: id) grain (id) "
+        "file `./fib.py`(region, 'x', tier, start := start);"
+    )
+    return executor
+
+
+def test_constant_and_parameter_file_args_pass_their_values():
+    address = (
+        constant_args_executor(region="USBEL").environment.datasources["d"].address
+    )
+    assert address.static_args == ("USBEL", "x", "3", "--start", "2024-01-02")
+
+
+def test_parameter_file_args_name_the_asset_not_the_value():
+    from trilogy.core.fingerprint import _address_token
+
+    belfast = constant_args_executor(region="USBEL").environment.datasources["d"]
+    boston = constant_args_executor(region="USBOS").environment.datasources["d"]
+    assert belfast.address.static_args != boston.address.static_args
+    assert belfast.safe_address == boston.safe_address
+    assert belfast.safe_address.endswith(" | '{region}' x '{tier}' --start '{start}'")
+    assert _address_token(belfast.address) == _address_token(boston.address)
+
+
+READINGS_MODEL = """
+key threshold int;
+key reading int;
+datasource readings (threshold, reading)
+grain (threshold, reading)
+file `./input_readings_source.py`(threshold);
+"""
+
+
+def test_a_conjunct_reading_an_input_keeps_the_limit_out_of_the_source():
+    executor = python_source_executor()
+    executor.parse_text(READINGS_MODEL)
+    query = (
+        "where threshold = 10 and threshold < reading"
+        " select reading order by reading asc limit 1;"
+    )
+    assert "--limit" not in executor.generate_sql(query)[-1]
+    assert executor.execute_text(query)[-1].fetchall() == [(20,)]
+
+
+def test_the_pin_alone_still_pushes_the_limit():
+    executor = python_source_executor()
+    executor.parse_text(READINGS_MODEL)
+    sql = executor.generate_sql(
+        "where threshold = 10 select threshold, reading order by reading asc limit 1;"
+    )[-1]
+    assert "--order-by reading:asc --limit 1" in sql
+
+
+def test_a_braced_literal_is_not_the_parameter_it_spells():
+    from trilogy.core.fingerprint import _address_token
+
+    by_name = constant_args_executor(region="USBEL").environment.datasources["d"]
+    executor = python_source_executor()
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        "file `./fib.py`('{region}', 'x', '{tier}', start := '{start}');"
+    )
+    literal = executor.environment.datasources["d"]
+    assert literal.safe_address != by_name.safe_address
+    assert _address_token(literal.address) != _address_token(by_name.address)
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_constant_file_args_render_by_name(monkeypatch, backend: ParserBackend):
+    from trilogy.parsing.render import Renderer
+
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    datasource = constant_args_executor(region="USBEL").environment.datasources["d"]
+    assert (
+        Renderer()
+        .to_string(datasource)
+        .endswith("(region, 'x', tier, start := start);")
+    )
+
+
+INPUT_MODEL = """
+key region string;
+key city string;
+datasource cities (region, city)
+grain (region, city)
+file `./static_args_source.py#cities`(region);
+"""
+
+
+def input_executor() -> Executor:
+    executor = python_source_executor()
+    executor.parse_text(INPUT_MODEL)
+    return executor
+
+
+@pytest.mark.parametrize(
+    "where", ["region = 'USBEL'", "'USBEL' = region", "region = here"]
+)
+def test_a_query_pin_fills_a_program_input(where: str):
+    executor = input_executor()
+    executor.parse_text("const here <- 'USBEL';")
+    rows = executor.execute_text(f"where {where} select region, city;")[-1]
+    assert rows.fetchall() == [("USBEL", "USBEL")]
+
+
+def test_each_pin_is_its_own_call():
+    executor = input_executor()
+    for region in ("USBEL", "USBOS"):
+        rows = executor.execute_text(f"where region = '{region}' select city;")
+        assert rows[-1].fetchall() == [(region,)]
+
+
+def test_a_program_input_needs_a_pin():
+    from trilogy.core.address_inputs import MissingSourceArgumentException
+
+    with pytest.raises(
+        MissingSourceArgumentException,
+        match=r"needs `region` as an argument\. Add a `where region = <value>`",
+    ):
+        input_executor().generate_sql("select city;")
+
+
+def test_a_program_input_is_its_argument_not_a_filter():
+    sql = input_executor().generate_sql(
+        "where region = 'USBEL' and city = 'x' select city;"
+    )[-1]
+    assert "args := 'USBEL --source cities --filter ''city=x'''" in sql
+    assert "'USBEL' AS \"region\"" in sql
+
+
+def test_prepared_sources_are_bound():
+    from trilogy.core.address_inputs import collect_source_addresses
+
+    [query] = input_executor().parse_text("where region = 'USBOS' select city;")
+    [address] = collect_source_addresses(query.ctes)
+    assert (address.static_args, address.inputs) == (("USBOS",), {"region": "USBOS"})
+
+
+def test_a_program_input_names_the_asset_not_the_pin():
+    datasource = input_executor().environment.datasources["cities"]
+    assert datasource.safe_address.endswith(" | '{region}'")
+
+
+def test_a_program_input_renders_by_name():
+    from trilogy.parsing.render import Renderer
+
+    datasource = input_executor().environment.datasources["cities"]
+    assert Renderer().to_string(datasource).endswith("#cities`(region);")
+
+
+def test_a_parameter_reaches_a_program():
+    executor = python_source_executor()
+    executor.environment.set_parameters(region="USBEL")
+    executor.parse_text(
+        "param region string;\nkey city string;\n"
+        "datasource cities (city: city) grain (city) "
+        "file `./static_args_source.py#cities`(region);"
+    )
+    rows = executor.execute_text("select city;")[-1].fetchall()
+    assert rows == [("USBEL",)]
 
 
 def test_file_args_on_a_data_file_are_rejected():

@@ -954,7 +954,9 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: AddressArgument):
-        if arg.bound or isinstance(arg.value, bool):
+        if arg.reference is not None:
+            value = arg.reference
+        elif arg.bound or isinstance(arg.value, bool):
             value = Address.argument_token(arg.value)
         else:
             value = self.to_string(arg.value)
@@ -977,8 +979,8 @@ class Renderer:
             else:
                 fragment = f"#{arg.source_name}" if arg.source_name else ""
                 clause = f"file `{arg.location}{fragment}`"
-            if arg.script_args:
-                values = ", ".join(self.to_string(a) for a in arg.script_args)
+            if arg.arguments is not None:
+                values = ", ".join(self.to_string(a) for a in arg.arguments)
                 clause = f"{clause}({values})"
             return clause
         # Anything not a bare IDENTIFIER (hyphens, ``-``/``*``/``:``, spaces)
@@ -987,7 +989,7 @@ class Renderer:
             clause = f"address `{arg.location}`"
         else:
             clause = f"address {arg.location}"
-        if arg.arguments:
+        if arg.arguments is not None:
             clause += f"({', '.join(self.to_string(a) for a in arg.arguments)})"
         return clause
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, TypeVar, cast
 
 from trilogy.constants import CONFIG, MagicConstants, Rendering, logger
+from trilogy.core.address_inputs import collect_source_addresses
 from trilogy.core.enums import (
     AddressType,
     ComparisonOperator,
@@ -35,7 +36,6 @@ from trilogy.core.models.datasource import (
     UpdateKeys,
 )
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import collect_source_addresses
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,
@@ -646,7 +646,7 @@ class Executor:
 
         # Keyed by the rendered source, not the datasource: one script imported
         # under many aliases runs once per validation scope.
-        source_sql = self.generator.render_source(address)
+        source_sql = self.generator.render_address(address)
         table_name = cache.get(source_sql)
         if table_name is None:
             table_name = f"__trilogy_validation_cache_{len(cache)}"

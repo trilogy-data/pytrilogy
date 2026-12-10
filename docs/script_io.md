@@ -134,11 +134,11 @@ anything.
 
 ### Static arguments
 
-Arguments after the path pass literals to the program, the way a table
-function's `address` takes them, so one script can back many datasources. They
+Arguments after the path pass values to the program, with the same rules as a
+table function's `address`, so one script can back many datasources. They
 come first on its command line, ahead of `--source` and the contract flags; each
-distinct set of arguments is its own source, with its own probe, watermark and
-staged output:
+distinct set of arguments, as written, is its own source, with its own probe,
+watermark and staged output:
 
 ```
 datasource belfast_probe (updated_through: updated_through)
@@ -147,9 +147,43 @@ file `../osm_probe.py`('USBEL', mode := 'full');
 
 runs `osm_probe.py USBEL --mode full`. A positional argument is passed as is; a
 named one, `name := value`, as `--name value`, and must follow every positional
-one. A name cannot be a contract flag (`--source`, `--limit`, ...), and a bare
-column name, which an `address` binds, is refused: quote it to pass a string.
-Values are string, number or boolean literals.
+one. A name cannot be a contract flag (`--source`, `--limit`, ...).
+
+An argument is a literal (string, number or boolean) or a bare name. Both kinds
+of address read a bare name the same way:
+
+- **A constant or parameter** passes its value, fixed when the model is parsed
+  (a date or datetime in ISO form). `trilogy fmt` writes the name back, and the
+  source is identified by the name, not the value. So a parameter that changes
+  every run, such as a schedule's tick time, is still the same asset:
+
+  ```
+  param run_time string default 'now';
+  root datasource update_time (data_updated_through: updated_through)
+  file `./update_time.py`(run_time);
+  ```
+
+- **A column of the datasource** is an input that each query supplies with a
+  `where column = <literal or constant>` filter. The value fills that
+  argument, so the program receives it like any other argument, and it is
+  projected back as the column, so the program need not output it. Each
+  distinct value is its own run (and its own staged output on BigQuery). The
+  source is still one asset, keyed `{column}`. A query that doesn't pin the
+  input fails and names it, so a source with an input can't be read without a
+  query: it has no freshness probe or `--describe` of its own. Such a source
+  shares one `--vgi` worker per script, started with no arguments: each call
+  carries its own, and a call's arguments take precedence over a worker's.
+
+  ```
+  datasource forecast (latitude, day, temp)
+  grain (latitude, day)
+  file `./forecast.py`(latitude);
+
+  where latitude = 1.5 select day, temp;   -- runs forecast.py 1.5
+  ```
+
+A name that is both a column and a constant is refused as ambiguous, and so is
+a name that is neither: quote it to pass a string.
 
 How they travel depends on the script's contract (see
 [Evolving the contract](#evolving-the-contract)):

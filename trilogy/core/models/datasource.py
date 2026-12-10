@@ -17,6 +17,7 @@ from trilogy.core.enums import (
     DatePart,
     Modifier,
 )
+from trilogy.core.exceptions import MissingSourceArgumentException
 from trilogy.core.models.author import (
     Between,
     Comparison,
@@ -187,15 +188,24 @@ class ColumnAssignment:
         )
 
 
+ArgumentValue = str | int | float | bool | Decimal | date | datetime
+
+
 @dataclass(frozen=True)
 class AddressArgument:
-    """One argument of a table-function address. A bound argument names a
-    datasource column; the query must pin it with an equality filter, whose
-    literal is passed to the function and projected back as that column."""
+    """One argument of a table-function or program address.
 
-    value: str | int | float | bool
+    A literal is passed as written. A bare name is a concept input: a column
+    of the datasource is ``bound`` (each query pins its value with an
+    equality filter, and the value is projected back as that column); a
+    constant or parameter is passed by value, resolved at parse, and keeps
+    its name in ``reference``, which is how it renders and what it is
+    identified by."""
+
+    value: ArgumentValue
     bound: bool = False
     name: str | None = None
+    reference: str | None = None
 
 
 # Splits a program's static arguments off its path in ``safe_address``. No
@@ -224,36 +234,71 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
-    # Static arguments a program is run with (``file `x.py`('a', k := 1)``),
-    # ahead of ``--source`` and pushed-down filters.
-    script_args: list[AddressArgument] = field(default_factory=list)
-    # Set for a table-function address (``address fn(col, k := 'v')``).
+    # The call's arguments: a table function's (``address fn(col, k := 'v')``)
+    # or a program's (``file `x.py`('a', k := 1)``, ahead of ``--source`` and
+    # pushed-down filters). None for an address that is not called.
     arguments: list[AddressArgument] | None = None
+    # Column inputs filled from a query (see ``trilogy.core.address_inputs``),
+    # projected back as their columns. Set only on a bound copy.
+    inputs: dict[str, ArgumentValue] = field(default_factory=dict)
 
     @property
     def is_table_function(self) -> bool:
-        return self.arguments is not None
+        return self.arguments is not None and self.type == AddressType.TABLE
 
     @property
     def bound_columns(self) -> list[str]:
         return [str(a.value) for a in self.arguments or [] if a.bound]
 
     @staticmethod
-    def argument_token(value: str | float | bool) -> str:
+    def argument_token(value: ArgumentValue) -> str:
         if isinstance(value, bool):
             return "true" if value else "false"
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
         return str(value)
+
+    @staticmethod
+    def _flagged(pairs: list[tuple[str | None, str]]) -> tuple[str, ...]:
+        tokens: list[str] = []
+        for name, token in pairs:
+            if name:
+                tokens.append(f"--{name}")
+            tokens.append(token)
+        return tuple(tokens)
 
     @property
     def static_args(self) -> tuple[str, ...]:
-        """``script_args`` as the strings the program receives, a named one as
-        ``--name value``. Also the source's identity, whatever carries them."""
-        tokens: list[str] = []
-        for arg in self.script_args:
-            if arg.name:
-                tokens.append(f"--{arg.name}")
-            tokens.append(self.argument_token(arg.value))
-        return tuple(tokens)
+        """The arguments as the strings the program receives, a named one as
+        ``--name value``. Inputs must be bound first."""
+        if self.bound_columns:
+            raise MissingSourceArgumentException(
+                f"{self.location} needs {', '.join(self.bound_columns)} as"
+                " arguments, which only a query filtering them can supply."
+            )
+        return self._flagged(
+            [(a.name, self.argument_token(a.value)) for a in self.arguments or []]
+        )
+
+    @property
+    def declared_args(self) -> tuple[str, ...]:
+        """The arguments as written: an input, constant or parameter as
+        ``{name}``, not its value, so a parameter that changes per run (a
+        schedule's tick time) or a query's pin leaves the source one asset."""
+        return self._flagged(
+            [(a.name, self._declared_token(a)) for a in self.arguments or []]
+        )
+
+    @classmethod
+    def _declared_token(cls, arg: AddressArgument) -> str:
+        """A name as ``{name}``; a literal with its braces doubled, so that
+        ``('{x}')`` is never the same source as ``(x)``."""
+        if arg.bound:
+            return f"{{{arg.value}}}"
+        if arg.reference:
+            return f"{{{arg.reference}}}"
+        token = cls.argument_token(arg.value)
+        return token.replace("{", "{{").replace("}", "}}")
 
     @property
     def static_arg_tokens(self) -> tuple[str, ...]:
@@ -261,7 +306,7 @@ class Address:
         source that reads it, else plain."""
         from trilogy.dialect.source_pushdown import static_arg_tokens
 
-        values = [self.argument_token(a.value) for a in self.script_args]
+        values = [self.argument_token(a.value) for a in self.arguments or []]
         return static_arg_tokens(self.static_args, values, self.location)
 
     @property
@@ -661,10 +706,10 @@ class Datasource(HasUUID, Namespaced):
             address = self.address.location
             if self.address.source_name:
                 address = f"{address}#{self.address.source_name}"
-            if self.address.script_args:
+            if self.address.type.is_program and self.address.arguments:
                 # Quoted, so ('a b') and ('a', 'b') differ; plain either way, so
                 # the asset is the same whether its args travel encoded or not.
-                args = shlex.join(self.address.static_args)
+                args = shlex.join(self.address.declared_args)
                 address = f"{address}{SCRIPT_ARGS_SEPARATOR}{args}"
             return address
         return self.address

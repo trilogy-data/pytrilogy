@@ -14,7 +14,7 @@ from trilogy.core.enums import (
     Purpose,
     WindowType,
 )
-from trilogy.core.models.author import Comment, Function
+from trilogy.core.models.author import Comment, Concept, Function
 from trilogy.parsing.exceptions import ParseError
 from trilogy.parsing.v2.rules_context import RuleContext, TokenHydrator
 from trilogy.parsing.v2.syntax import SyntaxToken, SyntaxTokenKind
@@ -169,23 +169,32 @@ def PARSE_PERSIST_MODE(token: SyntaxToken, context: RuleContext) -> PersistMode:
 _PARAM_PATTERN = re.compile(r"\{([^}]+)\}")
 
 
+def named_concept(name: str, context: RuleContext) -> Concept | None:
+    lookup = name if "." in name else f"{DEFAULT_NAMESPACE}.{name}"
+    return context.environment.concepts.get(lookup)
+
+
+def is_constant(concept: Concept) -> bool:
+    """A constant or parameter: its value is known when the model is parsed."""
+    return (
+        isinstance(concept.lineage, Function)
+        and concept.lineage.operator == FunctionType.CONSTANT
+    )
+
+
 def _interpolate_params(text: str, context: RuleContext) -> str:
     def replace(match: re.Match) -> str:
         name = match.group(1).strip()
-        lookup = f"{DEFAULT_NAMESPACE}.{name}" if "." not in name else name
-        try:
-            concept = context.environment.concepts[lookup]
-        except KeyError:
+        concept = named_concept(name, context)
+        if concept is None:
             raise ParseError(
                 f"Unknown reference '{{{name}}}' in address — '{name}' is not defined."
             )
-        if (
-            not isinstance(concept.lineage, Function)
-            or concept.lineage.operator != FunctionType.CONSTANT
-        ):
+        if not is_constant(concept):
             raise ParseError(
                 f"'{{{name}}}' in address must reference a constant or parameter, not {concept.purpose}."
             )
+        assert isinstance(concept.lineage, Function)
         return str(concept.lineage.arguments[0])
 
     return _PARAM_PATTERN.sub(replace, text)

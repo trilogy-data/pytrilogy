@@ -472,6 +472,15 @@ def source_version(location: str) -> str:
     return "|".join(stamps)
 
 
+def _resident_key(address: Address) -> tuple[str, tuple[str, ...]]:
+    """The worker serving ``address``: one per set of static args, except
+    that a source whose args a query fills (``inputs``) shares one started
+    with none, since a call's own args take precedence over the worker's."""
+    if address.inputs:
+        return (address.location, ())
+    return (address.location, address.static_arg_tokens)
+
+
 def resident_alias(location: str, static_args: tuple[str, ...] = ()) -> str:
     """A catalog alias per source *version* and static arguments: an edited or
     rebuilt source gets a fresh worker rather than the pooled one still running
@@ -854,11 +863,7 @@ class DuckDBDialect(BaseDialect):
         which is itself attached only once a query needs it.
         """
         programs = list(
-            dict.fromkeys(
-                (a.location, a.static_arg_tokens)
-                for a in addresses
-                if a.type.is_program
-            )
+            dict.fromkeys(_resident_key(a) for a in addresses if a.type.is_program)
         )
         # Re-checked per query, so a source edited under a running server is
         # served by a fresh worker (or retried, if it failed) from the next query on.
@@ -970,11 +975,16 @@ class DuckDBDialect(BaseDialect):
             pushdown = render_args(request, speaks_request(address.location))
             args = " ".join(filter(None, [address.source_args, pushdown]))
             if self._vgi:
-                program = (address.location, address.static_arg_tokens)
-                alias = self._residents.get(program)
+                alias = self._residents.get(_resident_key(address))
                 if alias is not None:
-                    # A resident got its static args when it was launched.
-                    call = " ".join(filter(None, [address.source_selector, pushdown]))
+                    # A resident got its static args when it was launched; one
+                    # serving inputs got none, so each call carries its own.
+                    lead = (
+                        address.source_args
+                        if address.inputs
+                        else address.source_selector
+                    )
+                    call = " ".join(filter(None, [lead, pushdown]))
                     escaped = call.replace("'", "''")
                     return f"{alias}.main.source('{escaped}')"
                 escaped = args.replace("'", "''")

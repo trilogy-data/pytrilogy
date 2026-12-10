@@ -91,6 +91,10 @@ class UnresolvableQueryException(Exception):
     pass
 
 
+class MissingSourceArgumentException(UnresolvableQueryException):
+    """A source takes a column input the query does not pin to one value."""
+
+
 class NoDatasourceException(UnresolvableQueryException):
     pass
 
