@@ -42,6 +42,7 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.models.author import (
     Concept,
+    ConceptArgs,
     ConceptRef,
     CustomFunctionFactory,
     CustomType,
@@ -1267,13 +1268,14 @@ class Environment:
         self.named_statements[name] = lineage
         self.concepts.rowset_namespaces.add(name)
 
-    def retire_rowset(self, name: str) -> None:
+    def retire_rowset(self, name: str, keep: set[str] | None = None) -> None:
         """A redefinition replaces the prior rowset: its outputs, their
         pseudonym mirrors and the hidden aliases its body minted
         (`local._s_c` for `customer_id as c`) are no longer concepts here, so
         no later statement reads the old rows, and no planner spelling of a
-        shared value resolves to a column no body declares. The new
-        definition's concepts are pending at this point, not durable."""
+        shared value resolves to a column no body declares. A redefinition
+        retires before its body hydrates; `keep` holds the resolution markers
+        its parse already set."""
         prefix = rowset_alias_prefix(name)
         retired: set[str] = set()
         with self.concepts.without_overlays():
@@ -1285,13 +1287,39 @@ class Environment:
                 content = self.concepts.data.get(lineage.content.address)
                 if content is not None and content.name.startswith(prefix):
                     retired.add(content.address)
+            stale_rowsets = self._retire_readers(retired) - {name}
             for address in retired:
                 if address in self.concepts.data:
                     self.remove_concept(address)
                 self.alias_origin_lookup.pop(address, None)
+                if address in (keep or set()):
+                    continue
                 self.concepts.rowset_alias_outputs.discard(address)
                 self.concepts.rowset_join_key_leaks.discard(address)
         self.named_statements.pop(name, None)
+        for stale in sorted(stale_rowsets):
+            if stale in self.named_statements:
+                self.retire_rowset(stale)
+
+    def _retire_readers(self, retired: set[str]) -> set[str]:
+        """Grow `retired` with every concept that reads one, transitively: a
+        value over the old rows (`max(r.v1) by * as p0`) would otherwise
+        outlive them, unbuildable or silently rebound to the new body. Returns
+        the rowsets an output of which reads one: built on the old rows, each
+        is retired whole."""
+        rowsets: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for address, concept in self.concepts.all_items():
+                if address in retired or not _reads_any(concept, retired):
+                    continue
+                if isinstance(concept.lineage, RowsetItem):
+                    rowsets.add(concept.lineage.rowset.name)
+                    continue
+                retired |= {address, *concept.pseudonyms}
+                changed = True
+        return rowsets
 
     @staticmethod
     def merge_to_join(
@@ -2132,3 +2160,12 @@ class LazyEnvironment(Environment):
         if not self.loaded:
             self._load()
         return super().__getattribute__(name)
+
+
+def _reads_any(concept: Concept, addresses: set[str]) -> bool:
+    if concept.keys and not concept.keys.isdisjoint(addresses):
+        return True
+    lineage = concept.lineage
+    return isinstance(lineage, ConceptArgs) and any(
+        arg.address in addresses for arg in lineage.concept_arguments
+    )

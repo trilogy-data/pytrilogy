@@ -478,6 +478,7 @@ class RowsetStatementPlan(StatementPlanBase):
     output: RowsetDerivationStatement | None = None
     rowset_name: str | None = None
     forward_addresses: list[str] = field(default_factory=list)
+    markers: set[str] = field(default_factory=set)
 
     def _literal_rowset_address(self, literal: SyntaxNode, namespace: str) -> str:
         source_address = extract_concept_name_from_literal(literal, namespace)
@@ -524,6 +525,7 @@ class RowsetStatementPlan(StatementPlanBase):
                     rowset_address.split(".", 1)[0]
                 )
                 hydrator.environment.concepts.rowset_alias_outputs.add(rowset_address)
+                self.markers.add(rowset_address)
             return
         all_literals = find_concept_literals(self.syntax)
         join_literals = find_join_clause_literals(self.syntax)
@@ -542,6 +544,7 @@ class RowsetStatementPlan(StatementPlanBase):
         hydrator.environment.concepts.rowset_join_key_leaks.update(
             join_addrs - nonjoin_addrs
         )
+        self.markers |= join_addrs - nonjoin_addrs
         for literal in all_literals:
             source_address = extract_concept_name_from_literal(literal, namespace)
             source_ns, _, source_name = source_address.rpartition(".")
@@ -565,6 +568,7 @@ class RowsetStatementPlan(StatementPlanBase):
                 rowset_address.split(".", 1)[0]
             )
             hydrator.environment.concepts.rowset_alias_outputs.add(rowset_address)
+            self.markers.add(rowset_address)
 
     def bind(self, hydrator: NativeHydrator) -> None:
         # Forward references inside a rowset derive clause (e.g. coalesce(level0.qoh1, ...))
@@ -588,6 +592,10 @@ class RowsetStatementPlan(StatementPlanBase):
             self.forward_addresses.append(address)
 
     def hydrate(self, hydrator: NativeHydrator) -> None:
+        # a redefinition's body must not read the rows it replaces
+        environment = hydrator.environment
+        if self.rowset_name in environment.named_statements:
+            environment.retire_rowset(self.rowset_name, self.markers)
         with hydrator.symbol_table.rowset_scope(self.forward_addresses):
             self.output = hydrator.hydrate_rule(self.syntax)
 
