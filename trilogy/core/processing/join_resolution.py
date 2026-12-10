@@ -4082,8 +4082,6 @@ def _keeps_every_row(merge: QueryDatasource, target: str, narrowed: bool) -> boo
         return False
     joined = False
     for join, left in left_deep_joins(merge.joins):
-        if not isinstance(join, Join):
-            return False
         if target in left:
             drops = join.join_type in (JoinType.INNER, JoinType.RIGHT_OUTER)
             drops = drops and not join.matched_left
