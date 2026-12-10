@@ -161,6 +161,16 @@ Re-measured after seam 89, every carrier still fails rows alone. Seam 87's
 `_side_facts` on the plan's half and seam 88's slice on `unextended` are
 row-green, but the suite capture moves 5 and 79 dimension-chain plans
 wider, so neither is landed.
+Seam 90 moved the whole-binding test into source search: a scan binding a
+span the group reads whole is marked as it is built
+(`StrategyNode.holder_rescans`), and the merge reads its sides' holder rows
+(`holder_rows`), not their bindings. `_whole_bindings` is gone. The mark is
+the merge's alone: stamped as a region (`region_spans`) it reaches the
+resolved sources' region reads, and a rowset-pairing plan types two joins
+wider. Re-ablated after seam 89 over 4,428 tests and the dimension-chain
+laws, no carrier is free (audit, seam 90): the harvest is done, and the
+group-graph region walk (`_group_region_reads`) stays because the cover
+predicts with it before anything is built.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
