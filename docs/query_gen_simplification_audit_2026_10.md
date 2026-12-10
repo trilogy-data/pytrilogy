@@ -6830,6 +6830,92 @@ election, not the padded fallback.
         1210) are bad on `main` too.
       - Fuzzer: 540/540.
 
+90. **Source search marks a holder's re-scan; the merge reads holder rows,
+    not bindings (landed; seam 1's thirty-sixth slice, the redesign's
+    sixth).**
+    - **The premise.** Seam 89's merge extended a span its group reads where
+      a side read the holder's stamp or bound the span whole. The second
+      test is a fact about how a side was sourced, read at resolve time off
+      its partial marks. Seam 89 named the next cut as source search reading
+      the holder's node, so that a re-scan is the holder's rows by
+      construction.
+    - **Census** (`tests/core/processing`, `tests/engine`,
+      `tests/generators`; 4,451 tests). The whole-binding test decides 62
+      merges in 9 tests. Each is a scan of the holder's table
+      (`customers`, `customer_cities`) or a merge, or a GROUP_TO group's
+      node, built over one: the row stream beside a membership probe, the
+      relation region's `customers` beside the rowset handle, the twin
+      domains' aircraft. 56 other merges read a span no side holds, and
+      hold it.
+    - **The rule.** Source search marks every scan it plans under a scope
+      reading a holder span, where the scan binds that span whole
+      (`source_planning._stamp_holder_rescans`,
+      `StrategyNode.holder_rescans`). A merge reads its sides' holder rows
+      (`holder_rows`: `region_reads` and the marks under each side).
+      `_whole_bindings` is gone. The select cache is keyed on the read spans
+      too, as a cached merge's scans are shared with each copy of it.
+    - **Measured, not landed: the mark as a region stamp.** Stamping the
+      re-scan's `region_spans` (so `region_reads` finds it) is row-green, but
+      the stamp reaches the resolved sources' `region_spans` and the readers
+      above the row stream. One suite plan moves wider:
+      `test_rowset_pairs_on_the_declared_join_only`'s `subset join ...
+      where status is null` types an INNER as a FULL and another as a LEFT
+      (same CTE and join counts). So a re-scan holds the holder's rows only
+      for the merge joining it, and the mark is that merge's alone.
+    - **Measured, not landed: region reads off built nodes.** The builder
+      asks the group graph which domains a group reads
+      (`_group_region_reads`), where seam 88 reads holders off built nodes.
+      Over the census tests the node's answer is a superset (568 asks in 39
+      tests differ, every one a lone source's stamp or a reader of one).
+      Read off the node inside the build: rows green. Read off it at FINAL
+      too: 6 row failures (`test_the_row_stream_holds_a_region_its_where_scan_also_reads`,
+      `test_where_over_the_value_null_group_aggregate_keeps_padding_apart`).
+      And `_may_cover` asks the same before anything is built (the FINAL
+      cover's prediction, `_merge_sides`), so the walk cannot go: predicted
+      and built answers must agree.
+    - **Re-ablated after seam 89, each term alone** (the census tests, then
+      the dimension-chain and extension-row laws for any that pass):
+
+      | term | failures |
+      |---|---|
+      | `_whole_bindings` (before this seam) | 5 |
+      | `_declined_partials` | 6 |
+      | `carries` as plain membership | 9 |
+      | `_side_facts`' held set empty | 21 |
+      | `filtered_beside` | 9 |
+      | `fed_gate` | 3 |
+      | `_absent_witness_spans` | 0, then 8 in the laws (7 unflown-tail seeds, `test_a_witness_own_partial_binding_pads_its_region`) |
+      | `_slice_scope` | 2 |
+      | `solid_groups` | 25 |
+      | `ExtentOwnership.lookups` | 3 |
+      | the election's `relation_only` | 1 |
+      | `_unextended_join` | 54 |
+
+      No carrier is free. The census tests alone are not a gate for one:
+      `_absent_witness_spans` passes them all and fails the laws.
+    - **What is left of seam 1.** The merge now reads one thing, the holder
+      rows its sides carry. The group's half (`SpanScope.held` and `reads`)
+      is still decided before any side exists, for source search's
+      promotion and the rowset boundary's handover. The next cut is giving
+      source search the holder's node as a candidate source, so that the
+      mark is the node rather than a test on a fresh scan.
+    - **Gate.**
+      - Suite: 61,683 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests).
+      - Suite capture against `main` (`-n 2`): 56 keys moved, all known
+        noise: grain-check column order (the validation and fixed-value
+        lifecycle laws), `test_unbuilt_sources`' server port, the GCS
+        cache-bust name, `test_cli_consistency`, `test_ingest`,
+        `test_config`, `gcat`'s environment, the BigQuery temp table, the
+        Rust binary, and `test_validate_fix_types` (7 statements under
+        xdist, 8 alone on both sides). No plan moved.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
+        1210) are bad on `main` too.
+      - Fuzzer: FUZZ.
+
 ## Gate used
 
 ```
