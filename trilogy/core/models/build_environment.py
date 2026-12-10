@@ -140,9 +140,10 @@ class SpanScope:
     # plan: its row universe (spans it can pad for, families, witnessed
     # spellings)
     keyspace: Keyspace = field(default_factory=Keyspace)
-    # spans whose rows are not this scope's: a holder (a region's domain or
-    # lone source) it does not read (`ExtentOwnership.unread`), or the plan
-    # reading this one (a rowset body's reader). No merge built here extends them, and their padding and
+    # spans whose rows are not this scope's: a holder's (a region's domain or
+    # lone source) that no parent the group is built from reads
+    # (`strategy_builder._parent_reads`), or the plan reading this one (a
+    # rowset body's reader). No merge built here extends them, and their padding and
     # rows are not its own
     held: frozenset[str] = frozenset()
     # spans whose regions hold no row for this scope: nothing in the

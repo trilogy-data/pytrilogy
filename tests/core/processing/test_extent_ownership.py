@@ -8,7 +8,7 @@ and tests/engine/test_duckdb_partial_fk_field_report.
 
 from tests.engine.test_duckdb_partial_fk_field_report import MODEL
 from tests.helpers.models import PARTIAL_PROPERTY_SOURCE, TWO_FAMILIES
-from tests.helpers.planning import plan
+from tests.helpers.planning import group_scopes, plan
 from trilogy import Dialects, Environment
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 
@@ -18,15 +18,16 @@ def _ownership(model: str, query: str):
     return info, info.group_attrs[FINAL_NODE_ID].extent_ownership
 
 
-def test_every_span_is_owned_by_its_region_domain():
+def test_every_span_is_owned_by_its_region_domain(monkeypatch):
     """Each demanded region has a domain group of its own, and that domain is
-    the span's owner; every other group is told not to manufacture either
-    family, each domain not to manufacture the other's."""
-    info, ownership = _ownership(
-        MODEL,
+    the span's owner and reads every domain, as FINAL does; no other group is
+    built from a node reading a domain, so each is told not to manufacture
+    either family."""
+    query = (
         "select order_id, item_id, user_id, product_id, total_revenue,"
-        " total_quantity, total_cost;",
+        " total_quantity, total_cost;"
     )
+    info, ownership = _ownership(MODEL, query)
     assert ownership is not None
     assert ownership.held_spans == frozenset({"local.user_id", "local.product_id"})
     domains = {
@@ -38,14 +39,15 @@ def test_every_span_is_owned_by_its_region_domain():
     for owner, spans in ownership.holders.items():
         assert domains[owner] == spans
         assert spans <= set(info.group_attrs[owner].primary_members)
-        assert ownership.reads(owner, info.group_graph) == spans
 
-    others = [
-        gid for gid in info.group_attrs if gid not in domains and gid != FINAL_NODE_ID
-    ]
-    assert others
-    for gid in others:
-        assert not ownership.reads(gid, info.group_graph)
+    scopes = group_scopes(monkeypatch)
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(MODEL)
+    executor.generate_sql(query)
+    built = {gid: scope for o, gid, scope in scopes.seen if o == ownership}
+    assert set(domains) < set(built)
+    for gid, scope in built.items():
+        assert scope.held == (frozenset() if gid in domains else ownership.held_spans)
 
 
 def test_dimension_attribute_demands_its_key_span():

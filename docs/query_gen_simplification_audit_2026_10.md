@@ -382,6 +382,13 @@ election, not the padded fallback.
      no row of it (`ExtentOwnership.lookups`, read as `unextended`). The
      election is the holders alone, and `held` means one thing: another
      group holds the region's rows.
+   - **Seam 88 read the holders off the built leaves.** A lone source's node
+     is stamped with the spans it holds, as a domain's is, and a group holds
+     every holder span that neither it nor a parent node it is built from
+     carries (`region_reads`); a domain builds under the plan's scope, as
+     before. Nothing reads the group graph for extent routing any more
+     (`ExtentOwnership.reads` and `unread` are gone); the election names
+     the leaves and the built plan says who reads them.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6623,6 +6630,97 @@ election, not the padded fallback.
         `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
         newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
         1210) are bad on `main` too.
+      - Fuzzer: 540/540.
+
+88. **A group reads its holders off the nodes it is built from (landed;
+    seam 1's thirty-fourth slice, the redesign's fourth).**
+    - **The premise.** Seam 87 left the election only the holders, and a
+      group's `held` set the holders it does not read. "Read" was still a
+      group-graph walk (`ExtentOwnership.reads`: the holders at or above the
+      group), while what the redesign asks for is the holder's rows as a leaf
+      the plan reads. Seam 86 measured that a merge cannot read the holder
+      off its own sides (a holder's stamp lands when its build ends, and
+      source search reads `declined` before any node of the group exists).
+      Both objections are about a merge's sides; neither is about the
+      group's parents, which are built before the group starts.
+    - **Measured** (`tests/core/processing`, `tests/engine` and
+      `tests/generators`, 4,416 tests; each term alone).
+      - The group half of `held` (`unread`) out of each reader, the plan
+        half (a rowset body's reader) kept: join typing 28 row failures,
+        the rowset boundary handing regions over 14, source search 13,
+        `carries` 8, the merge's partial marks 6, the slice's padding test
+        0. Out of all of them at once: 111. Every reader needs it, so the
+        set stays; what can change is where it is read from.
+      - **A merge reading the holder off its sides** (held = the holders'
+        spans less the group's own and the sides' `region_spans`): 122
+        merges differ from the group read (41 aggregate, 45 basic and 36
+        ROOT groups), every one holding a span the graph said it reads. 4
+        row failures, all `test_derived_key_domain`'s membership sets: the
+        statement's row stream reads the customers domain through its
+        WHERE's probe (`up_name`), but source search re-scans `customers`
+        for it, so no side of its merge carries the domain. Not landed.
+      - **A group reading the holder off its built parents**
+        (`region_reads` of each parent node, through a parent folded into
+        it): 157 group scopes differ, 2 row failures. Both are a gate
+        counting the domain (`count(customer_id) by * > 2`), whose holder is
+        the condition's lone source: a lone source was never stamped.
+      - **The same, with the lone source's node stamped** with the spans it
+        holds (as `_build_group` stamps a domain's): 4 scopes differ, 0
+        failures. Each is a BASIC over a row stream whose built node is its
+        own scans of the gate's population: it holds the span the graph
+        said it reads, and the rows hold. (Crediting a parent with every
+        span of each holder it reads, not just the ones its node carries,
+        adds a fifth: a reader of one twin domain credited with the
+        other's span. It is not kept.)
+      - **A domain under the same rule** (it reads every holder, as FINAL
+        does): 0 row failures and 0 corpus moves, but the suite capture
+        moves 59 dimension-chain laws, each by one to three JOINs (seed 224:
+        6 to 9, seed 293: 4 to 5): a domain holding the other domains'
+        spans pairs on solid keys where the plan reads it whole. Not
+        landed; the exemption stays.
+      - `_group_region_reads` (the graph-time twin of `region_reads` the
+        cover and the merge plans read) counting lone sources too: 1 row
+        failure (`test_the_row_stream_holds_a_region_its_where_scan_also_reads`,
+        a padded target summed into the orderless customer). It stays
+        domain-only: what the merge plans predict is the domains' rows, and
+        a lone source's stamp is only the group read's.
+      - Branch coverage over `tests/core`, `tests/engine`,
+        `tests/generators`, `tests/discovery` and `tests/modeling` leaves
+        0 of 76 statements in `extent_ownership.py`, 3 of 270 in
+        `region_domains.py` and 1 of 49 in `region_reads.py` unreached:
+        nothing to harvest.
+    - **The rule.** `_build_group` stamps a lone source's node with the
+      spans `ExtentOwnership.holders` gives it, as it stamps a domain's
+      with its extent spans. `_group_span_scope` holds every holder span
+      neither the group holds nor a parent node it is built from reads
+      (`_parent_reads`, `region_reads` of each built parent, read through a
+      parent folded into it). A domain still builds under the plan's
+      scope. Deleted: `ExtentOwnership.reads` and `unread`, the group-graph
+      walk. The pins that asked the election
+      who reads a span ask the scope each group is built under instead
+      (`tests/helpers/planning.GroupScopes`).
+    - **What is left of seam 1.** The election names the leaves (a domain or
+      a lone source) and lookups; the built plan says who reads a leaf. The
+      `held` set every reader reads (join typing, source search, the
+      rowset boundary, `carries`, the merge's marks) is now derived from
+      leaves, but it is still a set: the merge-side redesign, a holder's
+      rows as a side the merge joins, is blocked by the row stream that
+      re-scans a domain's table (the 4 membership failures above). Making
+      that stream read the domain's node instead is the next cut.
+    - **Gate.**
+      - Suite: 61,646 passed (`main` 61,645: a Rust example binary built
+        mid-run turns a skip into a pass); 0 failures.
+      - Suite capture against `main`: 10 keys moved, none a plan. Three
+        are the rewritten pins, which now compile a statement; the rest are
+        the known noise (`test_unbuilt_sources`, `test_cli_consistency`,
+        the BigQuery temp table, the Rust binary).
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
+        1210) are bad on `main` too. Neither this nor the corpus saw the
+        domain variant's extra JOINs, which only the suite capture's
+        dimension-chain laws did.
       - Fuzzer: 540/540.
 
 ## Gate used

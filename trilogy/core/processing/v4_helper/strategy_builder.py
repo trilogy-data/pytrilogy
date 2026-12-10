@@ -4039,23 +4039,44 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     return dc_replace(parent, unextended=parent.unextended | absent)
 
 
+def _held_by(attrs: dict[str, GroupAttrs], gid: str) -> frozenset[str]:
+    ownership = attrs[FINAL_NODE_ID].extent_ownership
+    return ownership.holders.get(gid, frozenset()) if ownership else frozenset()
+
+
+def _parent_reads(
+    group_graph: nx.DiGraph, built: dict[str, StrategyNode], gid: str
+) -> frozenset[str]:
+    """The region spans `gid`'s built parents read (`region_reads`): the
+    holders' rows above it. A parent folded into it is read through."""
+    out: frozenset[str] = frozenset()
+    for parent in group_graph.predecessors(gid):
+        if parent in built:
+            out |= region_reads(built[parent])
+        else:
+            out |= _parent_reads(group_graph, built, parent)
+    return out
+
+
 def _group_span_scope(
     scope: SpanScope,
     ownership: ExtentOwnership,
     gid: str,
-    group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
+    parent_reads: frozenset[str],
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
-    rows and reads every domain, as its every reader sees it there; any other
-    group holds every span it does not read (`ExtentOwnership.unread`). A
-    lookup makes no row of the completions FINAL joins it onto."""
+    rows and reads every holder, as its every reader sees it there; any other
+    group holds every holder's span neither it nor a parent it is built from
+    holds the rows of (`parent_reads`). A lookup makes no row of the
+    completions FINAL joins it onto."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
+    reads = ownership.holders.get(gid, frozenset()) | parent_reads
     return dc_replace(
         scope,
-        held=scope.held | ownership.unread(gid, group_graph),
+        held=scope.held | (ownership.held_spans - reads),
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
         | ownership.lookups.get(gid, frozenset()),
@@ -9063,6 +9084,10 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             )
         # the region contract: this node's rows are the region's own
         node.region_spans = a.extent_spans
+    elif held := _held_by(attrs, gid):
+        # a lone source holds its region's rows as a domain does: its readers
+        # read them off it (`_parent_reads`)
+        node.region_spans = node.region_spans | held
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge
@@ -9487,7 +9512,13 @@ def build_strategy_node(
         # consumer-side re-sources `_parent_nodes_for` plans below.
         with under_span_scope(
             environment,
-            _group_span_scope(plan_scope, ownership, gid, group_graph, attrs),
+            _group_span_scope(
+                plan_scope,
+                ownership,
+                gid,
+                attrs,
+                _parent_reads(group_graph, built, gid),
+            ),
         ):
             node = _build_group(gid, ctx)
             if node is not None and _set_read_as_value(
