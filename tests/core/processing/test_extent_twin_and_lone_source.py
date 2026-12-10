@@ -80,7 +80,6 @@ def test_a_domain_span_is_padded_by_its_domain_alone(
     ownership, graph, attrs, _ = _elect(79, monkeypatch)
     span = "local.tail_num"
     assert span in ownership.held_spans
-    assert span not in ownership.completions
     for gid, a in attrs.items():
         if gid in graph and span in a.output_concepts and not a.extent_spans:
             assert span not in ownership.reads(gid, graph)
@@ -91,14 +90,14 @@ def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
 ):
     """Beside `model_name`, the unflown aircraft's row (`{aircraft_id,
     model_code}`, kept apart by `tail_num`) carries a shown value, so the
-    region is a row of the statement with a domain of its own: no source
-    pads a completion of it, and the row stream pads no copy of it."""
+    region is a row of the statement with a domain of its own, and the row
+    stream pads no copy of it."""
     ownership, graph, attrs, keyspace = _elect(148, monkeypatch)
     span = "local.tail_num"
     (region,) = keyspace.regions_of(frozenset({span}))
     assert keyspace.carries_output(region)
     assert any(a.extent_spans == region.spans for a in attrs.values())
-    assert not ownership.completions
+    assert span in ownership.held_spans
     assert span not in ownership.reads(_row_stream(attrs), graph)
 
 

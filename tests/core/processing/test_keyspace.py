@@ -291,7 +291,7 @@ def test_election_routes_the_spans_the_keyspace_demands():
         " total_quantity, total_cost;",
     )
     ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
-    assert ownership.spans == info.keyspace.output_demanded_spans
+    assert ownership.held_spans == info.keyspace.output_demanded_spans
 
 
 def test_span_no_read_source_binds_is_not_routed():
@@ -299,7 +299,7 @@ def test_span_no_read_source_binds_is_not_routed():
     somewhere in the model demands nothing of this statement."""
     info, _ = plan(TWO_FAMILIES, "select user_id, state;")
     assert len(info.keyspace.regions) == 1
-    assert info.group_attrs[FINAL_NODE_ID].extent_ownership.spans == frozenset()
+    assert info.group_attrs[FINAL_NODE_ID].extent_ownership.held_spans == frozenset()
 
 
 _GRAINLESS_DIMENSION = """

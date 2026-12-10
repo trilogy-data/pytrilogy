@@ -104,8 +104,10 @@ def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
         (2, 3, "ny", "acme", 3.0),
         (3, None, "wa", None, None),
     ]
-    (ownership, attrs), *_ = [(o, a) for o, a in spy.seen if "r.user_id" in o.spans]
-    assert not ownership.completions
+    (ownership, attrs), *_ = [
+        (o, a) for o, a in spy.seen if "r.user_id" in o.held_spans
+    ]
+    assert not ownership.lookups
     (rowset,), (stream,) = (
         ownership.holders_of("r.user_id"),
         ownership.holders_of("local.user_id"),
