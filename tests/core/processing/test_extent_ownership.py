@@ -28,7 +28,7 @@ def test_every_span_is_owned_by_its_region_domain():
         " total_quantity, total_cost;",
     )
     assert ownership is not None
-    assert ownership.spans == frozenset({"local.user_id", "local.product_id"})
+    assert ownership.held_spans == frozenset({"local.user_id", "local.product_id"})
     domains = {
         gid: attrs.extent_spans
         for gid, attrs in info.group_attrs.items()
@@ -63,7 +63,7 @@ def test_span_nobody_projects_is_not_demanded():
     assert info.keyspace.output_demanded_spans == frozenset()
     ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
     assert ownership is not None
-    assert ownership.spans == frozenset()
+    assert ownership.held_spans == frozenset()
 
 
 def test_span_reached_only_through_joins_is_owned_by_its_domain():
@@ -71,21 +71,23 @@ def test_span_reached_only_through_joins_is_owned_by_its_domain():
     region domains carry the keys as hidden members and own the spans."""
     info, ownership = _ownership(TWO_FAMILIES, "select state, brand;")
     assert ownership is not None
-    assert ownership.spans == frozenset({"local.user_id", "local.product_id"})
+    assert ownership.held_spans == frozenset({"local.user_id", "local.product_id"})
     for owner, spans in ownership.holders.items():
         assert info.group_attrs[owner].extent_spans == spans
         assert spans <= set(info.group_attrs[owner].carried_keys)
 
 
-def test_a_base_region_completion_is_padded_by_its_sources():
+def test_a_base_region_completion_is_held_by_no_group():
     """`returns` completes `lines` on the base region alone: each line is a
-    row of `lines`, so the span is elected like any other, each source pads
-    its own copy, and every line shows once (seams 71, 83)."""
+    row of `lines`, so whatever pads the span holds every member. No group
+    holds it, each source pads its own copy, and every line shows once
+    (seams 71, 83, 87)."""
     query = "select order_id, item_id, ret_order;"
     info, ownership = _ownership(PARTIAL_PROPERTY_SOURCE, query)
     assert ownership is not None
     (base,) = info.keyspace.regions
-    assert base.live_completes == ownership.completions.keys()
+    assert base.live_completes
+    assert not ownership.held_spans & base.live_completes
     env = Environment()
     env.parse(PARTIAL_PROPERTY_SOURCE)
     executor = Dialects.DUCK_DB.default_executor(environment=env)

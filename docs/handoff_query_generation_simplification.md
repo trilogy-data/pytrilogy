@@ -141,6 +141,14 @@ below the source re-scans its table). `padded_elsewhere` and the scope's
 `holders`, `reads` and `holds` are gone; the scope holds one set, `held`
 (`ExtentOwnership.unread`). Domains sharing a span each hold it, which takes
 one dimension-chain plan down two joins.
+Seam 87 took completions out of the election: a completion's rows are a
+complete source's, so whatever pads one holds every member, and no group
+holds its span. A lookup FINAL joins onto a source's rows still does not
+complete it: the election names its completion-kept spans
+(`ExtentOwnership.lookups`) and its scope reads them as `unextended`, so
+`held` is only another group's region rows. `ExtentOwnership.completions`,
+`_row_sources`, `_without_completion_lookups`, the scan rule and
+`ROW_SOURCES` are gone. No plan moved.
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a

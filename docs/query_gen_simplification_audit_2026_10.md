@@ -376,6 +376,12 @@ election, not the padded fallback.
      reads only the copy it pads. The election routes no held set
      (`padded_elsewhere` is gone), and the scope keeps one: `held`. Domains
      sharing a span each hold it.
+   - **Seam 87 took completions out of the election.** A completion's rows
+     are a complete source's, so whatever pads one holds every member, and
+     no group holds its span. A lookup FINAL joins onto a source's rows makes
+     no row of it (`ExtentOwnership.lookups`, read as `unextended`). The
+     election is the holders alone, and `held` means one thing: another
+     group holds the region's rows.
 2. **Plan-time narrowing (first half landed; no per-side origin node
    needed).** The estimate was about 520 lines of `value_set_join_upgrade.py`
    plus `scoped_partial_derived` and the `JoinScope` registries, gated on a
@@ -6546,6 +6552,77 @@ election, not the padded fallback.
         `rowsets`, seeds 0 to 3,000, both models): no query newly wrong,
         raising or invalid, 0 more joins, 0 more scans; the joins family
         2 CTEs fewer.
+      - Fuzzer: 540/540.
+
+87. **A completion has no holder; a lookup makes no row of one (landed;
+    seam 1's thirty-third slice, the redesign's third).**
+    - **The premise.** Seam 86 left the election's two completion terms:
+      the sources padding a completion's copies (`_row_sources`, with a
+      scan reading only the copy it pads) and the lookups no source of one
+      (`_without_completion_lookups`). Both fed one set, the spans a group
+      held because it read no source.
+    - **Re-measured after seam 86** (`tests/core/processing`,
+      `tests/engine` and `tests/generators`, 4,430 tests; each term alone;
+      14 control failures are credential-bound).
+      - `JoinFacts.held_keys`: 45 failures (356 at seam 84).
+        `_side_facts`' held-span exclusion: 21. `SpanScope.carries` on held
+        spans: 9. `_side_facts`' nullable clearing: rows green, as at seam
+        84 (whose 12 moved plans keep it). `_without_completion_lookups`:
+        3. `_row_sources` (every exposer a source): 3. The scan rule (a
+        scan reading every copy above it): 1, the lookup's plan pin.
+      - **Completions out of the election** (no group holds a completion
+        span): 6 failures, 5 of them pins on the election's own shape. The
+        sixth is `test_a_lookup_does_not_own_a_completion_kept_span`'s plan
+        pin: the customers peel below the gate's aggregate completes
+        `notes` against `customers` again (a CTE and a join). Rows green.
+      - With completions out and each lookup holding the completion-kept
+        spans it exposes, every row and plan pin is green, and the carriers
+        above re-ablate to the same failures: completions fed none of them.
+      - The lookup's spans as `unextended` instead of `held`: 0 failures.
+        A lookup's scope then holds nothing, and `held` is only a holder's
+        region rows (or the rowset body's reader's).
+      - **`_side_facts` reads only the plan's held set** (the rowset body's
+        reader, not the group's unread holders): 0 failures. A side built
+        under a span its group holds never pads it nor stamps a holder of
+        it, so the group half of the exclusion and the nullable clearing is
+        a no-op. `JoinFacts.held_keys` needs both halves (the plan half
+        alone: 28 failures; the group half alone: 21). Not landed: splitting
+        the scope's set adds a field and deletes nothing.
+    - **The rule.** A completion's rows are a complete source's, so whatever
+      pads it holds every member, and no group holds its span.
+      `ExtentOwnership` is `holders` and `lookups`: each lookup (a ROOT
+      group only FINAL reads) to the completion-kept spans it exposes, which
+      its scope reads as `unextended` (FINAL joins its partial source onto
+      rows that already hold every member). `ExtentOwnership.unread` is the
+      holders' spans a group does not read.
+      Deleted: `ExtentOwnership.completions` and `spans`, `_row_sources`,
+      `_without_completion_lookups`, `_has_own_rows`, the `scans` argument
+      of `reads`/`unread` and `ROW_SOURCES`. A span only lookups expose is
+      marked on them too: seam 81 measured that holding it moves no plan,
+      and a capture of that alone against this slice moves none.
+    - **What is left of seam 1.** The election is the holders, a group's
+      `held` set is the holders it does not read, and completions take no
+      part. What still reads the held rows as a set is the merge-side
+      plumbing (`JoinFacts.held_keys`, `_side_facts`' exclusion, `carries`),
+      every term of which fails rows alone, all of them on a region with
+      rows of its own or a rowset body. The redesign's remaining step is a
+      holder's rows as a leaf the merge joins rather than a set its sides
+      are checked against.
+    - **Gate.**
+      - Suite: 61,645 passed, as on `main`; the 17 failures are `main`'s
+        credential-bound BigQuery, Snowflake and GCS tests.
+      - Suite capture against `main` (`-n 4`): 63 keys moved, all in the
+        known noise files bar `test_derived_key_domain` (one
+        materialization-invariance case, CTEs 4 to 3). Re-captured
+        single-process on both trees, that file moves nothing and
+        `test_unbuilt_sources` moves only a server port. No plan moves.
+        The lookup rule without the other-exposer clause, captured against
+        the slice with it: 19 keys, all noise.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
+        1210) are bad on `main` too.
       - Fuzzer: 540/540.
 
 ## Gate used

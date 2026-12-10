@@ -59,21 +59,23 @@ Extent routing is now a decision, taken once, before any node is built.
    A span kept only by a completion (`Keyspace.completion_kept_spans`:
    `notes` beside `customers`), or by a base-region completion (`returns`
    beside `lines`), has no rows of its own: every row is the complete
-   source's, which each source joins its partial one onto. Each **source**
-   (a scan or rowset boundary exposing it, `_row_sources`) pads its own
-   copy, alone (`ExtentOwnership.completions`), and every group reading the
-   copies pairs on solid keys: each copy holds every member, so nothing is
-   lost and nothing is padded twice. Seams 66 to 82 owned these where the
-   copies met (a sink, which padded with its feeders); seam 83 measured that
-   the meet decides no row and no plan size.
-   A **lookup** (a ROOT group only FINAL reads) is not a source of a span
-   kept only by a completion. Owning one would complete the lookup's
-   partial source against the complete one, a CTE and a join, where FINAL
-   can join the partial source onto rows that already hold every member. A
-   span only lookups expose is not elected (seam 81 of the audit: holding it
-   from every group moved no plan once a declined span read as a full
-   binding). The exclusion is for completion-kept spans alone: a region with
-   rows of its own still needs its lookup to pad (seam 57 of the audit).
+   source's, which whatever pads it joins its partial one onto. Every copy
+   holds every member, so nothing is lost and nothing is padded twice
+   whoever pads, and **no group holds the span** (seam 87). Seams 66 to 82
+   owned these where the copies met (a sink, which padded with its
+   feeders); seam 83 had each source (a scan or rowset boundary exposing
+   it) pad its own copy and every other group hold it, and seam 86 let a
+   source's readers read the copy. Seam 87 measured that none of it decides
+   a row or a plan: a completion has no holder.
+   A **lookup** (a ROOT group only FINAL reads) does not complete a
+   completion-kept span it exposes. Doing so would complete the
+   lookup's partial source against the complete one, a CTE and a join,
+   where FINAL can join the partial source onto rows that already hold every
+   member. The election names those spans per lookup
+   (`ExtentOwnership.lookups`), and the lookup's scope reads them as
+   `SpanScope.unextended`: no row of them is its to make. The rule is for
+   completion-kept spans alone: a region with rows of its own still needs
+   its lookup to pad (seam 57 of the audit).
 3. **Who may pad.** That depends on the span's kind. A **holder** (a
    region domain, or a leaf) has the region's rows, so the holder and its
    readers pad: its rows flow down to them. A holder is a leaf the plan
@@ -81,13 +83,9 @@ Extent routing is now a decision, taken once, before any node is built.
    group to its spans, and a group reads the holders at or above it (seam
    85 of the audit). Domains sharing a span (`{tail_num}` and `{model_code,
    tail_num}`) each hold it, so a group reading either reads it (seam 86).
-   A completion's **sources** pad their own copies, and a group reading a
-   source reads its copy, as a holder's readers do (seam 86). A scan
-   reads only the copy it pads itself: one a source feeds (a dimension
-   peel off an aggregate over the source) re-scans its table, and
-   extending there would complete a second copy against the complete
-   source. Every other group is **extent-free** for that span: it holds
-   it (`SpanScope.held`, `ExtentOwnership.unread`).
+   Every other group is **extent-free** for the holder's span: it holds it
+   (`SpanScope.held`, `ExtentOwnership.unread`). A completion has no
+   holder, so any group may pad it, bar a lookup (above).
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and

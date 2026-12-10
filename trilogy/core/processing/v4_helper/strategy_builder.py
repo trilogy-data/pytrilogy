@@ -133,7 +133,6 @@ from .constants import (
     NESTED_DEPTHS,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
-    ROW_SOURCES,
     DepthLabel,
     EdgeKind,
 )
@@ -4049,15 +4048,17 @@ def _group_span_scope(
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every domain, as its every reader sees it there; any other
-    group holds every span it does not read (`ExtentOwnership.reads`)."""
+    group holds every span it does not read (`ExtentOwnership.unread`). A
+    lookup makes no row of the completions FINAL joins it onto."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
     return dc_replace(
         scope,
-        held=scope.held
-        | ownership.unread(gid, group_graph, group.derivation in ROW_SOURCES),
-        unextended=scope.unextended | absent_spans(group, scope.keyspace),
+        held=scope.held | ownership.unread(gid, group_graph),
+        unextended=scope.unextended
+        | absent_spans(group, scope.keyspace)
+        | ownership.lookups.get(gid, frozenset()),
     )
 
 
