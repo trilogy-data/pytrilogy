@@ -448,7 +448,10 @@ def test_named_file_args_are_flags_after_positionals(monkeypatch, backend):
     [
         ("(mode := 'x', 'a')", "cannot follow a named one"),
         ("(source := 'x')", "shadow the contract's own --source"),
-        ("(id)", "cannot bind column `id`"),
+        ("(id)", "`id` is not a constant or parameter. A program runs before"),
+        ("(nope)", "`nope` is not a constant or parameter"),
+        ("(other)", "`other` is not a constant or parameter"),
+        ("(many)", r"its value \[1, 2\] is not a single string"),
     ],
 )
 def test_invalid_file_args_are_rejected(args: str, match: str):
@@ -457,8 +460,64 @@ def test_invalid_file_args_are_rejected(args: str, match: str):
     executor = python_source_executor()
     with pytest.raises(HydrationError, match=match):
         executor.parse_text(
-            f"key id int;\ndatasource d (id: id) grain (id) file `./fib.py`{args};"
+            "key id int;\nkey other int;\nconst many <- [1, 2];\n"
+            f"datasource d (id: id) grain (id) file `./fib.py`{args};"
         )
+
+
+def constant_args_executor(**parameters) -> Executor:
+    executor = python_source_executor()
+    executor.environment.set_parameters(**parameters)
+    executor.parse_text(
+        "param region string;\nparam start date default '2024-01-02';\n"
+        "const tier <- 3;\nkey id int;\n"
+        "datasource d (id: id) grain (id) "
+        "file `./fib.py`(region, 'x', tier, start := start);"
+    )
+    return executor
+
+
+def test_constant_and_parameter_file_args_pass_their_values():
+    address = (
+        constant_args_executor(region="USBEL").environment.datasources["d"].address
+    )
+    assert address.static_args == ("USBEL", "x", "3", "--start", "2024-01-02")
+
+
+def test_parameter_file_args_name_the_asset_not_the_value():
+    from trilogy.core.fingerprint import _address_token
+
+    belfast = constant_args_executor(region="USBEL").environment.datasources["d"]
+    boston = constant_args_executor(region="USBOS").environment.datasources["d"]
+    assert belfast.address.static_args != boston.address.static_args
+    assert belfast.safe_address == boston.safe_address
+    assert belfast.safe_address.endswith(" | '{region}' x '{tier}' --start '{start}'")
+    assert _address_token(belfast.address) == _address_token(boston.address)
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_constant_file_args_render_by_name(monkeypatch, backend: ParserBackend):
+    from trilogy.parsing.render import Renderer
+
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    datasource = constant_args_executor(region="USBEL").environment.datasources["d"]
+    assert (
+        Renderer()
+        .to_string(datasource)
+        .endswith("(region, 'x', tier, start := start);")
+    )
+
+
+def test_a_parameter_reaches_a_program():
+    executor = python_source_executor()
+    executor.environment.set_parameters(region="USBEL")
+    executor.parse_text(
+        "param region string;\nkey city string;\n"
+        "datasource cities (city: city) grain (city) "
+        "file `./static_args_source.py#cities`(region);"
+    )
+    rows = executor.execute_text("select city;")[-1].fetchall()
+    assert rows == [("USBEL",)]
 
 
 def test_file_args_on_a_data_file_are_rejected():

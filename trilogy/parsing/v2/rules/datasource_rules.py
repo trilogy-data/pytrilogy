@@ -4,6 +4,8 @@ import copy
 import re
 import sys
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,6 @@ from trilogy.core.enums import (
     AddressType,
     DatasourceState,
     Derivation,
-    FunctionType,
     Granularity,
     Modifier,
     Purpose,
@@ -48,6 +49,7 @@ from trilogy.core.models.datasource import (
     validate_storage,
 )
 from trilogy.parsing.helpers import comment_body
+from trilogy.parsing.v2.rules.token_rules import is_constant, named_concept
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,
     NodeHydrator,
@@ -350,19 +352,76 @@ def _address_argument(node: SyntaxElement, hydrate: HydrateFunction) -> AddressA
     return AddressArgument(value=hydrate(value), name=name)
 
 
-def _validate_address_arguments(
-    node: SyntaxNode, name: str, addr: Address, columns: list[ColumnAssignment]
+def _resolve_address_arguments(
+    node: SyntaxNode,
+    context: RuleContext,
+    name: str,
+    addr: Address,
+    columns: list[ColumnAssignment],
 ) -> None:
+    """Resolve each bare name an address passes: a column of the datasource
+    (a table function's input, pinned by each query) or a constant or
+    parameter (passed by value). A program runs before any query is known,
+    so it takes no column."""
     concrete = {c.alias for c in columns if isinstance(c.alias, str)}
-    for column in addr.bound_columns:
-        if column not in concrete:
+    if addr.arguments is not None:
+        addr.arguments = [
+            _resolve_argument(node, context, name, addr, a, concrete)
+            for a in addr.arguments
+        ]
+    addr.script_args = [
+        _resolve_argument(node, context, name, addr, a, set()) for a in addr.script_args
+    ]
+
+
+_ARGUMENT_TYPES = (str, int, float, bool, Decimal, date, datetime)
+
+
+def _resolve_argument(
+    node: SyntaxNode,
+    context: RuleContext,
+    name: str,
+    addr: Address,
+    arg: AddressArgument,
+    columns: set[str],
+) -> AddressArgument:
+    if not arg.bound:
+        return arg
+    ref = str(arg.value)
+    passes = f"Datasource '{name}' passes `{ref}` to {addr.location}"
+    concept = named_concept(ref, context)
+    constant = concept is not None and is_constant(concept)
+    if ref in columns:
+        if constant:
             raise fail(
                 node,
-                f"Datasource '{name}' passes `{column}` to {addr.location}, but"
-                f" `{column}` is not one of its columns. A bare name in a table"
-                " function address binds a column the query must filter with"
-                " `= <literal>`; quote it to pass a string.",
+                f"{passes}, which is both one of its columns and a constant."
+                " Rename one.",
             )
+        return arg
+    if constant:
+        assert concept is not None and isinstance(concept.lineage, Function)
+        value = concept.lineage.arguments[0]
+        if not isinstance(value, _ARGUMENT_TYPES):
+            raise fail(
+                node,
+                f"{passes}, but its value {value!r} is not a single string,"
+                " number, boolean, date or datetime.",
+            )
+        return AddressArgument(value=value, name=arg.name, reference=ref)
+    if addr.arguments is None:
+        raise fail(
+            node,
+            f"{passes}, but `{ref}` is not a constant or parameter. A program"
+            " runs before any query, so it takes literals, constants and"
+            " parameters; quote it to pass a string.",
+        )
+    raise fail(
+        node,
+        f"{passes}, but `{ref}` is neither one of its columns nor a constant"
+        " or parameter. A bare column name is an input the query must filter"
+        " with `= <value>`; quote it to pass a string.",
+    )
 
 
 def query_node(
@@ -396,11 +455,6 @@ def _script_arguments(
     arguments = [_address_argument(a, hydrate) for a in node.children]
     named = False
     for arg in arguments:
-        if arg.bound:
-            raise fail(
-                node,
-                f"A program cannot bind column `{arg.value}`; quote it to pass a string",
-            )
         if arg.name in _CONTRACT_FLAGS:
             raise fail(
                 node,
@@ -424,18 +478,15 @@ def file_const_ref_node(
 def _resolve_const_paths(
     node: SyntaxNode, context: RuleContext, name: str
 ) -> list[str]:
-    lookup = f"{DEFAULT_NAMESPACE}.{name}" if "." not in name else name
-    concept = context.environment.concepts.get(lookup)
+    concept = named_concept(name, context)
     if concept is None:
         raise fail(node, f"Unknown reference '{name}' in file — not defined.")
-    if (
-        not isinstance(concept.lineage, Function)
-        or concept.lineage.operator != FunctionType.CONSTANT
-    ):
+    if not is_constant(concept):
         raise fail(
             node,
             f"'{name}' in file must reference a constant, not {concept.purpose}.",
         )
+    assert isinstance(concept.lineage, Function)
     value = concept.lineage.arguments[0]
     if isinstance(value, (list, tuple, ListWrapper)):
         paths = [str(v) for v in value]
@@ -1126,8 +1177,7 @@ def datasource_node(
 
     if where is not None:
         _validate_where_against_columns(node, context, name, where, columns)
-    if addr.is_table_function:
-        _validate_address_arguments(node, name, addr, columns)
+    _resolve_address_arguments(node, context, name, addr, columns)
     if assertions:
         _validate_assertions(node, context, name, assertions, columns)
     if order_by is not None:

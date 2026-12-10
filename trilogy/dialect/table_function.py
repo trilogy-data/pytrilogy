@@ -2,8 +2,8 @@
 
 ``address fn(latitude, longitude)`` declares that each scan of the datasource
 is one call, and that ``latitude`` and ``longitude`` are inputs rather than
-outputs: the query must pin each with ``= <literal>``. That literal becomes
-the call's argument and is projected back as the column, so the planner's own
+outputs: the query must pin each with ``= <literal>`` or ``= <constant>`` (a
+constant or parameter). That value becomes the call's argument and is projected back as the column, so the planner's own
 WHERE (which is kept) holds trivially and the concept stays joinable.
 """
 
@@ -20,6 +20,7 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConditional,
     BuildDatasource,
+    BuildParamaterizedConceptReference,
     BuildParenthetical,
 )
 from trilogy.core.models.datasource import Address
@@ -41,8 +42,16 @@ def _and_atoms(condition: Any) -> list[Any]:
     return [condition]
 
 
+def _constant_value(value: Any) -> Any:
+    """A constant or parameter's value; anything else as it is."""
+    if isinstance(value, BuildParamaterizedConceptReference):
+        return value.value
+    return value
+
+
 def pinned_values(condition: Any, datasource: BuildDatasource) -> dict[str, list[Any]]:
-    """Datasource column -> the literals ``column = literal`` atoms pin it to."""
+    """Datasource column -> the values ``column = literal`` (or constant)
+    atoms pin it to."""
     pinned: dict[str, list[Any]] = defaultdict(list)
     if condition is None:
         return pinned
@@ -52,6 +61,7 @@ def pinned_values(condition: Any, datasource: BuildDatasource) -> dict[str, list
         ):
             continue
         for side, value in ((atom.left, atom.right), (atom.right, atom.left)):
+            value = _constant_value(value)
             if not isinstance(side, BuildConcept) or _literal(value) is None:
                 continue
             column = _column_for(datasource, side)
@@ -106,6 +116,6 @@ def _message(
         )
     return (
         f"{name} is the table function {address.location}, which needs"
-        f" `{concept}` as an argument. Add a `where {concept} = <literal>`"
+        f" `{concept}` as an argument. Add a `where {concept} = <value>`"
         " filter to the query."
     )

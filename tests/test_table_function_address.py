@@ -93,7 +93,9 @@ def test_arguments_survive_a_render_round_trip(monkeypatch, backend: ParserBacke
 @pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
 def test_bound_name_must_be_a_column(monkeypatch, backend: ParserBackend):
     monkeypatch.setattr(CONFIG, "parser_backend", backend)
-    with pytest.raises(HydrationError, match="`lat` is not one of its columns"):
+    with pytest.raises(
+        HydrationError, match="`lat` is neither one of its columns nor a constant"
+    ):
         Environment().parse(
             "key latitude float; datasource g (latitude) grain (latitude)"
             " address fn(lat);"
@@ -144,7 +146,7 @@ def test_joins_on_bound_columns(executor: Executor):
 def test_missing_pin(executor: Executor, where: str):
     with pytest.raises(
         MissingSourceArgumentException,
-        match=r"needs `longitude` as an argument\. Add a `where longitude = <literal>`",
+        match=r"needs `longitude` as an argument\. Add a `where longitude = <value>`",
     ):
         executor.generate_sql(f"where {where} select day, temp;")
 
@@ -179,7 +181,7 @@ def test_literal_only_arguments_render_bare_call(executor: Executor):
 def test_namespaced_concept_in_message(executor: Executor):
     executor.environment.parse(MODEL, namespace="w")
     with pytest.raises(
-        MissingSourceArgumentException, match="Add a `where w.longitude = <literal>`"
+        MissingSourceArgumentException, match="Add a `where w.longitude = <value>`"
     ):
         executor.generate_sql("where w.latitude = 1.5 select w.day;")
 
@@ -198,3 +200,94 @@ def test_plain_cte_reads_its_base_datasource(executor: Executor, monkeypatch):
     init = {f.name for f in fields(CTE) if f.init}
     plain = CTE(**{f.name: v for f, v in field_values(cte) if f.name in init})
     assert '"forecast_fn"(1.5, 2.5' in original(cte.source_address, plain)
+
+
+CONSTANT_MODEL = """
+param unit string default 'c';
+const here <- 1.5;
+key latitude float;
+key longitude float;
+key day int;
+property <latitude, longitude, day>.temp float;
+
+datasource forecast (latitude, longitude, day, temp)
+grain (latitude, longitude, day)
+address forecast_fn(latitude, longitude, unit := unit);
+"""
+
+
+def constant_executor(**parameters) -> Executor:
+    ex = Dialects.DUCK_DB.default_executor(environment=Environment())
+    ex.environment.set_parameters(**parameters)
+    ex.execute_raw_sql(SETUP)
+    ex.parse_text(CONSTANT_MODEL)
+    return ex
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_parameter_argument_passes_its_value(monkeypatch, backend: ParserBackend):
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    query = (
+        "where latitude = 1.5 and longitude = 2.5 select day, temp order by day asc;"
+    )
+    celsius = constant_executor()
+    assert "unit := 'c'" in celsius.generate_sql(query)[-1]
+    assert rows(celsius, query) == [(0, 15), (1, 16), (2, 17)]
+    assert rows(constant_executor(unit="f"), query) == [(0, 1015), (1, 1016), (2, 1017)]
+
+
+@pytest.mark.parametrize(
+    "where", ["latitude = here", "here = latitude", "latitude = here and here = 1.5"]
+)
+def test_constant_pins_a_bound_column(where: str):
+    assert rows(
+        constant_executor(),
+        f"where {where} and longitude = 2.5 select day, temp order by day asc;",
+    ) == [(0, 15), (1, 16), (2, 17)]
+
+
+@pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
+def test_constant_argument_renders_by_name(monkeypatch, backend: ParserBackend):
+    from trilogy.parsing.render import Renderer
+
+    monkeypatch.setattr(CONFIG, "parser_backend", backend)
+    env = constant_executor().environment
+    rendered = Renderer().to_string(env.datasources["forecast"])
+    assert rendered.endswith("forecast_fn(latitude, longitude, unit := unit);")
+    reparsed = Environment()
+    reparsed.parse(CONSTANT_MODEL.split("datasource")[0] + rendered)
+    assert (
+        reparsed.datasources["forecast"].address.arguments
+        == env.datasources["forecast"].address.arguments
+    )
+
+
+@pytest.mark.parametrize(
+    "model, match",
+    [
+        (
+            (
+                "const latitude <- 1.5; key day int;"
+                " datasource g (latitude, day) grain (day) address fn(latitude);"
+            ),
+            "both one of its columns and a constant",
+        ),
+        (
+            (
+                "const many <- [1, 2]; key day int;"
+                " datasource g (day) grain (day) address fn(many);"
+            ),
+            r"its value \[1, 2\] is not a single string",
+        ),
+        (
+            (
+                "key other int; key day int;"
+                " datasource g (day) grain (day) address fn(other);"
+            ),
+            "`other` is neither one of its columns nor a constant",
+        ),
+    ],
+)
+def test_invalid_bare_name_arguments(model: str, match: str):
+    with pytest.raises(HydrationError, match=match):
+        Environment().parse(model)

@@ -954,7 +954,9 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: AddressArgument):
-        if arg.bound or isinstance(arg.value, bool):
+        if arg.reference is not None:
+            value = arg.reference
+        elif arg.bound or isinstance(arg.value, bool):
             value = Address.argument_token(arg.value)
         else:
             value = self.to_string(arg.value)

@@ -2612,6 +2612,7 @@ class BaseDialect:
             | list
             | bool
             | float
+            | Decimal
             | date
             | datetime
             | DataType
