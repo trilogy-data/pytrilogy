@@ -3988,6 +3988,48 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'linden'` past the aggregates (31656). More in
     `docs/handoff_formalization_next.md` area 4c.
 
+- **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
+  every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept
+  seeds 0-140,000 (280,000 queries, base and summary models): @FIXED@ queries
+  that were wrong on main are right, and none that were right broke. Main
+  holds @MAINBAD@ failing queries in that range (13 raise), the branch @NEWBAD@
+  (@NEWRAISE@ raise).
+  - A `union` member keeps its own address when the grain pin asks whether the
+    select keys fix a WHERE's reads (`Rowsets.null_absorbing_where_reads_padded_rows`):
+    `t.tree_id -> t.species` fixes `r.tree_form` on `r`'s rows only, so
+    `not (sum(r.v1) by r.tree_form = 5)` was evaluated on `r`'s rows and the
+    row of `t` alone dropped (5000). A query `subset` join pads its subset side
+    the same way (`DomainGraph.padded_members`,
+    `Rowsets.subset_side_absorbs_on_padded_rows`); a global `merge` pads
+    nothing. Under `subset` alone, a value keyed by select keys skips the pin: FINAL
+    joins it on them, and a padded row reads its NULL group
+    (`_keyed_by_select`, 757).
+  - Rows filtered off a join that kept every row of a side read that side as
+    a lookup (`Rowsets.narrowed_join_reads_every_row`): read-through asked
+    for a FULL join, and the covered rule had narrowed it to LEFT/RIGHT, so
+    FINAL FULL-joined the unfiltered side back (120503, 96). Not where a
+    NULL-holding atom reads the side's own columns (18028, 78572, 80372).
+    An authored `subset` side is narrowed too: its unmatched rows were shed
+    with their partner (`Rowsets.subset_side_shed_with_partner`, 95660).
+  - A WHERE hosted at a barrier is reapplied at FINAL past every barrier, not
+    the first (`Rowsets.barrier_filters_only_its_rows`; 122736, 133300).
+    Under `union` the barriers' join peers do not stand for FINAL's columns
+    (42378, 114278, 117030, 121715, 125523), and a window beside the barriers
+    reads unfiltered rows (92125). The reapply is skipped where one barrier's
+    rows look the rest of FINAL's columns up inside the same rowset
+    (`_looked_up_beside`; 9315 and 117030 need the same rowset).
+  - A WHERE gates the rows an aggregate reads
+    (`Rowsets.where_gates_aggregate_input`): an aggregate group was taken for
+    a side of the active relation, so the WHERE waited for FINAL and
+    `min(t.w0)` summed rows it rejects (84357). An aggregate reading another
+    aggregate the WHERE gates still defers (5276); one computing another
+    WHERE atom's value gates no rows (128899, 102741).
+  - Cost: @JOINDELTA@ joins over the @BOTHOK@ queries right on both, @SCANDELTA@
+    scans; @MORE@ queries take more joins, @FEWER@ fewer. The more-joins seeds
+    are in `local_scripts/oracle_sweep/accepted_regressions.json`: mostly the
+    `union` reapply past every barrier, which main skipped by reading only the
+    first (a `by *` total); see handoff area 4c.
+
 - **`joins`: a joined key's own-side column fixes it on that side's rows
   only; padded NULL groups are lookups** (0.3.574). Swept seeds 0-140,000
   (280,000 queries, base and summary models; 120,000-140,000 new to the

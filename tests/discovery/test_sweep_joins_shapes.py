@@ -990,6 +990,18 @@ CASES += [
     ),
 ]
 
+# 128899: another WHERE atom's aggregate computes a value, gating no rows the
+# outer aggregate reads, so the atom still gates that aggregate's input
+CASES.append(
+    (
+        "with r as select species, tree_id, sum(height) as v0, max(height) as v1;\n"
+        "with t as select species, max(height) as w0 where city = 'B';\n"
+        "select r.v0, t.w0, sum(r.v1) as p0 subset join t.species = r.species "
+        "where sum(t.w0) by * <= 8 and sum(r.v0) by r.species >= 5;",
+        [],
+    )
+)
+
 # 92125: a window beside the barrier ranks the sides' unfiltered rows, so the
 # `union` presence probe is reapplied at FINAL
 CASES.append(

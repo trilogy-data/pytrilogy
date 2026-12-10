@@ -2408,6 +2408,8 @@ class _PlacementScope:
     existence_set_producers: set[str]
     subset_sources: set[str]
     rowset_final_groups: set[str]
+    # groups computing a value some WHERE atom reads
+    condition_producers: set[str]
 
     def rowset_boundary_deferred(self, gid: str) -> bool:
         return len(self.rowset_final_groups) > 1 and gid in self.rowset_final_groups
@@ -2556,13 +2558,30 @@ def _group_in_active_relation(
 
 def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
     """An aggregate whose rows no aggregate below it gates: one computing the
-    atom's own inputs (84357's `min(t.w0) by t.tree_id`) gates none."""
+    atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
+    atom's (128899's `sum(t.w0) by *`) gates none."""
+    filter_values = producers | scope.condition_producers
     return scope.buckets[gid].derivation in _EMITS_GROUP_BY and not any(
         a in scope.buckets
-        and a not in producers
+        and a not in filter_values
         and scope.buckets[a].derivation in _EMITS_GROUP_BY
         for a in nx.ancestors(scope.group_graph, gid)
     )
+
+
+def _condition_producers(
+    conditions: list[BuildWhereClause],
+    buckets: dict[str, GroupBucket],
+    group_outputs: dict[str, set[str]],
+) -> set[str]:
+    return {
+        gid
+        for clause in conditions
+        for atom in decompose_condition(clause.conditional)
+        for gid in _producer_groups(
+            {c.address for c in atom.row_arguments}, buckets, group_outputs
+        )
+    }
 
 
 def _row_ancestors(gid: str, scope: _PlacementScope) -> set[str]:
@@ -3230,6 +3249,7 @@ def plan_condition_placements(
         existence_set_producers=existence_set_producers,
         subset_sources=subset_sources,
         rowset_final_groups=rowset_final_groups,
+        condition_producers=_condition_producers(conditions, buckets, group_outputs),
     )
     placements: list[ConditionPlacement] = []
     for clause in conditions:
