@@ -4064,15 +4064,17 @@ def _group_span_scope(
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
     group holds every holder's span neither it nor a parent it is built from
-    holds the rows of (`parent_reads`). A lookup makes no row of the
-    completions FINAL joins it onto."""
+    holds the rows of (`parent_reads`), and extends the ones it reads only
+    where a merge joins their rows (`SpanScope.reads`). A lookup makes no row
+    of the completions FINAL joins it onto."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
-    reads = ownership.holders.get(gid, frozenset()) | parent_reads
+    own = ownership.holders.get(gid, frozenset())
     return dc_replace(
         scope,
-        held=scope.held | (ownership.held_spans - reads),
+        held=scope.held | (ownership.held_spans - own - parent_reads),
+        reads=(ownership.held_spans & parent_reads) - own,
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
         | ownership.lookups.get(gid, frozenset()),

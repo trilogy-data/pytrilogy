@@ -1,4 +1,5 @@
 from collections.abc import Collection, Iterable
+from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
@@ -410,6 +411,25 @@ def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
     return node.resolve()
 
 
+def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
+    """The scope a merge of `sides` types its joins under. A holder span its
+    group reads through a parent (`SpanScope.reads`) is extended only where a
+    side carries the holder's rows (`region_reads`) or binds the span whole,
+    a re-scan of the holder's table; anywhere else the merge holds it."""
+    if not scope.reads:
+        return scope
+    joined = scope.reads - frozenset().union(
+        *(region_reads(side) for side in sides),
+        *(_whole_bindings(side) for side in sides),
+    )
+    return dc_replace(scope, held=scope.held | joined) if joined else scope
+
+
+def _whole_bindings(node: StrategyNode) -> set[str]:
+    partial = {c.address for c in node.partial_concepts}
+    return {c.address for c in node.output_concepts if c.address not in partial}
+
+
 class MergeNode(StrategyNode):
     source_type = SourceType.MERGE
 
@@ -625,7 +645,7 @@ class MergeNode(StrategyNode):
                     environment=environment,
                     host_grain=host_grain,
                     demanded_domains=demanded_domains,
-                    scope=self.span_scope,
+                    scope=joined_scope(self.span_scope, self.parents),
                     planned_pairs=planned_pairs,
                     side_ranks=side_ranks or {},
                     seed=_forced_seed(self.force_join_type, side_ranks or {}),
@@ -1342,7 +1362,8 @@ class MergeNode(StrategyNode):
         rows instead of INNER-joining them away. A side the joins preserve that
         binds the span complete (the customers beside a `~` notes table) holds
         every member here."""
-        declined = self.span_scope.declined
+        scope = joined_scope(self.span_scope, self.parents)
+        declined = scope.declined
         if not declined:
             return []
         preserved = preserved_sources(sources, joins)
@@ -1366,7 +1387,7 @@ class MergeNode(StrategyNode):
         return [
             concept
             for concept in outputs
-            if self.span_scope.carries(concept.address, bound_partially)
+            if scope.carries(concept.address, bound_partially)
         ]
 
     def replace_parents(self, parents: list[StrategyNode]) -> None:
