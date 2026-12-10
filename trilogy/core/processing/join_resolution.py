@@ -1420,7 +1420,8 @@ def _narrow_covered(
     subset side with one carrying its key's whole domain keeps none of the
     subset side's unmatched rows, since it has none. A right subset side
     needs the covering left's rows all still in the stream, unless it is a
-    lookup (`_lookup`), whose rows an earlier join shed; a subset side
+    lookup (`_lookup`) or an authored `subset` side: either's unmatched rows
+    are ones an earlier join shed with their partner (95660); a subset side
     padded in earlier is kept by `ensure_content_preservation`. Of several
     lefts, the one holding every key decides (`_equated_lead`), with each
     other left covered alike unless it was joined onto the lead
@@ -1452,7 +1453,7 @@ def _narrow_covered(
             join.matched_left = True
         elif _intact(left, walked, joins):
             join.matched_right = True
-        elif not _lookup(join.right, keys, facts):
+        elif not _lookup(join.right, keys, facts) and not facts.authored(keys):
             continue
         narrowed = _without_preserving(narrowed, sub_is_left)
         if sub_is_left in on_grain:

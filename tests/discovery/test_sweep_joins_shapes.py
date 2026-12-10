@@ -970,6 +970,26 @@ CASES.append(
     )
 )
 
+# 84357: the WHERE gates `sum(t.w0)`'s own input beside `r`, not only FINAL's
+# rows; 95660: `t`'s rows the WHERE sheds with their `r` row stay shed
+CASES += [
+    (
+        "with r as select tree_form, count(tree_id) as v0 where city = 'A';\n"
+        "with t as select tree_form, tree_id, max(height) as w0 where city = 'A';\n"
+        "select t.tree_form, r.v0, t.w0, sum(t.w0) by t.tree_form as p0 subset "
+        "join t.tree_form = r.tree_form where not (min(t.w0) by t.tree_id != 3);",
+        [("broadleaf", 3, 3, 3), ("broadleaf", 3, None, 3), (None, 1, None, None)],
+    ),
+    (
+        "with r as select tree_form, tag, max(height) as v0, count(tree_id) as v1;\n"
+        "with t as select tree_form, species, max(height) as w0 where height > 2;\n"
+        "select r.v0, t.species, sum(r.v1) by r.v0 as p0, max(t.w0) by r.v0 as p1 "
+        "subset join t.tree_form = r.tree_form where not (min(r.v1) by "
+        "t.tree_form != 8);",
+        [],
+    ),
+]
+
 # 98818: `r.city` is held only beside `r`'s own rows, so the WHERE is not
 # pinned to it, and the rows `r` pads keep their NULL-absorbed WHERE
 PADDED_WHERE_ROWSET = (
@@ -1132,6 +1152,30 @@ READ_ONCE = [
         "join r.tag = t.tag where t.tree_form = 'zz' having p1 != 8;",
         3,
         [],
+    ),
+    (
+        "rowset r <- select species, tag, rank tag over species order by "
+        "max(height) by species, tag asc nulls last as v0 where height is not "
+        "null;\n"
+        "with t as select tag, city, max(height) as w0 where city = 'B';\n"
+        "select r.tag, t.city, r.v0 subset join t.tag = r.tag where not "
+        "(max(r.v0) by t.city < 8);",
+        3,
+        [],
+    ),
+    (
+        "rowset r <- select species, city, max(height) as v0;\n"
+        "with t as select species, count(tree_id) as w0;\n"
+        "select t.species, r.v0, t.w0, max(r.v0) as p0, max(t.w0) as p1 union "
+        "join r.species = t.species where r.species is not null;",
+        2,
+        [
+            ("Acer", 3, 3, 3, 3),
+            ("Acer", 7, 3, 7, 3),
+            ("Quercus", 5, 1, 5, 1),
+            ("Tilia", 2, 1, 2, 1),
+            ("Ulmus", None, 1, None, 1),
+        ],
     ),
 ]
 

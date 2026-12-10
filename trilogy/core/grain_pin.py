@@ -459,6 +459,19 @@ def _on_every_row(own: set[str], graph: DomainGraph, environment: Environment) -
     return None not in sides and sides <= kept - padded
 
 
+def _keyed_by_select(own: set[str], keys: set[str], graph: DomainGraph) -> bool:
+    """Under `subset` alone, the value is keyed by select keys: FINAL joins it
+    on them, a row the subset side pads reading its NULL group (757: `max(r.v0)
+    by t.city` beside `t.city`). Under `union` either side pads that key, and
+    a `~` binding pads rows inside a source."""
+    return (
+        bool(own)
+        and own <= keys
+        and not graph.coalescing_relation_members()
+        and all(b.complete for b in graph.binding_edges)
+    )
+
+
 def _unpadded_canonical(address: str, graph: DomainGraph) -> str:
     """A join key's canonical, but for a padded member (`union`, or `subset`'s
     subset side): the other side's rows hold its group key without its side's
@@ -512,8 +525,10 @@ def pin_keys(
             if not _always_beside(own, k, graph)
             and not _rowset_beside(own, k, graph, environment)
         }
-        if not _co_held_only_beside(own, uncovered, bound) and not _on_every_row(
-            own, graph, environment
+        if (
+            not _co_held_only_beside(own, uncovered, bound)
+            and not _on_every_row(own, graph, environment)
+            and not _keyed_by_select(own, keys, graph)
         ):
             out |= uncovered
     return frozenset(out)

@@ -1831,8 +1831,10 @@ def _barrier_keyed_by_shown(
     under `union`, several barriers may do so between them, and determine a
     column of a side each was computed over: FINAL reads it as a lookup on
     their keys (24171, 1887). A side a barrier never read pads rows it never
-    kept (88998), as `union` FULL-joins a side back (9315, 96). Ones grouped coarser (`by r.tag` beside
-    `t.w0`) leave FINAL reading a side's unfiltered rows (122736)."""
+    kept (88998). Under `union` one barrier holds FINAL's rows alone
+    (`_looked_up_beside`), as `union` FULL-joins a side back (9315, 96).
+    Ones grouped coarser (`by r.tag` beside `t.w0`) leave FINAL reading a
+    side's unfiltered rows (122736)."""
     computed = {
         a
         for node in group_graph.predecessors(FINAL_NODE_ID)
@@ -1844,7 +1846,11 @@ def _barrier_keyed_by_shown(
     if any(read <= grain for grain in grains):
         return True
     if _coalescing_scope(scope):
-        return False
+        return any(
+            all(other <= grain for other in grains)
+            and _looked_up_beside(read - grain, grain, buckets[b], scope)
+            for b, grain in zip(barriers, grains)
+        )
     grains = [_with_join_peers(g, scope.scoped_join_key_groups) for g in grains]
     if any(read <= grain for grain in grains):
         return True
@@ -1853,6 +1859,36 @@ def _barrier_keyed_by_shown(
     return all(
         None not in looked_up and looked_up <= buckets[b].populations for b in barriers
     ) and build_fd_determines_all(scope.environment, grouped, read)
+
+
+def _looked_up_beside(
+    rest: set[str], grain: set[str], bucket: GroupBucket, scope: "_PlacementScope"
+) -> bool:
+    """Under `union`, each column FINAL reads past one barrier's grain is a
+    lookup of a side that barrier was computed over, on that side's own keys
+    in it (116492): a join key determines nothing across sides (117030 reads
+    `r.city` off `t.city`). Every other barrier must be keyed within its
+    grain: one keyed by a looked-up column joins FINAL through that side's
+    unfiltered rows (9315: `min(t.w1) by t.w1`)."""
+    names = _rowset_names(rest, scope)
+    return (
+        None not in names
+        and names <= bucket.populations
+        and all(
+            build_fd_determines_all(
+                scope.environment,
+                _of_rowset(grain, name, scope),
+                _of_rowset(rest, name, scope),
+            )
+            for name in names
+        )
+    )
+
+
+def _of_rowset(
+    addresses: set[str], name: str | None, scope: "_PlacementScope"
+) -> set[str]:
+    return {a for a in addresses if _rowset_names({a}, scope) == {name}}
 
 
 def _with_join_peers(columns: set[str], join_groups: dict[str, set[str]]) -> set[str]:
@@ -2476,9 +2512,12 @@ def _group_in_active_relation(
     # consumer (a scan feeding a joined aggregation) must keep local
     # hosting: its atoms are pre-aggregation predicates, and a
     # FINAL-deferred copy would filter aggregated rows instead of input
-    # rows.
-    if b.derivation != Derivation.ROWSET and any(
-        succ != FINAL_NODE_ID for succ in scope.group_graph.successors(gid)
+    # rows. So are an aggregate's own, wherever its mate is hosted: FINAL
+    # reapplies the atom to the merged rows, but only the aggregate's input
+    # can gate what it sums (84357: `sum(t.w0) by t.tree_form` beside `r`).
+    if b.derivation in _EMITS_GROUP_BY or (
+        b.derivation != Derivation.ROWSET
+        and any(succ != FINAL_NODE_ID for succ in scope.group_graph.successors(gid))
     ):
         return False
     keys = _relation_side_keys(gid, b, scope)
@@ -2500,17 +2539,6 @@ def _group_in_active_relation(
     mates -= keys
     if not mates:
         return False
-    # An AGGREGATE whose mate is hosted only by its own lineage ancestors
-    # already contains the completion merge, so its atoms are pre-merge row
-    # predicates: deferring one past the aggregate would filter aggregated
-    # rows instead of the input rows they gate. Row-shaped groups keep the
-    # wider criterion: their deferral is what makes a presence probe read
-    # the coalesced axis rather than one side of it.
-    below = (
-        nx.ancestors(scope.lineage_ancestors_graph, gid)
-        if b.derivation in _EMITS_GROUP_BY
-        else set()
-    )
     # an atom over the row stream alone never meets a pinned value's
     # relations, which complete inside the pin (`_pin_sealed_relatable`)
     group_relatable = (
@@ -2518,18 +2546,8 @@ def _group_in_active_relation(
         if reads_pin
         else scope.group_relatable | scope.pin_sealed_relatable
     )
-    # nor does a sibling aggregate over those same joined rows: FINAL pairs two
-    # completed relations, padding neither side's rows
     return any(
-        other_gid != gid
-        and other_gid not in below
-        and (mates & other_relatable)
-        and not (
-            below
-            and scope.buckets.get(other_gid) is not None
-            and scope.buckets[other_gid].derivation in _EMITS_GROUP_BY
-            and below & nx.ancestors(scope.lineage_ancestors_graph, other_gid)
-        )
+        other_gid != gid and (mates & other_relatable)
         for other_gid, other_relatable in group_relatable.items()
     )
 
