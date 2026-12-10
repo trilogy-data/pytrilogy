@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.discovery.test_oracle_filters_laws import shape6
+from tests.discovery.test_oracle_nested_laws import shape8
 from tests.discovery.test_oracle_rowsets_laws import shape7
 from tests.discovery.test_oracle_sweep_laws import shape
 from tests.discovery.test_rollup_resolution_laws import BASE
@@ -88,6 +89,9 @@ select rr.tall order by rr.tall desc nulls first limit 3;"""
         (shape6(156)[0], _FILTERED_BY_AGGREGATE),
         # a cached baseline kept the domain graph from before `r` existed
         (shape7(151)[0], _ROWSET),
+        # a redefined rowset's body was built beside the outputs it replaces
+        (shape8(91)[0], shape8(26)[0]),
+        (shape7(351)[0], shape7(57)[0]),
     ],
 )
 def test_generation_ignores_prior_statements(query: str, prior: str):

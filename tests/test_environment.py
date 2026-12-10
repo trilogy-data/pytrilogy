@@ -249,3 +249,21 @@ rowset s <- select order_id as o, amount as a;
     with raises(UndefinedConceptException):
         env.parse("select s.a;")
     env.parse("select s.o2;")
+
+
+def test_redefined_rowset_retires_what_reads_it():
+    env = Environment()
+    env.parse("""key order_id int;
+property order_id.amount int;
+datasource orders (order_id: order_id, amount: amount) grain (order_id) address orders;
+rowset s <- select order_id, amount * 2 as a;
+auto top <- max(s.a) by *;
+rowset t <- select s.order_id, s.a + top as b;
+""")
+    env.parse("rowset s <- select order_id, amount * 3 as a;")
+    assert "t" not in env.named_statements
+    assert not {"local.top", "t.b"} & set(env.concepts.data)
+    for stale in ("select top;", "select t.b;"):
+        with raises(UndefinedConceptException):
+            env.parse(stale)
+    env.parse("select s.a;")
