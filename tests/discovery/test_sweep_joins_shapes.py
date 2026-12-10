@@ -990,6 +990,23 @@ CASES += [
     ),
 ]
 
+# 92125: a window beside the barrier ranks the sides' unfiltered rows, so the
+# `union` presence probe is reapplied at FINAL
+CASES.append(
+    (
+        "rowset r <- select tree_id, count_distinct(tag) * min(height) as v0, "
+        "count_distinct(tag) as v1 where tree_form in (tree_form ? tree_form is "
+        "null and avg(height) by tree_form < 8) and species in (species ? height "
+        "is not null and city = 'A');\n"
+        "with t as select tree_id, count(tree_id) as w0;\n"
+        "select t.tree_id, r.v1, t.w0, min(t.w0) as p0, rank t.w0 over t.tree_id "
+        "order by max(t.w0) by t.tree_id, r.v1, t.w0 asc nulls last as p1 union "
+        "join r.tree_id = t.tree_id where r.tree_id is not null and t.tree_id is "
+        "not null;",
+        [],
+    )
+)
+
 # 98818: `r.city` is held only beside `r`'s own rows, so the WHERE is not
 # pinned to it, and the rows `r` pads keep their NULL-absorbed WHERE
 PADDED_WHERE_ROWSET = (
@@ -1176,6 +1193,15 @@ READ_ONCE = [
             ("Tilia", 2, 1, 2, 1),
             ("Ulmus", None, 1, None, 1),
         ],
+    ),
+    (
+        "rowset r <- select tag, sum(height) as v0;\n"
+        "with t as select tag, max(height) as w0 where city = 'B';\n"
+        "select r.v0, t.w0, max(t.w0) by r.v0 as p0, rank t.w0 over r.v0 order "
+        "by max(t.w0) by r.v0, t.w0 asc nulls last as p1 subset join r.tag = "
+        "t.tag where r.tag = 'zz' or t.w0 < 0 having p0 > 6;",
+        2,
+        [],
     ),
 ]
 

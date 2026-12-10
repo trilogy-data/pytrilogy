@@ -1835,18 +1835,19 @@ def _barrier_keyed_by_shown(
     (`_looked_up_beside`), as `union` FULL-joins a side back (9315, 96).
     Ones grouped coarser (`by r.tag` beside `t.w0`) leave FINAL reading a
     side's unfiltered rows (122736)."""
-    computed = {
-        a
+    computing = [
+        node
         for node in group_graph.predecessors(FINAL_NODE_ID)
         if node in buckets and buckets[node].derivation != Derivation.ROWSET
-        for a in buckets[node].primary_members
-    }
+    ]
+    computed = {a for node in computing for a in buckets[node].primary_members}
     read = shown - computed
     grains = [set(buckets[b].grain_components) for b in barriers]
     if any(read <= grain for grain in grains):
         return True
     if _coalescing_scope(scope):
-        return any(
+        # a window beside the barriers ranks the sides' unfiltered rows (92125)
+        return set(computing) <= set(barriers) and any(
             all(other <= grain for other in grains)
             and _looked_up_beside(read - grain, grain, buckets[b], scope)
             for b, grain in zip(barriers, grains)
@@ -2490,7 +2491,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
 
 
 def _group_in_active_relation(
-    gid: str, scope: _PlacementScope, reads_pin: bool
+    gid: str, scope: _PlacementScope, reads_pin: bool, producers: set[str]
 ) -> bool:
     """True when ``gid`` is one SIDE of a scoped relation whose mate lives
     in a DIFFERENT group of THIS graph, i.e. the completion merge that
@@ -2515,7 +2516,8 @@ def _group_in_active_relation(
     # rows. So are an aggregate's own, wherever its mate is hosted: FINAL
     # reapplies the atom to the merged rows, but only the aggregate's input
     # can gate what it sums (84357: `sum(t.w0) by t.tree_form` beside `r`).
-    if b.derivation in _EMITS_GROUP_BY or (
+    # One reading another aggregate's output reads rows gated there (5276).
+    if _aggregate_over_rows(gid, scope, producers) or (
         b.derivation != Derivation.ROWSET
         and any(succ != FINAL_NODE_ID for succ in scope.group_graph.successors(gid))
     ):
@@ -2549,6 +2551,17 @@ def _group_in_active_relation(
     return any(
         other_gid != gid and (mates & other_relatable)
         for other_gid, other_relatable in group_relatable.items()
+    )
+
+
+def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
+    """An aggregate whose rows no aggregate below it gates: one computing the
+    atom's own inputs (84357's `min(t.w0) by t.tree_id`) gates none."""
+    return scope.buckets[gid].derivation in _EMITS_GROUP_BY and not any(
+        a in scope.buckets
+        and a not in producers
+        and scope.buckets[a].derivation in _EMITS_GROUP_BY
+        for a in nx.ancestors(scope.group_graph, gid)
     )
 
 
@@ -2595,10 +2608,11 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     # renders at the final select); filtering one boundary by its own
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
     reads_pin = scope.reads_pin(row_inputs)
+    producers = _producer_groups(row_inputs, buckets, scope.group_outputs)
     active_relation_hosts = {
         gid
         for gid in candidates
-        if _group_in_active_relation(gid, scope, reads_pin)
+        if _group_in_active_relation(gid, scope, reads_pin, producers)
         or scope.rowset_boundary_deferred(gid)
     }
     # A flagged NON-rowset host (a FINAL contributor that is one side
