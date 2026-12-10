@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine.scripts.test_script_source import (
+    INPUT_MODEL,
     STATIC_ARGS_MODEL,
     UNSAFE_ARGS,
     UNSAFE_STATIC_ARGS_MODEL,
@@ -293,6 +294,18 @@ def test_static_args_go_on_the_resident_command_line():
     command = resident_command("/w/bin/landmarks", "abc", ("USBEL", "3"))
     assert command[1:] == ["USBEL", "3", "--vgi", "--vgi-version", "abc"]
     assert resident_alias("/w/src.py", ("a",)) != resident_alias("/w/src.py", ("b",))
+
+
+def test_inputs_share_one_resident_started_without_args(vgi_executor):
+    vgi_executor.parse_text(INPUT_MODEL)
+    for region in ("USBEL", "USBOS"):
+        rows = vgi_executor.execute_text(f"where region = '{region}' select city;")
+        assert rows[-1].fetchall() == [(region,)]
+    resident = vgi_executor.generator._residents
+    assert [(Path(location).name, args) for location, args in resident] == [
+        ("static_args_source.py", ())
+    ]
+    assert not vgi_executor.generator._bridge_attached
 
 
 @pytest.mark.parametrize("bridge", [False, True], ids=["resident", "bridge"])

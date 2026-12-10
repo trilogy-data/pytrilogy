@@ -494,6 +494,49 @@ def test_parameter_file_args_name_the_asset_not_the_value():
     assert _address_token(belfast.address) == _address_token(boston.address)
 
 
+READINGS_MODEL = """
+key threshold int;
+key reading int;
+datasource readings (threshold, reading)
+grain (threshold, reading)
+file `./input_readings_source.py`(threshold);
+"""
+
+
+def test_a_conjunct_reading_an_input_keeps_the_limit_out_of_the_source():
+    executor = python_source_executor()
+    executor.parse_text(READINGS_MODEL)
+    query = (
+        "where threshold = 10 and threshold < reading"
+        " select reading order by reading asc limit 1;"
+    )
+    assert "--limit" not in executor.generate_sql(query)[-1]
+    assert executor.execute_text(query)[-1].fetchall() == [(20,)]
+
+
+def test_the_pin_alone_still_pushes_the_limit():
+    executor = python_source_executor()
+    executor.parse_text(READINGS_MODEL)
+    sql = executor.generate_sql(
+        "where threshold = 10 select threshold, reading order by reading asc limit 1;"
+    )[-1]
+    assert "--order-by reading:asc --limit 1" in sql
+
+
+def test_a_braced_literal_is_not_the_parameter_it_spells():
+    from trilogy.core.fingerprint import _address_token
+
+    by_name = constant_args_executor(region="USBEL").environment.datasources["d"]
+    executor = python_source_executor()
+    executor.parse_text(
+        "key id int;\ndatasource d (id: id) grain (id) "
+        "file `./fib.py`('{region}', 'x', '{tier}', start := '{start}');"
+    )
+    literal = executor.environment.datasources["d"]
+    assert literal.safe_address != by_name.safe_address
+    assert _address_token(literal.address) != _address_token(by_name.address)
+
+
 @pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
 def test_constant_file_args_render_by_name(monkeypatch, backend: ParserBackend):
     from trilogy.parsing.render import Renderer

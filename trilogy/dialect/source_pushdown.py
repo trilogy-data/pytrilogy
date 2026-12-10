@@ -42,6 +42,7 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator, Ordering
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
+    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
 )
@@ -243,13 +244,20 @@ def _filter_from(
     return predicate if encoded or plain_filter(predicate) else None
 
 
-def _on_input(
+def _is_pin(
     conjunct: Any, datasource: BuildDatasource, inputs: Collection[str]
 ) -> bool:
-    return (
-        isinstance(conjunct, BuildComparison)
-        and isinstance(conjunct.left, BuildConcept)
-        and _column_for(datasource, conjunct.left) in inputs
+    """``input = value``: it binds the call, so every row it returns holds it."""
+    from trilogy.core.address_inputs import pinned_values
+
+    return any(c in inputs for c in pinned_values(conjunct, datasource))
+
+
+def _reads_input(
+    conjunct: Any, datasource: BuildDatasource, inputs: Collection[str]
+) -> bool:
+    return isinstance(conjunct, BuildConceptArgs) and any(
+        _column_for(datasource, c) in inputs for c in conjunct.concept_arguments
     )
 
 
@@ -262,8 +270,10 @@ def serialize_condition(
     """``(filters, complete)`` for a condition. ``complete`` means every part
     of it is carried by ``filters``, which is what a limit may ride on.
     ``encoded`` is whether the source reads ``--request``; if not, only what a
-    plain flag spells exactly travels. A conjunct on an ``inputs`` column is
-    constant over the call's rows, so it is left to the SQL and costs nothing."""
+    plain flag spells exactly travels. The pin binding an ``inputs`` column
+    holds on every row of the call, so it costs nothing; any other conjunct
+    reading one is left to the SQL (the source has no such column), and keeps
+    the condition incomplete."""
     if condition is None:
         return (), True
     conjuncts = _conjuncts(condition)
@@ -273,11 +283,12 @@ def serialize_condition(
     complete = True
     budget = MAX_FILTER_BYTES
     for conjunct in conjuncts:
-        if _on_input(conjunct, datasource, inputs):
+        if _is_pin(conjunct, datasource, inputs):
             continue
         found = (
             _filter_from(conjunct, datasource, encoded)
             if isinstance(conjunct, BuildComparison)
+            and not _reads_input(conjunct, datasource, inputs)
             else None
         )
         size = _wire_size(found) if found else 0

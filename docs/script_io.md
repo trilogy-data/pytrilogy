@@ -171,8 +171,8 @@ of address read a bare name the same way:
   source is still one asset, keyed `{column}`. A query that doesn't pin the
   input fails and names it, so a source with an input can't be read without a
   query: it has no freshness probe or `--describe` of its own. Such a source
-  is read through the bridge, never kept running as a `--vgi` worker, since
-  that would mean one worker per value.
+  shares one `--vgi` worker per script, started with no arguments: each call
+  carries its own, and a call's arguments take precedence over a worker's.
 
   ```
   datasource forecast (latitude, day, temp)

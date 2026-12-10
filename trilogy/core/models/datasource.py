@@ -291,11 +291,14 @@ class Address:
 
     @classmethod
     def _declared_token(cls, arg: AddressArgument) -> str:
+        """A name as ``{name}``; a literal with its braces doubled, so that
+        ``('{x}')`` is never the same source as ``(x)``."""
         if arg.bound:
             return f"{{{arg.value}}}"
         if arg.reference:
             return f"{{{arg.reference}}}"
-        return cls.argument_token(arg.value)
+        token = cls.argument_token(arg.value)
+        return token.replace("{", "{{").replace("}", "}}")
 
     @property
     def static_arg_tokens(self) -> tuple[str, ...]:
