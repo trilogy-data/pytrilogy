@@ -4048,14 +4048,10 @@ def _parent_reads(
     group_graph: nx.DiGraph, built: dict[str, StrategyNode], gid: str
 ) -> frozenset[str]:
     """The region spans `gid`'s built parents read (`region_reads`): the
-    holders' rows above it. A parent folded into it is read through."""
-    out: frozenset[str] = frozenset()
-    for parent in group_graph.predecessors(gid):
-        if parent in built:
-            out |= region_reads(built[parent])
-        else:
-            out |= _parent_reads(group_graph, built, parent)
-    return out
+    holders' rows above it."""
+    return frozenset().union(
+        *(region_reads(built[p]) for p in group_graph.predecessors(gid) if p in built)
+    )
 
 
 def _group_span_scope(

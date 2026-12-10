@@ -6660,8 +6660,7 @@ election, not the padded fallback.
         WHERE's probe (`up_name`), but source search re-scans `customers`
         for it, so no side of its merge carries the domain. Not landed.
       - **A group reading the holder off its built parents**
-        (`region_reads` of each parent node, through a parent folded into
-        it): 157 group scopes differ, 2 row failures. Both are a gate
+        (`region_reads` of each parent node): 157 group scopes differ, 2 row failures. Both are a gate
         counting the domain (`count(customer_id) by * > 2`), whose holder is
         the condition's lone source: a lone source was never stamped.
       - **The same, with the lone source's node stamped** with the spans it
@@ -6693,8 +6692,9 @@ election, not the padded fallback.
       spans `ExtentOwnership.holders` gives it, as it stamps a domain's
       with its extent spans. `_group_span_scope` holds every holder span
       neither the group holds nor a parent node it is built from reads
-      (`_parent_reads`, `region_reads` of each built parent, read through a
-      parent folded into it). A domain still builds under the plan's
+      (`_parent_reads`, `region_reads` of each built parent; a parent the
+      plan never built is read through by nothing in the suite, so nothing
+      reads through one). A domain still builds under the plan's
       scope. Deleted: `ExtentOwnership.reads` and `unread`, the group-graph
       walk. The pins that asked the election
       who reads a span ask the scope each group is built under instead
