@@ -4874,10 +4874,6 @@ class Factory:
     def _build_select_lineage(self, base: SelectLineage) -> BuildSelectLineage:
         from trilogy.core.grain_pin import select_anchors
         from trilogy.core.having_normalization import normalize_select_having
-        from trilogy.core.models.build import (
-            BuildSelectLineage,
-            Factory,
-        )
         from trilogy.core.where_scope_normalization import (
             WHERE_SCOPE_SALT,
             normalize_select_where_scope,
