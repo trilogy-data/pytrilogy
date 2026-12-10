@@ -4,9 +4,9 @@ import pytest
 
 from trilogy import Dialects, Environment, Executor
 from trilogy.constants import CONFIG, ParserBackend
+from trilogy.core.address_inputs import MissingSourceArgumentException
 from trilogy.core.models.datasource import AddressArgument
 from trilogy.core.models.execute import CTE
-from trilogy.dialect.table_function import MissingSourceArgumentException
 from trilogy.parsing.v2.model import HydrationError
 from trilogy.utility import field_values
 
@@ -188,13 +188,13 @@ def test_namespaced_concept_in_message(executor: Executor):
 
 def test_plain_cte_reads_its_base_datasource(executor: Executor, monkeypatch):
     seen: list[CTE] = []
-    original = executor.generator.render_table_function
+    original = executor.generator.render_address
 
     def spy(address, cte=None):
         seen.append(cte)
         return original(address, cte)
 
-    monkeypatch.setattr(executor.generator, "render_table_function", spy)
+    monkeypatch.setattr(executor.generator, "render_address", spy)
     executor.generate_sql("where latitude = 1.5 and longitude = 2.5 select day;")
     [cte] = seen
     init = {f.name for f in fields(CTE) if f.init}

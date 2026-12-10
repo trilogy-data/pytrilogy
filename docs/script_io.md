@@ -164,9 +164,23 @@ of address read a bare name the same way:
   ```
 
 - **A column of the datasource** is an input that each query supplies with a
-  `where column = <literal or constant>` filter. Only a table function's
-  `address` can take one. A program runs before any query, so a column name
-  there is refused.
+  `where column = <literal or constant>` filter. The value fills that
+  argument, so the program receives it like any other argument, and it is
+  projected back as the column, so the program need not output it. Each
+  distinct value is its own run (and its own staged output on BigQuery). The
+  source is still one asset, keyed `{column}`. A query that doesn't pin the
+  input fails and names it, so a source with an input can't be read without a
+  query: it has no freshness probe or `--describe` of its own. Such a source
+  is read through the bridge, never kept running as a `--vgi` worker, since
+  that would mean one worker per value.
+
+  ```
+  datasource forecast (latitude, day, temp)
+  grain (latitude, day)
+  file `./forecast.py`(latitude);
+
+  where latitude = 1.5 select day, temp;   -- runs forecast.py 1.5
+  ```
 
 A name that is both a column and a constant is refused as ambiguous, and so is
 a name that is neither: quote it to pass a string.

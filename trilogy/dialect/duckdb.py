@@ -851,13 +851,14 @@ class DuckDBDialect(BaseDialect):
         slowest startup rather than the sum. A source that cannot serve itself
         (a raw script, a pytrilogy without ``--vgi``, a binary built without
         the ``vgi`` feature) fails to attach and is read through the bridge,
-        which is itself attached only once a query needs it.
+        which is itself attached only once a query needs it. So is one whose
+        arguments a query fills: a worker per pinned value would never retire.
         """
         programs = list(
             dict.fromkeys(
                 (a.location, a.static_arg_tokens)
                 for a in addresses
-                if a.type.is_program
+                if a.type.is_program and not a.inputs
             )
         )
         # Re-checked per query, so a source edited under a running server is

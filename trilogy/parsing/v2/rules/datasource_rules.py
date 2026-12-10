@@ -117,7 +117,7 @@ class File:
         exists: bool = True,
         additional_paths: list[str] | None = None,
         source_name: str | None = None,
-        script_args: list[AddressArgument] | None = None,
+        arguments: list[AddressArgument] | None = None,
     ):
         self.path = path
         self.write_path = write_path
@@ -125,7 +125,7 @@ class File:
         self.exists = exists
         self.additional_paths = additional_paths or []
         self.source_name = source_name
-        self.script_args = script_args or []
+        self.arguments = arguments
 
 
 @dataclass
@@ -360,17 +360,14 @@ def _resolve_address_arguments(
     columns: list[ColumnAssignment],
 ) -> None:
     """Resolve each bare name an address passes: a column of the datasource
-    (a table function's input, pinned by each query) or a constant or
-    parameter (passed by value). A program runs before any query is known,
-    so it takes no column."""
+    (an input, pinned by each query) or a constant or parameter (passed by
+    value)."""
+    if addr.arguments is None:
+        return
     concrete = {c.alias for c in columns if isinstance(c.alias, str)}
-    if addr.arguments is not None:
-        addr.arguments = [
-            _resolve_argument(node, context, name, addr, a, concrete)
-            for a in addr.arguments
-        ]
-    addr.script_args = [
-        _resolve_argument(node, context, name, addr, a, set()) for a in addr.script_args
+    addr.arguments = [
+        _resolve_argument(node, context, name, addr, a, concrete)
+        for a in addr.arguments
     ]
 
 
@@ -409,13 +406,6 @@ def _resolve_argument(
                 " number, boolean, date or datetime.",
             )
         return AddressArgument(value=value, name=arg.name, reference=ref)
-    if addr.arguments is None:
-        raise fail(
-            node,
-            f"{passes}, but `{ref}` is not a constant or parameter. A program"
-            " runs before any query, so it takes literals, constants and"
-            " parameters; quote it to pass a string.",
-        )
     raise fail(
         node,
         f"{passes}, but `{ref}` is neither one of its columns nor a constant"
@@ -580,7 +570,7 @@ def file_node(
     hydrate: HydrateFunction,
 ) -> File:
     children = list(node.children)
-    script_args: list[AddressArgument] = []
+    script_args: list[AddressArgument] | None = None
     last = children[-1]
     if isinstance(last, SyntaxNode) and last.kind == SyntaxNodeKind.ADDRESS_ARGUMENTS:
         children.pop()
@@ -588,7 +578,7 @@ def file_node(
     args = [hydrate(child) for child in children]
 
     # Array form: file [ `a.parquet`, `b.parquet`, ... ]
-    if script_args and isinstance(args[0], (FilePathList, FileConstRef)):
+    if script_args is not None and isinstance(args[0], (FilePathList, FileConstRef)):
         raise fail(
             node,
             "Program arguments need a literal program path, not a file list or constant",
@@ -625,7 +615,7 @@ def file_node(
             f"`#{source_name}` names a source of a program; "
             f"a {suffix} file has no sources to choose from",
         )
-    if script_args and not addr_type.is_program:
+    if script_args is not None and not addr_type.is_program:
         raise fail(node, f"Arguments are passed to a program, not a {suffix} file")
     return File(
         path=read_base,
@@ -633,7 +623,7 @@ def file_node(
         type=addr_type,
         exists=exists,
         source_name=source_name,
-        script_args=script_args,
+        arguments=script_args,
     )
 
 
@@ -1032,7 +1022,7 @@ def datasource_node(
                 exists=val.exists,
                 additional_locations=list(val.additional_paths),
                 source_name=val.source_name,
-                script_args=list(val.script_args),
+                arguments=val.arguments,
             )
         elif isinstance(val, WhereClause):
             where = val

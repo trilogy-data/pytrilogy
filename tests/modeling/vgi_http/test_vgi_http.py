@@ -12,8 +12,8 @@ import pytest
 
 from tests.vgi_support import require_vgi, skip_or_fail
 from trilogy import Dialects, Environment, Executor
+from trilogy.core.address_inputs import MissingSourceArgumentException
 from trilogy.dialect.config import DuckDBConfig
-from trilogy.dialect.table_function import MissingSourceArgumentException
 
 ROOT = Path(__file__).parent
 WEATHER_CRATE = ROOT / "weather_worker"
@@ -105,7 +105,7 @@ def test_query_plans(name: str):
 
 def test_weather_requires_coordinates():
     with pytest.raises(
-        MissingSourceArgumentException, match="where weather.longitude = <literal>"
+        MissingSourceArgumentException, match="where weather.longitude = <value>"
     ):
         plan("query_weather_missing.preql")
 

@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -243,13 +243,27 @@ def _filter_from(
     return predicate if encoded or plain_filter(predicate) else None
 
 
+def _on_input(
+    conjunct: Any, datasource: BuildDatasource, inputs: Collection[str]
+) -> bool:
+    return (
+        isinstance(conjunct, BuildComparison)
+        and isinstance(conjunct.left, BuildConcept)
+        and _column_for(datasource, conjunct.left) in inputs
+    )
+
+
 def serialize_condition(
-    condition: Any, datasource: BuildDatasource, encoded: bool
+    condition: Any,
+    datasource: BuildDatasource,
+    encoded: bool,
+    inputs: Collection[str] = (),
 ) -> tuple[tuple[Filter, ...], bool]:
     """``(filters, complete)`` for a condition. ``complete`` means every part
     of it is carried by ``filters``, which is what a limit may ride on.
     ``encoded`` is whether the source reads ``--request``; if not, only what a
-    plain flag spells exactly travels."""
+    plain flag spells exactly travels. A conjunct on an ``inputs`` column is
+    constant over the call's rows, so it is left to the SQL and costs nothing."""
     if condition is None:
         return (), True
     conjuncts = _conjuncts(condition)
@@ -259,6 +273,8 @@ def serialize_condition(
     complete = True
     budget = MAX_FILTER_BYTES
     for conjunct in conjuncts:
+        if _on_input(conjunct, datasource, inputs):
+            continue
         found = (
             _filter_from(conjunct, datasource, encoded)
             if isinstance(conjunct, BuildComparison)
@@ -274,7 +290,7 @@ def serialize_condition(
 
 
 def serialize_order_by(
-    order_by: Any, datasource: BuildDatasource
+    order_by: Any, datasource: BuildDatasource, inputs: Collection[str] = ()
 ) -> tuple[tuple[Sort, ...], bool]:
     """``(sorts, complete)`` for an ORDER BY.
 
@@ -288,6 +304,8 @@ def serialize_order_by(
         if not isinstance(item.expr, BuildConcept):
             return (), False
         column = _column_for(datasource, item.expr)
+        if column in inputs:
+            continue
         if column is None or not is_transport_safe(column):
             return (), False
         descending = item.order in DESCENDING_ORDERS
@@ -309,13 +327,17 @@ def _limit_is_safe(cte: CTE, condition_complete: bool, order_complete: bool) -> 
 
 
 def request_for_cte(
-    cte: CTE, datasource: BuildDatasource, encoded: bool
+    cte: CTE,
+    datasource: BuildDatasource,
+    encoded: bool,
+    inputs: Collection[str] = (),
 ) -> SourceRequest | None:
-    """The contract request this CTE's own condition, ordering and limit imply."""
+    """The contract request this CTE's own condition, ordering and limit imply.
+    ``inputs`` are the columns the source takes as arguments, not outputs."""
     filters, condition_complete = serialize_condition(
-        cte.condition, datasource, encoded
+        cte.condition, datasource, encoded, inputs
     )
-    sorts, order_complete = serialize_order_by(cte.order_by, datasource)
+    sorts, order_complete = serialize_order_by(cte.order_by, datasource, inputs)
     if not _limit_is_safe(cte, condition_complete, order_complete):
         # Without the limit an ordering buys the source nothing, and sorting
         # costs it its streaming.

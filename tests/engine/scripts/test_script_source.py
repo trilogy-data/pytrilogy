@@ -271,7 +271,7 @@ def test_file_args_are_passed_first_and_keep_sources_distinct():
     executor.parse_text(SCRIPT_ARGS_MODEL)
     belfast = executor.environment.datasources["belfast"]
     boston = executor.environment.datasources["boston"]
-    assert belfast.address.script_args == [
+    assert belfast.address.arguments == [
         AddressArgument("USBEL"),
         AddressArgument(3),
     ]
@@ -428,7 +428,7 @@ def test_file_args_survive_a_render_round_trip(target: str):
     reparsed = python_source_executor()
     reparsed.parse_text(header + rendered)
     address = reparsed.environment.datasources["d"].address
-    assert address.script_args == original.script_args
+    assert address.arguments == original.arguments
 
 
 @pytest.mark.parametrize("backend", [ParserBackend.LARK, ParserBackend.PEST])
@@ -448,9 +448,8 @@ def test_named_file_args_are_flags_after_positionals(monkeypatch, backend):
     [
         ("(mode := 'x', 'a')", "cannot follow a named one"),
         ("(source := 'x')", "shadow the contract's own --source"),
-        ("(id)", "`id` is not a constant or parameter. A program runs before"),
-        ("(nope)", "`nope` is not a constant or parameter"),
-        ("(other)", "`other` is not a constant or parameter"),
+        ("(nope)", "`nope` is neither one of its columns nor a constant"),
+        ("(other)", "`other` is neither one of its columns nor a constant"),
         ("(many)", r"its value \[1, 2\] is not a single string"),
     ],
 )
@@ -506,6 +505,76 @@ def test_constant_file_args_render_by_name(monkeypatch, backend: ParserBackend):
         .to_string(datasource)
         .endswith("(region, 'x', tier, start := start);")
     )
+
+
+INPUT_MODEL = """
+key region string;
+key city string;
+datasource cities (region, city)
+grain (region, city)
+file `./static_args_source.py#cities`(region);
+"""
+
+
+def input_executor() -> Executor:
+    executor = python_source_executor()
+    executor.parse_text(INPUT_MODEL)
+    return executor
+
+
+@pytest.mark.parametrize(
+    "where", ["region = 'USBEL'", "'USBEL' = region", "region = here"]
+)
+def test_a_query_pin_fills_a_program_input(where: str):
+    executor = input_executor()
+    executor.parse_text("const here <- 'USBEL';")
+    rows = executor.execute_text(f"where {where} select region, city;")[-1]
+    assert rows.fetchall() == [("USBEL", "USBEL")]
+
+
+def test_each_pin_is_its_own_call():
+    executor = input_executor()
+    for region in ("USBEL", "USBOS"):
+        rows = executor.execute_text(f"where region = '{region}' select city;")
+        assert rows[-1].fetchall() == [(region,)]
+
+
+def test_a_program_input_needs_a_pin():
+    from trilogy.core.address_inputs import MissingSourceArgumentException
+
+    with pytest.raises(
+        MissingSourceArgumentException,
+        match=r"needs `region` as an argument\. Add a `where region = <value>`",
+    ):
+        input_executor().generate_sql("select city;")
+
+
+def test_a_program_input_is_its_argument_not_a_filter():
+    sql = input_executor().generate_sql(
+        "where region = 'USBEL' and city = 'x' select city;"
+    )[-1]
+    assert "args := 'USBEL --source cities --filter ''city=x'''" in sql
+    assert "'USBEL' AS \"region\"" in sql
+
+
+def test_prepared_sources_are_bound():
+    from trilogy.core.address_inputs import collect_source_addresses
+
+    [query] = input_executor().parse_text("where region = 'USBOS' select city;")
+    [address] = collect_source_addresses(query.ctes)
+    assert (address.static_args, address.inputs) == (("USBOS",), {"region": "USBOS"})
+
+
+def test_a_program_input_names_the_asset_not_the_pin():
+    datasource = input_executor().environment.datasources["cities"]
+    assert datasource.safe_address.endswith(" | '{region}'")
+
+
+def test_a_program_input_renders_by_name():
+    from trilogy.parsing.render import Renderer
+
+    datasource = input_executor().environment.datasources["cities"]
+    assert Renderer().to_string(datasource).endswith("#cities`(region);")
 
 
 def test_a_parameter_reaches_a_program():
