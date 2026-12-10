@@ -6914,7 +6914,7 @@ election, not the padded fallback.
         `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
         newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
         1210) are bad on `main` too.
-      - Fuzzer: FUZZ.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
