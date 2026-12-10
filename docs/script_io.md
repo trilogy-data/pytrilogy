@@ -158,7 +158,7 @@ of address read a bare name the same way:
   every run, such as a schedule's tick time, is still the same asset:
 
   ```
-  param run_time string default '';
+  param run_time string default 'now';
   root datasource update_time (data_updated_through: updated_through)
   file `./update_time.py`(run_time);
   ```
