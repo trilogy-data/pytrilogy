@@ -16,22 +16,27 @@ from trilogy import Dialects
 REPO = Path(__file__).resolve().parents[2]
 
 _COMPILE = """
+import importlib
 import sys
-from tests.discovery.test_oracle_joins_laws import shape9
 from tests.discovery.test_rollup_resolution_laws import BASE
 from trilogy import Dialects
 
-for seed in map(int, sys.argv[1:]):
+module, name = sys.argv[1].split(":")
+generate = vars(importlib.import_module(module))[name]
+for seed in map(int, sys.argv[2:]):
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(BASE)
-    print(executor.generate_sql(shape9(seed)[0])[-1])
+    print(executor.generate_sql(generate(seed)[0])[-1])
     print("-- seed", seed)
 """
 
 
-def _compile_with_hash_seed(hash_seed: str, seeds: list[int]) -> str:
+def _compile_with_hash_seed(
+    hash_seed: str, seeds: list[int], generator: str = "test_oracle_joins_laws:shape9"
+) -> str:
     return subprocess.run(
-        [sys.executable, "-c", _COMPILE, *map(str, seeds)],
+        [sys.executable, "-c", _COMPILE, f"tests.discovery.{generator}"]
+        + list(map(str, seeds)),
         cwd=REPO,
         env={**os.environ, "PYTHONHASHSEED": hash_seed},
         capture_output=True,
@@ -44,6 +49,15 @@ def test_generation_ignores_hash_seed():
     # 439: a padded join key's FD block followed worklist (hash) order (1255)
     seeds = [439, 2, 11, 57]
     assert _compile_with_hash_seed("0", seeds) == _compile_with_hash_seed("1", seeds)
+
+
+def test_concept_graph_walks_grain_keys_sorted():
+    # a window's grain keys are a set: walked in hash order they ordered its
+    # parents, and so the join of two filters beside its aggregate
+    seeds, generator = [13457, 3571], "test_oracle_filters_laws:shape6"
+    assert _compile_with_hash_seed("0", seeds, generator) == _compile_with_hash_seed(
+        "137", seeds, generator
+    )
 
 
 def _anonymous(sql: str) -> str:
