@@ -325,3 +325,15 @@ def test_without_lateral_each_supplied_value_is_its_own_call(
     monkeypatch.setattr(executor.generator, "LATERAL_TABLE_FUNCTIONS", False)
     query = "select city, max(temp) -> hi order by city asc;"
     assert rows(executor, query) == [("a", 17), ("b", 32)]
+
+
+def test_validation_skips_reading_a_source_with_inputs(executor: Executor):
+    from trilogy.core.validation.environment import validate_environment
+
+    executor.parse_text(
+        "datasource more_cities (city, lat: latitude, lon: longitude)"
+        " grain (city) address cities;"
+    )
+    results = validate_environment(executor.environment, exec=executor)
+    assert not [r.result for r in results if r.result]
+    assert [r.ran for r in results if r.expected == "datatype_match"].count(False) == 1

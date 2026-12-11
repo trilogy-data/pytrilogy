@@ -20,6 +20,7 @@ from trilogy.core.validation.common import (
     ValidationTest,
     easy_query,
     grain_check_address,
+    readable,
 )
 
 
@@ -173,6 +174,7 @@ def validate_multi_datasource_concept(
         datasource
         for datasource in build_env.datasources.values()
         if concept.address in {c.address for c in datasource.concepts}
+        and readable(datasource)
     ]
     if len(sources) <= 1:
         return []
@@ -231,7 +233,7 @@ def binding_sources(
     determinants determine the concept model-wide (`Binding.closure_sound`),
     and one table's grain check proves it for its own rows only. An aggregate
     is a function of its table's grain, so only tables at that grain compete."""
-    datasources = list(build_env.datasources.values())
+    datasources = [ds for ds in build_env.datasources.values() if readable(ds)]
     claims: dict[frozenset[str], None] = {}
     for datasource in datasources:
         determinants = datasource.row_determinants

@@ -672,6 +672,14 @@ def test_supplied_program_inputs_have_sql_only_once_read():
         regions_executor().generate_sql("select label, city;")
 
 
+def test_validation_skips_reading_a_program_with_inputs():
+    from trilogy.core.validation.environment import validate_environment
+
+    executor = input_executor()
+    [result] = validate_environment(executor.environment, exec=executor)
+    assert (result.ran, result.result) == (False, None)
+
+
 def test_a_parameter_reaches_a_program():
     executor = python_source_executor()
     executor.environment.set_parameters(region="USBEL")

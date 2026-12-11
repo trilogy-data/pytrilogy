@@ -40,11 +40,14 @@ from trilogy.core.models.author import (
     Concept,
     ConceptRef,
     Conditional,
+    FilterItem,
     Function,
     Parenthetical,
+    RowsetItem,
     SelectLineage,
     UndefinedConcept,
     WhereClause,
+    WindowItem,
 )
 from trilogy.core.models.environment import Environment
 
@@ -83,6 +86,14 @@ def absorbs_null(expr: Any) -> bool:
     if isinstance(expr, AggregateWrapper):
         return False
     return any(absorbs_null(child) for child in _child_exprs(expr))
+
+
+def reads_nested_value(expr: Any) -> bool:
+    """An aggregate, window or filter in `expr`: a value built as its own
+    concept, at its own grain, not on the rows the expression is read on."""
+    if isinstance(expr, (AggregateWrapper, WindowItem, FilterItem)):
+        return True
+    return any(reads_nested_value(child) for child in _child_exprs(expr))
 
 
 def inline_basic(expr: Any, environment: Environment) -> Any:
@@ -350,9 +361,9 @@ def _reads(
 
 def _may_pad(graph: DomainGraph) -> bool:
     """A row can lack what another holds only through a `~` binding or a
-    coalescing (union/full) join somewhere in the statement's scope."""
+    padding (union/full/subset) join somewhere in the statement's scope."""
     return any(not b.complete for b in graph.binding_edges) or bool(
-        graph.coalescing_relation_members()
+        graph.padded_members()
     )
 
 
@@ -416,6 +427,60 @@ def _always_beside(own: set[str], key: str, graph: DomainGraph) -> bool:
     )
 
 
+def _rowset_of(address: str, environment: Environment) -> str | None:
+    concept = _lookup(address, {}, environment)
+    if concept is not None and isinstance(concept.lineage, RowsetItem):
+        return concept.lineage.rowset.name
+    return None
+
+
+def _rowset_beside(
+    own: set[str], key: str, graph: DomainGraph, environment: Environment
+) -> bool:
+    """`key` and the keys `expr` reads are one rowset's columns: a select row
+    holds `key` only off a row of it, which carries the reads too; one a join
+    pads lacks both (98818: `r.city` beside `sum(r.v0) by r.tree_form`). A `~`
+    binding pads rows inside the rowset, holding `key` without the reads."""
+    if any(not b.complete for b in graph.binding_edges):
+        return False
+    rowsets = {_rowset_of(a, environment) for a in own | {key}}
+    return len(rowsets) == 1 and None not in rowsets
+
+
+def _on_every_row(own: set[str], graph: DomainGraph, environment: Environment) -> bool:
+    """The rows `expr` reads are a `subset` join's superset side, which no
+    join pads: every select row holds them (7393: `max(r.v0) by t.tag` under
+    `subset join r.tag = t.tag`)."""
+    if not own or any(not b.complete for b in graph.binding_edges):
+        return False
+    kept = {_rowset_of(a, environment) for a in graph.subset_hosts()}
+    padded = {_rowset_of(a, environment) for a in graph.padded_members()}
+    sides = {_rowset_of(a, environment) for a in own}
+    return None not in sides and sides <= kept - padded
+
+
+def _keyed_by_select(own: set[str], keys: set[str], graph: DomainGraph) -> bool:
+    """Under `subset` alone, the value is keyed by select keys: FINAL joins it
+    on them, a row the subset side pads reading its NULL group (757: `max(r.v0)
+    by t.city` beside `t.city`). Under `union` either side pads that key, and
+    a `~` binding pads rows inside a source."""
+    return (
+        bool(own)
+        and own <= keys
+        and not graph.coalescing_relation_members()
+        and all(b.complete for b in graph.binding_edges)
+    )
+
+
+def _unpadded_canonical(address: str, graph: DomainGraph) -> str:
+    """A join key's canonical, but for a padded member (`union`, or `subset`'s
+    subset side): the other side's rows hold its group key without its side's
+    rows, so it speaks only for its own."""
+    if address in graph.padded_members():
+        return address
+    return graph.canonical(address)
+
+
 def pin_keys(
     expr: Any,
     owner: str | None,
@@ -450,9 +515,21 @@ def pin_keys(
             for k in ks
             if k != owner and not (owner and _reads(k, owner, environment, graph))
         }
-        own = {graph.canonical(k) for k in _own_keys(expr, environment, keys, graph)}
-        uncovered = {k for k in keys - own if not _always_beside(own, k, graph)}
-        if not _co_held_only_beside(own, uncovered, bound):
+        read_keys = _own_keys(expr, environment, keys, graph)
+        own = {_unpadded_canonical(k, graph) for k in read_keys}
+        # a select key its reads join on is evaluated on the joined rows
+        joined = {graph.canonical(k) for k in read_keys}
+        uncovered = {
+            k
+            for k in keys - own - joined
+            if not _always_beside(own, k, graph)
+            and not _rowset_beside(own, k, graph, environment)
+        }
+        if (
+            not _co_held_only_beside(own, uncovered, bound)
+            and not _on_every_row(own, graph, environment)
+            and not _keyed_by_select(own, keys, graph)
+        ):
             out |= uncovered
     return frozenset(out)
 

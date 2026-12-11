@@ -242,6 +242,23 @@ class Job(BaseModel):
     updated_at: datetime
 
 
+class JobSummary(BaseModel):
+    """``routes/jobs.rs::JobSummary`` — a row of the paged ``GET
+    /v2/orgs/{slug}/jobs``: identity and behaviour, never content.
+
+    Enough to match a job (``source_key``, ``environment_id``) and to name it;
+    anything that writes the job fetches it whole first.
+    """
+
+    id: str
+    name: str
+    operation: str | None = None
+    workspace_id: str | None = None
+    environment_id: str | None = None
+    source_key: str | None = None
+    current_version_id: str | None = None
+
+
 class JobVersion(BaseModel):
     """``models/job.rs::JobVersion`` — one immutable snapshot of a job's
     content, from ``GET /orgs/{slug}/jobs/{id}/versions`` (newest first).

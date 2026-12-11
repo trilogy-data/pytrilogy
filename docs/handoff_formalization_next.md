@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.574.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.575.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -1075,22 +1075,31 @@ question of whether the inner select alone is right: run it bare.
       (63216). Hosting the WHERE on one joined-rows node is the real fix.
     - A WHERE hosted at an aggregate under `union`, beside a stream FINAL
       shows unfiltered (81985, 89209, 91908; 53493 and 76784 are right only
-      by keeping read-through FULL-only). 91908 wants `_read_every_row` to
-      take a RIGHT join whose dropped side's keys are among the preserved
-      side's; 89209 planned right with the walk seeded at the read-through
-      reader, which emitted duplicate CTE aliases in 20 seeds.
+      by keeping read-through FULL-only where the rows passed no filter).
+      0.3.575 takes a narrowed LEFT/RIGHT as read-through for filtered rows
+      unless a NULL-holding atom reads the side's own columns (18028, 78572,
+      80372 broke without that guard). Left: 120503 itself (`r.tree_id = 'a2'
+      or t.tree_id is null`) wants `t` read through under the very guard
+      18028 needs off for `r`; the difference is which side is the superset,
+      and the FINAL walk then FULL-joins the other side back. 91908's filter
+      is an INNER join to a HAVING-gated CTE, which the merge does not mark
+      as a gate, so the rule reads it as a drop.
     - A padded NULL group read as a lookup (`_guest_padding_only`) only where
       no atom filters the joined rows: 83855 (a HAVING) wants it, 131051 (a
       WHERE aggregate keyed by the padded column) broke with it. Gate on the
       atoms that read the padded key instead.
-    - A WHERE aggregate keyed by the other side's non-key column (5000).
+    - A WHERE aggregate keyed by the other side's non-key column, not NULL-
+      absorbing (135371: `sum(r.v0) by t.tag <= 8`): its input is an INNER
+      join of the sides, so the NULL `t.tag` group of `r`'s padded rows is
+      lost, and FINAL reads `r` unfiltered. 0.3.575 fixed the NULL-absorbing
+      shape (5000) in the grain pin.
     - Window ranks: a rowset's hidden column splitting the projection under a
       window (10735); a WHERE reading a join key under `union` (2553).
     - A presence probe is `coalesce(member)`, so it reads NULL for a present
       side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
       it that way, decide before changing it).
-    - 120,000-140,000 left: 120503, 122158, 122736, 124972, 125997, 127655,
-      131414, 133300, 135371, 137479, 138254 (unreduced).
+    - 120,000-140,000 left: 122158 and 131414 raise, 124972 raises in the
+      summary model, 125997 (rank), 127655, 137479, 138254 (unreduced).
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
     - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each
@@ -1102,6 +1111,31 @@ question of whether the inner select alone is right: run it bare.
       reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
       redundant where another conjunct FINAL applies already rejects the
       padding. Still kept conservatively in 49910, 82466, 95081.
+    - Accepted extra joins (0.3.575): 58 seeds (115 queries, +116 joins)
+      cost one join more than main, each listed with its reason in
+      `local_scripts/oracle_sweep/accepted_regressions.json`. They are grouped
+      by shape, not reduced one by one; reduce a few before trusting a group's
+      reason.
+      - `union` beside a window (31 seeds) or past a `by *` total (8): FINAL
+        reapplies the barrier's WHERE past every barrier, where main read only
+        the first (122736, 133300, 92125 were wrong without it). Many are
+        probably redundant: the barrier hosting the WHERE already keys every
+        shown column, or another conjunct FINAL applies rejects the padding.
+        `_barrier_keyed_by_shown` proves that only through one barrier's own
+        rowset (`_looked_up_beside`); a proof across rowsets would win these.
+      - Plain `union` (11): 0.3.575 stopped reading the barriers' join peers as
+        FINAL's columns under `union` (42378, 114278, 117030, 121715, 125523
+        were wrong), so the reapply holds where a peer was the only cover:
+        21295, 30290, 40313, 60294, 104163, 120806, 130350, 136212; 5613 and
+        47703 by peers alone; 40985 through `_shown_past_barriers`. A peer
+        stands for a column on the rows both sides hold; a probe proving the
+        padded rows were rejected first would bring the skip back.
+      - `subset` (3: 47271, 63751, 101734): the subset side pads, so the
+        NULL-absorbing WHERE is pinned (`subset_side_absorbs_on_padded_rows`)
+        and the pin joins its value back. `_keyed_by_select` skips it only
+        where the value is keyed by select keys.
+      - `subset`/`equal` beside a total or window (5: 9894, 18827, 46369,
+        65545, 72240): the same reapply as the `union` group.
   - A NULL key's membership in a declared relation has two readings: the
     join matrix (`tests/join_matrix`) counts NULL as a member, so a lying
     declaration drops the violating rows; the joins oracle reads NULL as no

@@ -8,7 +8,7 @@ import pytest
 from tests.helpers.models import CUSTOMERS_DERIVED
 from tests.helpers.rows import ExecutorCache, executor_for, sorted_rows
 from trilogy.core.exceptions import NoDatasourceException
-from trilogy.core.grain_pin import _co_held_only_beside
+from trilogy.core.grain_pin import _co_held_only_beside, _rowset_of
 from trilogy.executor import Executor
 
 # sentinels: a read of the persisted column is visible in the rows
@@ -250,3 +250,10 @@ def test_complete_where_the_statement_does_not_imply_still_pins():
 )
 def test_co_held_only_beside(keys: set[str], bound: dict, expected: bool):
     assert _co_held_only_beside({"amount"}, keys, bound) is expected
+
+
+def test_rowset_of_names_only_a_rowset_column():
+    exec = executor_for(CUSTOMERS_DERIVED)
+    exec.parse_text("with r as select order_id, status;")
+    assert _rowset_of("r.status", exec.environment) == "r"
+    assert _rowset_of("local.status", exec.environment) is None
