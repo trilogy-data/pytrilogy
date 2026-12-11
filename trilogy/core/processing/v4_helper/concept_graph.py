@@ -2256,9 +2256,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # The `union join` axis an aggregate's input pairs on is read from every
     # side, so each side's scan parents the aggregate.
     upstream_addrs = {u.address for u in upstreams}
-    upstreams.extend(
-        _known_concepts(coalesced_axis - upstream_addrs, environment)
-    )
+    upstreams.extend(_known_concepts(coalesced_axis - upstream_addrs, environment))
     upstream_labels = _upstream_labels(concept, upstreams, label, environment)
     for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
         # Substitute here too so the edge wires to the origin's node (the
