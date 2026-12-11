@@ -235,14 +235,11 @@ NARROWED: dict[str, tuple[str, set[float]]] = {
         "where country = 'x' select city, max(temp) -> hi having hi > 0;",
         {1.0},
     ),
-    # an INNER join alone: a city with no partner returns no row
-    "bare_inner_join": ("select country, max(temp) -> hi;", ALL - {4.0}),
-    "bare_inner_join_to_a_fact": ("select visit, max(temp) -> hi;", {1.0, 3.0}),
-    "bare_joins_chain": ("select region, max(temp) -> hi;", {1.0, 2.0}),
 }
 
-# What the function returns cannot choose its own calls, and a row a filter
-# rejects alone may still be kept by the rest of its condition.
+# What the function returns cannot choose its own calls, a row a filter
+# rejects alone may still be kept by the rest of its condition, and a join
+# with no filter on or beyond it is not mirrored.
 NOT_NARROWED: dict[str, tuple[str, set[float]]] = {
     "output_filter": ("where temp > 21 select city, day, temp;", ALL),
     "output_filter_beside_a_far_filter": (
@@ -251,13 +248,17 @@ NOT_NARROWED: dict[str, tuple[str, set[float]]] = {
     ),
     "or_with_an_output": (
         "where country = 'x' or temp > 31 select city, day, temp;",
-        ALL - {4.0},
+        ALL,
     ),
     "source_joined_on_an_output": (
         "where day_name = 'mon' select city, day_name, temp;",
         ALL,
     ),
     "aggregate_filter": ("select city, max(temp) -> hi having hi > 30;", ALL),
+    # a join alone narrows only where the data is sparse: not worth its scan
+    "bare_inner_join": ("select country, max(temp) -> hi;", ALL),
+    "bare_inner_join_to_a_fact": ("select visit, max(temp) -> hi;", ALL),
+    "bare_joins_chain": ("select region, max(temp) -> hi;", ALL),
 }
 
 # The partial (`~city`) binding joins `city_country` LEFT: a city with no
@@ -305,7 +306,7 @@ def test_filters_and_joins_beyond_the_provider_narrow_the_calls(
 
 @LATERAL
 @pytest.mark.parametrize("case", NOT_NARROWED)
-def test_what_reads_the_function_narrows_nothing(
+def test_output_filters_and_bare_joins_narrow_nothing(
     case: str, lateral: bool, call_every_value
 ):
     check(*NOT_NARROWED[case], lateral, call_every_value)
@@ -332,14 +333,11 @@ def test_no_value_is_called_twice(case: str, lateral: bool):
     assert len(calls) == len(set(calls))
 
 
-@LATERAL
-def test_past_the_cap_only_filtered_branches_narrow(
-    lateral: bool, monkeypatch, call_every_value
-):
-    monkeypatch.setattr(address_inputs, "MAX_INPUT_SOURCES", 0)
-    assert run(NARROWED["two_joins_out"][0], lateral=lateral)[1] == [1.0, 2.0]
-    assert run(NARROWED["filter_on_a_branch_beside"][0], lateral=lateral)[1] == [1.0]
-    check(*NARROWED["bare_inner_join_to_a_fact"][:1], ALL, lateral, call_every_value)
+def test_a_bare_join_beside_a_filtered_one_is_left_out():
+    executor, _ = build()
+    sql = executor.generate_sql("where country = 'x' select visit, max(temp) -> hi;")
+    inputs = sql[-1].split("LATERAL")[0]
+    assert '"city_country"' in inputs and '"visits"' not in inputs
 
 
 def test_the_input_query_reads_each_source_once():

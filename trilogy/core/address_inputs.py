@@ -49,10 +49,6 @@ from trilogy.utility import UniqueList, unique
 
 _BOOL_EXPRS = (BuildComparison, BuildConditional, BuildParenthetical, BuildBetween)
 _VALUE_TYPES = (str, int, float, bool, Decimal, date, datetime)
-# Past this many sources narrowing a provider, only those a filter sits on or
-# beyond are kept: a bare join rarely rejects enough values to earn its scan.
-MAX_INPUT_SOURCES = 4
-
 _Keys = tuple[tuple[BuildConcept, BuildConcept], ...]
 _Edges = dict[str, list[tuple[CTE, _Keys]]]
 
@@ -205,7 +201,7 @@ def _find_provider(
                 datasource=source,
                 columns=tuple(columns.items()),
                 condition=_condition_of(parent, node, source, inputs),
-                restrictions=_capped(
+                restrictions=_filtered(
                     _restrictions(
                         parent, node, _inner_edges(parent, cte.name), {node.name}
                     )
@@ -306,24 +302,14 @@ def _restrictions(
     return tuple(out)
 
 
-def _size(restrictions: tuple[InputRestriction, ...]) -> int:
-    return sum(1 + _size(r.restrictions) for r in restrictions)
-
-
 def _filtered(
     restrictions: tuple[InputRestriction, ...],
 ) -> tuple[InputRestriction, ...]:
-    """``restrictions`` less every branch no filter sits on."""
+    """``restrictions`` less every branch no filter sits on: a bare join
+    narrows only where the data is sparse, which the planner cannot know, and
+    would cost every unfiltered query a second read of the joined source."""
     kept = [replace(r, restrictions=_filtered(r.restrictions)) for r in restrictions]
     return tuple(r for r in kept if r.condition is not None or r.restrictions)
-
-
-def _capped(
-    restrictions: tuple[InputRestriction, ...],
-) -> tuple[InputRestriction, ...]:
-    if _size(restrictions) <= MAX_INPUT_SOURCES:
-        return restrictions
-    return _filtered(restrictions)
 
 
 def _condition_of(

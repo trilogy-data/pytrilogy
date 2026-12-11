@@ -195,8 +195,8 @@ FROM (SELECT DISTINCT latitude FROM cities WHERE city = 'a') AS __inputs,
 ```
 
 Filters on sources joined beyond the supplying one narrow the calls too. Each
-source the query inner-joins to it on plain keys, and each joined to those in
-turn, is mirrored in the input query as `key IN (SELECT key ...)` with the
+filtered source the query inner-joins to it on plain keys, directly or through
+other such joins, is mirrored in the input query as `key IN (SELECT key ...)` with the
 WHERE conjuncts that read only that source:
 
 ```sql
@@ -205,12 +205,12 @@ SELECT DISTINCT latitude FROM cities
 WHERE city IN (SELECT city FROM city_country WHERE country = 'x')
 ```
 
-Only what rejects a row the query drops anyway narrows them: an INNER join
-(a city with no partner returns no row) and a conjunct of the WHERE that reads
-one such source. A conjunct reading what the function returns, an `or` across
-sources, an outer join and a source joined on the function's outputs narrow
-nothing. With more than four such sources, only the branches a filter sits on
-are kept (`MAX_INPUT_SOURCES`). The rules are proved in
+Only what rejects a row the query drops anyway narrows them: a conjunct of the
+WHERE that reads one inner-joined source, and the joins that lead to it. A
+conjunct reading what the function returns, an `or` across sources, an outer
+join and a source joined on the function's outputs narrow nothing. Nor does a
+join with no filter on or beyond it: it narrows only where the data is sparse,
+which is not known, and would read the joined source a second time. The rules are proved in
 `formal/Trilogy/Inputs.lean` and held, by counted calls, in
 `tests/test_input_narrowing.py`.
 
