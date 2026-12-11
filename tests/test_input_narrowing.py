@@ -16,7 +16,8 @@ import pytest
 
 from trilogy import Dialects, Environment, Executor
 from trilogy.core import address_inputs
-from trilogy.core.models.execute import InputProvider
+from trilogy.core.address_inputs import MissingSourceArgumentException
+from trilogy.core.models.execute import CTE, InputProvider, Join
 
 MODEL = """
 key latitude float;
@@ -438,3 +439,72 @@ def test_calls_are_the_narrowed_set(
     tables = random_tables(seed)
     query = f"where {' and '.join(filters)} select city, max(temp) -> hi;"
     check(query, narrowed(tables, filters, depth), lateral, call_every_value, tables)
+
+
+# -- which joins are mirrored ------------------------------------------------
+
+
+def consuming_cte(query: str) -> tuple[CTE, CTE]:
+    """The CTE reading the function, and the one that joins it."""
+    executor, _ = build()
+    [processed] = executor.parse_text(query)
+    ctes = [c for c in processed.ctes if isinstance(c, CTE)]
+    [called] = [c for c in ctes if c.input_provider is not None]
+    [parent] = [c for c in ctes if any(p.name == called.name for p in c.parent_ctes)]
+    return called, parent
+
+
+def joins_of(parent: CTE) -> list[Join]:
+    return [j for j in parent.joins if isinstance(j, Join)]
+
+
+def test_every_inner_join_past_the_function_is_an_edge_both_ways():
+    called, parent = consuming_cte("where region = 'r2' select city, max(temp) -> hi;")
+    edges = address_inputs._inner_edges(parent, called.name)
+    assert called.name not in edges
+    assert sorted(len(v) for v in edges.values()) == [1, 1, 2]
+
+
+def test_a_join_keyed_off_two_sources_is_no_edge():
+    called, parent = consuming_cte("where region = 'r2' select city, max(temp) -> hi;")
+    _, to_country, to_region = joins_of(parent)
+    to_region.pairs = [*to_region.pairs, replace(to_country.pairs[0])]
+    edges = address_inputs._inner_edges(parent, called.name)
+    assert sorted(len(v) for v in edges.values()) == [1, 1]
+
+
+def test_a_join_on_a_column_its_source_does_not_hold_is_no_edge():
+    called, parent = consuming_cte("where region = 'r2' select city, max(temp) -> hi;")
+    _, to_country, to_region = joins_of(parent)
+    [pair] = to_region.pairs
+    to_region.pairs = [replace(pair, right=to_country.pairs[0].right)]
+    edges = address_inputs._inner_edges(parent, called.name)
+    assert sorted(len(v) for v in edges.values()) == [1, 1]
+
+
+def test_a_cte_over_joined_sources_is_no_plain_source():
+    _, parent = consuming_cte("where region = 'r2' select city, max(temp) -> hi;")
+    assert address_inputs._plain_source(parent) is None
+
+
+def test_a_source_with_inputs_of_its_own_supplies_none():
+    executor, _ = build()
+    executor.execute_raw_sql(
+        "create macro humidity_fn(lat, lon) as table select 0 as day, lat as humidity;"
+    )
+    executor.parse_text("""
+property <latitude, longitude, day>.humidity float;
+datasource humidity (latitude, longitude, day, humidity)
+grain (latitude, longitude, day)
+address humidity_fn(latitude, longitude);
+""")
+    with pytest.raises(MissingSourceArgumentException, match="`latitude`"):
+        executor.generate_sql("select day, temp, humidity;")
+
+
+def test_a_join_pairing_one_key_twice_is_no_edge():
+    called, parent = consuming_cte("where region = 'r2' select city, max(temp) -> hi;")
+    *_, to_region = joins_of(parent)
+    to_region.pairs = [*to_region.pairs, replace(to_region.pairs[0])]
+    edges = address_inputs._inner_edges(parent, called.name)
+    assert sorted(len(v) for v in edges.values()) == [1, 1]
