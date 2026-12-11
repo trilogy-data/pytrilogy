@@ -99,7 +99,7 @@ def elect_extent_owners(
     holders = {
         gid: spans
         for gid, twins in domains.items()
-        if (spans := frozenset().union(*(r.spans for r in twins)) & ownable)
+        if (spans := frozenset().union(*(r.spans for r in twins)))
     }
     elected = ownable - frozenset().union(*holders.values())
     # A region with rows of its own and no domain is held by the source
@@ -232,8 +232,9 @@ def solid_groups(
     environment: BuildEnvironment,
 ) -> set[str]:
     """Groups that must not see `region`'s rows: each row-stream derivation
-    absent there that would take a value on a padded row, and the row stream
-    feeding it. A derived concept is NULL where its key's entity is absent,
+    absent there that would take a value on a padded row, and the row-stream
+    derivations feeding it (only a row stream or an aggregate's readers are
+    asked, never a ROOT). A derived concept is NULL where its key's entity is absent,
     which it can only be if it never reads a row padded to stand in for that
     entity; one NULL on the padding however it is planned (`null_on_padding`)
     may read the region's rows. An aggregate above one is not part of its row
@@ -257,9 +258,5 @@ def solid_groups(
             parent
             for parent in group_graph.predecessors(gid)
             if attrs[parent].derivation in ROW_STREAM_DERIVATIONS
-            or (
-                attrs[parent].derivation == Derivation.ROOT
-                and not attrs[parent].extent_spans
-            )
         )
     return solid

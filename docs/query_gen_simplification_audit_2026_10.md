@@ -6916,6 +6916,110 @@ election, not the padded fallback.
         1210) are bad on `main` too.
       - Fuzzer: 540/540.
 
+91. **Harvest: six seam-1 clauses dead by construction after seam 90
+    (landed; seam 1's thirty-seventh slice).**
+    - **The premise.** Seam 90 moved the merge onto holder rows, which come
+      from source search's marks. Several clauses written for the older
+      merge (which read bindings and partial marks) may now restate what
+      the marks already decide. Seam 90's own table re-ablated only the
+      carriers it named. This seam ablates every clause in the five seam-1
+      files that tests a span, region or holder.
+    - **Sweep.** 38 clauses in `region_domains.py`, `extent_ownership.py`,
+      `strategy_builder.py`, `join_resolution.py`, `merge_node.py` and
+      `SpanScope`, each ablated alone over the census tests
+      (`tests/core/processing`, `tests/engine`, `tests/generators`; 4,452
+      tests). 19 pass. Each of those 19 was then captured alone over the 12
+      files that hold their plans, against `main`:
+
+      | clause | census | capture |
+      |---|---|---|
+      | `_unextended_join`'s dimension rule | 0 | 53 law failures |
+      | `merge_node`'s declined-preserved test | 0 | 170 plans move |
+      | `_region_domain`'s arm-blind test | 0 | 3 failures, 37 moves |
+      | `_apart_by` key test | 0 | 1 failure, 30 moves |
+      | `elect_extent_owners` exposing members | 0 | about 12 moves |
+      | `_bound_alike` span keys | 0 | 5 moves, each an INNER widened to a LEFT |
+      | `_is_region_rows_solid`'s solid test | 0 | 2 moves (test order) |
+      | the history fingerprint's `reads` | 0 | 0 (kept: a cache key) |
+      | the built-parent guard in `_group_span_scope` | 0 | 0 (kept: a guard) |
+      | the aggregate filter, relation-named, detach-label tests | 0 | 0 (kept: each states a correctness rule no test reaches) |
+      | **the six below** | 0 | 0 |
+      | the condition scan's region-span carry | 0 | 0 law failures, 9 plans move (below) |
+
+      All 19 together fail 50 dimension-chain and extension-row laws, so
+      each clause was judged alone and in the final set.
+    - **What landed.**
+      - `elect_extent_owners`: a holder's spans are its domains' spans.
+        The `& ownable` removed nothing on any census or law shape: a
+        domain's group lists its region's spans among its members, so they
+        are exposed and ownable.
+      - `solid_groups`: walks only row-stream parents. The domain-less ROOT
+        parent clause decided no plan once seam 90 marked holder re-scans.
+      - `_splits_for_region`: every rowset boundary splits. The
+        `not extent_spans` test decided no plan; `_pads_region`, which runs
+        beside it, settles whether one pads.
+      - `_region_domain`: its holders are the eligible ROOT buckets. The
+        `_holds_a_materialized_aggregate` filter is now read only by
+        `_pads_region`.
+      - `_counts_the_region_in_condition` is deleted. A WHERE's own
+        aggregate over the region (its docstring's `where count(customer_id)
+        by status = 1`) answered False there on every census and law shape.
+      - `_group_span_scope`: `reads` no longer subtracts the group's own
+        spans. `held` already subtracts them, and a group never reads a span
+        it owns.
+    - **Measured, not landed: the condition scan's region-span carry**
+      (`carry_region_spans`' second loop). With it gone, the whole suite and
+      every law pass, and the oracle A/B is unchanged. But 9 plans move. In
+      8 of them a window CTE drops a hidden key and its join drops a
+      redundant key. The ninth is the case the loop's docstring names:
+      `select name where undelivered is null` pairs the condition scan with
+      the domain on `1=1`, and returns no rows where `cat` (the orderless
+      customer) belongs. The materialization twins both return the wrong
+      rows, so the twin oracle passed. That shape is now pinned by rows
+      (`test_condition_over_an_absent_value_keeps_the_orderless_customer`).
+      The carry stays.
+    - **Measured, not landed: deleting `UpgradeOuterFromKeySetEquivalence`**
+      (seam 2's last optimizer rule, 896 lines). Over the whole suite the
+      rule fires 17 times. 8 of those are its own unit tests; the other 9
+      are 5 statements:
+      - filters seed 260615 (base and summary): twin key sets over one
+        filter chain, LEFT to INNER.
+      - joins seed 291: a rule-B rowset boundary, LEFT to INNER.
+      - compositions seed 185880 (summary): FULL to INNER. Without the
+        rule it renders coalesces.
+      - `test_sweep_joins_shapes` query40 and query44: rule B's narrow
+        veto.
+      - tpc_ds `test_where_clause_inputs`: no SQL move.
+
+      With the rule off, all 212 tests that touch those statements pass,
+      and each of the 5 renders one join wider (rows identical). On
+      query40 the planner's `_covered_keys` proves and narrows the r-to-t
+      join. The final INNER comes from the WHERE (`r.big`), which the
+      optimizer reads after the joins are reordered. Closing seam 2 needs
+      two planner proofs: a rule-B boundary under a union key with a
+      null-rejecting WHERE, and twin key sets over one filter chain.
+    - **What is left of seam 1.** Unchanged from seam 90. The group's half
+      (`SpanScope.held` and `reads`) is decided before any side exists. The
+      next cut is giving source search the holder's node as a candidate.
+      Every clause the sweep did not land is pinned above by a law, a plan
+      move or a correctness rule.
+    - **Gate.**
+      - Suite: 61,742 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`, roots normalized), 49 keys moved. Apart from
+        the condition-scan carry's 9 (reverted), all are known noise:
+        grain-check column order in the fixed-value lifecycle laws,
+        `test_unbuilt_sources`' port, `test_ingest`, `test_config`,
+        `test_cli_consistency`, `gcat`'s environment, the GCS cache-bust
+        name and the BigQuery temp table. After the revert, the three files
+        holding those 9 moved 0 of 486 statements.
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 6 still bad (`joins` 812, 2553, `rowsets` 1210)
+        are bad on `main` too.
+      - Fuzzer: 540/540.
+
 ## Gate used
 
 ```
