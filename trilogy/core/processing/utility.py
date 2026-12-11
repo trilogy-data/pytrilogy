@@ -274,6 +274,25 @@ def padded_sources(
     return padded
 
 
+def can_lack_all(
+    joins: list[SourceJoin | UnnestJoin],
+    base_ids: Collection[str],
+    holders: Collection[str],
+) -> bool:
+    """Whether a joined row can have every one of `holders` NULL-padded: a
+    column they all carry renders coalesced, so it is NULL on such rows only."""
+    lacks = not set(base_ids) & set(holders)
+    for join, _ in left_deep_joins(joins):
+        held = join.right.identifier in holders
+        if join.join_type is JoinType.LEFT_OUTER:
+            continue
+        if join.join_type is JoinType.FULL:
+            lacks = lacks or not held
+        else:
+            lacks = not held and (lacks or join.join_type is JoinType.RIGHT_OUTER)
+    return lacks
+
+
 def unpadded_join_type(
     current: JoinType, left_present: bool, right_present: bool
 ) -> JoinType:
@@ -457,7 +476,15 @@ def find_nullable_concepts(
         if all(nullable_matches) and len(nullable_matches) > 0:
             final_nullable.add(k)
         all_ds = set(local_nullable).union(nullable_datasources)
-        if nullable_datasources and set(v).issubset(all_ds):
+        if (
+            nullable_datasources
+            and set(v).issubset(all_ds)
+            and can_lack_all(
+                joins,
+                base_ids,
+                [i for x, i in ds_idents if x in v and x not in local_nullable],
+            )
+        ):
             final_nullable.add(k)
     return sorted(final_nullable)
 

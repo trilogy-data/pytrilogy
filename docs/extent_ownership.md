@@ -85,12 +85,14 @@ Extent routing is now a decision, taken once, before any node is built.
    seam 88 of the audit). Domains sharing a span (`{tail_num}` and
    `{model_code, tail_num}`) each hold it, so a group reading either reads
    it (seam 86). Within a reader, only a merge joining the holder's rows
-   pads: a side reading the stamp, or a re-scan of the holder's table
-   (`merge_node.joined_scope`, seam 89). Source search marks the re-scan as
-   it builds it: a scan binding a span the group reads whole carries the
-   holder's rows (`StrategyNode.holder_rescans`, seam 90). The mark is read
-   by the merge joining the scan and by nothing past it: read as a region
-   stamp, it re-types joins above the row stream. Every other
+   pads: a side reading the stamp (`merge_node.joined_scope`, seam 89).
+   A ROOT that would re-scan the holder's table reads the holder's built
+   node instead (seam 94): source search swaps the node in for a scan
+   binding a span the group reads whole, where the node holds the same
+   rows at the scan's grain (`source_planning._read_holders`), and a ROOT
+   re-asking the holder's own question under a row WHERE is the holder's
+   node, filtered (`strategy_builder._holder_read`). A re-scan no
+   built node can stand in for holds the span, as any other side. Every other
    group is **extent-free** for the holder's span: it holds it
    (`SpanScope.held`). A completion has no
    holder, so any group may pad it, bar a lookup (above).

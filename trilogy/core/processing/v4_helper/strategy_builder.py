@@ -105,6 +105,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
@@ -119,6 +120,7 @@ from .concept_graph import (
 from .condition_injection import (
     ConditionSources,
     condition_row_args,
+    has_existence_args,
     inject_condition_at_node,
 )
 from .condition_placement import (
@@ -239,6 +241,50 @@ class RootRequest:
         ):
             return False
         return not _strict_leaf_subset_binds(node, set(self.outputs))
+
+
+def _holder_read(
+    request: RootRequest,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    root_requests: dict[str, RootRequest],
+    built: dict[str, StrategyNode],
+    environment: BuildEnvironment,
+) -> StrategyNode | None:
+    """A ROOT asking again what the holder of a span it reads answered, under
+    a row WHERE: the holder's rows, filtered off the parent rendering the
+    WHERE's arguments. Sourced afresh it would re-scan the holder's tables
+    for the holder's own rows."""
+    reads = request.scope.reads
+    conditions = request.conditions
+    if not reads or conditions is None or has_existence_args(conditions.conditional):
+        return None
+    for other, asked in root_requests.items():
+        held = built[other].region_spans & reads
+        if not held or asked != dc_replace(
+            request,
+            conditions=None,
+            scope=dc_replace(request.scope, reads=reads - held),
+        ):
+            continue
+        needed = request.outputs | {c.address for c in condition_row_args(conditions)}
+        for parent in parents:
+            if any(n.origin_group == other for n in row_chain(parent)) and (
+                needed <= {c.address for c in parent.usable_outputs}
+            ):
+                return SelectNode(
+                    input_concepts=list(parent.usable_outputs),
+                    output_concepts=outputs,
+                    environment=environment,
+                    parents=[parent],
+                    partial_concepts=[
+                        c
+                        for c in parent.partial_concepts
+                        if c.address in request.outputs
+                    ],
+                    conditions=conditions.conditional,
+                )
+    return None
 
 
 @contextmanager
@@ -8950,8 +8996,17 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         ),
         None,
     )
+    held_read = (
+        _holder_read(request, outputs, parents, root_requests, built, environment)
+        if twin is None and request is not None and not a.extent_spans
+        else None
+    )
     node: StrategyNode | None
-    if twin is not None:
+    if held_read is not None:
+        node = held_read
+        node.origin_group = gid
+        logger.info(f"[v4] built {gid} reads the holder's rows")
+    elif twin is not None:
         node = built[twin].copy()
         node.origin_group = gid
         logger.info(f"[v4] built {gid} reads {twin}: the same ROOT request")

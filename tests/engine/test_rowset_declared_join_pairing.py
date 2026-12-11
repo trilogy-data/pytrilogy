@@ -59,6 +59,30 @@ def test_rowset_pairs_on_the_declared_join_only(
     assert twin_rows(*twins, ROWSET + query) == expected
 
 
+def test_union_join_keeps_the_orderless_customer_under_a_where(
+    twins: tuple[Executor, Executor],
+) -> None:
+    query = f"select customer_id, status, r.status {UNION} where status = 'in-transit';"
+    assert twin_rows(*twins, ROWSET + query) == [
+        (1, "in-transit", "delivered"),
+        (1, "in-transit", "in-transit"),
+        (3, "in-transit", "in-transit"),
+    ]
+
+
+def test_subset_join_keeps_the_orderless_customer_under_a_where(
+    twins: tuple[Executor, Executor],
+) -> None:
+    query = (
+        f"select customer_id, status, r.status {SUBSET} where status = 'in-transit';"
+    )
+    assert twin_rows(*twins, ROWSET + query) == [
+        (1, "in-transit", "delivered"),
+        (1, "in-transit", "in-transit"),
+        (3, "in-transit", "in-transit"),
+    ]
+
+
 ORDER_ROWSET = "with rs as select order_id as oid, amount as amt;\n"
 
 

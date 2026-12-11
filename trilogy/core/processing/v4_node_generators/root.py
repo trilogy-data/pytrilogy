@@ -471,6 +471,7 @@ def gen_root(
                 conditions=row_conditions,
                 complete_partials=complete_partials,
                 arm_local=arm_local,
+                holders=parents,
             )
         )
     )
@@ -506,6 +507,7 @@ def gen_root(
                     deferred_conditions=gates,
                     complete_partials=complete_partials,
                     arm_local=arm_local,
+                    holders=parents,
                 )
             )
             if node is not None:
@@ -527,6 +529,7 @@ def gen_root(
                     deferred_conditions=conditions,
                     complete_partials=complete_partials,
                     arm_local=arm_local,
+                    holders=parents,
                 )
             )
             if node is not None:

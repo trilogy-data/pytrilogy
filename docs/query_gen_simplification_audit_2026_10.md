@@ -256,7 +256,8 @@ eighth, 46 after the ninth and 35 after the tenth, measured from 40; the elevent
 rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin premise, 8 closed,
 9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
 `UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
-all of the estimated lines. Seam 1 was re-measured: its blocker is the ranked owner
+all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
+reads the holder's built node. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7189,6 +7190,144 @@ election, not the padded fallback.
         still bad (`joins` 812, 2553, `rowsets` 1210) are bad on `main`
         too. With the directional pass also removed the same run moved 2.
       - Fuzzer: 540/540.
+
+94. **A row stream reads the holder's node, not a re-scan of its table
+    (landed; seam 1's thirty-seventh slice, the redesign's seventh).**
+    - **The premise.** Seam 90 marked a re-scan of a holder's table so the
+      merge joining it would not pad the span, and named the cut that
+      retires the mark: source search reads the holder's built node. Seam
+      93 traced it on `select customer_id, status where up_name in ab_up`
+      and found it is a change to what a source can be, not a clause.
+    - **Measured first: the mark alone, ablated** (`tests/core/processing`,
+      `tests/engine`, `tests/generators`; 4,440 tests). Four tests lose
+      rows, in two shapes: the row stream beside a membership probe
+      (`where up_name in ab_up`), and the row stream beside a gate
+      (`count(customer_id) by * > 2 and reason is null`). In both the
+      group's parent already holds the columns the re-scan fetches.
+    - **The rule.** A ROOT is handed its parents as holders
+      (`SourceRequest.holders`).
+      - Source search swaps a built node in for a scan
+        (`source_planning._read_holders`, `_holder_node`). The scan must be
+        unconditioned and bind whole a span the group reads. The node is
+        found under the holders, inside the region (`region_reads`,
+        `region_boundary`). It must show the stamped holder's rows once
+        each (`select_node_v2.row_chain`), at a grain the scan's keys hold,
+        and render every column the scan does, none partially.
+      - A ROOT re-asking, under a row WHERE, what a built holder ROOT
+        answered is a filter over the node that holds those rows
+        (`strategy_builder._holder_read`). The same read with no WHERE, and
+        a swap below a node that is not a merge, were written and never
+        ran in the suite or moved an oracle statement; both are left out. The existing twin search
+        matched requests exactly, so a reader differing only in its read
+        scope or its WHERE planned its own scans.
+      - A re-scan no built node stands in for is a side like any other: it
+        holds the span.
+    - **What that deleted.** `StrategyNode.holder_rescans` and its copy in
+      `with_marks`, `holder_rows`, `source_planning._stamp_holder_rescans`,
+      and the read spans in the select cache's key (`history.py`).
+      `joined_scope` reads `region_reads` alone. The mechanism is net
+      larger (two functions in, one mark out): the gain is plans, and that
+      a merge's scope is again a fact of the tree.
+    - **Plans** (suite capture against `main`). The three membership-probe
+      statements read `"cte_0"."up_name"` where they recomputed `UPPER`
+      over a second scan's column, at the same CTE and join counts. The
+      rowset-pairing plan seam 90 could only re-type
+      (`select customer_id, status, r.status subset join r.customer_id =
+      customer_id where status is null`) goes from 11 CTEs and 7 joins to 7
+      and 4, on both twins. Unpinned variants measured the same way: `where
+      status = 'delivered'` 9 CTEs and 7 joins to 7 and 4; `where label
+      like 'a%' or status = 'delivered'` 7 and 5 to 5 and 3. Rows equal
+      `main`'s. Pinned in `tests/core/processing/test_merge_joined_scope.py`.
+    - **Re-ablated after the change** (same 4,440 tests):
+
+      | clause | failures without it |
+      |---|---|
+      | `fed_gate` | 3 |
+      | `ExtentOwnership.lookups` | 3 |
+      | `_slice_scope` | 2 |
+      | `relation_only` | 1 |
+      | `_absent_witness_spans` | 0 here; seam 90 found 8 in the laws |
+
+      None is freed.
+    - **Measured, not landed.**
+      - The filtered twin for any ROOT, not only a holder's reader: all
+        rows hold, 5 plans move, 4 smaller and 2 larger (a statement can
+        hold both). A larger plan on a query `main` answers is a
+        regression, and nothing the planner knows at that point separates
+        the two, so the read is offered to holder readers only.
+      - The decision census re-run on `main` at 93a57bf: 725 `CONSTANT`,
+        628 `DEAD ARM`, 113 `UNREACHED`, 14 `FIXED`; 885 lines of `if`
+        body over 492 dead-arm sites, by inspection guards, raises and
+        fallbacks. Seam 93's reading stands: nothing more to harvest by
+        count.
+    - **What is left of seam 1.** The group's half of the scope
+      (`SpanScope.held`, `reads`, `declined`) is still read by source
+      search before any side exists, and the five clauses above each hold
+      rows. The next cut is not a clause either: a relation-only region
+      and a fed gate are both "this group's rows are not the holder's",
+      decided in two places.
+    - **Gate.** Run with seam 95; see there. Alone, seam 94 moved 0
+      statements in the oracle A/B and the corpus.
+
+95. **A key every side of a FULL join holds is not nullable (landed; a row
+    bug `main` had, found by seam 94's variants).**
+    - **The bug.** `with r as select customer_id, status; select
+      customer_id, status, r.status union join r.customer_id = customer_id
+      where status = 'in-transit';` dropped `(3, 'in-transit',
+      'in-transit')`: cat, who has no order. `where status = 'delivered'`
+      and `where status is null` ran the same plan and were right only
+      because cat's row is not in their answer.
+    - **The cause.** FINAL pairs the filtered rows back to the row stream
+      on `customer_id` and `order_id`. `order_id` is padded for cat, so the
+      pair must be null-safe, and `get_modifiers` makes it so only when a
+      solid key anchors the pair. `customer_id` is that key. But
+      `find_nullable_concepts` marked it nullable: every source of it is
+      padded by some FULL join, and the rule was "nullable if all its
+      sources are padded". The column is rendered coalesced over those
+      sources (`CTE.column_reads`), so it is NULL only on a row where all
+      of them are padded at once, and a union join of two sides that both
+      hold the key has no such row.
+    - **The rule** (`utility.can_lack_all`). Walking the joins left-deep,
+      a row can lack every holder of a column if the base holds none; an
+      INNER or RIGHT join to a holder ends that; a RIGHT or FULL join to a
+      non-holder starts it; a LEFT join changes nothing. A padded column
+      is nullable only where that is possible. A source whose own column
+      is nullable is no holder.
+    - **Plans.** The three union-join statements above keep their 12 CTEs
+      and 7 joins and now pair `order_id` null-safely; one join in them is
+      a FULL where it was a LEFT, which is what keeps cat. Two other
+      statements lose an `is not distinct from` for `=` on a key now
+      proven solid (`test_rollup_label_over_union_joined_rowsets`,
+      `test_union_join_aggregates_hold_the_authored_grain`).
+    - **Pins.** `test_union_join_keeps_the_orderless_customer_under_a_where`
+      (red on `main`), its subset-join twin, and
+      `test_a_key_every_side_of_a_full_join_holds_is_not_nullable`.
+    - **Gate** (seams 94 and 95 together).
+      - Suite: 62,024 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 221 statements moved and none has more
+        CTEs or joins; 2 have fewer of both. The rest read a solid key
+        where they read a coalesce, pair it with `=` where they paired it
+        null-safely, or narrow a FULL to a LEFT (the dimension-chain,
+        oracle-joins and validation laws, the tree-reporting dashboard).
+        One pin of exact join types moved with them
+        (`test_a_covered_right_beside_the_stream_holding_its_partners_joins_inner`:
+        the stream leads, the covered right still joins INNER, rows
+        unchanged).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 newly wrong, 0 with more joins or scans, total scans,
+        joins and CTEs unchanged. 105 statements render differently
+        (`joins` 103, `rowsets` 2), all seam 95's: a join key read off one
+        solid side with `=` where it was a null-safe coalesce.
+      - Fuzzer: 540/540.
+      - Seam 94 alone: suite 62,021 passed, 17 failed on both sides
+        (`main`'s credential-bound BigQuery, Snowflake and GCS tests);
+        oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 statements with different SQL. The 6 still bad
+        (`joins` 812, 2553, `rowsets` 1210) are bad on `main` too.
 
 ## Gate used
 
