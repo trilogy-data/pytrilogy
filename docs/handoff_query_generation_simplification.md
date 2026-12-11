@@ -191,6 +191,13 @@ key are gone: a merge extends a span only where a side reads the holder
 two CTEs and three joins. The group's half of the scope (`SpanScope.held`,
 `reads`) stays: source search still declines a span before any side exists.
 
+Seam 95 fixed a row bug seam 94's variants found on `main`: a filtered
+union join dropped the customer with no order. A padded column was called
+nullable when each of its sources was padded; it renders coalesced, so it
+is nullable only where a row can lack all of them at once
+(`utility.can_lack_all`). A union key both sides hold is solid, and anchors
+the null-safe pair on the padded key beside it (`get_modifiers`).
+
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
 
