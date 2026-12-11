@@ -13,17 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.575.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.576.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 140,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 180,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 207 failing queries of 280,000 in 0-140,000 (area 4c).
+still holds 152 failing queries of 360,000 in 0-180,000 (main 216; area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,8 +1067,28 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Left after 0.3.574 (207 failing queries of 280,000; 13 raise), largest
-    first:
+  - Left after 0.3.576 (152 failing queries of 360,000; 10 raise). Fixed in
+    0.3.576: 812, 61748, 81985, 89209, 135371, 2553, 28020, 53709, 89516,
+    122158, 125997, 131414, 138254, 150849 among 32 seeds. Open, in no order:
+    10735 (a hidden column splitting a window's projection), 120503, 83855,
+    91908 and 127655 (a gate join to a HAVING CTE is not counted as a
+    filter), 137479, 124972 (a summary raise in the inner select), and 3603
+    (a redundant FINAL reapply: efficiency).
+  - Accepted extra joins (0.3.576): 84 seeds, one join each, in
+    `accepted_regressions.json` by reason. Each is a place an exact condition
+    may still be found:
+    - A window ranking by an aggregate a `union` key test filters (52): the
+      aggregate reads the joined rows (`_window_reads`, 2553). Main is right
+      where FINAL reapplies the test past the window; proving that at
+      concept-graph time would win them.
+    - A WHERE aggregate keyed by a padded column (28): read joined only where
+      the test reads the other rowset, counts, or is keyed off the joined key
+      (`_where_reads_padding`; 135371, 28020, 53709, 150849). 150849 is the
+      sharp one: the test alone is right per group, but main FULL-joins `r`
+      back past it, so `r`'s rows skip it. Hosting the WHERE on the joined
+      rows is the real fix, as below.
+    - A NULL test over a padded column the group does not fix (4).
+  - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
       totals only; a keyed barrier's FINAL pads rows the filter never saw
@@ -1111,7 +1131,9 @@ question of whether the inner select alone is right: run it bare.
       reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
       redundant where another conjunct FINAL applies already rejects the
       padding. Still kept conservatively in 49910, 82466, 95081.
-    - Accepted extra joins (0.3.575): 58 seeds (115 queries, +116 joins)
+    - Accepted extra joins (0.3.575, measured against 0.3.574; that list is
+      replaced by the 0.3.576 one above, but the cost stays in main): 58 seeds
+      (115 queries, +116 joins)
       cost one join more than main, each listed with its reason in
       `local_scripts/oracle_sweep/accepted_regressions.json`. They are grouped
       by shape, not reduced one by one; reduce a few before trusting a group's

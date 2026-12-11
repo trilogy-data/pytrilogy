@@ -3988,6 +3988,41 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'linden'` past the aggregates (31656). More in
     `docs/handoff_formalization_next.md` area 4c.
 
+- **`joins`: padded aggregate reads, rowset bridges, WHERE holds past
+  padding** (0.3.576). Swept seeds 0-180,000 (360,000 queries, base and
+  summary models): 64 queries that were wrong on main are right (32 seeds),
+  and none that were right broke. Main holds 216 failing queries in that range
+  (24 raise), the branch 152 (10 raise).
+  - A presence probe on a side's key reads that side's own column, not the
+    coalesced key (`Rowsets.presence_probe_reads_own_side`).
+  - A rowset is a bridge only on the axes its rows hold uniquely
+    (`Rowsets.bridge_unique_on_its_key`).
+  - Under a padded join (`union`, or `subset` on its subset side) a WHERE
+    keeps padded rows an aggregate must read: a key test feeding a count
+    (`Rowsets.padded_group_counts_zero`), a NULL test over a padded column the
+    group does not fix (`Rowsets.padded_null_test_drops_partnered_keys`), and
+    a WHERE aggregate keyed by a padded column
+    (`Rowsets.where_aggregate_groups_padded_rows`; 135371, 28020, 53709,
+    150849). A one-rowset test keyed by the joined key adds only NULLs, and
+    keeps main's plan (63651).
+  - A `by *` total makes no rowset finer, and an empty total pads `subset`
+    rows as a lookup (`Rowsets.total_makes_no_rowset_finer`,
+    `Rowsets.empty_total_pads_subset_rows`); a barrier coarser
+    than a shown column fixes no row (`Rowsets.total_by_coarser_key_fixes_no_row`).
+  - A WHERE host keeps the columns of the rows it kept
+    (`Rowsets.host_holds_kept_columns`; 81985), unless a padded join pads them
+    and FINAL does not reapply the WHERE (158095, 133808); groups filtered
+    below a window that a rowset reaches around do not hold the WHERE
+    (`Rowsets.filtered_groups_rejoined_hold_no_where`; 89516).
+  - A `union` join-key atom filters the rows a window ranks
+    (`Rowsets.where_on_union_key_filters_ranked_rows`; 2553).
+  - Cost: 110 queries take fewer joins and 168 more (+176), net +58 joins and
+    +459 CTEs over the 359,783 queries right on both, no more scans. The 84
+    more-joins seeds are in `local_scripts/oracle_sweep/accepted_regressions.json`:
+    52 a window ranking by an aggregate a union key test filters (2553), 28 a
+    WHERE aggregate keyed by a padded column across rowsets, counting, or off
+    the joined key, 4 a NULL test over a padded column. See handoff area 4c.
+
 - **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
   every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept
   seeds 0-140,000 (280,000 queries, base and summary models): 53 queries

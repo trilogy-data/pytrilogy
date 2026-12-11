@@ -74,6 +74,7 @@
     "159695": "union: a WHERE aggregate keyed by a padded rowset's column has a group of the padded rows, and the test reads the other rowset, counts, or is keyed off the joined key; the aggregate reads the joined rows so the test drops them (135371, 28020, 53709, 150849 were wrong without it)",
     "159714": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)",
     "160621": "union: the WHERE holds on NULL over a column of the padded rowset the aggregate's group does not fix, so the group holds padded rows; the aggregate reads the joined rows (the padded-null shape tests were wrong without it; this seed's data has no NULL there)",
+    "160917": "union: a WHERE aggregate keyed by a padded rowset's column has a group of the padded rows, and the test reads the other rowset, counts, or is keyed off the joined key; the aggregate reads the joined rows so the test drops them (135371, 28020, 53709, 150849 were wrong without it)",
     "161159": "union: a WHERE aggregate keyed by a padded rowset's column has a group of the padded rows, and the test reads the other rowset, counts, or is keyed off the joined key; the aggregate reads the joined rows so the test drops them (135371, 28020, 53709, 150849 were wrong without it)",
     "168490": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)",
     "170217": "union: a WHERE aggregate keyed by a padded rowset's column has a group of the padded rows, and the test reads the other rowset, counts, or is keyed off the joined key; the aggregate reads the joined rows so the test drops them (135371, 28020, 53709, 150849 were wrong without it)",
@@ -81,6 +82,7 @@
     "173356": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)",
     "174127": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)",
     "174410": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)",
+    "174866": "union: a WHERE aggregate keyed by a padded rowset's column has a group of the padded rows, and the test reads the other rowset, counts, or is keyed off the joined key; the aggregate reads the joined rows so the test drops them (135371, 28020, 53709, 150849 were wrong without it)",
     "177704": "union/subset: a window orders by an aggregate the WHERE's key test filters; the aggregate reads the joined rows so the test drops the rows ranked, not the ranks (2553 was wrong without it)"
   }
 }
