@@ -46,8 +46,7 @@ def pytest_runtest_call(item):
     path = getattr(item.config, "_phase_census_path", None)
     if path and _fired:
         with open(path, "a") as fh:
-            for phase, count in sorted(_fired.items()):
-                fh.write(
-                    json.dumps({"test": item.nodeid, "phase": phase, "n": count})
-                    + "\n"
-                )
+            fh.writelines(
+                json.dumps({"test": item.nodeid, "phase": phase, "n": count}) + "\n"
+                for phase, count in sorted(_fired.items())
+            )
