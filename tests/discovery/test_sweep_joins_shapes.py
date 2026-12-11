@@ -1394,6 +1394,14 @@ READ_ONCE = [
         4,
         [("broadleaf", "broadleaf", 15, 15, 15), (None, None, None, None, None)],
     ),
+    (
+        "rowset r <- select species, max(height) as v0;\n"
+        "with t as select species, city, sum(height) as w0 where city = 'B';\n"
+        "select r.species, r.v0, t.city, min(t.w0) as p0 union join "
+        "r.species = t.species where min(r.v0) by t.city < 1;",
+        3,
+        [],
+    ),
 ]
 
 

@@ -7,6 +7,11 @@ rebuild the joined rows from the unfiltered rowsets, which pads back rows it
 rejected. This group joins the rowsets once, under the WHERE, and both the
 aggregate and FINAL read it. Without such an aggregate FINAL is that join
 already, and no group is minted.
+
+A WHERE aggregate over the joined rows (`min(r.v0) by t.city`) reads them
+unfiltered: a second group joins the rowsets for it, and the host filters
+that join. At the joined rows' own grain the aggregate holds one row per
+joined row, and the host reads the rows through it.
 """
 
 from trilogy.core import graph as nx
@@ -20,6 +25,7 @@ from .models import GroupAttrs, GroupBucket
 
 ROWSET_PREFIX = "rowset:"
 HOST_PREFIX = "joined_rows:"
+PADDED_PREFIX = "padded_rows:"
 
 
 def is_joined_rows(gid: str) -> bool:
@@ -97,6 +103,33 @@ def _condition_groups(buckets: dict[str, GroupBucket], read: set[str]) -> list[s
     )
 
 
+def _with_mates(
+    addresses: frozenset[str], relations: list[frozenset[str]]
+) -> frozenset[str]:
+    return addresses.union(*(r for r in relations if r & addresses))
+
+
+def _mint(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    buckets: dict[str, GroupBucket],
+    grain: frozenset[str],
+    prefix: str,
+    boundaries: dict[str, str],
+) -> str:
+    bucket = GroupBucket(
+        depth_label=DepthLabel.D0,
+        derivation=Derivation.BASIC,
+        grain_components=grain,
+        discriminator=prefix + "|".join(sorted(boundaries)),
+    )
+    gid = bucket.group_id
+    group_graph.add_node(gid)
+    attrs[gid] = GroupAttrs.from_bucket(bucket)
+    buckets[gid] = bucket
+    return gid
+
+
 def host_joined_rows(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -121,27 +154,37 @@ def host_joined_rows(
         return None
     read = {c.address for clause in conditions for c in clause.row_arguments}
     conds = _condition_groups(buckets, read)
-    # a WHERE aggregate over the joined rows reads them unfiltered: the host
-    # cannot both feed it and apply it
-    if any(len(buckets[g].populations & frozenset(boundaries)) >= 2 for g in conds):
-        return None
+    joined_conds = [
+        g for g in conds if len(buckets[g].populations & frozenset(boundaries)) >= 2
+    ]
     grain = frozenset().union(
         *(buckets[g].grain_components for g in boundaries.values())
     )
-    host = GroupBucket(
-        depth_label=DepthLabel.D0,
-        derivation=Derivation.BASIC,
-        grain_components=grain,
-        discriminator=HOST_PREFIX + "|".join(sorted(boundaries)),
-    )
-    hid = host.group_id
-    group_graph.add_node(hid)
-    attrs[hid] = GroupAttrs.from_bucket(host)
-    buckets[hid] = host
-    for parent in boundaries.values():
+    relations = environment.scoped_join_relations()
+    rows = list(boundaries.values())
+    if joined_conds:
+        padded = _mint(group_graph, attrs, buckets, grain, PADDED_PREFIX, boundaries)
+        for parent in rows:
+            add_edge(group_graph, group_edges, parent, padded, EdgeKind.LINEAGE)
+        for cond in joined_conds:
+            for parent in rows:
+                if group_graph.has_edge(parent, cond):
+                    remove_edge(group_graph, group_edges, parent, cond)
+            add_edge(group_graph, group_edges, padded, cond, EdgeKind.LINEAGE)
+        # one at the joined rows' grain holds a row per joined row: the host
+        # reads the joined rows through it rather than pairing it back
+        per_row = [
+            g
+            for g in joined_conds
+            if grain <= _with_mates(buckets[g].grain_components, relations)
+        ]
+        rows = per_row[:1] or [padded]
+    hid = _mint(group_graph, attrs, buckets, grain, HOST_PREFIX, boundaries)
+    for parent in rows:
         add_edge(group_graph, group_edges, parent, hid, EdgeKind.LINEAGE)
     for parent in conds:
-        add_edge(group_graph, group_edges, parent, hid, EdgeKind.CONSTRAINT)
+        if parent not in rows:
+            add_edge(group_graph, group_edges, parent, hid, EdgeKind.CONSTRAINT)
     for barrier in barriers:
         for parent in [*boundaries.values(), *conds]:
             if group_graph.has_edge(parent, barrier):

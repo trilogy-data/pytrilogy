@@ -568,6 +568,9 @@ FOUND_SEEDS: list[int] = [
     # 0.3.576: the WHERE hosted once on the joined rows
     71256,
     120157,
+    32529,
+    52556,
+    98142,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
