@@ -11,6 +11,7 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildGrain,
 )
+from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import EnvironmentConceptDict
 from trilogy.core.models.execute import (
     CTE,
@@ -38,6 +39,14 @@ class ValidationTest:
     expected: str | None = None
     result: ModelValidationError | None = None
     ran: bool = True
+
+
+def readable(datasource: BuildDatasource) -> bool:
+    """Whether a datasource has rows of its own to check. One taking column
+    inputs (``address fn(col)``, ``file `x.py`(col)``) has rows only for a
+    query's pins, so validation has nothing to read."""
+    address = datasource.address
+    return not (isinstance(address, Address) and address.bound_columns)
 
 
 def grain_check_address(concept: BuildConcept | ConceptRef) -> str:

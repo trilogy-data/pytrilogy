@@ -291,3 +291,15 @@ def test_constant_argument_renders_by_name(monkeypatch, backend: ParserBackend):
 def test_invalid_bare_name_arguments(model: str, match: str):
     with pytest.raises(HydrationError, match=match):
         Environment().parse(model)
+
+
+def test_validation_skips_reading_a_source_with_inputs(executor: Executor):
+    from trilogy.core.validation.environment import validate_environment
+
+    executor.parse_text(
+        "datasource more_cities (city, lat: latitude, lon: longitude)"
+        " grain (city) address cities;"
+    )
+    results = validate_environment(executor.environment, exec=executor)
+    assert not [r.result for r in results if r.result]
+    assert [r.ran for r in results if r.expected == "datatype_match"].count(False) == 1
