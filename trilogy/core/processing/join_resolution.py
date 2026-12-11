@@ -57,6 +57,7 @@ from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
     is_scalar_condition,
+    padding_disjuncts,
     zero_rejections,
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
@@ -1419,7 +1420,8 @@ def _narrow_covered(
     subset side with one carrying its key's whole domain keeps none of the
     subset side's unmatched rows, since it has none. A right subset side
     needs the covering left's rows all still in the stream, unless it is a
-    lookup (`_lookup`), whose rows an earlier join shed; a subset side
+    lookup (`_lookup`) or an authored `subset` side: either's unmatched rows
+    are ones an earlier join shed with their partner (95660); a subset side
     padded in earlier is kept by `ensure_content_preservation`. Of several
     lefts, the one holding every key decides (`_equated_lead`), with each
     other left covered alike unless it was joined onto the lead
@@ -1451,7 +1453,7 @@ def _narrow_covered(
             join.matched_left = True
         elif _intact(left, walked, joins):
             join.matched_right = True
-        elif not _lookup(join.right, keys, facts):
+        elif not _lookup(join.right, keys, facts) and not facts.authored(keys):
             continue
         narrowed = _without_preserving(narrowed, sub_is_left)
         if sub_is_left in on_grain:
@@ -3799,6 +3801,7 @@ def _covered_keys(
     out: set[tuple[str, str, str]] = set()
     gated: set[tuple[str, str, str]] = set()
     through: set[tuple[str, str, str]] = set()
+    keys = environment.all_scoped_join_group_members()
     for sub, sub_facts in sides.items():
         for key in sub_facts.columns:
             sub_concept = ds_concept_map[(sub, key)]
@@ -3806,7 +3809,18 @@ def _covered_keys(
                 if sup == sub or key not in sup_facts.columns:
                     continue
                 sup_concept = ds_concept_map[(sup, key)]
-                if key in vetoed_nodes and _read_every_row(key, sub, sup, carries):
+                if key in vetoed_nodes and _read_every_row(
+                    key,
+                    sub,
+                    sup,
+                    carries,
+                    _filtered_past(
+                        sub_facts,
+                        ds_node_map[sup],
+                        keys,
+                        key in sup_facts.value_nullables,
+                    ),
+                ):
                     through.add((sub, sup, key))
                 related = graph.canonical(sub_concept.address) in declared
                 if (
@@ -4002,12 +4016,16 @@ def _joined_within(
     ) and _nulls_pair(key, sub, sup, sides, carries)
 
 
-def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
+def _read_every_row(
+    key: str, rows: str, side: str, carries: _Carries, filtered: bool
+) -> bool:
     """`rows` are a merge's past filters and groups (`_merged_rows`) that
-    FULL-joined `side` on the coalesced `key`: every `side` row reached the
-    merge, so one `rows` lacks was filtered away there. Joined back to `rows`
-    on the key, `side` is a lookup; preserved, it padded the rows a WHERE
-    gate rejected back in (`Rowsets.joined_rows_read_once`)."""
+    joined `side` on the coalesced `key` dropping none of its rows (FULL, or
+    the preserved side of a LEFT/RIGHT the covered rule narrowed it to, when
+    `rows` are `filtered`): every `side` row reached the merge, so one `rows`
+    lacks was filtered away there.
+    Joined back to `rows` on the key, `side` is a lookup; preserved, it padded
+    the rows a WHERE gate rejected back in (`Rowsets.joined_rows_read_once`)."""
     merge = _merged_rows(carries.nodes[rows])
     if merge is None:
         return False
@@ -4016,13 +4034,66 @@ def _read_every_row(key: str, rows: str, side: str, carries: _Carries) -> bool:
     providers = merge.source_map.get(address, set())
     if target not in {p.identifier for p in providers if not isinstance(p, UnnestJoin)}:
         return False
-    return any(
+    return _keeps_every_row(merge, target, filtered)
+
+
+def _filtered_past(
+    rows: SideFacts, side: DataSource, keys: AbstractSet[str], null_group: bool
+) -> bool:
+    """`rows` passed a filter, none of whose atoms holding on NULL reads
+    `side`'s columns but the join keys (read alike off either side): one
+    testing `side`'s own NULLs keeps the rows `side` pads, which a lookup into
+    `rows` cannot bring back (18028: `r.species is null`). Where `side` keeps
+    a NULL key group, no atom may read its columns: a row `rows` pads reads
+    that group's values, non-null, whatever the atom rejects (139876)."""
+    own = {c.address for c in side.output_concepts} - keys
+    return bool(rows.filters) and not any(
+        (null_group or not padding_disjuncts(atom)) and _reads_any(atom, own)
+        for atom in rows.filters
+    )
+
+
+def _reads_any(atom: BoolExpr, addresses: set[str]) -> bool:
+    seen: set[str] = set()
+    stack = list(atom.concept_arguments)
+    while stack:
+        concept = stack.pop()
+        if concept.address in addresses:
+            return True
+        if concept.address in seen or concept.lineage is None:
+            continue
+        seen.add(concept.address)
+        stack.extend(concept.lineage.concept_arguments)
+    return False
+
+
+def _keeps_every_row(merge: QueryDatasource, target: str, narrowed: bool) -> bool:
+    """A FULL join of `merge` reads `target`; under `narrowed`, also any join
+    sequence reading it that drops none of its rows."""
+    if any(
         isinstance(join, Join)
         and join.join_type == JoinType.FULL
         and target
         in {join.right.identifier, *(p.node.identifier for p in join.pairs or [])}
         for join in merge.joins
-    )
+    ):
+        return True
+    if not narrowed:
+        return False
+    joined = False
+    for join, left in left_deep_joins(merge.joins):
+        if target in left:
+            drops = join.join_type in (JoinType.INNER, JoinType.RIGHT_OUTER)
+            drops = drops and not join.matched_left
+        elif target == join.right.identifier:
+            drops = join.join_type in (JoinType.INNER, JoinType.LEFT_OUTER)
+            drops = drops and not join.matched_right
+        else:
+            continue
+        if drops:
+            return False
+        joined = True
+    return joined
 
 
 def _merged_rows(ds: DataSource) -> QueryDatasource | None:

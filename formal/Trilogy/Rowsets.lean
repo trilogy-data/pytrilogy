@@ -898,5 +898,64 @@ theorem subset_side_null_test_holds :
       (rSub.filter (fun r => col 1 r == none)).length = 0 := by
   decide
 
+/-- A WHERE that holds on NULL (`not (sum(r.v) by r.c = 5)`, two-valued) keeps
+the row of `t` alone, where `r.c` is NULL. Its reads are `r`'s, which `t`'s key
+fixes on `r`'s rows only: evaluated on `r`'s rows and joined back, the row of
+`t` alone was lost (5000). -/
+theorem null_absorbing_where_reads_padded_rows :
+    ((fullJoin 0 0 rOne tThree).filter (fun x => !(rCol 1 x == some 5))).length = 3 ∧
+      (rOne.filter (fun r => !(col 1 r == some 5))).length = 1 := by
+  decide
+
+/-- `r`'s keys among `t`'s superset: the joined rows hold every row of `r`, so
+a LEFT join keeping `r` reads them as the FULL join does. The rows a WHERE kept
+off it hold every key of `r` it did not reject: `r` is their lookup, and
+FULL-joined back the rejected key came back (120503). -/
+theorem narrowed_join_reads_every_row :
+    (fullJoin 0 0 tForms rInT).all (·.1.isSome) ∧
+      (let kept := ((fullJoin 0 0 tForms rInT).filter (·.2.isNone)).filterMap (·.1)
+       kept.length = 2 ∧ (fullJoin 0 0 kept tForms).length = 3) := by
+  decide
+
+/-- Under `subset join r.k = t.k`, `r`'s keys among `t`'s, `r` pads as a
+`union` side does: the row of `t` alone holds the key without `r`'s rows, so a
+fallback over `r`'s column (`coalesce(r.c, 0)`, a CASE's ELSE) fires there.
+Evaluated on `r`'s rows and joined back it was NULL. -/
+theorem subset_side_absorbs_on_padded_rows :
+    (fullJoin 0 0 rSub tSup).map (fun x => (rCol 1 x).getD 0) = [3, 0] ∧
+      (rSub.map (fun r => (col 1 r).getD 0)) = [3] := by
+  decide
+
+/-- A WHERE hosted at an aggregate filters the aggregate's rows, not the rows
+FINAL reads off an unfiltered side: `where k = 2` keeps one row of `t` when
+`r` holds none. Left unapplied at FINAL beside a `by *` total, both rows of `t`
+were shown (122736). -/
+theorem barrier_filters_only_its_rows :
+    ((fullJoin 0 0 [] tSup).filter (fun x => joinKey 0 0 x == some 2)).length = 1 ∧
+      (fullJoin 0 0 [] tSup).length = 2 := by
+  decide
+
+/-- `t`'s rows at `(k, v)`: two share key 1. A WHERE gates the rows an
+aggregate reads, so `sum(t.v) by t.k` beside `r` sums only the rows it keeps.
+Hosted at FINAL alone it filtered rows past the aggregate, which summed both
+(84357: 8, not 3). -/
+def tAgg : List Row := [[some 1, some 3], [some 1, some 5]]
+
+def sumV (rows : List Row) : Nat := (rows.filterMap (col 1)).foldl (· + ·) 0
+
+theorem where_gates_aggregate_input :
+    sumV (tAgg.filter (fun r => !(col 1 r == some 5))) = 3 ∧ sumV tAgg = 8 := by
+  decide
+
+/-- Under `subset join t.k = r.k`, `t`'s keys among `r`'s, every row of `t` has
+a partner in `r`. A WHERE that rejects `r`'s row takes the row of `t` beside it
+along: FULL-joined back onto the rows the WHERE kept, `t`'s row came back alone
+(95660). -/
+theorem subset_side_shed_with_partner :
+    (fullJoin 0 0 rOne [[some 1, some 2]]).all (·.1.isSome) ∧
+      (fullJoin 0 0 [] [[some 1, some 2]]).length = 1 ∧
+      ((fullJoin 0 0 [] [[some 1, some 2]]).filter (·.1.isSome)).length = 0 := by
+  decide
+
 end Rowsets
 end Trilogy

@@ -59,6 +59,7 @@ from trilogy.core.grain_pin import (
     inline_basic,
     is_null_absorbing,
     pin_keys,
+    reads_nested_value,
     statement_graph,
 )
 from trilogy.core.models.author import (
@@ -3808,9 +3809,13 @@ class Factory:
 
     def _nests(self, expr: Any) -> Any:
         """`expr` if it builds as its own concept: an aggregate, window or
-        filter, or an inline NULL-absorbing expression the select pins."""
+        filter, or an inline NULL-absorbing expression the select pins. A
+        compared row expression is read on the joined rows: only a value it
+        nests is built off them (127570)."""
         nested = requires_concept_nesting(expr)
-        return expr if nested is None and self._pins_inline(expr) else nested
+        if nested is None and reads_nested_value(expr) and self._pins_inline(expr):
+            return expr
+        return nested
 
     def _build_aggregate_input(self, base: AggregateWrapper) -> BuildFunction:
         """An aggregate with a `by` reads its own input rowset, keyed on that
@@ -4874,10 +4879,6 @@ class Factory:
     def _build_select_lineage(self, base: SelectLineage) -> BuildSelectLineage:
         from trilogy.core.grain_pin import select_anchors
         from trilogy.core.having_normalization import normalize_select_having
-        from trilogy.core.models.build import (
-            BuildSelectLineage,
-            Factory,
-        )
         from trilogy.core.where_scope_normalization import (
             WHERE_SCOPE_SALT,
             normalize_select_where_scope,

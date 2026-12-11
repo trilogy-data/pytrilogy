@@ -1819,6 +1819,85 @@ def _final_reads_unfiltered_aggregate(
     )
 
 
+def _barrier_keyed_by_shown(
+    barriers: tuple[str, ...],
+    shown: set[str],
+    group_graph: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+    scope: "_PlacementScope",
+) -> bool:
+    """A barrier grouped by every column FINAL shows and does not compute
+    beside it: FINAL's rows are that barrier's, filtered already (202). Not
+    under `union`, several barriers may do so between them, and determine a
+    column of a side each was computed over: FINAL reads it as a lookup on
+    their keys (24171, 1887). A side a barrier never read pads rows it never
+    kept (88998). Under `union` one barrier holds FINAL's rows alone
+    (`_looked_up_beside`), as `union` FULL-joins a side back (9315, 96).
+    Ones grouped coarser (`by r.tag` beside `t.w0`) leave FINAL reading a
+    side's unfiltered rows (122736)."""
+    computing = [
+        node
+        for node in group_graph.predecessors(FINAL_NODE_ID)
+        if node in buckets and buckets[node].derivation != Derivation.ROWSET
+    ]
+    computed = {a for node in computing for a in buckets[node].primary_members}
+    read = shown - computed
+    grains = [set(buckets[b].grain_components) for b in barriers]
+    if any(read <= grain for grain in grains):
+        return True
+    if _coalescing_scope(scope):
+        # a window beside the barriers ranks the sides' unfiltered rows (92125)
+        return set(computing) <= set(barriers) and any(
+            all(other <= grain for other in grains)
+            and _looked_up_beside(read - grain, grain, buckets[b], scope)
+            for b, grain in zip(barriers, grains)
+        )
+    grains = [_with_join_peers(g, scope.scoped_join_key_groups) for g in grains]
+    if any(read <= grain for grain in grains):
+        return True
+    grouped = set().union(*grains)
+    looked_up = _rowset_names(read - grouped, scope)
+    return all(
+        None not in looked_up and looked_up <= buckets[b].populations for b in barriers
+    ) and build_fd_determines_all(scope.environment, grouped, read)
+
+
+def _looked_up_beside(
+    rest: set[str], grain: set[str], bucket: GroupBucket, scope: "_PlacementScope"
+) -> bool:
+    """Under `union`, each column FINAL reads past one barrier's grain is a
+    lookup of a side that barrier was computed over, on that side's own keys
+    in it (116492): a join key determines nothing across sides (117030 reads
+    `r.city` off `t.city`). Every other barrier must be keyed within its
+    grain: one keyed by a looked-up column joins FINAL through that side's
+    unfiltered rows (9315: `min(t.w1) by t.w1`)."""
+    names = _rowset_names(rest, scope)
+    return (
+        None not in names
+        and names <= bucket.populations
+        and all(
+            build_fd_determines_all(
+                scope.environment,
+                _of_rowset(grain, name, scope),
+                _of_rowset(rest, name, scope),
+            )
+            for name in names
+        )
+    )
+
+
+def _of_rowset(
+    addresses: set[str], name: str | None, scope: "_PlacementScope"
+) -> set[str]:
+    return {a for a in addresses if _rowset_names({a}, scope) == {name}}
+
+
+def _with_join_peers(columns: set[str], join_groups: dict[str, set[str]]) -> set[str]:
+    """`columns` and every key joined to one of them: FINAL reads a join's
+    keys as one column (5613: `r.tag` beside a barrier grouped by `t.tag`)."""
+    return columns.union(*(group for group in join_groups.values() if group & columns))
+
+
 def _siblings_keyed_by_rows(
     barriers: tuple[str, ...],
     shown: set[str],
@@ -2329,6 +2408,8 @@ class _PlacementScope:
     existence_set_producers: set[str]
     subset_sources: set[str]
     rowset_final_groups: set[str]
+    # groups computing a value some WHERE atom reads
+    condition_producers: set[str]
 
     def rowset_boundary_deferred(self, gid: str) -> bool:
         return len(self.rowset_final_groups) > 1 and gid in self.rowset_final_groups
@@ -2412,7 +2493,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
 
 
 def _group_in_active_relation(
-    gid: str, scope: _PlacementScope, reads_pin: bool
+    gid: str, scope: _PlacementScope, reads_pin: bool, producers: set[str]
 ) -> bool:
     """True when ``gid`` is one SIDE of a scoped relation whose mate lives
     in a DIFFERENT group of THIS graph, i.e. the completion merge that
@@ -2434,9 +2515,13 @@ def _group_in_active_relation(
     # consumer (a scan feeding a joined aggregation) must keep local
     # hosting: its atoms are pre-aggregation predicates, and a
     # FINAL-deferred copy would filter aggregated rows instead of input
-    # rows.
-    if b.derivation != Derivation.ROWSET and any(
-        succ != FINAL_NODE_ID for succ in scope.group_graph.successors(gid)
+    # rows. So are an aggregate's own, wherever its mate is hosted: FINAL
+    # reapplies the atom to the merged rows, but only the aggregate's input
+    # can gate what it sums (84357: `sum(t.w0) by t.tree_form` beside `r`).
+    # One reading another aggregate's output reads rows gated there (5276).
+    if _aggregate_over_rows(gid, scope, producers) or (
+        b.derivation != Derivation.ROWSET
+        and any(succ != FINAL_NODE_ID for succ in scope.group_graph.successors(gid))
     ):
         return False
     keys = _relation_side_keys(gid, b, scope)
@@ -2458,17 +2543,6 @@ def _group_in_active_relation(
     mates -= keys
     if not mates:
         return False
-    # An AGGREGATE whose mate is hosted only by its own lineage ancestors
-    # already contains the completion merge, so its atoms are pre-merge row
-    # predicates: deferring one past the aggregate would filter aggregated
-    # rows instead of the input rows they gate. Row-shaped groups keep the
-    # wider criterion: their deferral is what makes a presence probe read
-    # the coalesced axis rather than one side of it.
-    below = (
-        nx.ancestors(scope.lineage_ancestors_graph, gid)
-        if b.derivation in _EMITS_GROUP_BY
-        else set()
-    )
     # an atom over the row stream alone never meets a pinned value's
     # relations, which complete inside the pin (`_pin_sealed_relatable`)
     group_relatable = (
@@ -2476,20 +2550,38 @@ def _group_in_active_relation(
         if reads_pin
         else scope.group_relatable | scope.pin_sealed_relatable
     )
-    # nor does a sibling aggregate over those same joined rows: FINAL pairs two
-    # completed relations, padding neither side's rows
     return any(
-        other_gid != gid
-        and other_gid not in below
-        and (mates & other_relatable)
-        and not (
-            below
-            and scope.buckets.get(other_gid) is not None
-            and scope.buckets[other_gid].derivation in _EMITS_GROUP_BY
-            and below & nx.ancestors(scope.lineage_ancestors_graph, other_gid)
-        )
+        other_gid != gid and (mates & other_relatable)
         for other_gid, other_relatable in group_relatable.items()
     )
+
+
+def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
+    """An aggregate whose rows no aggregate below it gates: one computing the
+    atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
+    atom's (128899's `sum(t.w0) by *`) gates none."""
+    filter_values = producers | scope.condition_producers
+    return scope.buckets[gid].derivation in _EMITS_GROUP_BY and not any(
+        a in scope.buckets
+        and a not in filter_values
+        and scope.buckets[a].derivation in _EMITS_GROUP_BY
+        for a in nx.ancestors(scope.group_graph, gid)
+    )
+
+
+def _condition_producers(
+    conditions: list[BuildWhereClause],
+    buckets: dict[str, GroupBucket],
+    group_outputs: dict[str, set[str]],
+) -> set[str]:
+    return {
+        gid
+        for clause in conditions
+        for atom in decompose_condition(clause.conditional)
+        for gid in _producer_groups(
+            {c.address for c in atom.row_arguments}, buckets, group_outputs
+        )
+    }
 
 
 def _row_ancestors(gid: str, scope: _PlacementScope) -> set[str]:
@@ -2535,10 +2627,11 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     # renders at the final select); filtering one boundary by its own
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
     reads_pin = scope.reads_pin(row_inputs)
+    producers = _producer_groups(row_inputs, buckets, scope.group_outputs)
     active_relation_hosts = {
         gid
         for gid in candidates
-        if _group_in_active_relation(gid, scope, reads_pin)
+        if _group_in_active_relation(gid, scope, reads_pin, producers)
         or scope.rowset_boundary_deferred(gid)
     }
     # A flagged NON-rowset host (a FINAL contributor that is one side
@@ -2679,7 +2772,10 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                         barriers[:1], shown, group_graph, buckets
                     )
                     or not _final_reads_unfiltered_aggregate(
-                        barriers[:1], group_graph, buckets
+                        barriers, group_graph, buckets
+                    )
+                    and not _barrier_keyed_by_shown(
+                        barriers, shown, group_graph, buckets, scope
                     )
                 )
             ) and _reaches_final_past(
@@ -3153,6 +3249,7 @@ def plan_condition_placements(
         existence_set_producers=existence_set_producers,
         subset_sources=subset_sources,
         rowset_final_groups=rowset_final_groups,
+        condition_producers=_condition_producers(conditions, buckets, group_outputs),
     )
     placements: list[ConditionPlacement] = []
     for clause in conditions:
