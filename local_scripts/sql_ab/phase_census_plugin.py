@@ -17,6 +17,7 @@ import pytest
 
 _current: list[str] = [""]
 _fired: Counter[str] = Counter()
+_path: list[str] = []
 
 
 def pytest_configure(config) -> None:
@@ -24,7 +25,7 @@ def pytest_configure(config) -> None:
     if not out:
         return
     worker = os.environ.get("PYTEST_XDIST_WORKER")
-    config._phase_census_path = f"{out}.{worker}.jsonl" if worker else out
+    _path.append(f"{out}.{worker}.jsonl" if worker else out)
     from trilogy.core import optimization
 
     original = optimization._run_phase
@@ -43,9 +44,8 @@ def pytest_runtest_call(item):
     _current[0] = item.nodeid
     _fired.clear()
     yield
-    path = getattr(item.config, "_phase_census_path", None)
-    if path and _fired:
-        with open(path, "a") as fh:
+    if _path and _fired:
+        with open(_path[0], "a") as fh:
             fh.writelines(
                 json.dumps({"test": item.nodeid, "phase": phase, "n": count}) + "\n"
                 for phase, count in sorted(_fired.items())
