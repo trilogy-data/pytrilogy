@@ -256,7 +256,10 @@ def _holder_read(
     rendering the WHERE's arguments. Sourced afresh it would re-scan the
     holder's tables for the holder's own rows."""
     reads = request.scope.reads
-    if not reads:
+    conditions = request.conditions
+    if not reads or (
+        conditions is not None and has_existence_args(conditions.conditional)
+    ):
         return None
     for other, asked in root_requests.items():
         held = built[other].region_spans & reads
@@ -266,13 +269,9 @@ def _holder_read(
             scope=dc_replace(request.scope, reads=reads - held),
         ):
             continue
-        if request.conditions is None:
+        if conditions is None:
             return built[other].copy()
-        if has_existence_args(request.conditions.conditional):
-            continue
-        needed = request.outputs | {
-            c.address for c in condition_row_args(request.conditions)
-        }
+        needed = request.outputs | {c.address for c in condition_row_args(conditions)}
         for parent in parents:
             if any(n.origin_group == other for n in row_chain(parent)) and (
                 needed <= {c.address for c in parent.usable_outputs}
@@ -287,7 +286,7 @@ def _holder_read(
                         for c in parent.partial_concepts
                         if c.address in request.outputs
                     ],
-                    conditions=request.conditions.conditional,
+                    conditions=conditions.conditional,
                 )
     return None
 

@@ -282,9 +282,7 @@ def can_lack_all(
     """Whether a joined row can have every one of `holders` NULL-padded: a
     column they all carry renders coalesced, so it is NULL on such rows only."""
     lacks = not set(base_ids) & set(holders)
-    for join in joins:
-        if not isinstance(join, Join):
-            continue
+    for join, _ in left_deep_joins(joins):
         held = join.right.identifier in holders
         if join.join_type is JoinType.LEFT_OUTER:
             continue
