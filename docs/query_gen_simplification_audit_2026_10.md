@@ -6916,7 +6916,7 @@ election, not the padded fallback.
         1210) are bad on `main` too.
       - Fuzzer: 540/540.
 
-91. **Harvest: seven seam-1 clauses dead by construction after seam 90
+91. **Harvest: six seam-1 clauses dead by construction after seam 90
     (landed; seam 1's thirty-seventh slice).**
     - **The premise.** Seam 90 moved the merge onto holder rows, which come
       from source search's marks. Several clauses written for the older
@@ -6943,7 +6943,8 @@ election, not the padded fallback.
       | the history fingerprint's `reads` | 0 | 0 (kept: a cache key) |
       | the built-parent guard in `_group_span_scope` | 0 | 0 (kept: a guard) |
       | the aggregate filter, relation-named, detach-label tests | 0 | 0 (kept: each states a correctness rule no test reaches) |
-      | **the seven below** | 0 | 0, or narrower |
+      | **the six below** | 0 | 0 |
+      | the condition scan's region-span carry | 0 | 0 law failures, 9 plans move (below) |
 
       All 19 together fail 50 dimension-chain and extension-row laws, so
       each clause was judged alone and in the final set.
@@ -6966,12 +6967,17 @@ election, not the padded fallback.
       - `_group_span_scope`: `reads` no longer subtracts the group's own
         spans. `held` already subtracts them, and a group never reads a span
         it owns.
-      - `carry_region_spans`: the condition scan no longer carries the
-        region's spans. Its case (`select customer_id, name where status is
-        null`) now pairs on the holder's re-scan mark. Over
-        `test_where_over_window_derived_value`'s extension-row cases, the
-        rendered window CTE drops a hidden `user_id` and its join drops a
-        redundant key. Rows are identical.
+    - **Measured, not landed: the condition scan's region-span carry**
+      (`carry_region_spans`' second loop). With it gone, the whole suite and
+      every law pass, and the oracle A/B is unchanged. But 9 plans move. In
+      8 of them a window CTE drops a hidden key and its join drops a
+      redundant key. The ninth is the case the loop's docstring names:
+      `select name where undelivered is null` pairs the condition scan with
+      the domain on `1=1`, and returns no rows where `cat` (the orderless
+      customer) belongs. The materialization twins both return the wrong
+      rows, so the twin oracle passed. That shape is now pinned by rows
+      (`test_condition_over_an_absent_value_keeps_the_orderless_customer`).
+      The carry stays.
     - **Measured, not landed: deleting `UpgradeOuterFromKeySetEquivalence`**
       (seam 2's last optimizer rule, 896 lines). Over the whole suite the
       rule fires 17 times. 8 of those are its own unit tests; the other 9
@@ -6997,7 +7003,22 @@ election, not the padded fallback.
       next cut is giving source search the holder's node as a candidate.
       Every clause the sweep did not land is pinned above by a law, a plan
       move or a correctness rule.
-    - **Gate.** (running)
+    - **Gate.**
+      - Suite: 61,742 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`, roots normalized), 49 keys moved. Apart from
+        the condition-scan carry's 9 (reverted), all are known noise:
+        grain-check column order in the fixed-value lifecycle laws,
+        `test_unbuilt_sources`' port, `test_ingest`, `test_config`,
+        `test_cli_consistency`, `gcat`'s environment, the GCS cache-bust
+        name and the BigQuery temp table. After the revert, the three files
+        holding those 9 moved 0 of 486 statements.
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 6 still bad (`joins` 812, 2553, `rowsets` 1210)
+        are bad on `main` too.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
