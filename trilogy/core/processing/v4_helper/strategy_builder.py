@@ -755,23 +755,6 @@ def _nodes_to_boundaries(root: StrategyNode) -> list[StrategyNode]:
     return out
 
 
-def _feeds_only_aggregates(
-    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
-) -> bool:
-    successors = list(group_graph.successors(gid))
-    return bool(successors) and all(
-        attrs[succ].derivation == Derivation.AGGREGATE for succ in successors
-    )
-
-
-def _arm_local(readers: "_Plan", gid: str, arms_delivered: bool) -> bool:
-    """Whether a ROOT's scan may read a coalescing axis off one arm: its rows
-    feed only aggregates in the plan before any fold."""
-    return arms_delivered or _feeds_only_aggregates(
-        readers.group_graph, readers.attrs, gid
-    )
-
-
 def _leaf_datasources(node: StrategyNode) -> dict[str, BuildDatasource]:
     """The concrete datasources scanned in this subtree: its physical join
     footprint. Used to decide whether a per-consumer ROOT re-slice genuinely
@@ -985,8 +968,6 @@ class _PlannedReads:
     history: V4History
     # a ROOT's scan verdict: the search behind it is asked once per plan
     scans: dict[str, bool]
-    # the plan before any fold, which a ROOT's build reads its readers off
-    readers: _Plan
     arms_delivered: bool
     mandatory_list: list[BuildConcept]
 
@@ -1018,8 +999,7 @@ class _PlannedReads:
     def _scan_groups(self, gid: str) -> bool:
         """Whether a ROOT's scan dedups its rows (`scan_regroups`)."""
         if gid not in self.scans:
-            arm_local = _arm_local(self.readers, gid, self.arms_delivered)
-            self.scans[gid] = self._scan(self.attrs[gid], arm_local)
+            self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
         return self.scans[gid]
 
     def _scan(self, group: GroupAttrs, arm_local: bool) -> bool:
@@ -3764,12 +3744,6 @@ def _fold_covered_contributors(
         if absorbed is not None:
             absorbed.setdefault(id(parents[stand_in]), []).append(parent)
     return [p for idx, p in enumerate(parents) if idx not in dropped]
-
-
-def _visible_addresses(node: StrategyNode) -> set[str]:
-    return {
-        o.address for o in node.output_concepts if o.address not in node.hidden_concepts
-    }
 
 
 def _padding_path(stream: StrategyNode) -> list[StrategyNode]:
@@ -8954,7 +8928,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # aggregates) asks the same question when the WHERE placed on each is
     # the same; the second reads the first's answer.
     unfolded = ctx.readers
-    arm_local = _arm_local(unfolded, gid, arms_delivered)
+    arm_local = arms_delivered
     request = (
         RootRequest(
             frozenset(c.address for c in outputs),
@@ -9343,7 +9317,6 @@ def _inlined_groups(
     mandatory_list: list[BuildConcept],
     g: ReferenceGraph,
     history: V4History,
-    readers: "_Plan",
     arms_delivered: bool,
 ) -> "_FoldPlan":
     """The inline fold, decided before anything is built. Each group is
@@ -9363,7 +9336,6 @@ def _inlined_groups(
         g,
         history,
         {},
-        readers,
         arms_delivered,
         mandatory_list,
     )
@@ -9426,7 +9398,6 @@ def build_strategy_node(
         mandatory_list,
         g,
         history,
-        readers,
         arms_delivered,
     )
     ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()

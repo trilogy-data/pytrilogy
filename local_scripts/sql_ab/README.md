@@ -202,3 +202,32 @@ filters each collapsed before the fusion (seam 48).
 ```bash
 MIGB_CENSUS=/tmp/m.jsonl PYTHONPATH=local_scripts/sql_ab python -m pytest -p migb_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
 ```
+
+## Decision census
+
+`decision_census_plugin.py` counts which boolean clauses of the planner and
+optimizer ever decide anything (seam 93). The modules in `DECISION_MODULES`
+(default: `trilogy.core.processing`, `trilogy.core.optimizations`,
+`trilogy.core.optimization`, `trilogy.core.query_processor`) are rewritten as
+they are imported, so every `and`/`or` operand, `if` test and function return
+is counted. `decision_census.py` reads the counts back onto the source.
+
+```bash
+DECISIONS=/tmp/dc PYTHONPATH=local_scripts/sql_ab python -m pytest -p decision_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+python local_scripts/sql_ab/decision_census.py /tmp/dc --decisions                # everything
+python local_scripts/sql_ab/decision_census.py /tmp/dc join_resolution --decisions # one module
+```
+
+| line | means | evidence |
+|---|---|---|
+| `CONSTANT` | an operand reached and never short-circuiting | exact |
+| `DEAD ARM` | a test with one outcome over the run | exact |
+| `UNREACHED` | an operand or test never evaluated | exact |
+| `FIXED` | a function returning one kind of value | exact |
+| `RESTATED` | an operand that short-circuited where another would have too | the first `DECISION_SAMPLES` (25) evaluations only |
+
+It costs a third on top of a suite run, and moves no SQL (run it with
+`-p sqlcap` to check). A clause it calls constant is a candidate, never a
+verdict. Most are a veto that never vetoes or a fallback that never rescues,
+which no suite can show to be unneeded; a proof that never fires and an arm
+no caller can reach are the ones to ablate and gate.
