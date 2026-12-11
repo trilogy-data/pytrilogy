@@ -83,11 +83,13 @@ def _literal(value: Any) -> str:
     return f"'{value}'" if isinstance(value, str) else str(value)
 
 
-def _create(name: str, columns: str, rows: tuple[tuple, ...], types: str) -> str:
+def _create(name: str, rows: tuple[tuple, ...], types: str) -> str:
+    """Typed up front: a column of NULLs alone would otherwise be an INTEGER."""
+    create = f"create table {name} ({types});"
     if not rows:
-        return f"create table {name} ({types});"
+        return create
     values = ", ".join(f"({', '.join(_literal(v) for v in row)})" for row in rows)
-    return f"create table {name} as select * from (values {values}) t({columns});"
+    return f"{create} insert into {name} values {values};"
 
 
 def build(
@@ -107,24 +109,15 @@ def build(
         FUNCTION
         + _create(
             "cities",
-            "city, lat, lon, population",
             tables.cities,
             "city varchar, lat double, lon double, population int",
         )
+        + _create("city_country", tables.city_country, "city varchar, country varchar")
         + _create(
-            "city_country",
-            "city, country",
-            tables.city_country,
-            "city varchar, country varchar",
+            "country_region", tables.country_region, "country varchar, region varchar"
         )
-        + _create(
-            "country_region",
-            "country, region",
-            tables.country_region,
-            "country varchar, region varchar",
-        )
-        + _create("visits", "visit, city", tables.visits, "visit int, city varchar")
-        + _create("days", "day, day_name", tables.days, "day int, day_name varchar")
+        + _create("visits", tables.visits, "visit int, city varchar")
+        + _create("days", tables.days, "day int, day_name varchar")
     )
     executor.parse_text(MODEL.format(city_binding="~city" if partial else "city"))
     executor.generator.LATERAL_TABLE_FUNCTIONS = lateral
