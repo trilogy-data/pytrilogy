@@ -575,10 +575,17 @@ def carry_region_spans(
     carries them.
 
     A span the statement never names rides the domain and every solid stream
-    beside it as a hidden column."""
+    beside it as a hidden column.
+
+    The condition phase's fact scan (`root_d1`) rides the span too when it
+    reads something absent on the region: a WHERE over such a value beside
+    dimension-only outputs (`select customer_id, name where status is null`)
+    reaches FINAL as a producer of its own, and pairs with the domain only on
+    the span. Without it the merge is keyless."""
     for bucket in domains:
         region = keyspace.region_of(bucket.extent_spans)
         assert region is not None, bucket.extent_spans
+        scope = _scope_and_phase(bucket.label)[0]
         solid = [
             b
             for b in buckets.values()
@@ -589,6 +596,16 @@ def carry_region_spans(
         for span in sorted(region.spans - set(bucket.primary_members)):
             for side in (bucket, *solid):
                 _carry(side, span)
+        for scan in buckets.values():
+            if (
+                scan.reason is not RootReason.CONDITION
+                or _scope_and_phase(scan.label)[0] != scope
+                or all(keyspace.carried_on(m, region) for m in scan.primary_members)
+            ):
+                continue
+            for span in sorted(region.spans):
+                if span not in scan.primary_members:
+                    _carry(scan, span)
 
 
 def _carry(bucket: GroupBucket, span: str) -> None:
