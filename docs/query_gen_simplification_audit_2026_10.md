@@ -7059,6 +7059,26 @@ election, not the padded fallback.
       - `local_scripts/sql_ab/upgrade_census_plugin.py`. A general
         `phase_census_plugin.py` replaces it: it records every optimizer
         phase that changed a plan, per test.
+    - **Two optimizer rules read the planner's plans as they now come.**
+      - `ReuseParentLookup` drops a LEFT join to a lookup that another
+        parent already joined. A LEFT the cover proof narrows reads as an
+        INNER, and the rule skipped it, so `test_an_unflown_tail_adds_no_flight_values[150]`
+        joined `aircraft` back in. A join the cover narrows now records the
+        side it matched (`Join.matched_left`, already carried into the CTE),
+        and the rule reads a matched INNER as the LEFT it equals. It now
+        fires well beyond that statement.
+      - `merge_twin_scans` rebases a grouped scan onto an unfiltered twin
+        when every output is a table column or computed from them. With the
+        collapse veto gone, a rowset projection folds into its grouped scan
+        before the rule runs. Its outputs (`t.w0`) read the scan's own
+        aggregate (`_t_w0`), not a column, so 176 joins statements
+        read the table twice. `_group_reads` now accepts an output computed
+        from outputs it has already accepted
+        (`test_a_rowset_folded_into_a_grouped_scan_reads_its_twin_rows`).
+    - **Phase census.** Over the whole suite, every phase in `_PHASES` still
+      changes a plan somewhere (`phase_census_plugin.py`). The fewest are
+      `push_filtered_count_into_join` (8 tests), `reuse_parent_lookup`
+      (7 before the change above) and `join_hoist` (22). None is dead.
     - **What is left of seam 2.** Nothing in the optimizer. Its one
       Not-landed item above that stays is `scoped_partial_derived`, which
       carries the Factory's author-time facts.
