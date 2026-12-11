@@ -349,9 +349,10 @@ def test_a_provider_found_beyond_the_first_join(executor: Executor):
         "key country string;"
         " datasource city_country (city, country) grain (city) address city_country;"
     )
-    assert rows(executor, "where country = 'x' select country, max(temp) -> hi;") == [
-        ("x", 17)
-    ]
+    query = "where country = 'x' select country, max(temp) -> hi;"
+    inputs = executor.generate_sql(query)[-1].split("LATERAL")[0]
+    assert '"city_country"."country" = \'x\'' in inputs
+    assert rows(executor, query) == [("x", 17)]
 
 
 def test_a_source_joined_on_only_some_inputs_supplies_none(executor: Executor):

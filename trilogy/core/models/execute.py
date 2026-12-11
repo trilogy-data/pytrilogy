@@ -112,6 +112,9 @@ class SemiJoinFilter:
     feeder: str
     # (probe rendered in the hosting CTE, member exposed by ``feeder``)
     keys: list[tuple[BuildConcept, BuildConcept]]
+    # The feeder itself, where it is no CTE of the query: rendered in place,
+    # its outputs the members in key order.
+    source: CTE | None = None
 
     @property
     def identity(self) -> tuple[str, tuple[tuple[str, str], ...]]:
@@ -303,15 +306,29 @@ def collapsed_filters(cte: CTE) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
+class InputRestriction:
+    """A source inner-joined to an input provider (or to another restriction
+    of it) on ``keys`` (the outer source's concept, this one's): only an outer
+    row with a partner among the rows of ``datasource`` that pass
+    ``condition`` and ``restrictions`` reaches a row the query keeps."""
+
+    datasource: BuildDatasource
+    keys: tuple[tuple[BuildConcept, BuildConcept], ...]
+    condition: BoolExpr | None = None
+    restrictions: tuple[InputRestriction, ...] = ()
+
+
+@dataclass(frozen=True)
 class InputProvider:
     """Where a source's unpinned column inputs come from (see
     ``trilogy.core.address_inputs``): the distinct values of ``columns``
     (input column, the provider's concept) over the rows of ``datasource``
-    that pass ``condition``."""
+    that pass ``condition`` and have a partner in each of ``restrictions``."""
 
     datasource: BuildDatasource
     columns: tuple[tuple[str, BuildConcept], ...]
     condition: BoolExpr | None = None
+    restrictions: tuple[InputRestriction, ...] = ()
 
 
 @dataclass
