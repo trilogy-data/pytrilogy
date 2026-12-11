@@ -20,6 +20,7 @@ from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATI
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .functional_dependency import build_fd_determines
 from .group_graph import read_row_parents
+from .joined_rows import is_joined_rows
 from .models import ExtentOwnership, GroupAttrs
 from .projection import concept_satisfiable
 
@@ -593,6 +594,10 @@ def _rowset_columns_off_own_rows(
         if attrs[gid].derivation == Derivation.ROWSET
         for a in attrs[gid].primary_members
     }
+    # the joined rows, past the WHERE, hold every boundary column paired
+    host = next((gid for gid in groups if is_joined_rows(gid)), None)
+    if host is not None:
+        boundaries |= {a: host for a in exposed[host] if a in boundaries}
     relations = environment.scoped_join_relations()
     padded = bool(environment.domain_graph.padded_members())
     apart = {

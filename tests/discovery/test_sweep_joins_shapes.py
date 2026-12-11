@@ -1386,6 +1386,14 @@ READ_ONCE = [
         2,
         [],
     ),
+    (
+        "with r as select tree_form, sum(height) as v0;\n"
+        "rowset t <- select tree_form, sum(height) as w0;\n"
+        "select r.tree_form, t.tree_form, r.v0, t.w0, min(r.v0) as p0 union "
+        "join r.tree_form = t.tree_form where not (min(t.w0) by t.tree_form < 5);",
+        4,
+        [("broadleaf", "broadleaf", 15, 15, 15), (None, None, None, None, None)],
+    ),
 ]
 
 

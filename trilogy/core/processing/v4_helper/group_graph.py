@@ -94,6 +94,7 @@ from .join_plan import (
     merge_axes,
     row_identity,
 )
+from .joined_rows import host_joined_rows
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -2649,6 +2650,10 @@ def build_group_graph(
     # its merge edges along with the rest.
     _add_final_node(group_graph, group_edges, attrs, buckets, mandatory_list)
     trace_group_graph("FINAL added", group_graph, group_edges, attrs)
+    if host_joined_rows(
+        group_graph, group_edges, attrs, buckets, conditions, environment
+    ):
+        trace_group_graph("joined rows hosted", group_graph, group_edges, attrs)
     sets = _concept_sets(group_graph, group_edges, attrs, buckets, demand)
     folds = _elect_folds(group_graph, group_edges, attrs, sets, concept_attrs)
     grouping = _elect_grouping_providers(group_graph, attrs, sets, environment, folds)
