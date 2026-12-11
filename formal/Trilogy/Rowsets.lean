@@ -1083,5 +1083,24 @@ theorem filtered_groups_rejoined_hold_no_where :
       (fullJoin 0 0 rPadKeys ([[some 1]].filter (col 0 · == some 2))).length = 2 := by
   decide
 
+/-- `union join r.k = t.k`, `t` at `(k, id, w)` holding key 1 alone. Under
+`where min(t.w) by t.id != 5` the row of `r` alone has a NULL `t.id`, whose
+group holds only padded rows: its value is NULL and the test rejects it, so
+one joined row is kept. Filtering `t`'s own rows first and joining `r` back
+keeps key 2's row too; the join, not the aggregate, owes the rejection
+(`_narrow_rejected_padding`, 53709). -/
+def tIdW : List Row := [[some 1, some 7, some 1]]
+
+def keyedMinPasses (xs : List Joined) (x : Joined) : Bool :=
+  match ((xs.filter (tCol 1 · == tCol 1 x)).filterMap (tCol 2)).min? with
+  | some v => v != 5
+  | none => false
+
+theorem padded_rows_fail_keyed_where :
+    let joined := fullJoin 0 0 rPadKeys tIdW
+    (joined.filter (keyedMinPasses joined)).length = 1 ∧
+      (fullJoin 0 0 rPadKeys tIdW).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy

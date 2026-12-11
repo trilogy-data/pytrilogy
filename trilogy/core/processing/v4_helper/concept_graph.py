@@ -962,23 +962,17 @@ def _where_reads_padding(
     if by_key and axis & reads:
         return True
     names = {n for a in axis if (n := _rowset_name_of(a, environment))}
-    # a WHERE aggregate keyed by a padded rowset's column has a group of the
-    # padded rows (135371: `sum(r.v0) by t.tag`, NULL on `r`'s alone)
-    keyed = [
-        c
-        for a in walk.where_reads
-        if (c := environment.concepts.get(a)) is not None
-        and c.derivation == Derivation.AGGREGATE
+    # a WHERE aggregate keyed by a padded rowset's column over another
+    # rowset's values has a group of the padded rows holding those values
+    # (135371: `sum(r.v0) by t.tag`). One over its own rowset's is NULL there,
+    # and the join drops the rows it rejects (`_narrow_rejected_padding`).
+    if any(
+        c.derivation == Derivation.AGGREGATE
         and c.grain
         and any(_rowset_name_of(k, environment) in names for k in c.grain.components)
-    ]
-    # unless all of it is one rowset's own, tested per group of the joined
-    # key: its padded rows only add NULLs a NULL-skipping aggregate ignores
-    # (63651; 150849 keys the test off the joined key)
-    if keyed and (
-        concept.zero_on_empty
-        or len(_side_rowsets([concept, *keyed], environment)) != 1
-        or not all(c.grain.components <= grouped & axis for c in keyed if c.grain)
+        and _reads_off_its_keys(c, environment)
+        for a in walk.where_reads
+        if (c := environment.concepts.get(a)) is not None
     ):
         return True
     # a group of one input row passes the WHERE as that row does; a group
@@ -991,38 +985,20 @@ def _where_reads_padding(
     )
 
 
-def _window_reads(
-    concepts: Sequence[BuildConcept], environment: BuildEnvironment
-) -> frozenset[str]:
-    lineages = {c.address for c in concepts}
-    for c in concepts:
-        lineages |= get_upstream_concepts(c)
-    return frozenset(
-        a.address
-        for addr in lineages
-        if (w := environment.concepts.get(addr)) is not None
-        and w.derivation == Derivation.WINDOW
-        and w.lineage
-        for a in w.lineage.concept_arguments
+def _reads_off_its_keys(concept: BuildConcept, environment: BuildEnvironment) -> bool:
+    """An aggregate reads a rowset none of its keys is a column of, a join key
+    standing for each of its spellings (87087: `sum(r.v0) by r.city` keyed by
+    `t.city`)."""
+    keys = set(concept.grain.components if concept.grain else ())
+    for relation in environment.scoped_join_relations():
+        if keys & relation:
+            keys |= relation
+    own = {_rowset_name_of(k, environment) for k in keys}
+    return any(
+        _rowset_name_of(arg.address, environment) not in own
+        for arg in sourced_function_arguments(concept, environment.partial_sources)
+        if isinstance(arg, BuildConcept)
     )
-
-
-def _side_rowsets(
-    concepts: Iterable[BuildConcept], environment: BuildEnvironment
-) -> set[str | None]:
-    """The rowsets the aggregates' arguments and grains read."""
-    return {
-        _rowset_name_of(a, environment)
-        for c in concepts
-        for a in [
-            *(c.grain.components if c.grain else []),
-            *(
-                arg.address
-                for arg in sourced_function_arguments(c, environment.partial_sources)
-                if isinstance(arg, BuildConcept)
-            ),
-        ]
-    }
 
 
 def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
@@ -1832,8 +1808,6 @@ class _Walk:
     # the row arguments of its WHERE, and of its atoms that hold on NULL
     where_reads: frozenset[str] = frozenset()
     null_holding_reads: frozenset[str] = frozenset()
-    # the arguments of the SELECT's windows
-    window_reads: frozenset[str] = frozenset()
 
     @cached_property
     def row_dimensions(self) -> frozenset[str]:
@@ -2193,13 +2167,12 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             aggregate_input_grain,
             out_grain,
             # a key test keeps the padded rows a count reads as 0; any other
-            # aggregate is NULL on them, as off the side's own rows, unless a
-            # window ranks the rows the test keeps (2553)
+            # aggregate is NULL on them, as off the side's own rows
             _where_reads_padding(
                 concept,
                 aggregate_input_grain,
                 walk,
-                concept.address in walk.window_reads,
+                False,
                 joined_fd_closure(environment, out_grain | (concept.keys or set())),
             ),
         )
@@ -3003,7 +2976,6 @@ def build_concept_graph(
             if not padding_disjuncts(atom)
             for c in atom.row_arguments
         ),
-        window_reads=_window_reads(mandatory_list, environment),
     )
     # Outer SELECT: blank-phase label "".
     for concept in mandatory_list:
