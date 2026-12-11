@@ -7050,7 +7050,8 @@ election, not the padded fallback.
         of the general inline phase whose trigger was the rule.
       - `collapse_single_parent`'s subset-anchor-boundary veto
         (`destroys_subset_anchor_boundary`), which protected the rule's
-        `_rowset_definition_boundary` proof.
+        `_rowset_definition_boundary` proof. Without it, a rowset projection
+        folds into its scan: 415 suite statements lose a CTE.
       - `NullProvenance.padders` and `padding_sources`, read only by the
         rule, and their 4 tests.
       - The `upgrade_outer_key_set_equivalence` flag;
@@ -7082,7 +7083,20 @@ election, not the padded fallback.
     - **What is left of seam 2.** Nothing in the optimizer. Its one
       Not-landed item above that stays is `scoped_partial_derived`, which
       carries the Factory's author-time facts.
-GATE_PLACEHOLDER
+    - **Gate.**
+      - Suite: 62,022 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 860 statements moved: 618 have fewer CTEs
+        and 288 fewer joins, and none has more of either. The rest is known
+        noise (column order, coalesce argument order).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 newly wrong, and `joins` 96 is fixed. Scans fell by 368,
+        joins by 181 and CTEs by 1,749, with no statement doing more work.
+        The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
+        `main` too.
+      - Fuzzer: 540/540.
 
 ## Gate used
 
