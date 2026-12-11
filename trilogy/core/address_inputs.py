@@ -18,7 +18,7 @@ from decimal import Decimal
 from typing import Any
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.enums import BooleanOperator, ComparisonOperator
+from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType
 from trilogy.core.exceptions import MissingSourceArgumentException
 from trilogy.core.models.build import (
     BoolExpr,
@@ -30,21 +30,31 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildParamaterizedConceptReference,
     BuildParenthetical,
+    BuildSubselectComparison,
 )
 from trilogy.core.models.datasource import Address, AddressArgument
 from trilogy.core.models.execute import (
     CTE,
     DatasourceCTE,
     InputProvider,
+    InputRestriction,
     Join,
     QueryDatasource,
+    SemiJoinFilter,
     UnionCTE,
     _datasource_column_for_concept,
+    pair_matches_nulls,
 )
 from trilogy.utility import UniqueList, unique
 
 _BOOL_EXPRS = (BuildComparison, BuildConditional, BuildParenthetical, BuildBetween)
 _VALUE_TYPES = (str, int, float, bool, Decimal, date, datetime)
+# Past this many sources narrowing a provider, only those a filter sits on or
+# beyond are kept: a bare join rarely rejects enough values to earn its scan.
+MAX_INPUT_SOURCES = 4
+
+_Keys = tuple[tuple[BuildConcept, BuildConcept], ...]
+_Edges = dict[str, list[tuple[CTE, _Keys]]]
 
 
 def cte_datasource(cte: CTE) -> BuildDatasource | None:
@@ -185,22 +195,34 @@ def _find_provider(
                 continue
             columns = _provided(join, cte.name, needed)
             node = join.right
-            source = cte_datasource(node) if isinstance(node, CTE) else None
-            if (
-                columns is None
-                or source is None
-                or (
-                    isinstance(source.address, Address) and source.address.bound_columns
-                )
-            ):
+            if columns is None or not isinstance(node, CTE):
                 continue
-            assert isinstance(node, CTE)
+            source = _plain_source(node)
+            if source is None:
+                continue
+            inputs = frozenset(c.address for c in columns.values())
             return InputProvider(
                 datasource=source,
                 columns=tuple(columns.items()),
-                condition=_condition_on([node.condition, parent.condition], source),
+                condition=_condition_of(parent, node, source, inputs),
+                restrictions=_capped(
+                    _restrictions(
+                        parent, node, _inner_edges(parent, cte.name), {node.name}
+                    )
+                ),
             )
     return None
+
+
+def _plain_source(node: CTE) -> BuildDatasource | None:
+    """The raw datasource ``node`` reads, if it is one read with no inputs of
+    its own to fill."""
+    source = cte_datasource(node)
+    if source is None:
+        return None
+    if isinstance(source.address, Address) and source.address.bound_columns:
+        return None
+    return source
 
 
 def _provided(
@@ -216,21 +238,116 @@ def _provided(
     return columns if set(columns) == set(needed.values()) else None
 
 
-def _condition_on(
-    conditions: list[Any], datasource: BuildDatasource
+def _inner_edges(parent: CTE, called: str) -> _Edges:
+    """Each plain source of ``parent`` -> those an INNER equi-join pairs it
+    with, and the keys (its own, the other's). A row of either side with no
+    partner reaches no row ``parent`` keeps, whatever else is joined. Joins
+    reading the ``called`` CTE's rows are left out: its inputs cannot be
+    narrowed by what it returns."""
+    edges: _Edges = defaultdict(list)
+    for join in parent.joins:
+        if not isinstance(join, Join) or not _mirrorable(join):
+            continue
+        left, right = join.pairs[0].node, join.right
+        if any(pair.node is not left for pair in join.pairs):
+            continue
+        if not isinstance(left, CTE) or not isinstance(right, CTE):
+            continue
+        if called in (left.name, right.name):
+            continue
+        keys = tuple((pair.left, pair.right) for pair in join.pairs)
+        if not _holds(left, [k for k, _ in keys]) or not _holds(
+            right, [k for _, k in keys]
+        ):
+            continue
+        edges[left.name].append((right, keys))
+        edges[right.name].append((left, tuple((b, a) for a, b in keys)))
+    return edges
+
+
+def _mirrorable(join: Join) -> bool:
+    """An INNER join on plain key equality alone, which ``key IN (SELECT
+    key ...)`` mirrors exactly."""
+    return (
+        join.join_type == JoinType.INNER
+        and bool(join.pairs)
+        and join.condition is None
+        and not join.guard
+        and not any(pair_matches_nulls(p, join.modifiers) for p in join.pairs)
+    )
+
+
+def _holds(node: CTE, keys: list[BuildConcept]) -> bool:
+    source = _plain_source(node)
+    if source is None or len({k.address for k in keys}) != len(keys):
+        return False
+    return {k.address for k in keys} <= {c.address for c in source.concepts}
+
+
+def _restrictions(
+    parent: CTE, node: CTE, edges: _Edges, seen: set[str]
+) -> tuple[InputRestriction, ...]:
+    """The sources inner-joined to ``node`` in ``parent``, each with the
+    filters on it and the sources joined beyond it in turn."""
+    out: list[InputRestriction] = []
+    for other, keys in edges.get(node.name, []):
+        source = _plain_source(other)
+        if other.name in seen or source is None:
+            continue
+        seen.add(other.name)
+        out.append(
+            InputRestriction(
+                datasource=source,
+                keys=keys,
+                condition=_condition_of(parent, other, source),
+                restrictions=_restrictions(parent, other, edges, seen),
+            )
+        )
+    return tuple(out)
+
+
+def _size(restrictions: tuple[InputRestriction, ...]) -> int:
+    return sum(1 + _size(r.restrictions) for r in restrictions)
+
+
+def _filtered(
+    restrictions: tuple[InputRestriction, ...],
+) -> tuple[InputRestriction, ...]:
+    """``restrictions`` less every branch no filter sits on."""
+    kept = [replace(r, restrictions=_filtered(r.restrictions)) for r in restrictions]
+    return tuple(r for r in kept if r.condition is not None or r.restrictions)
+
+
+def _capped(
+    restrictions: tuple[InputRestriction, ...],
+) -> tuple[InputRestriction, ...]:
+    if _size(restrictions) <= MAX_INPUT_SOURCES:
+        return restrictions
+    return _filtered(restrictions)
+
+
+def _condition_of(
+    parent: CTE,
+    node: CTE,
+    datasource: BuildDatasource,
+    inputs: frozenset[str] = frozenset(),
 ) -> BoolExpr | None:
-    """The conjuncts of ``conditions`` (the provider's own, and the joining
-    CTE's) that read only ``datasource``'s columns: a value they reject joins
-    no row the query keeps, so needs no call."""
+    """The conjuncts that read only ``datasource``'s columns: ``node``'s own,
+    and those of ``parent`` (which joins it) over the columns ``parent`` reads
+    off it, or over the ``inputs`` it supplies. A row they reject joins no row
+    the query keeps, so its values need no call."""
     held = {c.address for c in datasource.concepts}
-    kept: list[BoolExpr] = [
-        atom
-        for condition in conditions
-        if condition is not None
-        for atom in _and_atoms(condition)
-        if isinstance(atom, _BOOL_EXPRS)
-        and all(c.address in held for c in atom.concept_arguments)
-    ]
+    names = {node.name, datasource.safe_identifier}
+    read = inputs | {
+        address for address in held if names & set(parent.source_map.get(address, []))
+    }
+    kept: list[BoolExpr] = []
+    for atom in (
+        *_atoms_over(node.condition, held),
+        *_atoms_over(parent.condition, read),
+    ):
+        if atom not in kept:
+            kept.append(atom)
     if not kept:
         return None
     out = kept[0]
@@ -239,11 +356,33 @@ def _condition_on(
     return out
 
 
-def provider_cte(provider: InputProvider, name: str) -> CTE:
-    """One row per distinct input value the provider holds, named by its
-    concepts' ``safe_address``."""
-    datasource = provider.datasource
-    outputs = unique([c for _, c in provider.columns], "address")
+def _atoms_over(condition: Any, held: set[str] | frozenset[str]) -> list[BoolExpr]:
+    if condition is None:
+        return []
+    return [
+        atom
+        for atom in _and_atoms(condition)
+        if isinstance(atom, _BOOL_EXPRS)
+        and not _reads_another_set(atom)
+        and all(c.address in held for c in atom.concept_arguments)
+    ]
+
+
+def _reads_another_set(atom: BoolExpr) -> bool:
+    """``x in <concept>``: membership in rows the source does not hold."""
+    return isinstance(atom, BuildSubselectComparison) and any(atom.existence_arguments)
+
+
+def _values_cte(
+    datasource: BuildDatasource,
+    outputs: UniqueList[BuildConcept],
+    condition: BoolExpr | None,
+    restrictions: tuple[InputRestriction, ...],
+    name: str,
+    distinct: bool,
+) -> CTE:
+    """``outputs`` over the rows of ``datasource`` that pass ``condition``
+    and have a partner in every one of ``restrictions``."""
     source = QueryDatasource(
         input_concepts=unique([*datasource.concepts, *outputs], "address"),
         output_concepts=outputs,
@@ -261,9 +400,40 @@ def provider_cte(provider: InputProvider, name: str) -> CTE:
             c.address: [datasource.safe_identifier] for c in datasource.concepts
         },
         grain=BuildGrain(components={c.address for c in outputs}),
-        group_to_grain=True,
-        condition=provider.condition,
+        group_to_grain=distinct,
+        condition=condition,
         base_alias_override=datasource.safe_identifier,
+        semi_join_filters=[
+            _semi_join(r, f"{name}_{i}") for i, r in enumerate(restrictions)
+        ],
+    )
+
+
+def _semi_join(restriction: InputRestriction, name: str) -> SemiJoinFilter:
+    return SemiJoinFilter(
+        feeder=name,
+        keys=list(restriction.keys),
+        source=_values_cte(
+            restriction.datasource,
+            unique([member for _, member in restriction.keys], "address"),
+            restriction.condition,
+            restriction.restrictions,
+            name,
+            distinct=False,
+        ),
+    )
+
+
+def provider_cte(provider: InputProvider, name: str) -> CTE:
+    """One row per distinct input value the provider holds, named by its
+    concepts' ``safe_address``."""
+    return _values_cte(
+        provider.datasource,
+        unique([c for _, c in provider.columns], "address"),
+        provider.condition,
+        provider.restrictions,
+        name,
+        distinct=True,
     )
 
 

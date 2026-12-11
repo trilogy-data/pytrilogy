@@ -2510,12 +2510,16 @@ class BaseDialect:
     def render_semi_join_filter(self, cte: CTE, semi: SemiJoinFilter) -> str:
         """A generated semi-join restriction as ``probe IN (SELECT member FROM
         feeder)``. The probe renders in ``cte``'s scope; the member is a plain
-        column of the feeder CTE, which is referenced by name."""
+        column of the feeder CTE, which is referenced by name, or rendered in
+        place when the filter carries it (``semi.source``)."""
         q = self.QUOTE_CHARACTER
         probes = [self.render_expr(probe, cte) for probe, _ in semi.keys]
         members = [f"{q}{member.safe_address}{q}" for _, member in semi.keys]
-        self.used_map[semi.feeder].update(member.address for _, member in semi.keys)
         left = probes[0] if len(probes) == 1 else f"({', '.join(probes)})"
+        if semi.source is not None:
+            inline = self.render_cte(semi.source, auto_sort=False).statement
+            return f"{left} in ({inline})"
+        self.used_map[semi.feeder].update(member.address for _, member in semi.keys)
         return f"{left} in (select {', '.join(members)} from {q}{semi.feeder}{q})"
 
     def render_non_finite(self, value: float) -> str:

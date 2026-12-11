@@ -194,6 +194,26 @@ FROM (SELECT DISTINCT latitude FROM cities WHERE city = 'a') AS __inputs,
      LATERAL forecast_fn(__inputs.latitude) AS __call
 ```
 
+Filters on sources joined beyond the supplying one narrow the calls too. Each
+source the query inner-joins to it on plain keys, and each joined to those in
+turn, is mirrored in the input query as `key IN (SELECT key ...)` with the
+WHERE conjuncts that read only that source:
+
+```sql
+-- where country = 'x' select country, max(temp), with city_country (city, country)
+SELECT DISTINCT latitude FROM cities
+WHERE city IN (SELECT city FROM city_country WHERE country = 'x')
+```
+
+Only what rejects a row the query drops anyway narrows them: an INNER join
+(a city with no partner returns no row) and a conjunct of the WHERE that reads
+one such source. A conjunct reading what the function returns, an `or` across
+sources, an outer join and a source joined on the function's outputs narrow
+nothing. With more than four such sources, only the branches a filter sits on
+are kept (`MAX_INPUT_SOURCES`). The rules are proved in
+`formal/Trilogy/Inputs.lean` and held, by counted calls, in
+`tests/test_input_narrowing.py`.
+
 A program, which DuckDB reads as a table and so cannot take a row's value,
 reads those values first, when the query runs, and is called once per value
 (the reads unioned; none if no value): so its SQL exists only for an executed

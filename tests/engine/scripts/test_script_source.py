@@ -665,6 +665,30 @@ def test_supplied_program_inputs_are_called_once_each():
     assert calls == [("USBEL",), ("USBOS",)]
 
 
+def test_a_filter_beyond_the_supplying_source_limits_the_program_runs():
+    from trilogy.core.address_inputs import collect_source_addresses
+
+    executor = regions_executor()
+    executor.parse_text("""
+key tier string;
+datasource tiers (label, tier)
+grain (label)
+query '''
+select 'belfast' as label, 'small' as tier
+union all select 'boston', 'big'
+union all select 'nyc', 'big'
+''';
+""")
+    text = "where tier = 'small' select tier, label, city;"
+    [query] = executor.parse_text(text)
+    executor._read_input_values(query)
+    calls = [
+        a.static_args for a in collect_source_addresses(query.ctes) if a.type.is_program
+    ]
+    assert calls == [("USBEL",)]
+    assert [r.label for r in executor.execute_text(text)[-1].fetchall()] == ["belfast"]
+
+
 def test_supplied_program_inputs_have_sql_only_once_read():
     from trilogy.core.address_inputs import MissingSourceArgumentException
 

@@ -24,11 +24,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 if TYPE_CHECKING:
     from trilogy.core import graph as nx
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BuildConcept, BuildDatasource
+    from trilogy.core.models.build import BoolExpr, BuildConcept, BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
     from trilogy.core.models.execute import (
         CTE,
         InputProvider,
+        InputRestriction,
         Join,
         QueryDatasource,
         UnionCTE,
@@ -1260,8 +1261,22 @@ def _input_provider(provider: InputProvider | None) -> str | None:
     if provider is None:
         return None
     columns = ", ".join(f"{col} = {c.address}" for col, c in provider.columns)
-    where = f" where {expression(provider.condition)}" if provider.condition else ""
-    return f"{provider.datasource.name}: {columns}{where}"
+    return (
+        f"{provider.datasource.name}: {columns}{_where(provider.condition)}"
+        f"{_input_restrictions(provider.restrictions)}"
+    )
+
+
+def _where(condition: BoolExpr | None) -> str:
+    return f" where {expression(condition)}" if condition else ""
+
+
+def _input_restrictions(restrictions: tuple[InputRestriction, ...]) -> str:
+    return "".join(
+        f" [in {r.datasource.name} on {', '.join(k.address for _, k in r.keys)}"
+        f"{_where(r.condition)}{_input_restrictions(r.restrictions)}]"
+        for r in restrictions
+    )
 
 
 def cte(c: CTE | UnionCTE) -> CteTrace:
