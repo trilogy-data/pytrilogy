@@ -1386,6 +1386,10 @@ def narrow_covered_joins(
             and join.pairs
             and _covered_join(join, padded, joins[:index], datasets)
         ):
+            if join.join_type == JoinType.LEFT_OUTER:
+                join.matched_left = True
+            else:
+                join.matched_right = True
             join.join_type = JoinType.INNER
         padded |= padded_by(join, streams[id(join)])
 
