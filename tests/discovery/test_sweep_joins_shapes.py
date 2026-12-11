@@ -1053,6 +1053,98 @@ WINDOW_OVER_FILTERED = (
     "t.w0 is null;"
 )
 
+PADDED_NULL_TEST = (
+    "with r as select species, sum(height) as v0;\n"
+    "with t as select species, tag, max(height) as w0 where city = 'A';\n"
+    "select r.species, {agg} as p0 union join r.species = t.species where {where};"
+)
+CASES += [
+    # 122158: the probe of `t.tree_form` reads `t`'s side alone
+    (
+        "with r as select species, tree_form, max(height) as v1;\n"
+        "with t as select tree_form, species, count(tree_id) as w1;\n"
+        "select r.v1, t.w1 union join r.tree_form = t.tree_form where t.tree_form "
+        "is null;",
+        [(None, 1)],
+    ),
+    # 131414: `t` bridges the window's `t.tree_form` to the total `by t.w0`
+    (
+        "with r as select tree_form, tree_id;\n"
+        "with t as select tree_form, count(tree_id) as w0;\n"
+        "select r.tree_id, rank r.tree_id over r.tree_form order by r.tree_id as "
+        "p0, sum(t.w0) by t.w0 as p1 union join r.tree_form = t.tree_form;",
+        [
+            ("a1", 1, 4),
+            ("a2", 2, 4),
+            ("a3", 3, 4),
+            ("b1", 4, 4),
+            ("a4", 1, 2),
+            ("b2", 1, 2),
+        ],
+    ),
+    # `t.tag is null` keeps only the row `t` pads
+    (
+        PADDED_NULL_TEST.format(agg="avg(t.w0)", where="t.tag is null"),
+        [("Tilia", None)],
+    ),
+    (
+        PADDED_NULL_TEST.format(agg="count(t.w0)", where="t.tag is null"),
+        [("Tilia", 0)],
+    ),
+    (
+        PADDED_NULL_TEST.format(agg="max(t.w0)", where="coalesce(t.tag, 'q') = 'q'"),
+        [("Tilia", None)],
+    ),
+    # 135371: the NULL `t.tag` group is `r`'s padded rows
+    (
+        PADDED_NULL_TEST.format(agg="avg(t.w0)", where="sum(r.v0) by t.tag <= 8"),
+        [("Tilia", None)],
+    ),
+    # 61748: the total `by r.city` fixes no row of `r` at `r.species`
+    (
+        "rowset r <- select city, species, max(height) as v0;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select r.city, r.species, t.w0, min(t.w0) by r.city as p0 subset join "
+        "t.city = r.city where r.v0 is null;",
+        [("A", "Ulmus", 5, 5)],
+    ),
+    # 81985: shown columns off the aggregates hosting the WHERE, not the rowsets
+    (
+        "with r as select city, count(tree_id) as v0;\n"
+        "with t as select city, tree_form, sum(height) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select r.city, r.v0, t.w1, sum(t.w1) by r.v0 as p0, max(t.w0) as p1 union "
+        "join r.city = t.city where t.w0 > 5 or r.city is null;",
+        [("A", 4, 5, 5, 8)],
+    ),
+    # 2553: a join-key atom under `union` filters the rows a window ranks
+    (
+        "with r as select city, species, count(tree_id) as v0;\n"
+        "with t as select species, sum(height) as w0;\n"
+        "select r.city, r.species, t.w0, rank t.w0 over r.city order by max(t.w0) "
+        "by r.city, r.species, t.w0 desc as p0 union join r.species = t.species "
+        "where t.species = 'Tilia';",
+        [("B", "Tilia", 2, 1)],
+    ),
+    # 89209: a `by *` total makes no rowset finer than the WHERE's host
+    (
+        "with r as select tree_id, tag, max(height) as v0;\n"
+        "with t as select tree_id, count(tree_id) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select r.tree_id, r.tag, t.w0, sum(r.v0) as p0, max(t.w1) by * as p1 "
+        "union join r.tree_id = t.tree_id where min(t.w1) by r.tag < 0;",
+        [],
+    ),
+    # 138254: a total of a `subset` side over no rows is NULL beside the others
+    (
+        "with r as select tree_form, count(tree_id) as v1;\n"
+        "with t as select tree_form, species, sum(height) as w1 where height > 2;\n"
+        "select r.v1, t.w1, avg(t.w1) by * as p0 subset join t.tree_form = "
+        "r.tree_form where t.tree_form = 'linden';",
+        [(1, None, None)],
+    ),
+]
+
 
 def run(model: str, query: str) -> list:
     exec = Dialects.DUCK_DB.default_executor()

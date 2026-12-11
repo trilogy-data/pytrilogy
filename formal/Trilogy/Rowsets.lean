@@ -957,5 +957,108 @@ theorem subset_side_shed_with_partner :
       ((fullJoin 0 0 [] [[some 1, some 2]]).filter (·.1.isSome)).length = 0 := by
   decide
 
+/-- A presence probe on `t`'s key reads `t`'s own column: NULL on the row of
+`r` alone, where the joined key holds `r`'s value. Wired to `r`'s key as an
+input, it made `r` a parent of `t`'s boundary, whose columns `r` cannot
+supply, and the plan rendered none of them (122158). -/
+theorem presence_probe_reads_own_side :
+    (fullJoin 0 0 [[some 1]] []).map (tCol 0) = [none] ∧
+      (fullJoin 0 0 [[some 1]] []).map (joinKey 0 0) = [some 1] := by
+  decide
+
+/-- `t` at `(k, w)` is unique on `k`, so it bridges rows holding `k` to a
+value keyed by `w` with one partner a row. Taken as unique on columns it does
+not hold, it was refused as a bridge and the two were joined on nothing:
+every row beside every value (131414). -/
+def tByForm : List Row := [[some 1, some 4], [some 2, some 1]]
+def rankedByForm : List Row := [[some 1, some 1], [some 1, some 2], [some 2, some 1]]
+
+theorem bridge_unique_on_its_key :
+    (fullJoin 0 0 rankedByForm tByForm).length = 3 ∧
+      (rankedByForm.flatMap fun r => tByForm.map fun t => (r, t)).length = 6 := by
+  decide
+
+/-- `r` at `k`, `t` at `(k, tag)`. `where t.tag is null` keeps the row of `r`
+alone and drops `r`'s row beside a tagged `t`. Applied to `t`'s rows before an
+aggregate of `t` grouped by `k`, then LEFT-joined from `r`, every key of `r`
+came back. -/
+def rPadKeys : List Row := [[some 1], [some 2]]
+def tPadTagged : List Row := [[some 1, some 1]]
+
+theorem padded_null_test_drops_partnered_keys :
+    ((fullJoin 0 0 rPadKeys tPadTagged).filter (fun x => tCol 1 x == none)).map
+        (joinKey 0 0) = [some 2] ∧
+      (rPadKeys.map (col 0)).length = 2 := by
+  decide
+
+/-- `r` at `(k, v)`, `t` at `(k, tag)`. `sum(r.v) by t.tag` has a NULL group
+holding `r`'s padded row. Read off an INNER join of the sides, that group
+was lost (135371). -/
+def rValued : List Row := [[some 1, some 10], [some 2, some 2]]
+
+def padSum (xs : List Joined) : Nat :=
+  ((xs.filter (fun x => tCol 1 x == none)).filterMap (rCol 1)).foldl (· + ·) 0
+
+theorem where_aggregate_groups_padded_rows :
+    padSum (fullJoin 0 0 rValued tPadTagged) = 2 ∧
+      padSum ((fullJoin 0 0 rValued tPadTagged).filter (·.2.isSome)) = 0 := by
+  decide
+
+/-- `subset join t.c = r.c`, `r` at `(c, s, v)`. `where r.v is null` keeps
+one row of `r`; a total by `r.c` over the kept rows has city 1, which holds
+both rows of `r`. Joined back on the city alone it kept the row the WHERE
+rejected (61748). -/
+def rCitySpecies : List Row := [[some 1, some 1, some 3], [some 1, some 2, none]]
+
+theorem total_by_coarser_key_fixes_no_row :
+    ((fullJoin 0 0 rCitySpecies [[some 1, some 5]]).filter
+        (fun x => rCol 2 x == none)).length = 1 ∧
+      (rCitySpecies.filter (fun r => col 0 r == some 1)).length = 2 := by
+  decide
+
+/-- `t` at `(c, w)`, two rows in city 1. A WHERE hosted at the aggregates
+keeps one; their groups hold the kept `t.w`. Read off `t`'s own rowset, both
+rows of city 1 were shown (81985). -/
+def tCityTwo : List Row := [[some 1, some 8], [some 1, none]]
+
+theorem host_holds_kept_columns :
+    ((fullJoin 0 0 [[some 1]] tCityTwo).filter
+        (fun x => (tCol 1 x).any (· > 5))).length = 1 ∧
+      (tCityTwo.filter (fun t => col 0 t == some 1)).length = 2 := by
+  decide
+
+/-- `union join r.s = t.s`, `r` at `(c, s)`, `t` at `(s, w)`, city 2 holding
+species 1 (`w` 7) and 4 (`w` 2). `rank t.w over r.c` ranks the rows the
+WHERE kept: `where t.s = 4` leaves species 4 first. Left to FINAL under
+`union`, the atom filtered the ranks, and species 4 came second (2553). -/
+def rCitySpeciesB : List Row := [[some 2, some 1], [some 2, some 4]]
+def tSpeciesW : List Row := [[some 1, some 7], [some 4, some 2]]
+
+def rankDesc (v : Nat) (xs : List Nat) : Nat := 1 + (xs.filter (· > v)).length
+
+theorem where_on_union_key_filters_ranked_rows :
+    rankDesc 2 (((fullJoin 1 0 rCitySpeciesB tSpeciesW).filter
+        (fun x => joinKey 1 0 x == some 4)).filterMap (tCol 1)) = 1 ∧
+      rankDesc 2 ((fullJoin 1 0 rCitySpeciesB tSpeciesW).filterMap (tCol 1)) = 2 := by
+  decide
+
+/-- A WHERE no row passes leaves its host empty. A `by *` total made `r`'s
+rowset look finer than the host (the total's one value counted as a key), so
+FINAL walked from `r` and joined the host onto it, keeping every row of `r`
+(89209). -/
+theorem total_makes_no_rowset_finer :
+    (fullJoin 0 0 rPadKeys []).length = 2 ∧
+      ((fullJoin 0 0 rPadKeys []).filter (·.2.isSome)).length = 0 := by
+  decide
+
+/-- A total over no rows is no row. `subset join t.k = r.k`: `r` keeps a row
+`t` lacks, so `avg(t.w) by *` over `t`'s kept rows may be empty while the
+select has rows. Cross-joined INNER, the empty total dropped them all;
+LEFT-joined, the row reads NULL (138254). -/
+theorem empty_total_pads_subset_rows :
+    (rPadKeys.flatMap fun r => ([] : List Row).map fun t => (r, t)).length = 0 ∧
+      (rPadKeys.map fun r => (r, (none : Option Row))).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy

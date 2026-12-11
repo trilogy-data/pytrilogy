@@ -549,11 +549,19 @@ FOUND_SEEDS: list[int] = [
     95842,
     105603,
     116572,
+    # 0.3.576
+    812,
+    2553,
+    61748,
+    81985,
+    122158,
+    89209,
+    125997,
+    131414,
+    135371,
+    138254,
 ]
-OPEN: dict[tuple[int, str], str | None] = {
-    # raised on main; each a lead main also answers wrong without the raise
-    **{(s, m): None for s in (2553,) for m in MODELS},
-}
+OPEN: dict[tuple[int, str], str | None] = {}
 
 
 def cases():

@@ -160,7 +160,8 @@ class JoinPlan:
                     gid in self.subset_sides,
                     gid in looked_up,
                     gid not in self.suppliers,
-                    -len(self.identity.get(gid, ())),
+                    # every row holds the one `by *` value: it makes none finer
+                    -len(self.identity.get(gid, frozenset()) - {ALL_ROWS_ADDRESS}),
                 ),
             )
         )
@@ -379,7 +380,8 @@ def row_identity(
     if group.extent_spans:
         return group.extent_spans
     if group.derivation == Derivation.ROWSET:
-        return axes
+        # a bridge supplies nothing: it is unique on the axes its rows hold
+        return axes if gid in cover else axes & group.row_columns
     available = group.row_columns
     keys = set(_statement_scoped_relation_members(environment) & axes & available)
     pinned = group.output_concepts or group.members

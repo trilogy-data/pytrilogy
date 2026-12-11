@@ -936,8 +936,14 @@ def _where_keeps_padded_rows(
     where the padded ones add nothing to it. Only a count: 0 over no rows,
     where any other is NULL, as the side's own total LEFT-joined on nothing
     reads on a row it never held (`_keyless_type`)."""
-    if not concept.zero_on_empty:
-        return False
+    return concept.zero_on_empty and _where_reads_padding(concept, input_grain, walk)
+
+
+def _where_reads_padding(
+    concept: BuildConcept, input_grain: frozenset[str], walk: "_Walk"
+) -> bool:
+    """The WHERE tests the joined key of an axis `input_grain` rides, or holds
+    on NULL over a column of a rowset the axis pads."""
     environment = walk.environment
     axis = input_grain & environment.domain_graph.coalescing_relation_members()
     if not axis or concept.address in walk.where_reads:
@@ -949,8 +955,19 @@ def _where_keeps_padded_rows(
     if axis & reads:
         return True
     names = {n for a in axis if (n := _rowset_name_of(a, environment))}
+    # a WHERE aggregate keyed by a padded rowset's column has a group of the
+    # padded rows (135371: `sum(r.v0) by t.tag`, NULL on `r`'s alone)
+    keyed_by = {
+        key
+        for a in walk.where_reads
+        if (c := environment.concepts.get(a)) is not None
+        and c.derivation == Derivation.AGGREGATE
+        and c.grain
+        for key in c.grain.components
+    }
     return any(
-        _rowset_name_of(a, environment) in names for a in walk.null_holding_reads
+        _rowset_name_of(a, environment) in names
+        for a in walk.null_holding_reads | keyed_by
     )
 
 
@@ -964,6 +981,7 @@ def _aggregate_axis_members(
     environment: BuildEnvironment,
     aggregate_input_grain: frozenset[str],
     out_grain: frozenset[str],
+    padded: bool = False,
 ) -> tuple[frozenset[str], frozenset[str]]:
     """The relation members an aggregate's inputs ride, split by how they
     apply: (members to widen its grouping grain by, `union join` axis its input
@@ -982,7 +1000,8 @@ def _aggregate_axis_members(
     coalesced: set[str] = set()
     coalescing = environment.domain_graph.coalescing_relation_members()
     # a NULL-absorbing argument is evaluated on every axis row, padded ones too
-    absorbing = null_sensitive(concept)
+    # and so is any argument where the WHERE keeps a padded row
+    absorbing = null_sensitive(concept) or padded
     # a `by` rename of a member (`a.k as k`) names the member's relation
     named = {
         c.address
@@ -2102,7 +2121,11 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         and aggregate_input_grain
     ):
         widen, coalesced_axis = _aggregate_axis_members(
-            concept, environment, aggregate_input_grain, out_grain
+            concept,
+            environment,
+            aggregate_input_grain,
+            out_grain,
+            _where_reads_padding(concept, aggregate_input_grain, walk),
         )
         out_grain |= widen
         aggregate_input_grain |= coalesced_axis
@@ -2210,23 +2233,20 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # to its alias alone, so the axis its source binds never reaches the FINAL
     # merge and that join goes keyless (`select rs.k, dim.attr as a subset join
     # rs.k = dim.key`).
+    # A presence probe reads its own side's member, never the axis.
     if (
         not is_materialized_root
         and concept.derivation == Derivation.BASIC
         and environment.scoped_join_key_groups
+        and not is_presence_probe(concept.address)
     ):
         upstream_addrs = {u.address for u in upstreams}
         scoped = _statement_scoped_relation_members(environment)
         # Under a `union join` every side null-extends, so a NULL-absorbing
         # scalar, or one reading a member (the coalesced axis: `upper(r.k)`
-        # on a row of `t` alone; a presence probe reads its own side's),
-        # reads the axis from each side.
+        # on a row of `t` alone), reads the axis from each side.
         coalescing = environment.domain_graph.coalescing_relation_members()
-        reads: set[str] = (
-            set()
-            if is_presence_probe(concept.address)
-            else _axis_reads(concept, environment) & coalescing
-        )
+        reads = _axis_reads(concept, environment) & coalescing
         if not null_sensitive(concept) and not reads:
             coalescing = set()
         for addr in sorted((out_grain | reads) & scoped):

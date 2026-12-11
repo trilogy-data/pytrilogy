@@ -592,6 +592,8 @@ def _rowset_columns_off_own_rows(
         gid
         for gid in holders
         if attrs[gid].derivation in GROUPING_DERIVATIONS
+        # a WHERE host's rows are the kept ones; a boundary's never passed it
+        and not attrs[gid].condition_atoms
         and (
             _scope_and_phase(attrs[gid].label)[1] == "condition"
             or not any(
