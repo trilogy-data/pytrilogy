@@ -74,7 +74,7 @@ def test_a_union_join_the_where_cuts_to_its_covered_side_joins_inner(model: str)
 
 def test_a_covered_right_beside_the_stream_holding_its_partners_joins_inner():
     joins, rows = _joins_and_rows(BASE, UNION_CUT_RIGHT)
-    assert joins == ["LEFT OUTER", "RIGHT OUTER", "RIGHT OUTER", "INNER", "LEFT OUTER"]
+    assert joins == ["LEFT OUTER", "RIGHT OUTER", "INNER", "LEFT OUTER", "LEFT OUTER"]
     assert rows == [("Quercus", 5, 5, 1), ("Tilia", 2, None, 0)]
 
 

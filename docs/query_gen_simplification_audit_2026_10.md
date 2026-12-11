@@ -7301,7 +7301,25 @@ election, not the padded fallback.
       (red on `main`), its subset-join twin, and
       `test_a_key_every_side_of_a_full_join_holds_is_not_nullable`.
     - **Gate** (seams 94 and 95 together).
+      - Suite: 62,024 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 221 statements moved and none has more
+        CTEs or joins; 2 have fewer of both. The rest read a solid key
+        where they read a coalesce, pair it with `=` where they paired it
+        null-safely, or narrow a FULL to a LEFT (the dimension-chain,
+        oracle-joins and validation laws, the tree-reporting dashboard).
+        One pin of exact join types moved with them
+        (`test_a_covered_right_beside_the_stream_holding_its_partners_joins_inner`:
+        the stream leads, the covered right still joins INNER, rows
+        unchanged).
       - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 newly wrong, 0 with more joins or scans, total scans,
+        joins and CTEs unchanged. 105 statements render differently
+        (`joins` 103, `rowsets` 2), all seam 95's: a join key read off one
+        solid side with `=` where it was a null-safe coalesce.
+      - Fuzzer: 540/540.
       - Seam 94 alone: suite 62,021 passed, 17 failed on both sides
         (`main`'s credential-bound BigQuery, Snowflake and GCS tests);
         oracle A/B against `main` (`first`, `spellings`, `joins`,
