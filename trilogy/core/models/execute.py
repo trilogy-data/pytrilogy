@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from trilogy.constants import (
     CONFIG,
@@ -302,6 +302,18 @@ def collapsed_filters(cte: CTE) -> frozenset[str]:
     return frozenset(found)
 
 
+@dataclass(frozen=True)
+class InputProvider:
+    """Where a source's unpinned column inputs come from (see
+    ``trilogy.core.address_inputs``): the distinct values of ``columns``
+    (input column, the provider's concept) over the rows of ``datasource``
+    that pass ``condition``."""
+
+    datasource: BuildDatasource
+    columns: tuple[tuple[str, BuildConcept], ...]
+    condition: BoolExpr | None = None
+
+
 @dataclass
 class CTE:
     name: str
@@ -346,6 +358,11 @@ class CTE:
     # Render-only: deliberately *not* in ``parent_ctes`` so optimizer rules
     # see the consumer exactly as if the datasource were scanned directly.
     inlined_parents: list[DatasourceCTE] = field(default_factory=list)
+    # For a CTE reading a source whose inputs a joined source supplies: that
+    # source, and (once the query runs, where a call cannot be made per row)
+    # the distinct input values, one dict of input column -> value each.
+    input_provider: InputProvider | None = None
+    input_values: list[dict[str, Any]] | None = None
 
     def __post_init__(self):
         if len(self.join_derived_concepts) > 1:

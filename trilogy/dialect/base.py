@@ -31,7 +31,12 @@ from trilogy.constants import (
     Rendering,
     logger,
 )
-from trilogy.core.address_inputs import bind_address, cte_datasource
+from trilogy.core.address_inputs import (
+    bind_address,
+    bound_calls,
+    cte_datasource,
+    provider_cte,
+)
 from trilogy.core.constants import ALL_ROWS_ADDRESS, UNNEST_NAME
 from trilogy.core.enums import (
     AddressType,
@@ -1237,6 +1242,10 @@ class BaseDialect:
     # Whether ``prepare_sources`` does anything. Off by default so the executor
     # skips walking a query's datasource tree on every execution.
     REQUIRES_SOURCE_PREPARATION = False
+    # Whether a table function can take a joined row's column as an argument
+    # (``LATERAL``): if not, a source whose inputs a join supplies reads
+    # them first and is called once per value (``Executor``).
+    LATERAL_TABLE_FUNCTIONS = False
     # Whether this dialect can produce a full-result summary (per-column stats
     # over the query with its output LIMIT removed). Gates whether `run` returns
     # it; dialects that set it True must override ``summarize_result``.
@@ -1404,9 +1413,27 @@ class BaseDialect:
         self, address: Address, cte: CTE | UnionCTE | None = None
     ) -> str:
         """One read of an address, each column input filled from ``cte``'s
-        condition and projected back as its column (see
-        ``trilogy.core.address_inputs``)."""
-        bound = bind_address(address, cte if isinstance(cte, CTE) else None)
+        condition and projected back as its column; an input a joined source
+        supplies calls it once per value (see ``trilogy.core.address_inputs``)."""
+        read = cte if isinstance(cte, CTE) else None
+        if read is None or not isinstance(address.arguments, list):
+            return self._render_call(bind_address(address, None), cte)
+        if read.input_provider and self.calls_laterally(address):
+            return self._lateral_call(bind_address(address, read), read)
+        calls = bound_calls(address, read)
+        if not calls:
+            return self._no_rows(read)
+        if len(calls) == 1:
+            return self._render_call(calls[0], cte)
+        union = " UNION ALL ".join(
+            f"SELECT * FROM {self._render_call(call, cte)}" for call in calls
+        )
+        return f"({union})"
+
+    def calls_laterally(self, address: Address) -> bool:
+        return address.is_table_function and self.LATERAL_TABLE_FUNCTIONS
+
+    def _render_call(self, bound: Address, cte: CTE | UnionCTE | None) -> str:
         if bound.is_table_function:
             source = self._table_function_call(bound)
         elif cte is None:
@@ -1420,6 +1447,47 @@ class BaseDialect:
             for column, value in bound.inputs.items()
         )
         return f"(SELECT *, {projected} FROM {source})"
+
+    def _lateral_call(self, bound: Address, cte: CTE) -> str:
+        """One call per distinct input value the provider holds, in the query
+        itself: ``(distinct inputs), LATERAL fn(inputs.col, ...)``."""
+        provider = cte.input_provider
+        assert provider is not None
+        inputs, call = self.quote("__inputs"), self.quote("__call")
+        supplied = {
+            column: f"{inputs}.{self.quote(concept.safe_address)}"
+            for column, concept in provider.columns
+        }
+        args: list[str] = []
+        for arg in bound.arguments or []:
+            value = (
+                supplied[str(arg.value)] if arg.bound else self.render_expr(arg.value)
+            )
+            args.append(f"{arg.name} := {value}" if arg.name else value)
+        distinct = self.render_cte(provider_cte(provider, f"{cte.name}_inputs"))
+        projected = [
+            *(f"{ref} AS {self.quote(column)}" for column, ref in supplied.items()),
+            *(
+                f"{self.render_expr(value)} AS {self.quote(column)}"
+                for column, value in bound.inputs.items()
+            ),
+        ]
+        function = f"{self.safe_quote(bound.location)}({', '.join(args)})"
+        return (
+            f"(SELECT {', '.join(projected)}, {call}.* FROM ({distinct.statement})"
+            f" AS {inputs}, LATERAL {function} AS {call})"
+        )
+
+    def _no_rows(self, cte: CTE) -> str:
+        """The read when the provider holds no input value: no call, no rows."""
+        datasource = cte_datasource(cte)
+        assert datasource is not None
+        columns = ", ".join(
+            f"NULL AS {self.quote(c.alias)}"
+            for c in datasource.columns
+            if isinstance(c.alias, str)
+        )
+        return f"(SELECT {columns} WHERE 1 = 0)"
 
     def _table_function_call(self, address: Address) -> str:
         args: list[str] = []

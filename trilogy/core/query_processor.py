@@ -6,6 +6,7 @@ from threading import RLock
 from typing import Any
 
 from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, logger
+from trilogy.core.address_inputs import attach_input_providers
 from trilogy.core.constants import CONSTANT_DATASET, ROLLUP_NAMESPACE_PREFIX
 from trilogy.core.domain_graph import DomainGraph, assemble_full_graph, tag_scoped_joins
 from trilogy.core.enums import (
@@ -1825,6 +1826,7 @@ def _process_query(
         domain_graph=domain_graph,
         supports_full_join=supports_full_join,
     )
+    attach_input_providers(final_ctes)
     if plan_trace.active():
         plan_trace.record(
             "CTEs after optimization",
