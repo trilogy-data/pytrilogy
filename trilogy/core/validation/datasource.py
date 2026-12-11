@@ -56,6 +56,7 @@ from trilogy.core.validation.common import (
     easy_query,
     grain_check_address,
     non_null_count_address,
+    readable,
 )
 from trilogy.utility import unique
 
@@ -791,6 +792,15 @@ def validate_datasource(
                     " concepts not present in datasource output:"
                     f" {', '.join(missing_grain_components)}"
                 ),
+            )
+        )
+        return results
+    if not readable(datasource):
+        results.append(
+            ValidationTest(
+                check_type=ExpectationType.LOGICAL,
+                expected="datatype_match",
+                ran=False,
             )
         )
         return results
