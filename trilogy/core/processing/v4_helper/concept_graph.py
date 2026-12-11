@@ -131,7 +131,10 @@ def _resolved(concept: BuildConcept, environment: BuildEnvironment) -> BuildConc
 def _known_concepts(
     addresses: Iterable[str], environment: BuildEnvironment
 ) -> list[BuildConcept]:
-    return [environment.concepts[a] for a in addresses if a in environment.concepts]
+    """Sorted: grains and keys are sets, and the walk's order is the plan's."""
+    return [
+        environment.concepts[a] for a in sorted(addresses) if a in environment.concepts
+    ]
 
 
 def _own_concept(address: str, environment: BuildEnvironment) -> BuildConcept | None:
@@ -250,7 +253,7 @@ def _walk_aggregate_grain_inputs(
     inner_grain = _inner_aggregate_grain(concept.lineage)
     for arg in concept.lineage.concept_arguments:
         if _function_of(arg, inner_grain):
-            collected.extend(_known_concepts(sorted(inner_grain), environment))
+            collected.extend(_known_concepts(inner_grain, environment))
         else:
             collected.extend(_walk_aggregate_grain_inputs(arg, environment, seen))
     return collected
@@ -2254,7 +2257,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # side, so each side's scan parents the aggregate.
     upstream_addrs = {u.address for u in upstreams}
     upstreams.extend(
-        _known_concepts(sorted(coalesced_axis - upstream_addrs), environment)
+        _known_concepts(coalesced_axis - upstream_addrs, environment)
     )
     upstream_labels = _upstream_labels(concept, upstreams, label, environment)
     for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
