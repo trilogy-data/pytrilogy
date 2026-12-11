@@ -10,6 +10,7 @@ import re
 import shlex
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from trilogy.scripts.trilogy import cli
@@ -34,6 +35,7 @@ def _extract_quickstart_commands() -> list[str]:
     return lines
 
 
+@pytest.mark.public_models_live
 def test_readme_quickstart_runs(tmp_path: Path) -> None:
     commands = _extract_quickstart_commands()
     assert any(c.startswith("trilogy public fetch") for c in commands)
