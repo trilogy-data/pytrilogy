@@ -1198,6 +1198,30 @@ CASES += [
             (None, "A", "Ulmus", None),
         ],
     ),
+    # 150849: a keyed test off the joined key drops the padded rows
+    (
+        "with r as select tree_id, count(tree_id) as v0;\n"
+        "rowset t <- select tree_id, tag, sum(height) as w0 where city = 'B';\n"
+        "select r.tree_id, t.tag, max(t.w0) as p0 union join r.tree_id = "
+        "t.tree_id where max(t.w0) by t.tag >= 8;",
+        [],
+    ),
+    # 53709
+    (
+        "with r as select city, max(height) as v0;\n"
+        "rowset t <- select city, tree_id, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, r.v0, min(t.w0) as p1 union join r.city = t.city where "
+        "min(t.w0) by t.tree_id != 5;",
+        [("A", 5, 1)],
+    ),
+    # 63651: one rowset's test by the joined key; its padded rows add NULLs
+    (
+        "with r as select city, max(height) as v0;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select t.city, r.v0, t.w0, max(t.w0) by t.city as p0 union join "
+        "r.city = t.city where min(t.w0) by t.city != 10;",
+        [("A", 5, 5, 5), ("B", 7, 7, 7)],
+    ),
 ]
 
 

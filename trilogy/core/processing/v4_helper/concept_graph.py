@@ -964,15 +964,22 @@ def _where_reads_padding(
     names = {n for a in axis if (n := _rowset_name_of(a, environment))}
     # a WHERE aggregate keyed by a padded rowset's column has a group of the
     # padded rows (135371: `sum(r.v0) by t.tag`, NULL on `r`'s alone)
-    keyed_by = {
-        key
+    keyed = [
+        c
         for a in walk.where_reads
         if (c := environment.concepts.get(a)) is not None
         and c.derivation == Derivation.AGGREGATE
         and c.grain
-        for key in c.grain.components
-    }
-    if any(_rowset_name_of(a, environment) in names for a in keyed_by):
+        and any(_rowset_name_of(k, environment) in names for k in c.grain.components)
+    ]
+    # unless all of it is one rowset's own, tested per group of the joined
+    # key: its padded rows only add NULLs a NULL-skipping aggregate ignores
+    # (63651; 150849 keys the test off the joined key)
+    if keyed and (
+        concept.zero_on_empty
+        or len(_side_rowsets([concept, *keyed], environment)) != 1
+        or not all(c.grain.components <= grouped & axis for c in keyed if c.grain)
+    ):
         return True
     # a group of one input row passes the WHERE as that row does; a group
     # coarser than the rows shown is read up, the rows kept decided elsewhere
@@ -998,6 +1005,24 @@ def _window_reads(
         and w.lineage
         for a in w.lineage.concept_arguments
     )
+
+
+def _side_rowsets(
+    concepts: Iterable[BuildConcept], environment: BuildEnvironment
+) -> set[str | None]:
+    """The rowsets the aggregates' arguments and grains read."""
+    return {
+        _rowset_name_of(a, environment)
+        for c in concepts
+        for a in [
+            *(c.grain.components if c.grain else []),
+            *(
+                arg.address
+                for arg in sourced_function_arguments(c, environment.partial_sources)
+                if isinstance(arg, BuildConcept)
+            ),
+        ]
+    }
 
 
 def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
