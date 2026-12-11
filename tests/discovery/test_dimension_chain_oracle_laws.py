@@ -21,7 +21,6 @@ import pytest
 from tests.helpers.rows import fetch_rows
 from tests.helpers.walk_order import WALKS, flip_walk_spelling
 from trilogy import Dialects
-from trilogy.constants import CONFIG
 
 SEEDS = 600
 NAMES = ["737", "A320", "E175"]
@@ -219,17 +218,10 @@ query '''SELECT * FROM (VALUES (0, 'N0', 'M0'), (9, 'N9', 'M9'))
 
 
 @pytest.mark.parametrize("model", ["", "~"])
-@pytest.mark.parametrize("upgrade", [True, False])
-def test_a_model_only_an_unflown_aircraft_names_is_no_flights_row(
-    model: str, upgrade: bool, monkeypatch: pytest.MonkeyPatch
-):
+def test_a_model_only_an_unflown_aircraft_names_is_no_flights_row(model: str):
     """The aircraft carry every model, so a `~` on the model table licenses no
     extension row: M9's only aircraft never flew, and the walk's RIGHT join to
-    the flights already shed it. The answer is the plain join's, whether or
-    not the optimizer narrows the lookup."""
-    monkeypatch.setattr(
-        CONFIG.optimizations, "upgrade_outer_key_set_equivalence", upgrade
-    )
+    the flights already shed it. The answer is the plain join's."""
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(UNFLOWN.format(model=model))
     rows = fetch_rows(executor, "select model_maker, count(id) as n;")

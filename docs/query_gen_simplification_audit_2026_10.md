@@ -226,10 +226,10 @@ Rowset assembly:
 - Condition placement: the ROWSET host deferral with a non-FINAL consumer,
   own-side keys by rowset identity, and the active-relation survival and
   FINAL routing of ROWSET hosts: q77 moves and 2 to 28 pins go red.
-- Optimizer: the unbound-rowset-rename, subset-anchor-boundary and
-  aggregate-arg re-exposure fold vetoes in `collapse_single_parent`; the
-  rowset-definition-boundary completeness and lineage transfer in
-  `value_set_join_upgrade`: 1 to 20 row pins each.
+- Optimizer: the unbound-rowset-rename and aggregate-arg re-exposure fold
+  vetoes in `collapse_single_parent`: 1 to 20 row pins each. (The
+  subset-anchor-boundary veto and `value_set_join_upgrade` were deleted in
+  seam 92.)
 - `resolve_rowset` obligations: subset-source and owned-span partial stamps,
   presence-probe and derived outer-relation member materialization,
   undemanded pseudonym handles, the multiselect align grain, coalesced
@@ -254,8 +254,9 @@ narrowings, 256 after the sixth, measured from 324 once the null-group
 matrix joined the suite, 101 after the seventh, from 255, 53 after the
 eighth, 46 after the ninth and 35 after the tenth, measured from 40; the eleventh deleted the nine proof branches of the rule the planner already owns, moving no firing; over the whole suite, laws included, its CTE
 rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin premise, 8 closed,
-9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 1 and the rest of 2 remain, and
-hold nearly all of the estimated lines. Seam 1 was re-measured: its blocker is the ranked owner
+9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
+`UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
+all of the estimated lines. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -440,6 +441,8 @@ election, not the padded fallback.
      rendered plan: twin groups over one filter chain (`keyset_equiv`), a
      recursion seed, a parent every join keeps (`joined_complete`), and
      conditions the optimizer itself pushed. These remain seam 2's open half.
+     (Closed in seam 92: the planner proves the last 5 statements and the
+     rule is deleted.)
 
    **Second slice (landed): the planner proves subset completeness.** A
    firing census (`local_scripts/sql_ab/upgrade_census_plugin.py`, proof
@@ -7019,6 +7022,47 @@ election, not the padded fallback.
         newly wrong; the 6 still bad (`joins` 812, 2553, `rowsets` 1210)
         are bad on `main` too.
       - Fuzzer: 540/540.
+
+92. **Seam 2 closed: the planner proves the last key-set narrowings and
+    `UpgradeOuterFromKeySetEquivalence` is deleted (landed).**
+    - **The premise.** Seam 91 measured the rule at 17 firings over the
+      whole suite: 8 in its own unit tests, 9 over 5 statements, each
+      rendering one join wider without it (rows identical). Each statement
+      needs a fact the planner already holds when it types the join.
+    - **Five planner proofs** (`join_resolution.py`, `merge_node.py`):
+
+      | statement | what the rule read | what the planner now reads |
+      |---|---|---|
+      | filters 260615 (both models) | twin key sets over one filter chain, an OR gate | `_null_rejecting` reads through AND/OR (`_rejected_inputs`: an OR rejects what both arms reject, an AND what either does) |
+      | joins 291 (both models) | a rule-B rowset boundary, LEFT to INNER | `narrow_covered_joins`: a LEFT whose every pair node's key set is covered by the right side, where no earlier join padded that node, is INNER |
+      | `test_sweep_joins_shapes` query40, query44 | rule B's narrow veto after joins were reordered | the same pass, with a RIGHT over one pair node whose covered side the earlier joins preserve |
+      | compositions 185880 (summary) | a FULL between a summary table and its fact table | `_one_read`'s shared value set: a summary table whose aggregate is at exactly its grain, over arguments the fact rows bind completely, holds that fact table's groups (`_stores_groups_of`) |
+      | tpc_ds `test_where_clause_inputs` | none (no SQL move) | none |
+
+      The cover facts travel on the base `Join` as `covers` (node pairs,
+      planning only; not bound into the CTE join), built from the same
+      `_covered_sides` the walk's `_narrow_covered` reads.
+      `tests/test_planner_owned_key_set_narrowing.py` pins each statement by
+      join types and rows; every pin is red on `main` with the rule off.
+    - **What was deleted with it.**
+      - `value_set_join_upgrade.py` (896 lines) and its two unit test files.
+      - The `inline_datasource.after_join_upgrades` phase, a raw-only copy
+        of the general inline phase whose trigger was the rule.
+      - `collapse_single_parent`'s subset-anchor-boundary veto
+        (`destroys_subset_anchor_boundary`), which protected the rule's
+        `_rowset_definition_boundary` proof.
+      - `NullProvenance.padders` and `padding_sources`, read only by the
+        rule, and their 4 tests.
+      - The `upgrade_outer_key_set_equivalence` flag;
+        `prune_preserved_join_keys` gets its own flag, since it no longer
+        hangs off the rule's.
+      - `local_scripts/sql_ab/upgrade_census_plugin.py`. A general
+        `phase_census_plugin.py` replaces it: it records every optimizer
+        phase that changed a plan, per test.
+    - **What is left of seam 2.** Nothing in the optimizer. Its one
+      Not-landed item above that stays is `scoped_partial_derived`, which
+      carries the Factory's author-time facts.
+GATE_PLACEHOLDER
 
 ## Gate used
 

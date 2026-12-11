@@ -1595,6 +1595,10 @@ class Join(Generic[NodeT]):
     # drops none of their rows whatever its type (`join_resolution._narrow_covered`)
     matched_left: bool = False
     matched_right: bool = False
+    # planning only: (sub, sup) source identifiers, every row of `sub` having
+    # a `sup` partner on the keys this join pairs them on
+    # (`join_resolution.narrow_covered_joins`)
+    covers: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self):
         key = _node_key(self.right)

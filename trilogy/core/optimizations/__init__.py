@@ -12,7 +12,6 @@ from .predicate_pushdown import PredicatePushdown, PredicatePushdownRemove
 from .semi_join_pushdown import PushSemiJoinIntoAggregate
 from .strip_redundant_not_null import StripRedundantNotNull
 from .union_dim_pushdown import UnionDimPushdown
-from .value_set_join_upgrade import UpgradeOuterFromKeySetEquivalence
 
 __all__ = [
     "CollapseSingleParent",
@@ -32,6 +31,5 @@ __all__ = [
     "SimplifyNullSafeJoins",
     "StripRedundantNotNull",
     "UnionDimPushdown",
-    "UpgradeOuterFromKeySetEquivalence",
     "optimization_log",
 ]

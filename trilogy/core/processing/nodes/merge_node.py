@@ -54,6 +54,7 @@ from trilogy.core.processing.join_resolution import (
     get_node_joins,
     held_region_spans,
     merge_partial_addresses,
+    narrow_covered_joins,
     narrow_keyless_joins,
     preserved_sources,
     prune_outer_join_pairs,
@@ -1153,6 +1154,7 @@ class MergeNode(StrategyNode):
         prune_outer_join_pairs(joins)
         narrow_directional_join_types(joins, join_proofs, final_datasets)
         restore_unpadded_joins(joins)
+        narrow_covered_joins(joins, final_datasets)
         narrow_keyless_joins(joins, self._gate_sources(final_datasets))
         # Per-datasource NULL-ability from the final join types: orders
         # ``final_datasets`` so the preserved side wins ``resolve_concept_map``'s

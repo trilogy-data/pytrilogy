@@ -452,46 +452,6 @@ def inherit_hidden(parent: CTE, cte: CTE) -> None:
     parent.hidden_concepts = (parent.hidden_concepts - shown) | cte.hidden_concepts
 
 
-def destroys_subset_anchor_boundary(
-    cte: CTE, parent: CTE, domain_graph: "DomainGraph | None"
-) -> bool:
-    """True when folding `cte` into `parent` would erase a rowset definition
-    boundary that a declared SUBSET relation narrows against.
-
-    `_rowset_definition_boundary` (value_set_join_upgrade) proves a rowset
-    output complete-by-construction only at a CTE that has CTE parents which
-    do not carry the output's own address. Folding the boundary projection
-    into a datasource-bound scan removes that structure, and the FULL join a
-    `subset join x = rs.k` should narrow to the anchored LEFT stays FULL.
-    Only outputs that are the superset target of a declared subset edge feed
-    that proof, so only those block the fold. With no domain graph any rowset
-    output is treated as potentially targeted."""
-    from trilogy.core.domain_graph import DomainRelation, EdgeProvenance
-
-    targets: set[str] | None = None
-    if domain_graph is not None:
-        targets = {
-            e.target
-            for e in domain_graph.edges
-            if e.relation is DomainRelation.SUBSET
-            and e.provenance is EdgeProvenance.DECLARED
-        }
-    parent_preserves = bool(parent.parent_ctes)
-    for column in cte.output_columns:
-        if column.derivation != Derivation.ROWSET:
-            continue
-        if targets is not None and column.address not in targets:
-            continue
-        if not parent_preserves or any(
-            out.address == column.address
-            for grandparent in parent.parent_ctes
-            if isinstance(grandparent, CTE)
-            for out in grandparent.output_columns
-        ):
-            return True
-    return False
-
-
 class CollapseSingleParent(OptimizationRule):
     """Collapse a child CTE into its single parent, eliminating a subquery.
 
@@ -608,16 +568,6 @@ class CollapseSingleParent(OptimizationRule):
             self.debug(
                 f"Passthrough {cte.name} renders a column absent from parent "
                 f"{parent.name}, skipping"
-            )
-            return False, None
-        # The boundary only matters to a consumer that joins this CTE as a
-        # side; an unconsumed CTE (the statement root) has none.
-        if inverse_map.get(cte.name) and destroys_subset_anchor_boundary(
-            cte, parent, self.domain_graph
-        ):
-            self.debug(
-                f"CTE {cte.name} is a subset-narrowing rowset boundary its "
-                f"parent {parent.name} cannot preserve, skipping"
             )
             return False, None
         # An existence subselect must read from a CTE other than its host, in
