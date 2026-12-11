@@ -128,9 +128,10 @@ def _reads_absent_rows(
 def _splits_for_region(bucket: GroupBucket) -> bool:
     """A plain keyed ROOT bucket, or a cluster the dim peel took out of one,
     or a rowset boundary (a row source whose body padded the region)."""
-    if bucket.derivation == Derivation.ROWSET:
-        return not bucket.extent_spans
-    return bucket.reason in (RootReason.ROW_STREAM, RootReason.ENTITY)
+    return bucket.derivation == Derivation.ROWSET or bucket.reason in (
+        RootReason.ROW_STREAM,
+        RootReason.ENTITY,
+    )
 
 
 def _scope_members(
@@ -455,12 +456,7 @@ def _region_domain(
         return RegionDomain(region, DomainKind.BOUNDARY, label, carried)
     # beside a rowset the domain is the boundary again; otherwise it takes
     # every member of the region the scope's row stream holds
-    holders = rowset or [
-        b
-        for b in eligible
-        if b.derivation == Derivation.ROOT
-        and not _holds_a_materialized_aggregate(b, region, keyspace, environment)
-    ]
+    holders = rowset or [b for b in eligible if b.derivation == Derivation.ROOT]
     members = {
         address: node_id
         for b in (*sources, *holders)
@@ -777,10 +773,7 @@ def feed_region_domains_to_present_scalars(
                     group_graph, group_edges, attrs, gid, domain, environment
                 )
             elif not (
-                _counts_the_region_in_condition(
-                    a, domain, region, keyspace, environment
-                )
-                or a.derivation == Derivation.AGGREGATE
+                a.derivation == Derivation.AGGREGATE
                 and a.label == domain.label
                 and evaluated_over_region(
                     a.primary_members,
@@ -837,28 +830,6 @@ def _reads_only_the_domain(
         *(lineage_reads(m, environment) for m in a.primary_members)
     )
     return reads - {ALL_ROWS_ADDRESS} <= set(domain.primary_members)
-
-
-def _counts_the_region_in_condition(
-    a: GroupAttrs,
-    domain: GroupAttrs,
-    region: Region,
-    keyspace: Keyspace,
-    environment: BuildEnvironment,
-) -> bool:
-    """A WHERE's own aggregate of the domain's scope counting what the region
-    carries by something absent on it (`where count(customer_id) by status =
-    1`): the region's rows are its input beside the solid ones, as they are
-    the output spelling's, under the NULL group. One by what the region
-    carries is read off the domain (`city`)."""
-    return (
-        a.derivation == Derivation.AGGREGATE
-        and a.label != domain.label
-        and _scope_and_phase(a.label)
-        == (_scope_and_phase(domain.label)[0], "condition")
-        and not any(keyspace.carried_on(m, region) for m in a.primary_members)
-        and aggregates_over_region(a.primary_members, region, keyspace, environment)
-    )
 
 
 def _reads_region_domain(

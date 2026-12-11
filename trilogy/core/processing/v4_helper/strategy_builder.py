@@ -4074,7 +4074,7 @@ def _group_span_scope(
     return dc_replace(
         scope,
         held=scope.held | (ownership.held_spans - own - parent_reads),
-        reads=(ownership.held_spans & parent_reads) - own,
+        reads=(ownership.held_spans & parent_reads),
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
         | ownership.lookups.get(gid, frozenset()),
