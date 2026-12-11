@@ -409,8 +409,8 @@ def _facts(
     [
         # Rendering is preserving-by-default (docs/subset_union_join_design.md):
         # a partial side declares a SUBSET domain and renders FULL — the
-        # narrowing pass (UpgradeOuterFromKeySetEquivalence) restores direction
-        # only when the superset side provably carries the key's full domain.
+        # walk's cover proof (`_narrow_covered`) restores direction only when
+        # the superset side provably carries the key's full domain.
         (False, False, False, False, JoinType.INNER),
         (True, False, False, False, JoinType.FULL),
         # left is nullable, not partial — preserve left's NULL-key rows;

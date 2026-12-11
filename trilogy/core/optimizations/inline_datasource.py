@@ -303,12 +303,8 @@ def _fold_plan(
 
 
 class InlineDatasource(OptimizationRule):
-    def __init__(self, raw_scope_only: bool = False):
+    def __init__(self) -> None:
         super().__init__()
-        # The late phase exists only to retry scans whose raw() text needed
-        # final join types to clear `_raw_columns_inline_safely`; every other
-        # candidate settled in the initial phase and is left alone.
-        self.raw_scope_only = raw_scope_only
         self.candidates: defaultdict[str, set[str]] = defaultdict(set)
         self.count: defaultdict[str, int] = defaultdict(int)
 
@@ -365,8 +361,6 @@ class InlineDatasource(OptimizationRule):
                 self.debug(f"Cannot inline: Parent {parent_cte.name} is not datasource")
                 continue
             root: BuildDatasource = raw_root
-            if self.raw_scope_only and not root.has_raw_columns:
-                continue
             if not root.can_be_inlined:
                 self.debug(
                     f"Cannot inline: Parent {parent_cte.name} datasource is not inlineable"

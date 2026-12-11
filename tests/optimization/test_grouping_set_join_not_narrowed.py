@@ -1,7 +1,7 @@
-"""A ROLLUP's subtotal rows survive the join-narrowing optimization.
+"""A ROLLUP's subtotal rows survive join narrowing.
 
-`UpgradeOuterFromKeySetEquivalence` turns an OUTER join into INNER when both
-sides hold the same conceptual value set. A ROLLUP/CUBE/GROUPING SETS side
+The planner types an OUTER join INNER when both sides hold the same
+conceptual value set. A ROLLUP/CUBE/GROUPING SETS side
 breaks that premise in a way the value-set tests cannot see: the grouping
 itself mints a NULL grouping key on every subtotal row, downstream of the
 sources being compared. Narrowing there deletes precisely the subtotal and

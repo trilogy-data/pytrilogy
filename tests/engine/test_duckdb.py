@@ -847,7 +847,7 @@ def test_rollup_sibling_column_join_preserves_subtotals():
     rollup grain via a join-back (`etxt`, a sibling of the rollup key `ent`) must
     not lose the rollup rows. The rollup key `ent` is NULL at subtotal/grand-total
     rows; the join carrying `etxt` is plain `=`, so an INNER upgrade would drop
-    every NULL-keyed rollup row. `UpgradeOuterFromKeySetEquivalence` wrongly read
+    every NULL-keyed rollup row. The join-set equivalence narrowing once read
     the rollup side's GROUP BY grain as a complete value set and upgraded
     LEFT_OUTER → INNER. q05 (store/catalog/web channel rollup report)."""
     engine = Dialects.DUCK_DB.default_executor(environment=Environment())

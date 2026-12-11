@@ -80,22 +80,27 @@ def _group_reads(
     group: CTE, datasource: BuildDatasource | None = None
 ) -> list[BuildConcept] | None:
     """The table columns `group` reads, when each output is one of them or
-    computed directly from them; None when one is read another way (a stored
+    computed from them, directly or through another output (a rowset rename of
+    an aggregate folded in); None when one is read another way (a stored
     aggregate bound under another address)."""
     table = datasource or group.datasource  # type: ignore[attr-defined]
     reads = [c for c in table.output_concepts if group.source_map.get(c.address)]
-    names = {c.address for c in reads}
+    known = {c.address for c in reads} | {ALL_ROWS_ADDRESS}
     feeders = {p.name for p in group.parent_ctes}
-    for output in group.output_columns:
-        if output.address in names or feeders & set(
-            group.existence_source_map.get(output.address, ())
-        ):
-            continue
-        if (
-            not {a.address for a in output.concept_arguments} - {ALL_ROWS_ADDRESS}
-            <= names
-        ):
+    pending = [
+        output
+        for output in group.output_columns
+        if output.address not in known
+        and not feeders & set(group.existence_source_map.get(output.address, ()))
+    ]
+    while pending:
+        computed = [
+            o for o in pending if {a.address for a in o.concept_arguments} <= known
+        ]
+        if not computed:
             return None
+        known |= {o.address for o in computed}
+        pending = [o for o in pending if o.address not in known]
     return reads
 
 
