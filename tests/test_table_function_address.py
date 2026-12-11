@@ -1,3 +1,4 @@
+import json
 from dataclasses import fields
 
 import pytest
@@ -337,3 +338,51 @@ def test_validation_skips_reading_a_source_with_inputs(executor: Executor):
     results = validate_environment(executor.environment, exec=executor)
     assert not [r.result for r in results if r.result]
     assert [r.ran for r in results if r.expected == "datatype_match"].count(False) == 1
+
+
+def test_a_provider_found_beyond_the_first_join(executor: Executor):
+    executor.execute_raw_sql(
+        "create table city_country as"
+        " select * from (values ('a', 'x'), ('b', 'y')) t(city, country);"
+    )
+    executor.parse_text(
+        "key country string;"
+        " datasource city_country (city, country) grain (city) address city_country;"
+    )
+    assert rows(executor, "where country = 'x' select country, max(temp) -> hi;") == [
+        ("x", 17)
+    ]
+
+
+def test_a_source_joined_on_only_some_inputs_supplies_none(executor: Executor):
+    executor.parse_text(
+        "key spot string;"
+        " datasource spots (spot, lat: latitude) grain (spot) address cities;"
+    )
+    with pytest.raises(MissingSourceArgumentException, match="`latitude`"):
+        executor.execute_text("select spot, day, temp;")
+
+
+def test_the_plan_trace_names_the_input_provider(executor: Executor):
+    from trilogy.core.processing import plan_trace
+
+    with plan_trace.recording("q") as trace:
+        executor.generate_sql("where city = 'a' select city, temp;")
+    assert "cities: latitude = local.latitude, longitude = local.longitude" in (
+        json.dumps(trace.to_dict())
+    )
+
+
+def test_the_provider_is_prepared_before_its_values_are_read(
+    executor: Executor, monkeypatch
+):
+    prepared: list[str] = []
+    monkeypatch.setattr(executor.generator, "LATERAL_TABLE_FUNCTIONS", False)
+    monkeypatch.setattr(executor.generator, "REQUIRES_SOURCE_PREPARATION", True)
+    monkeypatch.setattr(
+        executor.generator,
+        "prepare_sources",
+        lambda addresses, _: prepared.extend(a.location for a in addresses),
+    )
+    rows(executor, "select city, max(temp) -> hi;")
+    assert prepared[0] == "cities"

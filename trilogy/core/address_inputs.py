@@ -99,20 +99,14 @@ def pinned_values(condition: Any, datasource: BuildDatasource) -> dict[str, list
     return pinned
 
 
-def bound_values(
-    address: Address, condition: Any, datasource: BuildDatasource | None
-) -> dict[str, Any]:
-    """Each input column's single pinned value; raise naming the first that
-    has none (or more than one)."""
-    return _pins(address, condition, datasource, frozenset())
-
-
 def _pins(
     address: Address,
     condition: Any,
     datasource: BuildDatasource | None,
     provided: frozenset[str],
 ) -> dict[str, Any]:
+    """Each input column's single pinned value; raise naming the first that
+    has none (or more than one), unless a joined source provides it."""
     pinned = pinned_values(condition, datasource) if datasource else {}
     bound: dict[str, Any] = {}
     for column in address.bound_columns:
@@ -189,13 +183,15 @@ def _find_provider(
         for join in parent.joins:
             if not isinstance(join, Join):
                 continue
-            found = _provided(join, cte.name, needed)
-            if found is None:
-                continue
-            node, columns = found
+            columns = _provided(join, cte.name, needed)
+            node = join.right
             source = cte_datasource(node) if isinstance(node, CTE) else None
-            if source is None or (
-                isinstance(source.address, Address) and source.address.bound_columns
+            if (
+                columns is None
+                or source is None
+                or (
+                    isinstance(source.address, Address) and source.address.bound_columns
+                )
             ):
                 continue
             assert isinstance(node, CTE)
@@ -209,28 +205,15 @@ def _find_provider(
 
 def _provided(
     join: Join, name: str, needed: dict[str, str]
-) -> tuple[Any, dict[str, BuildConcept]] | None:
-    """The one node ``join`` pairs with CTE ``name`` on every needed input,
-    and the concept it supplies each input column with."""
-    columns: dict[str, BuildConcept] = {}
-    node: Any = None
-    for pair in join.pairs:
-        if pair.node.name == name:
-            mine, theirs, other = pair.left, pair.right, join.right
-        elif join.right.name == name:
-            mine, theirs, other = pair.right, pair.left, pair.node
-        else:
-            continue
-        column = needed.get(mine.address)
-        if column is None:
-            continue
-        if node is not None and node.name != other.name:
-            return None
-        node = other
-        columns[column] = theirs
-    if node is None or set(columns) != set(needed.values()):
-        return None
-    return node, columns
+) -> dict[str, BuildConcept] | None:
+    """The concept ``join.right`` supplies each needed input of CTE ``name``
+    with, if it supplies every one."""
+    columns = {
+        needed[pair.left.address]: pair.right
+        for pair in join.pairs
+        if pair.node.name == name and pair.left.address in needed
+    }
+    return columns if set(columns) == set(needed.values()) else None
 
 
 def _condition_on(
