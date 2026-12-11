@@ -99,6 +99,19 @@ as `union` pads either (`subset_side_absorbs_on_padded_rows`): that side's key
 speaks for its own rows only, so a NULL-absorbing read of it is pinned the
 same way.
 
+0.3.576: a presence probe reads its own side, never the axis
+(`presence_probe_reads_own_side`). A WHERE holding on NULL over a padded
+column the group does not fix keeps the padded rows, so an aggregate shown at
+the row grain reads the joined rows (`padded_null_test_drops_partnered_keys`,
+`padded_group_counts_zero`); a key test does so only for an aggregate a window
+ranks by (`where_on_union_key_filters_ranked_rows`). A total makes no rowset
+finer (`total_makes_no_rowset_finer`), an empty total of a `subset` side pads
+its rows (`empty_total_pads_subset_rows`), and a WHERE host's columns are the
+kept ones under a padded join unless FINAL reapplies it
+(`host_holds_kept_columns`). Groups filtered below a window that a padded join
+brings rowset rows around hold no WHERE for it
+(`filtered_groups_rejoined_hold_no_where`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1142,6 +1155,48 @@ CASES += [
         "select r.v1, t.w1, avg(t.w1) by * as p0 subset join t.tree_form = "
         "r.tree_form where t.tree_form = 'linden';",
         [(1, None, None)],
+    ),
+    # a count over a padded tag reads 0 where the WHERE holds on its NULL
+    (
+        "with r as select tag, sum(height) as v0;\n"
+        "with t as select tag, tree_id, sum(height) as w0, max(height) as w1 "
+        "where species != 'Acer';\n"
+        "select r.tag, r.v0, max(t.w0) as p0, count(t.tree_id) as p1 union join "
+        "r.tag = t.tag where t.w1 is null;",
+        [("x", 10, None, 1), ("y", 7, None, 0)],
+    ),
+    # 89516: a window over the filtered groups reads both boundaries past them
+    (
+        "rowset r <- select city, sum(height) as v0;\n"
+        "with t as select city, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, t.city, r.v0, t.w0, rank t.w0 over r.city order by "
+        "max(t.w0) by r.city, t.city, r.v0, t.w0 desc as p0 union join r.city = "
+        "t.city where t.city = 'B';",
+        [("B", "B", 9, None, 1)],
+    ),
+    # 158095: FINAL reapplies the host's WHERE, so the boundary's rows serve
+    (
+        "with r as select tree_form, sum(height) as v0, count(tree_id) as v1;\n"
+        "with t as select tree_form, city, sum(height) as w0;\n"
+        "select t.tree_form, t.city, r.v1, count(t.city) as p0 subset join "
+        "t.tree_form = r.tree_form where not (t.w0 > 1);",
+        [(None, "A", 1, 1)],
+    ),
+    # 163707: an `equal` join pads nothing: the host's columns pair INNER
+    (
+        "with r as select tree_form, species, max(height) as v0;\n"
+        "with t as select tree_form, city, sum(height) as w0, count(tree_id) as "
+        "w1;\n"
+        "select t.w0, t.city, r.species, max(t.w0) as p0 equal join r.tree_form "
+        "= t.tree_form where t.w1 is not null;",
+        [
+            (2, "B", "Tilia", 2),
+            (7, "B", "Acer", 7),
+            (7, "B", "Quercus", 7),
+            (8, "A", "Acer", 8),
+            (8, "A", "Quercus", 8),
+            (None, "A", "Ulmus", None),
+        ],
     ),
 ]
 

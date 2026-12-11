@@ -81,6 +81,7 @@ from .edges import (
 )
 from .functional_dependency import (
     concept_attr_fd_closure,
+    joined_fd_closure,
     minimize_build_grain,
     origin_relation_stored,
     strict_fd_determines,
@@ -940,10 +941,16 @@ def _where_keeps_padded_rows(
 
 
 def _where_reads_padding(
-    concept: BuildConcept, input_grain: frozenset[str], walk: "_Walk"
+    concept: BuildConcept,
+    input_grain: frozenset[str],
+    walk: "_Walk",
+    by_key: bool = True,
+    grouped: frozenset[str] = frozenset(),
 ) -> bool:
-    """The WHERE tests the joined key of an axis `input_grain` rides, or holds
-    on NULL over a column of a rowset the axis pads."""
+    """The WHERE tests the joined key of an axis `input_grain` rides
+    (`by_key`), or holds on NULL over a column of a rowset the axis pads that
+    is not one of the `grouped` columns, whose test keeps or drops whole
+    groups, where a group holds more than one input row."""
     environment = walk.environment
     axis = input_grain & environment.domain_graph.coalescing_relation_members()
     if not axis or concept.address in walk.where_reads:
@@ -952,7 +959,7 @@ def _where_reads_padding(
         (probe_member_address(a, environment) if is_presence_probe(a) else a)
         for a in walk.where_reads
     }
-    if axis & reads:
+    if by_key and axis & reads:
         return True
     names = {n for a in axis if (n := _rowset_name_of(a, environment))}
     # a WHERE aggregate keyed by a padded rowset's column has a group of the
@@ -965,9 +972,31 @@ def _where_reads_padding(
         and c.grain
         for key in c.grain.components
     }
+    if any(_rowset_name_of(a, environment) in names for a in keyed_by):
+        return True
+    # a group of one input row passes the WHERE as that row does; a group
+    # coarser than the rows shown is read up, the rows kept decided elsewhere
+    if grouped and (input_grain <= grouped or not walk.row_dimensions <= grouped):
+        return False
     return any(
         _rowset_name_of(a, environment) in names
-        for a in walk.null_holding_reads | keyed_by
+        for a in walk.null_holding_reads - grouped
+    )
+
+
+def _window_reads(
+    concepts: Sequence[BuildConcept], environment: BuildEnvironment
+) -> frozenset[str]:
+    lineages = {c.address for c in concepts}
+    for c in concepts:
+        lineages |= get_upstream_concepts(c)
+    return frozenset(
+        a.address
+        for addr in lineages
+        if (w := environment.concepts.get(addr)) is not None
+        and w.derivation == Derivation.WINDOW
+        and w.lineage
+        for a in w.lineage.concept_arguments
     )
 
 
@@ -1778,6 +1807,19 @@ class _Walk:
     # the row arguments of its WHERE, and of its atoms that hold on NULL
     where_reads: frozenset[str] = frozenset()
     null_holding_reads: frozenset[str] = frozenset()
+    # the arguments of the SELECT's windows
+    window_reads: frozenset[str] = frozenset()
+
+    @cached_property
+    def row_dimensions(self) -> frozenset[str]:
+        """The shown columns that fix a row, not computed over rows."""
+        return frozenset(
+            a
+            for a in self.demanded
+            if (c := self.environment.concepts.get(a)) is not None
+            and c.derivation
+            not in (Derivation.AGGREGATE, Derivation.WINDOW, Derivation.CONSTANT)
+        )
 
     @cached_property
     def root_like(self) -> frozenset[str]:
@@ -2125,7 +2167,16 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             environment,
             aggregate_input_grain,
             out_grain,
-            _where_reads_padding(concept, aggregate_input_grain, walk),
+            # a key test keeps the padded rows a count reads as 0; any other
+            # aggregate is NULL on them, as off the side's own rows, unless a
+            # window ranks the rows the test keeps (2553)
+            _where_reads_padding(
+                concept,
+                aggregate_input_grain,
+                walk,
+                concept.address in walk.window_reads,
+                joined_fd_closure(environment, out_grain | (concept.keys or set())),
+            ),
         )
         out_grain |= widen
         aggregate_input_grain |= coalesced_axis
@@ -2927,6 +2978,7 @@ def build_concept_graph(
             if not padding_disjuncts(atom)
             for c in atom.row_arguments
         ),
+        window_reads=_window_reads(mandatory_list, environment),
     )
     # Outer SELECT: blank-phase label "".
     for concept in mandatory_list:

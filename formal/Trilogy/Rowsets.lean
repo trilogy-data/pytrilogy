@@ -1060,5 +1060,28 @@ theorem empty_total_pads_subset_rows :
       (rPadKeys.map fun r => (r, (none : Option Row))).length = 2 := by
   decide
 
+/-- `union join r.k = t.k`, `t` holding key 1 with a NULL `w`. Under
+`where t.w is null` key 2, padded, keeps its one row, so `count(t.x)` over
+its group is 0. Counted off `t`'s own kept rows it has no group, and the
+lookup read NULL (`count(t.tree_id)` by `r.tag`). -/
+def tKeyNullW : List Row := [[some 1, none]]
+
+def keptAtTwo : List Joined :=
+  (fullJoin 0 0 rPadKeys tKeyNullW).filter
+    (fun x => joinKey 0 0 x == some 2 && tCol 1 x == none)
+
+theorem padded_group_counts_zero :
+    keptAtTwo.length = 1 ∧ (keptAtTwo.filterMap (tCol 0)).length = 0 ∧
+      (tKeyNullW.filter (fun t => col 0 t == some 2)).length = 0 := by
+  decide
+
+/-- `union join r.k = t.k` under `where t.k = 2`: one joined row is kept. The
+filtered groups FULL-joined back onto `r`'s own rows bring key 1 back, so a
+window over them does not hold the WHERE, its groups did (89516). -/
+theorem filtered_groups_rejoined_hold_no_where :
+    ((fullJoin 0 0 rPadKeys [[some 1]]).filter (joinKey 0 0 · == some 2)).length = 1 ∧
+      (fullJoin 0 0 rPadKeys ([[some 1]].filter (col 0 · == some 2))).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy
