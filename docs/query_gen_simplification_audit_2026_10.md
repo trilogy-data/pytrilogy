@@ -7098,6 +7098,98 @@ election, not the padded fallback.
         `main` too.
       - Fuzzer: 540/540.
 
+93. **Decision census: which clauses ever decide anything, and five
+    mechanisms that never do (landed).**
+    - **The premise.** Seams 86 to 92 each ablated a named set of clauses
+      and found that about half pass every gate. Hand-picking the set does
+      not scale to the 2,200 boolean decisions in the planner and
+      optimizer. A census can: count, over the whole suite, what each
+      clause actually decided.
+    - **The tool** (`local_scripts/sql_ab/decision_census_plugin.py`,
+      `decision_census.py`; README "Decision census"). The planner and
+      optimizer modules are rewritten as they are imported, so every
+      `and`/`or` operand, `if` test and function return is counted. The
+      report puts the counts back on the source. Run with `-p sqlcap`
+      against `main`, the instrumented suite moves no SQL.
+    - **Census** (`main` at 6300073, 62,022 tests, 4,012 sites, 2,201 once
+      type and None guards, defaults and trace switches are left out):
+
+      | finding | sites | evidence |
+      |---|---|---|
+      | operand reached and never deciding (`CONSTANT`) | 737 | exact |
+      | test with one outcome (`DEAD ARM`) | 640 (849 lines of `if` body) | exact |
+      | operand or test never evaluated (`UNREACHED`) | 127 | exact |
+      | predicate returning only falsy (`FIXED`) | 16 | exact |
+      | operand another operand agreed with (`RESTATED`) | 681 | first 25 evaluations a site |
+
+    - **Reading it.** The count is not the harvest. Each never-deciding
+      clause is one of four kinds, and only two can be removed on a suite's
+      evidence:
+
+      | kind | example | verdict |
+      |---|---|---|
+      | a proof or enabler that never fires | `UnionDimPushdown`'s plain entry point | ablate and gate: losing it can only lose a narrower plan, which the capture shows |
+      | an arm no caller can reach | `finalize_select_node`'s regroup | delete once the caller is gone |
+      | a veto that never vetoes | `_limited`, `_evaluated_at_a_grain`, `_inlined_anywhere`, `_drops_dedup_measure`, `_promotion_would_cycle`, `_filters_a_partial_derivation` | keep: a suite cannot show a guard is unneeded, and without it the failure is wrong rows |
+      | a fallback that never rescues | `gen_select_merge_node`'s covered-conditions retry, `full_join_lowering`'s `_validate` arms | keep, unless the failure without it is loud |
+
+      Most of the 737 are vetoes. That is the census's main result: what is
+      left in these modules is mostly guards, not restated proofs.
+    - **What landed** (each ablated, then gated together):
+
+      | mechanism | census | removed |
+      |---|---|---|
+      | `UnionDimPushdown`'s plain entry point (`_optimize_plain`, `_apply_plain`, `_coarsen_dead_fk_grain`, `_rendered_addrs`): move a shared dim into a pass-through under the union | `if not descriptors: return` always taken (470 calls); the rest ran only under its own unit tests | the entry point and its 5 unit tests; the union entry point already looks through a pass-through (`_expand_pass_through_consumers`) |
+      | source search's inner widened attempt (`_source_concepts_via_graph`): retry with the WHERE's columns added to the concept set | the widened attempt never produced a scan (99,567 searches) | the attempt loop, and with it `finalize_select_node`'s regroup-to-requested-grain branch (45 lines, 210,184 calls, never entered) and its `requested_concepts` parameter. `gen_select_merge_node`'s own widened retry, which does fire, stays |
+      | `final_cover.unrendered` and `_feeders`: what a group exposes but cannot render through a twin | returned `{}` in all 350,641 calls, in both readers (`renders`, `elect_cover`) | both functions. `_raise_if_output_unrendered` still fails the build loudly if a FINAL is ever handed a value it cannot render |
+      | `_feeds_only_aggregates` / `_arm_local` (`strategy_builder.py`): let a ROOT scan read a coalescing axis off one arm when only aggregates read it | false in all 636 calls, so `arm_local` was always `arms_delivered` | both functions, `_PlannedReads.readers` and the `readers` parameter that carried the unfolded plan to them |
+      | `strategy_builder._visible_addresses` | never entered, no caller | the function |
+
+    - **Measured, not landed.**
+      - `narrow_directional_join_types` and
+        `downgrade_directional_join_for_proofs` (`grain_utility.py`): the
+        narrowing branch was never taken in 23,400 calls over the suite,
+        and the suite and corpus are green without the pass. The oracle
+        A/B is not: `joins` 1042 and `spellings` 1312 each render an INNER
+        as an outer join without it (rows identical). The suite did not
+        hold the pass; `tests/core/processing/test_directional_join_narrowing.py`
+        now does, red with it removed. A census over the suite is evidence
+        about the suite: the oracle A/B stays a required gate for any
+        clause it clears.
+      - `_narrow_null_extending_joins` (`union_dim_pushdown.py`): its
+        LEFT/RIGHT to INNER arm never fired in the pipeline. Kept: it is
+        what makes stripping the consumer's dim join sound, and two
+        end-to-end tests pin the rows it protects.
+      - `select_merge_node`'s all-constant and single-abstract arms, and
+        `create_select_node_candidate`'s constant branch: reached only by
+        generator unit tests. Fallback sourcing; kept.
+      - Seam 1's next cut ("source search takes the holder's node as a
+        candidate source") was traced on `select customer_id, status where
+        up_name in ab_up`: the row-stream group re-scans `customers` beside
+        `orders` although its parent already holds `up_name`. Reading that
+        parent needs source search to accept a built node as a source,
+        which is a change to `SourcedScans`, not a clause. Not attempted
+        here.
+    - **Leads the census leaves** (never-deciding vetoes; none removed):
+      `join_hoist._parent_already_joins_dim` (29 calls),
+      `region_domains`' `reads_a_rollup` exclusion (509),
+      `_PlannedReads.regroups` (619), `full_join_lowering`'s shape checks.
+      Each needs its hazard reproduced or ruled out by construction, not a
+      suite.
+    - **Gate.**
+      - Suite: 62,017 passed (5 unit tests went with the plain entry
+        point), 17 failed on both sides (`main`'s credential-bound
+        BigQuery, Snowflake and GCS tests). Captured against `main`
+        (`-n 4`), 0 plans moved; the 91 keys that differ are the README's
+        known noise (`test_dashboard_served_from`, the CLI tests).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models, 36,000 queries): 0 statements with different SQL. The 6
+        still bad (`joins` 812, 2553, `rowsets` 1210) are bad on `main`
+        too. With the directional pass also removed the same run moved 2.
+      - Fuzzer: 540/540.
+
 ## Gate used
 
 ```

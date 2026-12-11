@@ -171,6 +171,14 @@ wider. Re-ablated after seam 89 over 4,428 tests and the dimension-chain
 laws, no carrier is free (audit, seam 90): the harvest is done, and the
 group-graph region walk (`_group_region_reads`) stays because the cover
 predicts with it before anything is built.
+Seam 92 closed seam 2: `UpgradeOuterFromKeySetEquivalence` is deleted, the
+planner proves its narrowings (the 2.1 item below is history).
+Seam 93 counted what every boolean clause of the planner and optimizer
+decided over the suite (`local_scripts/sql_ab/decision_census_plugin.py`)
+and removed five mechanisms that decided nothing. Most never-deciding clauses
+left are vetoes, which a suite cannot clear: read the census before picking
+an ablation set, take a proof or an unreachable arm, not a guard, and hold
+it to the oracle A/B (a sixth, suite-dead, narrowed two sweep statements).
 A set of verdicts exists to stop them being re-opened.
 
 What remains of any size is seam 1 of the audit (extension rows as a
