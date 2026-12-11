@@ -32,6 +32,7 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildFunction,
     BuildGrain,
+    BuildRowsetItem,
     BuildUnionDatasource,
     get_grouped_aggregate_wrapper,
 )
@@ -97,6 +98,9 @@ class JoinOrderOutput:
     # every row of the left stream (the right) has a partner (`_narrow_covered`)
     matched_left: bool = False
     matched_right: bool = False
+    # the left stream's rows the right lacks failed the WHERE
+    # (`_narrow_rejected_padding`): no later join keeps them
+    rejects_left: bool = False
     # the keys the ON keeps, when the walk narrowed on them alone (`_grain_keys`)
     on: frozenset[str] | None = None
 
@@ -409,9 +413,9 @@ class JoinFacts:
     absent_beside: frozenset[tuple[str, str]] = frozenset()
     # an arm key of a merged attribute -> the attribute it reaches
     span_families: Mapping[str, str] = field(default_factory=dict)
-    # the statement declares a `union join`: its stream holds rows of one side
-    # a total over the other never read
-    union_join: bool = False
+    # the statement declares a `union` or `subset` join: its stream holds rows
+    # of one side a total over the other never read
+    padded_join: bool = False
     # two sides -> the keys the join plan pairs them on, each a column both
     # hold; a pair it does not name pairs on nothing
     pair_keys: Mapping[frozenset[str], frozenset[str]] = field(default_factory=dict)
@@ -1238,7 +1242,7 @@ def ensure_content_preservation(
     its own rows only: the stream's others are the ones it rejected."""
     for idx, review_join in enumerate(joins):
         predecessors = joins[:idx]
-        if review_join.type == JoinType.FULL:
+        if review_join.type == JoinType.FULL or review_join.rejects_left:
             continue
         if review_join.type == JoinType.RIGHT_OUTER and all(
             keys and all((review_join.right, left, k) in read_through for k in keys)
@@ -1461,6 +1465,75 @@ def _narrow_covered(
     if narrowed != join.type and plan_trace.active():
         _trace_join_type(left, join.right, keys, facts, walked, narrowed, "covered")
     join.type = narrowed
+
+
+def _narrow_rejected_padding(join: JoinOrderOutput, facts: JoinFacts) -> None:
+    """Under a padding join, a side past WHERE atoms the other skipped and the
+    merge never re-applies, one rejecting that side's padding: a row of the
+    other with no partner there is one the WHERE rejected
+    (`Rowsets.padded_rows_fail_keyed_where`, 53709)."""
+    lefts = list(join.keys)
+    right = facts.side(join.right)
+    narrowed = join.type
+    if all(_rejects_its_padding(facts.side(x), right, facts) for x in lefts):
+        narrowed = _without_preserving(narrowed, True)
+        join.rejects_left = True
+    if len(lefts) == 1 and _rejects_its_padding(right, facts.side(lefts[0]), facts):
+        narrowed = _without_preserving(narrowed, False)
+    if narrowed != join.type and plan_trace.active():
+        _trace_join_type(lefts[0], join.right, set(), facts, [], narrowed, "rejected")
+    join.type = narrowed
+
+
+def _rejects_its_padding(
+    rows: SideFacts, filtered: SideFacts, facts: JoinFacts
+) -> bool:
+    applied = facts.applied + facts.consumer_applied
+    extra = [
+        a
+        for a in filtered.filters
+        if not any(a == b for b in rows.filters) and not any(a == b for b in applied)
+    ]
+    return any(_null_on_padding(a, filtered) for a in extra)
+
+
+def _null_on_padding(atom: BoolExpr, side: SideFacts) -> bool:
+    """`atom` rejects every row `side` pads: it forces non-null a value NULL
+    there, a column of the side or an aggregate keyed by columns the side
+    never holds NULL in, whose NULL group is the padded rows alone."""
+    by_address = {c.address: c for c in atom.row_arguments}
+    proofs = padding_disjuncts(atom)
+    return bool(proofs) and all(
+        any(
+            (c := by_address.get(a)) is not None
+            and (
+                isinstance(c.lineage, BuildRowsetItem)
+                if not c.is_aggregate
+                else _null_group_is_padding(c, side)
+            )
+            for a in proof
+        )
+        for proof in proofs
+    )
+
+
+def _null_group_is_padding(concept: BuildConcept, side: SideFacts) -> bool:
+    """An aggregate of one rowset's columns keyed by columns `side` never holds
+    NULL in: its NULL group holds only rows the side pads, where it reads NULL.
+    One reading another rowset reads that rowset's values there (135371)."""
+    keys = concept.grain.components if concept.grain else set()
+    arguments = concept.lineage.concept_arguments if concept.lineage else []
+    names = {
+        c.lineage.rowset.name if isinstance(c.lineage, BuildRowsetItem) else None
+        for c in arguments
+    }
+    return (
+        bool(keys)
+        and len(names) == 1
+        and None not in names
+        and all(k.rpartition(".")[0] in names for k in keys)
+        and not {f"c~{k}" for k in keys} & side.nullables
+    )
 
 
 def _narrow_lefts_alone(
@@ -1875,6 +1948,8 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
                 _narrow_covered(join, walked, output, facts)
             if facts.gated_covered:
                 _narrow_gated(join, walked, output, facts)
+            if facts.padded_join:
+                _narrow_rejected_padding(join, facts)
             output.append(join)
         elif eligible_left:
             # a second island: its seed joins on nothing and the keyless-join
@@ -1914,21 +1989,22 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
 
 def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
     """A one-row side cross-joins, never pads: empty, its input was. Not under
-    a `union join`, whose stream holds rows a total of one side never read (a
-    row of `r` alone beside `avg(t.w0) by *`): there it is a lookup, NULL on
-    those rows; `narrow_keyless_joins` makes a WHERE gate's INNER again."""
+    a `union` or `subset` join, whose stream holds rows a total of one side
+    never read (a row of `r` alone beside `avg(t.w0) by *`; 138254): there it
+    is a lookup, NULL on those rows; `narrow_keyless_joins` makes a WHERE
+    gate's INNER again."""
     if not one_row:
         return JoinType.FULL
-    if facts.union_join and facts.side(total).one_row:
+    if facts.padded_join and facts.side(total).one_row:
         return JoinType.LEFT_OUTER
     return JoinType.INNER
 
 
 def _island_type(right: str, walked: Collection[str], facts: JoinFacts) -> JoinType:
     """A second island joins on nothing: INNER, unless one side is a total
-    under a `union join` and the other holds rows (`_keyless_type`)."""
+    under a padding join and the other holds rows (`_keyless_type`)."""
     totals = [facts.side(x).one_row for x in walked]
-    if not facts.union_join or facts.side(right).one_row == all(totals):
+    if not facts.padded_join or facts.side(right).one_row == all(totals):
         return JoinType.INNER
     return JoinType.LEFT_OUTER if facts.side(right).one_row else JoinType.RIGHT_OUTER
 
@@ -4895,7 +4971,7 @@ def get_node_joins(
         held_keys=frozenset(canon_node(a) for a in scope.held),
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
-        union_join=bool(environment.domain_graph.coalescing_relation_members()),
+        padded_join=bool(environment.domain_graph.padded_members()),
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
         seed=f"ds~{seed}" if seed else None,

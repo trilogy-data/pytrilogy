@@ -1750,11 +1750,8 @@ def _ranked_aggregates(
     scope: "_PlacementScope",
 ) -> frozenset[str]:
     """The groups a window over an aggregate's groups reads. An atom on a join
-    key too: the window renders as its own CTE, so left to FINAL it filters
-    the ranks, not the rows ranked (1891). Not under `union`, where the key
-    is coalesced past the window: there FINAL filters it (31987)."""
-    if row_inputs & scope.scoped_join_member_addresses and _coalescing_scope(scope):
-        return frozenset()
+    key too, under `union` as well: the window renders as its own CTE, so left
+    to FINAL it filters the ranks, not the rows ranked (1891, 2553)."""
     buckets = scope.buckets
     return frozenset(
         p
@@ -1971,9 +1968,13 @@ def _null_holds_at_final(
         for a in shown - scope.scoped_join_member_addresses
         if not _rowset_names({a}, scope) <= names
     }
+    # A barrier coarser than a shown column fixes no row of its side: FINAL
+    # reads that side's rows unfiltered, never padded (61748: `by r.city`
+    # beside `r.species`).
     return bool(sides) and (
         others <= _barrier_columns(barriers, buckets, frozenset())
         or all(_is_global(buckets[gid]) for gid in barriers)
+        or not shown <= _barrier_closure(barriers, buckets, scope)
     )
 
 

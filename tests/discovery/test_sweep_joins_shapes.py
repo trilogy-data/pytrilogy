@@ -99,6 +99,19 @@ as `union` pads either (`subset_side_absorbs_on_padded_rows`): that side's key
 speaks for its own rows only, so a NULL-absorbing read of it is pinned the
 same way.
 
+0.3.576: a presence probe reads its own side, never the axis
+(`presence_probe_reads_own_side`). A WHERE holding on NULL over a padded
+column the group does not fix keeps the padded rows, so an aggregate shown at
+the row grain reads the joined rows (`padded_null_test_drops_partnered_keys`,
+`padded_group_counts_zero`); a key test does so only for an aggregate a window
+ranks by (`where_on_union_key_filters_ranked_rows`). A total makes no rowset
+finer (`total_makes_no_rowset_finer`), an empty total of a `subset` side pads
+its rows (`empty_total_pads_subset_rows`), and a WHERE host's columns are the
+kept ones under a padded join unless FINAL reapplies it
+(`host_holds_kept_columns`). Groups filtered below a window that a padded join
+brings rowset rows around hold no WHERE for it
+(`filtered_groups_rejoined_hold_no_where`).
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1052,6 +1065,164 @@ WINDOW_OVER_FILTERED = (
     "r.tag, r.v0, t.tree_id asc nulls last as p0 equal join r.tag = t.tag where "
     "t.w0 is null;"
 )
+
+PADDED_NULL_TEST = (
+    "with r as select species, sum(height) as v0;\n"
+    "with t as select species, tag, max(height) as w0 where city = 'A';\n"
+    "select r.species, {agg} as p0 union join r.species = t.species where {where};"
+)
+CASES += [
+    # 122158: the probe of `t.tree_form` reads `t`'s side alone
+    (
+        "with r as select species, tree_form, max(height) as v1;\n"
+        "with t as select tree_form, species, count(tree_id) as w1;\n"
+        "select r.v1, t.w1 union join r.tree_form = t.tree_form where t.tree_form "
+        "is null;",
+        [(None, 1)],
+    ),
+    # 131414: `t` bridges the window's `t.tree_form` to the total `by t.w0`
+    (
+        "with r as select tree_form, tree_id;\n"
+        "with t as select tree_form, count(tree_id) as w0;\n"
+        "select r.tree_id, rank r.tree_id over r.tree_form order by r.tree_id as "
+        "p0, sum(t.w0) by t.w0 as p1 union join r.tree_form = t.tree_form;",
+        [
+            ("a1", 1, 4),
+            ("a2", 2, 4),
+            ("a3", 3, 4),
+            ("b1", 4, 4),
+            ("a4", 1, 2),
+            ("b2", 1, 2),
+        ],
+    ),
+    # `t.tag is null` keeps only the row `t` pads
+    (
+        PADDED_NULL_TEST.format(agg="avg(t.w0)", where="t.tag is null"),
+        [("Tilia", None)],
+    ),
+    (
+        PADDED_NULL_TEST.format(agg="count(t.w0)", where="t.tag is null"),
+        [("Tilia", 0)],
+    ),
+    (
+        PADDED_NULL_TEST.format(agg="max(t.w0)", where="coalesce(t.tag, 'q') = 'q'"),
+        [("Tilia", None)],
+    ),
+    # 135371: the NULL `t.tag` group is `r`'s padded rows
+    (
+        PADDED_NULL_TEST.format(agg="avg(t.w0)", where="sum(r.v0) by t.tag <= 8"),
+        [("Tilia", None)],
+    ),
+    # 61748: the total `by r.city` fixes no row of `r` at `r.species`
+    (
+        "rowset r <- select city, species, max(height) as v0;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select r.city, r.species, t.w0, min(t.w0) by r.city as p0 subset join "
+        "t.city = r.city where r.v0 is null;",
+        [("A", "Ulmus", 5, 5)],
+    ),
+    # 81985: shown columns off the aggregates hosting the WHERE, not the rowsets
+    (
+        "with r as select city, count(tree_id) as v0;\n"
+        "with t as select city, tree_form, sum(height) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select r.city, r.v0, t.w1, sum(t.w1) by r.v0 as p0, max(t.w0) as p1 union "
+        "join r.city = t.city where t.w0 > 5 or r.city is null;",
+        [("A", 4, 5, 5, 8)],
+    ),
+    # 2553: a join-key atom under `union` filters the rows a window ranks
+    (
+        "with r as select city, species, count(tree_id) as v0;\n"
+        "with t as select species, sum(height) as w0;\n"
+        "select r.city, r.species, t.w0, rank t.w0 over r.city order by max(t.w0) "
+        "by r.city, r.species, t.w0 desc as p0 union join r.species = t.species "
+        "where t.species = 'Tilia';",
+        [("B", "Tilia", 2, 1)],
+    ),
+    # 89209: a `by *` total makes no rowset finer than the WHERE's host
+    (
+        "with r as select tree_id, tag, max(height) as v0;\n"
+        "with t as select tree_id, count(tree_id) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select r.tree_id, r.tag, t.w0, sum(r.v0) as p0, max(t.w1) by * as p1 "
+        "union join r.tree_id = t.tree_id where min(t.w1) by r.tag < 0;",
+        [],
+    ),
+    # 138254: a total of a `subset` side over no rows is NULL beside the others
+    (
+        "with r as select tree_form, count(tree_id) as v1;\n"
+        "with t as select tree_form, species, sum(height) as w1 where height > 2;\n"
+        "select r.v1, t.w1, avg(t.w1) by * as p0 subset join t.tree_form = "
+        "r.tree_form where t.tree_form = 'linden';",
+        [(1, None, None)],
+    ),
+    # a count over a padded tag reads 0 where the WHERE holds on its NULL
+    (
+        "with r as select tag, sum(height) as v0;\n"
+        "with t as select tag, tree_id, sum(height) as w0, max(height) as w1 "
+        "where species != 'Acer';\n"
+        "select r.tag, r.v0, max(t.w0) as p0, count(t.tree_id) as p1 union join "
+        "r.tag = t.tag where t.w1 is null;",
+        [("x", 10, None, 1), ("y", 7, None, 0)],
+    ),
+    # 89516: a window over the filtered groups reads both boundaries past them
+    (
+        "rowset r <- select city, sum(height) as v0;\n"
+        "with t as select city, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, t.city, r.v0, t.w0, rank t.w0 over r.city order by "
+        "max(t.w0) by r.city, t.city, r.v0, t.w0 desc as p0 union join r.city = "
+        "t.city where t.city = 'B';",
+        [("B", "B", 9, None, 1)],
+    ),
+    # 158095: FINAL reapplies the host's WHERE, so the boundary's rows serve
+    (
+        "with r as select tree_form, sum(height) as v0, count(tree_id) as v1;\n"
+        "with t as select tree_form, city, sum(height) as w0;\n"
+        "select t.tree_form, t.city, r.v1, count(t.city) as p0 subset join "
+        "t.tree_form = r.tree_form where not (t.w0 > 1);",
+        [(None, "A", 1, 1)],
+    ),
+    # 163707: an `equal` join pads nothing: the host's columns pair INNER
+    (
+        "with r as select tree_form, species, max(height) as v0;\n"
+        "with t as select tree_form, city, sum(height) as w0, count(tree_id) as "
+        "w1;\n"
+        "select t.w0, t.city, r.species, max(t.w0) as p0 equal join r.tree_form "
+        "= t.tree_form where t.w1 is not null;",
+        [
+            (2, "B", "Tilia", 2),
+            (7, "B", "Acer", 7),
+            (7, "B", "Quercus", 7),
+            (8, "A", "Acer", 8),
+            (8, "A", "Quercus", 8),
+            (None, "A", "Ulmus", None),
+        ],
+    ),
+    # 150849: a keyed test off the joined key drops the padded rows
+    (
+        "with r as select tree_id, count(tree_id) as v0;\n"
+        "rowset t <- select tree_id, tag, sum(height) as w0 where city = 'B';\n"
+        "select r.tree_id, t.tag, max(t.w0) as p0 union join r.tree_id = "
+        "t.tree_id where max(t.w0) by t.tag >= 8;",
+        [],
+    ),
+    # 53709
+    (
+        "with r as select city, max(height) as v0;\n"
+        "rowset t <- select city, tree_id, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, r.v0, min(t.w0) as p1 union join r.city = t.city where "
+        "min(t.w0) by t.tree_id != 5;",
+        [("A", 5, 1)],
+    ),
+    # 63651: one rowset's test by the joined key; its padded rows add NULLs
+    (
+        "with r as select city, max(height) as v0;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select t.city, r.v0, t.w0, max(t.w0) by t.city as p0 union join "
+        "r.city = t.city where min(t.w0) by t.city != 10;",
+        [("A", 5, 5, 5), ("B", 7, 7, 7)],
+    ),
+]
 
 
 def run(model: str, query: str) -> list:

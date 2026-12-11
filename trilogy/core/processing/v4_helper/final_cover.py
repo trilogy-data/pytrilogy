@@ -555,6 +555,12 @@ def _pairs_losslessly(
     return held[gid] <= fixed or held[other] <= fixed
 
 
+def _unapplied_at_final(attrs: dict[str, GroupAttrs], gid: str) -> bool:
+    final = attrs.get(FINAL_NODE_ID)
+    reapplied = final.condition_atoms if final else []
+    return any(a not in reapplied for a in attrs[gid].condition_atoms)
+
+
 def _rowset_columns_off_own_rows(
     per_group: dict[str, list[BuildConcept]],
     attrs: dict[str, GroupAttrs],
@@ -588,10 +594,14 @@ def _rowset_columns_off_own_rows(
         for a in attrs[gid].primary_members
     }
     relations = environment.scoped_join_relations()
+    padded = bool(environment.domain_graph.padded_members())
     apart = {
         gid
         for gid in holders
         if attrs[gid].derivation in GROUPING_DERIVATIONS
+        # a WHERE host's rows are the kept ones; a padded boundary's never
+        # passed it, unless FINAL applies it again
+        and not (padded and _unapplied_at_final(attrs, gid))
         and (
             _scope_and_phase(attrs[gid].label)[1] == "condition"
             or not any(

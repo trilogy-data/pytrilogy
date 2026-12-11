@@ -6912,10 +6912,54 @@ def _group_applies_conditions(
     subtotal/total rows drop."""
     held = _wrap_atoms(
         _atoms_at(attrs, gid)
-        + accumulated_atoms_above(group_graph, attrs, gid)
+        + _atoms_held_past_padding(group_graph, attrs, gid, environment)
         + _atoms_of_groups_aggregated(group_graph, attrs, gid, environment)
     )
     return held is not None and condition_implies(held.conditional, where.conditional)
+
+
+def _atoms_held_past_padding(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    environment: BuildEnvironment | None,
+) -> list[BoolExpr]:
+    """`accumulated_atoms_above`, less an atom every host of which a rowset's
+    rows reach `gid` around: a padded join brings them back unfiltered
+    (89516: a window over the filtered groups beside both boundaries)."""
+    atoms = accumulated_atoms_above(group_graph, attrs, gid)
+    if environment is None or not environment.domain_graph.padded_members():
+        return atoms
+    hosts = [
+        h
+        for h in nx.ancestors(group_graph, gid)
+        if h != FINAL_NODE_ID and attrs[h].condition_atoms
+    ]
+    return [
+        atom
+        for atom in atoms
+        if any(
+            atom in attrs[h].condition_atoms
+            and not _rowset_reaches_around(group_graph, attrs, gid, h)
+            for h in hosts
+        )
+    ]
+
+
+def _rowset_reaches_around(
+    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str, host: str
+) -> bool:
+    seen = {host}
+    pending = list(group_graph.predecessors(gid))
+    while pending:
+        node = pending.pop()
+        if node in seen or node == FINAL_NODE_ID:
+            continue
+        seen.add(node)
+        if attrs[node].derivation == Derivation.ROWSET:
+            return True
+        pending.extend(group_graph.predecessors(node))
+    return False
 
 
 def _atoms_of_groups_aggregated(

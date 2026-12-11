@@ -32,7 +32,7 @@ env:
   # The family and seeds whose records main publishes each night: the round's
   # current family, its whole swept range.
   RECORDS_FAMILY: joins
-  RECORDS_SEEDS: ${{ github.event_name == 'pull_request' && '0:1000' || '0:140000' }}
+  RECORDS_SEEDS: ${{ github.event_name == 'pull_request' && '0:1000' || '0:180000' }}
   RECORDS_SHARDS: ${{ github.event_name == 'pull_request' && '2' || '4' }}
   # Seeds each family is planned at under two hash seeds (~15 minutes a family).
   DETERMINISM_SEEDS: ${{ github.event_name == 'pull_request' && '0:500' || '0:20000' }}
