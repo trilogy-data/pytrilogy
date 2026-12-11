@@ -180,6 +180,16 @@ left are vetoes, which a suite cannot clear: read the census before picking
 an ablation set, take a proof or an unreachable arm, not a guard, and hold
 it to the oracle A/B (a sixth, suite-dead, narrowed two sweep statements).
 A set of verdicts exists to stop them being re-opened.
+Seam 94 took seam 90's named cut: a ROOT reads the holder's built node
+where it would re-scan the holder's table. Source search swaps the node in
+for a scan binding a read span whole (`source_planning._read_holders`), and
+a ROOT re-asking what the holder answered, under a row WHERE or not, is the
+holder's node, filtered (`strategy_builder._holder_read`).
+`StrategyNode.holder_rescans`, `holder_rows` and the select cache's read-span
+key are gone: a merge extends a span only where a side reads the holder
+(`region_reads`). The rowset-pairing plans seam 90 could only re-type lose
+two CTEs and three joins. The group's half of the scope (`SpanScope.held`,
+`reads`) stays: source search still declines a span before any side exists.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.

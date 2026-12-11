@@ -79,6 +79,8 @@ from trilogy.core.processing.nodes import (
     SelectNode,
     StrategyNode,
 )
+from trilogy.core.processing.nodes.base_node import region_reads
+from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.relation_rollup import (
     names_each_once,
     relation_rollup_concepts,
@@ -139,6 +141,9 @@ class SourceRequest:
     # are an aggregate's input, which its consumer reassembles, or a sibling
     # contributor brings every other arm (see `_axis_arm_pinned`).
     arm_local: bool = False
+    # the built nodes the group reads: where one holds a span's rows
+    # (`SpanScope.reads`), a re-scan of the holder's table reads it instead
+    holders: Sequence[StrategyNode] = ()
 
 
 @dataclass(frozen=True)
@@ -2639,24 +2644,67 @@ def _mark_grouped_at_source(node: StrategyNode) -> None:
         stack.extend(current.parents)
 
 
-def _stamp_holder_rescans(node: StrategyNode, reads: frozenset[str]) -> None:
-    """A scan binding a holder span the group reads whole is a re-scan of the
-    holder's table: its rows are the holder's, and it is stamped as the holder
-    is (`region_reads`)."""
-    if not reads:
-        return
-    seen: set[int] = set()
-    stack = [node]
+def _holder_node(
+    scan: SelectNode, spans: frozenset[str], holders: Sequence[StrategyNode]
+) -> StrategyNode | None:
+    """The built node holding `spans`' rows that renders what `scan` reads off
+    the holder's table."""
+    wanted = {c.address for c in scan.output_concepts}
+    stack, seen = list(holders), set[int]()
     while stack:
         current = stack.pop()
-        if id(current) in seen:
+        if id(current) in seen or not spans <= region_reads(current):
             continue
         seen.add(id(current))
-        if isinstance(current, SelectNode) and current.datasource is not None:
-            partial = {c.address for c in current.partial_concepts}
-            whole = {c.address for c in current.output_concepts} - partial
-            current.holder_rescans = current.holder_rescans | (reads & whole)
-        stack.extend(current.parents)
+        holder = next((n for n in row_chain(current) if spans <= n.region_spans), None)
+        if (
+            holder is not None
+            and holder.grain is not None
+            and holder.grain.components <= wanted
+            and wanted <= {c.address for c in current.usable_outputs}
+            and not wanted & {c.address for c in current.partial_concepts}
+        ):
+            return current
+        if not current.region_boundary:
+            stack.extend(current.parents)
+    return None
+
+
+def _read_holders(
+    node: StrategyNode, holders: Sequence[StrategyNode], reads: frozenset[str]
+) -> StrategyNode:
+    """A scan binding a holder span the group reads whole re-reads the
+    holder's table: the plan reads the holder's built node there instead, so
+    the merge joining it joins the holder's rows (`merge_node.joined_scope`)."""
+    if isinstance(node, SelectNode) and node.datasource is not None:
+        if node.conditions is not None:
+            return node
+        partial = {c.address for c in node.partial_concepts}
+        spans = reads & ({c.address for c in node.output_concepts} - partial)
+        held = _holder_node(node, spans, holders) if spans else None
+        if held is None:
+            return node
+        if {c.address for c in held.usable_outputs} == {
+            c.address for c in node.output_concepts
+        }:
+            return held.copy()
+        return SelectNode(
+            input_concepts=list(node.output_concepts),
+            output_concepts=list(node.output_concepts),
+            environment=node.environment,
+            parents=[held.copy()],
+            grain=node.grain,
+        )
+    parents = [_read_holders(parent, holders, reads) for parent in node.parents]
+    if all(new is old for new, old in zip(parents, node.parents)):
+        return node
+    clone = node.copy()
+    if isinstance(clone, MergeNode):
+        clone.replace_parents(parents)
+    else:
+        clone.parents = parents
+    clone.rebuild_cache()
+    return clone
 
 
 def plan_source(request: SourceRequest) -> StrategyNode | None:
@@ -2671,7 +2719,8 @@ def plan_source(request: SourceRequest) -> StrategyNode | None:
         node = None
     if node is not None:
         _mark_grouped_at_source(node)
-        _stamp_holder_rescans(node, request.environment.span_scope.reads)
+        if request.holders and (reads := request.environment.span_scope.reads):
+            node = _read_holders(node, request.holders, reads)
     if not plan_trace.active():
         return node
     plan_trace.note_sourced(node)

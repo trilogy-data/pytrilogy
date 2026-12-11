@@ -187,11 +187,6 @@ class V4History:
         )
         if outputs is not None:
             fingerprint += f"|outputs={sorted(c.address for c in outputs)}"
-        # a scan binding a read holder span whole is stamped as the holder's
-        # (`source_planning._stamp_holder_rescans`), and a cached merge's scans
-        # are shared with every copy of it
-        if reads := environment.span_scope.reads:
-            fingerprint += f"|reads={sorted(reads)}"
         if fingerprint in self.select_history:
             rval = self.select_history[fingerprint]
             if rval:

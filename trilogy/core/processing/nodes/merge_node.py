@@ -63,7 +63,6 @@ from trilogy.core.processing.join_resolution import (
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
     StrategyNode,
-    holder_rows,
     region_reads,
     resolve_concept_map,
     resolve_existence_map,
@@ -416,13 +415,12 @@ def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
 def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     """The scope a merge of `sides` types its joins under. A holder span its
     group reads through a parent (`SpanScope.reads`) is extended only where a
-    side carries the holder's rows (`region_reads`): the holder's node, or a
-    re-scan of its table, which source search stamps as the holder's
-    (`source_planning._stamp_holder_rescans`). Anywhere else the merge holds
-    it."""
+    side reads the holder's node (`region_reads`), which source search plans
+    in place of a re-scan of the holder's table
+    (`source_planning._read_holders`). Anywhere else the merge holds it."""
     if not scope.reads:
         return scope
-    joined = scope.reads - frozenset().union(*(holder_rows(side) for side in sides))
+    joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
 
 

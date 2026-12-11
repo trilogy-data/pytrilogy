@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 from trilogy.constants import logger
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import Derivation, Purpose, SourceType
@@ -381,3 +383,16 @@ class ConstantNode(SelectNode):
 
     def _resolve(self) -> QueryDatasource:
         return self.resolve_from_constant_datasources()
+
+
+def row_chain(node: StrategyNode) -> Iterator[StrategyNode]:
+    """`node` and each node it is a plain row projection over: all show the
+    same rows, once each."""
+    yield node
+    if (
+        type(node) is SelectNode
+        and node.datasource is None
+        and node.conditions is None
+        and len(node.parents) == 1
+    ):
+        yield from row_chain(node.parents[0])
