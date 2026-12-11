@@ -90,8 +90,8 @@ Extent routing is now a decision, taken once, before any node is built.
    node instead (seam 94): source search swaps the node in for a scan
    binding a span the group reads whole, where the node holds the same
    rows at the scan's grain (`source_planning._read_holders`), and a ROOT
-   re-asking the holder's own question, under a row WHERE or not, is the
-   holder's node, filtered (`strategy_builder._holder_read`). A re-scan no
+   re-asking the holder's own question under a row WHERE is the holder's
+   node, filtered (`strategy_builder._holder_read`). A re-scan no
    built node can stand in for holds the span, as any other side. Every other
    group is **extent-free** for the holder's span: it holds it
    (`SpanScope.held`). A completion has no

@@ -2697,14 +2697,13 @@ def _read_holders(
             parents=[held.copy()],
             grain=node.grain,
         )
+    if not isinstance(node, MergeNode):
+        return node
     parents = [_read_holders(parent, holders, reads) for parent in node.parents]
     if all(new is old for new, old in zip(parents, node.parents)):
         return node
     clone = node.copy()
-    if isinstance(clone, MergeNode):
-        clone.replace_parents(parents)
-    else:
-        clone.parents = parents
+    clone.replace_parents(parents)
     clone.rebuild_cache()
     return clone
 

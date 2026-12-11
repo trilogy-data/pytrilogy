@@ -7213,9 +7213,11 @@ election, not the padded fallback.
         `region_boundary`). It must show the stamped holder's rows once
         each (`select_node_v2.row_chain`), at a grain the scan's keys hold,
         and render every column the scan does, none partially.
-      - A ROOT re-asking what a built holder ROOT answered is that node
-        (`strategy_builder._holder_read`): its copy, or under a row WHERE a
-        filter over the node that holds the rows. The existing twin search
+      - A ROOT re-asking, under a row WHERE, what a built holder ROOT
+        answered is a filter over the node that holds those rows
+        (`strategy_builder._holder_read`). The same read with no WHERE, and
+        a swap below a node that is not a merge, were written and never
+        ran in the suite or moved an oracle statement; both are left out. The existing twin search
         matched requests exactly, so a reader differing only in its read
         scope or its WHERE planned its own scans.
       - A re-scan no built node stands in for is a side like any other: it

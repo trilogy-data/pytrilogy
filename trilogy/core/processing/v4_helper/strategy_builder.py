@@ -251,15 +251,13 @@ def _holder_read(
     built: dict[str, StrategyNode],
     environment: BuildEnvironment,
 ) -> StrategyNode | None:
-    """A ROOT asking again what the holder of a span it reads answered, with
-    or without a row WHERE over it: the holder's rows, filtered off the parent
-    rendering the WHERE's arguments. Sourced afresh it would re-scan the
-    holder's tables for the holder's own rows."""
+    """A ROOT asking again what the holder of a span it reads answered, under
+    a row WHERE: the holder's rows, filtered off the parent rendering the
+    WHERE's arguments. Sourced afresh it would re-scan the holder's tables
+    for the holder's own rows."""
     reads = request.scope.reads
     conditions = request.conditions
-    if not reads or (
-        conditions is not None and has_existence_args(conditions.conditional)
-    ):
+    if not reads or conditions is None or has_existence_args(conditions.conditional):
         return None
     for other, asked in root_requests.items():
         held = built[other].region_spans & reads
@@ -269,8 +267,6 @@ def _holder_read(
             scope=dc_replace(request.scope, reads=reads - held),
         ):
             continue
-        if conditions is None:
-            return built[other].copy()
         needed = request.outputs | {c.address for c in condition_row_args(conditions)}
         for parent in parents:
             if any(n.origin_group == other for n in row_chain(parent)) and (
