@@ -1649,11 +1649,9 @@ def _parent_nodes_for(
         )
         asked = root_requests.get(pgid)
         # a reader none of whose values exists on a region the parent pads
-        # reads a slice that pads none of it, whatever it prunes
-        keyspace = environment.span_scope.keyspace
-        absent = absent_spans(consumer, keyspace) | _absent_witness_spans(
-            consumer, keyspace
-        )
+        # through a witness's own `~` reads a slice that pads none of it,
+        # whatever it prunes
+        absent = _absent_witness_spans(consumer, environment.span_scope.keyspace)
         solid = (
             asked is not None
             and bool(absent - asked.scope.declined)
@@ -2156,9 +2154,9 @@ def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
     collapsed.partial_concepts = collapsed.derive_partials(list(node.partial_concepts))
     collapsed.nullable_concepts = list(node.nullable_concepts)
     collapsed.rollup_concepts = list(node.rollup_concepts)
-    # the region contract rides the projection (a rowset boundary that is a
-    # region's domain), not only what it projects from
-    collapsed.region_spans = parent.region_spans | node.region_spans
+    # the region contract is the projection's (a rowset boundary that is a
+    # region's domain), not what it projects from
+    collapsed.region_spans = node.region_spans
     # so does the group tag: the collapsed node is published as the group's
     if collapsed.origin_group is None:
         collapsed.origin_group = node.origin_group
@@ -4053,9 +4051,10 @@ def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
 
 def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     """The scope a reader's slice of a ROOT parent is sourced under: the
-    parent's, less the spans none of the reader's values exists on
-    (`absent_spans`). Any other span the reader may not extend it reads as
-    the parent padded it: that padding is absence the reader's merge sheds."""
+    parent's, less the `~` a witness binds on a region none of the reader's
+    values exists on (`_absent_witness_spans`). Any other span the reader may
+    not extend it reads as the parent padded it: that padding is absence the
+    reader's merge sheds."""
     return dc_replace(parent, unextended=parent.unextended | absent)
 
 
@@ -4080,13 +4079,14 @@ def _group_span_scope(
     gid: str,
     attrs: dict[str, GroupAttrs],
     parent_reads: frozenset[str],
+    group_graph: nx.DiGraph,
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
     group holds every holder's span neither it nor a parent it is built from
     holds the rows of (`parent_reads`), and extends the ones it reads only
     where a merge joins their rows (`SpanScope.reads`). A lookup makes no row
-    of the completions FINAL joins it onto."""
+    of the completions FINAL joins it onto (`_lookup_spans`)."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
@@ -4097,8 +4097,25 @@ def _group_span_scope(
         reads=(ownership.held_spans & parent_reads),
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
-        | ownership.lookups.get(gid, frozenset()),
+        | _lookup_spans(group_graph, group, gid, scope.keyspace),
     )
+
+
+def _lookup_spans(
+    group_graph: nx.DiGraph, group: GroupAttrs, gid: str, keyspace: Keyspace
+) -> frozenset[str]:
+    """The completion-kept spans a lookup (a ROOT group only FINAL reads)
+    carries. FINAL joins its partial source onto rows that already hold every
+    member, so the lookup does not complete the source against the complete
+    one itself (`customers LEFT JOIN notes`)."""
+    kept = keyspace.completion_kept_spans
+    if (
+        not kept
+        or group.derivation != Derivation.ROOT
+        or not set(group_graph.successors(gid)) <= {FINAL_NODE_ID}
+    ):
+        return frozenset()
+    return kept & set(group.members)
 
 
 def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
@@ -4107,16 +4124,11 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent. Its slice of a padding ROOT also leaves out the `~` the
+    the extent. Its slice of a padding ROOT leaves out only the `~` the
     regions' witnesses bind (`_absent_witness_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
-    return (
-        frozenset().union(
-            *(r.spans | r.live_completes for r in _absent_regions(group, keyspace))
-        )
-        & keyspace.in_play_spans
-    )
+    return frozenset().union(*(r.spans for r in _absent_regions(group, keyspace)))
 
 
 def _absent_regions(group: GroupAttrs, keyspace: Keyspace) -> list[Region]:
@@ -9114,7 +9126,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     elif held := _held_by(attrs, gid):
         # a lone source holds its region's rows as a domain does: its readers
         # read them off it (`_parent_reads`)
-        node.region_spans = node.region_spans | held
+        node.region_spans = held
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge
@@ -9542,6 +9554,7 @@ def build_strategy_node(
                 gid,
                 attrs,
                 _parent_reads(group_graph, built, gid),
+                group_graph,
             ),
         ):
             node = _build_group(gid, ctx)
