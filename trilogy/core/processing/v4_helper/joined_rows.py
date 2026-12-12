@@ -16,7 +16,7 @@ joined row, and the host reads the rows through it.
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build import BuildRowsetItem, BuildWhereClause
 from trilogy.core.models.build_environment import BuildEnvironment
 
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS, DepthLabel, EdgeKind
@@ -109,6 +109,34 @@ def _with_mates(
     return addresses.union(*(r for r in relations if r & addresses))
 
 
+def _row_grain(bucket: GroupBucket, environment: BuildEnvironment) -> frozenset[str]:
+    """The rowset's row grain in its own columns; empty where a grain key is
+    not shown (rows per `tree_id`, shown only filtered): no shown key fixes
+    its rows."""
+    shown: dict[str, str] = {}
+    grain: set[str] = set()
+    for address in bucket.primary_members:
+        lineage = environment.concepts[address].lineage
+        if isinstance(lineage, BuildRowsetItem):
+            shown[lineage.content.address] = address
+            grain |= lineage.rowset.select.grain.components
+    if not grain <= shown.keys():
+        return frozenset()
+    return frozenset(shown[c] for c in grain)
+
+
+def _holds_a_row_per_joined_row(
+    cond: GroupBucket,
+    boundaries: list[GroupBucket],
+    relations: list[frozenset[str]],
+    environment: BuildEnvironment,
+) -> bool:
+    covered = _with_mates(cond.grain_components, relations)
+    return all(
+        (grain := _row_grain(b, environment)) and grain <= covered for b in boundaries
+    )
+
+
 def _mint(
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
@@ -173,10 +201,11 @@ def host_joined_rows(
             add_edge(group_graph, group_edges, padded, cond, EdgeKind.LINEAGE)
         # one at the joined rows' grain holds a row per joined row: the host
         # reads the joined rows through it rather than pairing it back
+        sides = [buckets[g] for g in boundaries.values()]
         per_row = [
             g
             for g in joined_conds
-            if grain <= _with_mates(buckets[g].grain_components, relations)
+            if _holds_a_row_per_joined_row(buckets[g], sides, relations, environment)
         ]
         rows = per_row[:1] or [padded]
     hid = _mint(group_graph, attrs, buckets, grain, HOST_PREFIX, boundaries)

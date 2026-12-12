@@ -1402,6 +1402,14 @@ READ_ONCE = [
         3,
         [],
     ),
+    (
+        "with r as select species, tree_id ? city = 'A' as v0;\n"
+        "with t as select species, max(height) as w0;\n"
+        "select r.v0, t.w0, sum(t.w0) as p0 union join r.species = t.species "
+        "where max(t.w0) by r.species != 2;",
+        2,
+        [("a1", 7, 7), ("a2", 7, 7), ("a3", 5, 5), (None, 7, 7)],
+    ),
 ]
 
 
