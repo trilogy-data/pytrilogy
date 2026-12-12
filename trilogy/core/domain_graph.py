@@ -543,6 +543,12 @@ class DomainGraph:
         """Canonicalized anchors of the statement's own `subset join`s."""
         return {self.canonical(a) for _, a in self.statement_subset_pairs()}
 
+    def statement_kept_side_keys(self) -> set[str]:
+        """Raw anchors of the statement's own `subset join`s that no relation
+        pads: a chained `r ⊂ t ⊂ u` keeps `u`'s rows, not `t`'s."""
+        anchors = {a for _, a in self.statement_subset_pairs()}
+        return anchors - self.padded_members()
+
     def join_key_groups(self) -> dict[str, set[str]]:
         """Authored join-key equivalence groups, canonical -> all members."""
         if self._join_key_groups is None:

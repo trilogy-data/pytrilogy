@@ -2064,21 +2064,6 @@ def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | No
     }
 
 
-def _superset_side_own_columns(row_inputs: set[str], scope: "_PlacementScope") -> bool:
-    """An atom over a `subset join` superset side's own columns: filtering
-    that side's rows is filtering the joined rows, which never pad it."""
-    names = _rowset_names(row_inputs, scope)
-    if len(names) != 1 or None in names or _coalescing_scope(scope):
-        return False
-    supersets = {a for _, a in scope.environment.domain_graph.statement_subset_pairs()}
-    sides = _rowset_join_keys(names, scope.environment)
-    return (
-        bool(sides)
-        and sides <= supersets
-        and not row_inputs & (supersets | scope.scoped_join_member_addresses)
-    )
-
-
 def _rowset_join_keys(
     names: set[str | None], environment: BuildEnvironment
 ) -> set[str]:
@@ -2442,6 +2427,8 @@ class _PlacementScope:
     pin_sealed_relatable: dict[str, set[str]]
     existence_set_producers: set[str]
     subset_sources: set[str]
+    # join keys of a side the statement's `subset join`s keep every row of
+    kept_side_keys: set[str]
     rowset_final_groups: set[str]
     # groups computing a value some WHERE atom reads
     condition_producers: set[str]
@@ -2591,6 +2578,16 @@ def _group_in_active_relation(
     )
 
 
+def _never_padded_side(gid: str, scope: _PlacementScope) -> bool:
+    """A relation side no join pads (a `subset join`'s superset, itself a
+    subset of nothing): the joined rows are its rows, so an atom over its own
+    columns filters it there, as it would a table's scan. An `equal` side is
+    padded wherever the declaration does not hold."""
+    b = scope.buckets.get(gid)
+    keys = _relation_side_keys(gid, b, scope) if b is not None else set()
+    return bool(keys) and keys <= scope.kept_side_keys
+
+
 def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
     """An aggregate whose rows no aggregate below it gates: one computing the
     atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
@@ -2678,11 +2675,11 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
     reads_pin = scope.reads_pin(row_inputs)
     producers = _producer_groups(row_inputs, buckets, scope.group_outputs)
-    superset_own = _superset_side_own_columns(row_inputs, scope)
+    own_columns = not row_inputs & scope.scoped_join_member_addresses
     active_relation_hosts = {
         gid
         for gid in candidates
-        if not (superset_own and buckets_derivation(buckets, gid) == Derivation.ROWSET)
+        if not (own_columns and _never_padded_side(gid, scope))
         and (
             _group_in_active_relation(gid, scope, reads_pin, producers)
             or scope.rowset_boundary_deferred(gid)
@@ -3305,6 +3302,7 @@ def plan_condition_placements(
         ),
         existence_set_producers=existence_set_producers,
         subset_sources=subset_sources,
+        kept_side_keys=environment.domain_graph.statement_kept_side_keys(),
         rowset_final_groups=rowset_final_groups,
         condition_producers=_condition_producers(conditions, buckets, group_outputs),
     )
