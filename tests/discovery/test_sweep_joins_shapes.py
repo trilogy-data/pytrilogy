@@ -1391,7 +1391,7 @@ READ_ONCE = [
         "rowset t <- select tree_form, sum(height) as w0;\n"
         "select r.tree_form, t.tree_form, r.v0, t.w0, min(r.v0) as p0 union "
         "join r.tree_form = t.tree_form where not (min(t.w0) by t.tree_form < 5);",
-        4,
+        3,
         [("broadleaf", "broadleaf", 15, 15, 15), (None, None, None, None, None)],
     ),
     (
@@ -1417,6 +1417,33 @@ READ_ONCE = [
         "union join r.tag = t.tag where min(r.v0) by * > 2 or r.tag = 'zz';",
         3,
         [("x", 5, 10, 10, 5), ("y", 7, 7, 7, 7)],
+    ),
+    (
+        "with r as select city, max(height) as v0;\n"
+        "with t as select city, sum(height) as w0 where city = 'A';\n"
+        "select t.w0, r.v0, rank r.v0 over t.w0 order by max(t.w0) by t.w0, "
+        "r.v0 asc nulls last as p0 union join r.city = t.city "
+        "where min(t.w0) by t.city != 6;",
+        1,
+        [(8, 5, 1)],
+    ),
+    (
+        "with r as select tree_id, max(height) as v0;\n"
+        "with t as select tree_id, count(tree_id) as w0, max(height) as w1;\n"
+        "select t.w0, r.v0, rank r.v0 over t.w0 order by max(r.v0) by t.w0, "
+        "r.v0 asc nulls last as p0 subset join t.tree_id = r.tree_id "
+        "where min(t.w1) by r.tree_id >= 6;",
+        1,
+        [(1, 7, 1)],
+    ),
+    (
+        "rowset r <- select city, sum(height) as v0;\n"
+        "with t as select city, max(height) as w0 where city = 'A';\n"
+        "select t.w0, r.v0, rank r.v0 over t.w0 order by max(t.w0) by t.w0, "
+        "r.v0 asc nulls last as p0 subset join t.city = r.city "
+        "where max(t.w0) by r.city = 5;",
+        1,
+        [(5, 8, 1)],
     ),
 ]
 

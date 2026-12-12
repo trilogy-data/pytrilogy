@@ -578,6 +578,14 @@ FOUND_SEEDS: list[int] = [
     99424,
     18018,
     50292,
+    # 0.3.576: the host reads rows through a WHERE aggregate that carries them
+    1017,
+    4257,
+    6604,
+    437,
+    3180,
+    106033,
+    167410,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

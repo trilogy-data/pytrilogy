@@ -133,13 +133,19 @@ def _with_mates(
     return addresses.union(*(r for r in relations if r & addresses))
 
 
-def _row_grain(bucket: GroupBucket, environment: BuildEnvironment) -> frozenset[str]:
+def _row_grain(
+    bucket: GroupBucket,
+    relations: list[frozenset[str]],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
     """The rowset's row grain in its own columns; empty where a grain key is
-    not shown (rows per `tree_id`, shown only filtered): no shown key fixes
-    its rows."""
+    neither shown nor a join key (rows per `tree_id`, shown only filtered): no
+    key on the joined rows fixes its rows."""
+    rowset = bucket.discriminator.removeprefix(ROWSET_PREFIX)
+    keys = [a for r in relations for a in r if _rowset_of(a) == rowset]
     shown: dict[str, str] = {}
     grain: set[str] = set()
-    for address in bucket.primary_members:
+    for address in [*bucket.primary_members, *keys]:
         lineage = environment.concepts[address].lineage
         if isinstance(lineage, BuildRowsetItem):
             shown[lineage.content.address] = address
@@ -157,7 +163,44 @@ def _holds_a_row_per_joined_row(
 ) -> bool:
     covered = _with_mates(cond.grain_components, relations)
     return all(
-        (grain := _row_grain(b, environment)) and grain <= covered for b in boundaries
+        (grain := _row_grain(b, relations, environment))
+        and grain <= covered
+        and all(_carried(m, covered, environment) for m in b.primary_members)
+        for b in boundaries
+    )
+
+
+def _carried(
+    address: str, covered: frozenset[str], environment: BuildEnvironment
+) -> bool:
+    """An aggregate passes a column through only where its grain keys it: a
+    rowset's own key column (`t.city`, no keys) it would drop."""
+    if address in covered:
+        return True
+    keys = environment.concepts[address].keys
+    return keys is not None and bool(keys) and keys <= covered
+
+
+def _side_rows(
+    side: str,
+    conds: list[str],
+    buckets: dict[str, GroupBucket],
+    relations: list[frozenset[str]],
+    environment: BuildEnvironment,
+) -> str:
+    """A WHERE aggregate over one side's rows at that side's own grain holds a
+    row per side row: the host reads the side through it, not twice."""
+    rowset = buckets[side].discriminator.removeprefix(ROWSET_PREFIX)
+    return next(
+        (
+            g
+            for g in conds
+            if buckets[g].populations == {rowset}
+            and _holds_a_row_per_joined_row(
+                buckets[g], [buckets[side]], relations, environment
+            )
+        ),
+        side,
     )
 
 
@@ -233,6 +276,8 @@ def host_joined_rows(
             if _holds_a_row_per_joined_row(buckets[g], sides, relations, environment)
         ]
         rows = per_row[:1] or [padded]
+    else:
+        rows = [_side_rows(g, conds, buckets, relations, environment) for g in rows]
     hid = _mint(group_graph, attrs, buckets, grain, HOST_PREFIX, boundaries)
     for parent in rows:
         add_edge(group_graph, group_edges, parent, hid, EdgeKind.LINEAGE)
