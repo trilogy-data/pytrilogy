@@ -2396,7 +2396,7 @@ def _concept_sets(
             # a dim peel's keys identify its rows, the axis it joins back on;
             # a region's span rides the scan as the axis the region's rows do
             cap |= attrs[gid].dim_keys
-            cap |= region_join_keys & set(attrs[gid].carried_spans)
+            cap |= set(attrs[gid].carried_spans)
             io.capability[gid] = cap
             continue
         # a recursive walk emits its own value and the edge it walks, nothing
@@ -2432,7 +2432,7 @@ def _concept_sets(
             ):
                 continue
             hidden_spans = (
-                region_join_keys & set(attrs[pgid].carried_spans)
+                set(attrs[pgid].carried_spans)
                 if pointwise and facts[pgid].derivation == Derivation.ROOT
                 else frozenset()
             )

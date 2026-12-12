@@ -257,7 +257,10 @@ rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin prem
 9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
 `UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
 all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
-reads the holder's built node. Seam 1 was re-measured: its blocker is the ranked owner
+reads the holder's built node. Seams 96 to 98 took the election down to
+its holders (lookups a fact of the group, relation-only a span rule), the
+slice down to the witness's `~`, and nine set terms a new census found
+idle; four clauses remain, each with a named row or plan. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7328,6 +7331,149 @@ election, not the padded fallback.
         `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
         models): 0 statements with different SQL. The 6 still bad
         (`joins` 812, 2553, `rowsets` 1210) are bad on `main` too.
+
+96. **The election names holders and nothing else (landed; seam 1's
+    thirty-eighth slice).**
+    - **The premise.** Seam 94 left five clauses each holding a row or a
+      plan, and called the next cut "not a clause". Two of the five sat in
+      the election without being elections: `ExtentOwnership.lookups` (a
+      per-group fact computed beside the holders) and `relation_only` (a
+      filter applied to each exposer in turn).
+    - **Lookups are a fact of the group.** A lookup (a ROOT group only
+      FINAL reads) makes no row of a completion-kept span it carries. Every
+      input of that is the group's own: its derivation, its successors, its
+      members, the keyspace. `strategy_builder._lookup_spans` reads them
+      where the group's scope is built (`_group_span_scope`), and
+      `_completion_lookups` and the `lookups` field are gone. The old rule
+      also intersected with the demanded spans; no statement in any gate
+      needed that.
+    - **Relation-only is a span rule.** A key a group carries only to pair
+      with a rowset handle was subtracted from each exposer's spans. It is
+      subtracted once from the spans the election runs over: the boundary's
+      body pads it and no group holds it. Seam 94's ablation of it was
+      traced to its row: `test_declared_join_beside_a_property_of_the_superset_key`
+      loses `('cat', 0)` because the OWN domain becomes a holder, the
+      rowset body stops padding, and a covered narrowing then INNERs the
+      join.
+    - **What that deleted.** `_completion_lookups`, `ExtentOwnership.lookups`,
+      the exposer loop and its early return. `elect_extent_owners` returns
+      `ExtentOwnership(holders=...)`: one field, one question.
+    - **Pins.** The two lookup tests in `test_completion_owner.py` read the
+      group's scope (`GroupScopes.unextending`) where they read the
+      election.
+
+97. **A slice leaves out the witness's `~` and nothing else (landed; seam
+    1's thirty-ninth slice).**
+    - **The premise.** A `group ... by` none of whose values exists on a
+      region reads a solid slice of a ROOT parent that pads its keys
+      (seams 59 to 61). The slice dropped two sets: the region's own spans
+      (`absent_spans`) and the `~` its witnesses bind
+      (`_absent_witness_spans`). Seam 94's table had `_slice_scope` at 2
+      failures, both its own unit tests, and the witness spans at 8 in the
+      laws.
+    - **Measured** against the extent laws (2,121 tests, green on `main`).
+      The slice off, the solid test off and the witness spans off each
+      fail the same 8 tests (7 seeds of
+      `test_an_unflown_tail_adds_no_flight_values` and
+      `test_a_witness_own_partial_binding_pads_its_region`). The slice
+      with the witness spans alone fails none, and moves 0 of the 2,071
+      captured law statements.
+    - **The rule.** `parent_for_consumer` asks `_absent_witness_spans`
+      only. The parent pads such a region by joining through a witness's
+      `~`; with that unextended the slice pads none of it, and naming the
+      region's own spans as well changed no slice in any gate.
+      `absent_spans` keeps its other reader: the group's own scope
+      (`_group_span_scope`).
+    - **Measured, not landed.** Two more terms of the solid test look
+      redundant and are not:
+
+      | variant (with the witness-only slice) | law rows | law statements moved | larger |
+      |---|---|---|---|
+      | without `- asked.scope.declined` | hold | 12 | 4 |
+      | without `_pads_keys` | hold | 18 | 15 (8 with more CTEs) |
+      | without both | hold | 55 over the suite | about 30 |
+
+      Each is a plan-size rule, not a row rule: without it a reader is
+      handed a slice where the shared parent would do. Kept.
+
+98. **A census of set terms; nine that never change a result (landed).**
+    - **The premise.** Seam 93's decision census counts booleans. The
+      extent code is mostly set algebra (`held | unextended`,
+      `spans & exposed - relation_only`), and seam 97's redundant term was
+      a union operand: nothing counted it.
+    - **The tool.** `local_scripts/sql_ab/set_term_census_plugin.py`
+      rewrites the planner's modules on import and counts, for every `|`,
+      `-`, `&` and augmented form evaluated on two sets, whether each side
+      changed the result. `set_term_census.py` prints the terms idle at
+      every evaluation. Over the suite: 1,542 sites reached, 120 idle
+      terms. It moves no SQL (the run it rode on diffed clean against
+      `main`).
+    - **Reading it.** As with the decision census, most idle terms are a
+      subtraction that never subtracts or a cap that never caps
+      (`& cap_gid` at five sites of `group_graph`, 1.4M evaluations): no
+      suite shows those unneeded. The ones taken are true by construction,
+      or restate a set the other operand already holds:
+
+      | site | term | why it is idle |
+      |---|---|---|
+      | `strategy_builder.absent_spans` | `& keyspace.in_play_spans` | a live region's spans are in play by definition |
+      | `strategy_builder.absent_spans` | `\| r.live_completes` | 1,389 evaluations, none added a span |
+      | `strategy_builder._lookup_spans` | `set(group.output_concepts) \|` | 935 evaluations; a ROOT's outputs are its members |
+      | `extent_ownership` holders | `spans &` | 3,992 evaluations; a domain's spans are the election's by construction, and none is relation-only |
+      | `region_domains._apart_by` | `\| present` | a closure holds its seed |
+      | `merge_node` gate cap | `gate_keys - {k in row_keys, not in gate_keys}` | removes only what is not there |
+      | `group_graph` capability (2 sites) | `region_join_keys &` | a carried span is a domain's span |
+      | `_elide_single_parent_passthrough` | `parent.region_spans \|` | 8,073 evaluations; the contract is the projection's |
+      | leaf holder stamp | `node.region_spans \|` | 218 evaluations; the node has none before the stamp |
+
+    - **Not taken.** `merge_node._join_proofs`'s `zero` (792 evaluations
+      with a non-empty set, none removing a proof) and the `cap_gid`
+      intersections are vetoes. `join_resolution`'s `grain | determined`
+      pairs are idle one way at one site and the other way at another.
+    - **The clauses left, as ablated on `main` before these seams** (`tests/core/processing`,
+      `tests/engine`, `tests/generators`):
+
+      | clause | failures without it | what it is |
+      |---|---|---|
+      | `fed_gate` | 3 | 1 row test; 2 where the planner raises (`_check_final_atoms_precede_aggregates`) |
+      | lookups (`_lookup_spans`) | 1 | a plan-size pin: one scan and one join more |
+      | `_slice_scope` | 2 here, 8 in the laws | rows |
+      | `relation_only` | 1 | rows (seam 96) |
+
+      Four clauses, each with a named row or plan. The fifth of seam 94's
+      table (`_absent_witness_spans`) is now the slice's whole input.
+    - **Also measured: oracle seed `joins` 812, bad on `main`.** Reduced to
+      `with r as select city, max(height) as v1 where height > 2; with t as
+      select city, tree_form, count(tree_id) as w0 where city = 'A';
+      select r.city, r.v1, t.tree_form, avg(t.w0) by r.city as p0 subset
+      join r.city = t.city where t.tree_form is null;`, which returns
+      `('A', 5, 'broadleaf', 1.0)`. The atom is placed on the aggregate's
+      input and not on FINAL; without `r.v1` it is placed on both. The
+      decision is `condition_placement._uncovered_exposing_output_contributor`.
+      Not fixed here.
+    - **What is left of seam 1.** The election is one field. The scope a
+      group is built under is `held`, `unextended` and `reads`, each read
+      off the group, its parents or the keyspace. What remains is the four
+      clauses above and the two plan-size terms of seam 97: rules with a
+      measured reason, not undecided ownership. The redesign's question
+      (who makes a region's rows) has one answer per span kind in
+      `docs/extent_ownership.md`.
+    - **Gate** (seams 96 to 98 together).
+      - Suite: 62,023 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 0 plans moved; the keys that differ are
+        the README's known noise. Seams 96 and 97 alone gave the same
+        result. In the final run
+        `test_deadline_without_sigalrm_ends_a_plan_that_loops` (the
+        oracle runner's timer, no planner code) hung its worker and was
+        killed; it passes run alone.
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models, 36,000 queries, `--no-cache`): 0 statements with different
+        SQL. The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
+        `main` too.
+      - Fuzzer: 540/540.
 
 ## Gate used
 

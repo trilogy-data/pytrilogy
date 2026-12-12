@@ -22,11 +22,8 @@ by the source padding it (`_region_source`): its lone source, or among
 several the statement's row stream. A span kept only by a completion (a
 partial source beside one holding every member) or a base-region completion
 has no rows of its own: whatever pads it joins the complete source, so every
-copy holds every member and nothing holds the span. A lookup (a ROOT group
-only FINAL reads) makes no row of a completion-kept span it exposes
-(`ExtentOwnership.lookups`, read as `SpanScope.unextended`): FINAL joins
-its partial source onto rows that already hold every member. A region span no rule names a holder for has no
-owner, and each branch pads it. Nothing is ranked.
+copy holds every member and nothing holds the span. A region span no rule
+names a holder for has no owner, and each branch pads it. Nothing is ranked.
 The cover consumes this result rather than re-deriving it, since a predicted
 election that diverges from the actual one leaves a contributor dangling at
 render time.
@@ -59,8 +56,8 @@ def elect_extent_owners(
     """Elect an owner for each span the statement asks extension rows of
     (`Keyspace.output_demanded_spans`). A `~` FK that only shows up as a join
     axis is not among them, and with none the whole mechanism is inert. Nor
-    does a key a group carries only to pair with a rowset handle
-    (`relation_only`) make it a candidate."""
+    is a key a group carries only to pair with a rowset handle
+    (`relation_only`): the boundary's body pads it, and no group holds it."""
     # a region with a domain group of its own is demanded by that alone: a
     # derivation absent on it is an output no lookup from the span reaches.
     # The domain is the spans' dimension, so it holds every twin they keep
@@ -71,20 +68,19 @@ def elect_extent_owners(
         if a.extent_spans and (twins := keyspace.regions_of(a.extent_spans))
     }
     held = {r for twins in domains.values() for r in twins}
-    spans = keyspace.output_demanded_spans.union(*(r.spans for r in held))
+    spans = (
+        keyspace.output_demanded_spans.union(*(r.spans for r in held)) - relation_only
+    )
     if not spans:
         return ExtentOwnership()
-    exposes: dict[str, frozenset[str]] = {}
-    for gid, attr in attrs.items():
-        if gid == FINAL_NODE_ID:
-            continue
-        # a member counts as well as an output: a stream joining on a span
-        # the statement never names (`select name, status`) still pads for it
-        owned = spans & (set(attr.output_concepts) | set(attr.members)) - relation_only
-        if owned:
-            exposes[gid] = frozenset(owned)
-    if not exposes:
-        return ExtentOwnership()
+    # a member counts as well as an output: a stream joining on a span the
+    # statement never names (`select name, status`) still pads for it
+    exposes = {
+        gid: owned
+        for gid, attr in attrs.items()
+        if gid != FINAL_NODE_ID
+        and (owned := spans & (set(attr.output_concepts) | set(attr.members)))
+    }
     reads = _exposer_reads(group_graph, exposes)
 
     # Only a span some group actually delivers can be routed. One nobody
@@ -97,9 +93,9 @@ def elect_extent_owners(
     # Domains sharing a span (`{tail_num}`, `{model_code, tail_num}`) each
     # hold it: a group reading either reads the span's rows.
     holders = {
-        gid: spans
+        gid: owned
         for gid, twins in domains.items()
-        if (spans := frozenset().union(*(r.spans for r in twins)))
+        if (owned := frozenset().union(*(r.spans for r in twins)))
     }
     elected = ownable - frozenset().union(*holders.values())
     # A region with rows of its own and no domain is held by the source
@@ -114,12 +110,7 @@ def elect_extent_owners(
             leaf := _region_source(span, exposes, reads, attrs)
         ):
             holders[leaf] = holders.get(leaf, frozenset()) | {span}
-    return ExtentOwnership(
-        holders=holders,
-        lookups=_completion_lookups(
-            exposes, group_graph, attrs, keyspace.completion_kept_spans
-        ),
-    )
+    return ExtentOwnership(holders=holders)
 
 
 def _region_source(
@@ -145,25 +136,6 @@ def _exposer_reads(
     return {
         gid: frozenset(nx.ancestors(group_graph, gid) & exposes.keys())
         for gid in exposes
-    }
-
-
-def _completion_lookups(
-    exposes: dict[str, frozenset[str]],
-    group_graph: nx.DiGraph,
-    attrs: dict[str, GroupAttrs],
-    kept: frozenset[str],
-) -> dict[str, frozenset[str]]:
-    """Each lookup (a ROOT group only FINAL reads) -> the completion-kept
-    spans it exposes. FINAL joins its partial source onto rows that already
-    hold every member, so it does not complete the source against the
-    complete one itself (`customers LEFT JOIN notes`)."""
-    return {
-        gid: spans
-        for gid, owned in exposes.items()
-        if (spans := kept & owned)
-        and attrs[gid].derivation == Derivation.ROOT
-        and set(group_graph.successors(gid)) <= {FINAL_NODE_ID}
     }
 
 

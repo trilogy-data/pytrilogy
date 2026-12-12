@@ -231,3 +231,27 @@ It costs a third on top of a suite run, and moves no SQL (run it with
 verdict. Most are a veto that never vetoes or a fallback that never rescues,
 which no suite can show to be unneeded; a proof that never fires and an arm
 no caller can reach are the ones to ablate and gate.
+
+## Set-term census
+
+The decision census counts booleans, so a term of a set expression that
+never adds or removes anything is invisible to it (seam 98).
+`set_term_census_plugin.py` rewrites the same modules (`SET_TERM_MODULES`
+overrides them) so that each `|`, `-`, `&` and its augmented form, where both
+sides are sets at run time, counts whether a side changed the result.
+`set_term_census.py` reads the counts back onto the source.
+
+```bash
+SET_TERMS=/tmp/terms PYTHONPATH=local_scripts/sql_ab python -m pytest -p set_term_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+python local_scripts/sql_ab/set_term_census.py /tmp/terms                  # everything
+python local_scripts/sql_ab/set_term_census.py /tmp/terms extent_ownership # one module
+```
+
+| line | means |
+|---|---|
+| `IDLE RIGHT` | the right term never added to a `\|`, removed from a `-` or restricted a `&` |
+| `IDLE LEFT` | the left term of a `\|` or `&` never did |
+
+A site never evaluated on two sets is left out. As with the decision census,
+an idle term is a candidate: a term that is empty over the suite may be a
+case the suite does not hold.

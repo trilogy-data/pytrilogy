@@ -71,9 +71,9 @@ Extent routing is now a decision, taken once, before any node is built.
    completion-kept span it exposes. Doing so would complete the
    lookup's partial source against the complete one, a CTE and a join,
    where FINAL can join the partial source onto rows that already hold every
-   member. The election names those spans per lookup
-   (`ExtentOwnership.lookups`), and the lookup's scope reads them as
-   `SpanScope.unextended`: no row of them is its to make. The rule is for
+   member. That is a fact of the group, not of the election
+   (`strategy_builder._lookup_spans`, seam 96), and the lookup's scope reads
+   those spans as `SpanScope.unextended`: no row of them is its to make. The rule is for
    completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
 3. **Who may pad.** That depends on the span's kind. A **holder** (a
@@ -177,17 +177,18 @@ A `group ... by` none of whose values exists on a region
 (`strategy_builder.absent_spans`: `group(seats) by id` beside a model no
 flight reaches) is extent-free for that region's spans whatever the election
 says. Where its ROOT parent emits one of its `by` keys NULL by padding
-(`_pads_keys`), it reads a slice of that parent planned without them
-(`_slice_scope`); where the parent pads none, it reads the parent as any
-reader does. Its padded rows are NULL on every key it groups by, so
+(`_pads_keys`), it reads a slice of that parent (`_slice_scope`) planned
+without the `~` the region's witnesses bind (below); where the parent pads
+none, it reads the parent as any reader does. Its padded rows are NULL on every key it groups by, so
 grouping them makes one NULL group of every extension member's values, and a
 reader pairing back on the key null-safely reads it as theirs. That holds for
 a span no group owns too, where every branch otherwise pads its own copy. An
 aggregate is not included: its row on the region (a count of 0) is the
-region's own. Only those spans leave the slice: an extent-free reader's other
+region's own. An extent-free reader's other
 inherited padding is absence its merge sheds, and a solid slice there loses
-rows (seam 59 of the audit). With them goes the `~` each such region's
-witnesses bind on its keys (`Region.witness_spans`): the region is read off
+rows (seam 59 of the audit). What leaves the slice is the `~` each such region's
+witnesses bind on its keys (`Region.witness_spans`, and nothing else: seam
+97): the region is read off
 the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
 parent may join through another (`aircraft_by_tail` binding it `~`) and pad
 the same rows (seam 60). Where every binding of a key is `~` (the model table

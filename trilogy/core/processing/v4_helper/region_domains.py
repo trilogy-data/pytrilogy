@@ -1011,4 +1011,4 @@ def _apart_by(
 ) -> frozenset[str]:
     """What the grouping keys present on `region` tell its rows apart by."""
     present = frozenset(g for g in grain if keyspace.defined_on(g, region))
-    return strict_fd_closure(environment, present) | present
+    return strict_fd_closure(environment, present)

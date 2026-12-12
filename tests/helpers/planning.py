@@ -107,6 +107,10 @@ class GroupScopes(Spy):
             gid for o, gid, scope in self.seen if o == ownership and span in scope.held
         }
 
+    def unextending(self, span: str) -> set[str]:
+        """Every group making no row of `span`'s regions."""
+        return {gid for _, gid, scope in self.seen if span in scope.unextended}
+
     def reads(self, ownership: ExtentOwnership, span: str) -> set[str]:
         """Every group of `ownership`'s plan extending `span` with its holder's
         rows."""

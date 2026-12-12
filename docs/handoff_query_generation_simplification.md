@@ -198,6 +198,17 @@ is nullable only where a row can lack all of them at once
 (`utility.can_lack_all`). A union key both sides hold is solid, and anchors
 the null-safe pair on the padded key beside it (`get_modifiers`).
 
+Seams 96 to 98 finished the election: it returns holders and nothing else.
+A lookup's completion-kept spans are read off the group
+(`strategy_builder._lookup_spans`), a relation-only key leaves the spans the
+election runs over, and a solid slice leaves out only the `~` a witness
+binds (`_absent_witness_spans`). A set-term census
+(`local_scripts/sql_ab/set_term_census_plugin.py`) counts the operands of
+`|`, `-` and `&` that never change a result, which the decision census
+cannot see; nine were removed. Four clauses of the extent code are left,
+each pinned to a row or a plan size: `fed_gate`, `_lookup_spans`,
+`_slice_scope` and `relation_only`.
+
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
 
