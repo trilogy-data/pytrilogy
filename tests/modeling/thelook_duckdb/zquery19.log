@@ -28,7 +28,7 @@ SELECT
     \"wakeful\".\"order_id\" as \"order_id\",
     \"wakeful\".\"id\" as \"id\",
     \"user_users\".\"id\" as \"user_id\",
-    coalesce(\"wakeful\".\"product_id\",\"product_products\".\"id\") as \"product_id\",
+    coalesce(\"product_products\".\"id\",\"wakeful\".\"product_id\") as \"product_id\",
     \"wakeful\".\"revenue\" as \"revenue\",
     \"wakeful\".\"margin\" as \"margin\",
     \"thoughtful\".\"total_order_revenue\" as \"total_order_revenue\"
@@ -41,4 +41,4 @@ ORDER BY
     \"wakeful\".\"order_id\" asc nulls first,
     \"wakeful\".\"id\" asc nulls first,
     \"user_users\".\"id\" asc nulls first,
-    coalesce(\"wakeful\".\"product_id\",\"product_products\".\"id\") asc nulls first"""
+    coalesce(\"product_products\".\"id\",\"wakeful\".\"product_id\") asc nulls first"""

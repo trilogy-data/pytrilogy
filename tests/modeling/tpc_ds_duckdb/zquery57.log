@@ -55,6 +55,7 @@ FROM
     \"thoughtful\"),
 uneven as (
 SELECT
+    \"abundant\".\"avg_monthly_sales\" as \"avg_monthly_sales\",
     \"questionable\".\"catalog_sales_call_center_name\" as \"catalog_sales_call_center_name\",
     \"questionable\".\"catalog_sales_item_brand_name\" as \"catalog_sales_item_brand_name\",
     \"questionable\".\"catalog_sales_item_category\" as \"catalog_sales_item_category\",
@@ -62,8 +63,7 @@ SELECT
     \"questionable\".\"catalog_sales_sale_date_year\" as \"catalog_sales_sale_date_year\",
     \"questionable\".\"nsum\" as \"nsum\",
     \"questionable\".\"psum\" as \"psum\",
-    \"questionable\".\"sum_sales\" as \"sum_sales\",
-    \"abundant\".\"avg_monthly_sales\" as \"avg_monthly_sales\"
+    \"questionable\".\"sum_sales\" as \"sum_sales\"
 FROM
     \"questionable\"
     INNER JOIN \"abundant\" on \"questionable\".\"catalog_sales_call_center_name\" = \"abundant\".\"catalog_sales_call_center_name\" AND \"questionable\".\"catalog_sales_item_brand_name\" is not distinct from \"abundant\".\"catalog_sales_item_brand_name\" AND \"questionable\".\"catalog_sales_item_category\" is not distinct from \"abundant\".\"catalog_sales_item_category\" AND \"questionable\".\"catalog_sales_sale_date_year\" = \"abundant\".\"catalog_sales_sale_date_year\")

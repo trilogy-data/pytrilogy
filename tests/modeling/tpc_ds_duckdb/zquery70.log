@@ -33,10 +33,10 @@ FROM
     \"thoughtful\"),
 questionable as (
 SELECT
-    \"cooperative\".\"state_rnk\" as \"state_rnk\",
     \"cheerful\".\"ss_net_profit\" as \"ss_net_profit\",
     \"cheerful\".\"ss_store_county\" as \"ss_store_county\",
-    \"cheerful\".\"ss_store_state\" as \"ss_store_state\"
+    \"cheerful\".\"ss_store_state\" as \"ss_store_state\",
+    \"cooperative\".\"state_rnk\" as \"state_rnk\"
 FROM
     \"cheerful\"
     INNER JOIN \"cooperative\" on \"cheerful\".\"ss_store_state\" = \"cooperative\".\"ss_store_state\"),
