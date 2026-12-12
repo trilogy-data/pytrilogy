@@ -2588,13 +2588,19 @@ def _never_padded_side(gid: str, scope: _PlacementScope) -> bool:
     return bool(keys) and keys <= scope.kept_side_keys
 
 
-def _on_kept_side(row_inputs: set[str], scope: _PlacementScope) -> bool:
+def _on_kept_side(atom: BoolExpr, row_inputs: set[str], scope: _PlacementScope) -> bool:
     """An atom over a never-padded side's own columns filters that rowset,
-    which the joined rows read (`_never_padded_side`)."""
-    return not row_inputs & scope.scoped_join_member_addresses and any(
+    which the joined rows read (`_never_padded_side`). Only a side keyed by
+    the join key: a filter of a finer side's rows drops no partner, and
+    FINAL reads the partner's own rows back. Not an atom holding on NULL,
+    which those rows pass."""
+    if not padding_disjuncts(atom) or row_inputs & scope.scoped_join_member_addresses:
+        return False
+    return any(
         b.derivation == Derivation.ROWSET
         and row_inputs <= set(b.primary_members)
         and _never_padded_side(gid, scope)
+        and b.grain_components <= _relation_side_keys(gid, b, scope)
         for gid, b in scope.buckets.items()
     )
 
@@ -2659,7 +2665,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         host is not None
         and row_inputs <= scope.reachable_input(host)
         and not probe_lost
-        and not _on_kept_side(row_inputs, scope)
+        and not _on_kept_side(atom, row_inputs, scope)
     ):
         return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)

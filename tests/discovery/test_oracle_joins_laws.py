@@ -590,6 +590,13 @@ FOUND_SEEDS: list[int] = [
     101979,
     # 0.3.576: a presence probe stays off joined rows read through padding
     75790,
+    # 0.3.576: a superset side's own WHERE leaves the joined rows only where
+    # keyed by the join key and rejecting NULL
+    11754,
+    57676,
+    174572,
+    177619,
+    178242,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
