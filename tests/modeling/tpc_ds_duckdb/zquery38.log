@@ -40,12 +40,12 @@ WHERE
 ),
 questionable as (
 SELECT
+    \"thoughtful\".\"sales_billing_customer_sk\" as \"sales_billing_customer_sk\",
+    \"thoughtful\".\"sales_channel\" as \"sales_channel\",
     \"sales_billing_customer_customers\".\"C_FIRST_NAME\" as \"sales_billing_customer_first_name\",
     \"sales_billing_customer_customers\".\"C_LAST_NAME\" as \"sales_billing_customer_last_name\",
     \"sales_sale_date_date\".\"D_DATE\" as \"sales_sale_date_date\",
-    \"sales_sale_date_date\".\"D_MONTH_SEQ\" as \"sales_sale_date_month_seq\",
-    \"thoughtful\".\"sales_billing_customer_sk\" as \"sales_billing_customer_sk\",
-    \"thoughtful\".\"sales_channel\" as \"sales_channel\"
+    \"sales_sale_date_date\".\"D_MONTH_SEQ\" as \"sales_sale_date_month_seq\"
 FROM
     \"thoughtful\"
     INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"thoughtful\".\"sales_sale_date_sk\" = \"sales_sale_date_date\".\"D_DATE_SK\"

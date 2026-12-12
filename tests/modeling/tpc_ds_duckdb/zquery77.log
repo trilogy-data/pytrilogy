@@ -81,12 +81,12 @@ GROUP BY
     1),
 waggish as (
 SELECT
+    \"macho\".\"sr_grouped_sr_loss\" as \"sr_grouped_sr_loss\",
+    \"macho\".\"sr_grouped_sr_returns\" as \"sr_grouped_sr_returns\",
     \"charming\".\"ss_grouped_ss_profit\" as \"ss_grouped_ss_profit\",
     \"charming\".\"ss_grouped_ss_sales\" as \"ss_grouped_ss_sales\",
     \"charming\".\"ss_grouped_ss_store_id\" as \"sr_grouped_sr_store_id\",
-    \"charming\".\"ss_grouped_ss_store_id\" as \"ss_grouped_ss_store_id\",
-    \"macho\".\"sr_grouped_sr_loss\" as \"sr_grouped_sr_loss\",
-    \"macho\".\"sr_grouped_sr_returns\" as \"sr_grouped_sr_returns\"
+    \"charming\".\"ss_grouped_ss_store_id\" as \"ss_grouped_ss_store_id\"
 FROM
     \"charming\"
     LEFT OUTER JOIN \"macho\" on \"charming\".\"ss_grouped_ss_store_id\" = \"macho\".\"sr_grouped_sr_store_id\"
@@ -129,12 +129,12 @@ GROUP BY
     1),
 concerned as (
 SELECT
+    \"wakeful\".\"cr_grouped_cr_loss\" as \"cr_grouped_cr_loss\",
+    \"wakeful\".\"cr_grouped_cr_returns\" as \"cr_grouped_cr_returns\",
     \"uneven\".\"cs_grouped_cs_cc_id\" as \"cr_grouped_cr_cc_id\",
     \"uneven\".\"cs_grouped_cs_cc_id\" as \"cs_grouped_cs_cc_id\",
     \"uneven\".\"cs_grouped_cs_profit\" as \"cs_grouped_cs_profit\",
-    \"uneven\".\"cs_grouped_cs_sales\" as \"cs_grouped_cs_sales\",
-    \"wakeful\".\"cr_grouped_cr_loss\" as \"cr_grouped_cr_loss\",
-    \"wakeful\".\"cr_grouped_cr_returns\" as \"cr_grouped_cr_returns\"
+    \"uneven\".\"cs_grouped_cs_sales\" as \"cs_grouped_cs_sales\"
 FROM
     \"uneven\"
     LEFT OUTER JOIN \"wakeful\" on \"uneven\".\"cs_grouped_cs_cc_id\" = \"wakeful\".\"cr_grouped_cr_cc_id\"

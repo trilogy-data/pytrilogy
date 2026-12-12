@@ -549,11 +549,12 @@ FOUND_SEEDS: list[int] = [
     95842,
     105603,
     116572,
+    # wrong on main: a superset side's NULL test left off FINAL past a barrier
+    # keyed short of the shown columns; a union key gated past a ranked total
+    812,
+    2553,
 ]
-OPEN: dict[tuple[int, str], str | None] = {
-    # raised on main; each a lead main also answers wrong without the raise
-    **{(s, m): None for s in (2553,) for m in MODELS},
-}
+OPEN: dict[tuple[int, str], str | None] = {}
 
 
 def cases():

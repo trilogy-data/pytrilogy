@@ -43,8 +43,8 @@ WHERE
 ),
 questionable as (
 SELECT
-    \"sales_sale_date_date\".\"D_YEAR\" as \"sales_sale_date_year\",
     \"wakeful\".\"sales_warehouse_sk\" as \"sales_warehouse_sk\",
+    \"sales_sale_date_date\".\"D_YEAR\" as \"sales_sale_date_year\",
     sum(\"wakeful\".\"sales_ext_sales_price\" * CASE WHEN \"wakeful\".\"sales_channel\" = 'WEB' and \"sales_sale_date_date\".\"D_MOY\" = 1 THEN \"wakeful\".\"sales_quantity\" ELSE NULL END) as \"_virt_agg_sum_7142018642411144\",
     sum(\"wakeful\".\"sales_ext_sales_price\" * CASE WHEN \"wakeful\".\"sales_channel\" = 'WEB' and \"sales_sale_date_date\".\"D_MOY\" = 10 THEN \"wakeful\".\"sales_quantity\" ELSE NULL END) as \"_virt_agg_sum_4360966408137418\",
     sum(\"wakeful\".\"sales_ext_sales_price\" * CASE WHEN \"wakeful\".\"sales_channel\" = 'WEB' and \"sales_sale_date_date\".\"D_MOY\" = 11 THEN \"wakeful\".\"sales_quantity\" ELSE NULL END) as \"_virt_agg_sum_1213912100756362\",

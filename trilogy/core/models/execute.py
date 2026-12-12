@@ -577,8 +577,9 @@ class CTE:
         self.output_columns = unique(
             self.output_columns + other.output_columns, "address"
         )
-        self.joins = coalesce_duplicate_joins(
-            unique(self.joins + other.joins, "unique_id")
+        self.joins = _fold_rejoined_base(
+            coalesce_duplicate_joins(unique(self.joins + other.joins, "unique_id")),
+            self.base_name,
         )
         self.rollup_concepts = unique(
             self.rollup_concepts + other.rollup_concepts, "address"
@@ -2988,6 +2989,43 @@ def _absorb_mirrored(existing: Join, join: Join) -> bool:
         by_norm[_pair_norm(existing_right, addition)] = addition
     _absorb_join(existing, join)
     return True
+
+
+def _fold_rejoined_base(
+    joins: list[Join | UnnestJoin], base: str
+) -> list[Join | UnnestJoin]:
+    """Two merged copies of one CTE can start from different parents, so the
+    other copy INNER joins this one's base (`FROM a JOIN b` beside `FROM b JOIN
+    a`). Rendered, the base is aliased twice; each pair belongs on the join
+    that brings its other side in."""
+    out: list[Join | UnnestJoin] = []
+    for join in joins:
+        if not (
+            isinstance(join, Join)
+            and join.right.name == base
+            and join.join_type == JoinType.INNER
+            and join.condition is None
+            and not join.modifiers
+            and not join.guard
+            and join.pairs
+            and all(_fold_pair(join, pair, joins) for pair in join.pairs)
+        ):
+            out.append(join)
+    return out
+
+
+def _fold_pair(join: Join, pair: ConceptPair, joins: list[Join | UnnestJoin]) -> bool:
+    for other in joins:
+        if (
+            isinstance(other, Join)
+            and other.right.name == pair.node.name
+            and other.join_type == JoinType.INNER
+            and other.condition is None
+        ):
+            return _absorb_mirrored(
+                other, Join(right=join.right, join_type=JoinType.INNER, pairs=[pair])
+            )
+    return False
 
 
 def _absorb_join(existing: Join, join: Join) -> None:
