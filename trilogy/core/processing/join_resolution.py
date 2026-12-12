@@ -394,6 +394,9 @@ class JoinFacts:
     scoped_keys: frozenset[str] = frozenset()
     # anchor keys of query-scoped LEFT joins (declared-subset anchors)
     anchor_keys: frozenset[str] = frozenset()
+    # anchors of the statement's own `subset join`s: a subset side's row with
+    # no anchor partner is not in the relation
+    statement_anchor_keys: frozenset[str] = frozenset()
     # keys of ROOT-member authored join groups
     authored_join_keys: frozenset[str] = frozenset()
     # each side of every authored join declaration: a pair on one is never
@@ -843,6 +846,13 @@ def _partial_domain_join(
     other side carries the key's whole domain (`_narrow_covered`); the
     optimizer's narrowing pass proves what only the rendered plan shows."""
     left_facts, right_facts = facts.side(left), facts.side(right)
+    left_sub = bool(keys & left_facts.partials)
+    if (
+        keys
+        and keys <= facts.statement_anchor_keys
+        and left_sub != bool(keys & right_facts.partials)
+    ):
+        return _preserving(not left_sub)
     # Preserving the feeder of a sole host (``_sole_host``) manufactures padded
     # join keys the FINAL merge then null-pairs across extension families. A
     # feeder carrying VALUE nulls (`~?`) on the key stays row-preserving
@@ -4999,6 +5009,9 @@ def get_node_joins(
         equal_keys=frozenset(equal_nodes),
         scoped_keys=frozenset(canon_node(a) for a in environment.scoped_partial_derived)
         | frozenset(canon_node(a) for a in environment.all_scoped_join_group_members()),
+        statement_anchor_keys=frozenset(
+            canon_node(a) for a in environment.domain_graph.statement_subset_anchors()
+        ),
         # the join tree bases on the complete source providing an anchor key so
         # co-anchored optional sources stay LEFT
         anchor_keys=frozenset(
