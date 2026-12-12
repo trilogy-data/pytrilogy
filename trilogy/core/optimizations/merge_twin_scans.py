@@ -104,11 +104,20 @@ def _group_reads(
     return reads
 
 
-def _condition_reads(condition: BoolExpr | None, reads: list[BuildConcept]) -> bool:
-    """Whether `condition` reads only columns in `reads`."""
+def _condition_reads(
+    condition: BoolExpr | None, reads: list[BuildConcept], cte: CTE
+) -> bool:
+    """Whether `condition` reads only columns in `reads`, or `cte`'s outputs
+    computed from them (a rowset's rename of a table column)."""
     if condition is None or any(condition.existence_arguments):
         return False
     names = {c.address for c in reads}
+    pending = [c for c in cte.output_columns if c.address not in names]
+    while computed := [
+        c for c in pending if {a.address for a in c.concept_arguments} <= names
+    ]:
+        names |= {c.address for c in computed}
+        pending = [c for c in pending if c.address not in names]
     return {c.address for c in condition.concept_arguments} <= names
 
 
@@ -346,7 +355,7 @@ class MergeTwinScans(OptimizationRule):
         where = cte.condition_placement.where if having else cte.condition
         # the rows are named by the WHERE alone; the HAVING stays on `cte`
         read = (read[0], str(where), *read[2:])
-        filtered = _condition_reads(where, reads)
+        filtered = _condition_reads(where, reads, cte)
         for consumers in inverse_map.values():
             for consumer in consumers:
                 for rows in consumer.dependency_nodes():

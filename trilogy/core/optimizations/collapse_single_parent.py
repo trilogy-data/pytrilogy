@@ -35,6 +35,7 @@ from trilogy.core.optimizations.utils import (
     repoint_consumers,
 )
 from trilogy.core.processing.condition_utility import (
+    decompose_condition,
     gather_windows,
 )
 from trilogy.utility import append_new, assume_unique, unique
@@ -123,6 +124,25 @@ def renders_off_parent_output(
     if rename_reference(column) is None:
         return False
     return consumed_parent_column(column, cte, parent) is not None
+
+
+def folds_as_having(cte: CTE, parent: CTE) -> bool:
+    """A consumed filter over a plain grouped parent keeps the same rows there:
+    each atom reads columns the parent reads from upstream, or renders as its
+    HAVING. Under ROLLUP a WHERE would change the subtotals."""
+    if (
+        cte.condition is None
+        or any(cte.condition.existence_arguments)
+        or not is_grouped_cte(parent)
+        or parent.grouping_sets is not None
+    ):
+        return False
+    materialized = {a for a, sources in parent.source_map.items() if sources}
+    aggregated = parent.rowset_aggregates()
+    return all(
+        {c.address for c in atom.concept_arguments} <= materialized | aggregated
+        for atom in decompose_condition(cte.condition)
+    )
 
 
 def passthrough_renders_from_parent(cte: CTE, parent: CTE) -> bool:
@@ -526,7 +546,13 @@ class CollapseSingleParent(OptimizationRule):
             MergeMode.BASIC,
             MergeMode.PASSTHROUGH,
         ):
-            if inverse_map.get(cte.name) or not is_filtered_projection(cte, parent):
+            # consumed, it folds only into a grouped parent it alone reads:
+            # there the WHERE becomes the parent's HAVING, on the same rows
+            consumed = bool(inverse_map.get(cte.name)) and not (
+                is_sole_consumer(cte, parent, inverse_map)
+                and folds_as_having(cte, parent)
+            )
+            if consumed or not is_filtered_projection(cte, parent):
                 self.debug(f"CTE {cte.name} is a consumed or local filter, skipping")
                 return False, None
             merge_mode = MergeMode.PASSTHROUGH

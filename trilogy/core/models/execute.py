@@ -983,6 +983,7 @@ class CTE:
         aggregated |= {
             c.address for c in self.output_columns if self.filter_collapses_to_grain(c)
         }
+        aggregated |= self.rowset_aggregates()
         # so is an atom reading a value computed here off one
         # (`count(id) by city / count(id)` over a re-summed count)
         aggregated |= {
@@ -1082,6 +1083,18 @@ class CTE:
             bindings.add(binding)
             keys.append(c)
         return keys
+
+    def rowset_aggregates(self) -> set[str]:
+        """Rowset outputs rendering an aggregate this grouped CTE computes."""
+        if not self.group_to_grain:
+            return set()
+        rollup = {c.address for c in self.rollup_concepts}
+        return {
+            c.address
+            for c in self.output_columns
+            if c.derivation == Derivation.ROWSET
+            and self._has_local_aggregate(c, rollup)
+        }
 
     def _has_local_aggregate(self, c: BuildConcept, rollup_addresses: set[str]) -> bool:
 
