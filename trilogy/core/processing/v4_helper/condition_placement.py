@@ -74,6 +74,7 @@ from .functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,
 )
+from .joined_rows import is_joined_rows
 from .keyspace import lineage_reads
 from .models import (
     ConceptAttrs,
@@ -117,6 +118,9 @@ class PlacementReason(Enum):
     # A row atom keyed on a pinned value's anchors, restricting the scan the
     # pin is evaluated over to the select's rows.
     PIN_INPUT = "pin_input"
+    # A WHERE over a scoped rowset join, applied once on the joined rows that
+    # every aggregate over them and FINAL read (`joined_rows`).
+    JOINED_ROWS = "joined_rows"
 
 
 @dataclass(frozen=True)
@@ -2607,6 +2611,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     mandatory_list = scope.mandatory_list
     nested_ids = scope.nested_ids
     row_inputs = {c.address for c in atom.row_arguments}
+    host = next((gid for gid in buckets if is_joined_rows(gid)), None)
+    if host is not None and row_inputs <= scope.reachable_input(host):
+        return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)
     candidates += _entity_peels_beside_row_stream(
         candidates,

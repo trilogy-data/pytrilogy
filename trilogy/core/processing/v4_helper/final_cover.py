@@ -496,7 +496,7 @@ def elect_cover(
         per_group, exposed, mandatory_list, groups, group_graph, group_edges
     )
     return _rowset_columns_off_own_rows(
-        per_group, attrs, exposed, mandatory_list, groups, environment
+        per_group, attrs, exposed, mandatory_list, groups, environment, group_graph
     )
 
 
@@ -569,6 +569,7 @@ def _rowset_columns_off_own_rows(
     mandatory_list: Sequence[BuildConcept],
     groups: Collection[str],
     environment: BuildEnvironment,
+    group_graph: nx.DiGraph,
 ) -> dict[str, list[BuildConcept]]:
     """Selected columns of two rowsets are one joined row's
     (`Rowsets.shown_columns_are_one_rows`). An aggregate grouped by one of
@@ -594,11 +595,16 @@ def _rowset_columns_off_own_rows(
         if attrs[gid].derivation == Derivation.ROWSET
         for a in attrs[gid].primary_members
     }
+    own = dict(boundaries)
+    relations = environment.scoped_join_relations()
     # the joined rows, past the WHERE, hold every boundary column paired
     host = next((gid for gid in groups if is_joined_rows(gid)), None)
     if host is not None:
         boundaries |= {a: host for a in exposed[host] if a in boundaries}
-    relations = environment.scoped_join_relations()
+        if host in per_group and _grouped_off_host(
+            host, per_group, attrs, columns, relations, group_graph
+        ):
+            return _host_columns_off_own_rows(per_group, host, own, columns)
     padded = bool(environment.domain_graph.padded_members())
     apart = {
         gid
@@ -626,6 +632,39 @@ def _rowset_columns_off_own_rows(
                 and c.address in boundaries
             )
             out[boundaries[c.address] if moved else gid].append(c)
+    return out
+
+
+def _grouped_off_host(
+    host: str,
+    per_group: dict[str, list[BuildConcept]],
+    attrs: dict[str, GroupAttrs],
+    columns: set[str],
+    relations: Sequence[frozenset[str]],
+    group_graph: nx.DiGraph,
+) -> bool:
+    """A contributor grouping the host's rows by every shown column holds
+    the select's rows, past the WHERE: the host adds none."""
+    return any(
+        attrs[gid].derivation in GROUPING_DERIVATIONS
+        and host in nx.ancestors(group_graph, gid)
+        and columns <= _with_mates(attrs[gid].grain_components, relations)
+        for gid in per_group
+        if gid != host
+    )
+
+
+def _host_columns_off_own_rows(
+    per_group: dict[str, list[BuildConcept]],
+    host: str,
+    own: dict[str, str],
+    columns: set[str],
+) -> dict[str, list[BuildConcept]]:
+    out: dict[str, list[BuildConcept]] = defaultdict(list)
+    for gid, concepts in per_group.items():
+        for c in concepts:
+            moved = gid == host and c.address in columns and c.address in own
+            out[own[c.address] if moved else gid].append(c)
     return out
 
 

@@ -65,31 +65,46 @@ def _barriers(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     boundaries: dict[str, str],
-    conds: list[str],
 ) -> list[str]:
-    """Select-phase aggregates over the joined population (rows of two or more
-    of the joined rowsets, or of one under a WHERE aggregate over them), and
-    windows numbering those rows."""
+    """Select-phase aggregates over a joined rowset's rows, and windows
+    numbering them: under the host they group the rows the WHERE kept."""
     rowsets = frozenset(boundaries)
     return sorted(
         gid
         for gid, b in buckets.items()
         if not b.label
         and (
-            (
-                b.derivation in GROUPING_DERIVATIONS
-                and (
-                    len(b.populations & rowsets) >= 2
-                    or bool(b.populations & rowsets)
-                    and any(group_graph.has_edge(c, gid) for c in conds)
-                )
-            )
+            (b.derivation in GROUPING_DERIVATIONS and bool(b.populations & rowsets))
             or (
                 b.derivation == Derivation.WINDOW
                 and any(group_graph.has_edge(p, gid) for p in boundaries.values())
             )
         )
     )
+
+
+def _needs_joined_rows(
+    bucket: GroupBucket, filtering: frozenset[str], boundaries: dict[str, str]
+) -> bool:
+    """An aggregate over rows of two joined rowsets, or of one under a WHERE
+    reading another (`sum(r.v1) by *` under `t.w0 is null`): its rows exist
+    only on the join. Without one, each side filters its own rows."""
+    read = bucket.populations & frozenset(boundaries)
+    return bucket.derivation != Derivation.WINDOW and (
+        len(read) >= 2 or bool(filtering - read)
+    )
+
+
+def _filtering_rowsets(
+    read: set[str],
+    conds: list[str],
+    buckets: dict[str, GroupBucket],
+    rowsets: frozenset[str],
+) -> frozenset[str]:
+    """The joined rowsets the WHERE reads: by column, or through an aggregate
+    over their rows."""
+    direct = {_rowset_of(a) for a in read}
+    return rowsets & frozenset(direct.union(*(buckets[g].populations for g in conds)))
 
 
 def _reads_joined_keys_alone(
@@ -191,8 +206,9 @@ def host_joined_rows(
     joined_conds = [
         g for g in conds if len(buckets[g].populations & frozenset(boundaries)) >= 2
     ]
-    barriers = _barriers(group_graph, buckets, boundaries, joined_conds)
-    if not any(buckets[g].derivation != Derivation.WINDOW for g in barriers):
+    filtering = _filtering_rowsets(read, conds, buckets, frozenset(boundaries))
+    barriers = _barriers(group_graph, buckets, boundaries)
+    if not any(_needs_joined_rows(buckets[g], filtering, boundaries) for g in barriers):
         return None
     grain = frozenset().union(
         *(buckets[g].grain_components for g in boundaries.values())

@@ -1350,7 +1350,7 @@ READ_ONCE = [
         "with t as select tag, tree_form, max(height) as w0, sum(height) as w1;\n"
         "select r.tag, r.city, t.w0, sum(t.w1) as p0, count(r.city) as p1 union "
         "join r.tag = t.tag where t.tree_form = 'zz' having p1 != 8;",
-        3,
+        2,
         [],
     ),
     (

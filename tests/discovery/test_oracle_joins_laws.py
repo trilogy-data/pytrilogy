@@ -573,6 +573,11 @@ FOUND_SEEDS: list[int] = [
     98142,
     17783,
     157098,
+    30310,
+    64433,
+    99424,
+    18018,
+    50292,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
