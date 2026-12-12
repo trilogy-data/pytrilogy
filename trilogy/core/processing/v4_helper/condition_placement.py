@@ -74,7 +74,7 @@ from .functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,
 )
-from .joined_rows import is_joined_rows
+from .joined_rows import is_joined_rows, is_padded_rows
 from .keyspace import lineage_reads
 from .models import (
     ConceptAttrs,
@@ -2612,7 +2612,16 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     nested_ids = scope.nested_ids
     row_inputs = {c.address for c in atom.row_arguments}
     host = next((gid for gid in buckets if is_joined_rows(gid)), None)
-    if host is not None and row_inputs <= scope.reachable_input(host):
+    # a presence probe reads its side's own key, which joined rows read
+    # through the padded join coalesce away (`Rowsets.presence_probe_reads_own_side`)
+    probe_lost = any(is_presence_probe(a) for a in row_inputs) and any(
+        is_padded_rows(gid) for gid in buckets
+    )
+    if (
+        host is not None
+        and row_inputs <= scope.reachable_input(host)
+        and not probe_lost
+    ):
         return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)
     candidates += _entity_peels_beside_row_stream(

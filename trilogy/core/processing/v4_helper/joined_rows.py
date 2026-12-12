@@ -32,6 +32,10 @@ def is_joined_rows(gid: str) -> bool:
     return f":{HOST_PREFIX}" in gid
 
 
+def is_padded_rows(gid: str) -> bool:
+    return f":{PADDED_PREFIX}" in gid
+
+
 def _rowset_of(address: str) -> str:
     return address.rpartition(".")[0]
 

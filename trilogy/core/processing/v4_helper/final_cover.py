@@ -601,9 +601,13 @@ def _rowset_columns_off_own_rows(
     host = next((gid for gid in groups if is_joined_rows(gid)), None)
     if host is not None:
         boundaries |= {a: host for a in exposed[host] if a in boundaries}
-        if host in per_group and _grouped_off_host(
+        grouped = _grouped_off_host(
             host, per_group, attrs, columns, relations, group_graph
-        ):
+        )
+        if host in per_group and grouped is not None:
+            # its rows passed the WHERE: a column it shows comes off it, any
+            # other off its own rowset
+            own |= {a: grouped for a in exposed[grouped] if a in columns}
             return _host_columns_off_own_rows(per_group, host, own, columns)
     padded = bool(environment.domain_graph.padded_members())
     apart = {
@@ -642,15 +646,19 @@ def _grouped_off_host(
     columns: set[str],
     relations: Sequence[frozenset[str]],
     group_graph: nx.DiGraph,
-) -> bool:
+) -> str | None:
     """A contributor grouping the host's rows by every shown column holds
     the select's rows, past the WHERE: the host adds none."""
-    return any(
-        attrs[gid].derivation in GROUPING_DERIVATIONS
-        and host in nx.ancestors(group_graph, gid)
-        and columns <= _with_mates(attrs[gid].grain_components, relations)
-        for gid in per_group
-        if gid != host
+    return next(
+        (
+            gid
+            for gid in sorted(per_group)
+            if gid != host
+            and attrs[gid].derivation in GROUPING_DERIVATIONS
+            and host in nx.ancestors(group_graph, gid)
+            and columns <= _with_mates(attrs[gid].grain_components, relations)
+        ),
+        None,
     )
 
 

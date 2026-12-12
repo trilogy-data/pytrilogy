@@ -586,6 +586,10 @@ FOUND_SEEDS: list[int] = [
     3180,
     106033,
     167410,
+    # 0.3.576: FINAL reads the host's columns off the WHERE-filtered grouping
+    101979,
+    # 0.3.576: a presence probe stays off joined rows read through padding
+    75790,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
