@@ -13,6 +13,7 @@ row of ``Y`` when ``X`` is unique on the key and ``Y``'s key is anchored on
   pairs ``X`` with: a row holding ``X`` has ``Y.key = X.key``; a row without
   ``X`` takes ``W.key``, which no ``X`` row has, or the join would have paired.
 
+An INNER join every ``C`` row matches (``matched_left``) reads as the LEFT.
 ``C`` must read only non-key columns off ``X`` (its own read of ``X.key`` is
 NULL where the join misses), and ``Y`` must not group.
 """
@@ -147,7 +148,10 @@ class ReuseParentLookup(OptimizationRule):
     def _reuse(self, cte: CTE, join: Join | UnnestJoin) -> bool:
         if not (
             isinstance(join, Join)
-            and join.join_type == JoinType.LEFT_OUTER
+            and (
+                join.join_type == JoinType.LEFT_OUTER
+                or (join.join_type == JoinType.INNER and join.matched_left)
+            )
             and _plain(join)
             and len(join.pairs or []) == 1
         ):

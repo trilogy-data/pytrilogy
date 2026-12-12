@@ -383,3 +383,71 @@ query '''select 1 as inv_id, 5 as qty''';
         nullable_concepts=[],
     )
     assert shelf_status.address in [c.address for c in qds.nullable_concepts]
+
+
+def _keyed(env, name: str, *columns: str) -> QueryDatasource:
+    ds = env.datasources[name]
+    concepts = [env.concepts[c] for c in columns]
+    return QueryDatasource(
+        input_concepts=concepts,
+        output_concepts=concepts,
+        datasources=[ds],
+        grain=BuildGrain(components={concepts[0].address}),
+        joins=[],
+        source_map={c.address: {ds} for c in concepts},
+    )
+
+
+def _full(left: QueryDatasource, right: QueryDatasource, key) -> Join:
+    return Join(
+        left=left,
+        right=right,
+        join_type=JoinType.FULL,
+        concepts=[],
+        pairs=[ConceptPair(left=key, right=key, node=left)],
+    )
+
+
+def test_a_key_every_side_of_a_full_join_holds_is_not_nullable():
+    env, _ = parse("""
+key customer_id int;
+property customer_id.label string;
+property customer_id.tier string;
+key region_id int;
+
+datasource labels (customer_id:customer_id, label:label)
+grain (customer_id)
+query '''select 1 as customer_id, 'a' as label''';
+
+datasource tiers (customer_id:customer_id, tier:tier)
+grain (customer_id)
+query '''select 2 as customer_id, 'b' as tier''';
+
+datasource regions (region_id:region_id)
+grain (region_id)
+query '''select 1 as region_id''';
+""")
+    env = env.materialize_for_select()
+    customer_id = env.concepts["customer_id"]
+    labels = _keyed(env, "labels", "customer_id", "label")
+    tiers = _keyed(env, "tiers", "customer_id", "tier")
+    regions = _keyed(env, "regions", "region_id")
+    source_map = {
+        customer_id.address: {labels, tiers},
+        "local.label": {labels},
+        "local.tier": {tiers},
+    }
+    assert find_nullable_concepts(
+        source_map=source_map,
+        datasources=[labels, tiers],
+        joins=[_full(labels, tiers, customer_id)],
+    ) == ["local.label", "local.tier"]
+    # a full-joined side without the key leaves rows no holder is on
+    assert customer_id.address in find_nullable_concepts(
+        source_map={**source_map, "local.region_id": {regions}},
+        datasources=[labels, tiers, regions],
+        joins=[
+            _full(labels, tiers, customer_id),
+            _full(tiers, regions, customer_id),
+        ],
+    )

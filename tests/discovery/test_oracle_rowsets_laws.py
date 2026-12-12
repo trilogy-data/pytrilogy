@@ -402,11 +402,10 @@ FOUND_SEEDS: list[int] = [
     *(4394, 8574, 9747, 13499, 13593, 16129, 17959, 19359, 19402),
     *(28839, 31807, 32567, 37020, 43144, 44603),
     *(73053, 86962),
+    # two merged copies of a CTE joined its base twice (on main)
+    1210,
 ]
-# each fails on main too: 1210 is the `windows` seed it wraps
-OPEN: dict[tuple[int, str], str | None] = {
-    **{(1210, m): "Ambiguous reference" for m in MODELS},
-}
+OPEN: dict[tuple[int, str], str | None] = {}
 
 
 def cases():

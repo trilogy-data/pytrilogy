@@ -19,6 +19,7 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     UnionCTE,
     UnnestJoin,
+    _fold_rejoined_base,
 )
 from trilogy.dialect.base import BaseDialect
 
@@ -1052,3 +1053,31 @@ def test_a_union_reads_its_own_source_map():
     rendered = dialect.safe_get_cte_value(union, key)  # type: ignore[arg-type]
     q = dialect.QUOTE_CHARACTER
     assert rendered == f"{q}arm{q}.{q}{key.safe_address}{q}"
+
+
+def test_fold_rejoined_base_moves_its_pairs_onto_the_join_bringing_the_other_side():
+    key = _key_concept("k")
+    a, b = (_query_cte(n, key) for n in "ab")
+    to_b = Join(
+        right=b,
+        join_type=JoinType.INNER,
+        pairs=[ConceptPair(left=key, right=key, node=a)],
+    )
+    rejoin = Join(
+        right=a,
+        join_type=JoinType.INNER,
+        pairs=[ConceptPair(left=key, right=key, node=b)],
+    )
+    assert _fold_rejoined_base([to_b, rejoin], "a") == [to_b]
+    assert len(to_b.pairs) == 1
+
+
+def test_fold_rejoined_base_keeps_a_rejoin_no_other_join_can_carry():
+    key = _key_concept("k")
+    a, c = _query_cte("a", key), _query_cte("c", key)
+    rejoin = Join(
+        right=a,
+        join_type=JoinType.INNER,
+        pairs=[ConceptPair(left=key, right=key, node=c)],
+    )
+    assert _fold_rejoined_base([rejoin], "a") == [rejoin]

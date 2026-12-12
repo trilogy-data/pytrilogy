@@ -27,7 +27,6 @@ from trilogy.core.optimizations import (
     SimplifyNullSafeJoins,
     StripRedundantNotNull,
     UnionDimPushdown,
-    UpgradeOuterFromKeySetEquivalence,
     optimization_log,
 )
 from trilogy.core.optimizations.atom_contract import (
@@ -312,9 +311,6 @@ class _Phase:
     reason: str = ""
 
 
-JOIN_UPGRADES = ("upgrade_outer_key_set_equivalence",)
-
-
 def _pushdown(c: _PlanContext) -> OptimizationRule:
     return PredicatePushdown(having_alias=c.having_alias)
 
@@ -403,32 +399,9 @@ _PHASES: tuple[_Phase, ...] = (
         ),
     ),
     _Phase(
-        "upgrade_outer_key_set_equivalence",
-        lambda o: o.upgrade_outer_key_set_equivalence,
-        lambda c: UpgradeOuterFromKeySetEquivalence(domain_graph=c.domain_graph),
-        depends_on=("predicate_pushdown.remove",),
-        reason=(
-            "needs upstream filters in their final position so the "
-            "accumulated-filter signatures on each side are stable"
-        ),
-    ),
-    _Phase(
-        "inline_datasource.after_join_upgrades",
-        lambda o: o.datasource_inlining and o.upgrade_outer_key_set_equivalence,
-        lambda c: InlineDatasource(raw_scope_only=True),
-        depends_on=JOIN_UPGRADES,
-        refires_after=JOIN_UPGRADES,
-        reason=(
-            "a raw() scan folds only where every result row carries one "
-            "of its rows, which the initial pass has to read off "
-            "provisional outer joins; retry once join types are final"
-        ),
-    ),
-    _Phase(
         "push_filtered_count_into_join",
         lambda o: o.push_filtered_count_into_join,
         lambda c: PushFilteredCountIntoJoin(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "runs after join types settle; a sole filtered COUNT over a "
             "left-joined side can move its filter into the join predicate"
@@ -438,7 +411,6 @@ _PHASES: tuple[_Phase, ...] = (
         "push_filtered_aggregate_input",
         lambda o: o.push_filtered_aggregate_input,
         lambda c: PushFilteredAggregateInput(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "runs after consumers settle; filtered aggregate input can "
             "move before grouping when all consumers reject empty groups"
@@ -448,7 +420,6 @@ _PHASES: tuple[_Phase, ...] = (
         "simplify_null_safe_joins",
         lambda o: o.simplify_null_safe_joins,
         lambda c: SimplifyNullSafeJoins(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "join types and CTE nullability are settled, so redundant "
             "null-safe join keys can be downgraded to ="
@@ -470,7 +441,6 @@ _PHASES: tuple[_Phase, ...] = (
         "drop_identity_group",
         lambda o: o.drop_identity_group,
         lambda c: DropIdentityGroup(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "a GROUP BY a plan-time outer join required is a no-op DISTINCT "
             "once the joins are upgraded, so it runs after join types settle"
@@ -480,7 +450,6 @@ _PHASES: tuple[_Phase, ...] = (
         "reuse_parent_lookup",
         lambda o: o.reuse_parent_lookup,
         lambda c: ReuseParentLookup(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "it reads join types and the holder's grouping, so it runs "
             "once both are settled and before output pruning hides the "
@@ -491,7 +460,6 @@ _PHASES: tuple[_Phase, ...] = (
         "fold_existence_into_aggregate",
         lambda o: o.fold_existence_into_aggregate,
         lambda c: FoldExistenceIntoAggregate(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "it reads settled INNER joins and the aggregate's final "
             "WHERE, and runs before output pruning hides the dimension "
@@ -502,7 +470,6 @@ _PHASES: tuple[_Phase, ...] = (
         "merge_twin_scans",
         lambda o: o.merge_twin_scans,
         lambda c: MergeTwinScans(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "pushdown has moved every WHERE onto its scan, so two scans of "
             "one table under one condition read the same rows; runs before "
@@ -518,7 +485,7 @@ _PHASES: tuple[_Phase, ...] = (
         "push_semi_join_into_aggregate",
         lambda o: o.push_semi_join_into_aggregate,
         lambda c: PushSemiJoinIntoAggregate(),
-        depends_on=("hide_unused_concepts", *JOIN_UPGRADES),
+        depends_on=("hide_unused_concepts",),
         reason=(
             "the mirror is only sound for a settled INNER join, and it "
             "reads the feeder's visible outputs, so it runs after join "
@@ -528,9 +495,8 @@ _PHASES: tuple[_Phase, ...] = (
     ),
     _Phase(
         "prune_preserved_join_keys",
-        lambda o: o.upgrade_outer_key_set_equivalence,
+        lambda o: o.prune_preserved_join_keys,
         lambda c: PrunePreservedJoinKeys(),
-        depends_on=JOIN_UPGRADES,
         reason=(
             "a narrowed outer join preserves a side the planner had to "
             "coalesce, so it runs once join types are final, and before the "
@@ -541,10 +507,9 @@ _PHASES: tuple[_Phase, ...] = (
         "order_inner_joins_first",
         lambda o: o.order_inner_joins_first,
         lambda c: OrderInnerJoinsFirst(),
-        depends_on=JOIN_UPGRADES,
         reason=(
-            "runs last so join types are final (INNER<->OUTER upgrades have "
-            "settled) before INNER joins are bubbled ahead of LEFT joins"
+            "runs last, once every other phase has settled the joins, so INNER "
+            "joins are bubbled ahead of LEFT joins"
         ),
     ),
 )

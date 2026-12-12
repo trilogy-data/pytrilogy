@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, TypeVar, cast
 
 from trilogy.constants import CONFIG, MagicConstants, Rendering, logger
-from trilogy.core.address_inputs import collect_source_addresses
+from trilogy.core.address_inputs import collect_source_addresses, provider_cte
 from trilogy.core.enums import (
     AddressType,
     ComparisonOperator,
@@ -36,6 +36,7 @@ from trilogy.core.models.datasource import (
     UpdateKeys,
 )
 from trilogy.core.models.environment import Environment
+from trilogy.core.models.execute import CTE
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,
@@ -973,8 +974,36 @@ class Executor:
         ``generator.compile_statement`` stays side-effect free for the paths
         that only render SQL (``generate_sql``, `show`, metadata)."""
         with span("compile", Operation.COMPILE):
+            self._read_input_values(query)
             self._prepare_query_sources(query)
             return self.generator.compile_statement(query)
+
+    def _read_input_values(self, query: ProcessedQuery) -> None:
+        """Read the distinct values a joined source supplies a source's inputs
+        with, where the source cannot be called per row in the query itself
+        (a program, or a table function without ``LATERAL``): it is then
+        called once per value."""
+        for cte in query.ctes:
+            if not isinstance(cte, CTE) or cte.input_provider is None:
+                continue
+            address = cte.source_address
+            if not isinstance(address, Address) or self.generator.calls_laterally(
+                address
+            ):
+                continue
+            provider = cte.input_provider
+            if self.generator.REQUIRES_SOURCE_PREPARATION and isinstance(
+                provider.datasource.address, Address
+            ):
+                self.generator.prepare_sources([provider.datasource.address], self)
+            sql = self.generator.render_cte(
+                provider_cte(provider, f"{cte.name}_inputs")
+            ).statement
+            result = self.execute_raw_sql(sql)
+            column_for = {c.safe_address: column for column, c in provider.columns}
+            keys = result.keys()
+            names = [column_for[key] for key in keys]
+            cte.input_values = [dict(zip(names, row)) for row in result.fetchall()]
 
     @execute_query.register
     def _(self, query: ProcessedQuery) -> ResultProtocol | None:

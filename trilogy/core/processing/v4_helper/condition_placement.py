@@ -602,6 +602,21 @@ def _window_over_rows(gid: str, scope: "_PlacementScope") -> bool:
     return all(_numbers_rows(concepts.get(a)) for a in bucket.primary_members)
 
 
+def _ranks_past_coalesced_key(
+    gid: str, row_inputs: set[str], scope: "_PlacementScope"
+) -> bool:
+    """A window over an aggregate's groups under `union`, the atom on the
+    coalesced join key: the key exists only past the merge, which the window
+    reads, so the atom is its input filter (2553)."""
+    bucket = scope.buckets[gid]
+    return (
+        bucket.derivation == Derivation.WINDOW
+        and bool(row_inputs & scope.scoped_join_member_addresses)
+        and _coalescing_scope(scope)
+        and not row_inputs <= _partitions(bucket, scope.environment)
+    )
+
+
 def _numbers_rows(concept: BuildConcept | None) -> bool:
     lineage = concept.lineage if concept is not None else None
     return isinstance(
@@ -2049,6 +2064,21 @@ def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | No
     }
 
 
+def _superset_side_own_columns(row_inputs: set[str], scope: "_PlacementScope") -> bool:
+    """An atom over a `subset join` superset side's own columns: filtering
+    that side's rows is filtering the joined rows, which never pad it."""
+    names = _rowset_names(row_inputs, scope)
+    if len(names) != 1 or None in names or _coalescing_scope(scope):
+        return False
+    supersets = {a for _, a in scope.environment.domain_graph.statement_subset_pairs()}
+    sides = _rowset_join_keys(names, scope.environment)
+    return (
+        bool(sides)
+        and sides <= supersets
+        and not row_inputs & (supersets | scope.scoped_join_member_addresses)
+    )
+
+
 def _rowset_join_keys(
     names: set[str | None], environment: BuildEnvironment
 ) -> set[str]:
@@ -2645,11 +2675,15 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
     reads_pin = scope.reads_pin(row_inputs)
     producers = _producer_groups(row_inputs, buckets, scope.group_outputs)
+    superset_own = _superset_side_own_columns(row_inputs, scope)
     active_relation_hosts = {
         gid
         for gid in candidates
-        if _group_in_active_relation(gid, scope, reads_pin, producers)
-        or scope.rowset_boundary_deferred(gid)
+        if not (superset_own and buckets_derivation(buckets, gid) == Derivation.ROWSET)
+        and (
+            _group_in_active_relation(gid, scope, reads_pin, producers)
+            or scope.rowset_boundary_deferred(gid)
+        )
     }
     # A flagged NON-rowset host (a FINAL contributor that is one side
     # of an active preserving relation, such as the aligns read-back's
@@ -2698,7 +2732,10 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
         row_windows = frozenset(
-            g for g in relation_candidates if _window_over_rows(g, scope)
+            g
+            for g in relation_candidates
+            if _window_over_rows(g, scope)
+            or _ranks_past_coalesced_key(g, row_inputs, scope)
         )
         # a presence probe reads one side's padding past a barrier (4920, 50292)
         probes = any(is_presence_probe(a) for a in row_inputs)

@@ -620,6 +620,90 @@ def test_a_program_input_renders_by_name():
     assert Renderer().to_string(datasource).endswith("#cities`(region);")
 
 
+REGIONS_MODEL = """
+key label string;
+datasource regions (region, label)
+grain (region)
+query '''
+select 'USBEL' as region, 'belfast' as label
+union all select 'USBOS', 'boston'
+union all select 'USNYC', 'nyc'
+''';
+"""
+
+
+def regions_executor() -> Executor:
+    executor = input_executor()
+    executor.parse_text(REGIONS_MODEL)
+    return executor
+
+
+@pytest.mark.parametrize(
+    "where, expected",
+    [
+        ("", [("belfast", "USBEL"), ("boston", "USBOS"), ("nyc", "USNYC")]),
+        ("where label != 'nyc'", [("belfast", "USBEL"), ("boston", "USBOS")]),
+        ("where label = 'none'", []),
+    ],
+)
+def test_a_joined_source_supplies_a_program_input(where: str, expected: list):
+    rows = regions_executor().execute_text(
+        f"{where} select label, city order by label asc;"
+    )[-1]
+    assert rows.fetchall() == expected
+
+
+def test_supplied_program_inputs_are_called_once_each():
+    from trilogy.core.address_inputs import collect_source_addresses
+
+    executor = regions_executor()
+    [query] = executor.parse_text("where label != 'nyc' select label, city;")
+    executor._read_input_values(query)
+    calls = sorted(
+        a.static_args for a in collect_source_addresses(query.ctes) if a.type.is_program
+    )
+    assert calls == [("USBEL",), ("USBOS",)]
+
+
+def test_a_filter_beyond_the_supplying_source_limits_the_program_runs():
+    from trilogy.core.address_inputs import collect_source_addresses
+
+    executor = regions_executor()
+    executor.parse_text("""
+key tier string;
+datasource tiers (label, tier)
+grain (label)
+query '''
+select 'belfast' as label, 'small' as tier
+union all select 'boston', 'big'
+union all select 'nyc', 'big'
+''';
+""")
+    text = "where tier = 'small' select tier, label, city;"
+    [query] = executor.parse_text(text)
+    executor._read_input_values(query)
+    calls = [
+        a.static_args for a in collect_source_addresses(query.ctes) if a.type.is_program
+    ]
+    assert calls == [("USBEL",)]
+    assert [r.label for r in executor.execute_text(text)[-1].fetchall()] == ["belfast"]
+
+
+def test_supplied_program_inputs_have_sql_only_once_read():
+    from trilogy.core.address_inputs import MissingSourceArgumentException
+
+    with pytest.raises(MissingSourceArgumentException, match="read when the query"):
+        regions_executor().generate_sql("select label, city;")
+
+
+def test_validation_skips_reading_a_program_with_inputs():
+    from trilogy.core.validation.environment import validate_environment
+
+    executor = input_executor()
+    [result] = validate_environment(executor.environment, exec=executor)
+    assert (result.ran, result.result) == (False, None)
+
+
 def test_a_parameter_reaches_a_program():
     executor = python_source_executor()
     executor.environment.set_parameters(region="USBEL")

@@ -405,12 +405,12 @@ FOUND_SEEDS = [
     115231, 124103, 126365, 136364, 154543, 179898,
     # open until 0.3.558: one set address, two sets
     10318, 16181, 51466, 54409, 58098, 66427, 67809, 78937, 95045,
+    # open until two merged copies of a CTE stopped joining its base twice
+    1210,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
-    (1210, "base"): "Ambiguous reference to table",
-    (1210, "summary"): "Ambiguous reference to table",
     (28981, "base"): "keyless join",
     (28981, "summary"): "keyless join",
     (34305, "base"): None,

@@ -3,9 +3,8 @@
 `output_concepts` is what readers read off a group; its node renders a little
 more and a little less: the required grain its readers ask (each edge asks
 only what it can carry, `join_plan.carryable`), its row identity, the
-relation members a scan computes, and never a value a twin read through
-(`final_cover.unrendered`). The FINAL add passes read this
-instead of built nodes. See `docs/join_axis_audit_2026_10.md` §7.
+relation members a scan computes. The FINAL add passes read this instead of
+built nodes. See `docs/join_axis_audit_2026_10.md` §7.
 """
 
 from collections import defaultdict
@@ -16,7 +15,7 @@ from trilogy.core.models.build_environment import BuildEnvironment
 
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edge_kind
-from .final_cover import _single_valued, coalescing_mates, exposes, unrendered
+from .final_cover import _single_valued, coalescing_mates, exposes
 from .group_graph import read_row_parents
 from .join_plan import (
     _determined,
@@ -34,14 +33,12 @@ def renders(
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
 ) -> dict[str, frozenset[str]]:
-    dropped = unrendered(group_graph, group_edges, attrs, environment)
     asked: dict[str, set[str]] = defaultdict(set)
     for group in attrs.values():
         for contract in group.input_contracts:
             asked[contract.parent_group_id] |= contract.required_grain
     return {
         gid: _renders(group_graph, group_edges, attrs, gid, asked[gid], environment)
-        - dropped.get(gid, frozenset())
         for gid in attrs
         if gid != FINAL_NODE_ID
     }

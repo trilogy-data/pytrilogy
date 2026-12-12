@@ -320,211 +320,173 @@ def _source_concepts_via_graph(
     properties a chosen scan reads off its own rows when it binds them
     (`_carry_scalars`); they never steer which scans are chosen.
     """
-    orig_concepts = list(concepts)
-    sourceable_condition_atoms = (
-        _sourceable_condition_atoms(conditions, g.scope.datasources)
-        if conditions
-        else []
-    )
-    concept_attempts = [orig_concepts]
-    if sourceable_condition_atoms:
-        # Bring the filter columns into the graph so they surface as parent
-        # outputs; when deferring (below) the WHERE is reapplied once at the
-        # merge instead of being pushed into each subselect.
-        augmented = unique(
-            orig_concepts
-            + _condition_source_concepts(sourceable_condition_atoms, environment),
-            "address",
-        )
-        if {c.address for c in augmented} != {c.address for c in orig_concepts}:
-            concept_attempts.append(augmented)
     search_attempts = [SearchCriteria.FULL_ONLY]
     if accept_partial:
         search_attempts.append(SearchCriteria.PARTIAL_UNSCOPED)
         search_attempts.append(SearchCriteria.PARTIAL_INCLUDING_SCOPED)
-    for attempt_concepts in concept_attempts:
-        # Only defer when this is the primary pruning pass. The partial-datasource
-        # path uses filter_conditions and must still push per-source WHEREs.
-        defer_conditions_to_merge = (
-            filter_conditions is None
-            and conditions is not None
-            and _conditions_can_be_sourced_by_components(
-                conditions, g.scope.datasources
-            )
+    # Only defer when this is the primary pruning pass. The partial-datasource
+    # path uses filter_conditions and must still push per-source WHEREs.
+    defer_conditions_to_merge = (
+        filter_conditions is None
+        and conditions is not None
+        and _conditions_can_be_sourced_by_components(conditions, g.scope.datasources)
+    )
+    select_conditions = (
+        filter_conditions if filter_conditions is not None else conditions
+    )
+    pruned: ReferenceGraph | None = None
+    sub_nodes: dict[str, list[str]] = {}
+    for attempt in search_attempts:
+        pruned = create_pruned_concept_graph(
+            g,
+            concepts,
+            criteria=attempt,
+            environment=environment,
+            conditions=conditions,
+            datasources=list(g.scope.datasources),
+            depth=depth,
+            allow_intersection=allow_intersection,
         )
-        select_conditions = (
-            filter_conditions if filter_conditions is not None else conditions
-        )
-        pruned: ReferenceGraph | None = None
-        sub_nodes: dict[str, list[str]] = {}
-        for attempt in search_attempts:
-            pruned = create_pruned_concept_graph(
-                g,
-                attempt_concepts,
-                criteria=attempt,
-                environment=environment,
-                conditions=conditions,
-                datasources=list(g.scope.datasources),
-                depth=depth,
-                allow_intersection=allow_intersection,
-            )
-            if not pruned:
-                continue
-            sub_nodes = resolve_subgraphs(
-                pruned,
-                relevant=attempt_concepts,
-                criteria=attempt,
-                conditions=select_conditions,
-                depth=depth,
-                excluding=environment.span_scope.declined,
-            )
-            break
         if not pruned:
             continue
-        scans = _carry_scalars(
-            {
-                k: subgraph_concepts(subgraph, environment, attempt_concepts)
-                for k, subgraph in sub_nodes.items()
-            },
+        sub_nodes = resolve_subgraphs(
             pruned,
-            scalars,
+            relevant=concepts,
+            criteria=attempt,
+            conditions=select_conditions,
+            depth=depth,
+            excluding=environment.span_scope.declined,
         )
-        scalar_addresses = {c.address for c in scalars}
-        carried = [
-            c for scan in scans.values() for c in scan if c.address in scalar_addresses
-        ]
-        # On the augmented attempt the concept set was widened with filter-only
-        # columns; the originally requested concepts still define grain so a
-        # finer source gets regrouped instead of fanning the request out.
-        requested_concepts = (
-            orig_concepts + carried if attempt_concepts is not orig_concepts else None
+        break
+    if not pruned:
+        return NO_SCANS
+    scans = _carry_scalars(
+        {
+            k: subgraph_concepts(subgraph, environment, concepts)
+            for k, subgraph in sub_nodes.items()
+        },
+        pruned,
+        scalars,
+    )
+    candidates = [
+        create_select_node_candidate(
+            k,
+            scan,
+            g=pruned,
+            environment=environment,
+            depth=depth,
+            conditions=select_conditions,
         )
-        candidates = [
+        for k, scan in scans.items()
+    ]
+    covering_candidates = [
+        candidate
+        for candidate in candidates
+        if _candidate_satisfies_request(candidate, concepts, select_conditions)
+    ]
+    if covering_candidates:
+        best = min(
+            covering_candidates,
+            key=lambda c: (
+                c.group_source_count,
+                len(c.node.usable_outputs),
+                str(c.node),
+            ),
+        )
+        node = finalize_select_node(
+            best,
+            environment=environment,
+            depth=depth,
+        )
+        return SourcedScans([node], PlannedPairs({id(node): frozenset({"scan"})}, {}))
+    if conditions and len(sub_nodes) > 1:
+        trial = [
             create_select_node_candidate(
                 k,
                 scan,
                 g=pruned,
                 environment=environment,
                 depth=depth,
-                conditions=select_conditions,
+                conditions=None,
             )
             for k, scan in scans.items()
         ]
-        covering_candidates = [
-            candidate
-            for candidate in candidates
-            if _candidate_satisfies_request(candidate, orig_concepts, select_conditions)
-        ]
-        if covering_candidates:
-            best = min(
-                covering_candidates,
-                key=lambda c: (
-                    c.group_source_count,
-                    len(c.node.usable_outputs),
-                    str(c.node),
-                ),
+        # Only defer for a flat star: every source must be a single ungrouped
+        # scan, so the merge can apply the WHERE across the joined rowset.
+        safe = all(t.group_source_count == 0 and not t.force_group for t in trial)
+        if defer_conditions_to_merge and safe:
+            logger.info(
+                f"{padding(depth)}{LOGGER_PREFIX} conditions sourceable by "
+                f"components; deferring WHERE to merge across {len(sub_nodes)} "
+                "sources rather than pushing into each subselect"
             )
-            node = finalize_select_node(
-                best,
-                environment=environment,
-                depth=depth,
-                requested_concepts=requested_concepts,
-            )
-            return SourcedScans(
-                [node], PlannedPairs({id(node): frozenset({"scan"})}, {})
-            )
-        if conditions and len(sub_nodes) > 1:
-            trial = [
-                create_select_node_candidate(
-                    k,
-                    scan,
-                    g=pruned,
-                    environment=environment,
-                    depth=depth,
-                    conditions=None,
-                )
-                for k, scan in scans.items()
+            candidates = trial
+        else:
+            defer_conditions_to_merge = False
+            grouped_candidates = [
+                filtered
+                for filtered, unfiltered in zip(candidates, trial, strict=True)
+                if unfiltered.group_source_count > 0 or unfiltered.force_group
             ]
-            # Only defer for a flat star: every source must be a single ungrouped
-            # scan, so the merge can apply the WHERE across the joined rowset.
-            safe = all(t.group_source_count == 0 and not t.force_group for t in trial)
-            if defer_conditions_to_merge and safe:
-                logger.info(
-                    f"{padding(depth)}{LOGGER_PREFIX} conditions sourceable by "
-                    f"components; deferring WHERE to merge across {len(sub_nodes)} "
-                    "sources rather than pushing into each subselect"
-                )
-                candidates = trial
-            else:
-                defer_conditions_to_merge = False
-                grouped_candidates = [
-                    filtered
-                    for filtered, unfiltered in zip(candidates, trial, strict=True)
-                    if unfiltered.group_source_count > 0 or unfiltered.force_group
-                ]
-                if grouped_candidates:
-                    mixed = [
-                        (
-                            unfiltered
-                            if unfiltered.group_source_count == 0
-                            and not unfiltered.force_group
-                            else filtered
-                        )
-                        for filtered, unfiltered in zip(candidates, trial, strict=True)
-                    ]
-                    pushed = _condition_atoms_applied_by_candidates(grouped_candidates)
-                    remaining = combine_condition_atoms(
-                        [
-                            atom
-                            for atom in decompose_condition(conditions.conditional)
-                            if atom not in pushed
-                        ]
+            if grouped_candidates:
+                mixed = [
+                    (
+                        unfiltered
+                        if unfiltered.group_source_count == 0
+                        and not unfiltered.force_group
+                        else filtered
                     )
-                    if remaining and _condition_can_apply_after_node_merge(
-                        [c.node for c in mixed], remaining
-                    ):
-                        logger.info(
-                            f"{padding(depth)}{LOGGER_PREFIX} progressively routing WHERE; "
-                            "grouped sources keep applicable atoms and flat sources defer "
-                            "remaining atoms to the merge"
-                        )
-                        candidates = mixed
-        if select_conditions and not _candidates_route_conditions(
-            candidates, select_conditions
-        ):
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} candidates cannot route WHERE "
-                f"{select_conditions}; trying next concept set"
-            )
-            continue
-        group_source_count = sum(c.group_source_count for c in candidates)
-        grouped_condition_deferred = any(
-            c.force_group and c.conditions_deferred for c in candidates
+                    for filtered, unfiltered in zip(candidates, trial, strict=True)
+                ]
+                pushed = _condition_atoms_applied_by_candidates(grouped_candidates)
+                remaining = combine_condition_atoms(
+                    [
+                        atom
+                        for atom in decompose_condition(conditions.conditional)
+                        if atom not in pushed
+                    ]
+                )
+                if remaining and _condition_can_apply_after_node_merge(
+                    [c.node for c in mixed], remaining
+                ):
+                    logger.info(
+                        f"{padding(depth)}{LOGGER_PREFIX} progressively routing WHERE; "
+                        "grouped sources keep applicable atoms and flat sources defer "
+                        "remaining atoms to the merge"
+                    )
+                    candidates = mixed
+    if select_conditions and not _candidates_route_conditions(
+        candidates, select_conditions
+    ):
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} candidates cannot route WHERE "
+            f"{select_conditions}; trying next concept set"
         )
-        defer_group = (
-            len(candidates) > 1
-            and group_source_count == 1
-            and grouped_condition_deferred
+        return NO_SCANS
+    group_source_count = sum(c.group_source_count for c in candidates)
+    grouped_condition_deferred = any(
+        c.force_group and c.conditions_deferred for c in candidates
+    )
+    defer_group = (
+        len(candidates) > 1 and group_source_count == 1 and grouped_condition_deferred
+    )
+    if len(candidates) > 1 and group_source_count > 1:
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} keeping source groups before merge; "
+            f"{group_source_count} grouped source branches would be joined."
         )
-        if len(candidates) > 1 and group_source_count > 1:
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} keeping source groups before merge; "
-                f"{group_source_count} grouped source branches would be joined."
-            )
-        built = {
-            ds: finalize_select_node(
-                candidate,
-                environment=environment,
-                depth=depth,
-                defer_group=defer_group,
-                requested_concepts=requested_concepts,
-            )
-            for ds, candidate in zip(scans, candidates, strict=True)
-        }
-        return SourcedScans(
-            list(built.values()), _graph_join_plan(pruned, built, environment)
+    built = {
+        ds: finalize_select_node(
+            candidate,
+            environment=environment,
+            depth=depth,
+            defer_group=defer_group,
         )
-    return NO_SCANS
+        for ds, candidate in zip(scans, candidates, strict=True)
+    }
+    return SourcedScans(
+        list(built.values()), _graph_join_plan(pruned, built, environment)
+    )
 
 
 def _carry_scalars(

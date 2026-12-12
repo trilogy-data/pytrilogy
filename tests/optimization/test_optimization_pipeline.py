@@ -20,7 +20,7 @@ FLAGS = {
     "push_filtered_aggregate_input",
     "push_filtered_count_into_join",
     "push_semi_join_into_aggregate",
-    "upgrade_outer_key_set_equivalence",
+    "prune_preserved_join_keys",
     "simplify_null_safe_joins",
     "strip_redundant_not_null",
     "drop_identity_group",
@@ -139,19 +139,15 @@ def test_pipeline_merges_group_by_once_before_pushdown():
     ]
 
 
-def test_pipeline_orders_inner_joins_last_after_join_type_upgrades():
+def test_pipeline_orders_inner_joins_last():
     with _optimization_flags(
-        upgrade_outer_key_set_equivalence=True,
+        prune_preserved_join_keys=True,
         order_inner_joins_first=True,
     ):
         plan = build_optimization_rule_plan()
 
     names = [phase.name for phase in plan]
     assert names[-2:] == ["prune_preserved_join_keys", "order_inner_joins_first"]
-    by_name = {phase.name: phase for phase in plan}
-    assert by_name["order_inner_joins_first"].depends_on == (
-        "upgrade_outer_key_set_equivalence",
-    )
 
 
 def test_pipeline_omits_inner_join_ordering_when_disabled():

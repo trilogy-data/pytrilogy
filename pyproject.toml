@@ -24,6 +24,7 @@ markers = [
     "gcp_credentials: marks tests as needing Google Cloud credentials (ADC for BigQuery, GOOGLE_HMAC_* for GCS); skipped when TRILOGY_SKIP_GCP_CREDENTIAL_TESTS is set",
     "v4_parity: discovery planner correctness cases (local_scripts/v4_evals)",
     "cloud_live: marks tests as hitting a real trilogy-cloud API and triggering real job runs (env vars TRILOGY_CLOUD_TOKEN + TRILOGY_CLOUD_API)",
+    "public_models_live: marks tests as reading the live public models bucket (egress we pay for); CI runs them in one matrix cell",
 ]
 
 [tool.coverage.run]

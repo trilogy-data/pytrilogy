@@ -6,8 +6,8 @@ directional narrowing collapses on a key the drop touched. The worry was that
 `_complete_values` judges the superset side IN ISOLATION, blind to chain
 drops.
 
-Why these cells PASS (the invariant, verified here as row-identity against
-the fully un-optimized plan): every producer of a chain-earlier dropping join
+Why these cells PASS (the invariant, pinned here by each cell's expected
+rows): every producer of a chain-earlier dropping join
 is either (a) proof-based — equivalence/completeness/narrowing proofs are
 self-contained and drop nothing on honest data; (b) declaration-trusted —
 lying declarations are author error, the ruled semantics; or (c) WHERE-based —
@@ -28,7 +28,6 @@ it and the merged-member cell keeps its preserving FULL rows.
 import pytest
 
 from trilogy import Dialects
-from trilogy.constants import CONFIG
 from trilogy.parsing.parse_engine_v2 import clear_parse_cache
 
 # b complete for k; a and c are genuine-`~` subsets ({1,2} and {3}).
@@ -84,12 +83,8 @@ query '''select 1 kk, 1000 d union all select 2, 2000 union all select 3, 3000''
 merge k2 into k;
 """
 
-_JOIN_OPT_FLAGS = ("upgrade_outer_key_set_equivalence",)
 
-
-def _run(model: str, query: str, optimize: bool) -> list[tuple]:
-    for flag in _JOIN_OPT_FLAGS:
-        setattr(CONFIG.optimizations, flag, optimize)
+def _run(model: str, query: str) -> list[tuple]:
     clear_parse_cache()
     try:
         engine = Dialects.DUCK_DB.default_executor()
@@ -99,16 +94,11 @@ def _run(model: str, query: str, optimize: bool) -> list[tuple]:
         rows = [tuple(r) for r in engine.execute_raw_sql(sql).fetchall()]
         return sorted(rows, key=lambda r: tuple((x is None, x) for x in r))
     finally:
-        for flag in _JOIN_OPT_FLAGS:
-            setattr(CONFIG.optimizations, flag, True)
         clear_parse_cache()
 
 
 def _assert_cell(model: str, query: str, expected: list[tuple]) -> None:
-    optimized = _run(model, query, optimize=True)
-    baseline = _run(model, query, optimize=False)
-    assert optimized == baseline, (optimized, baseline)
-    assert optimized == expected, optimized
+    assert _run(model, query) == expected
 
 
 CELLS = [

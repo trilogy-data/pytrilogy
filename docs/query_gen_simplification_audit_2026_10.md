@@ -226,10 +226,10 @@ Rowset assembly:
 - Condition placement: the ROWSET host deferral with a non-FINAL consumer,
   own-side keys by rowset identity, and the active-relation survival and
   FINAL routing of ROWSET hosts: q77 moves and 2 to 28 pins go red.
-- Optimizer: the unbound-rowset-rename, subset-anchor-boundary and
-  aggregate-arg re-exposure fold vetoes in `collapse_single_parent`; the
-  rowset-definition-boundary completeness and lineage transfer in
-  `value_set_join_upgrade`: 1 to 20 row pins each.
+- Optimizer: the unbound-rowset-rename and aggregate-arg re-exposure fold
+  vetoes in `collapse_single_parent`: 1 to 20 row pins each. (The
+  subset-anchor-boundary veto and `value_set_join_upgrade` were deleted in
+  seam 92.)
 - `resolve_rowset` obligations: subset-source and owned-span partial stamps,
   presence-probe and derived outer-relation member materialization,
   undemanded pseudonym handles, the multiselect align grain, coalesced
@@ -254,8 +254,13 @@ narrowings, 256 after the sixth, measured from 324 once the null-group
 matrix joined the suite, 101 after the seventh, from 255, 53 after the
 eighth, 46 after the ninth and 35 after the tenth, measured from 40; the eleventh deleted the nine proof branches of the rule the planner already owns, moving no firing; over the whole suite, laws included, its CTE
 rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin premise, 8 closed,
-9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 1 and the rest of 2 remain, and
-hold nearly all of the estimated lines. Seam 1 was re-measured: its blocker is the ranked owner
+9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
+`UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
+all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
+reads the holder's built node. Seams 96 to 98 took the election down to
+its holders (lookups a fact of the group, relation-only a span rule), the
+slice down to the witness's `~`, and nine set terms a new census found
+idle; four clauses remain, each with a named row or plan. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -440,6 +445,8 @@ election, not the padded fallback.
      rendered plan: twin groups over one filter chain (`keyset_equiv`), a
      recursion seed, a parent every join keeps (`joined_complete`), and
      conditions the optimizer itself pushed. These remain seam 2's open half.
+     (Closed in seam 92: the planner proves the last 5 statements and the
+     rule is deleted.)
 
    **Second slice (landed): the planner proves subset completeness.** A
    firing census (`local_scripts/sql_ab/upgrade_census_plugin.py`, proof
@@ -6828,6 +6835,644 @@ election, not the padded fallback.
         `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
         newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
         1210) are bad on `main` too.
+      - Fuzzer: 540/540.
+
+90. **Source search marks a holder's re-scan; the merge reads holder rows,
+    not bindings (landed; seam 1's thirty-sixth slice, the redesign's
+    sixth).**
+    - **The premise.** Seam 89's merge extended a span its group reads where
+      a side read the holder's stamp or bound the span whole. The second
+      test is a fact about how a side was sourced, read at resolve time off
+      its partial marks. Seam 89 named the next cut as source search reading
+      the holder's node, so that a re-scan is the holder's rows by
+      construction.
+    - **Census** (`tests/core/processing`, `tests/engine`,
+      `tests/generators`; 4,451 tests). The whole-binding test decides 62
+      merges in 9 tests. Each is a scan of the holder's table
+      (`customers`, `customer_cities`) or a merge, or a GROUP_TO group's
+      node, built over one: the row stream beside a membership probe, the
+      relation region's `customers` beside the rowset handle, the twin
+      domains' aircraft. 56 other merges read a span no side holds, and
+      hold it.
+    - **The rule.** Source search marks every scan it plans under a scope
+      reading a holder span, where the scan binds that span whole
+      (`source_planning._stamp_holder_rescans`,
+      `StrategyNode.holder_rescans`). A merge reads its sides' holder rows
+      (`holder_rows`: `region_reads` and the marks under each side).
+      `_whole_bindings` is gone. The select cache is keyed on the read spans
+      too, as a cached merge's scans are shared with each copy of it.
+    - **Measured, not landed: the mark as a region stamp.** Stamping the
+      re-scan's `region_spans` (so `region_reads` finds it) is row-green, but
+      the stamp reaches the resolved sources' `region_spans` and the readers
+      above the row stream. One suite plan moves wider:
+      `test_rowset_pairs_on_the_declared_join_only`'s `subset join ...
+      where status is null` types an INNER as a FULL and another as a LEFT
+      (same CTE and join counts). So a re-scan holds the holder's rows only
+      for the merge joining it, and the mark is that merge's alone.
+    - **Measured, not landed: region reads off built nodes.** The builder
+      asks the group graph which domains a group reads
+      (`_group_region_reads`), where seam 88 reads holders off built nodes.
+      Over the census tests the node's answer is a superset (568 asks in 39
+      tests differ, every one a lone source's stamp or a reader of one).
+      Read off the node inside the build: rows green. Read off it at FINAL
+      too: 6 row failures (`test_the_row_stream_holds_a_region_its_where_scan_also_reads`,
+      `test_where_over_the_value_null_group_aggregate_keeps_padding_apart`).
+      And `_may_cover` asks the same before anything is built (the FINAL
+      cover's prediction, `_merge_sides`), so the walk cannot go: predicted
+      and built answers must agree.
+    - **Re-ablated after seam 89, each term alone** (the census tests, then
+      the dimension-chain and extension-row laws for any that pass):
+
+      | term | failures |
+      |---|---|
+      | `_whole_bindings` (before this seam) | 5 |
+      | `_declined_partials` | 6 |
+      | `carries` as plain membership | 9 |
+      | `_side_facts`' held set empty | 21 |
+      | `filtered_beside` | 9 |
+      | `fed_gate` | 3 |
+      | `_absent_witness_spans` | 0, then 8 in the laws (7 unflown-tail seeds, `test_a_witness_own_partial_binding_pads_its_region`) |
+      | `_slice_scope` | 2 |
+      | `solid_groups` | 25 |
+      | `ExtentOwnership.lookups` | 3 |
+      | the election's `relation_only` | 1 |
+      | `_unextended_join` | 54 |
+
+      No carrier is free. The census tests alone are not a gate for one:
+      `_absent_witness_spans` passes them all and fails the laws.
+    - **What is left of seam 1.** The merge now reads one thing, the holder
+      rows its sides carry. The group's half (`SpanScope.held` and `reads`)
+      is still decided before any side exists, for source search's
+      promotion and the rowset boundary's handover. The next cut is giving
+      source search the holder's node as a candidate source, so that the
+      mark is the node rather than a test on a fresh scan.
+    - **Gate.**
+      - Suite: 61,683 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests).
+      - Suite capture against `main` (`-n 2`): 56 keys moved, all known
+        noise: grain-check column order (the validation and fixed-value
+        lifecycle laws), `test_unbuilt_sources`' server port, the GCS
+        cache-bust name, `test_cli_consistency`, `test_ingest`,
+        `test_config`, `gcat`'s environment, the BigQuery temp table, the
+        Rust binary, and `test_validate_fix_types` (7 statements under
+        xdist, 8 alone on both sides). No plan moved.
+      - Corpus (204 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 7 still bad (`joins` 96, 812, 2553, `rowsets`
+        1210) are bad on `main` too.
+      - Fuzzer: 540/540.
+
+91. **Harvest: six seam-1 clauses dead by construction after seam 90
+    (landed; seam 1's thirty-seventh slice).**
+    - **The premise.** Seam 90 moved the merge onto holder rows, which come
+      from source search's marks. Several clauses written for the older
+      merge (which read bindings and partial marks) may now restate what
+      the marks already decide. Seam 90's own table re-ablated only the
+      carriers it named. This seam ablates every clause in the five seam-1
+      files that tests a span, region or holder.
+    - **Sweep.** 38 clauses in `region_domains.py`, `extent_ownership.py`,
+      `strategy_builder.py`, `join_resolution.py`, `merge_node.py` and
+      `SpanScope`, each ablated alone over the census tests
+      (`tests/core/processing`, `tests/engine`, `tests/generators`; 4,452
+      tests). 19 pass. Each of those 19 was then captured alone over the 12
+      files that hold their plans, against `main`:
+
+      | clause | census | capture |
+      |---|---|---|
+      | `_unextended_join`'s dimension rule | 0 | 53 law failures |
+      | `merge_node`'s declined-preserved test | 0 | 170 plans move |
+      | `_region_domain`'s arm-blind test | 0 | 3 failures, 37 moves |
+      | `_apart_by` key test | 0 | 1 failure, 30 moves |
+      | `elect_extent_owners` exposing members | 0 | about 12 moves |
+      | `_bound_alike` span keys | 0 | 5 moves, each an INNER widened to a LEFT |
+      | `_is_region_rows_solid`'s solid test | 0 | 2 moves (test order) |
+      | the history fingerprint's `reads` | 0 | 0 (kept: a cache key) |
+      | the built-parent guard in `_group_span_scope` | 0 | 0 (kept: a guard) |
+      | the aggregate filter, relation-named, detach-label tests | 0 | 0 (kept: each states a correctness rule no test reaches) |
+      | **the six below** | 0 | 0 |
+      | the condition scan's region-span carry | 0 | 0 law failures, 9 plans move (below) |
+
+      All 19 together fail 50 dimension-chain and extension-row laws, so
+      each clause was judged alone and in the final set.
+    - **What landed.**
+      - `elect_extent_owners`: a holder's spans are its domains' spans.
+        The `& ownable` removed nothing on any census or law shape: a
+        domain's group lists its region's spans among its members, so they
+        are exposed and ownable.
+      - `solid_groups`: walks only row-stream parents. The domain-less ROOT
+        parent clause decided no plan once seam 90 marked holder re-scans.
+      - `_splits_for_region`: every rowset boundary splits. The
+        `not extent_spans` test decided no plan; `_pads_region`, which runs
+        beside it, settles whether one pads.
+      - `_region_domain`: its holders are the eligible ROOT buckets. The
+        `_holds_a_materialized_aggregate` filter is now read only by
+        `_pads_region`.
+      - `_counts_the_region_in_condition` is deleted. A WHERE's own
+        aggregate over the region (its docstring's `where count(customer_id)
+        by status = 1`) answered False there on every census and law shape.
+      - `_group_span_scope`: `reads` no longer subtracts the group's own
+        spans. `held` already subtracts them, and a group never reads a span
+        it owns.
+    - **Measured, not landed: the condition scan's region-span carry**
+      (`carry_region_spans`' second loop). With it gone, the whole suite and
+      every law pass, and the oracle A/B is unchanged. But 9 plans move. In
+      8 of them a window CTE drops a hidden key and its join drops a
+      redundant key. The ninth is the case the loop's docstring names:
+      `select name where undelivered is null` pairs the condition scan with
+      the domain on `1=1`, and returns no rows where `cat` (the orderless
+      customer) belongs. The materialization twins both return the wrong
+      rows, so the twin oracle passed. That shape is now pinned by rows
+      (`test_condition_over_an_absent_value_keeps_the_orderless_customer`).
+      The carry stays.
+    - **Measured, not landed: deleting `UpgradeOuterFromKeySetEquivalence`**
+      (seam 2's last optimizer rule, 896 lines). Over the whole suite the
+      rule fires 17 times. 8 of those are its own unit tests; the other 9
+      are 5 statements:
+      - filters seed 260615 (base and summary): twin key sets over one
+        filter chain, LEFT to INNER.
+      - joins seed 291: a rule-B rowset boundary, LEFT to INNER.
+      - compositions seed 185880 (summary): FULL to INNER. Without the
+        rule it renders coalesces.
+      - `test_sweep_joins_shapes` query40 and query44: rule B's narrow
+        veto.
+      - tpc_ds `test_where_clause_inputs`: no SQL move.
+
+      With the rule off, all 212 tests that touch those statements pass,
+      and each of the 5 renders one join wider (rows identical). On
+      query40 the planner's `_covered_keys` proves and narrows the r-to-t
+      join. The final INNER comes from the WHERE (`r.big`), which the
+      optimizer reads after the joins are reordered. Closing seam 2 needs
+      two planner proofs: a rule-B boundary under a union key with a
+      null-rejecting WHERE, and twin key sets over one filter chain.
+    - **What is left of seam 1.** Unchanged from seam 90. The group's half
+      (`SpanScope.held` and `reads`) is decided before any side exists. The
+      next cut is giving source search the holder's node as a candidate.
+      Every clause the sweep did not land is pinned above by a law, a plan
+      move or a correctness rule.
+    - **Gate.**
+      - Suite: 61,742 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`, roots normalized), 49 keys moved. Apart from
+        the condition-scan carry's 9 (reverted), all are known noise:
+        grain-check column order in the fixed-value lifecycle laws,
+        `test_unbuilt_sources`' port, `test_ingest`, `test_config`,
+        `test_cli_consistency`, `gcat`'s environment, the GCS cache-bust
+        name and the BigQuery temp table. After the revert, the three files
+        holding those 9 moved 0 of 486 statements.
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, seeds 0 to 3,000, both models): 0 statements changed, 0
+        newly wrong; the 6 still bad (`joins` 812, 2553, `rowsets` 1210)
+        are bad on `main` too.
+      - Fuzzer: 540/540.
+
+92. **Seam 2 closed: the planner proves the last key-set narrowings and
+    `UpgradeOuterFromKeySetEquivalence` is deleted (landed).**
+    - **The premise.** Seam 91 measured the rule at 17 firings over the
+      whole suite: 8 in its own unit tests, 9 over 5 statements, each
+      rendering one join wider without it (rows identical). Each statement
+      needs a fact the planner already holds when it types the join.
+    - **Five planner proofs** (`join_resolution.py`, `merge_node.py`):
+
+      | statement | what the rule read | what the planner now reads |
+      |---|---|---|
+      | filters 260615 (both models) | twin key sets over one filter chain, an OR gate | `_null_rejecting` reads through AND/OR (`_rejected_inputs`: an OR rejects what both arms reject, an AND what either does) |
+      | joins 291 (both models) | a rule-B rowset boundary, LEFT to INNER | `narrow_covered_joins`: a LEFT whose every pair node's key set is covered by the right side, where no earlier join padded that node, is INNER |
+      | `test_sweep_joins_shapes` query40, query44 | rule B's narrow veto after joins were reordered | the same pass, with a RIGHT over one pair node whose covered side the earlier joins preserve |
+      | compositions 185880 (summary) | a FULL between a summary table and its fact table | `_one_read`'s shared value set: a summary table whose aggregate is at exactly its grain, over arguments the fact rows bind completely, holds that fact table's groups (`_stores_groups_of`) |
+      | tpc_ds `test_where_clause_inputs` | none (no SQL move) | none |
+
+      The cover facts travel on the base `Join` as `covers` (node pairs,
+      planning only; not bound into the CTE join), built from the same
+      `_covered_sides` the walk's `_narrow_covered` reads.
+      `tests/test_planner_owned_key_set_narrowing.py` pins each statement by
+      join types and rows; every pin is red on `main` with the rule off.
+    - **What was deleted with it.**
+      - `value_set_join_upgrade.py` (896 lines) and its two unit test files.
+      - The `inline_datasource.after_join_upgrades` phase, a raw-only copy
+        of the general inline phase whose trigger was the rule.
+      - `collapse_single_parent`'s subset-anchor-boundary veto
+        (`destroys_subset_anchor_boundary`), which protected the rule's
+        `_rowset_definition_boundary` proof. Without it, a rowset projection
+        folds into its scan: 415 suite statements lose a CTE.
+      - `NullProvenance.padders` and `padding_sources`, read only by the
+        rule, and their 4 tests.
+      - The `upgrade_outer_key_set_equivalence` flag;
+        `prune_preserved_join_keys` gets its own flag, since it no longer
+        hangs off the rule's.
+      - `local_scripts/sql_ab/upgrade_census_plugin.py`. A general
+        `phase_census_plugin.py` replaces it: it records every optimizer
+        phase that changed a plan, per test.
+    - **Two optimizer rules read the planner's plans as they now come.**
+      - `ReuseParentLookup` drops a LEFT join to a lookup that another
+        parent already joined. A LEFT the cover proof narrows reads as an
+        INNER, and the rule skipped it, so `test_an_unflown_tail_adds_no_flight_values[150]`
+        joined `aircraft` back in. A join the cover narrows now records the
+        side it matched (`Join.matched_left`, already carried into the CTE),
+        and the rule reads a matched INNER as the LEFT it equals. It now
+        fires well beyond that statement.
+      - `merge_twin_scans` rebases a grouped scan onto an unfiltered twin
+        when every output is a table column or computed from them. With the
+        collapse veto gone, a rowset projection folds into its grouped scan
+        before the rule runs. Its outputs (`t.w0`) read the scan's own
+        aggregate (`_t_w0`), not a column, so 176 joins statements
+        read the table twice. `_group_reads` now accepts an output computed
+        from outputs it has already accepted
+        (`test_a_rowset_folded_into_a_grouped_scan_reads_its_twin_rows`).
+    - **Phase census.** Over the whole suite, every phase in `_PHASES` still
+      changes a plan somewhere (`phase_census_plugin.py`). The fewest are
+      `push_filtered_count_into_join` (8 tests), `reuse_parent_lookup`
+      (7 before the change above) and `join_hoist` (22). None is dead.
+    - **What is left of seam 2.** Nothing in the optimizer. Its one
+      Not-landed item above that stays is `scoped_partial_derived`, which
+      carries the Factory's author-time facts.
+    - **Gate.**
+      - Suite: 62,022 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 860 statements moved: 618 have fewer CTEs
+        and 288 fewer joins, and none has more of either. The rest is known
+        noise (column order, coalesce argument order).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 newly wrong, and `joins` 96 is fixed. Scans fell by 368,
+        joins by 181 and CTEs by 1,749, with no statement doing more work.
+        The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
+        `main` too.
+      - Fuzzer: 540/540.
+
+93. **Decision census: which clauses ever decide anything, and five
+    mechanisms that never do (landed).**
+    - **The premise.** Seams 86 to 92 each ablated a named set of clauses
+      and found that about half pass every gate. Hand-picking the set does
+      not scale to the 2,200 boolean decisions in the planner and
+      optimizer. A census can: count, over the whole suite, what each
+      clause actually decided.
+    - **The tool** (`local_scripts/sql_ab/decision_census_plugin.py`,
+      `decision_census.py`; README "Decision census"). The planner and
+      optimizer modules are rewritten as they are imported, so every
+      `and`/`or` operand, `if` test and function return is counted. The
+      report puts the counts back on the source. Run with `-p sqlcap`
+      against `main`, the instrumented suite moves no SQL.
+    - **Census** (`main` at 6300073, 62,022 tests, 4,012 sites, 2,201 once
+      type and None guards, defaults and trace switches are left out):
+
+      | finding | sites | evidence |
+      |---|---|---|
+      | operand reached and never deciding (`CONSTANT`) | 737 | exact |
+      | test with one outcome (`DEAD ARM`) | 640 (849 lines of `if` body) | exact |
+      | operand or test never evaluated (`UNREACHED`) | 127 | exact |
+      | predicate returning only falsy (`FIXED`) | 16 | exact |
+      | operand another operand agreed with (`RESTATED`) | 681 | first 25 evaluations a site |
+
+    - **Reading it.** The count is not the harvest. Each never-deciding
+      clause is one of four kinds, and only two can be removed on a suite's
+      evidence:
+
+      | kind | example | verdict |
+      |---|---|---|
+      | a proof or enabler that never fires | `UnionDimPushdown`'s plain entry point | ablate and gate: losing it can only lose a narrower plan, which the capture shows |
+      | an arm no caller can reach | `finalize_select_node`'s regroup | delete once the caller is gone |
+      | a veto that never vetoes | `_limited`, `_evaluated_at_a_grain`, `_inlined_anywhere`, `_drops_dedup_measure`, `_promotion_would_cycle`, `_filters_a_partial_derivation` | keep: a suite cannot show a guard is unneeded, and without it the failure is wrong rows |
+      | a fallback that never rescues | `gen_select_merge_node`'s covered-conditions retry, `full_join_lowering`'s `_validate` arms | keep, unless the failure without it is loud |
+
+      Most of the 737 are vetoes. That is the census's main result: what is
+      left in these modules is mostly guards, not restated proofs.
+    - **What landed** (each ablated, then gated together):
+
+      | mechanism | census | removed |
+      |---|---|---|
+      | `UnionDimPushdown`'s plain entry point (`_optimize_plain`, `_apply_plain`, `_coarsen_dead_fk_grain`, `_rendered_addrs`): move a shared dim into a pass-through under the union | `if not descriptors: return` always taken (470 calls); the rest ran only under its own unit tests | the entry point and its 5 unit tests; the union entry point already looks through a pass-through (`_expand_pass_through_consumers`) |
+      | source search's inner widened attempt (`_source_concepts_via_graph`): retry with the WHERE's columns added to the concept set | the widened attempt never produced a scan (99,567 searches) | the attempt loop, and with it `finalize_select_node`'s regroup-to-requested-grain branch (45 lines, 210,184 calls, never entered) and its `requested_concepts` parameter. `gen_select_merge_node`'s own widened retry, which does fire, stays |
+      | `final_cover.unrendered` and `_feeders`: what a group exposes but cannot render through a twin | returned `{}` in all 350,641 calls, in both readers (`renders`, `elect_cover`) | both functions. `_raise_if_output_unrendered` still fails the build loudly if a FINAL is ever handed a value it cannot render |
+      | `_feeds_only_aggregates` / `_arm_local` (`strategy_builder.py`): let a ROOT scan read a coalescing axis off one arm when only aggregates read it | false in all 636 calls, so `arm_local` was always `arms_delivered` | both functions, `_PlannedReads.readers` and the `readers` parameter that carried the unfolded plan to them |
+      | `strategy_builder._visible_addresses` | never entered, no caller | the function |
+
+    - **Measured, not landed.**
+      - `narrow_directional_join_types` and
+        `downgrade_directional_join_for_proofs` (`grain_utility.py`): the
+        narrowing branch was never taken in 23,400 calls over the suite,
+        and the suite and corpus are green without the pass. The oracle
+        A/B is not: `joins` 1042 and `spellings` 1312 each render an INNER
+        as an outer join without it (rows identical). The suite did not
+        hold the pass; `tests/core/processing/test_directional_join_narrowing.py`
+        now does, red with it removed. A census over the suite is evidence
+        about the suite: the oracle A/B stays a required gate for any
+        clause it clears.
+      - `_narrow_null_extending_joins` (`union_dim_pushdown.py`): its
+        LEFT/RIGHT to INNER arm never fired in the pipeline. Kept: it is
+        what makes stripping the consumer's dim join sound, and two
+        end-to-end tests pin the rows it protects.
+      - `select_merge_node`'s all-constant and single-abstract arms, and
+        `create_select_node_candidate`'s constant branch: reached only by
+        generator unit tests. Fallback sourcing; kept.
+      - Seam 1's next cut ("source search takes the holder's node as a
+        candidate source") was traced on `select customer_id, status where
+        up_name in ab_up`: the row-stream group re-scans `customers` beside
+        `orders` although its parent already holds `up_name`. Reading that
+        parent needs source search to accept a built node as a source,
+        which is a change to `SourcedScans`, not a clause. Not attempted
+        here.
+    - **Leads the census leaves** (never-deciding vetoes; none removed):
+      `join_hoist._parent_already_joins_dim` (29 calls),
+      `region_domains`' `reads_a_rollup` exclusion (509),
+      `_PlannedReads.regroups` (619), `full_join_lowering`'s shape checks.
+      Each needs its hazard reproduced or ruled out by construction, not a
+      suite.
+    - **Gate.**
+      - Suite: 62,017 passed (5 unit tests went with the plain entry
+        point), 17 failed on both sides (`main`'s credential-bound
+        BigQuery, Snowflake and GCS tests). Captured against `main`
+        (`-n 4`), 0 plans moved; the 91 keys that differ are the README's
+        known noise (`test_dashboard_served_from`, the CLI tests).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models, 36,000 queries): 0 statements with different SQL. The 6
+        still bad (`joins` 812, 2553, `rowsets` 1210) are bad on `main`
+        too. With the directional pass also removed the same run moved 2.
+      - Fuzzer: 540/540.
+
+94. **A row stream reads the holder's node, not a re-scan of its table
+    (landed; seam 1's thirty-seventh slice, the redesign's seventh).**
+    - **The premise.** Seam 90 marked a re-scan of a holder's table so the
+      merge joining it would not pad the span, and named the cut that
+      retires the mark: source search reads the holder's built node. Seam
+      93 traced it on `select customer_id, status where up_name in ab_up`
+      and found it is a change to what a source can be, not a clause.
+    - **Measured first: the mark alone, ablated** (`tests/core/processing`,
+      `tests/engine`, `tests/generators`; 4,440 tests). Four tests lose
+      rows, in two shapes: the row stream beside a membership probe
+      (`where up_name in ab_up`), and the row stream beside a gate
+      (`count(customer_id) by * > 2 and reason is null`). In both the
+      group's parent already holds the columns the re-scan fetches.
+    - **The rule.** A ROOT is handed its parents as holders
+      (`SourceRequest.holders`).
+      - Source search swaps a built node in for a scan
+        (`source_planning._read_holders`, `_holder_node`). The scan must be
+        unconditioned and bind whole a span the group reads. The node is
+        found under the holders, inside the region (`region_reads`,
+        `region_boundary`). It must show the stamped holder's rows once
+        each (`select_node_v2.row_chain`), at a grain the scan's keys hold,
+        and render every column the scan does, none partially.
+      - A ROOT re-asking, under a row WHERE, what a built holder ROOT
+        answered is a filter over the node that holds those rows
+        (`strategy_builder._holder_read`). The same read with no WHERE, and
+        a swap below a node that is not a merge, were written and never
+        ran in the suite or moved an oracle statement; both are left out. The existing twin search
+        matched requests exactly, so a reader differing only in its read
+        scope or its WHERE planned its own scans.
+      - A re-scan no built node stands in for is a side like any other: it
+        holds the span.
+    - **What that deleted.** `StrategyNode.holder_rescans` and its copy in
+      `with_marks`, `holder_rows`, `source_planning._stamp_holder_rescans`,
+      and the read spans in the select cache's key (`history.py`).
+      `joined_scope` reads `region_reads` alone. The mechanism is net
+      larger (two functions in, one mark out): the gain is plans, and that
+      a merge's scope is again a fact of the tree.
+    - **Plans** (suite capture against `main`). The three membership-probe
+      statements read `"cte_0"."up_name"` where they recomputed `UPPER`
+      over a second scan's column, at the same CTE and join counts. The
+      rowset-pairing plan seam 90 could only re-type
+      (`select customer_id, status, r.status subset join r.customer_id =
+      customer_id where status is null`) goes from 11 CTEs and 7 joins to 7
+      and 4, on both twins. Unpinned variants measured the same way: `where
+      status = 'delivered'` 9 CTEs and 7 joins to 7 and 4; `where label
+      like 'a%' or status = 'delivered'` 7 and 5 to 5 and 3. Rows equal
+      `main`'s. Pinned in `tests/core/processing/test_merge_joined_scope.py`.
+    - **Re-ablated after the change** (same 4,440 tests):
+
+      | clause | failures without it |
+      |---|---|
+      | `fed_gate` | 3 |
+      | `ExtentOwnership.lookups` | 3 |
+      | `_slice_scope` | 2 |
+      | `relation_only` | 1 |
+      | `_absent_witness_spans` | 0 here; seam 90 found 8 in the laws |
+
+      None is freed.
+    - **Measured, not landed.**
+      - The filtered twin for any ROOT, not only a holder's reader: all
+        rows hold, 5 plans move, 4 smaller and 2 larger (a statement can
+        hold both). A larger plan on a query `main` answers is a
+        regression, and nothing the planner knows at that point separates
+        the two, so the read is offered to holder readers only.
+      - The decision census re-run on `main` at 93a57bf: 725 `CONSTANT`,
+        628 `DEAD ARM`, 113 `UNREACHED`, 14 `FIXED`; 885 lines of `if`
+        body over 492 dead-arm sites, by inspection guards, raises and
+        fallbacks. Seam 93's reading stands: nothing more to harvest by
+        count.
+    - **What is left of seam 1.** The group's half of the scope
+      (`SpanScope.held`, `reads`, `declined`) is still read by source
+      search before any side exists, and the five clauses above each hold
+      rows. The next cut is not a clause either: a relation-only region
+      and a fed gate are both "this group's rows are not the holder's",
+      decided in two places.
+    - **Gate.** Run with seam 95; see there. Alone, seam 94 moved 0
+      statements in the oracle A/B and the corpus.
+
+95. **A key every side of a FULL join holds is not nullable (landed; a row
+    bug `main` had, found by seam 94's variants).**
+    - **The bug.** `with r as select customer_id, status; select
+      customer_id, status, r.status union join r.customer_id = customer_id
+      where status = 'in-transit';` dropped `(3, 'in-transit',
+      'in-transit')`: cat, who has no order. `where status = 'delivered'`
+      and `where status is null` ran the same plan and were right only
+      because cat's row is not in their answer.
+    - **The cause.** FINAL pairs the filtered rows back to the row stream
+      on `customer_id` and `order_id`. `order_id` is padded for cat, so the
+      pair must be null-safe, and `get_modifiers` makes it so only when a
+      solid key anchors the pair. `customer_id` is that key. But
+      `find_nullable_concepts` marked it nullable: every source of it is
+      padded by some FULL join, and the rule was "nullable if all its
+      sources are padded". The column is rendered coalesced over those
+      sources (`CTE.column_reads`), so it is NULL only on a row where all
+      of them are padded at once, and a union join of two sides that both
+      hold the key has no such row.
+    - **The rule** (`utility.can_lack_all`). Walking the joins left-deep,
+      a row can lack every holder of a column if the base holds none; an
+      INNER or RIGHT join to a holder ends that; a RIGHT or FULL join to a
+      non-holder starts it; a LEFT join changes nothing. A padded column
+      is nullable only where that is possible. A source whose own column
+      is nullable is no holder.
+    - **Plans.** The three union-join statements above keep their 12 CTEs
+      and 7 joins and now pair `order_id` null-safely; one join in them is
+      a FULL where it was a LEFT, which is what keeps cat. Two other
+      statements lose an `is not distinct from` for `=` on a key now
+      proven solid (`test_rollup_label_over_union_joined_rowsets`,
+      `test_union_join_aggregates_hold_the_authored_grain`).
+    - **Pins.** `test_union_join_keeps_the_orderless_customer_under_a_where`
+      (red on `main`), its subset-join twin, and
+      `test_a_key_every_side_of_a_full_join_holds_is_not_nullable`.
+    - **Gate** (seams 94 and 95 together).
+      - Suite: 62,024 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 221 statements moved and none has more
+        CTEs or joins; 2 have fewer of both. The rest read a solid key
+        where they read a coalesce, pair it with `=` where they paired it
+        null-safely, or narrow a FULL to a LEFT (the dimension-chain,
+        oracle-joins and validation laws, the tree-reporting dashboard).
+        One pin of exact join types moved with them
+        (`test_a_covered_right_beside_the_stream_holding_its_partners_joins_inner`:
+        the stream leads, the covered right still joins INNER, rows
+        unchanged).
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 newly wrong, 0 with more joins or scans, total scans,
+        joins and CTEs unchanged. 105 statements render differently
+        (`joins` 103, `rowsets` 2), all seam 95's: a join key read off one
+        solid side with `=` where it was a null-safe coalesce.
+      - Fuzzer: 540/540.
+      - Seam 94 alone: suite 62,021 passed, 17 failed on both sides
+        (`main`'s credential-bound BigQuery, Snowflake and GCS tests);
+        oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models): 0 statements with different SQL. The 6 still bad
+        (`joins` 812, 2553, `rowsets` 1210) are bad on `main` too.
+
+96. **The election names holders and nothing else (landed; seam 1's
+    thirty-eighth slice).**
+    - **The premise.** Seam 94 left five clauses each holding a row or a
+      plan, and called the next cut "not a clause". Two of the five sat in
+      the election without being elections: `ExtentOwnership.lookups` (a
+      per-group fact computed beside the holders) and `relation_only` (a
+      filter applied to each exposer in turn).
+    - **Lookups are a fact of the group.** A lookup (a ROOT group only
+      FINAL reads) makes no row of a completion-kept span it carries. Every
+      input of that is the group's own: its derivation, its successors, its
+      members, the keyspace. `strategy_builder._lookup_spans` reads them
+      where the group's scope is built (`_group_span_scope`), and
+      `_completion_lookups` and the `lookups` field are gone. The old rule
+      also intersected with the demanded spans; no statement in any gate
+      needed that.
+    - **Relation-only is a span rule.** A key a group carries only to pair
+      with a rowset handle was subtracted from each exposer's spans. It is
+      subtracted once from the spans the election runs over: the boundary's
+      body pads it and no group holds it. Seam 94's ablation of it was
+      traced to its row: `test_declared_join_beside_a_property_of_the_superset_key`
+      loses `('cat', 0)` because the OWN domain becomes a holder, the
+      rowset body stops padding, and a covered narrowing then INNERs the
+      join.
+    - **What that deleted.** `_completion_lookups`, `ExtentOwnership.lookups`,
+      the exposer loop and its early return. `elect_extent_owners` returns
+      `ExtentOwnership(holders=...)`: one field, one question.
+    - **Pins.** The two lookup tests in `test_completion_owner.py` read the
+      group's scope (`GroupScopes.unextending`) where they read the
+      election.
+
+97. **A slice leaves out the witness's `~` and nothing else (landed; seam
+    1's thirty-ninth slice).**
+    - **The premise.** A `group ... by` none of whose values exists on a
+      region reads a solid slice of a ROOT parent that pads its keys
+      (seams 59 to 61). The slice dropped two sets: the region's own spans
+      (`absent_spans`) and the `~` its witnesses bind
+      (`_absent_witness_spans`). Seam 94's table had `_slice_scope` at 2
+      failures, both its own unit tests, and the witness spans at 8 in the
+      laws.
+    - **Measured** against the extent laws (2,121 tests, green on `main`).
+      The slice off, the solid test off and the witness spans off each
+      fail the same 8 tests (7 seeds of
+      `test_an_unflown_tail_adds_no_flight_values` and
+      `test_a_witness_own_partial_binding_pads_its_region`). The slice
+      with the witness spans alone fails none, and moves 0 of the 2,071
+      captured law statements.
+    - **The rule.** `parent_for_consumer` asks `_absent_witness_spans`
+      only. The parent pads such a region by joining through a witness's
+      `~`; with that unextended the slice pads none of it, and naming the
+      region's own spans as well changed no slice in any gate.
+      `absent_spans` keeps its other reader: the group's own scope
+      (`_group_span_scope`).
+    - **Measured, not landed.** Two more terms of the solid test look
+      redundant and are not:
+
+      | variant (with the witness-only slice) | law rows | law statements moved | larger |
+      |---|---|---|---|
+      | without `- asked.scope.declined` | hold | 12 | 4 |
+      | without `_pads_keys` | hold | 18 | 15 (8 with more CTEs) |
+      | without both | hold | 55 over the suite | about 30 |
+
+      Each is a plan-size rule, not a row rule: without it a reader is
+      handed a slice where the shared parent would do. Kept.
+
+98. **A census of set terms; nine that never change a result (landed).**
+    - **The premise.** Seam 93's decision census counts booleans. The
+      extent code is mostly set algebra (`held | unextended`,
+      `spans & exposed - relation_only`), and seam 97's redundant term was
+      a union operand: nothing counted it.
+    - **The tool.** `local_scripts/sql_ab/set_term_census_plugin.py`
+      rewrites the planner's modules on import and counts, for every `|`,
+      `-`, `&` and augmented form evaluated on two sets, whether each side
+      changed the result. `set_term_census.py` prints the terms idle at
+      every evaluation. Over the suite: 1,542 sites reached, 120 idle
+      terms. It moves no SQL (the run it rode on diffed clean against
+      `main`).
+    - **Reading it.** As with the decision census, most idle terms are a
+      subtraction that never subtracts or a cap that never caps
+      (`& cap_gid` at five sites of `group_graph`, 1.4M evaluations): no
+      suite shows those unneeded. The ones taken are true by construction,
+      or restate a set the other operand already holds:
+
+      | site | term | why it is idle |
+      |---|---|---|
+      | `strategy_builder.absent_spans` | `& keyspace.in_play_spans` | a live region's spans are in play by definition |
+      | `strategy_builder.absent_spans` | `\| r.live_completes` | 1,389 evaluations, none added a span |
+      | `strategy_builder._lookup_spans` | `set(group.output_concepts) \|` | 935 evaluations; a ROOT's outputs are its members |
+      | `extent_ownership` holders | `spans &` | 3,992 evaluations; a domain's spans are the election's by construction, and none is relation-only |
+      | `region_domains._apart_by` | `\| present` | a closure holds its seed |
+      | `merge_node` gate cap | `gate_keys - {k in row_keys, not in gate_keys}` | removes only what is not there |
+      | `group_graph` capability (2 sites) | `region_join_keys &` | a carried span is a domain's span |
+      | `_elide_single_parent_passthrough` | `parent.region_spans \|` | 8,073 evaluations; the contract is the projection's |
+      | leaf holder stamp | `node.region_spans \|` | 218 evaluations; the node has none before the stamp |
+
+    - **Not taken.** `merge_node._join_proofs`'s `zero` (792 evaluations
+      with a non-empty set, none removing a proof) and the `cap_gid`
+      intersections are vetoes. `join_resolution`'s `grain | determined`
+      pairs are idle one way at one site and the other way at another.
+    - **The clauses left, as ablated on `main` before these seams** (`tests/core/processing`,
+      `tests/engine`, `tests/generators`):
+
+      | clause | failures without it | what it is |
+      |---|---|---|
+      | `fed_gate` | 3 | 1 row test; 2 where the planner raises (`_check_final_atoms_precede_aggregates`) |
+      | lookups (`_lookup_spans`) | 1 | a plan-size pin: one scan and one join more |
+      | `_slice_scope` | 2 here, 8 in the laws | rows |
+      | `relation_only` | 1 | rows (seam 96) |
+
+      Four clauses, each with a named row or plan. The fifth of seam 94's
+      table (`_absent_witness_spans`) is now the slice's whole input.
+    - **Also measured: oracle seed `joins` 812, bad on `main`.** Reduced to
+      `with r as select city, max(height) as v1 where height > 2; with t as
+      select city, tree_form, count(tree_id) as w0 where city = 'A';
+      select r.city, r.v1, t.tree_form, avg(t.w0) by r.city as p0 subset
+      join r.city = t.city where t.tree_form is null;`, which returns
+      `('A', 5, 'broadleaf', 1.0)`. The atom is placed on the aggregate's
+      input and not on FINAL; without `r.v1` it is placed on both. The
+      decision is `condition_placement._uncovered_exposing_output_contributor`.
+      Not fixed here.
+    - **What is left of seam 1.** The election is one field. The scope a
+      group is built under is `held`, `unextended` and `reads`, each read
+      off the group, its parents or the keyspace. What remains is the four
+      clauses above and the two plan-size terms of seam 97: rules with a
+      measured reason, not undecided ownership. The redesign's question
+      (who makes a region's rows) has one answer per span kind in
+      `docs/extent_ownership.md`.
+    - **Gate** (seams 96 to 98 together).
+      - Suite: 62,023 passed, 17 failed on both sides (`main`'s
+        credential-bound BigQuery, Snowflake and GCS tests). Captured
+        against `main` (`-n 4`), 0 plans moved; the keys that differ are
+        the README's known noise. Seams 96 and 97 alone gave the same
+        result. In the final run
+        `test_deadline_without_sigalrm_ends_a_plan_that_loops` (the
+        oracle runner's timer, no planner code) hung its worker and was
+        killed; it passes run alone.
+      - Corpus (208 statements): 0 moved.
+      - Oracle A/B against `main` (`first`, `spellings`, `joins`,
+        `rowsets`, `filters`, `compositions`, seeds 0 to 3,000, both
+        models, 36,000 queries, `--no-cache`): 0 statements with different
+        SQL. The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
+        `main` too.
       - Fuzzer: 540/540.
 
 ## Gate used

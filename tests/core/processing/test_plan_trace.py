@@ -246,6 +246,7 @@ _UNTRACED = {
     "MergeNode.depth": "planner context, not plan state",
     "QueryDatasource.source_map": "per-column routing; the tree's joins show it",
     "CTE.source_map": "per-column routing; the CTE's joins show it",
+    "CTE.input_values": "read when the query runs, after planning",
 }
 
 

@@ -4239,6 +4239,68 @@ class TestCloudSync:
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
 
+    def test_it_matches_on_the_paged_list_and_reads_only_its_own_job_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """The whole-job list carries every job's content; a sync needs it for
+        the jobs it updates and nothing else."""
+        root = self._repo(tmp_path, operation='"run"')
+        key = cloud_mod.discover_projects(root)[0].source_key
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/jobs",
+            [
+                _job_payload("job-1", "etl", source_key=key),
+                _job_payload("job-2", "other", source_key="elsewhere#x"),
+            ],
+        )
+        assert run_cloud("sync", str(root)).exit_code == 0
+        assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs")
+        assert logged_in.requests_for("GET", f"/v2/orgs/{logged_in.org}/jobs")
+        assert logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs/job-1")
+        assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs/job-2")
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
+
+    def test_it_follows_the_cursor_to_a_match_on_a_later_page(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self._repo(tmp_path, operation='"run"')
+        key = cloud_mod.discover_projects(root)[0].source_key
+        job = _job_payload("job-9", "etl", source_key=key)
+        logged_in.set_steps(
+            "GET",
+            f"/v2/orgs/{logged_in.org}/jobs",
+            [
+                {"items": [_job_payload("job-1", "a")], "next_cursor": "c1"},
+                {"items": [job], "next_cursor": None},
+            ],
+        )
+        logged_in.set("GET", f"/orgs/{logged_in.org}/jobs/job-9", job)
+        assert run_cloud("sync", str(root)).exit_code == 0
+        pages = [
+            c
+            for c in logged_in.calls
+            if c.method == "GET" and c.path == f"/v2/orgs/{logged_in.org}/jobs"
+        ]
+        assert [c.query.get("cursor") for c in pages] == [None, ["c1"]]
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-9")
+        assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
+
+    def test_an_api_without_the_paged_list_falls_back_to_the_whole_list(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self._repo(tmp_path, operation='"run"')
+        key = cloud_mod.discover_projects(root)[0].source_key
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/jobs",
+            [_job_payload("job-1", "etl", source_key=key)],
+        )
+        logged_in.fail("GET", f"/v2/orgs/{logged_in.org}/jobs", 404)
+        assert run_cloud("sync", str(root)).exit_code == 0
+        assert logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs")
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
+
     def test_a_declared_name_renames_the_job_it_already_deployed(
         self, logged_in, run_cloud, tmp_path
     ):

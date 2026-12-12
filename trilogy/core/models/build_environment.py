@@ -149,7 +149,7 @@ class SpanScope:
     # spans whose regions hold no row for this scope: nothing in the
     # statement demands them, (a group's) none of its grouping's values
     # exists on them (`absent_spans`), or FINAL joins the group onto rows
-    # already holding every member (`ExtentOwnership.lookups`), whoever
+    # already holding every member (`strategy_builder._lookup_spans`), whoever
     # holds their rows
     unextended: frozenset[str] = frozenset()
     # holder spans the group reads through a parent it is built from: a merge

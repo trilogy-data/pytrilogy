@@ -1,6 +1,5 @@
-"""``padding_sources`` names the sources whose own rows carry a join key as
-join-analysis padding; the optimizer's value-set upgrade reads it to tell
-shared padding (one source's rows arriving twice) from unrelated NULLs."""
+"""How join padding is attributed: to the spans whose extension rows it NULLs,
+and to the sides whose typing it decides."""
 
 from collections.abc import Collection
 from dataclasses import fields
@@ -32,10 +31,7 @@ from trilogy.core.processing.join_resolution import (
     preserved_sources,
     resolve_join_order_v2,
 )
-from trilogy.core.processing.null_provenance import (
-    padding_sources,
-    provenance,
-)
+from trilogy.core.processing.null_provenance import provenance
 
 KEY = "local.padded"
 
@@ -74,26 +70,6 @@ def _qds(
 
 def _identity(address: str) -> str:
     return address
-
-
-def testpadding_sources_ignores_leaf_and_unpadded():
-    assert padding_sources(_qds([KEY], []), {KEY}) == set()
-
-
-def testpadding_sources_reports_own_identifier():
-    padded = _qds([KEY], [KEY])
-    assert padding_sources(padded, {KEY}) == {padded.identifier}
-
-
-def testpadding_sources_walks_parents():
-    padded = _qds([KEY], [KEY])
-    consumer = _qds([KEY], [], parents=[padded])
-    assert padded.identifier in padding_sources(consumer, {KEY})
-
-
-def testpadding_sources_scoped_to_the_requested_key():
-    padded = _qds([KEY, "local.other"], ["local.other"])
-    assert padding_sources(padded, {KEY}) == set()
 
 
 _LEFT, _RIGHT, _AXIS = "ds~left", "ds~right", "c~local.order_id"

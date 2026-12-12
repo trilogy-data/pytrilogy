@@ -161,7 +161,53 @@ Re-measured after seam 89, every carrier still fails rows alone. Seam 87's
 `_side_facts` on the plan's half and seam 88's slice on `unextended` are
 row-green, but the suite capture moves 5 and 79 dimension-chain plans
 wider, so neither is landed.
+Seam 90 moved the whole-binding test into source search: a scan binding a
+span the group reads whole is marked as it is built
+(`StrategyNode.holder_rescans`), and the merge reads its sides' holder rows
+(`holder_rows`), not their bindings. `_whole_bindings` is gone. The mark is
+the merge's alone: stamped as a region (`region_spans`) it reaches the
+resolved sources' region reads, and a rowset-pairing plan types two joins
+wider. Re-ablated after seam 89 over 4,428 tests and the dimension-chain
+laws, no carrier is free (audit, seam 90): the harvest is done, and the
+group-graph region walk (`_group_region_reads`) stays because the cover
+predicts with it before anything is built.
+Seam 92 closed seam 2: `UpgradeOuterFromKeySetEquivalence` is deleted, the
+planner proves its narrowings (the 2.1 item below is history).
+Seam 93 counted what every boolean clause of the planner and optimizer
+decided over the suite (`local_scripts/sql_ab/decision_census_plugin.py`)
+and removed five mechanisms that decided nothing. Most never-deciding clauses
+left are vetoes, which a suite cannot clear: read the census before picking
+an ablation set, take a proof or an unreachable arm, not a guard, and hold
+it to the oracle A/B (a sixth, suite-dead, narrowed two sweep statements).
 A set of verdicts exists to stop them being re-opened.
+Seam 94 took seam 90's named cut: a ROOT reads the holder's built node
+where it would re-scan the holder's table. Source search swaps the node in
+for a scan binding a read span whole (`source_planning._read_holders`), and
+a ROOT re-asking what the holder answered under a row WHERE is the holder's
+node, filtered (`strategy_builder._holder_read`).
+`StrategyNode.holder_rescans`, `holder_rows` and the select cache's read-span
+key are gone: a merge extends a span only where a side reads the holder
+(`region_reads`). The rowset-pairing plans seam 90 could only re-type lose
+two CTEs and three joins. The group's half of the scope (`SpanScope.held`,
+`reads`) stays: source search still declines a span before any side exists.
+
+Seam 95 fixed a row bug seam 94's variants found on `main`: a filtered
+union join dropped the customer with no order. A padded column was called
+nullable when each of its sources was padded; it renders coalesced, so it
+is nullable only where a row can lack all of them at once
+(`utility.can_lack_all`). A union key both sides hold is solid, and anchors
+the null-safe pair on the padded key beside it (`get_modifiers`).
+
+Seams 96 to 98 finished the election: it returns holders and nothing else.
+A lookup's completion-kept spans are read off the group
+(`strategy_builder._lookup_spans`), a relation-only key leaves the spans the
+election runs over, and a solid slice leaves out only the `~` a witness
+binds (`_absent_witness_spans`). A set-term census
+(`local_scripts/sql_ab/set_term_census_plugin.py`) counts the operands of
+`|`, `-` and `&` that never change a result, which the decision census
+cannot see; nine were removed. Four clauses of the extent code are left,
+each pinned to a row or a plan size: `fed_gate`, `_lookup_spans`,
+`_slice_scope` and `relation_only`.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.

@@ -15,19 +15,8 @@ Safety constraints:
     on the container's FK already made inert.
   - All ``internal_ctes`` must be plain CTEs (nested UnionCTE not handled).
 
-Two entry points (``optimize`` dispatches on CTE kind):
-
-  - ``_optimize_union``: push the shared dim into the union's branches and
-    strip it from the direct consumers.
-
-  - ``_optimize_plain``: when a dedup / pure-projection pass-through sits
-    between the union and the dim-joining consumers, first move the shared dim
-    down into that pass-through. It then becomes a direct dim-joining consumer
-    of the union, and the union step pushes it the rest of the way. The plain
-    step taints its union parent(s) (resets ``complete``) so the union step
-    re-fires on the next driver loop. Move-only: requires ``strip_safe`` plus a
-    real filter, otherwise the dim would stay on the consumers and chain
-    nowhere.
+A dedup / pure-projection pass-through between the union and the dim-joining
+consumers is looked through (``_expand_pass_through_consumers``).
 
 Runs after ``PredicatePushdown`` so consumer WHEREs have settled at the
 consumer level, and before any rule that flattens / inlines the UnionCTE.
@@ -37,13 +26,12 @@ from collections.abc import Collection
 from dataclasses import dataclass, replace
 from typing import cast
 
-from trilogy.core.enums import Derivation, JoinType, SetOperator, SourceType
+from trilogy.core.enums import JoinType, SetOperator, SourceType
 from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
     BuildConceptArgs,
     BuildDatasource,
-    BuildGrain,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -381,49 +369,9 @@ class UnionDimPushdown(OptimizationRule):
     ) -> tuple[bool, MergedCTEMap | None]:
         if self.complete.get(cte.name):
             return False, None
-        if isinstance(cte, UnionCTE):
-            return self._optimize_union(cte, inverse_map)
-        return self._optimize_plain(cte, inverse_map)
-
-    def _optimize_plain(
-        self, cte: CTE, inverse_map: dict[str, list[CTE | UnionCTE]]
-    ) -> tuple[bool, MergedCTEMap | None]:
-        """Push a dim join shared by all of ``cte``'s consumers down into
-        ``cte`` (the shared parent), stripping it from each consumer.
-
-        Scoped to a ``cte`` that is a pass-through of a ``UnionCTE``: once the
-        dim lands on it, it is a direct dim-joining consumer of that union and
-        the next loop's ``_optimize_union`` pushes it into the branches. The
-        union parents are tainted so that re-fire happens (``optimize``
-        short-circuits on ``complete``).
-        """
-        self.complete[cte.name] = True
-        if not self._is_pass_through(cte):
+        if not isinstance(cte, UnionCTE):
             return False, None
-        union_parents = [p for p in cte.dependency_nodes() if isinstance(p, UnionCTE)]
-        if not union_parents:
-            return False, None
-        consumers_raw = inverse_map.get(cte.name, [])
-        consumers = [c for c in consumers_raw if isinstance(c, CTE)]
-        if not consumers or len(consumers) != len(consumers_raw):
-            return False, None
-        descriptors = self._find_shared_dims(cte, consumers)
-        if not descriptors:
-            return False, None
-        actions = False
-        for d in descriptors:
-            if self._apply_plain(cte, consumers, d):
-                actions = True
-                # `cte` now carries the dim join, so the union push must
-                # reconsider its parents.
-                for up in union_parents:
-                    self.complete[up.name] = False
-                self.log(
-                    f"Pushed dim {d.dim_qds.identifier} into shared parent "
-                    f"{cte.name}; stripped from {len(consumers)} consumer(s); "
-                    f"tainted union parent(s) {[u.name for u in union_parents]}"
-                )
-        return actions, None
+        return self._optimize_union(cte, inverse_map)
 
     def _optimize_union(
         self, cte: UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
@@ -723,119 +671,6 @@ class UnionDimPushdown(OptimizationRule):
                 ],
                 "name",
             )
-        return True
-
-    def _apply_plain(
-        self, target: CTE, consumers: list[CTE], d: _DimDescriptor
-    ) -> bool:
-        """Push the shared dim down into ``target`` (the consumers' common
-        parent) and strip it from each consumer. Move-only: requires
-        ``strip_safe`` and an actual filter, since a filter-less or
-        non-strippable dim would leave the join on the consumers, which
-        neither prunes nor chains into the union below ``target``.
-        """
-        if not d.strip_safe or not d.where_atoms:
-            return False
-        context = self._resolve_push_context(consumers, d, target)
-        if context is None:
-            return False
-        if not self._can_push_into_branch(target, d):
-            return False
-        if not self._push_into_branch(
-            target, context.dim_cte, d, context.source_consumer
-        ):
-            return False
-        for concept in d.dim_concepts:
-            append_new(target.output_columns, concept)
-        for consumer in consumers:
-            _narrow_null_extending_joins(
-                consumer, target.name, context.dim_cte.name, d.where_atoms
-            )
-            self._strip_from_consumer(consumer, context.dim_cte, d, target)
-        self._coarsen_dead_fk_grain(target, d, consumers)
-        return True
-
-    @staticmethod
-    def _rendered_addrs(cte: CTE) -> set[str]:
-        """Addresses ``cte`` actually emits/references: visible outputs, grain
-        (GROUP BY) keys, condition concepts, and join keys. Hidden output
-        columns that are not grain keys are not rendered."""
-        addrs = {
-            x.address
-            for x in cte.output_columns
-            if x.address not in cte.hidden_concepts
-        }
-        addrs |= set(cte.grain.components)
-        if cte.condition is not None:
-            addrs |= {x.address for x in cte.condition.concept_arguments}
-        for j in cte.joins or []:
-            for pair in (j.pairs or []) if isinstance(j, Join) else []:
-                addrs |= {pair.left.address, pair.right.address}
-        return addrs
-
-    def _coarsen_dead_fk_grain(
-        self, target: CTE, d: _DimDescriptor, consumers: list[CTE]
-    ) -> bool:
-        """After moving a dim into a pure-dedup ``target``, drop the FK from its
-        grain when the FK is now dead.
-
-        Once the dim join lives on ``target``, its FK was only there to reach
-        the dim; the coarser dim attribute exposed is what flows downstream,
-        and deduping at the finer FK grain emits redundant duplicate rows.
-        Drop the FK from ``target``'s grain/output when:
-
-          - ``target`` is a pure dedup (group-to-grain, no aggregate outputs),
-          - a coarser exposed dim attr (FK-functionally-determined) remains
-            on ``target``, and
-          - every consumer is itself a pure dedup that never renders the FK.
-
-        The consumers then collapse the removed multiplicity and nothing reads
-        the dropped key. The FK is usually still a visible output here
-        (``HideUnusedConcepts`` runs later), so the gate is downstream use, not
-        the hidden flag.
-        """
-        if not target.group_to_grain:
-            return False
-        if any(c.derivation == Derivation.AGGREGATE for c in target.output_columns):
-            return False
-        fk_addrs = set(d.fk_left_addrs)
-        droppable = fk_addrs & set(target.grain.components)
-        if not droppable:
-            return False
-        target_out = output_addresses(target)
-        exposed = ({c.address for c in d.dim_concepts} - fk_addrs) & target_out
-        if not exposed:
-            return False
-        for consumer in consumers:
-            if not (
-                consumer.group_to_grain
-                or consumer.source.source_type == SourceType.GROUP
-            ):
-                return False
-            if any(
-                c.derivation == Derivation.AGGREGATE for c in consumer.output_columns
-            ):
-                return False
-            if droppable & self._rendered_addrs(consumer):
-                return False
-
-        target.output_columns = assume_unique(
-            [x for x in target.output_columns if x.address not in droppable]
-        )
-        target.grain = BuildGrain(
-            components=output_addresses(target),
-            where_clause=target.grain.where_clause,
-        )
-        for addr in droppable:
-            target.source_map.pop(addr, None)
-            target.hidden_concepts.discard(addr)
-            for consumer in consumers:
-                consumer.source_map.pop(addr, None)
-                consumer.existence_source_map.pop(addr, None)
-        self.log(
-            f"Coarsened dead FK {sorted(droppable)} out of dedup {target.name}'s "
-            f"grain after pushing {d.dim_qds.identifier}"
-        )
         return True
 
     def _push_into_branch(

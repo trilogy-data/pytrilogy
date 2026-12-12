@@ -7,9 +7,6 @@ import tests.join_matrix.test_two_source_matrix as two_source
 from tests.engine.test_padded_null_pairing import TWO_REGIONS
 from tests.join_matrix.harness import make_engine, run_cell, write_models
 from trilogy import Dialects, Environment
-from trilogy.core.optimizations.value_set_join_upgrade import (
-    UpgradeOuterFromKeySetEquivalence,
-)
 
 ROWSETS = """
 key cust_id int;
@@ -21,15 +18,6 @@ union all select 12, 1, 2002''';
 rowset early <- where yr = 2001 select cust_id as k;
 rowset late <- where yr = 2002 select cust_id as k;
 """
-
-
-@pytest.fixture(autouse=True)
-def planner_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        UpgradeOuterFromKeySetEquivalence,
-        "optimize",
-        lambda self, cte, inverse_map: (False, None),
-    )
 
 
 def _joins_and_rows(model: str, query: str) -> tuple[list[str], list[tuple]]:
@@ -122,18 +110,6 @@ def test_a_null_group_on_one_side_is_no_value_of_the_domain(order_binding: str):
     assert (None, 20, None) in rows
 
 
-@pytest.mark.usefixtures("planner_only")
-@pytest.mark.parametrize("order_binding", ["?cust_id", "cust_id: ~?cust_id"])
-def test_the_optimizer_keeps_a_one_sided_null_group(
-    order_binding: str, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.undo()
-    _, rows = _joins_and_rows(
-        ONE_SIDED_NULL.format(order_binding=order_binding), TWIN_QUERY
-    )
-    assert (None, 20, None) in rows
-
-
 SHARED_DATES = """
 key date_id int;
 property date_id.year int;
@@ -148,10 +124,7 @@ query '''select 1 order_number, 2 date_id''';
 """
 
 
-def test_undated_sales_of_one_fact_keep_their_null_year(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.undo()
+def test_undated_sales_of_one_fact_keep_their_null_year():
     _, rows = _joins_and_rows(
         SHARED_DATES,
         "select year + 1 as y, count(ticket) as s, count(order_number) as w;",
@@ -223,10 +196,7 @@ merge w_year into s_year;
 """
 
 
-def test_a_merged_attribute_keeps_one_facts_undated_rows(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.undo()
+def test_a_merged_attribute_keeps_one_facts_undated_rows():
     _, rows = _joins_and_rows(
         MERGED_YEARS, "select s_year, count(ticket) as s, count(order_number) as w;"
     )
@@ -407,3 +377,33 @@ def test_a_union_join_member_read_off_its_lookup_is_covered():
         if '"memory"."item"' in line and "item_sk_99" in line
     )
     assert item.strip().startswith("INNER JOIN"), item
+
+
+TWO_SOURCES = """
+key ka int;
+key kb int;
+property ka.va int;
+property kb.vb int;
+
+datasource dsa (a: ka, v: va) grain (ka) address dsa;
+datasource dsb (b: kb, v: vb) grain (kb) address dsb;
+"""
+
+
+def _sql(model: str, query: str) -> str:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(model)
+    return executor.generate_sql(query)[-1]
+
+
+@pytest.mark.parametrize("merge", ["merge kb into ka;", "merge equal ka = kb;"])
+def test_an_equal_merge_of_two_whole_scans_joins_inner(merge: str):
+    sql = _sql(TWO_SOURCES + merge, "select ka, sum(va) -> ta, sum(vb) -> tb;")
+    assert "FULL JOIN" not in sql
+    assert "INNER JOIN" in sql
+
+
+@pytest.mark.parametrize("merge", ["", "merge kb into ka;"])
+def test_a_union_join_keeps_both_sides(merge: str):
+    sql = _sql(TWO_SOURCES + merge, "select ka, va, vb union join ka = kb;")
+    assert "FULL JOIN" in sql

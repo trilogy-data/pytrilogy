@@ -2,8 +2,8 @@
 has no holder: its rows are the complete source's, so whatever pads it holds
 every member, and no group holds it (seam 87; seam 83 had each scan pad its
 own copy and every other group hold it). A lookup FINAL joins onto rows that
-already hold every member makes no row of it (`ExtentOwnership.lookups`, read
-as `SpanScope.unextended`) instead of completing its source."""
+already hold every member makes no row of it (`strategy_builder._lookup_spans`,
+read as `SpanScope.unextended`) instead of completing its source."""
 
 import random
 
@@ -36,13 +36,10 @@ def test_the_row_stream_an_aggregate_reads_pads_the_span_alone(monkeypatch):
     lookup FINAL joins onto them makes no row of it, and nothing holds it."""
     query = "select cust_id, note, sum(amount) as s;"
     info, _ = plan(NOTES, query)
-    ownership = info.group_attrs[FINAL_NODE_ID].extent_ownership
-    assert ownership is not None
-    (lookup,) = ownership.lookups
-    assert info.group_attrs[lookup].reason == RootReason.ENTITY
-    assert ownership.lookups[lookup] == {"local.cust_id"}
     scopes = group_scopes(monkeypatch)
     rows = fetch_rows(executor_for(NOTES), query)
+    (lookup,) = scopes.unextending("local.cust_id")
+    assert info.group_attrs[lookup].reason == RootReason.ENTITY
     assert scopes.seen and not _held_anywhere(scopes, "local.cust_id")
     assert sorted(rows, key=str) == [(1, "vip", 5), (2, None, 9), (3, None, 1)]
 
@@ -60,12 +57,13 @@ def test_a_lookup_beside_a_source_makes_no_row_of_the_span(
         executor_for(NOTES), "where sum(amount) by cust_id > 4 select note;"
     )
     assert sorted(rows, key=str) == [("vip",), (None,)]
-    ((ownership, graph, attrs),) = [e for e in spy.seen if e[0].lookups]
-    assert RootReason.ENTITY in {attrs[g].reason for g in ownership.lookups}
-    for lookup in ownership.lookups:
+    lookups = scopes.unextending(span)
+    assert lookups
+    graph, attrs = next((g, a) for _, g, a in spy.seen if lookups <= a.keys())
+    assert RootReason.ENTITY in {attrs[g].reason for g in lookups}
+    for lookup in lookups:
         assert attrs[lookup].derivation == Derivation.ROOT
         assert set(graph.successors(lookup)) == {FINAL_NODE_ID}
-        assert ownership.lookups[lookup] == {span}
     assert not _held_anywhere(scopes, span)
 
 

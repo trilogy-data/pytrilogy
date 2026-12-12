@@ -91,7 +91,6 @@ FLAGS = ["returned", "small"]
 
 RULES = [
     "strip_redundant_not_null",
-    "upgrade_outer_key_set_equivalence",
     "predicate_pushdown",
     "datasource_inlining",
     "merge_aggregate",
@@ -103,10 +102,9 @@ RULES = [
 
 # A shape each rule fires on, with the addressing it fires under, so its
 # ablation compares a plan it changed (`existence_fold_exact`,
-# `semi_join_exact`). `UpgradeOuterFromKeySetEquivalence` and
-# `DropIdentityGroup` fire on no shape of this model: the planner types its
-# joins (`test_subset_join_plan_time_completeness.py`), which leaves neither
-# a join to narrow nor a GROUP BY that narrowing made an identity.
+# `semi_join_exact`). `DropIdentityGroup` fires on no shape of this model:
+# the planner types its joins (`test_subset_join_plan_time_completeness.py`),
+# which leaves no GROUP BY that narrowing made an identity.
 FIRES = {
     FoldExistenceIntoAggregate: (
         SPLIT,

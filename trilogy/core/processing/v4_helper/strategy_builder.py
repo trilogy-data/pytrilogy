@@ -105,6 +105,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
@@ -119,6 +120,7 @@ from .concept_graph import (
 from .condition_injection import (
     ConditionSources,
     condition_row_args,
+    has_existence_args,
     inject_condition_at_node,
 )
 from .condition_placement import (
@@ -239,6 +241,50 @@ class RootRequest:
         ):
             return False
         return not _strict_leaf_subset_binds(node, set(self.outputs))
+
+
+def _holder_read(
+    request: RootRequest,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    root_requests: dict[str, RootRequest],
+    built: dict[str, StrategyNode],
+    environment: BuildEnvironment,
+) -> StrategyNode | None:
+    """A ROOT asking again what the holder of a span it reads answered, under
+    a row WHERE: the holder's rows, filtered off the parent rendering the
+    WHERE's arguments. Sourced afresh it would re-scan the holder's tables
+    for the holder's own rows."""
+    reads = request.scope.reads
+    conditions = request.conditions
+    if not reads or conditions is None or has_existence_args(conditions.conditional):
+        return None
+    for other, asked in root_requests.items():
+        held = built[other].region_spans & reads
+        if not held or asked != dc_replace(
+            request,
+            conditions=None,
+            scope=dc_replace(request.scope, reads=reads - held),
+        ):
+            continue
+        needed = request.outputs | {c.address for c in condition_row_args(conditions)}
+        for parent in parents:
+            if any(n.origin_group == other for n in row_chain(parent)) and (
+                needed <= {c.address for c in parent.usable_outputs}
+            ):
+                return SelectNode(
+                    input_concepts=list(parent.usable_outputs),
+                    output_concepts=outputs,
+                    environment=environment,
+                    parents=[parent],
+                    partial_concepts=[
+                        c
+                        for c in parent.partial_concepts
+                        if c.address in request.outputs
+                    ],
+                    conditions=conditions.conditional,
+                )
+    return None
 
 
 @contextmanager
@@ -755,23 +801,6 @@ def _nodes_to_boundaries(root: StrategyNode) -> list[StrategyNode]:
     return out
 
 
-def _feeds_only_aggregates(
-    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
-) -> bool:
-    successors = list(group_graph.successors(gid))
-    return bool(successors) and all(
-        attrs[succ].derivation == Derivation.AGGREGATE for succ in successors
-    )
-
-
-def _arm_local(readers: "_Plan", gid: str, arms_delivered: bool) -> bool:
-    """Whether a ROOT's scan may read a coalescing axis off one arm: its rows
-    feed only aggregates in the plan before any fold."""
-    return arms_delivered or _feeds_only_aggregates(
-        readers.group_graph, readers.attrs, gid
-    )
-
-
 def _leaf_datasources(node: StrategyNode) -> dict[str, BuildDatasource]:
     """The concrete datasources scanned in this subtree: its physical join
     footprint. Used to decide whether a per-consumer ROOT re-slice genuinely
@@ -985,8 +1014,6 @@ class _PlannedReads:
     history: V4History
     # a ROOT's scan verdict: the search behind it is asked once per plan
     scans: dict[str, bool]
-    # the plan before any fold, which a ROOT's build reads its readers off
-    readers: _Plan
     arms_delivered: bool
     mandatory_list: list[BuildConcept]
 
@@ -1018,8 +1045,7 @@ class _PlannedReads:
     def _scan_groups(self, gid: str) -> bool:
         """Whether a ROOT's scan dedups its rows (`scan_regroups`)."""
         if gid not in self.scans:
-            arm_local = _arm_local(self.readers, gid, self.arms_delivered)
-            self.scans[gid] = self._scan(self.attrs[gid], arm_local)
+            self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
         return self.scans[gid]
 
     def _scan(self, group: GroupAttrs, arm_local: bool) -> bool:
@@ -1623,11 +1649,9 @@ def _parent_nodes_for(
         )
         asked = root_requests.get(pgid)
         # a reader none of whose values exists on a region the parent pads
-        # reads a slice that pads none of it, whatever it prunes
-        keyspace = environment.span_scope.keyspace
-        absent = absent_spans(consumer, keyspace) | _absent_witness_spans(
-            consumer, keyspace
-        )
+        # through a witness's own `~` reads a slice that pads none of it,
+        # whatever it prunes
+        absent = _absent_witness_spans(consumer, environment.span_scope.keyspace)
         solid = (
             asked is not None
             and bool(absent - asked.scope.declined)
@@ -2130,9 +2154,9 @@ def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
     collapsed.partial_concepts = collapsed.derive_partials(list(node.partial_concepts))
     collapsed.nullable_concepts = list(node.nullable_concepts)
     collapsed.rollup_concepts = list(node.rollup_concepts)
-    # the region contract rides the projection (a rowset boundary that is a
-    # region's domain), not only what it projects from
-    collapsed.region_spans = parent.region_spans | node.region_spans
+    # the region contract is the projection's (a rowset boundary that is a
+    # region's domain), not what it projects from
+    collapsed.region_spans = node.region_spans
     # so does the group tag: the collapsed node is published as the group's
     if collapsed.origin_group is None:
         collapsed.origin_group = node.origin_group
@@ -3766,12 +3790,6 @@ def _fold_covered_contributors(
     return [p for idx, p in enumerate(parents) if idx not in dropped]
 
 
-def _visible_addresses(node: StrategyNode) -> set[str]:
-    return {
-        o.address for o in node.output_concepts if o.address not in node.hidden_concepts
-    }
-
-
 def _padding_path(stream: StrategyNode) -> list[StrategyNode]:
     """`stream`, then each single-parent projection or grouping under it, down
     to the merge where its region padding happens; empty when there is none."""
@@ -4033,9 +4051,10 @@ def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
 
 def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     """The scope a reader's slice of a ROOT parent is sourced under: the
-    parent's, less the spans none of the reader's values exists on
-    (`absent_spans`). Any other span the reader may not extend it reads as
-    the parent padded it: that padding is absence the reader's merge sheds."""
+    parent's, less the `~` a witness binds on a region none of the reader's
+    values exists on (`_absent_witness_spans`). Any other span the reader may
+    not extend it reads as the parent padded it: that padding is absence the
+    reader's merge sheds."""
     return dc_replace(parent, unextended=parent.unextended | absent)
 
 
@@ -4060,13 +4079,14 @@ def _group_span_scope(
     gid: str,
     attrs: dict[str, GroupAttrs],
     parent_reads: frozenset[str],
+    group_graph: nx.DiGraph,
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
     group holds every holder's span neither it nor a parent it is built from
     holds the rows of (`parent_reads`), and extends the ones it reads only
     where a merge joins their rows (`SpanScope.reads`). A lookup makes no row
-    of the completions FINAL joins it onto."""
+    of the completions FINAL joins it onto (`_lookup_spans`)."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
@@ -4074,11 +4094,28 @@ def _group_span_scope(
     return dc_replace(
         scope,
         held=scope.held | (ownership.held_spans - own - parent_reads),
-        reads=(ownership.held_spans & parent_reads) - own,
+        reads=(ownership.held_spans & parent_reads),
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
-        | ownership.lookups.get(gid, frozenset()),
+        | _lookup_spans(group_graph, group, gid, scope.keyspace),
     )
+
+
+def _lookup_spans(
+    group_graph: nx.DiGraph, group: GroupAttrs, gid: str, keyspace: Keyspace
+) -> frozenset[str]:
+    """The completion-kept spans a lookup (a ROOT group only FINAL reads)
+    carries. FINAL joins its partial source onto rows that already hold every
+    member, so the lookup does not complete the source against the complete
+    one itself (`customers LEFT JOIN notes`)."""
+    kept = keyspace.completion_kept_spans
+    if (
+        not kept
+        or group.derivation != Derivation.ROOT
+        or not set(group_graph.successors(gid)) <= {FINAL_NODE_ID}
+    ):
+        return frozenset()
+    return kept & set(group.members)
 
 
 def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
@@ -4087,16 +4124,11 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent. Its slice of a padding ROOT also leaves out the `~` the
+    the extent. Its slice of a padding ROOT leaves out only the `~` the
     regions' witnesses bind (`_absent_witness_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
-    return (
-        frozenset().union(
-            *(r.spans | r.live_completes for r in _absent_regions(group, keyspace))
-        )
-        & keyspace.in_play_spans
-    )
+    return frozenset().union(*(r.spans for r in _absent_regions(group, keyspace)))
 
 
 def _absent_regions(group: GroupAttrs, keyspace: Keyspace) -> list[Region]:
@@ -8998,7 +9030,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # aggregates) asks the same question when the WHERE placed on each is
     # the same; the second reads the first's answer.
     unfolded = ctx.readers
-    arm_local = _arm_local(unfolded, gid, arms_delivered)
+    arm_local = arms_delivered
     request = (
         RootRequest(
             frozenset(c.address for c in outputs),
@@ -9020,8 +9052,17 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         ),
         None,
     )
+    held_read = (
+        _holder_read(request, outputs, parents, root_requests, built, environment)
+        if twin is None and request is not None and not a.extent_spans
+        else None
+    )
     node: StrategyNode | None
-    if twin is not None:
+    if held_read is not None:
+        node = held_read
+        node.origin_group = gid
+        logger.info(f"[v4] built {gid} reads the holder's rows")
+    elif twin is not None:
         node = built[twin].copy()
         node.origin_group = gid
         logger.info(f"[v4] built {gid} reads {twin}: the same ROOT request")
@@ -9129,7 +9170,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     elif held := _held_by(attrs, gid):
         # a lone source holds its region's rows as a domain does: its readers
         # read them off it (`_parent_reads`)
-        node.region_spans = node.region_spans | held
+        node.region_spans = held
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge
@@ -9387,7 +9428,6 @@ def _inlined_groups(
     mandatory_list: list[BuildConcept],
     g: ReferenceGraph,
     history: V4History,
-    readers: "_Plan",
     arms_delivered: bool,
 ) -> "_FoldPlan":
     """The inline fold, decided before anything is built. Each group is
@@ -9407,7 +9447,6 @@ def _inlined_groups(
         g,
         history,
         {},
-        readers,
         arms_delivered,
         mandatory_list,
     )
@@ -9470,7 +9509,6 @@ def build_strategy_node(
         mandatory_list,
         g,
         history,
-        readers,
         arms_delivered,
     )
     ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
@@ -9560,6 +9598,7 @@ def build_strategy_node(
                 gid,
                 attrs,
                 _parent_reads(group_graph, built, gid),
+                group_graph,
             ),
         ):
             node = _build_group(gid, ctx)

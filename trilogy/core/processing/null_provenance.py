@@ -61,7 +61,6 @@ class NullProvenance:
         self._spans: dict[frozenset[str], frozenset[str]] = {}
         self._values: dict[str, bool] = {}
         self._driven: dict[int, bool] = {}
-        self._padders: dict[str, frozenset[str]] = {}
 
     @property
     def source(self) -> DataSource:
@@ -141,25 +140,6 @@ class NullProvenance:
             found = self._values[concept.address] = nulls_are_values(
                 concept, self.source
             )
-        return found
-
-    def padders(self, address: str) -> frozenset[str]:
-        """Identifiers of this source and those above it whose own rows carry
-        `address` nullable."""
-        found = self._padders.get(address)
-        if found is None:
-            found = frozenset()
-            if isinstance(self.source, QueryDatasource):
-                own = {c.address for c in self.source.nullable_concepts}
-                found = frozenset(
-                    ({self.source.identifier} if address in own else set()).union(
-                        *(
-                            provenance(p).padders(address)
-                            for p in self.source.datasources
-                        )
-                    )
-                )
-            self._padders[address] = found
         return found
 
     def driven(self, join: SourceJoin) -> bool:
@@ -323,11 +303,3 @@ def nulls_are_values(
         (args & nc.equivalent_addresses) and nulls_are_values(nc, side, seen)
         for nc in side.nullable_concepts
     )
-
-
-def padding_sources(side: DataSource, keys: set[str]) -> set[str]:
-    """Identifiers of the sources at or above `side` whose own rows carry the
-    key as join-analysis padding. A leaf datasource never pads: a NULL in its
-    column is a value, which the caller has already exempted."""
-    stamp = provenance(side)
-    return set().union(*(stamp.padders(key) for key in keys))

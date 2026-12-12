@@ -11,18 +11,17 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build import BuildConcept, BuildRowsetItem
 from trilogy.core.models.build_environment import BuildEnvironment
 
 from .concept_graph import _scope_and_phase
-from .condition_placement import args_holding_on_absent, feeder_conditions_implied
+from .condition_placement import args_holding_on_absent
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .functional_dependency import build_fd_determines
 from .group_graph import read_row_parents
 from .joined_rows import is_joined_rows
 from .models import ExtentOwnership, GroupAttrs
-from .projection import concept_satisfiable
 
 
 def exposes(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
@@ -76,87 +75,6 @@ def record_twin_reuse(
             )
         if group.derivation in GROUPING_DERIVATIONS:
             earlier.append(gid)
-
-
-def unrendered(
-    group_graph: nx.DiGraph,
-    group_edges: EdgeMap,
-    attrs: dict[str, GroupAttrs],
-    environment: BuildEnvironment,
-) -> dict[str, frozenset[str]]:
-    """What each group exposes but cannot render. A value read through a twin
-    (`record_twin_reuse`) is recomputed only off a parent that survives as a
-    feeder (`_feeders`); with none, the aggregate is built as its population
-    alone. A value a parent lost is opaque to its readers (they read it, never
-    its lineage). The named combo in `test_v4_window_basic_merge`: the
-    select-phase window's value is its condition twin's, and the select-phase
-    chain renders `wk`."""
-    dropped: dict[str, frozenset[str]] = {}
-    for gid in nx.topological_sort(group_graph):
-        if gid == FINAL_NODE_ID:
-            continue
-        parents = read_row_parents(group_graph, group_edges, attrs, gid)
-        if not parents:
-            continue
-        shown = {
-            p: exposes(attrs[p], environment) - dropped.get(p, frozenset())
-            for p in parents
-        }
-        available: set[str] = set().union(*shown.values())
-        opaque = set().union(*(dropped.get(p, frozenset()) for p in parents))
-        if attrs[gid].twin_reused:
-            fed = set().union(
-                *(shown[p] for p in _feeders(group_graph, attrs, gid, shown))
-            )
-            opaque |= {
-                address
-                for address in attrs[gid].twin_reused
-                if (concept := environment.concepts.get(address)) is None
-                or not concept_satisfiable(concept, fed)
-            }
-        opaque -= available
-        if not opaque:
-            continue
-        drops = frozenset(
-            address
-            for address in attrs[gid].output_concepts
-            if (concept := environment.concepts.get(address)) is not None
-            and concept_satisfiable(concept, available | opaque)
-            and not concept_satisfiable(
-                concept, available, cache=dict.fromkeys(opaque, False)
-            )
-        )
-        if drops:
-            dropped[gid] = drops
-    return dropped
-
-
-def _feeders(
-    group_graph: nx.DiGraph,
-    attrs: dict[str, GroupAttrs],
-    gid: str,
-    shown: dict[str, frozenset[str]],
-) -> list[str]:
-    """The row parents of an aggregate reading values through its twin that
-    survive as feeders: one whose every column the aggregate reads a grouping
-    sibling at its grain also holds, under conditions at least as narrow, is
-    a redundant re-scan (`_parent_nodes_for`)."""
-    group = attrs[gid]
-    reads = (set(group.output_concepts) - group.twin_reused) | {
-        arg.address for atom in group.condition_atoms for arg in atom.row_arguments
-    }
-    return [
-        p
-        for p in shown
-        if attrs[p].derivation in GROUPING_DERIVATIONS
-        or not any(
-            q != p
-            and attrs[q].derivation in GROUPING_DERIVATIONS
-            and shown[p] & reads <= shown[q]
-            and feeder_conditions_implied(group_graph, attrs, p, q)
-            for q in shown
-        )
-    ]
 
 
 def _single_valued(group: GroupAttrs, environment: BuildEnvironment) -> bool:
@@ -274,10 +192,13 @@ def _rows_pass(
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
     memo: dict[str, bool],
+    rowset_of: Mapping[str, str] | None = None,
+    subset_pairs: Sequence[tuple[str, str]] = (),
 ) -> bool:
     """Whether every row `gid` presents passed `atom`: it hosts it, or the rows
     it is built over did. An aggregate value joined beside a row stream filters
-    none of its rows (`SelectGrain.gate_host_skips_select_rows`)."""
+    none of its rows (`SelectGrain.gate_host_skips_select_rows`). Rows joined
+    off a `subset join` anchor are the anchor's: its passing is theirs."""
     if atom in attrs[gid].condition_atoms:
         return True
     if gid in memo:
@@ -289,11 +210,61 @@ def _rows_pass(
         if p in attrs and p != FINAL_NODE_ID
     ]
     rows = [p for p in parents if attrs[p].derivation not in GROUPING_DERIVATIONS]
+    anchor = _subset_anchor(rows, rowset_of or {}, subset_pairs)
     memo[gid] = bool(rows or parents) and all(
-        _rows_pass(p, atom, group_graph, group_edges, attrs, memo)
-        for p in rows or parents
+        _rows_pass(
+            p, atom, group_graph, group_edges, attrs, memo, rowset_of, subset_pairs
+        )
+        for p in ([anchor] if anchor else rows or parents)
     )
     return memo[gid]
+
+
+def _subset_anchor(
+    rows: Sequence[str],
+    rowset_of: Mapping[str, str],
+    subset_pairs: Sequence[tuple[str, str]],
+) -> str | None:
+    """The row parent every other row parent `subset join`s onto: rowsets
+    named by `subset_pairs` (subset side, anchor)."""
+    if len(rows) < 2:
+        return None
+    names = {gid: rowset_of.get(gid) for gid in rows}
+    for gid in rows:
+        if any(
+            names[gid] == anchor and all(names[p] == sub for p in rows if p != gid)
+            for sub, anchor in subset_pairs
+        ):
+            return gid
+    return None
+
+
+def _rowset_name(address: str, environment: BuildEnvironment) -> str | None:
+    concept = environment.concepts.get(address)
+    if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
+        return concept.lineage.rowset.name
+    return None
+
+
+def _subset_rowsets(
+    attrs: dict[str, GroupAttrs], environment: BuildEnvironment
+) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """The statement's `subset join`s between rowsets, by (subset, anchor)
+    rowset name, and each group's rowset."""
+    pairs = [
+        (sub, anchor)
+        for s, a in environment.domain_graph.statement_subset_pairs()
+        if (sub := _rowset_name(s, environment))
+        and (anchor := _rowset_name(a, environment))
+    ]
+    if not pairs:
+        return [], {}
+    rowset_of: dict[str, str] = {}
+    for gid, attr in attrs.items():
+        names = {_rowset_name(a, environment) for a in attr.output_concepts}
+        if len(names) == 1 and (name := names.pop()):
+            rowset_of[gid] = name
+    return pairs, rowset_of
 
 
 def _single_row_value(concept: BuildConcept) -> bool:
@@ -336,17 +307,10 @@ def elect_cover(
     A ``~``-licensed key comes from its elected owner and nowhere else: that
     group is the one built with permission to manufacture the key's extension
     rows, so any other candidate exposes only the members the fact bound.
-
-    A group exposes nothing it cannot render (`unrendered`): a select-phase
-    aggregate reading its value through a condition twin is built as its
-    population alone."""
+    """
     per_group: dict[str, list[BuildConcept]] = defaultdict(list)
     coalescing = environment.domain_graph.coalescing_relation_members()
-    dropped = unrendered(group_graph, group_edges, attrs, environment)
-    exposed = {
-        gid: exposes(attrs[gid], environment) - dropped.get(gid, frozenset())
-        for gid in groups
-    }
+    exposed = {gid: exposes(attrs[gid], environment) for gid in groups}
     # a side-channel set feeds no rows: reading a host through one is not
     # reading that host's side
     row_graph = group_graph.copy()
@@ -384,6 +348,7 @@ def elect_cover(
         )
 
     memos: list[dict[str, bool]] = [{} for _ in where_atoms]
+    subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
     selected = {c.address for c in mandatory_list}
 
     def only_sets_read(gid: str) -> bool:
@@ -394,7 +359,16 @@ def elect_cover(
 
     def rows_filtered(gid: str) -> bool:
         return all(
-            _rows_pass(gid, atom, group_graph, group_edges, attrs, memo)
+            _rows_pass(
+                gid,
+                atom,
+                group_graph,
+                group_edges,
+                attrs,
+                memo,
+                rowset_of,
+                subset_pairs,
+            )
             for atom, memo in zip(where_atoms, memos)
         )
 

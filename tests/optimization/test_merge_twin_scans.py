@@ -158,3 +158,22 @@ def test_grouped_scan_keeps_its_having_over_its_row_twin(
     sql = ex.generate_sql(query)[-1]
     assert _scans(sql) == 1, sql
     assert normalize(ex.execute_raw_sql(sql).fetchall()) == normalize(expected)
+
+
+ROWSET_OVER_GROUP = (
+    "with r as select city, row_number() over (partition by city) as v0, "
+    "max(max(height) by city, species, tree_form) as v1, count max(height) by "
+    "city order by min(height) by city asc nulls last, city asc nulls first as v2 "
+    "where city in (city ? max(height) by city, species - count_distinct(tag) by "
+    "city > 3) having v2 != 1;\n"
+    "with t as select city, count(tree_id) as w0, sum(height) as w1 where height > 2;\n"
+    "select r.v1, t.w0, min(t.w1) as p0 subset join r.city = t.city "
+    "where r.v1 is not null;"
+)
+
+
+def test_a_rowset_folded_into_a_grouped_scan_reads_its_twin_rows():
+    ex = executor("base")
+    sql = ex.generate_sql(ROWSET_OVER_GROUP)[-1]
+    assert _scans(sql) == 1, sql
+    assert ex.execute_raw_sql(sql).fetchall() == []

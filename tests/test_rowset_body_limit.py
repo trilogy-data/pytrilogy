@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.constants import CONFIG
 from trilogy.core.domain_graph import DomainRelation, structural_domain_edge
 from trilogy.core.models.author import RowsetItem
 from trilogy.core.models.environment import Environment
@@ -149,13 +148,6 @@ def test_full_readback_row_identical_under_narrowing(models: Path):
     row-identical with the un-narrowed preserving plan."""
     expected = [(1, 1000.0), (2, 2000.0), (3, 3000.0), (4, 4000.0)]
     assert _rows(models, FULL_READBACK) == expected
-    CONFIG.optimizations.upgrade_outer_key_set_equivalence = False
-    clear_parse_cache()
-    try:
-        assert _rows(models, FULL_READBACK) == expected
-    finally:
-        CONFIG.optimizations.upgrade_outer_key_set_equivalence = True
-        clear_parse_cache()
 
 
 def _rowset_edge(model_text: str):

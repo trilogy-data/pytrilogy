@@ -68,6 +68,10 @@ jobs:
       # under uv's default preference every later script would then pick that
       # interpreter, and pushdown_source.py would recompile the extension for it.
       UV_PYTHON_PREFERENCE: system
+      # Tests that read the live public models bucket (the README quickstart
+      # scans the FAA flight parquet) run in one cell: the bucket bills every
+      # byte they read, and the other cells re-prove the same remote files.
+      PUBLIC_MODELS_MARK: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' && matrix.duckdb == '2.x') && 'and not public_models_live' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Set up Python ${{ matrix.python-version }}
@@ -265,7 +269,7 @@ jobs:
         if: matrix.run_llm_tests == true
         shell: bash
         run: |
-          python -m pytest tests/ $PYTEST_COV --durations=80 -m "not adventureworks_execution and not cloud_live" $GRID_IGNORES
+          python -m pytest tests/ $PYTEST_COV --durations=80 -m "not adventureworks_execution and not cloud_live $PUBLIC_MODELS_MARK" $GRID_IGNORES
         env:
           GOOGLE_HMAC_SECRET: ${{ secrets.GOOGLE_HMAC_SECRET }}
           GOOGLE_HMAC_KEY: ${{ secrets.GOOGLE_HMAC_KEY }}
@@ -277,7 +281,7 @@ jobs:
         if: matrix.run_llm_tests != true
         shell: bash
         run: |
-          python -m pytest tests/ $PYTEST_COV --durations=80 -m "not adventureworks_execution and not cloud_live" --ignore=tests/ai/test_providers_basic.py $GRID_IGNORES
+          python -m pytest tests/ $PYTEST_COV --durations=80 -m "not adventureworks_execution and not cloud_live $PUBLIC_MODELS_MARK" --ignore=tests/ai/test_providers_basic.py $GRID_IGNORES
         env:
           GOOGLE_HMAC_SECRET: ${{ secrets.GOOGLE_HMAC_SECRET }}
           GOOGLE_HMAC_KEY: ${{ secrets.GOOGLE_HMAC_KEY }}

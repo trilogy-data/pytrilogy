@@ -152,6 +152,7 @@ from trilogy.scripts.cloud_models import (
     Job,
     JobRun,
     JobRunExt,
+    JobSummary,
     JobVersion,
     Me,
     OrgSummary,
@@ -1811,6 +1812,39 @@ def _jobs_named(client: CloudClient, org: str, name: str) -> list[str] | None:
         cursor = page.get("next_cursor")
         if not cursor:
             return ids
+
+
+def _job_summaries(client: CloudClient, org: str) -> list[JobSummary]:
+    """Every job in the org as a summary row, paged off ``/v2``.
+
+    A whole-job list carries every job's files and config, which for a large
+    org is tens of MB per call; the summary is what matching needs, and a
+    caller that writes a job fetches that one whole. An API without the paged
+    list answers with the whole list, cut down to the same rows.
+    """
+    rows: list[JobSummary] = []
+    cursor: str | None = None
+    while True:
+        query: dict[str, str | int] = {"limit": 200}
+        if cursor:
+            query["cursor"] = cursor
+        path = f"/v2/orgs/{org}/jobs?{urlencode(query)}"
+        try:
+            page = client.get(path) or {}
+        except CloudError as exc:
+            if exc.status == 404:
+                return [
+                    JobSummary.model_validate(job.model_dump())
+                    for job in client.get_many(f"/orgs/{org}/jobs", Job)
+                ]
+            raise
+        rows.extend(
+            client._validate("GET", path, JobSummary, item)
+            for item in page.get("items", [])
+        )
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return rows
 
 
 def _lookup_job(client: CloudClient, org: str, name_or_id: str) -> Job:
@@ -3921,11 +3955,11 @@ def _sync_tree(
     # and a dry run compares against *production's* jobs — reporting "would
     # update" for rows it would never touch.
     if env_name is not None and not env_exists:
-        by_key: dict[str, Job] = {}
+        by_key: dict[str, JobSummary] = {}
     else:
         by_key = {
             job.source_key: job
-            for job in client.get_many(f"/orgs/{org}/jobs", Job)
+            for job in _job_summaries(client, org)
             if job.source_key and job.environment_id == env_id
         }
     # Fetched once rather than per project: a sync of twenty directories should
@@ -4322,7 +4356,7 @@ def _prune_stale(
     client: CloudClient,
     org: str,
     projects: Sequence[DeployableProject],
-    by_key: Mapping[str, Job],
+    by_key: Mapping[str, JobSummary],
     dry_run: bool,
 ) -> int:
     """Delete jobs in this environment whose source directory is gone.
@@ -4402,7 +4436,7 @@ def _sync_one(
     client: CloudClient,
     org: str,
     project: DeployableProject,
-    by_key: Mapping[str, Job],
+    by_key: Mapping[str, JobSummary],
     env_id: str | None,
     schedules: Sequence[ScheduleExt],
     dry_run: bool,
@@ -4437,7 +4471,14 @@ def _sync_one(
         project.origin,
     )
 
-    found = by_key.get(project.source_key)
+    # Matched on the summary, then read whole: an update carries forward what
+    # the project does not declare, which only the job's content says.
+    match = by_key.get(project.source_key)
+    found = (
+        client.get_one(f"/orgs/{org}/jobs/{quote(match.id, safe='')}", Job)
+        if match is not None
+        else None
+    )
     action = "update" if found else "create"
     payload = _job_payload(
         name=project.name,
@@ -4776,11 +4817,7 @@ def env_delete(
     # Read before the delete: afterwards they are ordinary production jobs,
     # name-identical to the ones they were branched from.
     moved = (
-        [
-            job
-            for job in client.get_many(f"/orgs/{org}/jobs", Job)
-            if job.environment_id == env.id
-        ]
+        [job for job in _job_summaries(client, org) if job.environment_id == env.id]
         if keep_jobs and env.job_count
         else []
     )

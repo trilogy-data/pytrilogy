@@ -80,30 +80,44 @@ def _group_reads(
     group: CTE, datasource: BuildDatasource | None = None
 ) -> list[BuildConcept] | None:
     """The table columns `group` reads, when each output is one of them or
-    computed directly from them; None when one is read another way (a stored
+    computed from them, directly or through another output (a rowset rename of
+    an aggregate folded in); None when one is read another way (a stored
     aggregate bound under another address)."""
     table = datasource or group.datasource  # type: ignore[attr-defined]
     reads = [c for c in table.output_concepts if group.source_map.get(c.address)]
-    names = {c.address for c in reads}
+    known = {c.address for c in reads} | {ALL_ROWS_ADDRESS}
     feeders = {p.name for p in group.parent_ctes}
-    for output in group.output_columns:
-        if output.address in names or feeders & set(
-            group.existence_source_map.get(output.address, ())
-        ):
-            continue
-        if (
-            not {a.address for a in output.concept_arguments} - {ALL_ROWS_ADDRESS}
-            <= names
-        ):
+    pending = [
+        output
+        for output in group.output_columns
+        if output.address not in known
+        and not feeders & set(group.existence_source_map.get(output.address, ()))
+    ]
+    while pending:
+        computed = [
+            o for o in pending if {a.address for a in o.concept_arguments} <= known
+        ]
+        if not computed:
             return None
+        known |= {o.address for o in computed}
+        pending = [o for o in pending if o.address not in known]
     return reads
 
 
-def _condition_reads(condition: BoolExpr | None, reads: list[BuildConcept]) -> bool:
-    """Whether `condition` reads only columns in `reads`."""
+def _condition_reads(
+    condition: BoolExpr | None, reads: list[BuildConcept], cte: CTE
+) -> bool:
+    """Whether `condition` reads only columns in `reads`, or `cte`'s outputs
+    computed from them (a rowset's rename of a table column)."""
     if condition is None or any(condition.existence_arguments):
         return False
     names = {c.address for c in reads}
+    pending = [c for c in cte.output_columns if c.address not in names]
+    while computed := [
+        c for c in pending if {a.address for a in c.concept_arguments} <= names
+    ]:
+        names |= {c.address for c in computed}
+        pending = [c for c in pending if c.address not in names]
     return {c.address for c in condition.concept_arguments} <= names
 
 
@@ -341,7 +355,7 @@ class MergeTwinScans(OptimizationRule):
         where = cte.condition_placement.where if having else cte.condition
         # the rows are named by the WHERE alone; the HAVING stays on `cte`
         read = (read[0], str(where), *read[2:])
-        filtered = _condition_reads(where, reads)
+        filtered = _condition_reads(where, reads, cte)
         for consumers in inverse_map.values():
             for consumer in consumers:
                 for rows in consumer.dependency_nodes():

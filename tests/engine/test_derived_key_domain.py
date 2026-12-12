@@ -434,6 +434,19 @@ def test_materialization_invariance(
     twin_rows(derived, materialized, query)
 
 
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("select name where undelivered is null", [("cat",)]),
+        ("select customer_id, name where undelivered is null", [(3, "cat")]),
+    ],
+)
+def test_condition_over_an_absent_value_keeps_the_orderless_customer(
+    derived: Executor, materialized: Executor, query: str, expected: list
+):
+    assert twin_rows(derived, materialized, query) == expected
+
+
 @pytest.mark.parametrize("named,inline", SPELLINGS)
 def test_inline_spelling_matches_named(derived: Executor, named: str, inline: str):
     assert sorted_rows(derived, f"select customer_id, {named} as v") == sorted_rows(

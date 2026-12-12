@@ -456,6 +456,31 @@ def terminal_addresses(terminals: list[BuildConcept]) -> list[str]:
     )
 
 
+def _drop_scalar_bindings(
+    candidates: dict[str, SourceCandidate],
+    kept: set[str],
+    environment: BuildEnvironment,
+) -> dict[str, SourceCandidate]:
+    """A single-row value is the same on every row, so two scans sharing it are
+    paired by it on nothing: as a join key it only drops the rows of a scan
+    that reaches its binder through a partial join (#1268). Unbound, it is
+    never a join key; it is sourced apart and cross joined
+    (`terminal_addresses`)."""
+    out = dict(candidates)
+    for node, candidate in candidates.items():
+        dropped = {
+            representative
+            for representative, binding in candidate.bindings.items()
+            if representative not in kept
+            and (concept := _concept(binding.address, environment)) is not None
+            and concept.granularity == Granularity.SINGLE_ROW
+        }
+        if dropped:
+            bindings = {k: v for k, v in candidate.bindings.items() if k not in dropped}
+            out[node] = replace(candidate, bindings=bindings)
+    return out
+
+
 def _concept(address: str, environment: BuildEnvironment) -> BuildConcept | None:
     return environment.concepts.get(address) or environment.canonical_concepts.get(
         address
@@ -927,6 +952,11 @@ def build_source_network(
         candidates = unbound
         searched = _searched_terminals(requested, candidates, environment, equivalence)
     candidates = downgrade_axis_bindings(families, candidates)
+    candidates = _drop_scalar_bindings(
+        candidates,
+        set(searched) | {equivalence.get(a, a) for a in owed_addresses},
+        environment,
+    )
     return SourceNetwork(
         terminals=tuple(searched),
         candidates=candidates,

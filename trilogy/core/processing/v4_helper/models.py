@@ -120,19 +120,13 @@ class ExtentOwnership:
     stamped with the spans (`StrategyNode.region_spans`), and the holder and
     every group built from a node reading it extend the span with those rows;
     every other group joins on solid keys. A completion's rows are a complete
-    source's: whatever pads it holds every member, so no group holds it but a
-    lookup FINAL joins onto such rows.
+    source's: whatever pads it holds every member, so no group holds it.
     """
 
     # each group holding a region's rows (its domain, or the source padding
     # it) -> the spans it holds them on: a leaf, extended by what is built
     # from its node and held everywhere else (`SpanScope.held`)
     holders: dict[str, frozenset[str]] = field(default_factory=dict)
-    # each lookup -> the completion-kept spans FINAL joins it onto rows
-    # already holding every member of: no row of them is its to make
-    # (`SpanScope.unextended`), so it does not complete its partial source
-    # against the complete one
-    lookups: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def held_spans(self) -> frozenset[str]:
