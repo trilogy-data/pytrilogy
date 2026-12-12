@@ -2647,10 +2647,13 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     probe_lost = any(is_presence_probe(a) for a in row_inputs) and any(
         is_padded_rows(gid) for gid in buckets
     )
+    # a `subset` superset side's own atom filters that rowset, which the host
+    # reads (`_superset_side_own_columns`)
     if (
         host is not None
         and row_inputs <= scope.reachable_input(host)
         and not probe_lost
+        and not _superset_side_own_columns(row_inputs, scope)
     ):
         return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)
