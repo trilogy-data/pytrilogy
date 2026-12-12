@@ -46,3 +46,32 @@ select t.species, r.v1 subset join r.tag = t.tag where t.species is null;
 """)
     assert rows == []
     assert sql.count('as "trees"') == 1
+
+
+CHAIN = """
+rowset r <- select city, count(tree_id) as v0 where species = 'Tilia';
+rowset t <- select city, max(height) as w0 where {t_where};
+rowset u <- select city, count(tree_id) as x0;
+select u.city, u.x0, t.w0, r.v0
+subset join r.city = t.city
+subset join t.city = u.city
+where {where} order by u.city;
+"""
+
+
+def test_filter_on_a_superset_that_is_a_subset_holds_on_its_padding():
+    sql, rows = _plan(CHAIN.format(t_where="city = 'A'", where="t.w0 is null"))
+    assert rows == [("B", 2, None, 1)]
+    assert "HAVING" not in sql
+
+
+def test_filter_on_a_superset_that_is_a_subset_rejects_its_padding():
+    _, rows = _plan(CHAIN.format(t_where="height > 2", where="t.w0 < 6"))
+    assert rows == [("A", 4, 5, None)]
+
+
+def test_filter_on_the_outermost_superset_is_its_having():
+    sql, rows = _plan(CHAIN.format(t_where="city = 'A'", where="u.x0 > 2"))
+    assert rows == [("A", 4, 5, None)]
+    assert 'HAVING\n    count("trees"."tree_id") > 2' in sql
+    assert "WHERE" not in _final_select(sql)
