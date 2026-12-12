@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 152 failing queries of 360,000 in 0-180,000 (main 216; area 4c).
+still holds 64 failing queries of 360,000 in 0-180,000 (main 222; area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,27 +1067,30 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Left after 0.3.576 (152 failing queries of 360,000; 10 raise). Fixed in
-    0.3.576: 812, 61748, 81985, 89209, 135371, 2553, 28020, 53709, 89516,
-    122158, 125997, 131414, 138254, 150849 among 32 seeds. Open, in no order:
-    10735 (a hidden column splitting a window's projection), 120503, 83855,
-    91908 and 127655 (a gate join to a HAVING CTE is not counted as a
-    filter), 137479, 124972 (a summary raise in the inner select), and 3603
-    (a redundant FINAL reapply: efficiency).
-  - Accepted extra joins (0.3.576): 84 seeds, one join each, in
-    `accepted_regressions.json` by reason. Each is a place an exact condition
-    may still be found:
-    - A window ranking by an aggregate a `union` key test filters (52): the
-      aggregate reads the joined rows (`_window_reads`, 2553). Main is right
-      where FINAL reapplies the test past the window; proving that at
-      concept-graph time would win them.
-    - A WHERE aggregate keyed by a padded column (28): read joined only where
-      the test reads the other rowset, counts, or is keyed off the joined key
-      (`_where_reads_padding`; 135371, 28020, 53709, 150849). 150849 is the
-      sharp one: the test alone is right per group, but main FULL-joins `r`
-      back past it, so `r`'s rows skip it. Hosting the WHERE on the joined
-      rows is the real fix, as below.
-    - A NULL test over a padded column the group does not fix (4).
+  - The WHERE is hosted once (0.3.576): a `joined_rows` group every consumer
+    reads (`v4_helper/joined_rows.py`), so most FINAL reapplies are gone.
+  - Left after 0.3.576 (64 failing queries of 360,000; 8 raise; main 222 and
+    24). 82 seeds fixed, among them 812, 61748, 81985, 89209, 135371, 2553,
+    28020, 53709, 89516, 91908, 120503, 122158, 127655, 131414, 138254, 150849.
+    Broken by the host (right on main), open:
+    - 16403, 76455: duplicate rows. A window reads the host at row grain, and
+      its input group keeps hidden host keys yet claims the output grain, so
+      FINAL skips the GROUP BY.
+    - 135559: raises. A keyless join between the WHERE aggregate
+      `max(r.v0) by r.species` and `t` by `tree_form` under `union`, from
+      `_finish_read_partials`.
+    Still wrong on both, open: 10735 (a hidden column splitting a window's
+    projection), 83855, 137479, 124972 (a summary raise in the inner select)
+    and about 25 more seeds in the sweep's `still_bad` list.
+  - Accepted extra joins (0.3.576): 15 seeds in `accepted_regressions.json`,
+    one join or scan each. The 84 accepted before the host cost nothing now.
+    - An output aggregate or window read off the host in its own CTE and
+      joined back at the output grain (13; 39726 is the smallest: `count(t.city)`
+      at the host's own grain). Folding an aggregate at the host's grain into
+      the host read would win them.
+    - 7275: `r`'s grain carries `tree_id`, which its own WHERE filters, so the
+      host reads `r` at row grain and the output aggregate reads it again.
+    - 13364: one more scan for a `by *` WHERE aggregate, two joins fewer.
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
