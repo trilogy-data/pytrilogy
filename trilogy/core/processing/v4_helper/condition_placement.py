@@ -2588,6 +2588,17 @@ def _never_padded_side(gid: str, scope: _PlacementScope) -> bool:
     return bool(keys) and keys <= scope.kept_side_keys
 
 
+def _on_kept_side(row_inputs: set[str], scope: _PlacementScope) -> bool:
+    """An atom over a never-padded side's own columns filters that rowset,
+    which the joined rows read (`_never_padded_side`)."""
+    return not row_inputs & scope.scoped_join_member_addresses and any(
+        b.derivation == Derivation.ROWSET
+        and row_inputs <= set(b.primary_members)
+        and _never_padded_side(gid, scope)
+        for gid, b in scope.buckets.items()
+    )
+
+
 def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
     """An aggregate whose rows no aggregate below it gates: one computing the
     atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
@@ -2644,13 +2655,11 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     probe_lost = any(is_presence_probe(a) for a in row_inputs) and any(
         is_padded_rows(gid) for gid in buckets
     )
-    # a `subset` superset side's own atom filters that rowset, which the host
-    # reads (`_superset_side_own_columns`)
     if (
         host is not None
         and row_inputs <= scope.reachable_input(host)
         and not probe_lost
-        and not _superset_side_own_columns(row_inputs, scope)
+        and not _on_kept_side(row_inputs, scope)
     ):
         return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)
