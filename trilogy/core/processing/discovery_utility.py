@@ -30,6 +30,7 @@ from trilogy.core.models.build import (
     BuildWhereClause,
     get_concept_arguments,
     get_concept_row_arguments,
+    rowsets_read_by,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
 from trilogy.core.models.datasource import Address
@@ -867,25 +868,6 @@ def _rowset_grain_keys(
     return list(found.values())
 
 
-def _rowsets_read_by(concepts: list[BuildConcept]) -> set[str]:
-    """Names of the rowsets whose handles these concepts are or derive from
-    (`buyers_a.cust_id as a_cust` reads `buyers_a`); the walk stops at a
-    handle, whose body is not the reader's to see."""
-    names: set[str] = set()
-    stack = list(concepts)
-    seen: set[str] = set()
-    while stack:
-        concept = stack.pop()
-        if concept.address in seen:
-            continue
-        seen.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem):
-            names.add(concept.lineage.rowset.name)
-            continue
-        stack.extend(concept.concept_arguments)
-    return names
-
-
 def _ranked_pairs(
     pairs: list[tuple[BuildConcept, BuildConcept]],
     determining: frozenset[str] | set[str] = frozenset(),
@@ -928,7 +910,7 @@ def rowset_relation_hints(
     outputs_by_rowset = _joinable_rowset_outputs(environment)
     hints: list[str] = []
     sibling_hints: list[str] = []
-    read_by_group = [_rowsets_read_by(group) for group in subgraphs]
+    read_by_group = [rowsets_read_by(group) for group in subgraphs]
     for index, group in enumerate(subgraphs):
         if not read_by_group[index]:
             continue
@@ -1101,7 +1083,7 @@ def _rowset_join_advice(
         correlated = sorted(
             _strip_default_namespace(c.address)
             for group in subgraphs
-            if not _rowsets_read_by(group)
+            if not rowsets_read_by(group)
             for c in group
             if c.address in read
         )

@@ -1972,7 +1972,7 @@ def _null_holds_at_final(
         return True
     names = _rowset_names(row_inputs, scope)
     # one rowset's columns alone, on a side of the join
-    sides = _rowset_join_keys(names, scope.environment) if len(names) == 1 else set()
+    sides = scope.environment.rowset_relation_keys(names) if len(names) == 1 else set()
     if sides and not sides <= supersets:
         return _pads_kept_side(
             shown, names, supersets, scope, barriers, buckets
@@ -2009,7 +2009,7 @@ def _pads_kept_side(
         name
         for a in shown - scope.scoped_join_member_addresses
         if not (n := _rowset_names({a}, scope)) <= names
-        and (sides := _rowset_join_keys(n, scope.environment))
+        and (sides := scope.environment.rowset_relation_keys(n))
         and sides <= supersets
         for name in n
         if name is not None
@@ -2048,27 +2048,8 @@ def _held_join_keys(columns: set[str], scope: "_PlacementScope") -> frozenset[st
 
 
 def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | None]:
-    return {
-        (
-            c.lineage.rowset.name
-            if (c := scope.environment.concepts.get(a)) is not None
-            and isinstance(c.lineage, BuildRowsetItem)
-            else None
-        )
-        for a in addresses
-    }
-
-
-def _rowset_join_keys(
-    names: set[str | None], environment: BuildEnvironment
-) -> set[str]:
-    return {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    """The rowset of each address, None for one that is no handle."""
+    return {scope.environment.rowset_of(a) for a in addresses}
 
 
 def _shown_past_barriers(
@@ -2452,9 +2433,8 @@ def _own_rowset_handle(addr: str, own_rowset: str, scope: _PlacementScope) -> bo
     ca = scope.attrs_by_address.get(addr)
     if ca is not None and ca.rowset_name is not None:
         return ca.rowset_name == own_rowset
-    concept = scope.environment.concepts.get(addr)
-    if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-        return concept.lineage.rowset.name == own_rowset
+    if (name := scope.environment.rowset_of(addr)) is not None:
+        return name == own_rowset
     namespace = addr.rpartition(".")[0]
     return namespace == own_rowset or namespace.endswith(f".{own_rowset}")
 
@@ -3322,13 +3302,7 @@ def _rowset_relation_keys(
         for m in members
         if (ca := attrs_by_address.get(m)) is not None and ca.rowset_name
     }
-    return {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    return environment.rowset_relation_keys(names)
 
 
 def _drop_covered_final_reapplies(

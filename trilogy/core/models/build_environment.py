@@ -18,6 +18,7 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildFunction,
     BuildGroupingSets,
+    rowset_of,
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.keyspace import Keyspace
@@ -295,6 +296,21 @@ class BuildEnvironment:
         Contrast `distinct_scoped_join_group_mates`, which asks
         the narrower question of who must MATERIALIZE a column."""
         return frozenset().union(*self.scoped_join_relations())
+
+    def rowset_of(self, address: str) -> str | None:
+        """The rowset `address` is a handle of."""
+        return rowset_of(self.concepts.get(address))
+
+    def rowsets_of(self, addresses: Iterable[str]) -> set[str]:
+        return {n for a in addresses if (n := self.rowset_of(a))}
+
+    def rowset_relation_keys(self, names: AbstractSet[str | None]) -> set[str]:
+        """The scoped-join keys that are handles of the rowsets `names`."""
+        return {
+            a
+            for a in self.all_scoped_join_group_members()
+            if (n := self.rowset_of(a)) is not None and n in names
+        }
 
     def distinct_scoped_join_group_mates(self) -> dict[str, set[str]]:
         """Map each distinct-identity group member to its distinct group-mates,

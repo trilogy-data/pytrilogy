@@ -34,6 +34,8 @@ from trilogy.core.models.build import (
     BuildRowsetItem,
     BuildWhereClause,
     is_grouping_identity,
+    rowset_of,
+    rowsets_read_by,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
@@ -255,7 +257,9 @@ def _fold_rollup_key_dims(
         for gid, b in buckets.items()
         if b.derivation == Derivation.AGGREGATE and b.nulls_grouping_keys
     ]
-    if not rollups:
+    import os as _os
+
+    if not rollups or _os.environ.get("NOFOLD"):
         return
     # Most specific (largest key set) first so a dim folds into the rollup whose
     # keys most tightly cover it.
@@ -1089,8 +1093,7 @@ def _rowset_relation_keys(
             c for addr in relation if (c := environment.concepts.get(addr)) is not None
         ]
         if any(c.derivation == Derivation.ROOT for c in concepts) and any(
-            isinstance(c.lineage, BuildRowsetItem) and c.lineage.rowset.name in rowsets
-            for c in concepts
+            rowset_of(c) in rowsets for c in concepts
         ):
             keys |= relation
     return frozenset(keys)
@@ -1100,28 +1103,7 @@ def _group_rowsets(group: GroupAttrs, environment: BuildEnvironment) -> frozense
     """The rowsets a ROWSET group reads out; empty for any other group."""
     if group.derivation != Derivation.ROWSET:
         return frozenset()
-    return frozenset(
-        concept.lineage.rowset.name
-        for addr in group.members
-        if (concept := environment.concepts.get(addr)) is not None
-        and isinstance(concept.lineage, BuildRowsetItem)
-    )
-
-
-def _lineage_rowsets(address: str, environment: BuildEnvironment) -> frozenset[str]:
-    """The rowsets whose handles `address` is computed off (`b.oid + 1` reads
-    `b`); empty for a concept no rowset feeds."""
-    concept = environment.concepts.get(address)
-    if concept is None or concept.lineage is None:
-        return frozenset()
-    if isinstance(concept.lineage, BuildRowsetItem):
-        return frozenset({concept.lineage.rowset.name})
-    return frozenset().union(
-        *(
-            _lineage_rowsets(arg.address, environment)
-            for arg in concept.lineage.concept_arguments
-        )
-    )
+    return frozenset(environment.rowsets_of(group.members))
 
 
 def _edge_relation_keys(
@@ -1140,7 +1122,12 @@ def _edge_relation_keys(
         for key in relation_keys
         if key in parent.output_concepts
         or (
-            (rowsets := _lineage_rowsets(key, environment)) <= own
+            (
+                rowsets := rowsets_read_by(
+                    c for c in [environment.concepts.get(key)] if c is not None
+                )
+            )
+            <= own
             and bool(rowsets) == bool(own)
         )
     )

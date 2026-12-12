@@ -260,7 +260,10 @@ all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
 reads the holder's built node. Seams 96 to 98 took the election down to
 its holders (lookups a fact of the group, relation-only a span rule), the
 slice down to the witness's `~`, and nine set terms a new census found
-idle; four clauses remain, each with a named row or plan. Seam 1 was re-measured: its blocker is the ranked owner
+idle; four clauses remain, each with a named row or plan. Seam 99 gave a
+handle's rowset one owner (seam 9's tag half, as a name), seam 100 closed
+seam 10's last plan-size lead as measured, and seam 101 took the one
+unreachable fallback a census of the newer code found. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -1262,7 +1265,9 @@ election, not the padded fallback.
 9. **A boundary scope id** in place of `ConceptAttrs.rowset_name`: the one
    non-derivable fact it carries (a non-handle node that belongs to a
    boundary) is the same thing a union arm scope is. The three partition
-   rules are already one scope-keyed rule; the tag itself remains.
+   rules are already one scope-keyed rule; the tag itself remains. Seam 99
+   gave reading it one owner (`BuildEnvironment.rowset_of` and kin), so the
+   scope id is now one function's change.
 
 10. **Grouping sets as a relational TVF (two slices landed: the rowset
     boundary, then the statement).** `by rollup|cube|grouping sets` is a select mutator: its
@@ -7474,6 +7479,96 @@ election, not the padded fallback.
         SQL. The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
         `main` too.
       - Fuzzer: 540/540.
+
+99. **One owner for a handle's rowset (landed; seam 9's tag half, first
+    slice).**
+    - **The premise.** Seam 9 left the `rowset_name` tag as the planner's
+      only spelling of "which boundary is this". Reading it was spelled
+      once per module: `isinstance(c.lineage, BuildRowsetItem)` then
+      `c.lineage.rowset.name`, as ten private helpers and eleven inline
+      copies, one of which (`final_cover._rowset_name`) landed after seam
+      98. Each copy
+      was the same question with its own `None` handling, and three
+      (`strategy_builder`, `condition_placement` twice) were the same
+      "relation keys of these rowsets" scan over the scoped-join groups.
+    - **The owners.** `build.rowset_of(concept)` (was `build._rowset_name`)
+      and `build.rowsets_read_by(concepts)` for a concept;
+      `BuildEnvironment.rowset_of`, `rowsets_of` and `rowset_relation_keys`
+      for an address. Gone: `concept_graph._rowset_of`, `_rowset_name_of`
+      and `_anchor_rowset_name`; `strategy_builder._rowsets_at` and its
+      nested `_rowset_of`; `condition_placement._rowset_join_keys` and its
+      two inline twins; `join_plan._rowset_names`; `final_cover._rowset_name`;
+      `group_graph._lineage_rowsets` (a recursive copy of
+      `discovery_utility._rowsets_read_by`, which moved to `build`). About
+      100 lines net.
+    - **What it is not.** The tag is still a name. A boundary scope id (the
+      other half of seam 9) would key the same reads by the boundary, not
+      by a string a union arm and a rowset happen to share; with one owner
+      that is now one function's change, not eighteen. `grain_pin` keeps
+      its author-side copy: `trilogy.core.models.build` imports through it.
+    - **Plans.** None moved (gate below).
+
+100. **Seam 10's last lead, measured and closed: the rollup key-dim fold
+     stays whole.**
+     - **The premise.** Seam 10's seventh slice left `_fold_rollup_key_dims`
+       as a plan-size rule with an open half: 4 plans gain a CTE and a join
+       without it, 10 rollup law reads get 32 characters shorter, and
+       "narrowing the fold to dims a later read cannot compute above the
+       pass" might take both.
+     - **Re-measured on `main`** (the fold off, the 120 rollup-touching test
+       files, 18,689 tests, SQL captured both ways). Rows hold. The same 14
+       plans move as before, and nothing else:
+
+       | plans | without the fold |
+       |---|---|
+       | 10 (`test_rowset_reads_are_the_statement_rows[m120..m137]`) | the same CTEs and joins; `UPPER(department)` is computed in the reader instead of aliased through the pass, 32 characters |
+       | `test_named_grouping_partition_ranks_rollup_subtotals` | 3 CTEs to 4, 0 joins to 1 |
+       | two subset-join rollups | one CTE more each |
+       | `test_rollup_sibling_column_join_preserves_subtotals` | a regroup above the join that re-projects every grouping flag |
+
+     - **Closed.** The one saving is an alias; every cost is a CTE, a join
+       or a regroup. A narrowing would need the reader's shape (FINAL alone
+       reads the pass, with no other parent) before the group graph exists,
+       to save 32 characters. The fold stays as it is, a plan-size rule
+       with a named pin per cost.
+
+101. **A census of the code since seam 93 (landed; one fallback).**
+     - **The run.** The decision census re-run on `main` at `de023b9`
+       (62,042 tests), read for the functions seams 94 to 98 and #1281 to
+       #1284 added. As seam 93 found, what never decides is a guard: the
+       holder read's grain and partial tests, `_never_padded_side`'s bucket
+       check, `_rows_pass`'s FINAL skip. None is taken.
+     - **Taken: the slice's second sourcing.** `parent_for_consumer` built
+       a solid or narrower slice with `build_node(ROOT)` and, when that
+       returned nothing, asked `plan_source` the same request without the
+       holders (15,196 slices, never once). `gen_root` already asks
+       `plan_source` that request first, and a ROOT slice has no holders,
+       so the retry restated its own first call. A slice that cannot be
+       sourced shares the parent, as it did whenever the retry also failed.
+     - **Measured, not landed: relation-only in the keyspace.** Seam 96
+       made `relation_only` a span rule in the election, and seam 94 called
+       it and the fed gate "this group's rows are not the holder's, decided
+       in two places". Subtracting it once in `Keyspace.output_demanded_spans`
+       (so no consumer demands such a span) fails
+       `test_declared_join_beside_a_property_of_the_superset_key`: the
+       region is still counted (`region_domains._counted`, `count(rs2.oid)`),
+       its OWN domain holds `local.customer_id`, and the election, now
+       without its subtraction, makes it a holder. The rule is the
+       election's because the domain is; moving it means a domain that is
+       not built for a relation-only span, which is a region-domain change.
+
+    **Gate** (seams 99 to 101 together, against `de023b9`).
+    - Suite: 62,043 passed, 17 failed on both sides (`main`'s
+      credential-bound BigQuery, Snowflake and GCS tests). Captured against
+      `main` (`-n 4`), 0 plans moved: the keys that differ are the README's
+      known noise, plus 15 column- and arm-order keys
+      (`test_fixed_value_lifecycle_laws`, `test_input_narrowing`) that move
+      between two runs of `main` itself.
+    - Corpus (204 statements): 0 moved.
+    - Oracle A/B against `main` (`first`, `spellings`, `joins`, `rowsets`,
+      `filters`, `compositions`, seeds 0 to 3,000, both models): 0
+      statements with different SQL, 0 broken, 0 still bad.
+    - Fuzzer: 540/540.
 
 ## Gate used
 
