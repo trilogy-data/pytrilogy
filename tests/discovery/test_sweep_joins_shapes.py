@@ -1410,6 +1410,14 @@ READ_ONCE = [
         2,
         [("a1", 7, 7), ("a2", 7, 7), ("a3", 5, 5), (None, 7, 7)],
     ),
+    (
+        "with r as select tag, max(height) as v0;\n"
+        "with t as select tag, sum(height) as w0;\n"
+        "select r.tag, r.v0, t.w0, min(t.w0) as p0, sum(r.v0) by r.tag as p1 "
+        "union join r.tag = t.tag where min(r.v0) by * > 2 or r.tag = 'zz';",
+        3,
+        [("x", 5, 10, 10, 5), ("y", 7, 7, 7, 7)],
+    ),
 ]
 
 

@@ -65,16 +65,25 @@ def _barriers(
     group_graph: nx.DiGraph,
     buckets: dict[str, GroupBucket],
     boundaries: dict[str, str],
+    conds: list[str],
 ) -> list[str]:
     """Select-phase aggregates over the joined population (rows of two or more
-    of the joined rowsets), and windows numbering those rows."""
+    of the joined rowsets, or of one under a WHERE aggregate over them), and
+    windows numbering those rows."""
     rowsets = frozenset(boundaries)
     return sorted(
         gid
         for gid, b in buckets.items()
         if not b.label
         and (
-            (b.derivation in GROUPING_DERIVATIONS and len(b.populations & rowsets) >= 2)
+            (
+                b.derivation in GROUPING_DERIVATIONS
+                and (
+                    len(b.populations & rowsets) >= 2
+                    or bool(b.populations & rowsets)
+                    and any(group_graph.has_edge(c, gid) for c in conds)
+                )
+            )
             or (
                 b.derivation == Derivation.WINDOW
                 and any(group_graph.has_edge(p, gid) for p in boundaries.values())
@@ -177,14 +186,14 @@ def host_joined_rows(
         return None
     if _reads_joined_keys_alone(conditions, environment):
         return None
-    barriers = _barriers(group_graph, buckets, boundaries)
-    if not any(buckets[g].derivation != Derivation.WINDOW for g in barriers):
-        return None
     read = {c.address for clause in conditions for c in clause.row_arguments}
     conds = _condition_groups(buckets, read)
     joined_conds = [
         g for g in conds if len(buckets[g].populations & frozenset(boundaries)) >= 2
     ]
+    barriers = _barriers(group_graph, buckets, boundaries, joined_conds)
+    if not any(buckets[g].derivation != Derivation.WINDOW for g in barriers):
+        return None
     grain = frozenset().union(
         *(buckets[g].grain_components for g in boundaries.values())
     )
