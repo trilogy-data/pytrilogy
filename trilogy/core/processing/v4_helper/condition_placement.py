@@ -598,6 +598,21 @@ def _window_over_rows(gid: str, scope: "_PlacementScope") -> bool:
     return all(_numbers_rows(concepts.get(a)) for a in bucket.primary_members)
 
 
+def _ranks_past_coalesced_key(
+    gid: str, row_inputs: set[str], scope: "_PlacementScope"
+) -> bool:
+    """A window over an aggregate's groups under `union`, the atom on the
+    coalesced join key: the key exists only past the merge, which the window
+    reads, so the atom is its input filter (2553)."""
+    bucket = scope.buckets[gid]
+    return (
+        bucket.derivation == Derivation.WINDOW
+        and bool(row_inputs & scope.scoped_join_member_addresses)
+        and _coalescing_scope(scope)
+        and not row_inputs <= _partitions(bucket, scope.environment)
+    )
+
+
 def _numbers_rows(concept: BuildConcept | None) -> bool:
     lineage = concept.lineage if concept is not None else None
     return isinstance(
@@ -1974,6 +1989,7 @@ def _null_holds_at_final(
     return bool(sides) and (
         others <= _barrier_columns(barriers, buckets, frozenset())
         or all(_is_global(buckets[gid]) for gid in barriers)
+        or not shown <= _barrier_closure(barriers, buckets, scope)
     )
 
 
@@ -2681,7 +2697,10 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         # and the binder rejects them). Host it there instead, a
         # pre-aggregation WHERE above the completion merge.
         row_windows = frozenset(
-            g for g in relation_candidates if _window_over_rows(g, scope)
+            g
+            for g in relation_candidates
+            if _window_over_rows(g, scope)
+            or _ranks_past_coalesced_key(g, row_inputs, scope)
         )
         # a presence probe reads one side's padding past a barrier (4920, 50292)
         probes = any(is_presence_probe(a) for a in row_inputs)
