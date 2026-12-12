@@ -26,7 +26,7 @@ from trilogy.core.models.environment import Environment
 A = """key aid int;
 property aid.av float;
 property aid.aw float;
-datasource a (i: aid, v: av, w: aw) grain (aid) address a_tbl;
+datasource a (i: aid, v: av, w: ?aw) grain (aid) address a_tbl;
 """
 
 B = """key bid int;

@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build import BuildConcept, BuildRowsetItem
 from trilogy.core.models.build_environment import BuildEnvironment
 
 from .concept_graph import _scope_and_phase
@@ -191,10 +191,13 @@ def _rows_pass(
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
     memo: dict[str, bool],
+    rowset_of: Mapping[str, str] | None = None,
+    subset_pairs: Sequence[tuple[str, str]] = (),
 ) -> bool:
     """Whether every row `gid` presents passed `atom`: it hosts it, or the rows
     it is built over did. An aggregate value joined beside a row stream filters
-    none of its rows (`SelectGrain.gate_host_skips_select_rows`)."""
+    none of its rows (`SelectGrain.gate_host_skips_select_rows`). Rows joined
+    off a `subset join` anchor are the anchor's: its passing is theirs."""
     if atom in attrs[gid].condition_atoms:
         return True
     if gid in memo:
@@ -206,11 +209,61 @@ def _rows_pass(
         if p in attrs and p != FINAL_NODE_ID
     ]
     rows = [p for p in parents if attrs[p].derivation not in GROUPING_DERIVATIONS]
+    anchor = _subset_anchor(rows, rowset_of or {}, subset_pairs)
     memo[gid] = bool(rows or parents) and all(
-        _rows_pass(p, atom, group_graph, group_edges, attrs, memo)
-        for p in rows or parents
+        _rows_pass(
+            p, atom, group_graph, group_edges, attrs, memo, rowset_of, subset_pairs
+        )
+        for p in ([anchor] if anchor else rows or parents)
     )
     return memo[gid]
+
+
+def _subset_anchor(
+    rows: Sequence[str],
+    rowset_of: Mapping[str, str],
+    subset_pairs: Sequence[tuple[str, str]],
+) -> str | None:
+    """The row parent every other row parent `subset join`s onto: rowsets
+    named by `subset_pairs` (subset side, anchor)."""
+    if len(rows) < 2:
+        return None
+    names = {gid: rowset_of.get(gid) for gid in rows}
+    for gid in rows:
+        if any(
+            names[gid] == anchor and all(names[p] == sub for p in rows if p != gid)
+            for sub, anchor in subset_pairs
+        ):
+            return gid
+    return None
+
+
+def _rowset_name(address: str, environment: BuildEnvironment) -> str | None:
+    concept = environment.concepts.get(address)
+    if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
+        return concept.lineage.rowset.name
+    return None
+
+
+def _subset_rowsets(
+    attrs: dict[str, GroupAttrs], environment: BuildEnvironment
+) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """The statement's `subset join`s between rowsets, by (subset, anchor)
+    rowset name, and each group's rowset."""
+    pairs = [
+        (sub, anchor)
+        for s, a in environment.domain_graph.statement_subset_pairs()
+        if (sub := _rowset_name(s, environment))
+        and (anchor := _rowset_name(a, environment))
+    ]
+    if not pairs:
+        return [], {}
+    rowset_of: dict[str, str] = {}
+    for gid, attr in attrs.items():
+        names = {_rowset_name(a, environment) for a in attr.output_concepts}
+        if len(names) == 1 and (name := names.pop()):
+            rowset_of[gid] = name
+    return pairs, rowset_of
 
 
 def _single_row_value(concept: BuildConcept) -> bool:
@@ -294,6 +347,7 @@ def elect_cover(
         )
 
     memos: list[dict[str, bool]] = [{} for _ in where_atoms]
+    subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
     selected = {c.address for c in mandatory_list}
 
     def only_sets_read(gid: str) -> bool:
@@ -304,7 +358,16 @@ def elect_cover(
 
     def rows_filtered(gid: str) -> bool:
         return all(
-            _rows_pass(gid, atom, group_graph, group_edges, attrs, memo)
+            _rows_pass(
+                gid,
+                atom,
+                group_graph,
+                group_edges,
+                attrs,
+                memo,
+                rowset_of,
+                subset_pairs,
+            )
             for atom, memo in zip(where_atoms, memos)
         )
 
