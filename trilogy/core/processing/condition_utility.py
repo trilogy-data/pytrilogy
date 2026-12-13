@@ -749,6 +749,15 @@ def references_any_concept(element: Any, addresses: set[str]) -> bool:
     return False
 
 
+def membership_set_addresses(condition: object) -> set[str]:
+    """The columns of the sets ``condition`` tests membership in. A literal
+    list (``max(x) by k in (7, 1)``, existence ``[()]``) is no set: it reads
+    none, and is decided as a comparison is."""
+    if not isinstance(condition, BuildConceptArgs):
+        return set()
+    return {c.address for group in condition.existence_arguments for c in group}
+
+
 def decompose_condition(
     conditional: BoolExpr,
 ) -> list[BuildSubselectComparison | BoolExpr]:
@@ -1102,21 +1111,33 @@ def is_null_literal(value: object) -> bool:
     return value is None or value is MagicConstants.NULL
 
 
-def _not_null_concept(
-    atom: BuildSubselectComparison | BoolExpr,
-) -> BuildConcept | None:
-    """If ``atom`` is a plain ``X IS NOT NULL`` (either operand order), return X."""
-    if isinstance(atom, BuildSubselectComparison) or not isinstance(
-        atom, BuildComparison
+def null_test(atom: object) -> tuple[BuildConcept, bool] | None:
+    """For a plain ``X IS NULL`` or ``X IS NOT NULL`` (either operand order):
+    X, and whether the atom asks for NULL."""
+    if (
+        not isinstance(atom, BuildComparison)
+        or isinstance(atom, BuildSubselectComparison)
+        or atom.operator not in (ComparisonOperator.IS, ComparisonOperator.IS_NOT)
     ):
         return None
-    if atom.operator != ComparisonOperator.IS_NOT:
-        return None
+    wants_null = atom.operator == ComparisonOperator.IS
     if isinstance(atom.left, BuildConcept) and is_null_literal(atom.right):
-        return atom.left
+        return atom.left, wants_null
     if isinstance(atom.right, BuildConcept) and is_null_literal(atom.left):
-        return atom.right
+        return atom.right, wants_null
     return None
+
+
+def not_null_concept(atom: object) -> BuildConcept | None:
+    """X of a plain ``X IS NOT NULL``."""
+    test = null_test(atom)
+    return test[0] if test is not None and not test[1] else None
+
+
+def is_null_concept(atom: object) -> BuildConcept | None:
+    """X of a plain ``X IS NULL``."""
+    test = null_test(atom)
+    return test[0] if test is not None and test[1] else None
 
 
 def concepts_implied_non_null(value: object, per_group: bool = False) -> set[str]:
@@ -1275,47 +1296,114 @@ def _coalesce_primary_proves_non_null(
     return concepts_implied_non_null(expr.arguments[0])
 
 
-def _zero_default_proves(
-    value: object, op: ComparisonOperator, rhs: object
-) -> set[str]:
+def holds_at_zero(atom: object) -> tuple[BuildConcept, bool] | None:
+    """For a comparison of a concept to a literal, either way round: the
+    concept, and whether the comparison holds where it reads 0 (a COUNT over
+    no rows)."""
+    while isinstance(atom, BuildParenthetical):
+        atom = atom.content
+    if not isinstance(atom, BuildComparison):
+        return None
+    sides = [(atom.left, atom.operator, atom.right)]
+    if (flipped := _flip_op(atom.operator)) is not None:
+        sides.append((atom.right, flipped, atom.left))
+    for value, op, rhs in sides:
+        while isinstance(value, BuildParenthetical):
+            value = value.content  # type: ignore[assignment]
+        literal = _literal_value(rhs)
+        if not isinstance(value, BuildConcept) or literal is None:
+            continue
+        outcome = _eval_literal_comparison(0, op, literal)
+        if outcome is not None:
+            return value, outcome
+    return None
+
+
+def _zero_default_proves(atom: BuildComparison) -> set[str]:
     """A COUNT (``zero_on_empty``) is 0 on a row its group has none for: the
     planner coalesces a padded one to 0. It reads as ``coalesce(count, 0)``,
     so it proves its group present only when 0 fails the comparison."""
-    while isinstance(value, BuildParenthetical):
-        value = value.content  # type: ignore[assignment]
-    if not isinstance(value, BuildConcept) or not value.zero_on_empty:
+    at_zero = holds_at_zero(atom)
+    if at_zero is None or at_zero[1] or not at_zero[0].zero_on_empty:
         return set()
-    rhs_value = _literal_value(rhs)
-    if rhs_value is None or _eval_literal_comparison(0, op, rhs_value) is not False:
-        return set()
-    return {value.address}
+    return {at_zero[0].address}
 
 
-def _fails_at_zero(value: object, op: ComparisonOperator, rhs: object) -> set[str]:
-    while isinstance(value, BuildParenthetical):
-        value = value.content  # type: ignore[assignment]
-    if not isinstance(value, BuildConcept):
-        return set()
-    rhs_value = _literal_value(rhs)
-    if rhs_value is None or _eval_literal_comparison(0, op, rhs_value) is not False:
-        return set()
-    return {value.address}
+def zero_rejections(condition: object) -> set[str]:
+    """Concepts ``condition`` is false for wherever they read 0 (``n >= 1``):
+    a COUNT over no rows is 0, not NULL, so only these reject a group that
+    counted none. A conjunction rejects what either side does, a disjunction
+    what both do."""
+    if isinstance(condition, BuildParenthetical):
+        return zero_rejections(condition.content)
+    if isinstance(condition, BuildConditional):
+        left = zero_rejections(condition.left)
+        right = zero_rejections(condition.right)
+        return (
+            left | right if condition.operator == BooleanOperator.AND else left & right
+        )
+    at_zero = holds_at_zero(condition)
+    return {at_zero[0].address} if at_zero is not None and not at_zero[1] else set()
 
 
-def zero_rejections(condition: BoolExpr) -> set[str]:
-    """Concepts a conjunct of ``condition`` compares to a literal 0 fails
-    (``n >= 1``): a COUNT over no rows is 0, not NULL, so only these reject
-    a group that counted none."""
-    out: set[str] = set()
-    for atom in decompose_condition(condition):
-        while isinstance(atom, BuildParenthetical):
-            atom = atom.content  # type: ignore[assignment]
-        if not isinstance(atom, BuildComparison):
-            continue
-        out |= _fails_at_zero(atom.left, atom.operator, atom.right)
-        if (flipped := _flip_op(atom.operator)) is not None:
-            out |= _fails_at_zero(atom.right, flipped, atom.left)
-    return out
+def holds_on_absent_group(atom: BoolExpr) -> bool:
+    """Whether `atom` can hold for a key no group of the aggregate it reads
+    formed: a COUNT reads 0 there, any other aggregate NULL. Joining the rows to
+    the groups the atom kept cannot decide such an atom, since a key it
+    rejected looks the same there as a key with no rows."""
+    if not isinstance(atom, BuildConceptArgs):
+        return False
+    aggregates = [c for c in atom.row_arguments if c.is_aggregate]
+    if not aggregates:
+        return False
+    at_zero = holds_at_zero(atom)
+    if at_zero is not None and at_zero[0].zero_on_empty:
+        return at_zero[1]
+    if (absent := _literal_membership_on_absent(atom)) is not None:
+        return absent
+    proofs = gather_non_null_proofs(atom)
+    return not any(c.address in proofs and not c.zero_on_empty for c in aggregates)
+
+
+def args_holding_on_absent(atom: BoolExpr) -> frozenset[str]:
+    """The aggregates `atom` reads whose absent group can let it hold: all of
+    them when the atom itself holds there, else each one nothing proves non-null
+    (`sum(x) by * is null and max(x) by city > 3` holds wherever the total is
+    padding, however `max` is decided), and each COUNT, which reads 0 there,
+    not NULL (`min(x) by species - count(id) by * > 3` holds on 5 - 0),
+    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`)."""
+    if not isinstance(atom, BuildConceptArgs):
+        return frozenset()
+    aggregates = [c for c in atom.row_arguments if c.is_aggregate]
+    if holds_on_absent_group(atom):
+        return frozenset(c.address for c in aggregates)
+    proofs = gather_non_null_proofs(atom)
+    rejected = zero_rejections(atom)
+    return frozenset(
+        c.address
+        for c in aggregates
+        if (c.zero_on_empty and c.address not in rejected)
+        or (not c.zero_on_empty and c.address not in proofs)
+    )
+
+
+def _literal_membership_on_absent(atom: BoolExpr) -> bool | None:
+    """`agg(x) by k in (5, 3)` on a key no group formed: the aggregate reads 0
+    (a COUNT) or NULL there, and membership is identity matching."""
+    if not (
+        isinstance(atom, BuildSubselectComparison)
+        and isinstance(atom.left, BuildConcept)
+        and atom.left.is_aggregate
+        and isinstance(atom.right, (tuple, list))
+        and atom.operator in (ComparisonOperator.IN, ComparisonOperator.NOT_IN)
+        and all(
+            v is None or (isinstance(v, (int, float, str)) and not isinstance(v, bool))
+            for v in atom.right
+        )
+    ):
+        return None
+    member = (0 if atom.left.zero_on_empty else None) in atom.right
+    return member if atom.operator == ComparisonOperator.IN else not member
 
 
 def _forced_true_proofs(value: object) -> set[str]:
@@ -1440,7 +1528,7 @@ def comparison_proves_non_null(
         return (
             membership_proves_non_null(atom)
             | _coalesce_primary_proves_non_null(left, op, right)
-            | _zero_default_proves(left, op, right)
+            | _zero_default_proves(atom)
         )
     if op in NULL_PROPAGATING_OPS:
         proofs = concepts_implied_non_null(left) | concepts_implied_non_null(right)
@@ -1456,11 +1544,10 @@ def comparison_proves_non_null(
         # ``count(...)`` in ``coalesce(..., 0)``, so predicates like ``> 0``
         # over the wrapped column would otherwise be opaque.
         proofs |= _coalesce_primary_proves_non_null(left, op, right)
-        proofs |= _zero_default_proves(left, op, right)
+        proofs |= _zero_default_proves(atom)
         flipped = _flip_op(op)
         if flipped is not None:
             proofs |= _coalesce_primary_proves_non_null(right, flipped, left)
-            proofs |= _zero_default_proves(right, flipped, left)
         return proofs
     return set()
 

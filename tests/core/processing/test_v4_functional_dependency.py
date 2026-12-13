@@ -1,7 +1,8 @@
 from trilogy import Environment
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import BuildGrain
-from trilogy.core.processing.v4_helper import functional_dependency as fd
+from trilogy.core.processing import functional_dependency as fd
+from trilogy.core.processing.v4_helper import functional_dependency as attr_fd
 from trilogy.core.processing.v4_helper.constants import DepthLabel
 from trilogy.core.processing.v4_helper.models import ConceptAttrs
 
@@ -166,8 +167,8 @@ class TestConceptAttrFDClosure:
             "k": _attrs("k", grain=frozenset({"k"})),
             "v": _attrs("v", grain=frozenset({"k"})),
         }
-        assert fd.concept_attr_fd_determines(attrs, {"k"}, "v")
-        assert not fd.concept_attr_fd_determines(attrs, {"v"}, "k")
+        assert attr_fd.concept_attr_fd_determines(attrs, {"k"}, "v")
+        assert not attr_fd.concept_attr_fd_determines(attrs, {"v"}, "k")
 
     def test_keys_rule_and_transitivity(self):
         attrs = {
@@ -175,24 +176,26 @@ class TestConceptAttrFDClosure:
             "b": _attrs("b", grain=frozenset({"b"}), keys=frozenset({"a"})),
             "c": _attrs("c", grain=frozenset({"b"})),
         }
-        assert fd.concept_attr_fd_determines(attrs, {"a"}, "c")
-        assert not fd.concept_attr_fd_determines(attrs, {"c"}, "a")
+        assert attr_fd.concept_attr_fd_determines(attrs, {"a"}, "c")
+        assert not attr_fd.concept_attr_fd_determines(attrs, {"c"}, "a")
 
     def test_include_empty_grain_flag(self):
         attrs = {"free": _attrs("free")}
-        assert fd.concept_attr_fd_determines(attrs, {"k"}, "free")
-        assert "free" not in fd.concept_attr_fd_closure(
+        assert attr_fd.concept_attr_fd_determines(attrs, {"k"}, "free")
+        assert "free" not in attr_fd.concept_attr_fd_closure(
             attrs, {"k"}, include_empty_grain=False
         )
 
     def test_unknown_address_not_determined(self):
         attrs = {"k": _attrs("k", grain=frozenset({"k"}))}
-        assert not fd.concept_attr_fd_determines(attrs, {"k"}, "missing")
+        assert not attr_fd.concept_attr_fd_determines(attrs, {"k"}, "missing")
 
     def test_keys_fold_without_grain_matches_build_closure(self):
         attrs = {
             "k": _attrs("k", grain=frozenset({"k"})),
             "v": _attrs("v", keys=frozenset({"k"})),
         }
-        closure = fd.concept_attr_fd_closure(attrs, {"k"}, include_empty_grain=False)
+        closure = attr_fd.concept_attr_fd_closure(
+            attrs, {"k"}, include_empty_grain=False
+        )
         assert "v" in closure

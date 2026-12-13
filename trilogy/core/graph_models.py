@@ -16,6 +16,7 @@ from trilogy.core.processing.condition_utility import (
     ExcludedEnumValues,
     condition_implies,
     condition_implies_with_extras,
+    condition_required_addresses,
     decompose_condition,
     is_scalar_condition,
 )
@@ -95,14 +96,6 @@ def _union_is_exact_match(
     )
 
 
-def _condition_canonical_addresses(conditions: BuildWhereClause) -> set[str]:
-    return {
-        c.canonical_address
-        for c in conditions.row_arguments
-        if c.derivation != Derivation.CONSTANT
-    }
-
-
 def datasource_has_filter_sensitive_aggregate(
     ds: BuildDatasource,
     conditions: BuildWhereClause | None,
@@ -110,7 +103,7 @@ def datasource_has_filter_sensitive_aggregate(
 ) -> bool:
     if not conditions or not any(c.is_aggregate for c in ds.output_concepts):
         return False
-    condition_addresses = _condition_canonical_addresses(conditions)
+    condition_addresses = condition_required_addresses(conditions.conditional)
     output_addresses = {c.canonical_address for c in ds.output_concepts}
     if condition_addresses.issubset(output_addresses):
         return False
@@ -157,7 +150,7 @@ def _datasource_is_exact_match(
             ds, conditions, canonical_to_concept=canonical_to_concept
         ):
             return False
-        condition_addresses = _condition_canonical_addresses(conditions)
+        condition_addresses = condition_required_addresses(conditions.conditional)
         ds_output_addresses = {c.canonical_address for c in ds.output_concepts}
         partial_addresses = {c.canonical_address for c in ds.partial_concepts}
         requested_addresses = relevant_concepts or ds_output_addresses

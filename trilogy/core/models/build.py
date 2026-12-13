@@ -495,6 +495,27 @@ def handle_content(concept: BuildConcept | None) -> BuildConcept | None:
     return concept.lineage.content
 
 
+def counted_key(concept: BuildConcept) -> BuildConcept | None:
+    """The key a COUNT counts: `count(order_id)`, or the content of
+    `count(order_id ? cond)`. Counting a key is counting at the key's grain."""
+    if not isinstance(concept.lineage, BuildAggregateWrapper):
+        return None
+    function = concept.lineage.function
+    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
+        return None
+    content = function.arguments[0]
+    if not isinstance(content, BuildConcept):
+        return None
+    if content.derivation == Derivation.FILTER and isinstance(
+        content.lineage, BuildFilterItem
+    ):
+        inner = content.lineage.content
+        if not isinstance(inner, BuildConcept):
+            return None
+        content = inner
+    return content if content.purpose == Purpose.KEY else None
+
+
 def body_address(handle: BuildConcept) -> str | None:
     """The body column a handle re-exposes, through its select alias
     (`s_cust as cust` re-exposes `s_cust`); None for a non-handle."""
@@ -580,7 +601,7 @@ def concepts_to_build_grain_concepts(
     # Drop a component the others determine: a key chain (nation.id ->
     # customer.id -> order.id), or a key a table binds beside its grain.
     if environment is not None:
-        from trilogy.core.processing.v4_helper.functional_dependency import (
+        from trilogy.core.processing.functional_dependency import (
             joined_fd_closure,
         )
 

@@ -31,8 +31,12 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    holds_on_absent_group,
     padding_disjuncts,
     side_padding_proofs,
+)
+from trilogy.core.processing.functional_dependency import (
+    row_keys,
 )
 from trilogy.core.processing.grain_utility import (
     JoinProofs,
@@ -612,11 +616,6 @@ class MergeNode(StrategyNode):
                 # grouping). A `~` key outside this set licenses no extension
                 # rows here (get_join_type's fact-to-dim anchoring).
                 hidden = self.hidden_concepts or set()
-                # Imported lazily: the v4 helper package imports this module.
-                from trilogy.core.processing.v4_helper.functional_dependency import (
-                    row_keys,
-                )
-
                 demanded_domains: set[str] = set()
                 for concept in self.output_concepts:
                     if concept.address in hidden:
@@ -825,10 +824,6 @@ class MergeNode(StrategyNode):
         filtered_ids: set[str] = set()
         padding_proofs: dict[str, list[list[set[str]]]] = {}
         if self.preexisting_conditions is not None:
-            from trilogy.core.processing.v4_helper.condition_placement import (
-                holds_on_absent_group,
-            )
-
             rendered = (
                 list(decompose_condition(self.conditions)) if self.conditions else []
             )

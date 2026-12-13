@@ -78,14 +78,24 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.condition_utility import (
+    args_holding_on_absent,
     combine_condition_atoms,
     condition_implies,
     decompose_condition,
     gather_non_null_proofs,
+    membership_set_addresses,
 )
 from trilogy.core.processing.discovery_utility import (
     body_minted,
     raise_if_disconnected_for,
+)
+from trilogy.core.processing.functional_dependency import (
+    build_fd_closure,
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
 )
 from trilogy.core.processing.grain_utility import non_null_proofs
 from trilogy.core.processing.join_resolution import PlannedPairs
@@ -129,7 +139,6 @@ from .condition_injection import (
 )
 from .condition_placement import (
     accumulated_atoms_above,
-    args_holding_on_absent,
     feeder_conditions_implied,
 )
 from .constants import (
@@ -155,14 +164,6 @@ from .edges import (
 )
 from .extent_ownership import takes_a_value_on_padding
 from .final_cover import elect_cover, output_covers, record_twin_reuse
-from .functional_dependency import (
-    build_fd_closure,
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
-)
 from .group_graph import (
     GroupedRowMemo,
     read_row_parents,
@@ -4583,7 +4584,7 @@ def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
     (`Filters.held_lookup_beside_a_set`)."""
     return any(
         isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
-        and any(lineage.where.existence_arguments or ())
+        and membership_set_addresses(lineage.where)
         for m in group.primary_members
     )
 

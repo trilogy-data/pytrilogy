@@ -2,6 +2,9 @@ from collections.abc import Mapping
 
 from trilogy.core.domain_graph import DomainRelation, EdgeProvenance
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.processing.functional_dependency import (
+    row_keys,
+)
 
 
 def axis_member_keys(address: str, environment: BuildEnvironment) -> frozenset[str]:
@@ -11,9 +14,6 @@ def axis_member_keys(address: str, environment: BuildEnvironment) -> frozenset[s
     members = environment.scoped_join_key_groups.get(address)
     if not members:
         return frozenset()
-    # Imported lazily: the v4 helper package imports join resolution.
-    from trilogy.core.processing.v4_helper.functional_dependency import row_keys
-
     out: set[str] = set()
     for member in members:
         concept = environment.alias_origin_lookup.get(

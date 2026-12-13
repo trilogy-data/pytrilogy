@@ -1,9 +1,6 @@
 from trilogy.constants import logger
 from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
-    Derivation,
-    FunctionType,
-    Purpose,
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
@@ -12,10 +9,10 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
-    BuildFilterItem,
     BuildGroupingSets,
     BuildOrderBy,
     BuildRowsetItem,
+    counted_key,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource
@@ -35,26 +32,6 @@ from trilogy.core.processing.utility import find_nullable_concepts
 from trilogy.utility import unique
 
 LOGGER_PREFIX = "[CONCEPT DETAIL - GROUP NODE]"
-
-
-def counted_key(concept: BuildConcept) -> BuildConcept | None:
-    """The key a COUNT counts: `count(k)`, or the content of `count(k ? c)`."""
-    if not isinstance(concept.lineage, BuildAggregateWrapper):
-        return None
-    function = concept.lineage.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return None
-    content = function.arguments[0]
-    if not isinstance(content, BuildConcept):
-        return None
-    if content.derivation == Derivation.FILTER and isinstance(
-        content.lineage, BuildFilterItem
-    ):
-        inner = content.lineage.content
-        if not isinstance(inner, BuildConcept):
-            return None
-        content = inner
-    return content if content.purpose == Purpose.KEY else None
 
 
 def repeated_counts(

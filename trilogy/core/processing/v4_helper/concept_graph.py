@@ -41,6 +41,7 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildWhereClause,
     body_address,
+    counted_key,
     get_concept_arguments,
     handle_content,
     is_grouping_identity,
@@ -58,6 +59,11 @@ from trilogy.core.processing.condition_utility import (
     padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
+from trilogy.core.processing.functional_dependency import (
+    minimize_build_grain,
+    origin_relation_stored,
+    strict_fd_determines,
+)
 from trilogy.core.processing.node_generators.presence_probe import (
     axis_scalar_reads,
     is_presence_probe,
@@ -84,9 +90,6 @@ from .edges import (
 )
 from .functional_dependency import (
     concept_attr_fd_closure,
-    minimize_build_grain,
-    origin_relation_stored,
-    strict_fd_determines,
 )
 from .models import ConceptAttrs
 from .network_build import null_sensitive
@@ -716,7 +719,7 @@ def _walk_scoped_aggregate_grain_inputs(
         return out
     # Counting a key counts its own values; anything else ranges over the
     # rowset's identity.
-    counted = _counted_key(aggregate)
+    counted = counted_key(aggregate)
     inputs = (
         []
         if counted is not None and counted.address == concept.address
@@ -1521,27 +1524,6 @@ def _function_of(concept: BuildConcept, keys: set[str]) -> bool:
     return all(_function_of(c, keys) for c in concept.concept_arguments)
 
 
-def _counted_key(concept: BuildConcept) -> BuildConcept | None:
-    """The key a COUNT counts: `count(order_id)`, or the content of
-    `count(order_id ? cond)`. Counting a key is counting at the key's grain."""
-    if not isinstance(concept.lineage, BuildAggregateWrapper):
-        return None
-    function = concept.lineage.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return None
-    content = function.arguments[0]
-    if not isinstance(content, BuildConcept):
-        return None
-    if content.derivation == Derivation.FILTER and isinstance(
-        content.lineage, BuildFilterItem
-    ):
-        inner = content.lineage.content
-        if not isinstance(inner, BuildConcept):
-            return None
-        content = inner
-    return content if content.purpose == Purpose.KEY else None
-
-
 def _aggregate_distinct_rewritable(
     concept: BuildConcept,
     datasources: Sequence[BuildDatasource],
@@ -1561,7 +1543,7 @@ def _aggregate_distinct_rewritable(
     (`count(user_id)` beside post-fact sums must still count post-less
     users). A sibling whose stream binds the key partially is refused at the
     fold (`ConceptAttrs.aggregate_partial_keys`)."""
-    content = _counted_key(concept)
+    content = counted_key(concept)
     if content is None:
         return False
     if input_grain - out_grain != frozenset({content.address}):
@@ -2111,7 +2093,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         ),
         counted_key=(
             counted.address
-            if not reaggregated and (counted := _counted_key(concept))
+            if not reaggregated and (counted := counted_key(concept))
             else None
         ),
         aggregate_operator=(

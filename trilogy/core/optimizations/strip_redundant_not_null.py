@@ -47,10 +47,10 @@ from trilogy.core.optimizations.atom_contract import and_atoms, register_remover
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import null_padded_nodes
 from trilogy.core.processing.condition_utility import (
-    _not_null_concept,
     combine_condition_atoms,
     gather_non_null_proofs,
     is_scalar_condition,
+    not_null_concept,
 )
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
@@ -129,13 +129,13 @@ class _NotNullFacts:
         self.sibling_proven = {
             address
             for atom in (and_atoms(cte.condition) if cte.condition else [])
-            if _not_null_concept(atom) is None
+            if not_null_concept(atom) is None
             for address in gather_non_null_proofs(atom)
         }
 
     def redundant(self, atom: Any) -> str | None:
         """Why `atom` is a tautological `X IS NOT NULL` in the CTE, if it is."""
-        concept = _not_null_concept(atom)
+        concept = not_null_concept(atom)
         if concept is None or not is_scalar_condition(atom):
             return None
         if _read_off_rejected_side(self.cte, concept.address, self.rejected):
@@ -150,7 +150,7 @@ class _NotNullFacts:
 
     def beside_sibling(self, atom: Any) -> str | None:
         """Why `atom` is an `X IS NOT NULL` a sibling atom already implies."""
-        concept = _not_null_concept(atom)
+        concept = not_null_concept(atom)
         if concept is None or concept.equivalent_addresses.isdisjoint(
             self.sibling_proven
         ):

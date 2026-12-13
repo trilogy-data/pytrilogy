@@ -3,9 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
-    ComparisonOperator,
     Derivation,
     FunctionType,
     JoinType,
@@ -43,9 +41,13 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    is_null_concept,
     is_scalar_condition,
     membership_proves_non_null,
     opaque_binding_addresses,
+)
+from trilogy.core.processing.functional_dependency import (
+    joined_fd_closure,
 )
 from trilogy.core.processing.join_resolution import (
     OUTER_JOIN_TYPES,
@@ -71,23 +73,11 @@ GrainSource = QueryDatasource | BuildDatasource
 def _null_tested_addresses(condition: BoolExpr | None) -> set[str]:
     if condition is None:
         return set()
-    output: set[str] = set()
-    for atom in decompose_condition(condition):
-        if not isinstance(atom, BuildComparison):
-            continue
-        if atom.operator != ComparisonOperator.IS:
-            continue
-        if isinstance(atom.left, BuildConcept) and atom.right in (
-            None,
-            MagicConstants.NULL,
-        ):
-            output.add(atom.left.address)
-        elif isinstance(atom.right, BuildConcept) and atom.left in (
-            None,
-            MagicConstants.NULL,
-        ):
-            output.add(atom.right.address)
-    return output
+    return {
+        concept.address
+        for atom in decompose_condition(condition)
+        if (concept := is_null_concept(atom)) is not None
+    }
 
 
 def anti_join_preserved_grain(
@@ -1514,10 +1504,6 @@ def determined_past_nulls(
 ) -> bool:
     """Every component is covered, or determined by covered columns non-null
     on every row (`nullable` as `nullable_spellings`)."""
-    from trilogy.core.processing.v4_helper.functional_dependency import (
-        joined_fd_closure,
-    )
-
     closure = joined_fd_closure(environment, coverage - nullable)
     return all(
         component in coverage or component in closure for component in components

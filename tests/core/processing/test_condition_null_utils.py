@@ -20,8 +20,8 @@ from trilogy.core.processing.condition_utility import (
     _eval_literal_comparison,
     _flip_op,
     _literal_value,
-    _not_null_concept,
     conditions_cover_domain,
+    not_null_concept,
 )
 
 
@@ -60,29 +60,29 @@ y = _concept("y")
 
 class TestNotNullConcept:
     def test_concept_is_not_null_left(self):
-        assert _not_null_concept(_is_not_null(x)) is x
+        assert not_null_concept(_is_not_null(x)) is x
 
     def test_concept_is_not_null_reversed_operands(self):
         reversed_atom = BuildComparison(
             left=MagicConstants.NULL, right=x, operator=ComparisonOperator.IS_NOT
         )
-        assert _not_null_concept(reversed_atom) is x
+        assert not_null_concept(reversed_atom) is x
 
     def test_concept_vs_concept_is_not_returns_none(self):
         both_concepts = BuildComparison(
             left=x, right=y, operator=ComparisonOperator.IS_NOT
         )
-        assert _not_null_concept(both_concepts) is None
+        assert not_null_concept(both_concepts) is None
 
     def test_wrong_operator_returns_none(self):
         eq = BuildComparison(left=x, right=5, operator=ComparisonOperator.EQ)
-        assert _not_null_concept(eq) is None
+        assert not_null_concept(eq) is None
 
     def test_non_comparison_returns_none(self):
         cond = BuildConditional(
             left=_is_not_null(x), right=_is_not_null(y), operator=BooleanOperator.AND
         )
-        assert _not_null_concept(cond) is None
+        assert not_null_concept(cond) is None
 
 
 class TestFlipOp:

@@ -43,6 +43,13 @@ from trilogy.core.models.build_environment import (
 )
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
+from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.functional_dependency import (
+    joined_fd_closure,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 
 from .concept_graph import (
@@ -52,7 +59,6 @@ from .concept_graph import (
 )
 from .condition_placement import (
     PlacementReason,
-    args_holding_on_absent,
     plan_condition_placements,
 )
 from .constants import (
@@ -83,10 +89,6 @@ from .extent_ownership import (
 )
 from .functional_dependency import (
     concept_attr_fd_determines,
-    joined_fd_closure,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
 )
 from .group_behaviors import Behavior, behavior_for
 from .group_rules import DEFAULT_RULE, GROUPING_RULES, _lineage_reach

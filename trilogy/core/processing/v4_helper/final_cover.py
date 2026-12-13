@@ -13,12 +13,14 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.functional_dependency import (
+    build_fd_determines,
+)
 
 from .concept_graph import _scope_and_phase
-from .condition_placement import args_holding_on_absent
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
-from .functional_dependency import build_fd_determines
 from .group_graph import read_row_parents
 from .models import ExtentOwnership, GroupAttrs
 
