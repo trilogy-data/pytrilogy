@@ -528,7 +528,7 @@ def _plan_and_execute_refresh(
 
 
 def _plan_refresh(
-    exec: Executor, policy: "RefreshPolicy", script: Path | None, dry_run: bool
+    exec: Executor, policy: "RefreshPolicy", script: Path | None
 ) -> "tuple[RefreshPlan, StateStore | None]":
     """Plan one script, plus the store the plan was read through, for the build
     and the post-run snapshot to continue with."""
@@ -544,9 +544,8 @@ def _plan_refresh(
     # A refresh script can write anything, so nothing read before one is kept.
     if any(asset.kind == RefreshKind.SCRIPT for asset in plan.refresh_assets):
         return plan, None
-    # A dry run counts what it would build as rebuilt; the snapshot must not.
     stores = get_run_stores()
-    if stores is not None and script is not None and not dry_run:
+    if stores is not None and script is not None:
         stores.keep(script, store)
     return plan, store
 
@@ -573,7 +572,7 @@ def execute_script_for_refresh(
 
     validate_refresh_policy(policy, exec.environment)
 
-    plan, store = _plan_refresh(exec, policy, node.path, dry_run)
+    plan, store = _plan_refresh(exec, policy, node.path)
     if not plan.refresh_assets:
         require_a_source_of_truth(
             exec.environment.datasources.values(), plan.watermarks
@@ -620,7 +619,7 @@ def execute_refresh_mode(
 
     policy = policy if policy is not None else RefreshPolicy()
     validate_refresh_policy(policy, exec.environment)
-    plan, store = _plan_refresh(exec, policy, script, dry_run)
+    plan, store = _plan_refresh(exec, policy, script)
     if not plan.refresh_assets:
         require_a_source_of_truth(
             exec.environment.datasources.values(), plan.watermarks

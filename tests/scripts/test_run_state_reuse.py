@@ -357,3 +357,18 @@ def test_a_refresh_script_keeps_nothing():
     stores.note_script()
     assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
     assert stores.catch_up(Path("model.preql"), Environment()) is None
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_a_dry_run_reports_a_changed_model_as_still_stale(workspace, directory):
+    model, _ = workspace
+    target = model.parent if directory else model
+    _refresh(target)
+    recorded = target.parent / "recorded.json"
+    (target.parent / "state.json").replace(recorded)
+    text = model.read_text(encoding="utf-8")
+    model.write_text(text.replace("greatest(ts_a, ts_b)", "greatest(ts_b, ts_a)"))
+
+    snapshot = _refresh(target, "--dry-run", "--state-input", str(recorded))
+    for name in ("everything", "only_x"):
+        assert _entry(snapshot, name).stale_reason == "model changed since last build"

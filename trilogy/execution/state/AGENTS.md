@@ -86,9 +86,8 @@ re-probes only the addresses the run built or failed to build. Each watermark
 carries its own `probed_at`, so a reused reading is reported at the time it was
 taken. Exceptions, all probed fresh: a run that fails before planning, a plan
 holding a SCRIPT asset or a refresh script that ran (a script can write
-anything), a dry run (it counts what it would build as rebuilt), and recorded
-state from `--state-input` (`drop_recorded`; repeating it would leave it
-unchecked).
+anything), and recorded state from `--state-input` (`drop_recorded`; repeating
+it would leave it unchecked).
 
 A directory refresh builds each address through a store of its own, so the
 stores its preview planned with never saw the builds. `_run_one_asset` notes
@@ -98,6 +97,10 @@ notes (`record_build` / `invalidate_address`) before planning, and reuses a
 root address's phase-2a readings unless a root there reads something the run
 changed (`root_readings`). The execute-time check of each node stays live: it
 is what sees a cascade.
+
+A dry run builds nothing, so `_run_one_asset` records nothing for it: counted
+as rebuilt, a changed model would read fresh to every later check and to the
+snapshot.
 
 A target holding part of its population (`non_partial_for`) is judged against
 the roots inside that part only; `judged_against(ds)` is what reports should

@@ -1388,8 +1388,9 @@ def _run_one_asset(
 
     For SQL-kind, hides other not-yet-refreshed SQL datasources from the planner
     so generated SQL doesn't read through stale upstream tables. After a
-    successful refresh (real or dry-run), invalidates the store's cache for this
-    physical address so downstream evaluations re-query.
+    successful refresh, records the build so downstream evaluations re-query.
+    A dry run built nothing and records nothing: counted as rebuilt, a changed
+    model would read fresh to everything after it, the snapshot included.
     """
     if on_refresh:
         on_refresh(asset.datasource_id, asset.reason)
@@ -1462,9 +1463,11 @@ def _run_one_asset(
             raise RefreshAssetError(asset.datasource_id, asset.reason, e) from e
         if on_refresh_query and sql is not None:
             on_refresh_query(asset.datasource_id, sql)
+    if dry_run:
+        return
     # Invalidate so any downstream re-eval queries the post-refresh state.
     store.record_build(executor.environment, datasource.safe_address)
-    if not dry_run and (run_stores := get_run_stores()) is not None:
+    if (run_stores := get_run_stores()) is not None:
         run_stores.note_build(datasource.safe_address)
 
 
