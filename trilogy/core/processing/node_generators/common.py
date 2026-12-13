@@ -7,7 +7,11 @@ from typing import (
 from trilogy.constants import logger
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.graph_models import ReferenceGraph, concept_to_node
+from trilogy.core.graph_models import (
+    ReferenceGraph,
+    concept_to_node,
+    is_datasource_node,
+)
 from trilogy.core.models.build import (
     BuildConcept,
     BuildGrain,
@@ -169,7 +173,7 @@ def reinject_common_join_keys_v2(
     column (and are connected through `final`) both get an edge to that
     column's concept node."""
     datasource_lookup = {**base_graph.datasources, **final.datasources}
-    ds_nodes = [n for n in final.nodes if n.startswith("ds~")]
+    ds_nodes = [n for n in final.nodes if is_datasource_node(n)]
     # Datasource-only view of `final`: pairs connected through any pruned
     # (non-datasource) path become direct neighbours.
     ds_graph = final.subgraph(ds_nodes).copy()

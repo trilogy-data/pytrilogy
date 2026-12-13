@@ -235,10 +235,19 @@ the environment's functional dependencies
 groups (`join_key_groups`) and `BuildEnvironment.rowset_row_identity`.
 Join resolution and the merge node no longer import the planner, and the
 planner's in-function imports fall from 36 to 11. Exact twins an AST scan
-found are one function each. One case stays apart:
-`args_holding_on_absent` does not read a literal `in` list as rejecting 0.
-The precise answer moves the final cover's election to a costlier plan
-(seam 104), and closing that is open work.
+found are one function each. One case stayed apart:
+`args_holding_on_absent` did not read a literal `in` list as rejecting 0,
+because the precise answer moved the final cover's election to a costlier
+plan (seam 104).
+
+Seams 107 to 111 closed that case. The cost was not the membership
+answer's: a lone gate's group supplied the select's key whenever nothing
+demoted it (`= 3` took the costlier plan on `main` too), and a gate's group
+now yields its outputs whenever the FINAL applies the WHERE. The sub-graph
+label (`labels.py`, `Labelled`) and the source-search node names
+(`graph_models`) are each read through one owner, near twins are one function
+each (`where_of`, `split_where`, `lineage_reads_any`, `equivalent_addresses`,
+`datasource_providing`), and the planner's in-function imports fall to 9.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.

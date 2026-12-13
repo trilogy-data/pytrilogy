@@ -1,6 +1,8 @@
+import weakref
 from collections import OrderedDict, defaultdict
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import partial
 from math import ceil
 from threading import RLock
 from typing import Any
@@ -1065,16 +1067,13 @@ def _session_build_caches(
     joins gets its own bundle. Correctness rests on a stamp identifying
     exactly one content state, which holds because counters only rewind on
     provably identical content."""
-    from functools import partial
-    from weakref import ref
-
     stamp = environment.build_stamp()
     store_key = id(environment)
     cached = _SESSION_CACHE_STORE.get(store_key)
     if cached is None or cached[0]() is not environment:
         generations: OrderedDict[tuple, dict[tuple, BuildCaches]] = OrderedDict()
         _SESSION_CACHE_STORE[store_key] = (
-            ref(environment, partial(_evict_session_caches, store_key)),
+            weakref.ref(environment, partial(_evict_session_caches, store_key)),
             generations,
         )
     else:

@@ -13,12 +13,10 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
 )
 
-from .concept_graph import _scope_and_phase
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .group_graph import read_row_parents
@@ -271,7 +269,7 @@ def _single_row_value(concept: BuildConcept) -> bool:
 def _where_atoms(attrs: dict[str, GroupAttrs], groups: Collection[str]) -> list:
     seen: list = []
     for gid in groups:
-        if _scope_and_phase(attrs[gid].label)[1] == "condition":
+        if attrs[gid].is_condition:
             continue
         for atom in attrs[gid].condition_atoms:
             if atom not in seen:
@@ -312,33 +310,13 @@ def elect_cover(
     suppliers = _sole_suppliers(exposed, groups, mandatory_list)
 
     where_atoms = _where_atoms(attrs, groups)
-    # a FINAL re-applying an atom that holds on an absent group reads no output
-    # off a group producing that atom's arguments: joined as a side, its rows
-    # meet the select's padded and pass
-    absent_args: set[str] = set()
-    if FINAL_NODE_ID in attrs:
-        for atom in attrs[FINAL_NODE_ID].condition_atoms:
-            absent_args |= args_holding_on_absent(atom)
-
-    gate_groups = [
-        gid for gid in groups if _scope_and_phase(attrs[gid].label)[1] == "condition"
-    ]
-    # one gate is read off its own group's rows; two pair only on the statement's
-    final_gated = (
-        FINAL_NODE_ID in attrs
-        and bool(attrs[FINAL_NODE_ID].condition_atoms)
-        and len(gate_groups) > 1
-    )
+    # a WHERE the FINAL applies pairs each gate with the statement's rows: a
+    # gate's own group holds only the rows its atom kept, and an atom holding
+    # on an absent group passes the select's padded rows, not the gate's
+    final_gated = FINAL_NODE_ID in attrs and bool(attrs[FINAL_NODE_ID].condition_atoms)
 
     def gate_group_under_final(gid: str) -> bool:
-        # a WHERE the FINAL applies pairs each gate with the statement's rows:
-        # a gate's own group holds its grain alone, so the gates join on nothing
-        return final_gated and _scope_and_phase(attrs[gid].label)[1] == "condition"
-
-    def feeds_absent_atom(gid: str) -> bool:
-        return _scope_and_phase(attrs[gid].label)[1] == "condition" and bool(
-            absent_args & set(attrs[gid].output_concepts)
-        )
+        return final_gated and attrs[gid].is_condition
 
     memos: list[dict[str, bool]] = [{} for _ in where_atoms]
     subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
@@ -366,7 +344,7 @@ def elect_cover(
         )
 
     def skips_row_atoms(gid: str) -> bool:
-        if not row_atoms or _scope_and_phase(attrs[gid].label)[1] != "condition":
+        if not row_atoms or not attrs[gid].is_condition:
             return False
         held = {
             str(atom)
@@ -437,7 +415,6 @@ def elect_cover(
                     _single_row_value(concept)
                     and _single_valued(attrs[gid], environment)
                 ),
-                not feeds_absent_atom(gid),
                 # an aggregate only a set reads holds the set's rows
                 # (`Filters.set_input_supplies_no_output`)
                 not only_sets_read(gid),
@@ -561,7 +538,7 @@ def _rowset_columns_off_own_rows(
         for gid in holders
         if attrs[gid].derivation in GROUPING_DERIVATIONS
         and (
-            _scope_and_phase(attrs[gid].label)[1] == "condition"
+            attrs[gid].is_condition
             or not any(
                 _pairs_losslessly(held, gid, o, exposed, relations, environment)
                 for o in holders

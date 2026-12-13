@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -997,12 +997,30 @@ def combine_condition_atoms(
     return result
 
 
+def where_of(atoms: Iterable[BoolExpr]) -> BuildWhereClause | None:
+    """AND-combine condition atoms into one where clause (None if empty)."""
+    combined = combine_condition_atoms(list(atoms))
+    return BuildWhereClause(conditional=combined) if combined is not None else None
+
+
 def combine_where_clauses(
     clauses: list[BuildWhereClause],
 ) -> BuildWhereClause | None:
     """AND-combine whole where clauses into one (None if empty)."""
-    combined = combine_condition_atoms([clause.conditional for clause in clauses])
-    return BuildWhereClause(conditional=combined) if combined is not None else None
+    return where_of(clause.conditional for clause in clauses)
+
+
+def split_where(
+    conditions: BuildWhereClause | None, matches: Callable[[BoolExpr], bool]
+) -> tuple[BuildWhereClause | None, BuildWhereClause | None]:
+    """(the atoms `matches` rejects, the ones it accepts), each as a clause."""
+    if conditions is None:
+        return None, None
+    atoms = decompose_condition(conditions.conditional)
+    return (
+        where_of(a for a in atoms if not matches(a)),
+        where_of(a for a in atoms if matches(a)),
+    )
 
 
 def merge_conditions_and_dedup(
@@ -1329,31 +1347,21 @@ def _zero_default_proves(atom: BuildComparison) -> set[str]:
     return {at_zero[0].address}
 
 
-def zero_rejections(condition: object, membership: bool = True) -> set[str]:
+def zero_rejections(condition: object) -> set[str]:
     """Concepts ``condition`` is false for wherever they read 0 (``n >= 1``):
     a COUNT over no rows is 0, not NULL, so only these reject a group that
     counted none. A conjunction rejects what either side does, a disjunction
-    what both do. Without ``membership``, a literal ``in`` list rejects
-    nothing."""
+    what both do."""
     if isinstance(condition, BuildParenthetical):
-        return zero_rejections(condition.content, membership)
+        return zero_rejections(condition.content)
     if isinstance(condition, BuildConditional):
-        left = zero_rejections(condition.left, membership)
-        right = zero_rejections(condition.right, membership)
+        left = zero_rejections(condition.left)
+        right = zero_rejections(condition.right)
         return (
             left | right if condition.operator == BooleanOperator.AND else left & right
         )
-    if not membership and _is_membership(condition):
-        return set()
     at_zero = holds_at_zero(condition)
     return {at_zero[0].address} if at_zero is not None and not at_zero[1] else set()
-
-
-def _is_membership(atom: object) -> bool:
-    return isinstance(atom, BuildComparison) and atom.operator in (
-        ComparisonOperator.IN,
-        ComparisonOperator.NOT_IN,
-    )
 
 
 def holds_on_absent_group(atom: BoolExpr) -> bool:
@@ -1381,16 +1389,15 @@ def args_holding_on_absent(atom: BoolExpr) -> frozenset[str]:
     (`sum(x) by * is null and max(x) by city > 3` holds wherever the total is
     padding, however `max` is decided), and each COUNT, which reads 0 there,
     not NULL (`min(x) by species - count(id) by * > 3` holds on 5 - 0),
-    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`).
-    A literal membership list does not count as rejecting 0 here: that atom is
-    decided whole, by `_literal_membership_on_absent`."""
+    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`,
+    `count(id) by k in (5, 3)`)."""
     if not isinstance(atom, BuildConceptArgs):
         return frozenset()
     aggregates = [c for c in atom.row_arguments if c.is_aggregate]
     if holds_on_absent_group(atom):
         return frozenset(c.address for c in aggregates)
     proofs = gather_non_null_proofs(atom)
-    rejected = zero_rejections(atom, membership=False)
+    rejected = zero_rejections(atom)
     return frozenset(
         c.address
         for c in aggregates
@@ -1755,20 +1762,24 @@ def side_padding_proofs(atom: BoolExpr, columns: set[str]) -> list[set[str]]:
             address
             for address in proof
             if address in columns
-            or (address in concepts and _derives_from(concepts[address], columns))
+            or (address in concepts and lineage_reads_any([concepts[address]], columns))
         }
         for proof in padding_disjuncts(atom)
     ]
 
 
-def _derives_from(concept: BuildConcept, columns: set[str]) -> bool:
+def lineage_reads_any(
+    starts: Iterable[BuildConcept], addresses: Collection[str]
+) -> bool:
+    """Whether one of `starts`, or a concept their lineage reads, is in
+    `addresses`."""
     seen: set[str] = set()
-    stack = list(concept.lineage.concept_arguments) if concept.lineage else []
+    stack = list(starts)
     while stack:
         current = stack.pop()
-        if current.address in columns:
+        if current.address in addresses:
             return True
-        if current.address in seen or not current.lineage:
+        if current.address in seen or current.lineage is None:
             continue
         seen.add(current.address)
         stack.extend(current.lineage.concept_arguments)

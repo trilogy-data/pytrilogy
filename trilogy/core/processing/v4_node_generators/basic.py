@@ -1,14 +1,11 @@
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build import (
     BuildConcept,
-    BuildGrain,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
-from trilogy.core.processing.functional_dependency import (
-    strict_fd_determines,
-)
+from trilogy.core.processing.grain_utility import grain_claim_unheld
 from trilogy.core.processing.nodes import (
     ConstantNode,
     MergeNode,
@@ -190,27 +187,6 @@ def _keys_of_sibling_keys(
     own = set().union(*(keys.get(a, set()) for a in top))
     drop = own - top - {o.address for o in outputs}
     return [c for c in widened if c.address not in drop]
-
-
-def grain_claim_unheld(
-    outputs: list[BuildConcept],
-    parent_grain: set[str],
-    parent_outputs: set[str],
-    environment: BuildEnvironment,
-) -> bool:
-    """Whether a projection of `outputs` off a parent at `parent_grain` claims
-    a grain the parent's rows do not hold, with nothing to widen back to."""
-    if (
-        not parent_grain
-        or parent_grain.issubset({c.address for c in outputs})
-        or parent_grain.issubset(parent_outputs)
-    ):
-        return False
-    claimed = BuildGrain.from_concepts(outputs).components
-    return not all(
-        component in claimed or strict_fd_determines(environment, claimed, component)
-        for component in parent_grain
-    )
 
 
 def gen_basic(

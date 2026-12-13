@@ -53,6 +53,7 @@ from trilogy.core.optimizations.utils import (
     add_datasource_sorted,
     append_condition,
     base_datasource,
+    datasource_providing,
     output_addresses,
     propagate_existence_sources,
     reaches,
@@ -605,7 +606,7 @@ class UnionDimPushdown(OptimizationRule):
         branch_out_addrs = output_addresses(branch)
         return (
             d.fk_left_addrs.issubset(branch_out_addrs)
-            and self._branch_left_datasource(branch, d.fk_left_addrs) is not None
+            and datasource_providing(branch, d.fk_left_addrs) is not None
         )
 
     def _apply(self, union: UnionCTE, consumers: list[CTE], d: _DimDescriptor) -> bool:
@@ -685,7 +686,7 @@ class UnionDimPushdown(OptimizationRule):
         branch_out_addrs = output_addresses(branch)
         if not d.fk_left_addrs.issubset(branch_out_addrs):
             return False
-        left_ds = self._branch_left_datasource(branch, d.fk_left_addrs)
+        left_ds = datasource_providing(branch, d.fk_left_addrs)
         if left_ds is None:
             return False
         add_datasource_sorted(branch, d.dim_qds)
@@ -768,15 +769,6 @@ class UnionDimPushdown(OptimizationRule):
             source_consumer,
             {arg.address for tup in atom.existence_arguments for arg in tup},
         )
-
-    def _branch_left_datasource(
-        self, branch: CTE, fk_left_addrs: set[str]
-    ) -> BuildDatasource | QueryDatasource | None:
-        for ds in branch.source.datasources:
-            ds_outs = {c.address for c in ds.output_concepts}
-            if fk_left_addrs.issubset(ds_outs):
-                return ds
-        return None
 
     def _strip_from_consumer(
         self,

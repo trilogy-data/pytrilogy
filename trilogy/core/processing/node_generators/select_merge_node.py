@@ -13,6 +13,7 @@ from trilogy.core.graph_models import (
     ReferenceGraph,
     SearchCriteria,
     concept_to_node,
+    is_datasource_node,
     prune_sources_for_aggregates,
     prune_sources_for_conditions,
 )
@@ -222,7 +223,7 @@ def create_pruned_concept_graph(
         edge for edge in orig_g.edges() if edge[0] in relevant and edge[1] in relevant
     )
 
-    if not any(n.startswith("ds~") for n in g.nodes):
+    if not any(is_datasource_node(n) for n in g.nodes):
         logger.info(
             f"{padding(depth)}{LOGGER_PREFIX} cannot resolve root graph - No datasource nodes found"
         )

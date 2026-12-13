@@ -6,6 +6,8 @@ from trilogy.core.graph_models import (
     SearchCriteria,
     concept_to_node,
     get_graph_exact_match,
+    is_concept_node,
+    is_datasource_node,
 )
 from trilogy.core.models.build import (
     Address,
@@ -263,13 +265,13 @@ def subgraph_is_complete(
 
     has_ds_edge = {target: False for target in targets}
     for node in nodes:
-        if node.startswith("c~"):
+        if is_concept_node(node):
             mapped_node = mapping.get(node, node)
             if (
                 mapped_node in targets
                 and not has_ds_edge[mapped_node]
                 and any(
-                    neighbor.startswith("ds~") for neighbor in nx.neighbors(g, node)
+                    is_datasource_node(neighbor) for neighbor in nx.neighbors(g, node)
                 )
             ):
                 has_ds_edge[mapped_node] = True
@@ -307,7 +309,7 @@ def resolve_subgraphs(
 ) -> dict[str, list[str]]:
     """Resolve competing datasource subgraphs to the preferred source set.
     `excluding`: `~` keys this request reads as full bindings."""
-    datasources = sorted(n for n in g.nodes if n.startswith("ds~"))
+    datasources = sorted(n for n in g.nodes if is_datasource_node(n))
     canonical_relevant = {c.canonical_address for c in relevant}
     canonical_map = {c.canonical_address: c.address for c in relevant}
     concepts: dict[str, BuildConcept] = g.concepts
@@ -437,7 +439,7 @@ def resolve_subgraphs(
     }
     for node in final_nodes:
         keep = True
-        if node.startswith("c~") and node not in relevant_concepts_pre:
+        if is_concept_node(node) and node not in relevant_concepts_pre:
             keep = (
                 sum(1 for _, sub_nodes in pruned_subgraphs.items() if node in sub_nodes)
                 > 1

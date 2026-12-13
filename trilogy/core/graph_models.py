@@ -498,7 +498,7 @@ def prune_sources_for_aggregates(
                 if upgrade_addr == sole_key:
                     relevant = True
                     break
-                concept = orig_g.concepts.get("c~" + upgrade_addr) or next(
+                concept = orig_g.concepts.get(address_node(upgrade_addr)) or next(
                     (
                         c
                         for c in ds.output_concepts
@@ -530,31 +530,50 @@ def prune_sources_for_aggregates(
     return
 
 
+CONCEPT_NODE_PREFIX = "c~"
+DATASOURCE_NODE_PREFIX = "ds~"
+
+
+def address_node(address: str) -> str:
+    """A concept node named by its address alone (a join graph's)."""
+    return f"{CONCEPT_NODE_PREFIX}{address}"
+
+
+def datasource_node(identifier: str) -> str:
+    return f"{DATASOURCE_NODE_PREFIX}{identifier}"
+
+
+def is_concept_node(node: str) -> bool:
+    return node.startswith(CONCEPT_NODE_PREFIX)
+
+
+def is_datasource_node(node: str) -> bool:
+    return node.startswith(DATASOURCE_NODE_PREFIX)
+
+
+def node_address(node: str) -> str:
+    """The address a concept node names, without its grain."""
+    return node.split("~", maxsplit=1)[1].split("@", maxsplit=1)[0]
+
+
 def concept_to_node(input: BuildConcept, stash: dict[str, str] | None = None) -> str:
     lookup = input.canonical_address_grain
     if stash and lookup in stash:
         return stash[lookup]
-    # if input.purpose == Purpose.METRIC:
-    #     return f"c~{input.namespace}.{input.name}@{input.grain}"
-
-    r = f"c~{input.canonical_address}@{input.grain.str_no_condition}"
+    r = f"{address_node(input.canonical_address)}@{input.grain.str_no_condition}"
     if stash is not None:
         stash[lookup] = r
     return r
 
 
 def datasource_to_node(input: BuildDatasource) -> str:
-    # if isinstance(input, JoinedDataSource):
-    #     return "ds~join~" + ",".join(
-    #         [datasource_to_node(sub) for sub in input.datasources]
-    #     )
-    return f"ds~{input.identifier}"
+    return datasource_node(input.identifier)
 
 
 def union_to_node(input: BuildUnionDatasource) -> str:
     # identifiers, not names: one model imported under two aliases has a
     # partition family per namespace, and the two unions are distinct nodes
-    return "ds~" + "-".join(child.identifier for child in input.children)
+    return datasource_node("-".join(child.identifier for child in input.children))
 
 
 class ScopeDatasources:

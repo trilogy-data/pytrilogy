@@ -44,6 +44,7 @@ from trilogy.core.processing.condition_utility import (
 )
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
+    strict_fd_determines,
 )
 from trilogy.core.processing.join_resolution import (
     OUTER_JOIN_TYPES,
@@ -1454,11 +1455,6 @@ def grain_satisfied_by_pregrain(
     )
 
 
-def nullable_spellings(nullable: Iterable[BuildConcept]) -> set[str]:
-    """A key NULL on some row is NULL there under every one of its spellings."""
-    return equivalent_addresses(nullable)
-
-
 def determined_past_nulls(
     environment: BuildEnvironment,
     coverage: set[str],
@@ -1466,7 +1462,8 @@ def determined_past_nulls(
     components: Iterable[str],
 ) -> bool:
     """Every component is covered, or determined by covered columns non-null
-    on every row (`nullable` as `nullable_spellings`)."""
+    on every row (`nullable` spelled every way, as `equivalent_addresses`: a
+    key NULL on some row is NULL there under every one of its spellings)."""
     closure = joined_fd_closure(environment, coverage - nullable)
     return all(
         component in coverage or component in closure for component in components
@@ -1487,7 +1484,7 @@ def rows_unique_at_outputs(
     return determined_past_nulls(
         environment,
         equivalent_addresses(outputs),
-        nullable_spellings(nullable),
+        equivalent_addresses(nullable),
         joined.components,
     )
 
@@ -1520,3 +1517,24 @@ def has_condition_key_outside_grain(
     if not condition_grain.components:
         return False
     return not grain_satisfied_by_pregrain(condition_grain, grain, environment)
+
+
+def grain_claim_unheld(
+    outputs: list[BuildConcept],
+    parent_grain: set[str],
+    parent_outputs: set[str],
+    environment: BuildEnvironment,
+) -> bool:
+    """Whether a projection of `outputs` off a parent at `parent_grain` claims
+    a grain the parent's rows do not hold, with nothing to widen back to."""
+    if (
+        not parent_grain
+        or parent_grain.issubset({c.address for c in outputs})
+        or parent_grain.issubset(parent_outputs)
+    ):
+        return False
+    claimed = BuildGrain.from_concepts(outputs).components
+    return not all(
+        component in claimed or strict_fd_determines(environment, claimed, component)
+        for component in parent_grain
+    )

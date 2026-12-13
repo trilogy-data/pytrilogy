@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seams 107 to 111 closed seam 104's kept case (a gate's group yields its outputs whenever the FINAL applies the WHERE, so a literal membership list reads precisely), gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, four in-function imports). Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7791,6 +7791,119 @@ election, not the padded fallback.
        The first run moved `first` seed 1196; see seam 104's kept case.
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
+
+107. **A gate's group yields its outputs whenever the FINAL applies the
+     WHERE; seam 104's kept case closes (landed).**
+     - **The premise.** Seam 104 kept one rule apart: `args_holding_on_absent`
+       did not read a literal `in` list as rejecting 0, because the precise
+       answer moved `final_cover.elect_cover` to a costlier plan (oracle
+       `first` seed 1196). The cost was not the membership answer's.
+       `select species, avg(height) by tree_form as v0 where
+       count_distinct(tag) by species = 3 having v0 > 1` took the same
+       costlier plan on `main`: the cover read `species` off the gate's own
+       group, and the merge bridged it back to `tree_form` through the
+       row-grain join and regrouped. The `in (5, 3)` spelling escaped only
+       because the imprecise answer made the gate group "feed an absent
+       atom", a demotion meant for something else.
+     - **The rule.** The cover demoted a gate group for two reasons: when the
+       FINAL applied the WHERE and there were two gates or more
+       (`gate_group_under_final`), and when the gate fed an atom holding on
+       an absent group (`feeds_absent_atom`). Both are one fact: a WHERE the
+       FINAL applies pairs each gate with the statement's rows, and a gate's
+       own group holds only the rows its atom kept. A lone gate is no
+       exception. `gate_group_under_final` now reads the FINAL's atoms alone.
+       `feeds_absent_atom` was a subset of it (a gate group with absent
+       arguments under a FINAL with atoms), so it and the cover's
+       `args_holding_on_absent` read are gone.
+     - **What that frees.** `zero_rejections` loses its `membership` switch,
+       and `args_holding_on_absent` reads a literal list precisely
+       (`count(id) by k in (5, 3)` rejects 0; `in (0, 3)` does not).
+       `_is_membership` is gone.
+     - **Pin.** `test_where_reaches_keys.py::test_lone_gate_yields_its_key_to_the_lookup`
+       (`= 3` red on `main`, both spellings green): the FINAL reads `species`
+       off the lookup and does not regroup.
+
+108. **A label is read through its record (landed).**
+     - **The premise.** Seam 103 made a rowset boundary a field, so no reader
+       parses a discriminator. The sub-graph label was still parsed by its
+       readers. `_scope_and_phase(attrs[gid].label)[1] == "condition"` (and
+       its `[0]`, `!=` and `== "blank"` forms) was written 28 times across six
+       modules, five of them importing a private function of `concept_graph`.
+       `condition_stage_of_label(x.label)` was written twice, and one
+       reader parsed a group id (`gid.startswith("grp:[@")`).
+     - **The owner.** `v4_helper/labels.py` holds the format: the suffix,
+       the stage qualifier, the one parser and the two builders. `GroupAttrs`,
+       `ConceptAttrs` and `GroupBucket` are `Labelled`, and answer `scope`,
+       `is_condition` and `condition_stage`. A bare label string (a walk's,
+       before any record exists) is read by `label_scope` and
+       `is_condition_label`. The concept graph's scope-and-phase index keys
+       on `(scope, is_condition)` instead of the strings "blank" and
+       "condition". `_gate_key_row_stream` asks `is_condition` instead of
+       reading the group id.
+
+109. **A source-search node's kind and address have one owner (landed).**
+     - **The premise.** The source graphs name a concept node `c~<address>`
+       (with `@<grain>` in the search graph) and a datasource `ds~<id>`. That
+       format was written as a raw literal 33 times outside `graph_models`:
+       `startswith("c~")` and
+       `startswith("ds~")` tests, `f"c~{...}"` and `f"ds~{...}"` builders,
+       and `removeprefix("c~")`. Two functions parsed a node's address:
+       `network_model.node_address` and `datasource_nodes.extract_address`.
+     - **The owner.** `graph_models` already built the nodes
+       (`concept_to_node`, `datasource_to_node`, `union_to_node`). It now
+       also holds `address_node`, `datasource_node`, `is_concept_node`,
+       `is_datasource_node` and `node_address`. No module outside it spells
+       the prefixes, and `extract_address` is gone.
+
+110. **Near twins (landed).** Seam 106's AST scan matched exact copies. The
+     scan here matched normalized statement sequences at 80% or better, and
+     then looked for every other copy of each pattern it found.
+     - **The pseudonym class of a set of concepts.** `utility.equivalent_addresses`
+       already existed. It was spelled out again as an add-and-update loop in
+       `utility.nullable_addresses_with_pseudonyms`,
+       `null_provenance._optional_leaf_addresses`, join resolution's direct
+       axis cache, `base_node._visible_addresses`, `nullability_aliases` and
+       predicate pushdown's group keys. `grain_utility.nullable_spellings`
+       only renamed it. All of these now read it.
+     - **A where clause from atoms.** That was written six times:
+       `strategy_builder._wrap_atoms`, `condition_injection._where_of`,
+       `root._where_clause`, two inline copies in `root`, and
+       `combine_where_clauses`. It is `condition_utility.where_of`.
+     - **A where clause split by a predicate.** `split_existence_atoms` and
+       `root._split_aggregate_gates` were one loop with different tests. Both
+       are `condition_utility.split_where`.
+     - **Does a lineage read one of these addresses.** These were
+       `condition_utility._derives_from` and `join_resolution._reads_any`.
+       Both are now `condition_utility.lineage_reads_any`.
+     - **A right side that keeps no row of its own.** `merge_node._cap_lookup_joins`
+       and `_cap_gate_joins` ended in the same RIGHT-to-INNER, FULL-to-LEFT
+       rewrite. It is `_keep_no_right_row`.
+     - **A strategy-node walk.** `_iter_strategy_nodes` and `_iter_row_nodes`
+       differed only in which parents they followed. The walk takes its
+       parents as an argument.
+     - **The datasource providing given columns.**
+       `join_hoist._find_left_base_datasource` and
+       `union_dim_pushdown._branch_left_datasource` were exact copies, missed
+       by seam 106 because they are methods. Both are now
+       `optimizations.utils.datasource_providing`.
+
+111. **Strays (landed).**
+     - **An ablation switch left in.** `_fold_rollup_key_dims` read a
+       `NOFOLD` environment variable from seam 100's measurement.
+     - **In-function imports.** `grain_claim_unheld` is a grain fact
+       (`strict_fd_determines` over a parent's grain). It lived in the BASIC
+       generator, so `strategy_builder` imported it lazily. It moves to
+       `grain_utility`. `utility` imports `trilogy.core.graph` at the top,
+       since nothing there imports back. `query_processor` imports
+       `functools` and `weakref` at the top. Over the audit's scope,
+       in-function imports fall from 11 to 9:
+       - six are the planner's own recursion (`search_concepts`,
+         `build_node`);
+       - two are the optimizer reading the dialect;
+       - one is `history`'s select node.
+
+     **Gate** (seams 107 to 111 together, against `4bcb6d9`).
+     GATE_PLACEHOLDER
 
 ## Gate used
 
