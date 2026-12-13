@@ -7690,6 +7690,16 @@ election, not the padded fallback.
        condition: a conjunction rejects what either side does, a disjunction
        what both do. Each reader now sees the other's cases (`1 <= count(x)`,
        `count(x) in (1, 2)`, `count(x) = 1 or count(x) = 2`).
+     - **One case kept apart, measured.** `args_holding_on_absent` never read
+       a literal `in` list as rejecting 0: that atom is decided whole, by
+       `_literal_membership_on_absent`. Reading `count(tag) by species in
+       (5, 3)` as rejecting 0 is more precise, but `final_cover.elect_cover`
+       then takes the count's gate group as a cover candidate. It elected a
+       row-grain join plus a GROUP BY over the species-grain lookup main
+       reads (oracle `first` seed 1196, both models). So
+       `zero_rejections(atom, membership=False)` keeps main's rule there.
+       Letting the election see the precise answer without that regression
+       is open work.
      - **The sets a condition reads.** "The columns of the sets a condition
        tests membership in" was spelled six times. `identity_group` and
        `merge_irrelevant_group_by` each had a `_membership_sets`.
@@ -7768,7 +7778,19 @@ election, not the padded fallback.
        `discovery_utility.at_own_grain` and `group_node.set_feeder`.
 
      **Gate** (seams 104 to 106 together, against `2ee1842`).
-     GATE_PLACEHOLDER
+     - **Suite** (`-n 4`): 62,043 passed. The 17 failures are `main`'s
+       credential-bound BigQuery, Snowflake and GCS tests. SQL capture
+       against `main`: 0 plans moved. The 28 keys that differ are the README's
+       known noise (`test_fixed_value_lifecycle_laws` column order,
+       `test_input_narrowing` arm order), plus temp paths, ports and a
+       Rust-binary test that skips on the base.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `main`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models, 36,000 queries. 0 with different SQL, 0 broken, 0 still bad.
+       The first run moved `first` seed 1196; see seam 104's kept case.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
 ## Gate used
 

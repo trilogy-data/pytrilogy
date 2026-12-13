@@ -235,7 +235,10 @@ the environment's functional dependencies
 groups (`join_key_groups`) and `BuildEnvironment.rowset_row_identity`.
 Join resolution and the merge node no longer import the planner, and the
 planner's in-function imports fall from 36 to 11. Exact twins an AST scan
-found are one function each.
+found are one function each. One case stays apart:
+`args_holding_on_absent` does not read a literal `in` list as rejecting 0.
+The precise answer moves the final cover's election to a costlier plan
+(seam 104), and closing that is open work.
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
