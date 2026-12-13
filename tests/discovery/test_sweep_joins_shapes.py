@@ -1338,7 +1338,7 @@ READ_ONCE = [
         "select t.city, r.v0, t.w1, sum(r.v0) as p0, rank t.w1 over t.city order "
         "by max(t.w1) by t.city, r.v0, t.w1 asc nulls last as p1 subset join "
         "r.city = t.city where r.city = 'B';",
-        2,
+        3,
         [("B", 1, 2, 1, 1)],
     ),
     (
@@ -1444,6 +1444,32 @@ READ_ONCE = [
         "where max(t.w0) by r.city = 5;",
         1,
         [(5, 8, 1)],
+    ),
+    # a WHERE gate carrying the join key its grain determines stands in for
+    # the rowset (49370, 161866)
+    (
+        "with r as select tag, count(tree_id) as v0, sum(height) as v1 "
+        "where city = 'B';\n"
+        "rowset t <- select tag, tree_id, count(tree_id) as w0;\n"
+        "select r.v1, t.w0, avg(r.v0) by r.v1 as p0 equal join r.tag = t.tag "
+        "where min(r.v0) by t.tree_id <= 10;",
+        5,
+        [(2, 1, 1), (7, 1, 1)],
+    ),
+    (
+        "rowset r <- select tree_form, species, max(height) as v0;\n"
+        "with t as select tree_form, city, max(height) as w0, sum(height) as w1;\n"
+        "select t.tree_form, r.species, t.w1, max(t.w1) as p0 equal join "
+        "r.tree_form = t.tree_form where max(t.w1) by r.species > 1 "
+        "or t.tree_form = 'broadleaf';",
+        5,
+        [
+            ("broadleaf", "Acer", 7, 7),
+            ("broadleaf", "Acer", 8, 8),
+            ("broadleaf", "Quercus", 7, 7),
+            ("broadleaf", "Quercus", 8, 8),
+            ("linden", "Tilia", 2, 2),
+        ],
     ),
 ]
 
