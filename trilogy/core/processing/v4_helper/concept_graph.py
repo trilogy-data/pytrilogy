@@ -26,7 +26,7 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.author import SelectLineage, UnionSelectLineage
+from trilogy.core.models.author import SelectLineage
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -37,10 +37,8 @@ from trilogy.core.models.build import (
     BuildOperandArgs,
     BuildParenthetical,
     BuildRowsetItem,
-    BuildRowsetLineage,
     BuildSubselectComparison,
     BuildWhereClause,
-    body_address,
     counted_key,
     get_concept_arguments,
     handle_content,
@@ -614,43 +612,6 @@ def _aggregate_by_rowsets(aggregate: BuildConcept) -> frozenset[str]:
     return frozenset(n for by in lineage.by if (n := rowset_of(by)))
 
 
-def _rowset_row_identity(
-    rowset: BuildRowsetLineage, environment: BuildEnvironment
-) -> list[BuildConcept]:
-    """A rowset's row identity expressed in its own members: the authored
-    select's grain, prefix-mapped into the rowset namespace.
-
-    Every member of one rowset shares this identity: an aggregate over any
-    member consumes the rowset's ROWS, so per-member inherited FD grains must
-    not stand in for it (they would split same-output-grain sums into sibling
-    aggregate buckets re-joined null-safe on the dim tuple, and dedup a
-    deliberately fanned-out member). Empty when the select is grainless or a
-    grain key has no member handle; callers fall back to the per-member
-    walk. A set op's identity is its key outputs (its arms' grain and a UNION
-    ALL's arm key)."""
-    if isinstance(rowset.select, UnionSelectLineage):
-        return [
-            member
-            for address in sorted(rowset.derived_concepts)
-            if (member := environment.concepts.get(address)) is not None
-            and member.purpose == Purpose.KEY
-        ]
-    # a renamed output (`s_cust as cust`) re-exposes its body column through
-    # a select alias; the grain is spelled in body columns
-    by_body: dict[str, BuildConcept] = {}
-    for address in sorted(rowset.derived_concepts):
-        member = environment.concepts.get(address)
-        if member is not None and (body := body_address(member)) is not None:
-            by_body.setdefault(body, member)
-    out: list[BuildConcept] = []
-    for comp in sorted(rowset.select.grain.components):
-        member = by_body.get(comp) or environment.concepts.get(f"{rowset.name}.{comp}")
-        if member is None:
-            return []
-        out.append(member)
-    return out
-
-
 def _scoped_canonical(
     concept: BuildConcept, environment: BuildEnvironment
 ) -> BuildConcept:
@@ -725,7 +686,7 @@ def _walk_scoped_aggregate_grain_inputs(
     inputs = (
         []
         if counted is not None and counted.address == concept.address
-        else _rowset_row_identity(lineage.rowset, environment)
+        else environment.rowset_row_identity(lineage.rowset)
     )
     if inputs and environment.scoped_join_key_groups:
         inputs = [_scoped_canonical(c, environment) for c in inputs]
