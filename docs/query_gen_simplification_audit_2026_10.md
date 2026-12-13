@@ -254,7 +254,7 @@ narrowings, 256 after the sixth, measured from 324 once the null-group
 matrix joined the suite, 101 after the seventh, from 255, 53 after the
 eighth, 46 after the ninth and 35 after the tenth, measured from 40; the eleventh deleted the nine proof branches of the rule the planner already owns, moving no firing; over the whole suite, laws included, its CTE
 rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin premise, 8 closed,
-9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
+9 closed (seams 99, 102, 103), 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
 `UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
 all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
 reads the holder's built node. Seams 96 to 98 took the election down to
@@ -263,7 +263,9 @@ slice down to the witness's `~`, and nine set terms a new census found
 idle; four clauses remain, each with a named row or plan. Seam 99 gave a
 handle's rowset one owner (seam 9's tag half, as a name), seam 100 closed
 seam 10's last plan-size lead as measured, and seam 101 took the one
-unreachable fallback a census of the newer code found. Seam 1 was re-measured: its blocker is the ranked owner
+unreachable fallback a census of the newer code found. Seams 102 and 103
+closed seam 9: a handle's content has one owner, and a node's and a group's
+boundary is a field decided once. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -1262,12 +1264,14 @@ election, not the padded fallback.
    reader, and every decision keys on whether the domain has a bucket. The
    enum is the trace's vocabulary and the root-partition tests', so turning
    it into a string frees nothing.
-9. **A boundary scope id** in place of `ConceptAttrs.rowset_name`: the one
-   non-derivable fact it carries (a non-handle node that belongs to a
-   boundary) is the same thing a union arm scope is. The three partition
-   rules are already one scope-keyed rule; the tag itself remains. Seam 99
-   gave reading it one owner (`BuildEnvironment.rowset_of` and kin), so the
-   scope id is now one function's change.
+9. **A boundary scope id (closed; seams 99, 102 and 103).** In place of
+   `ConceptAttrs.rowset_name`: the one non-derivable fact it carries (a
+   non-handle node that belongs to a boundary) is the same thing a union arm
+   scope is. The three partition rules are already one scope-keyed rule.
+   Seam 99 gave reading a handle's rowset one owner, seam 102 its content,
+   and seam 103 made the boundary a field decided once for a node
+   (`ConceptAttrs.boundary`) and once for a group (`GroupBucket.boundary`).
+   The arm scope stays a label: nothing reads the two together.
 
 10. **Grouping sets as a relational TVF (two slices landed: the rowset
     boundary, then the statement).** `by rollup|cube|grouping sets` is a select mutator: its
@@ -7569,6 +7573,76 @@ election, not the padded fallback.
       `filters`, `compositions`, seeds 0 to 3,000, both models): 0
       statements with different SQL, 0 broken, 0 still bad.
     - Fuzzer: 540/540.
+
+102. **One owner for a handle's content (landed; seam 9's tag half, second
+     slice).**
+     - **The premise.** Seam 99 gave "which rowset is this a handle of" one
+       owner. Its twin question, "which body column does this handle read",
+       was still spelled inline: `isinstance(c.lineage, BuildRowsetItem)`
+       then `c.lineage.content`, in 44 lines across 16 modules, two `while`
+       loops unwrapping nested handles (`dialect._content` and
+       `_constant_column`), and two copies of the select-alias unwrap
+       (`rowset._body_address` and `concept_graph._rowset_row_identity`).
+     - **The owners.** `build.handle_content(concept)` (the body column, or
+       None for a non-handle), `build.body_column` (through every handle)
+       and `build.body_address` (through the select alias). "Is this a
+       handle" is `rowset_of(c) is not None`, seam 99's owner. Gone:
+       `dialect._content`, `rowset._body_address`, the inline alias unwrap in
+       `concept_graph`, and `strategy_builder`'s copy of the body-minted name
+       test (it calls `discovery_utility.body_minted`, which was private).
+     - **What stays.** A `BuildRowsetItem` test that dispatches on the
+       lineage's type (the renderer, `scope_diagnostics`, `render_binding`)
+       or reads the rowset itself (its select, its `derived_concepts`) is not
+       this question. `join_plan._is_handle` asks the derivation, which also
+       holds for a wrapped lineage, so it is left as it is.
+     - **Plans.** None moved (gate below).
+
+103. **A group's rowset boundary is a field (landed; seam 9's scope-id
+     half).**
+     - **The premise.** The rowset grouping rule buckets one rowset's
+       handles into one boundary group keyed by the rowset's name, and then
+       drops the name: it survived only in the bucket's discriminator
+       string (`rowset:<name>`). Every later reader recovered it on its own:
+       `condition_placement` parsed the discriminator
+       (`removeprefix("rowset:")`), `_rowset_relation_keys` re-read each
+       member's concept tag, and `group_graph._group_rowsets` re-asked the
+       environment for each member. On the concept side, the tag
+       (`ConceptAttrs.rowset_name`) was decided by 30 inline lines in the
+       node builder, and `condition_placement` read it through two lookups
+       that disagreed on a node without one, one of which also guessed a
+       rowset from an address's namespace.
+     - **The owners.** A node's boundary is decided once
+       (`concept_graph._node_boundary`: a handle's rowset, a demanded
+       union or multiselect output's wrapping rowset, a presence probe's
+       member's rowset) and stored as `ConceptAttrs.boundary`. A group's is
+       set once by the rule that keys on it (`GroupBucket.boundary`, copied
+       to `GroupAttrs.boundary`; a region domain or split beside a boundary
+       keeps it). Condition placement reads an address's boundary through one
+       lookup (`_boundary_of`). Gone: the discriminator parse,
+       `condition_placement._rowset_relation_keys`, `_is_rowset_handle`,
+       `_own_rowset_handle`, `group_graph._group_rowsets`' environment walk.
+     - **Measured first.** Each old spelling ran beside the new field over
+       5,700 tests (`tests/engine`, `tests/core/processing`,
+       `tests/join_matrix`, `tests/modeling`), logging any disagreement. The
+       two condition-placement reads never disagreed. `_group_rowsets`
+       disagreed once, on a hand-built `GroupAttrs` in a unit test (now given
+       its boundary). The namespace guess was reached 306 times and never
+       answered yes, so it is gone.
+     - **Not taken: two readers that ask a different question.**
+       `join_plan._boundary_columns` reads every rowset a group's columns
+       name, which for a rowset over a union rowset is two
+       (`{'rolled', 'combined'}`). `final_cover._subset_rowsets` names the
+       rowset of any group whose outputs are one rowset's handles, not just
+       boundaries. Both disagree with the field by design.
+     - **What is left of seam 9.** The tag is a field of the node and of
+       the group, and is decided in one place for each. A union arm's scope
+       is still a label prefix (`arm:`). Both are "planned inside a boundary",
+       but nothing reads them together, so merging them would rename a field
+       and change no reader.
+     - **Plans.** None moved (gate below).
+
+    **Gate** (seams 102 and 103 together, against `7e59c86`).
+GATE_PLACEHOLDER
 
 ## Gate used
 
