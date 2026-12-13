@@ -7903,7 +7903,20 @@ election, not the padded fallback.
        - one is `history`'s select node.
 
      **Gate** (seams 108 to 111 together, against `4bcb6d9`).
-     GATE_PLACEHOLDER
+     - **Suite** (`-n 4`): 62,046 passed. The 17 failures are `main`'s
+       credential-bound BigQuery, Snowflake and GCS tests. SQL capture against
+       `main`: 0 plans moved. The 52 keys that differ are the README's known
+       noise (`test_dashboard_served_from` statement counts,
+       `test_input_narrowing` arm order, `test_cli_consistency`'s ingest
+       statements), plus temp paths and a Rust-binary test that skips on the
+       base.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `main`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models. 0 with different SQL, 0 broken, 0 still bad.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports only the 173
+       findings `main` has.
 
 ## Gate used
 
