@@ -1098,15 +1098,32 @@ question of whether the inner select alone is right: run it bare.
     - 162979 (open): a WHERE aggregate keyed by a hidden column is grouped
       off the host in its own CTE and joined back; main used a HAVING.
   - The host and the padded layer are named by `GroupBucket.joined_rows`
-    (`JoinedRows`), never by their id strings. FINAL's `_grouped_off_host`
-    and `_host_columns_off_own_rows` are gone: the demand rule above is
-    their upstream form. No other rule was removed. A rule that reads as
-    dead on a sweep stays unless it is also dead by argument: removing
-    `_on_kept_side`, the bridge rule in `row_identity`, the `padded`
-    argument of `_aggregate_axis_members` or the semi-join pushdown change
-    passed sampled sweeps and broke fixture tests (shape tests 97-100, 107;
-    `test_superset_filter_is_the_rowsets_having`; the TPC-DS q64 probe). A
-    case a sweep cannot reach wants a test, not a deletion.
+    (`JoinedRows`), never by their id strings.
+  - Rules removed at 0.3.578, each with its reason:
+    - FINAL's `_grouped_off_host` and `_host_columns_off_own_rows`: the
+      demand rule above is their upstream form.
+    - `_reads_joined_keys_alone` (no host for a WHERE on `union` keys
+      alone): it cost a join on about one query in 85 and changed no answer.
+    - The window-grain rule in `_window_rows_at_grain` (an abstract-grain
+      parent key grouped away) and the coarser-barrier disjunct of
+      `_null_holds_at_final`: neither fires on the seeds it was written for
+      (16403, 76455, 61748), and on joins outside the generator the first
+      left queries unrenderable and the second returned padded rows a
+      `subset` join never holds (`tests/test_joined_rows_fuzz_witnesses.py`).
+  - Rules that read as dead on a sampled sweep and are not: `_on_kept_side`
+    (main's pushdown of a kept side's filter, pinned by
+    `test_superset_filter_is_the_rowsets_having`), the semi-join pushdown
+    change (TPC-DS q64 probe), FINAL's `_unapplied_at_final` guard (7209,
+    87504 take a join more without it), the bridge rule in `row_identity`
+    and the `padded` argument of `_aggregate_axis_members` (shape tests
+    97-100, 107). Remove a rule on an argument or a witness query, not on
+    a sweep alone.
+  - The sweep's generator is narrow. 6,000 template-built joins outside it
+    (unpartitioned `row_number`, filtered-key columns, `having` rowsets)
+    against main: 1,305 runs fewer joins, 98 newly answered, 24 (12
+    queries) more joins, 2 (one query) newly unrenderable, 238 with other
+    rows and no oracle to judge them (main is wrong on the one worked by
+    hand). Open: those 12 and the one raise; an oracle for these shapes.
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`

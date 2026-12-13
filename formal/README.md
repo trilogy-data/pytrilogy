@@ -4042,8 +4042,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     column across a padded join as if the join key fixed it (10958) and
     mutated shared group nodes into keyless joins (25757).
   - Cost (0.3.578, against main at 0.3.577 over seeds 0-180,000): 166
-    queries fixed, none broken; 60,726 queries take fewer joins and 2 (one
-    seed, 162979) more, none more scans; net -95,873 joins, -74,853 CTEs
+    queries fixed, none broken; 60,730 queries take fewer joins and 2 (one
+    seed, 162979) more, none more scans; net -95,875 joins, -73,011 CTEs
     and -21 scans, no summary read lost. 162979 is in
     `local_scripts/oracle_sweep/accepted_regressions.json` (a WHERE
     aggregate keyed by a hidden column, grouped off the host and joined
