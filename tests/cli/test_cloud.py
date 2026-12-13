@@ -4261,6 +4261,96 @@ class TestCloudSync:
         assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs/job-2")
         assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
 
+    def _content_row(self, key: str, **overrides) -> dict:
+        row = _job_payload("job-1", "etl", source_key=key, operation="run")
+        row.pop("files", None)
+        return {
+            **row,
+            "config": "",
+            "current_version_id": "v1",
+            "has_files": False,
+            **overrides,
+        }
+
+    def _bare_project(self, tmp_path: Path) -> tuple[Path, str]:
+        """A project deploying no files, as a job of a shared workspace does."""
+        root = self._repo(tmp_path, operation='"run"')
+        (root / "etl" / "model.preql").unlink()
+        return root, cloud_mod.discover_projects(root)[0].source_key
+
+    def _serve_rows(self, api, *rows: dict) -> None:
+        api.set(
+            "GET",
+            f"/v2/orgs/{api.org}/jobs",
+            {"items": list(rows), "next_cursor": None},
+        )
+
+    def test_an_unchanged_job_costs_no_request_of_its_own(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root, key = self._bare_project(tmp_path)
+        self._serve_rows(logged_in, self._content_row(key))
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert "0 created, 0 updated, 1 unchanged" in result.output
+        listed = logged_in.call_for("GET", f"/v2/orgs/{logged_in.org}/jobs")
+        assert listed.query["include"] == ["content"]
+        path = f"/orgs/{logged_in.org}/jobs/job-1"
+        assert not logged_in.requests_for("GET", path)
+        assert not logged_in.requests_for("PUT", path)
+
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            {"config": "[engine]\n"},
+            {"name": "old-name"},
+            {"operation": "refresh"},
+            {"current_version_id": None},
+        ],
+    )
+    def test_a_job_that_differs_is_still_written(
+        self, logged_in, run_cloud, tmp_path, stored
+    ):
+        root, key = self._bare_project(tmp_path)
+        row = self._content_row(key, **stored)
+        self._serve_rows(logged_in, row)
+        logged_in.set(
+            "PUT", f"/orgs/{logged_in.org}/jobs/job-1", {**row, "name": "etl"}
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/jobs/job-1"
+        assert logged_in.requests_for("PUT", path)
+
+    def test_a_row_without_content_or_with_files_is_read_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root, key = self._bare_project(tmp_path)
+        path = f"/orgs/{logged_in.org}/jobs/job-1"
+        for has_files in (None, True):
+            row = self._content_row(key, has_files=has_files)
+            self._serve_rows(logged_in, row)
+            logged_in.set("GET", path, {**row, "files": []})
+            assert run_cloud("sync", str(root)).exit_code == 0
+        assert len(logged_in.requests_for("GET", path)) == 2
+        assert not logged_in.requests_for("PUT", path)
+
+    def test_concurrent_work_keeps_order_and_stops_at_the_first_failure(self):
+        started: list[int] = []
+
+        def work(i: int) -> int:
+            started.append(i)
+            if i == 3:
+                raise CloudError("no")
+            return i * 2
+
+        assert list(cloud_mod._concurrently(lambda i: i * 2, range(50))) == [
+            i * 2 for i in range(50)
+        ]
+        with pytest.raises(CloudError):
+            list(cloud_mod._concurrently(work, range(5000)))
+        assert len(started) < 5000
+
     def test_it_follows_the_cursor_to_a_match_on_a_later_page(
         self, logged_in, run_cloud, tmp_path
     ):
@@ -5213,6 +5303,42 @@ schedule = "0 0 7 * * *"
         ), "the superseded schedule must be removed, not left firing"
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
+
+    def test_a_schedule_split_across_two_crons_is_deleted_once(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """Superseded for both groups, so each used to delete it, and the
+        second delete's 404 ended the sync with schedules still unmade."""
+        root = self._repo(
+            tmp_path,
+            """
+[cloud]
+
+[[cloud.job]]
+key = "refresh"
+name = "space-refresh"
+entrypoint = "refresh.preql"
+operation = "refresh"
+schedule = "0 0 6 * * *"
+
+[[cloud.job]]
+key = "publish"
+name = "space-publish"
+entrypoint = "publish.preql"
+operation = "run"
+schedule = "0 0 7 * * *"
+""",
+        )
+        shared = _schedule_payload(
+            "shared", "0 0 5 * * *", job_names=["space-refresh", "space-publish"]
+        )
+        shared["job_ids"] = ["job-refresh", "job-publish"]
+        self._seed(logged_in, schedules=[shared])
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/schedules"
+        assert len(logged_in.requests_for("DELETE", f"{path}/sched-1")) == 1
+        assert len(logged_in.requests_for("POST", path)) == 2
 
     def test_another_groups_schedule_is_left_alone(
         self, logged_in, run_cloud, tmp_path

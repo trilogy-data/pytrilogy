@@ -246,8 +246,7 @@ class JobSummary(BaseModel):
     """``routes/jobs.rs::JobSummary`` — a row of the paged ``GET
     /v2/orgs/{slug}/jobs``: identity and behaviour, never content.
 
-    Enough to match a job (``source_key``, ``environment_id``) and to name it;
-    anything that writes the job fetches it whole first.
+    Enough to match a job (``source_key``, ``environment_id``) and to name it.
     """
 
     id: str
@@ -257,6 +256,37 @@ class JobSummary(BaseModel):
     environment_id: str | None = None
     source_key: str | None = None
     current_version_id: str | None = None
+
+
+class JobRow(JobSummary):
+    """A :class:`JobSummary` asked for with ``include=content``: every content
+    field of the job except ``files``, which ``has_files`` stands in for.
+
+    ``has_files`` is ``None`` from an API that does not know the parameter, and
+    then none of the content fields mean anything.
+    """
+
+    config: Any = None
+    description: str | None = None
+    entrypoint: str | None = None
+    timeout_seconds: int | None = None
+    memory_mb: int | None = None
+    cpus: float | None = None
+    secret_env: Any | None = None
+    parameters: Any | None = None
+    vm_class: str | None = None
+    priority: int | None = None
+    deadline_seconds: int | None = None
+    has_files: bool | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def as_job(self, org_id: str) -> Job | None:
+        """The whole job, when this row holds all of it: the API sent content
+        and the job carries no files."""
+        if self.has_files is not False:
+            return None
+        return Job.model_validate({**self.model_dump(), "org_id": org_id, "files": []})
 
 
 class JobVersion(BaseModel):
