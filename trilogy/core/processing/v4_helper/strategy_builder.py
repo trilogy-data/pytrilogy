@@ -7142,6 +7142,55 @@ def _resourced_root_contributor(
     return node, wrapped
 
 
+def _resourced_root_bridge(
+    gid: str,
+    node: StrategyNode,
+    keys: frozenset[str],
+    filter_only: set[str],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    root_request: RootRequest | None,
+    graph: ReferenceGraph,
+    history: V4History,
+    arms_delivered: bool,
+) -> StrategyNode:
+    """A ROOT bridge supplies only the keys it pairs on. Where one unfiltered
+    scan of its own binds them (`species, tree_form` off the species lookup,
+    not the trees joined to it), it is re-sourced and deduplicated to them as
+    a ROOT contributor is, so the FINAL joins the lookup instead of
+    regrouping the row stream. A re-source reading more (a join, a WHERE)
+    builds a second copy of rows the bridge's own node already shares. A
+    bridge holding an argument of the FINAL's WHERE stays whole: the WHERE
+    reads it there."""
+    if (
+        root_request is None
+        or attrs[gid].derivation != Derivation.ROOT
+        or attrs[gid].extent_spans
+        or filter_only & {o.address for o in node.output_concepts}
+    ):
+        return node
+    source, wraps = _resourced_root_contributor(
+        gid,
+        node,
+        _concepts_at(environment, keys),
+        keys,
+        attrs,
+        environment,
+        root_request,
+        graph,
+        history,
+        arms_delivered,
+        False,
+    )
+    leaves = set(_leaf_datasources(source))
+    lookup = (
+        len(leaves) == 1
+        and leaves < set(_leaf_datasources(node))
+        and source.conditions is None
+    )
+    return wraps[0] if lookup and len(wraps) == 1 else node
+
+
 def _assemble_sole_contributor(
     gid: str,
     per_group: dict[str, list[BuildConcept]],
@@ -7937,17 +7986,41 @@ def _assemble_final_node(
         )
     unbridged = len(parents)
     looked_up = [gid for gid in bridges if plan.carry_demands.get(gid)]
+    bridge_sides = {
+        gid: _resourced_root_bridge(
+            gid,
+            _planned_side(built, gid),
+            plan.keys_for(gid) | plan.carry_demands.get(gid, frozenset()),
+            filter_only_addrs,
+            attrs,
+            environment,
+            root_requests.get(gid),
+            graph,
+            history,
+            arms_delivered,
+        )
+        for gid in bridges
+    }
+    for gid in bridges:
+        if bridge_sides[gid] is not built[gid]:
+            origin[id(bridge_sides[gid])] = gid
+            narrowed[id(bridge_sides[gid])] = frozenset(
+                o.address for o in bridge_sides[gid].usable_outputs
+            )
+    bridge_sides.update(
+        (gid, node) for gid, node in built.items() if gid not in bridge_sides
+    )
     parents = _join_elected_bridges(
         parents,
-        [(_planned_side(built, gid), plan.keys_for(gid)) for gid in bridges],
+        [(bridge_sides[gid], plan.keys_for(gid)) for gid in bridges],
         environment,
         frozenset(
-            id(_planned_side(built, gid))
+            id(_planned_side(bridge_sides, gid))
             for gid in bridged.keying | _sole_partners(plan, contributing)
         ),
     )
     # a bridge over grouped rows takes the keys widening could not as a lookup
-    widened = {id(_planned_side(built, gid)) for gid in looked_up}
+    widened = {id(bridge_sides[gid]) for gid in looked_up}
     parents = (
         parents[:unbridged]
         + [p for p in parents[unbridged:] if id(p) not in widened]

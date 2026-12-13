@@ -6,7 +6,7 @@ the contributors that actually merge. See `docs/join_axis_audit_2026_10.md`.
 """
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -16,6 +16,7 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
+    build_fd_determines_all,
 )
 
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
@@ -278,6 +279,11 @@ def _where_atoms(attrs: dict[str, GroupAttrs], groups: Collection[str]) -> list:
     return seen
 
 
+def ranked(candidates: list[str], rank: Callable[[str], tuple]) -> list[str]:
+    """`candidates` best first under `rank`, ties in their given order."""
+    return sorted(candidates, key=rank, reverse=True)
+
+
 def elect_cover(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -332,9 +338,18 @@ def elect_cover(
         # a gate's own group holds its grain alone, so the gates join on nothing
         return final_gated and attrs[gid].is_condition
 
+    row_values = {c.address for c in mandatory_list if not c.is_aggregate}
+
     def feeds_absent_atom(gid: str) -> bool:
-        return attrs[gid].is_condition and bool(
-            absent_args & set(attrs[gid].output_concepts)
+        # a gate whose grain holds the select's row values is read as the
+        # select's own rows; finer rows (`tree_id` beside a gate by `city,
+        # species`) it pairs back through a copy of the row stream
+        return (
+            attrs[gid].is_condition
+            and bool(absent_args & set(attrs[gid].output_concepts))
+            and not build_fd_determines_all(
+                environment, attrs[gid].grain_components, row_values
+            )
         )
 
     memos: list[dict[str, bool]] = [{} for _ in where_atoms]
@@ -424,8 +439,8 @@ def elect_cover(
                 gid, candidates, addr, attrs, row_graph, suppliers, environment
             )
         }
-        candidates.sort(
-            key=lambda gid: (
+        ranks = {
+            gid: (
                 keyed <= exposed[gid],
                 not skips_row_atoms(gid),
                 not gate_group_under_final(gid),
@@ -442,9 +457,10 @@ def elect_cover(
                 sum(1 for a in nx.ancestors(group_graph, gid) if a in groups),
                 addr not in attrs[gid].dim_keys,
                 addr in attrs[gid].members,
-            ),
-            reverse=True,
-        )
+            )
+            for gid in candidates
+        }
+        candidates = ranked(candidates, ranks.__getitem__)
         winner = candidates[0]
         holders = ownership.holders_of(addr)
         # a group that READ a holder carries its rows too, and more besides:

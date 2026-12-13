@@ -251,8 +251,24 @@ one owner each. They also made near twins one function each (`where_of`,
 `split_where`, `lineage_reads_any`, `equivalent_addresses`,
 `datasource_providing`), and the planner's in-function imports fall to 9.
 
+Seam 112 closed seam 107's lead. The election was right; the cost was the
+FINAL's bridge: `join_plan.elect_bridges` picked the ROOT holding both keys,
+built at row grain, and the FINAL joined it whole and regrouped. A ROOT bridge
+is now re-sourced to the keys it pairs on where one unfiltered scan of its own
+binds them (`strategy_builder._resourced_root_bridge`), as a ROOT contributor
+already was. With that, seam 104's kept case lands: a literal `in` list
+rejects 0 as `=` does (`zero_rejections` lost its `membership` flag). Seam 113
+censused the cover's rank (`local_scripts/sql_ab/cover_rank_census_plugin.py`):
+every one of its ten terms decides some election, and the absent-atom
+demotion now applies only where the gate's grain does not determine the
+select's row values. Together they take 33 CTEs and 9 joins out of 28 law
+plans and grow none. Seam 114 corrected the status: seam 98's three bad seeds
+match on `main` today, and seam 11's planner-owned collapse was closed by
+seam 49.
+
 What remains of any size is seam 1 of the audit (extension rows as a
-first-class row source), section 5 below.
+first-class row source), section 5 below: four clauses, each pinned to a row
+or a plan size, which a redesign rather than a harvest would retire.
 
 Pipeline stages as used below:
 
