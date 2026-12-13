@@ -51,3 +51,18 @@ def test_inline_arguments_taking_a_value(planned, address: str, expected: bool):
 def test_keyless(planned, address: str, expected: bool):
     _, keyspace, _ = planned
     assert region_reads.keyless(address, keyspace) is expected
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        # counts the customers, the ones with no order included
+        ("local.n_customers", True),
+        # keyless, but the region holds no order to count
+        ("local.n_orders", False),
+        ("local.total", False),
+    ],
+)
+def test_fed_gate(planned, address: str, expected: bool):
+    region, keyspace, environment = planned
+    assert region_reads.fed_gate(address, region, keyspace, environment) is expected
