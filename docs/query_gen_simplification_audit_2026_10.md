@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seams 107 to 111 closed seam 104's kept case (a gate's group yields its outputs whenever the FINAL applies the WHERE, so a literal membership list reads precisely), gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, four in-function imports). Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7792,36 +7792,36 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
-107. **A gate's group yields its outputs whenever the FINAL applies the
-     WHERE; seam 104's kept case closes (landed).**
+107. **Seam 104's kept case, measured: the cost is the cover's, not the
+     membership answer's (not landed).**
      - **The premise.** Seam 104 kept one rule apart: `args_holding_on_absent`
-       did not read a literal `in` list as rejecting 0, because the precise
-       answer moved `final_cover.elect_cover` to a costlier plan (oracle
-       `first` seed 1196). The cost was not the membership answer's.
-       `select species, avg(height) by tree_form as v0 where
-       count_distinct(tag) by species = 3 having v0 > 1` took the same
-       costlier plan on `main`: the cover read `species` off the gate's own
-       group, and the merge bridged it back to `tree_form` through the
-       row-grain join and regrouped. The `in (5, 3)` spelling escaped only
-       because the imprecise answer made the gate group "feed an absent
-       atom", a demotion meant for something else.
-     - **The rule.** The cover demoted a gate group for two reasons: when the
-       FINAL applied the WHERE and there were two gates or more
-       (`gate_group_under_final`), and when the gate fed an atom holding on
-       an absent group (`feeds_absent_atom`). Both are one fact: a WHERE the
-       FINAL applies pairs each gate with the statement's rows, and a gate's
-       own group holds only the rows its atom kept. A lone gate is no
-       exception. `gate_group_under_final` now reads the FINAL's atoms alone.
-       `feeds_absent_atom` was a subset of it (a gate group with absent
-       arguments under a FINAL with atoms), so it and the cover's
-       `args_holding_on_absent` read are gone.
-     - **What that frees.** `zero_rejections` loses its `membership` switch,
-       and `args_holding_on_absent` reads a literal list precisely
-       (`count(id) by k in (5, 3)` rejects 0; `in (0, 3)` does not).
-       `_is_membership` is gone.
-     - **Pin.** `test_where_reaches_keys.py::test_lone_gate_yields_its_key_to_the_lookup`
-       (`= 3` red on `main`, both spellings green): the FINAL reads `species`
-       off the lookup and does not regroup.
+       does not read a literal `in` list as rejecting 0, because the precise
+       answer moves `final_cover.elect_cover` to a costlier plan (oracle
+       `first` seed 1196).
+     - **What it is.** The membership answer is not where the cost comes
+       from. `select species, avg(height) by tree_form as v0 where
+       count_distinct(tag) by species = 3 having v0 > 1` takes the costlier
+       plan on `main` too. The cover reads `species` off the gate's own
+       group, and the merge bridges it back to `tree_form` through the
+       row-grain join and regroups. The `in (5, 3)` spelling escapes only
+       because the imprecise answer makes the gate "feed an absent atom"
+       (`feeds_absent_atom`), a demotion meant for something else.
+     - **Tried.**
+       - Demoting every gate group whenever the FINAL applies the WHERE, not
+         only beside a second gate. That fixes both spellings and moves 0
+         corpus statements. Over the suite it grows 5 law plans (oracle
+         `nested` 258 and 260, `windows` 153, `expressions` 266: a CTE or a
+         join each), because a lone gate at the select's grain is often the
+         cheapest holder of its key.
+       - Demoting a lone gate only where it lacks a key the selected
+         aggregates group by. That keeps 1196 and 260 as on `main`. It still
+         grows 258, 153 and 266: there the key is computed from, or a
+         property of, a column the gate holds, and in 266 the demotion moves
+         the cover from the row stream onto a regrouped copy of it.
+     - **Open.** The cover needs to know which group the merge will bridge a
+       gate's key through, before anything is built. That is an election
+       change, not a rule over gate groups. `= 3` is a plan-size lead on
+       `main` today, so the oracle A/B cannot see it.
 
 108. **A label is read through its record (landed).**
      - **The premise.** Seam 103 made a rowset boundary a field, so no reader
@@ -7902,7 +7902,7 @@ election, not the padded fallback.
        - two are the optimizer reading the dialect;
        - one is `history`'s select node.
 
-     **Gate** (seams 107 to 111 together, against `4bcb6d9`).
+     **Gate** (seams 108 to 111 together, against `4bcb6d9`).
      GATE_PLACEHOLDER
 
 ## Gate used

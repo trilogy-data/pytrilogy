@@ -169,17 +169,3 @@ def test_where_reaches_every_scan(name: str):
     sql, rows = _run(BASE + SUMMARY, query)
     assert sorted(rows, key=repr) == sorted(expected, key=repr), sql
     assert ("tree_summary" in sql) == served, sql
-
-
-@pytest.mark.parametrize("gate", ["= 3", "in (5, 3)"])
-def test_lone_gate_yields_its_key_to_the_lookup(gate: str):
-    """`SelectGrain.gate_group_yields_under_final`: a WHERE the FINAL applies
-    reads the gate's key off the statement's rows, not the gate's own group,
-    which would bridge back to them through the row-grain join and regroup."""
-    sql, rows = _run(
-        BASE,
-        "select species, avg(height) by tree_form as v0"
-        f" where count_distinct(tag) by species {gate} having v0 > 1;",
-    )
-    assert rows == []
-    assert "GROUP BY" not in sql.rsplit("\nSELECT", 1)[1], sql

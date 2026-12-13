@@ -13,6 +13,7 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.processing.condition_utility import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
 )
@@ -310,13 +311,31 @@ def elect_cover(
     suppliers = _sole_suppliers(exposed, groups, mandatory_list)
 
     where_atoms = _where_atoms(attrs, groups)
-    # a WHERE the FINAL applies pairs each gate with the statement's rows: a
-    # gate's own group holds only the rows its atom kept, and an atom holding
-    # on an absent group passes the select's padded rows, not the gate's
-    final_gated = FINAL_NODE_ID in attrs and bool(attrs[FINAL_NODE_ID].condition_atoms)
+    # a FINAL re-applying an atom that holds on an absent group reads no output
+    # off a group producing that atom's arguments: joined as a side, its rows
+    # meet the select's padded and pass
+    absent_args: set[str] = set()
+    if FINAL_NODE_ID in attrs:
+        for atom in attrs[FINAL_NODE_ID].condition_atoms:
+            absent_args |= args_holding_on_absent(atom)
+
+    gate_groups = [gid for gid in groups if attrs[gid].is_condition]
+    # one gate is read off its own group's rows; two pair only on the statement's
+    final_gated = (
+        FINAL_NODE_ID in attrs
+        and bool(attrs[FINAL_NODE_ID].condition_atoms)
+        and len(gate_groups) > 1
+    )
 
     def gate_group_under_final(gid: str) -> bool:
+        # a WHERE the FINAL applies pairs each gate with the statement's rows:
+        # a gate's own group holds its grain alone, so the gates join on nothing
         return final_gated and attrs[gid].is_condition
+
+    def feeds_absent_atom(gid: str) -> bool:
+        return attrs[gid].is_condition and bool(
+            absent_args & set(attrs[gid].output_concepts)
+        )
 
     memos: list[dict[str, bool]] = [{} for _ in where_atoms]
     subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
@@ -415,6 +434,7 @@ def elect_cover(
                     _single_row_value(concept)
                     and _single_valued(attrs[gid], environment)
                 ),
+                not feeds_absent_atom(gid),
                 # an aggregate only a set reads holds the set's rows
                 # (`Filters.set_input_supplies_no_output`)
                 not only_sets_read(gid),

@@ -235,18 +235,20 @@ the environment's functional dependencies
 groups (`join_key_groups`) and `BuildEnvironment.rowset_row_identity`.
 Join resolution and the merge node no longer import the planner, and the
 planner's in-function imports fall from 36 to 11. Exact twins an AST scan
-found are one function each. One case stayed apart:
-`args_holding_on_absent` did not read a literal `in` list as rejecting 0,
-because the precise answer moved the final cover's election to a costlier
-plan (seam 104).
+found are one function each. One case stays apart:
+`args_holding_on_absent` does not read a literal `in` list as rejecting 0.
+The precise answer moves the final cover's election to a costlier plan
+(seam 104, measured in seam 107).
 
-Seams 107 to 111 closed that case. The cost was not the membership
-answer's: a lone gate's group supplied the select's key whenever nothing
-demoted it (`= 3` took the costlier plan on `main` too), and a gate's group
-now yields its outputs whenever the FINAL applies the WHERE. The sub-graph
-label (`labels.py`, `Labelled`) and the source-search node names
-(`graph_models`) are each read through one owner, near twins are one function
-each (`where_of`, `split_where`, `lineage_reads_any`, `equivalent_addresses`,
+Seam 107 measured that case. The cost is not the membership answer's:
+a lone gate's group supplies the select's key and the merge bridges it back
+through the row-grain join (`= 3` takes the costlier plan on `main` too).
+Demoting a lone gate grows other law plans, where it is the cheapest holder
+of its key. The fix is in the cover's election (which group a gate's key
+bridges through), and it is open. Seams 108 to 111 gave the sub-graph label
+(`labels.py`, `Labelled`) and the source-search node names (`graph_models`)
+one owner each. They also made near twins one function each (`where_of`,
+`split_where`, `lineage_reads_any`, `equivalent_addresses`,
 `datasource_providing`), and the planner's in-function imports fall to 9.
 
 What remains of any size is seam 1 of the audit (extension rows as a

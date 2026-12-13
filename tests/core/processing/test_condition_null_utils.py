@@ -251,8 +251,7 @@ def test_zero_rejections_and_or():
     assert zero_rejections(either) == set()
 
 
-def test_zero_rejections_membership():
+def test_zero_rejections_membership_is_optional():
     member = _cmp(x, ComparisonOperator.IN, TupleWrapper([5, 3], type=DataType.INTEGER))
     assert zero_rejections(member) == {x.address}
-    holding = _cmp(x, ComparisonOperator.IN, TupleWrapper([0, 3], type=DataType.INTEGER))
-    assert zero_rejections(holding) == set()
+    assert zero_rejections(member, membership=False) == set()
