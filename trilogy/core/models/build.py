@@ -1053,6 +1053,14 @@ class BuildConditional(DataTyped, BuildOperandArgs, ConstantInlineable):
         return DataType.BOOL
 
 
+def and_atoms(condition: object) -> list:
+    """Every AND-ed atom, a bare boolean concept included, which
+    ``decompose_condition`` keeps bundled with its siblings."""
+    if isinstance(condition, BuildConditional):
+        return condition.decompose()
+    return [condition]
+
+
 @dataclass(slots=True)
 class BuildWhereClause(BuildConceptArgs):
     conditional: (

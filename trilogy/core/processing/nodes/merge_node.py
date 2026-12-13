@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import (
-    Derivation,
     JoinType,
     Modifier,
     SourceType,
@@ -90,8 +89,8 @@ if TYPE_CHECKING:
 LOGGER_PREFIX = "[CONCEPT DETAIL - MERGE NODE]"
 
 
-def _limited(source: QueryDatasource | BuildDatasource) -> bool:
-    return isinstance(source, QueryDatasource) and source.limit is not None
+def _limited(source: QueryDatasource) -> bool:
+    return source.limit is not None
 
 
 def _has_applied_condition(source: QueryDatasource | BuildDatasource) -> bool:
@@ -147,10 +146,10 @@ def _key_equivalence_classes(pairs: list[tuple[str, str]]) -> list[set[str]]:
 
 
 def deduplicate_nodes(
-    merged: dict[str, QueryDatasource | BuildDatasource],
+    merged: dict[str, QueryDatasource],
     logging_prefix: str,
     environment: BuildEnvironment,
-) -> tuple[bool, dict[str, QueryDatasource | BuildDatasource], dict[str, str]]:
+) -> tuple[bool, dict[str, QueryDatasource], dict[str, str]]:
     """Drop one parent another binds completely; `removed` maps it to the
     parent that subsumes it."""
     duplicates = False
@@ -160,7 +159,7 @@ def deduplicate_nodes(
     for k, v in merged.items():
         # A parent that hides a concept does not supply it downstream, so it
         # must not shadow another parent that exposes the same concept.
-        hidden = set(v.hidden_concepts) if isinstance(v, QueryDatasource) else set()
+        hidden = set(v.hidden_concepts)
         # a rowset's concept may live in a different environment
         exposed = [
             (
@@ -210,12 +209,12 @@ def deduplicate_nodes(
 
 def deduplicate_nodes_and_joins(
     joins: list[NodeJoin] | None,
-    merged: dict[str, QueryDatasource | BuildDatasource],
+    merged: dict[str, QueryDatasource],
     logging_prefix: str,
     environment: BuildEnvironment,
 ) -> tuple[
     list[NodeJoin] | None,
-    dict[str, QueryDatasource | BuildDatasource],
+    dict[str, QueryDatasource],
     dict[str, str],
 ]:
     """Also returns each folded parent's survivor, followed through later folds."""
@@ -266,7 +265,7 @@ def _credit_folded(
 
 
 def _planned_source_pairs(
-    merged: dict[str, QueryDatasource | BuildDatasource],
+    merged: dict[str, QueryDatasource],
     held: dict[str, frozenset[str] | None],
     planned: PlannedPairs | None,
 ) -> dict[frozenset[str], frozenset[str]] | None:
@@ -303,8 +302,8 @@ def _planned_source_pairs(
 
 
 def _supplied_elsewhere(
-    source: QueryDatasource | BuildDatasource,
-    sources: Iterable[QueryDatasource | BuildDatasource],
+    source: QueryDatasource,
+    sources: Iterable[QueryDatasource],
 ) -> set[str]:
     return {
         c.address
@@ -338,7 +337,7 @@ def _planned_source_ranks(
 
 def _full_join_concepts(
     joins: list[SourceJoin | UnnestJoin],
-    sources: list[QueryDatasource | BuildDatasource],
+    sources: list[QueryDatasource],
 ) -> list[BuildConcept]:
     """What a FULL join's rows read off every source supplying it: its keys,
     and each column its right shares with a source joined before. A FULL pads
@@ -547,7 +546,7 @@ class MergeNode(StrategyNode):
             joins.append(bound)
         return joins
 
-    def create_full_joins(self, dataset_list: list[QueryDatasource | BuildDatasource]):
+    def create_full_joins(self, dataset_list: list[QueryDatasource]):
         joins = []
         seen = set()
         for left_value in dataset_list:
@@ -578,7 +577,7 @@ class MergeNode(StrategyNode):
         planned_pairs: dict[frozenset[str], frozenset[str]] | None = None,
         side_ranks: dict[str, int] | None = None,
     ) -> list[SourceJoin | UnnestJoin]:
-        dataset_list: list[QueryDatasource | BuildDatasource] = sorted(
+        dataset_list: list[QueryDatasource] = sorted(
             final_datasets,
             key=lambda x: (-len(x.grain.components), x.identifier),
         )
@@ -710,9 +709,7 @@ class MergeNode(StrategyNode):
             c.address for c in read if c.address in solid_outputs and c.zero_on_empty
         )
 
-    def _gate_sources(
-        self, final_datasets: list[QueryDatasource | BuildDatasource]
-    ) -> set[str]:
+    def _gate_sources(self, final_datasets: list[QueryDatasource]) -> set[str]:
         """Parents that supply only what the WHERE reads, none of the outputs."""
         if not self.conditions:
             return set()
@@ -724,31 +721,21 @@ class MergeNode(StrategyNode):
             if not visible & {c.address for c in ds.output_concepts}
         }
 
-    def _row_reads(
-        self, final_datasets: list[QueryDatasource | BuildDatasource]
-    ) -> set[str]:
+    def _row_reads(self, final_datasets: list[QueryDatasource]) -> set[str]:
         """What this merge reads as a row value off its parents: not a partial
         aggregate a regroup here rolls up."""
         rolled = {c.address for c in self.rollup_concepts}
         for source in final_datasets:
-            if isinstance(source, QueryDatasource):
-                rolled |= {
-                    c.address
-                    for c in pending_rollups(source.rollup_concepts, source.grain)
-                }
-            elif self.force_group is not False:
-                rolled |= {
-                    c.address
-                    for c in source.output_concepts
-                    if c.derivation == Derivation.AGGREGATE
-                }
+            rolled |= {
+                c.address for c in pending_rollups(source.rollup_concepts, source.grain)
+            }
         return {
             c.address for source in final_datasets for c in source.output_concepts
         } - rolled
 
     def _join_proofs(
         self,
-        final_datasets: list[QueryDatasource | BuildDatasource],
+        final_datasets: list[QueryDatasource],
         zero: frozenset[str],
     ) -> JoinProofs:
         proofs: set[str] = set()
@@ -876,9 +863,9 @@ class MergeNode(StrategyNode):
         self,
         pregrain: BuildGrain,
         grain: BuildGrain,
-        join_candidates: list[QueryDatasource | BuildDatasource],
+        join_candidates: list[QueryDatasource],
         joins: list[SourceJoin | UnnestJoin],
-        final_datasets: list[QueryDatasource | BuildDatasource],
+        final_datasets: list[QueryDatasource],
     ) -> tuple[bool | None, bool]:
         """Whether the joined rows regroup to `grain` (None: the parents'
         grain decides), and whether that was forced by no parent carrying
@@ -922,15 +909,13 @@ class MergeNode(StrategyNode):
             force_group = False
         # Rows passed through from a ROLLUP/CUBE/GROUPING SETS parent are already
         # final-shape: a regroup would re-aggregate the subtotal rows away.
-        if force_group and any(
-            isinstance(d, QueryDatasource) and d.grouping_sets for d in final_datasets
-        ):
+        if force_group and any(d.grouping_sets for d in final_datasets):
             force_group = False
         return force_group, grain_forced
 
     def _existence_only(
         self,
-        source: QueryDatasource | BuildDatasource,
+        source: QueryDatasource,
         merge_outputs: set[str],
         elsewhere: set[str],
     ) -> bool:
@@ -976,10 +961,8 @@ class MergeNode(StrategyNode):
         )
 
     def _resolve(self) -> QueryDatasource:
-        parent_sources: list[QueryDatasource | BuildDatasource] = [
-            p.resolve() for p in self.parents
-        ]
-        merged: dict[str, QueryDatasource | BuildDatasource] = {}
+        parent_sources: list[QueryDatasource] = [p.resolve() for p in self.parents]
+        merged: dict[str, QueryDatasource] = {}
         # the planned groups each merged source holds; None for a source
         # holding rows no planned group's
         held: dict[str, frozenset[str] | None] = {}
@@ -1020,7 +1003,7 @@ class MergeNode(StrategyNode):
                 final_joins, merged, self.logging_prefix, self.environment
             )
             held = _credit_folded(held, folded)
-        final_datasets: list[QueryDatasource | BuildDatasource] = sorted(
+        final_datasets: list[QueryDatasource] = sorted(
             merged.values(), key=lambda source: source.identifier
         )
         existence_final = [
@@ -1047,13 +1030,12 @@ class MergeNode(StrategyNode):
         # never good enough for the unified axis. Both skip the short-circuits.
         can_drop_merge = self.force_group is not True and not self.preserve_parents
         if can_drop_merge and len(merged.keys()) == 1:
-            final: QueryDatasource | BuildDatasource = next(iter(merged.values()))
+            final: QueryDatasource = next(iter(merged.values()))
             if (
                 {c.address for c in final.output_concepts}
                 == {c.address for c in self.output_concepts}
                 and not self.conditions
                 and not self.force_group
-                and isinstance(final, QueryDatasource)
             ):
                 logger.info(
                     f"{self.logging_prefix}{LOGGER_PREFIX} Merge node has only one parent with the same"
@@ -1076,7 +1058,6 @@ class MergeNode(StrategyNode):
                 all(c.address in output_set for c in self.all_concepts)
                 and not self.conditions
                 and not self.force_group
-                and isinstance(dataset, QueryDatasource)
             ):
                 logger.info(
                     f"{self.logging_prefix}{LOGGER_PREFIX} Merge node not required as parent node {dataset.source_type}"
@@ -1276,7 +1257,6 @@ class MergeNode(StrategyNode):
             + [
                 c
                 for source in final_datasets
-                if isinstance(source, QueryDatasource)
                 for c in pending_rollups(source.rollup_concepts, source.grain)
                 if c.address in {out.address for out in final_output_concepts}
             ],
@@ -1309,7 +1289,7 @@ class MergeNode(StrategyNode):
         qds = QueryDatasource(
             input_concepts=self.input_concepts,
             output_concepts=final_output_concepts,
-            datasources=final_datasets,
+            datasources=[*final_datasets],
             source_type=self.source_type,
             source_map=source_map,
             existence_source_map=node_existence_source_map,
@@ -1341,7 +1321,7 @@ class MergeNode(StrategyNode):
 
     def _declined_partials(
         self,
-        sources: list[QueryDatasource | BuildDatasource],
+        sources: list[QueryDatasource],
         outputs: list[BuildConcept],
         joins: list[SourceJoin | UnnestJoin],
     ) -> list[BuildConcept]:

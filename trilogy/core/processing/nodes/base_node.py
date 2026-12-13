@@ -32,7 +32,7 @@ from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 
 def resolve_concept_map(
-    inputs: list[QueryDatasource | BuildDatasource],
+    inputs: Sequence[QueryDatasource | BuildDatasource],
     targets: list[BuildConcept],
     inherited_inputs: list[BuildConcept],
     full_joins: list[BuildConcept] | None = None,
@@ -53,7 +53,7 @@ def _renders_inline(concept: BuildConcept) -> bool:
 
 
 def _resolve_sourced_map(
-    inputs: list[QueryDatasource | BuildDatasource],
+    inputs: Sequence[QueryDatasource | BuildDatasource],
     targets: list[BuildConcept],
     inherited_inputs: list[BuildConcept],
     full_joins: list[BuildConcept] | None = None,
@@ -122,7 +122,7 @@ def _resolve_sourced_map(
 
 
 def resolve_existence_map(
-    inputs: list[QueryDatasource | BuildDatasource],
+    inputs: Sequence[QueryDatasource | BuildDatasource],
     existence_concepts: list[BuildConcept],
 ) -> dict[str, set[BuildDatasource | QueryDatasource]]:
     existence_addresses = {c.address for c in existence_concepts}
@@ -154,7 +154,7 @@ def resolve_existence_map(
 
 def _row_reads_skip_set_feeders(
     source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
-    inputs: list[QueryDatasource | BuildDatasource],
+    inputs: Sequence[QueryDatasource | BuildDatasource],
     existence_concepts: list[BuildConcept],
     row_concepts: list[BuildConcept],
 ) -> None:
@@ -645,9 +645,7 @@ class StrategyNode:
             contents += f"...{extra} more"
         return f"{self.__class__.__name__}<{contents}>"
 
-    def _default_grain(
-        self, parent_sources: list[QueryDatasource | BuildDatasource]
-    ) -> BuildGrain:
+    def _default_grain(self, parent_sources: list[QueryDatasource]) -> BuildGrain:
         """The grain to declare when the planner passed none.
 
         A row-preserving node reports its parents' grain: claiming the grain of
@@ -669,9 +667,7 @@ class StrategyNode:
         return BuildGrain.from_concepts(self.output_concepts)
 
     def _resolve(self) -> QueryDatasource:
-        parent_sources: list[QueryDatasource | BuildDatasource] = [
-            p.resolve() for p in self.parents
-        ]
+        parent_sources = [p.resolve() for p in self.parents]
 
         grain = self.grain if self.grain else self._default_grain(parent_sources)
         source_map = resolve_concept_map(
@@ -729,7 +725,6 @@ class StrategyNode:
             + [
                 c
                 for p in parent_sources
-                if isinstance(p, QueryDatasource)
                 for c in pending_rollups(p.rollup_concepts, p.grain)
                 if c.address in read_addresses
             ],
@@ -739,7 +734,7 @@ class StrategyNode:
         return QueryDatasource(
             input_concepts=self.input_concepts,
             output_concepts=self.output_concepts,
-            datasources=parent_sources,
+            datasources=[*parent_sources],
             source_type=self.source_type,
             set_operator=self.set_operator,
             source_map=source_map,

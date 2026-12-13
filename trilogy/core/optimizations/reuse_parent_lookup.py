@@ -31,7 +31,11 @@ from trilogy.core.models.execute import (
     pair_matches_nulls,
 )
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.utils import is_grouped_cte, output_addresses
+from trilogy.core.optimizations.utils import (
+    is_grouped_cte,
+    keyed_on,
+    output_addresses,
+)
 from trilogy.utility import append_new, assume_unique
 
 
@@ -50,11 +54,6 @@ def _regular_parent(cte: CTE, name: str) -> CTE | None:
                 return None
             return parent
     return None
-
-
-def _unique_on(node: CTE, key: BuildConcept) -> bool:
-    grain = set(node.grain.components)
-    return bool(grain) and grain <= key.equivalent_addresses
 
 
 def _key_anchored_on(holder: CTE, lookup: CTE, key: BuildConcept) -> bool:
@@ -164,7 +163,7 @@ class ReuseParentLookup(OptimizationRule):
         if (
             _regular_parent(holder, lookup.name) is None
             or is_grouped_cte(holder)
-            or not _unique_on(lookup, pair.right)
+            or not keyed_on(lookup, pair.right)
             or not _key_anchored_on(holder, lookup, pair.left)
             or _referenced_elsewhere(cte, join, lookup)
         ):

@@ -720,16 +720,6 @@ def _merge_condition_routing(
             parent_addrs = {c.address for c in parent.usable_outputs}
             if parent_addrs and parent_addrs.issubset(output_addrs):
                 return condition, None, JoinType.INNER
-
-    # Filter applied at one parent (e.g. a partial-aggregate rollup) plus pure
-    # enumerator joins: the conditioned parent already carries the merge output
-    # set, so unmatched enumerator rows should not leak into the result.
-    output_addrs = {c.address for c in output_concepts}
-    for parent in parents:
-        if parent.preexisting_conditions == condition and output_addrs.issubset(
-            {c.address for c in parent.usable_outputs}
-        ):
-            return condition, None, JoinType.INNER
     return None, None, None
 
 
