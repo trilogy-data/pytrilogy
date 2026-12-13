@@ -7643,8 +7643,22 @@ election, not the padded fallback.
        and change no reader.
      - **Plans.** None moved (gate below).
 
-    **Gate** (seams 102 and 103 together, against `7e59c86`).
-GATE_PLACEHOLDER
+     **Gate** (seams 102 and 103 together, against `7e59c86`).
+    - Suite: 62,037 passed, 17 failed on both sides (`main`'s
+      credential-bound BigQuery, Snowflake and GCS tests); the 6 more of the
+      capture run were the optimizer's unit stubs, fixed by keeping its
+      `isinstance` (above), and pass. Captured against `main` (`-n 3`), 0
+      plans moved: the keys that differ are the README's known noise
+      (`test_grain_check_exact`, `test_dashboard_served_from`, the CLI and
+      ingest tests, `test_mocking`, `test_gcat::test_environment`,
+      `test_input_narrowing`), a local server's port in
+      `test_unbuilt_sources` and `test_duckdb_gcs_audited_publish`, and a
+      Rust-binary test that skips on the base.
+    - Corpus (204 statements): 0 moved.
+    - Oracle A/B against `main` (`first`, `spellings`, `joins`, `rowsets`,
+      `filters`, `compositions`, seeds 0 to 3,000, both models, 36,000
+      queries): 0 statements with different SQL, 0 broken, 0 still bad.
+    - Fuzzer: 540/540.
 
 ## Gate used
 
