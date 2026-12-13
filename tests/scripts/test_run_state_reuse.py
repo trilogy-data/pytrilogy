@@ -16,6 +16,7 @@ from click.testing import CliRunner
 from trilogy import Dialects
 from trilogy.core.enums import AddressType
 from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.environment import Environment
 from trilogy.execution.state import (
     BaseStateStore,
     RefreshAssetError,
@@ -24,7 +25,8 @@ from trilogy.execution.state import (
     execute_refresh_plan,
     state_store,
 )
-from trilogy.execution.state.state_store import _reads_from
+from trilogy.execution.state.state_store import RunStores, _reads_from
+from trilogy.execution.state.watermarks import DatasourceWatermark
 from trilogy.scripts.trilogy import cli
 
 MODEL = """
@@ -300,3 +302,58 @@ def test_a_failed_build_is_read_again(monkeypatch):
     assert asset.datasource_id not in store.watermarks
     # Nor does it count as rebuilt to its current definition.
     assert asset.datasource_id not in store._model_refreshed
+
+
+def test_a_directory_with_nothing_to_do_reads_everything_once(workspace, reads):
+    model, _ = workspace
+    _refresh(model.parent)
+    reads.clear()
+
+    snapshot = _refresh(model.parent, exit_code=2)
+    assert sorted(reads) == [
+        "everything",
+        "only_x",
+        "roots",
+        "roots where city = 'X'",
+    ]
+    for name in ("everything", "only_x"):
+        assert _entry(snapshot, name).status == "fresh"
+
+
+def test_a_directory_snapshot_reads_again_only_what_was_built(workspace, reads):
+    model, files = workspace
+    _refresh(model.parent)
+    _write_source(files["src"], x_day=10, y_day=25)
+    reads.clear()
+
+    snapshot = _refresh(model.parent)
+    # Planned, judged again live as the node runs, and read once built.
+    assert reads.count("everything") == 3
+    assert reads.count("roots where city = 'X'") == 1
+    everything = _entry(snapshot, "everything")
+    assert everything.status == "fresh"
+    assert _values(everything.observed_watermarks) == ["2024-01-25"]
+
+
+def _root_at(location: str) -> Datasource:
+    return _root(Address(location=location, type=AddressType.PARQUET))
+
+
+def test_root_readings_survive_only_what_they_do_not_read():
+    stores = RunStores()
+    reading = {"source": DatasourceWatermark(keys={})}
+    stores.keep_roots("src.parquet", reading)
+    stores.note_build("out.parquet")
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is reading
+
+    stores.note_change("src.parquet")
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
+
+
+def test_a_refresh_script_keeps_nothing():
+    stores = RunStores()
+    stores.keep_roots("src.parquet", {})
+    stores.keep(Path("model.preql"), BaseStateStore())
+    stores.note_script()
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
+    assert stores.catch_up(Path("model.preql"), Environment()) is None
