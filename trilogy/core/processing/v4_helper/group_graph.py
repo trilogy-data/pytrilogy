@@ -33,13 +33,23 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildRowsetItem,
     BuildWhereClause,
+    handle_content,
     is_grouping_identity,
+    rowset_of,
+    rowsets_read_by,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
+from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.functional_dependency import (
+    joined_fd_closure,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 
 from .concept_graph import (
@@ -49,7 +59,6 @@ from .concept_graph import (
 )
 from .condition_placement import (
     PlacementReason,
-    args_holding_on_absent,
     plan_condition_placements,
 )
 from .constants import (
@@ -80,10 +89,6 @@ from .extent_ownership import (
 )
 from .functional_dependency import (
     concept_attr_fd_determines,
-    joined_fd_closure,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
 )
 from .group_behaviors import Behavior, behavior_for
 from .group_rules import DEFAULT_RULE, GROUPING_RULES, _lineage_reach
@@ -168,7 +173,7 @@ def _assign_groups(
         # rowset member) is an obligation of that rowset's boundary: route it
         # to the rowset rule so it buckets with the boundary group and
         # `resolve_rowset` materializes it pre-merge.
-        derivation = Derivation.ROWSET if a.rowset_name is not None else a.derivation
+        derivation = Derivation.ROWSET if a.boundary is not None else a.derivation
         by_derivation[derivation].append((node, a))
 
     assigner = _GroupAssigner(
@@ -256,7 +261,9 @@ def _fold_rollup_key_dims(
         for gid, b in buckets.items()
         if b.derivation == Derivation.AGGREGATE and b.nulls_grouping_keys
     ]
-    if not rollups:
+    import os as _os
+
+    if not rollups or _os.environ.get("NOFOLD"):
         return
     # Most specific (largest key set) first so a dim folds into the rollup whose
     # keys most tightly cover it.
@@ -1073,9 +1080,7 @@ def _rowset_relation_keys(
     (`_aggregate_axis_members`)."""
     if len(row_parents) < 2:
         return frozenset()
-    rowsets = frozenset().union(
-        *(_group_rowsets(attrs[pred], environment) for pred in row_parents)
-    )
+    rowsets = frozenset().union(*(_group_rowsets(attrs[pred]) for pred in row_parents))
     if not rowsets:
         return frozenset()
     statement = _statement_scoped_relation_members(environment)
@@ -1090,39 +1095,15 @@ def _rowset_relation_keys(
             c for addr in relation if (c := environment.concepts.get(addr)) is not None
         ]
         if any(c.derivation == Derivation.ROOT for c in concepts) and any(
-            isinstance(c.lineage, BuildRowsetItem) and c.lineage.rowset.name in rowsets
-            for c in concepts
+            rowset_of(c) in rowsets for c in concepts
         ):
             keys |= relation
     return frozenset(keys)
 
 
-def _group_rowsets(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
-    """The rowsets a ROWSET group reads out; empty for any other group."""
-    if group.derivation != Derivation.ROWSET:
-        return frozenset()
-    return frozenset(
-        concept.lineage.rowset.name
-        for addr in group.members
-        if (concept := environment.concepts.get(addr)) is not None
-        and isinstance(concept.lineage, BuildRowsetItem)
-    )
-
-
-def _lineage_rowsets(address: str, environment: BuildEnvironment) -> frozenset[str]:
-    """The rowsets whose handles `address` is computed off (`b.oid + 1` reads
-    `b`); empty for a concept no rowset feeds."""
-    concept = environment.concepts.get(address)
-    if concept is None or concept.lineage is None:
-        return frozenset()
-    if isinstance(concept.lineage, BuildRowsetItem):
-        return frozenset({concept.lineage.rowset.name})
-    return frozenset().union(
-        *(
-            _lineage_rowsets(arg.address, environment)
-            for arg in concept.lineage.concept_arguments
-        )
-    )
+def _group_rowsets(group: GroupAttrs) -> frozenset[str]:
+    """The rowset a ROWSET group is the boundary of; empty for any other."""
+    return frozenset() if group.boundary is None else frozenset({group.boundary})
 
 
 def _edge_relation_keys(
@@ -1135,13 +1116,18 @@ def _edge_relation_keys(
     (`subset join rs2.cid = customer_id` asks the rowset for `rs2.cid` and the
     customers scan for `customer_id`). A member it already outputs it carries
     either way."""
-    own = _group_rowsets(parent, environment)
+    own = _group_rowsets(parent)
     return frozenset(
         key
         for key in relation_keys
         if key in parent.output_concepts
         or (
-            (rowsets := _lineage_rowsets(key, environment)) <= own
+            (
+                rowsets := rowsets_read_by(
+                    c for c in [environment.concepts.get(key)] if c is not None
+                )
+            )
+            <= own
             and bool(rowsets) == bool(own)
         )
     )
@@ -1266,12 +1252,7 @@ def _rowset_body_shapes_rows(
 ) -> bool:
     """A rowset's body groups or windows its rows when any of its columns does."""
     for addr in handle.rowset.derived_concepts:
-        concept = environment.concepts.get(addr)
-        content = (
-            concept.lineage.content
-            if concept is not None and isinstance(concept.lineage, BuildRowsetItem)
-            else None
-        )
+        content = handle_content(environment.concepts.get(addr))
         if content is not None and any(
             c.derivation in GROUPING_DERIVATIONS for c in iter_row_lineage(content)
         ):

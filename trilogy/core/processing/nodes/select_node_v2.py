@@ -11,8 +11,8 @@ from trilogy.core.models.build import (
     BuildFunction,
     BuildGrain,
     BuildOrderBy,
-    BuildRowsetItem,
     CanonicalBuildConceptList,
+    handle_content,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
@@ -356,10 +356,9 @@ class RowsetNode(SelectNode):
         if address not in self.partial_lcl:
             return False
         handle = next((c for c in self.output_concepts if c.address == address), None)
-        if handle is None or not isinstance(handle.lineage, BuildRowsetItem):
+        if (content := handle_content(handle)) is None:
             return super().partial_rows(address)
-        content = handle.lineage.content.address
-        return any(p.partial_rows(content) for p in self.parents)
+        return any(p.partial_rows(content.address) for p in self.parents)
 
 
 class ConstantNode(SelectNode):

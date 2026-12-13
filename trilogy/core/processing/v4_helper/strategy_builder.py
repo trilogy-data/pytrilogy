@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from trilogy.constants import MagicConstants, logger
 from trilogy.core import graph as nx
-from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
@@ -57,11 +57,12 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    BuildRowsetItem,
     BuildWhereClause,
     LooseBuildConceptList,
     generate_concept_name,
     get_concept_arguments,
+    handle_content,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import arg_to_datatype, holds_unique_elements
@@ -77,16 +78,33 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.condition_utility import (
+    args_holding_on_absent,
     combine_condition_atoms,
     condition_implies,
     decompose_condition,
     gather_non_null_proofs,
+    membership_set_addresses,
+    non_null_proofs,
 )
-from trilogy.core.processing.discovery_utility import raise_if_disconnected_for
-from trilogy.core.processing.grain_utility import non_null_proofs
+from trilogy.core.processing.discovery_utility import (
+    at_own_grain,
+    body_minted,
+    check_if_group_required,
+    raise_if_disconnected_for,
+)
+from trilogy.core.processing.functional_dependency import (
+    build_fd_closure,
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
+from trilogy.core.processing.join_key_groups import (
+    axis_scalar_reads,
+)
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
-    axis_scalar_reads,
     is_presence_probe,
 )
 from trilogy.core.processing.nodes import (
@@ -105,6 +123,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.group_node import set_feeder
 from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
@@ -125,8 +144,8 @@ from .condition_injection import (
 )
 from .condition_placement import (
     accumulated_atoms_above,
-    args_holding_on_absent,
     feeder_conditions_implied,
+    planning_a_set,
 )
 from .constants import (
     AGGREGATING_DERIVATIONS,
@@ -152,14 +171,6 @@ from .edges import (
 )
 from .extent_ownership import takes_a_value_on_padding
 from .final_cover import elect_cover, output_covers, record_twin_reuse
-from .functional_dependency import (
-    build_fd_closure,
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
-)
 from .group_graph import (
     GroupedRowMemo,
     read_row_parents,
@@ -481,7 +492,7 @@ def _lineage_existence_arg_groups(
         if concept is None or concept.address in visited:
             continue
         visited.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem):
+        if rowset_of(concept) is not None:
             continue
         if isinstance(concept.lineage, BuildFilterItem):
             out.extend(concept.lineage.where.existence_arguments or ())
@@ -602,9 +613,7 @@ class _CleanFeederCache:
         if not search:
             return None
         if kept:
-            search = [_at_own_grain(concept) for concept in search]
-        from .condition_placement import planning_a_set
-
+            search = [at_own_grain(concept) for concept in search]
         with planning_a_set():
             info = search_concepts(
                 mandatory_list=search,
@@ -621,7 +630,7 @@ class _CleanFeederCache:
         if node is not None and kept:
             # planned under the WHERE, it carries the WHERE's columns too:
             # none is a column of the set
-            return _feeder_at_set_grain(node, group)
+            return set_feeder(node, group)
         if node is not None and len(group) > 1:
             # Side-channel-only: slice to the subselect's columns so a shared
             # extra output can't promote the feeder to a row-join candidate
@@ -632,18 +641,6 @@ class _CleanFeederCache:
             if sliced and len(sliced) < len(node.output_concepts):
                 node.set_output_concepts(sliced)
         return node
-
-
-def _at_own_grain(concept: BuildConcept) -> BuildConcept:
-    """A filter claims the grain of the select it was built in; planned
-    standalone under the WHERE it is a set of its content's values, and at the
-    select's grain the search pairs it with rows a summary does not hold."""
-    if not isinstance(concept.lineage, BuildFilterItem):
-        return concept
-    content = concept.lineage.content
-    if not isinstance(content, BuildConcept):
-        return concept
-    return concept.with_grain(BuildGrain(components={content.address}))
 
 
 def _covering_built_node(
@@ -666,28 +663,6 @@ def _covering_built_node(
         if addresses <= {o.address for o in source_node.output_concepts}:
             return source_node
     return None
-
-
-def _feeder_at_set_grain(
-    feeder: StrategyNode, group: tuple[BuildConcept, ...]
-) -> StrategyNode:
-    """Project a provider down to a semijoin RHS: the subselect's columns
-    only, one row per set value. The slice keeps a shared extra output from
-    promoting the feeder to a row-join candidate; the group dedups a provider
-    built at a finer grain than the set. `GroupNode` elides itself when the
-    provider is already at the set's grain."""
-    addresses = {concept.address for concept in group}
-    members = [o for o in feeder.output_concepts if o.address in addresses]
-    return GroupNode(
-        output_concepts=members,
-        input_concepts=members,
-        environment=feeder.environment,
-        parents=[feeder],
-        partial_concepts=[c for c in feeder.partial_concepts if c.address in addresses],
-        nullable_concepts=[
-            c for c in feeder.nullable_concepts if c.address in addresses
-        ],
-    )
 
 
 def _existence_parents_for(
@@ -744,7 +719,7 @@ def _existence_parents_for(
                 continue
         # one slice per membership: each projects only its own set's columns
         feeder = _deep_copy_node(source_node) if is_cyclic else source_node.copy()
-        existence_parents.append(_feeder_at_set_grain(feeder, group))
+        existence_parents.append(set_feeder(feeder, group))
     return existence_parents
 
 
@@ -1497,30 +1472,11 @@ def _drops_relation_side(
         or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
     ):
         return False
-    names = {
-        c.lineage.rowset.name
-        for c in node.output_concepts
-        if isinstance(c.lineage, BuildRowsetItem)
-    }
-    keys = {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    names = environment.rowsets_of(c.address for c in node.output_concepts)
+    keys = environment.rowset_relation_keys(names)
     return bool(keys) and not _held_keys(environment, keys) & set(
         attrs[other_pgid].grain_components
     )
-
-
-def _rowsets_at(environment: BuildEnvironment, addresses: Iterable[str]) -> set[str]:
-    return {
-        c.lineage.rowset.name
-        for a in addresses
-        if (c := environment.concepts.get(a)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-    }
 
 
 def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
@@ -1705,18 +1661,6 @@ def _parent_nodes_for(
                 staged_conditions=staged_conditions,
                 arm_local=arm_local,
             )
-            if sliced is None:
-                sliced = plan_source(
-                    SourceRequest(
-                        outputs=outputs,
-                        environment=environment,
-                        graph=graph,
-                        history=history,
-                        conditions=conditions,
-                        complete_partials=complete_partials,
-                        arm_local=arm_local,
-                    )
-                )
         if sliced is None:
             return node.copy()
         # weighed with its membership feeders wired, as `node` was: unwired,
@@ -3219,11 +3163,10 @@ def _mangled_rowset_content_addresses(environment: BuildEnvironment) -> set[str]
         *environment.concepts.values(),
         *environment.alias_origin_lookup.values(),
     ]:
-        lineage = concept.lineage
-        if isinstance(lineage, BuildRowsetItem) and lineage.content.name.startswith(
-            rowset_alias_prefix(lineage.rowset.name)
-        ):
-            out.add(lineage.content.address)
+        content = handle_content(concept)
+        name = rowset_of(concept)
+        if content is not None and name is not None and body_minted(content, name):
+            out.add(content.address)
     return out
 
 
@@ -3658,11 +3601,7 @@ def _carry_join_keys(
         if not available:
             continue
         parent_outputs = {concept.address for concept in parent.output_concepts}
-        parent_rowsets = {
-            concept.lineage.rowset.name
-            for concept in parent.output_concepts
-            if isinstance(concept.lineage, BuildRowsetItem)
-        }
+        parent_rowsets = environment.rowsets_of(parent_outputs)
         existence = {concept.address for concept in parent.existence_concepts}
         carried: list[BuildConcept] = []
         input_candidates: list[BuildConcept] = []
@@ -3678,8 +3617,8 @@ def _carry_join_keys(
             # would render the mate's value under the handle's address.
             if (
                 parent_rowsets
-                and isinstance(concept.lineage, BuildRowsetItem)
-                and concept.lineage.rowset.name not in parent_rowsets
+                and (name := rowset_of(concept))
+                and name not in parent_rowsets
             ):
                 continue
             if not renders_at(parent, concept, available):
@@ -4141,9 +4080,7 @@ def _raise_if_rowset_islanded(
     if len(row_bearing) < 2:
         return
     if not any(
-        isinstance(o.lineage, BuildRowsetItem)
-        for p in row_bearing
-        for o in p.output_concepts
+        rowset_of(o) is not None for p in row_bearing for o in p.output_concepts
     ):
         return
     mangled_contents = _mangled_rowset_content_addresses(environment)
@@ -4179,22 +4116,16 @@ def _raise_if_rowset_islanded(
         # needs the bridge rowset's (ws, nxt) pairs as a merge contributor,
         # which synthesis does not build; the merge would silently cross-join
         # ON 1=1. Detect the bridge and raise the typed error instead.
-        def _rowset_of(addr: str) -> str | None:
-            concept = environment.concepts.get(addr)
-            if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-                return concept.lineage.rowset.name
-            return None
-
         exposed_rowsets = {
             name
             for p in row_bearing
             for o in p.output_concepts
-            if (name := _rowset_of(o.address)) is not None
+            if (name := environment.rowset_of(o.address)) is not None
         }
         rowsets_by_component: dict[int, set[str]] = defaultdict(set)
         for idx, comp in enumerate(component):
             for addr in keys[idx]:
-                name = _rowset_of(addr)
+                name = environment.rowset_of(addr)
                 if name is not None and name not in exposed_rowsets:
                     rowsets_by_component[comp].add(name)
         bridge_counts: Counter[str] = Counter()
@@ -4796,7 +4727,7 @@ def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
     (`Filters.held_lookup_beside_a_set`)."""
     return any(
         isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
-        and any(lineage.where.existence_arguments or ())
+        and membership_set_addresses(lineage.where)
         for m in group.primary_members
     )
 
@@ -6842,8 +6773,6 @@ def _final_dedup_targets(
     environment: BuildEnvironment,
 ) -> list[BuildConcept] | None:
     """The outputs the FINAL dedup projects `node` to; None when it keeps it."""
-    from trilogy.core.processing.discovery_utility import check_if_group_required
-
     if not final_contract.deduplicate_to_grain:
         return None
     contract_outputs = [
@@ -7147,9 +7076,9 @@ def _atoms_of_groups_aggregated(
         reach = set(a.output_concepts) | strict_fd_closure(
             environment, a.grain_components
         )
-        if set(group.input_concepts) <= reach and _rowsets_at(
-            environment, group.input_concepts
-        ) <= _rowsets_at(environment, a.output_concepts):
+        if set(group.input_concepts) <= reach and environment.rowsets_of(
+            group.input_concepts
+        ) <= environment.rowsets_of(a.output_concepts):
             atoms.extend(x for x in a.condition_atoms if x not in atoms)
     return atoms
 

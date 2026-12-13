@@ -13,8 +13,6 @@ from enum import Enum
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
-    BooleanOperator,
-    ComparisonOperator,
     Derivation,
     Granularity,
 )
@@ -25,28 +23,29 @@ from trilogy.core.exceptions import (
 from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
-    BuildComparison,
     BuildConcept,
-    BuildConceptArgs,
-    BuildConditional,
     BuildFilterItem,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
-    BuildParenthetical,
-    BuildRowsetItem,
-    BuildSubselectComparison,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_utility import (
+    args_holding_on_absent,
     decompose_condition,
-    gather_non_null_proofs,
+    holds_on_absent_group,
+    membership_set_addresses,
     padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import (
     _output_is_rootless,
     _scalar_rooted,
+)
+from trilogy.core.processing.functional_dependency import (
+    build_fd_determines_all,
+    strict_fd_closure,
+    strict_fd_determines_all,
 )
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
@@ -68,11 +67,6 @@ from .edges import (
     feeds_only_sets,
     lineage_subgraph,
     subgraph_of_kinds,
-)
-from .functional_dependency import (
-    build_fd_determines_all,
-    strict_fd_closure,
-    strict_fd_determines_all,
 )
 from .joined_rows import is_joined_rows, is_padded_rows
 from .keyspace import lineage_reads
@@ -1398,120 +1392,6 @@ def _final_reads_at_host_grain(
     )
 
 
-_ABSENT_COMPARISONS = (
-    (ComparisonOperator.EQ, lambda a, b: a == b),
-    (ComparisonOperator.NE, lambda a, b: a != b),
-    (ComparisonOperator.GT, lambda a, b: a > b),
-    (ComparisonOperator.LT, lambda a, b: a < b),
-    (ComparisonOperator.GTE, lambda a, b: a >= b),
-    (ComparisonOperator.LTE, lambda a, b: a <= b),
-)
-
-
-def _holds_at_zero(atom: object) -> tuple[BuildConcept, bool] | None:
-    """For a comparison of a concept to a numeric literal: the concept, and
-    whether the comparison holds where it reads 0."""
-    if not (
-        isinstance(atom, BuildComparison)
-        and isinstance(atom.left, BuildConcept)
-        and isinstance(atom.right, (int, float))
-        and not isinstance(atom.right, bool)
-    ):
-        return None
-    for operator, test in _ABSENT_COMPARISONS:
-        if atom.operator == operator:
-            return atom.left, bool(test(0, atom.right))
-    return None
-
-
-def _reads_a_set(atom: object) -> bool:
-    """Whether `atom` tests membership in a set some group produces. A literal
-    list (`max(x) by k in (7, 1)`, existence `[()]`) reads none: it is decided
-    like `max(x) by k = 7` (`SelectGrain.literal_membership_is_a_comparison`)."""
-    if isinstance(atom, BuildSubselectComparison):
-        return any(atom.existence_arguments)
-    if isinstance(atom, BuildParenthetical):
-        return _reads_a_set(atom.content)
-    if isinstance(atom, BuildConditional):
-        return _reads_a_set(atom.left) or _reads_a_set(atom.right)
-    return isinstance(atom, BuildConceptArgs) and bool(atom.existence_arguments)
-
-
-def holds_on_absent_group(atom: BoolExpr) -> bool:
-    """Whether `atom` can hold for a key no group of the aggregate it reads
-    formed: a COUNT reads 0 there, any other aggregate NULL. Joining the rows to
-    the groups the atom kept cannot decide such an atom, since a key it
-    rejected looks the same there as a key with no rows."""
-    if not isinstance(atom, BuildConceptArgs):
-        return False
-    aggregates = [c for c in atom.row_arguments if c.is_aggregate]
-    if not aggregates:
-        return False
-    at_zero = _holds_at_zero(atom)
-    if at_zero is not None and at_zero[0].zero_on_empty:
-        return at_zero[1]
-    if (absent := _literal_membership_on_absent(atom)) is not None:
-        return absent
-    proofs = gather_non_null_proofs(atom)
-    return not any(c.address in proofs and not c.zero_on_empty for c in aggregates)
-
-
-def args_holding_on_absent(atom: BoolExpr) -> frozenset[str]:
-    """The aggregates `atom` reads whose absent group can let it hold: all of
-    them when the atom itself holds there, else each one nothing proves non-null
-    (`sum(x) by * is null and max(x) by city > 3` holds wherever the total is
-    padding, however `max` is decided), and each COUNT, which reads 0 there,
-    not NULL (`min(x) by species - count(id) by * > 3` holds on 5 - 0),
-    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`)."""
-    if not isinstance(atom, BuildConceptArgs):
-        return frozenset()
-    aggregates = [c for c in atom.row_arguments if c.is_aggregate]
-    if holds_on_absent_group(atom):
-        return frozenset(c.address for c in aggregates)
-    proofs = gather_non_null_proofs(atom)
-    return frozenset(
-        c.address
-        for c in aggregates
-        if (c.zero_on_empty and not _rejects_zero(atom, c.address))
-        or (not c.zero_on_empty and c.address not in proofs)
-    )
-
-
-def _rejects_zero(atom: object, address: str) -> bool:
-    """Whether `atom` is false wherever the count `address` reads 0: a
-    comparison of it to a literal false at 0, or a conjunct (both disjuncts)
-    that is."""
-    if isinstance(atom, BuildParenthetical):
-        return _rejects_zero(atom.content, address)
-    if isinstance(atom, BuildConditional):
-        left, right = (
-            _rejects_zero(atom.left, address),
-            _rejects_zero(atom.right, address),
-        )
-        return left or right if atom.operator == BooleanOperator.AND else left and right
-    at_zero = _holds_at_zero(atom)
-    return at_zero is not None and at_zero[0].address == address and not at_zero[1]
-
-
-def _literal_membership_on_absent(atom: BoolExpr) -> bool | None:
-    """`agg(x) by k in (5, 3)` on a key no group formed: the aggregate reads 0
-    (a COUNT) or NULL there, and membership is identity matching."""
-    if not (
-        isinstance(atom, BuildSubselectComparison)
-        and isinstance(atom.left, BuildConcept)
-        and atom.left.is_aggregate
-        and isinstance(atom.right, (tuple, list))
-        and atom.operator in (ComparisonOperator.IN, ComparisonOperator.NOT_IN)
-        and all(
-            v is None or (isinstance(v, (int, float, str)) and not isinstance(v, bool))
-            for v in atom.right
-        )
-    ):
-        return None
-    member = (0 if atom.left.zero_on_empty else None) in atom.right
-    return member if atom.operator == ComparisonOperator.IN else not member
-
-
 def _decided_per_group(
     row_inputs: set[str], host: GroupBucket, buckets: dict[str, GroupBucket]
 ) -> bool:
@@ -1973,7 +1853,7 @@ def _null_holds_at_final(
         return True
     names = _rowset_names(row_inputs, scope)
     # one rowset's columns alone, on a side of the join
-    sides = _rowset_join_keys(names, scope.environment) if len(names) == 1 else set()
+    sides = scope.environment.rowset_relation_keys(names) if len(names) == 1 else set()
     if sides and not sides <= supersets:
         return _pads_kept_side(
             shown, names, supersets, scope, barriers, buckets
@@ -2014,7 +1894,7 @@ def _pads_kept_side(
         name
         for a in shown - scope.scoped_join_member_addresses
         if not (n := _rowset_names({a}, scope)) <= names
-        and (sides := _rowset_join_keys(n, scope.environment))
+        and (sides := scope.environment.rowset_relation_keys(n))
         and sides <= supersets
         for name in n
         if name is not None
@@ -2053,27 +1933,8 @@ def _held_join_keys(columns: set[str], scope: "_PlacementScope") -> frozenset[st
 
 
 def _rowset_names(addresses: set[str], scope: "_PlacementScope") -> set[str | None]:
-    return {
-        (
-            c.lineage.rowset.name
-            if (c := scope.environment.concepts.get(a)) is not None
-            and isinstance(c.lineage, BuildRowsetItem)
-            else None
-        )
-        for a in addresses
-    }
-
-
-def _rowset_join_keys(
-    names: set[str | None], environment: BuildEnvironment
-) -> set[str]:
-    return {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    """The rowset of each address, None for one that is no handle."""
+    return {scope.environment.rowset_of(a) for a in addresses}
 
 
 def _shown_past_barriers(
@@ -2385,14 +2246,11 @@ def _staged_precondition_placements(
     return extra
 
 
-def _is_rowset_handle(
-    addr: str, attrs_by_address: dict[str, ConceptAttrs], environment: BuildEnvironment
-) -> bool:
-    ca = attrs_by_address.get(addr)
-    if ca is not None:
-        return ca.rowset_name is not None
-    concept = environment.concepts.get(addr)
-    return concept is not None and isinstance(concept.lineage, BuildRowsetItem)
+def _boundary_of(addr: str, scope: "_PlacementScope") -> str | None:
+    """The boundary `addr` is planned inside: its node's, or for an address
+    the graph holds no node of, the rowset it is a handle of."""
+    ca = scope.attrs_by_address.get(addr)
+    return ca.boundary if ca is not None else scope.environment.rowset_of(addr)
 
 
 @dataclass
@@ -2453,17 +2311,6 @@ class _PlacementScope:
         )
 
 
-def _own_rowset_handle(addr: str, own_rowset: str, scope: _PlacementScope) -> bool:
-    ca = scope.attrs_by_address.get(addr)
-    if ca is not None and ca.rowset_name is not None:
-        return ca.rowset_name == own_rowset
-    concept = scope.environment.concepts.get(addr)
-    if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-        return concept.lineage.rowset.name == own_rowset
-    namespace = addr.rpartition(".")[0]
-    return namespace == own_rowset or namespace.endswith(f".{own_rowset}")
-
-
 def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set[str]:
     """The scoped-join members `gid` is a relation side through.
 
@@ -2476,7 +2323,8 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     scoped join's canonical (the mate's address), which would swallow
     the relation and un-flag the boundary."""
     scoped_join_member_addresses = scope.scoped_join_member_addresses
-    if b.derivation != Derivation.ROWSET:
+    own_rowset = b.boundary
+    if own_rowset is None:
         # A rowset handle a plain group emits is its own key relabelled as
         # the axis (`t as r_filtered_r_ticket`), never that side's rows:
         # owning it would put both sides in one scan. A handle declared a
@@ -2485,10 +2333,8 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
         return {
             addr
             for addr in members & scoped_join_member_addresses
-            if not _is_rowset_handle(addr, scope.attrs_by_address, scope.environment)
-            or addr in scope.subset_sources
+            if _boundary_of(addr, scope) is None or addr in scope.subset_sources
         }
-    own_rowset = b.discriminator.removeprefix("rowset:")
     members = scope.group_members.get(gid, set()) | set(b.grain_components)
     # A boundary participates through its member HANDLE even when the
     # select never demands it (`union join return_demos.demo_id =
@@ -2498,7 +2344,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     members |= {
         addr
         for addr in scoped_join_member_addresses
-        if _own_rowset_handle(addr, own_rowset, scope)
+        if _boundary_of(addr, scope) == own_rowset
     }
     # Own-side identity is the boundary's OWN handles only: scoped-merge
     # canonicalization relabels a collapsed handle to the OTHER side's
@@ -2510,7 +2356,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     return {
         addr
         for addr in members & scoped_join_member_addresses
-        if _own_rowset_handle(addr, own_rowset, scope)
+        if _boundary_of(addr, scope) == own_rowset
     }
 
 
@@ -3098,7 +2944,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     ]
     if (
         mandatory_list
-        and (not _reads_a_set(atom) or _final_pairs_set_gates(atom, scope))
+        and (not membership_set_addresses(atom) or _final_pairs_set_gates(atom, scope))
         and _uncovered_exposing_output_contributor(chosen_groups, atom, scope)
     ):
         out.append(_at_final(atom, PlacementReason.FINAL_UNCOVERED_CONTRIBUTOR))
@@ -3250,8 +3096,10 @@ def plan_condition_placements(
                 own |= set(member_attrs.keys)
                 relatable |= set(member_attrs.keys) | set(member_attrs.pseudonyms)
         group_own_keys[gid] = own
-        group_relatable[gid] = relatable | _rowset_relation_keys(
-            members, buckets[gid], attrs_by_address, environment
+        # a boundary pairs on its rowset's relation keys whatever columns it
+        # lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`
+        group_relatable[gid] = relatable | environment.rowset_relation_keys(
+            {buckets[gid].boundary}
         )
     # Every concept that is the RHS set of some membership (`x in <set>`) in this
     # query, and the groups that PRODUCE one. A membership must never be injected
@@ -3340,30 +3188,6 @@ def plan_condition_placements(
     placements.extend(_pin_input_placements(placements, scope))
     _check_final_atoms_precede_aggregates(placements, mandatory_list, environment)
     return placements
-
-
-def _rowset_relation_keys(
-    members: set[str],
-    bucket: GroupBucket,
-    attrs_by_address: dict[str, ConceptAttrs],
-    environment: BuildEnvironment,
-) -> set[str]:
-    """A rowset boundary pairs on its rowset's relation keys whatever columns
-    it lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`."""
-    if bucket.derivation != Derivation.ROWSET:
-        return set()
-    names = {
-        ca.rowset_name
-        for m in members
-        if (ca := attrs_by_address.get(m)) is not None and ca.rowset_name
-    }
-    return {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
 
 
 def _drop_covered_final_reapplies(

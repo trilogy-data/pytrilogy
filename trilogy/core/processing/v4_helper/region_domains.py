@@ -25,6 +25,9 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build import BuildConcept, BuildConceptArgs, is_grain_pinned
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
+from trilogy.core.processing.functional_dependency import (
+    strict_fd_closure,
+)
 
 from .concept_graph import _scope_and_phase
 from .condition_placement import ConditionPlacement, PlacementReason
@@ -40,7 +43,6 @@ from .extent_ownership import (
     solid_groups,
     takes_a_value_on_padding,
 )
-from .functional_dependency import strict_fd_closure
 from .keyspace import lineage_reads
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
 from .projection import reads_a_rollup
@@ -338,6 +340,7 @@ def _own_bucket(
         grain_components=frozenset(),
         label=label,
         discriminator=f"{rowset[0].discriminator}:{extent}" if rowset else extent,
+        boundary=rowset[0].boundary if rowset else None,
         extent_spans=region.spans,
         null_member_spans=null_members,
         reason=RootReason.REGION,
@@ -664,6 +667,7 @@ def split_carried_only_row_streams(
                 discriminator=(
                     f"{bucket.discriminator}:reads:{'|'.join(sorted(region.spans))}"
                 ),
+                boundary=bucket.boundary,
             )
             for idx in carried_only:
                 addr = bucket.primary_members[idx]

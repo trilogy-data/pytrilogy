@@ -1,13 +1,11 @@
 from collections.abc import Sequence
 from itertools import combinations
 from typing import (
-    NamedTuple,
     cast,
 )
 
 from trilogy.constants import logger
 from trilogy.core import graph as nx
-from trilogy.core.domain_graph import DomainRelation, EdgeProvenance
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph, concept_to_node
 from trilogy.core.models.build import (
@@ -15,83 +13,14 @@ from trilogy.core.models.build import (
     BuildGrain,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.join_key_groups import is_join_key_group
+from trilogy.core.processing.join_key_groups import (
+    AuthoredJoinPair,
+    authored_join_pair_candidates,
+    is_join_key_group,
+)
 from trilogy.utility import unique
 
 LOGGER_PREFIX = "[COMMON]"
-
-
-class AuthoredJoinPair(NamedTuple):
-    """A declared relation's endpoints in AUTHOR address space (each retaining
-    its own `keys` for FK-carrier checks) plus the single BUILD concept the
-    merged key resolves to: ROOT members substitute onto one canonical, so
-    injection targets the canonical exactly like a physically shared key."""
-
-    left: BuildConcept
-    right: BuildConcept
-    canonical: BuildConcept
-
-
-def _member_origin(environment: BuildEnvironment, address: str) -> BuildConcept | None:
-    """The author-space concept for a relation endpoint: a substituted member's
-    original survives in alias_origin_lookup; an unsubstituted endpoint is its
-    own build concept."""
-    origin = environment.alias_origin_lookup.get(address)
-    if origin is not None:
-        return origin
-    concept = environment.concepts.get(address)
-    if concept is not None and concept.address == address:
-        return concept
-    return None
-
-
-def _canonical_key_addresses(
-    environment: BuildEnvironment, member: BuildConcept
-) -> set[str]:
-    out: set[str] = set()
-    for key_addr in member.keys or ():
-        key_concept = environment.concepts.get(key_addr)
-        out.add(key_concept.address if key_concept is not None else key_addr)
-    return out
-
-
-def authored_join_pair_candidates(
-    environment: BuildEnvironment,
-) -> list[AuthoredJoinPair]:
-    """Declared SUBSET/INCOMPARABLE relation endpoint pairs on ROOT members,
-    scope-blind (global merge and query join are the same declaration at
-    different scopes). EQUAL relations are excluded (either side authoritative;
-    enforcement rides the canonical machinery); derived (BASIC/ROWSET) members
-    stay with the rowset key-exposure and merge-node exposure machinery.
-
-    A pair of properties keyed by the SAME canonical entity key is excluded:
-    the relation is a functional consequence of that key's own merge, which
-    discovery already enforces as a shared canonical. A pair whose keys stay
-    distinct (per-side surrogates) is the load-bearing bridge and stays."""
-    out: list[AuthoredJoinPair] = []
-    for edge in environment.domain_graph.edges:
-        if edge.provenance is not EdgeProvenance.DECLARED:
-            continue
-        if edge.relation not in (DomainRelation.SUBSET, DomainRelation.INCOMPARABLE):
-            continue
-        left = _member_origin(environment, edge.source)
-        right = _member_origin(environment, edge.target)
-        if left is None or right is None:
-            continue
-        if (
-            left.derivation is not Derivation.ROOT
-            or right.derivation is not Derivation.ROOT
-        ):
-            continue
-        canonical = environment.concepts.get(edge.source)
-        mate = environment.concepts.get(edge.target)
-        if canonical is None or mate is None or canonical.address != mate.address:
-            continue
-        left_keys = _canonical_key_addresses(environment, left)
-        if left_keys and left_keys == _canonical_key_addresses(environment, right):
-            continue
-        out.append(AuthoredJoinPair(left=left, right=right, canonical=canonical))
-    return out
 
 
 def _member_carriers(

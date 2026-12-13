@@ -6,6 +6,11 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
+from trilogy.core.processing.functional_dependency import (
+    joined_fd_closure,
+    reads_padded_rows,
+    strict_fd_closure,
+)
 from trilogy.core.processing.nodes import GroupNode, StrategyNode
 from trilogy.core.processing.v4_helper.constants import (
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
@@ -62,12 +67,6 @@ def _splits_aggregate_groups(
     every one of them: the aggregate values come out finer and the final
     projection emits one row per split instead of re-aggregating. The key
     still reaches join inference from the other side of the relation."""
-    # Local import: v4_helper imports this package.
-    from trilogy.core.processing.v4_helper.functional_dependency import (
-        joined_fd_closure,
-        strict_fd_closure,
-    )
-
     if not any(c.is_aggregate for c in outputs):
         return False
     axis = {c.address for c in outputs if not c.is_aggregate}
@@ -103,11 +102,6 @@ def outputs_with_scoped_join_mates(
         for c in parent.output_concepts
         if c.address not in parent.hidden_concepts
     }
-    # Local import: v4_helper imports this package.
-    from trilogy.core.processing.v4_helper.functional_dependency import (
-        reads_padded_rows,
-    )
-
     padded = reads_padded_rows(
         environment, (c.address for p in parents for c in p.output_concepts)
     )

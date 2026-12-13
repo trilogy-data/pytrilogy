@@ -73,6 +73,12 @@ from trilogy.core.processing.discovery_utility import (
     depth_to_prefix,
     raise_if_filter_disconnected,
 )
+from trilogy.core.processing.functional_dependency import (
+    build_fd_closure,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
 from trilogy.core.processing.node_generators.select_node import root_is_unsourced
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.relation_rollup import (
@@ -94,12 +100,6 @@ from trilogy.core.processing.v4_helper.concept_graph import (
     upstream_concepts,
 )
 from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
-from trilogy.core.processing.v4_helper.functional_dependency import (
-    build_fd_closure,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
-)
 from trilogy.core.processing.v4_helper.models import PlanFront, PlanFrontKey
 from trilogy.core.processing.v4_helper.projection import lineage_existence_parts
 from trilogy.core.processing.v4_helper.region_domains import undemanded_spans

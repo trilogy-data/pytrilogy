@@ -6,15 +6,15 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
+from trilogy.core.processing.functional_dependency import (
+    strict_fd_determines,
+)
 from trilogy.core.processing.nodes import (
     ConstantNode,
     MergeNode,
     RowsetNode,
     SelectNode,
     StrategyNode,
-)
-from trilogy.core.processing.v4_helper.functional_dependency import (
-    strict_fd_determines,
 )
 from trilogy.core.processing.v4_helper.projection import (
     renderable_addresses,

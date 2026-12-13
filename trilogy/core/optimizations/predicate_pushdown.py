@@ -47,6 +47,7 @@ from trilogy.core.processing.condition_utility import (
     conditions_mutually_exclusive,
     gather_windows,
     is_scalar_condition,
+    membership_set_addresses,
 )
 from trilogy.utility import assume_unique, unique
 
@@ -1053,7 +1054,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     parents = cte.dependency_nodes()
     if not parents or condition is None:
         return None
-    flattened_existence = [x.address for y in condition.existence_arguments for x in y]
+    flattened_existence = membership_set_addresses(condition)
     existence_only = [
         parent.name
         for parent in parents
@@ -1104,18 +1105,12 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     )
 
 
-def _existence_addresses(condition) -> set[str]:
-    if condition is None:
-        return set()
-    return {x.address for y in condition.existence_arguments for x in y}
-
-
 def _unread_feeders(
     cte: CTE, condition, feeders: set[str], surviving: list
 ) -> list[str]:
     """The set feeders only the dropped atoms read: their atom was pushed
     below, so they feed nothing here. A set the select also reads stays."""
-    dropped = _existence_addresses(condition) - _existence_addresses(
+    dropped = membership_set_addresses(condition) - membership_set_addresses(
         combine_condition_atoms(surviving)
     )
     reads: dict[str, set[str]] = {}

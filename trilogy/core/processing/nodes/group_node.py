@@ -1,9 +1,6 @@
 from trilogy.constants import logger
 from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
-    Derivation,
-    FunctionType,
-    Purpose,
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
@@ -12,10 +9,10 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
-    BuildFilterItem,
     BuildGroupingSets,
     BuildOrderBy,
     BuildRowsetItem,
+    counted_key,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource
@@ -24,7 +21,10 @@ from trilogy.core.processing.condition_utility import (
     condition_proves_non_null,
     is_scalar_condition,
 )
-from trilogy.core.processing.discovery_utility import check_if_group_required
+from trilogy.core.processing.discovery_utility import (
+    check_if_group_required,
+    get_upstream_concepts,
+)
 from trilogy.core.processing.grain_utility import is_identity_group
 from trilogy.core.processing.nodes.base_node import (
     StrategyNode,
@@ -37,26 +37,6 @@ from trilogy.utility import unique
 LOGGER_PREFIX = "[CONCEPT DETAIL - GROUP NODE]"
 
 
-def counted_key(concept: BuildConcept) -> BuildConcept | None:
-    """The key a COUNT counts: `count(k)`, or the content of `count(k ? c)`."""
-    if not isinstance(concept.lineage, BuildAggregateWrapper):
-        return None
-    function = concept.lineage.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return None
-    content = function.arguments[0]
-    if not isinstance(content, BuildConcept):
-        return None
-    if content.derivation == Derivation.FILTER and isinstance(
-        content.lineage, BuildFilterItem
-    ):
-        inner = content.lineage.content
-        if not isinstance(inner, BuildConcept):
-            return None
-        content = inner
-    return content if content.purpose == Purpose.KEY else None
-
-
 def repeated_counts(
     outputs: list[BuildConcept], environment: BuildEnvironment, skip: set[str]
 ) -> frozenset[str]:
@@ -64,9 +44,6 @@ def repeated_counts(
     rowset's grain holds a column beyond the group keys and the counted key
     (`with r as select species, tag`, `count(r.species)` by `r.species`).
     Counting a key counts its values, so those render DISTINCT."""
-    # imported lazily: the v4 helpers import this module's package
-    from trilogy.core.processing.v4_helper.concept_graph import _rowset_row_identity
-
     keys = {a for c in outputs if not c.is_aggregate for a in c.equivalent_addresses}
     out: set[str] = set()
     for concept in outputs:
@@ -75,7 +52,7 @@ def repeated_counts(
         if not isinstance(counted.lineage, BuildRowsetItem):
             continue
         identity = {
-            c.address for c in _rowset_row_identity(counted.lineage.rowset, environment)
+            c.address for c in environment.rowset_row_identity(counted.lineage.rowset)
         }
         if identity - keys - set(counted.equivalent_addresses):
             out.add(concept.address)
@@ -260,10 +237,6 @@ class GroupNode(StrategyNode):
         # nullable so downstream joins use null-safe semantics.
         rollup_by_addresses = grouping_sets.keys if grouping_sets else set()
         if rollup_by_addresses:
-            from trilogy.core.processing.discovery_utility import (
-                get_upstream_concepts,
-            )
-
             already_nullable = {x.address for x in nullable_concepts}
             nullable_concepts = nullable_concepts + [
                 x
@@ -345,3 +318,23 @@ class GroupNode(StrategyNode):
             ordering=self.ordering,
         )
         return self.with_marks(node)
+
+
+def set_feeder(feeder: StrategyNode, group: tuple[BuildConcept, ...]) -> StrategyNode:
+    """Project a provider down to a semijoin RHS: the subselect's columns
+    only, one row per set value. The slice keeps a shared extra output from
+    promoting the feeder to a row-join candidate; the group dedups a provider
+    built at a finer grain than the set. `GroupNode` elides itself when the
+    provider is already at the set's grain."""
+    addresses = {concept.address for concept in group}
+    members = [o for o in feeder.output_concepts if o.address in addresses]
+    return GroupNode(
+        output_concepts=members,
+        input_concepts=members,
+        environment=feeder.environment,
+        parents=[feeder],
+        partial_concepts=[c for c in feeder.partial_concepts if c.address in addresses],
+        nullable_concepts=[
+            c for c in feeder.nullable_concepts if c.address in addresses
+        ],
+    )

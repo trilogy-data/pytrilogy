@@ -14,7 +14,7 @@ import pytest
 
 from trilogy import Environment
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.v4_helper.functional_dependency import (
+from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     row_keys,
 )

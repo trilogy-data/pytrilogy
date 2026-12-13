@@ -451,38 +451,107 @@ def _fans_out_past(
     `r.tree_id, t.w0`). Where the rest fixes no row of it, `address` splits
     its rows by their partners (`min(r.v0)` by `r.city, t.city`;
     `Rowsets.partner_column_splits_rows`)."""
-    own = {_rowset_name(c) for c in lineage.function.concept_arguments}
-    other = _rowset_name(concepts[address]) if address in concepts else None
+    own = {rowset_of(c) for c in lineage.function.concept_arguments}
+    other = rowset_of(concepts[address]) if address in concepts else None
     if other is None or len(own) != 1 or other in own or None in own:
         return False
     rest = kept - {address}
     return not all(
         _rowset_determines(graph, concepts, pseudonyms, kept, column)
         for column, concept in concepts.items()
-        if _rowset_name(concept) == other
+        if rowset_of(concept) == other
     ) and all(
         _rowset_determines(graph, concepts, pseudonyms, rest, column)
         for column, concept in concepts.items()
-        if _rowset_name(concept) in own
+        if rowset_of(concept) in own
     )
 
 
 def _same_rowset(
     addresses: set[str], concepts: Mapping[str, Concept], target: str
 ) -> set[str]:
-    name = _rowset_name(concepts[target]) if target in concepts else None
+    name = rowset_of(concepts[target]) if target in concepts else None
     return {
         a
         for a in addresses
-        if (_rowset_name(concepts[a]) if a in concepts else None) == name
+        if (rowset_of(concepts[a]) if a in concepts else None) == name
     }
 
 
-def _rowset_name(concept: Concept | BuildConcept) -> str | None:
+def rowset_of(concept: Concept | BuildConcept | None) -> str | None:
+    """The rowset `concept` is a handle of."""
+    if concept is None:
+        return None
     lineage = concept.lineage
     if isinstance(lineage, BuildRowsetItem):
         return lineage.rowset.name
     return lineage.rowset.name if isinstance(lineage, RowsetItem) else None
+
+
+def handle_content(concept: BuildConcept | None) -> BuildConcept | None:
+    """The body column `concept` is a handle of; None for a non-handle."""
+    if concept is None or not isinstance(concept.lineage, BuildRowsetItem):
+        return None
+    return concept.lineage.content
+
+
+def counted_key(concept: BuildConcept) -> BuildConcept | None:
+    """The key a COUNT counts: `count(order_id)`, or the content of
+    `count(order_id ? cond)`. Counting a key is counting at the key's grain."""
+    if not isinstance(concept.lineage, BuildAggregateWrapper):
+        return None
+    function = concept.lineage.function
+    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
+        return None
+    content = function.arguments[0]
+    if not isinstance(content, BuildConcept):
+        return None
+    if content.derivation == Derivation.FILTER and isinstance(
+        content.lineage, BuildFilterItem
+    ):
+        inner = content.lineage.content
+        if not isinstance(inner, BuildConcept):
+            return None
+        content = inner
+    return content if content.purpose == Purpose.KEY else None
+
+
+def body_address(handle: BuildConcept) -> str | None:
+    """The body column a handle re-exposes, through its select alias
+    (`s_cust as cust` re-exposes `s_cust`); None for a non-handle."""
+    content = handle_content(handle)
+    if content is None:
+        return None
+    lineage = content.lineage
+    if isinstance(lineage, BuildFunction) and lineage.operator == FunctionType.ALIAS:
+        return lineage.concept_arguments[0].address
+    return content.address
+
+
+def body_column(concept: BuildConcept) -> BuildConcept:
+    """The column a chain of handles reads in its innermost body."""
+    while (content := handle_content(concept)) is not None:
+        concept = content
+    return concept
+
+
+def rowsets_read_by(concepts: Iterable[BuildConcept]) -> set[str]:
+    """Names of the rowsets whose handles these concepts are or derive from
+    (`buyers_a.cust_id as a_cust` reads `buyers_a`); the walk stops at a
+    handle, whose body is not the reader's to see."""
+    names: set[str] = set()
+    stack = list(concepts)
+    seen: set[str] = set()
+    while stack:
+        concept = stack.pop()
+        if concept.address in seen:
+            continue
+        seen.add(concept.address)
+        if (name := rowset_of(concept)) is not None:
+            names.add(name)
+            continue
+        stack.extend(concept.concept_arguments)
+    return names
 
 
 def concepts_to_build_grain_concepts(
@@ -532,7 +601,7 @@ def concepts_to_build_grain_concepts(
     # Drop a component the others determine: a key chain (nation.id ->
     # customer.id -> order.id), or a key a table binds beside its grain.
     if environment is not None:
-        from trilogy.core.processing.v4_helper.functional_dependency import (
+        from trilogy.core.processing.functional_dependency import (
             joined_fd_closure,
         )
 

@@ -9,15 +9,19 @@ from weakref import ReferenceType, ref
 
 from trilogy.constants import DEFAULT_NAMESPACE, PRESENCE_PROBE_PREFIX
 from trilogy.core.domain_graph import DomainGraph
-from trilogy.core.enums import Derivation, FunctionType
+from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.exceptions import (
     UndefinedConceptException,
 )
+from trilogy.core.models.author import UnionSelectLineage
 from trilogy.core.models.build import (
     BuildConcept,
     BuildDatasource,
     BuildFunction,
     BuildGroupingSets,
+    BuildRowsetLineage,
+    body_address,
+    rowset_of,
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.keyspace import Keyspace
@@ -295,6 +299,55 @@ class BuildEnvironment:
         Contrast `distinct_scoped_join_group_mates`, which asks
         the narrower question of who must MATERIALIZE a column."""
         return frozenset().union(*self.scoped_join_relations())
+
+    def rowset_of(self, address: str) -> str | None:
+        """The rowset `address` is a handle of."""
+        return rowset_of(self.concepts.get(address))
+
+    def rowsets_of(self, addresses: Iterable[str]) -> set[str]:
+        return {n for a in addresses if (n := self.rowset_of(a))}
+
+    def rowset_relation_keys(self, names: AbstractSet[str | None]) -> set[str]:
+        """The scoped-join keys that are handles of the rowsets `names`."""
+        return {
+            a
+            for a in self.all_scoped_join_group_members()
+            if (n := self.rowset_of(a)) is not None and n in names
+        }
+
+    def rowset_row_identity(self, rowset: BuildRowsetLineage) -> list[BuildConcept]:
+        """A rowset's row identity expressed in its own members: the authored
+        select's grain, prefix-mapped into the rowset namespace.
+
+        Every member of one rowset shares this identity: an aggregate over any
+        member consumes the rowset's ROWS, so per-member inherited FD grains must
+        not stand in for it (they would split same-output-grain sums into sibling
+        aggregate buckets re-joined null-safe on the dim tuple, and dedup a
+        deliberately fanned-out member). Empty when the select is grainless or a
+        grain key has no member handle; callers fall back to the per-member
+        walk. A set op's identity is its key outputs (its arms' grain and a UNION
+        ALL's arm key)."""
+        if isinstance(rowset.select, UnionSelectLineage):
+            return [
+                member
+                for address in sorted(rowset.derived_concepts)
+                if (member := self.concepts.get(address)) is not None
+                and member.purpose == Purpose.KEY
+            ]
+        # a renamed output (`s_cust as cust`) re-exposes its body column through
+        # a select alias; the grain is spelled in body columns
+        by_body: dict[str, BuildConcept] = {}
+        for address in sorted(rowset.derived_concepts):
+            member = self.concepts.get(address)
+            if member is not None and (body := body_address(member)) is not None:
+                by_body.setdefault(body, member)
+        out: list[BuildConcept] = []
+        for comp in sorted(rowset.select.grain.components):
+            member = by_body.get(comp) or self.concepts.get(f"{rowset.name}.{comp}")
+            if member is None:
+                return []
+            out.append(member)
+        return out
 
     def distinct_scoped_join_group_mates(self) -> dict[str, set[str]]:
         """Map each distinct-identity group member to its distinct group-mates,

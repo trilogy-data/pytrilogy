@@ -17,6 +17,7 @@ from trilogy.core.enums import Derivation, JoinType, Purpose, SourceType
 from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import output_addresses
+from trilogy.core.processing.condition_utility import membership_set_addresses
 
 _PRESERVING = (JoinType.INNER, JoinType.LEFT_OUTER)
 
@@ -32,7 +33,7 @@ def unique_key(node: CTE | UnionCTE) -> set[str] | None:
         return {c.address for c in node.group_concepts}
     if node.source.source_type == SourceType.GROUP or node.joins:
         return None
-    sets = _membership_sets(node)
+    sets = membership_set_addresses(node.condition)
     parents = [
         b.node
         for b in node.source_bindings()
@@ -44,14 +45,6 @@ def unique_key(node: CTE | UnionCTE) -> set[str] | None:
     if parent_key is None or not parent_key <= output_addresses(node):
         return None
     return parent_key
-
-
-def _membership_sets(cte: CTE) -> set[str]:
-    """The columns of the sets `cte`'s condition reads: a set a membership
-    reads is no row source."""
-    if cte.condition is None:
-        return set()
-    return {c.address for group in cte.condition.existence_arguments for c in group}
 
 
 def _is_pure_distinct(cte: CTE) -> bool:
@@ -90,7 +83,7 @@ def rows_unique_at_group(cte: CTE) -> bool:
     joins = [j for j in cte.joins if isinstance(j, Join)]
     if len(joins) != len(cte.joins):
         return False
-    sets = _membership_sets(cte)
+    sets = membership_set_addresses(cte.condition)
     nodes = {
         b.node.name: b.node
         for b in cte.source_bindings()

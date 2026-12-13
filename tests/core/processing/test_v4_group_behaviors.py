@@ -131,7 +131,7 @@ def _attrs(address: str, spec: dict) -> ConceptAttrs:
         depth_label=spec.get("depth_label", DepthLabel.STAR),
         grain_components=frozenset(spec.get("grain", ())),
         grouping_mode=spec.get("grouping_mode"),
-        rowset_name=spec.get("rowset_name"),
+        boundary=spec.get("rowset_name"),
         aggregate_input_grain=frozenset(spec.get("aggregate_input_grain", ())),
         existence_only=spec.get("existence_only", False),
         keys=frozenset(spec.get("keys", ())),

@@ -47,7 +47,11 @@ from trilogy.core.processing.condition_utility import (
     condition_implies,
     is_scalar_condition,
 )
+from trilogy.core.processing.functional_dependency import (
+    strict_fd_closure,
+)
 from trilogy.core.processing.join_key_groups import (
+    coalescing_axis_group,
     is_join_key_group,
     without_transits,
 )
@@ -57,7 +61,6 @@ from trilogy.core.processing.node_generators.common import (
     inject_authored_join_key_terminals,
 )
 from trilogy.core.processing.node_generators.presence_probe import (
-    coalescing_axis_group,
     gen_coalescing_axis_node,
     is_presence_probe,
     member_binding_datasources,
@@ -90,7 +93,6 @@ from trilogy.core.processing.source_dominance import dominators
 from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
-from trilogy.core.processing.v4_helper.functional_dependency import strict_fd_closure
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.models import pairing_keys
 from trilogy.core.processing.v4_helper.network_build import (

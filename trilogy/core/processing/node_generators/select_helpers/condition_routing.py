@@ -1,11 +1,8 @@
 from collections.abc import Iterable
 from enum import Enum, auto
 
-from trilogy.core.enums import ComparisonOperator
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildComparison,
-    BuildConcept,
     BuildDatasource,
     BuildWhereClause,
 )
@@ -15,9 +12,10 @@ from trilogy.core.processing.condition_utility import (
     condition_required_addresses,
     decompose_condition,
     flatten_conditions,
-    is_null_literal,
+    is_null_concept,
     is_scalar_condition,
     merge_conditions_and_dedup,
+    null_test,
     strip_condition_atoms,
 )
 
@@ -32,17 +30,9 @@ def datasource_condition_atom_state(
     datasource: BuildDatasource,
     atom: BoolExpr,
 ) -> DatasourceConditionAtomState:
-    if not isinstance(atom, BuildComparison):
+    if (test := null_test(atom)) is None:
         return DatasourceConditionAtomState.KEEP
-    if atom.operator not in (ComparisonOperator.IS, ComparisonOperator.IS_NOT):
-        return DatasourceConditionAtomState.KEEP
-    if isinstance(atom.left, BuildConcept) and is_null_literal(atom.right):
-        concept = atom.left
-    elif isinstance(atom.right, BuildConcept) and is_null_literal(atom.left):
-        concept = atom.right
-    else:
-        return DatasourceConditionAtomState.KEEP
-
+    concept, wants_null = test
     non_nullable = {
         address
         for column in datasource.columns
@@ -51,20 +41,9 @@ def datasource_condition_atom_state(
     }
     if concept.spellings.isdisjoint(non_nullable):
         return DatasourceConditionAtomState.KEEP
-    if atom.operator == ComparisonOperator.IS_NOT:
-        return DatasourceConditionAtomState.ALWAYS_TRUE
-    return DatasourceConditionAtomState.ALWAYS_FALSE
-
-
-def _is_null_test(atom: BoolExpr) -> BuildConcept | None:
-    """The concept of a plain ``X IS NULL`` atom, else None."""
-    if not isinstance(atom, BuildComparison) or atom.operator != ComparisonOperator.IS:
-        return None
-    if isinstance(atom.left, BuildConcept) and is_null_literal(atom.right):
-        return atom.left
-    if isinstance(atom.right, BuildConcept) and is_null_literal(atom.left):
-        return atom.right
-    return None
+    if wants_null:
+        return DatasourceConditionAtomState.ALWAYS_FALSE
+    return DatasourceConditionAtomState.ALWAYS_TRUE
 
 
 def absence_atoms(datasource: BuildDatasource, condition: BoolExpr) -> list[BoolExpr]:
@@ -84,7 +63,7 @@ def absence_atoms(datasource: BuildDatasource, condition: BoolExpr) -> list[Bool
     bound = datasource.bound_spellings
     out: list[BoolExpr] = []
     for atom in decompose_condition(condition):
-        concept = _is_null_test(atom)
+        concept = is_null_concept(atom)
         if concept is not None and concept.spellings & bound:
             out.append(atom)
     return out

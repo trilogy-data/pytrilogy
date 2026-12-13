@@ -37,7 +37,7 @@ from trilogy.core.processing.condition_utility import (
     effective_enum_domain,
     merge_conditions,
 )
-from trilogy.core.processing.v4_helper.functional_dependency import (
+from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )
 

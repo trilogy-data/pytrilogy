@@ -30,7 +30,10 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity, Purpose
 
 from .edges import EdgeMap, lineage_predecessors
-from .functional_dependency import concept_attr_fd_closure, concept_attr_fd_determines
+from .functional_dependency import (
+    concept_attr_fd_closure,
+    concept_attr_fd_determines,
+)
 from .models import ConceptAttrs, GroupBucket
 
 # Behaviors read node state from `concept_attrs` (the typed side dict keyed by

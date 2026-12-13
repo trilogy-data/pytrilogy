@@ -4,7 +4,7 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildRowsetItem,
+    handle_content,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -25,6 +25,7 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     repoint_consumers,
 )
+from trilogy.core.processing.condition_utility import membership_set_addresses
 from trilogy.core.processing.grain_utility import rows_identity_at
 from trilogy.utility import append_new, assume_unique
 
@@ -37,9 +38,8 @@ def _aggregate_inputs(concept: BuildConcept) -> list[BuildConcept]:
     """The concepts an aggregate column reads, unwrapping rowset items. A rowset
     concept over `sum(x)` reports ROWSET derivation and wraps the real aggregate."""
     lineage = concept.lineage
-    if isinstance(lineage, BuildRowsetItem):
-        content = lineage.content
-        if isinstance(content, BuildConcept) and content.address != concept.address:
+    if (content := handle_content(concept)) is not None:
+        if content.address != concept.address:
             return _aggregate_inputs(content)
         return []
     if isinstance(lineage, BuildAggregateWrapper):
@@ -152,13 +152,6 @@ def _active_parent_ctes(cte: CTE) -> list[CTE | UnionCTE]:
     return active or parents
 
 
-def _membership_sets(cte: CTE) -> set[str]:
-    """The set addresses `cte`'s condition reads as memberships."""
-    if cte.condition is None:
-        return set()
-    return {c.address for group in cte.condition.existence_arguments for c in group}
-
-
 class MergeIrrelevantGroupBy(OptimizationRule):
     """Merge a GROUP BY CTE into its parent GROUP BY CTE when the grouping is redundant.
 
@@ -222,7 +215,7 @@ class MergeIrrelevantGroupBy(OptimizationRule):
 
         # a set column the parent also reads as a set (`x in S` beside the
         # HAVING's `S` over the kept rows) would render off that set's feeder
-        if output_addresses(cte) & _membership_sets(parent):
+        if output_addresses(cte) & membership_set_addresses(parent.condition):
             self.debug(
                 f"CTE {cte.name} outputs a set {parent.name} reads as a membership, "
                 "skipping"

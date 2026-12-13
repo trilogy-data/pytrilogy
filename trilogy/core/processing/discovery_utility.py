@@ -14,6 +14,7 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
+from trilogy.core.graph_models import concept_to_node
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -30,10 +31,12 @@ from trilogy.core.models.build import (
     BuildWhereClause,
     get_concept_arguments,
     get_concept_row_arguments,
+    rowsets_read_by,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
+from trilogy.core.processing.condition_utility import conditions_mutually_exclusive
 from trilogy.core.processing.constants import ROOT_DERIVATIONS
 from trilogy.core.processing.grain_utility import (
     _grain_coverage_addresses,
@@ -412,8 +415,6 @@ def _anchor_nodes(concept: BuildConcept) -> list[str]:
     node, its default-grain node, and its direct source args' default-grain
     nodes (derived concepts may not carry their own node, but their sources do).
     """
-    from trilogy.core.graph_models import concept_to_node
-
     nodes = [
         concept_to_node(concept),
         concept_to_node(concept.with_default_grain()),
@@ -867,25 +868,6 @@ def _rowset_grain_keys(
     return list(found.values())
 
 
-def _rowsets_read_by(concepts: list[BuildConcept]) -> set[str]:
-    """Names of the rowsets whose handles these concepts are or derive from
-    (`buyers_a.cust_id as a_cust` reads `buyers_a`); the walk stops at a
-    handle, whose body is not the reader's to see."""
-    names: set[str] = set()
-    stack = list(concepts)
-    seen: set[str] = set()
-    while stack:
-        concept = stack.pop()
-        if concept.address in seen:
-            continue
-        seen.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem):
-            names.add(concept.lineage.rowset.name)
-            continue
-        stack.extend(concept.concept_arguments)
-    return names
-
-
 def _ranked_pairs(
     pairs: list[tuple[BuildConcept, BuildConcept]],
     determining: frozenset[str] | set[str] = frozenset(),
@@ -898,7 +880,7 @@ def _ranked_pairs(
     return sorted(direct or keyed or pairs, key=lambda p: p[1].address)
 
 
-def _body_minted(concept: BuildConcept, rowset_name: str) -> bool:
+def body_minted(concept: BuildConcept, rowset_name: str) -> bool:
     return concept.name.startswith(rowset_alias_prefix(rowset_name))
 
 
@@ -928,7 +910,7 @@ def rowset_relation_hints(
     outputs_by_rowset = _joinable_rowset_outputs(environment)
     hints: list[str] = []
     sibling_hints: list[str] = []
-    read_by_group = [_rowsets_read_by(group) for group in subgraphs]
+    read_by_group = [rowsets_read_by(group) for group in subgraphs]
     for index, group in enumerate(subgraphs):
         if not read_by_group[index]:
             continue
@@ -977,7 +959,7 @@ def _joinable_rowset_outputs(
             isinstance(lineage, BuildRowsetItem)
             and isinstance(lineage.content, BuildConcept)
             and not _crossjoinable(lineage.content)
-            and not _body_minted(_alias_source(lineage.content), lineage.rowset.name)
+            and not body_minted(_alias_source(lineage.content), lineage.rowset.name)
         ):
             out.setdefault(lineage.rowset.name, []).append((concept, lineage.content))
     return out
@@ -1101,7 +1083,7 @@ def _rowset_join_advice(
         correlated = sorted(
             _strip_default_namespace(c.address)
             for group in subgraphs
-            if not _rowsets_read_by(group)
+            if not rowsets_read_by(group)
             for c in group
             if c.address in read
         )
@@ -1458,10 +1440,6 @@ def raise_if_where_outside_partitions(
 ) -> None:
     """Post-failure refiner: every source of some output's root is a partial
     whose `complete where` the WHERE excludes, so no source holds those rows."""
-    from trilogy.core.processing.condition_utility import (
-        conditions_mutually_exclusive,
-    )
-
     if conditions is None:
         return
     datasources = list(environment.datasources.values())
@@ -1578,3 +1556,15 @@ def raise_if_filter_disconnected(
             + filter_disconnect_context(output_concepts),
             subgraphs=[[c.address for c in group] for group in groups],
         )
+
+
+def at_own_grain(concept: BuildConcept) -> BuildConcept:
+    """A filter claims the grain of the select it was built in; planned
+    standalone under the WHERE it is a set of its content's values, and at the
+    select's grain the search pairs it with rows a summary does not hold."""
+    if not isinstance(concept.lineage, BuildFilterItem):
+        return concept
+    content = concept.lineage.content
+    if not isinstance(content, BuildConcept):
+        return concept
+    return concept.with_grain(BuildGrain(components={content.address}))

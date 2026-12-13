@@ -55,6 +55,7 @@ from trilogy.core.optimizations.utils import (
 from trilogy.core.processing.condition_utility import (
     gather_non_null_proofs,
     is_scalar_condition,
+    membership_set_addresses,
 )
 from trilogy.utility import append_new, assume_unique
 
@@ -520,9 +521,7 @@ class JoinHoist(OptimizationRule):
             for sources in cte.existence_source_map.values()
             for source in sources
         }
-        flattened_existence = {
-            x.address for y in cte.condition.existence_arguments for x in y
-        }
+        flattened_existence = membership_set_addresses(cte.condition)
         candidate_parents = [
             p
             for p in parents

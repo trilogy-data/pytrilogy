@@ -199,7 +199,7 @@ Rowset discovery:
 - `_add_rowset_handle_relations` RELATION edges: 9 pins.
 - `_rowset_relation_keys`, `_arg_rowset_populations`, the scan-advertisable
   rowset exclusion, the `_walk_aggregate_grain_inputs` ROWSET leaf, the
-  scoped grain-identity cluster (`_rowset_row_identity`,
+  scoped grain-identity cluster (`BuildEnvironment.rowset_row_identity`,
   `_rowset_local_grain_identity`, `_aggregate_authored_grain`): 1 to 5 pins
   each; q64 goes from 8 to 16 CTEs without the grain-identity cluster.
 - `RowsetWitness` sources in the keyspace: 24 pins, 0 corpus moves.
@@ -254,13 +254,25 @@ narrowings, 256 after the sixth, measured from 324 once the null-group
 matrix joined the suite, 101 after the seventh, from 255, 53 after the
 eighth, 46 after the ninth and 35 after the tenth, measured from 40; the eleventh deleted the nine proof branches of the rule the planner already owns, moving no firing; over the whole suite, laws included, its CTE
 rewrites fell from 1,045 to 496 in the fourth) and lost its per-side origin premise, 8 closed,
-9 half done, 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
+9 closed (seams 99, 102, 103), 10 landed every keyed read (rowset, subquery, statement), the group-owned grouping sets below the planner, a pure arm (step (a)), a standard arm whose pass is the select's, with the per-aggregate mode deleted (step (b)), and the reader ablation (step (c): 14 of 28 sites deleted, the rest pinned to a row or plan-size test); 11 landed its first slice, 12 landed (the zero-filled COUNT owned by its source) and 13 landed (one owner for a coalesced key read), 14 landed (the planner narrows on its own WHERE: `UpgradeJoinOnGuards` flips 1,539 to 1,080), 15 landed its first slice (the planner narrows on its consumers' filters: 1,059 to 608); 2 closed in seam 92 (the planner proves the last key-set narrowings and
 `UpgradeOuterFromKeySetEquivalence` is deleted); 1 remains, and holds nearly
 all of the estimated lines. Seam 94 retired its re-scan mark: a row stream
 reads the holder's built node. Seams 96 to 98 took the election down to
 its holders (lookups a fact of the group, relation-only a span rule), the
 slice down to the witness's `~`, and nine set terms a new census found
-idle; four clauses remain, each with a named row or plan. Seam 1 was re-measured: its blocker is the ranked owner
+idle; four clauses remain, each with a named row or plan. Seam 99 gave a
+handle's rowset one owner (seam 9's tag half, as a name), seam 100 closed
+seam 10's last plan-size lead as measured, and seam 101 took the one
+unreachable fallback a census of the newer code found. Seams 102 and 103
+closed seam 9: a handle's content has one owner, and a node's and a group's
+boundary is a field decided once. Seams 104 to 106 gave one owner each to
+the condition questions asked in two or more places (a null test, a value
+at zero, the sets a condition reads, what holds on an absent group, what a
+condition proves non-null), moved the environment's functional
+dependencies and authored key groups below the planner, and harvested the
+exact twins an AST scan found: the physical layer no longer imports the
+planner, and the planner's in-function imports fall from 36 to 11, all of
+them its own recursion or a type. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -1259,10 +1271,14 @@ election, not the padded fallback.
    reader, and every decision keys on whether the domain has a bucket. The
    enum is the trace's vocabulary and the root-partition tests', so turning
    it into a string frees nothing.
-9. **A boundary scope id** in place of `ConceptAttrs.rowset_name`: the one
-   non-derivable fact it carries (a non-handle node that belongs to a
-   boundary) is the same thing a union arm scope is. The three partition
-   rules are already one scope-keyed rule; the tag itself remains.
+9. **A boundary scope id (closed; seams 99, 102 and 103).** In place of
+   `ConceptAttrs.rowset_name`: the one non-derivable fact it carries (a
+   non-handle node that belongs to a boundary) is the same thing a union arm
+   scope is. The three partition rules are already one scope-keyed rule.
+   Seam 99 gave reading a handle's rowset one owner, seam 102 its content,
+   and seam 103 made the boundary a field decided once for a node
+   (`ConceptAttrs.boundary`) and once for a group (`GroupBucket.boundary`).
+   The arm scope stays a label: nothing reads the two together.
 
 10. **Grouping sets as a relational TVF (two slices landed: the rowset
     boundary, then the statement).** `by rollup|cube|grouping sets` is a select mutator: its
@@ -7474,6 +7490,307 @@ election, not the padded fallback.
         SQL. The 6 still bad (`joins` 812, 2553, `rowsets` 1210) are bad on
         `main` too.
       - Fuzzer: 540/540.
+
+99. **One owner for a handle's rowset (landed; seam 9's tag half, first
+    slice).**
+    - **The premise.** Seam 9 left the `rowset_name` tag as the planner's
+      only spelling of "which boundary is this". Reading it was spelled
+      once per module: `isinstance(c.lineage, BuildRowsetItem)` then
+      `c.lineage.rowset.name`, as ten private helpers and eleven inline
+      copies, one of which (`final_cover._rowset_name`) landed after seam
+      98. Each copy
+      was the same question with its own `None` handling, and three
+      (`strategy_builder`, `condition_placement` twice) were the same
+      "relation keys of these rowsets" scan over the scoped-join groups.
+    - **The owners.** `build.rowset_of(concept)` (was `build._rowset_name`)
+      and `build.rowsets_read_by(concepts)` for a concept;
+      `BuildEnvironment.rowset_of`, `rowsets_of` and `rowset_relation_keys`
+      for an address. Gone: `concept_graph._rowset_of`, `_rowset_name_of`
+      and `_anchor_rowset_name`; `strategy_builder._rowsets_at` and its
+      nested `_rowset_of`; `condition_placement._rowset_join_keys` and its
+      two inline twins; `join_plan._rowset_names`; `final_cover._rowset_name`;
+      `group_graph._lineage_rowsets` (a recursive copy of
+      `discovery_utility._rowsets_read_by`, which moved to `build`). About
+      100 lines net.
+    - **What it is not.** The tag is still a name. A boundary scope id (the
+      other half of seam 9) would key the same reads by the boundary, not
+      by a string a union arm and a rowset happen to share; with one owner
+      that is now one function's change, not eighteen. `grain_pin` keeps
+      its author-side copy: `trilogy.core.models.build` imports through it.
+    - **Plans.** None moved (gate below).
+
+100. **Seam 10's last lead, measured and closed: the rollup key-dim fold
+     stays whole.**
+     - **The premise.** Seam 10's seventh slice left `_fold_rollup_key_dims`
+       as a plan-size rule with an open half: 4 plans gain a CTE and a join
+       without it, 10 rollup law reads get 32 characters shorter, and
+       "narrowing the fold to dims a later read cannot compute above the
+       pass" might take both.
+     - **Re-measured on `main`** (the fold off, the 120 rollup-touching test
+       files, 18,689 tests, SQL captured both ways). Rows hold. The same 14
+       plans move as before, and nothing else:
+
+       | plans | without the fold |
+       |---|---|
+       | 10 (`test_rowset_reads_are_the_statement_rows[m120..m137]`) | the same CTEs and joins; `UPPER(department)` is computed in the reader instead of aliased through the pass, 32 characters |
+       | `test_named_grouping_partition_ranks_rollup_subtotals` | 3 CTEs to 4, 0 joins to 1 |
+       | two subset-join rollups | one CTE more each |
+       | `test_rollup_sibling_column_join_preserves_subtotals` | a regroup above the join that re-projects every grouping flag |
+
+     - **Closed.** The one saving is an alias; every cost is a CTE, a join
+       or a regroup. A narrowing would need the reader's shape (FINAL alone
+       reads the pass, with no other parent) before the group graph exists,
+       to save 32 characters. The fold stays as it is, a plan-size rule
+       with a named pin per cost.
+
+101. **A census of the code since seam 93 (landed; one fallback).**
+     - **The run.** The decision census re-run on `main` at `de023b9`
+       (62,042 tests), read for the functions seams 94 to 98 and #1281 to
+       #1284 added. As seam 93 found, what never decides is a guard: the
+       holder read's grain and partial tests, `_never_padded_side`'s bucket
+       check, `_rows_pass`'s FINAL skip. None is taken.
+     - **Taken: the slice's second sourcing.** `parent_for_consumer` built
+       a solid or narrower slice with `build_node(ROOT)` and, when that
+       returned nothing, asked `plan_source` the same request without the
+       holders (15,196 slices, never once). `gen_root` already asks
+       `plan_source` that request first, and a ROOT slice has no holders,
+       so the retry restated its own first call. A slice that cannot be
+       sourced shares the parent, as it did whenever the retry also failed.
+     - **Measured, not landed: relation-only in the keyspace.** Seam 96
+       made `relation_only` a span rule in the election, and seam 94 called
+       it and the fed gate "this group's rows are not the holder's, decided
+       in two places". Subtracting it once in `Keyspace.output_demanded_spans`
+       (so no consumer demands such a span) fails
+       `test_declared_join_beside_a_property_of_the_superset_key`: the
+       region is still counted (`region_domains._counted`, `count(rs2.oid)`),
+       its OWN domain holds `local.customer_id`, and the election, now
+       without its subtraction, makes it a holder. The rule is the
+       election's because the domain is; moving it means a domain that is
+       not built for a relation-only span, which is a region-domain change.
+
+    **Gate** (seams 99 to 101 together, against `de023b9`).
+    - Suite: 62,043 passed, 17 failed on both sides (`main`'s
+      credential-bound BigQuery, Snowflake and GCS tests). Captured against
+      `main` (`-n 4`), 0 plans moved: the keys that differ are the README's
+      known noise, plus 15 column- and arm-order keys
+      (`test_fixed_value_lifecycle_laws`, `test_input_narrowing`) that move
+      between two runs of `main` itself.
+    - Corpus (204 statements): 0 moved.
+    - Oracle A/B against `main` (`first`, `spellings`, `joins`, `rowsets`,
+      `filters`, `compositions`, seeds 0 to 3,000, both models): 0
+      statements with different SQL, 0 broken, 0 still bad.
+    - Fuzzer: 540/540.
+
+102. **One owner for a handle's content (landed; seam 9's tag half, second
+     slice).**
+     - **The premise.** Seam 99 gave "which rowset is this a handle of" one
+       owner. Its twin question, "which body column does this handle read",
+       was still spelled inline: `isinstance(c.lineage, BuildRowsetItem)`
+       then `c.lineage.content`, in 44 lines across 16 modules, two `while`
+       loops unwrapping nested handles (`dialect._content` and
+       `_constant_column`), and two copies of the select-alias unwrap
+       (`rowset._body_address` and `concept_graph._rowset_row_identity`).
+     - **The owners.** `build.handle_content(concept)` (the body column, or
+       None for a non-handle), `build.body_column` (through every handle)
+       and `build.body_address` (through the select alias). "Is this a
+       handle" is `rowset_of(c) is not None`, seam 99's owner. Gone:
+       `dialect._content`, `rowset._body_address`, the inline alias unwrap in
+       `concept_graph`, and `strategy_builder`'s copy of the body-minted name
+       test (it calls `discovery_utility.body_minted`, which was private).
+     - **What stays.** `collapse_single_parent.produces_unbound_rowset` keeps
+       its `isinstance` test: its unit tests stub a handle's lineage without
+       a rowset. A `BuildRowsetItem` test that dispatches on the
+       lineage's type (the renderer, `scope_diagnostics`, `render_binding`)
+       or reads the rowset itself (its select, its `derived_concepts`) is not
+       this question. `join_plan._is_handle` asks the derivation, which also
+       holds for a wrapped lineage, so it is left as it is.
+     - **Plans.** None moved (gate below).
+
+103. **A group's rowset boundary is a field (landed; seam 9's scope-id
+     half).**
+     - **The premise.** The rowset grouping rule buckets one rowset's
+       handles into one boundary group keyed by the rowset's name, and then
+       drops the name: it survived only in the bucket's discriminator
+       string (`rowset:<name>`). Every later reader recovered it on its own:
+       `condition_placement` parsed the discriminator
+       (`removeprefix("rowset:")`), `_rowset_relation_keys` re-read each
+       member's concept tag, and `group_graph._group_rowsets` re-asked the
+       environment for each member. On the concept side, the tag
+       (`ConceptAttrs.rowset_name`) was decided by 30 inline lines in the
+       node builder, and `condition_placement` read it through two lookups
+       that disagreed on a node without one, one of which also guessed a
+       rowset from an address's namespace.
+     - **The owners.** A node's boundary is decided once
+       (`concept_graph._node_boundary`: a handle's rowset, a demanded
+       union or multiselect output's wrapping rowset, a presence probe's
+       member's rowset) and stored as `ConceptAttrs.boundary`. A group's is
+       set once by the rule that keys on it (`GroupBucket.boundary`, copied
+       to `GroupAttrs.boundary`; a region domain or split beside a boundary
+       keeps it). Condition placement reads an address's boundary through one
+       lookup (`_boundary_of`). Gone: the discriminator parse,
+       `condition_placement._rowset_relation_keys`, `_is_rowset_handle`,
+       `_own_rowset_handle`, `group_graph._group_rowsets`' environment walk.
+     - **Measured first.** Each old spelling ran beside the new field over
+       5,700 tests (`tests/engine`, `tests/core/processing`,
+       `tests/join_matrix`, `tests/modeling`), logging any disagreement. The
+       two condition-placement reads never disagreed. `_group_rowsets`
+       disagreed once, on a hand-built `GroupAttrs` in a unit test (now given
+       its boundary). The namespace guess was reached 306 times and never
+       answered yes, so it is gone.
+     - **Not taken: two readers that ask a different question.**
+       `join_plan._boundary_columns` reads every rowset a group's columns
+       name, which for a rowset over a union rowset is two
+       (`{'rolled', 'combined'}`). `final_cover._subset_rowsets` names the
+       rowset of any group whose outputs are one rowset's handles, not just
+       boundaries. Both disagree with the field by design.
+     - **What is left of seam 9.** The tag is a field of the node and of
+       the group, and is decided in one place for each. A union arm's scope
+       is still a label prefix (`arm:`). Both are "planned inside a boundary",
+       but nothing reads them together, so merging them would rename a field
+       and change no reader.
+     - **Plans.** None moved (gate below).
+
+     **Gate** (seams 102 and 103 together, against `7e59c86`).
+    - Suite: 62,037 passed, 17 failed on both sides (`main`'s
+      credential-bound BigQuery, Snowflake and GCS tests); the 6 more of the
+      capture run were the optimizer's unit stubs, fixed by keeping its
+      `isinstance` (above), and pass. Captured against `main` (`-n 3`), 0
+      plans moved: the keys that differ are the README's known noise
+      (`test_grain_check_exact`, `test_dashboard_served_from`, the CLI and
+      ingest tests, `test_mocking`, `test_gcat::test_environment`,
+      `test_input_narrowing`), a local server's port in
+      `test_unbuilt_sources` and `test_duckdb_gcs_audited_publish`, and a
+      Rust-binary test that skips on the base.
+    - Corpus (204 statements): 0 moved.
+    - Oracle A/B against `main` (`first`, `spellings`, `joins`, `rowsets`,
+      `filters`, `compositions`, seeds 0 to 3,000, both models, 36,000
+      queries): 0 statements with different SQL, 0 broken, 0 still bad.
+    - Fuzzer: 540/540.
+
+104. **One owner for what a condition says about NULL, zero and sets
+     (landed).**
+     - **The premise.** Seams 99 to 103 gave a rowset handle's questions one
+       owner. The condition atoms had the same shape: one question, spelled
+       per module, each copy with its own edge cases.
+     - **A null test.** "Which concept does `x is [not] null` test" was
+       spelled four times: `condition_utility._not_null_concept`,
+       `condition_routing._is_null_test`, the inline operand test of
+       `datasource_condition_atom_state`, and
+       `grain_utility._null_tested_addresses`. It is
+       `condition_utility.null_test` (the concept, and whether the atom asks
+       for NULL), read through `is_null_concept` and `not_null_concept`.
+     - **A value at zero.** "Does this comparison hold where a COUNT reads 0"
+       had two owners that disagreed. `condition_utility` (`_zero_default_proves`,
+       `_fails_at_zero`, `zero_rejections`) read either operand order and any
+       foldable literal, but only a conjunction's atoms.
+       `condition_placement` (`_ABSENT_COMPARISONS`, `_holds_at_zero`,
+       `_rejects_zero`) read a disjunction (rejected only where both sides
+       reject), but only `count <op> number`. It is one function,
+       `condition_utility.holds_at_zero`. `zero_rejections` walks a whole
+       condition: a conjunction rejects what either side does, a disjunction
+       what both do. Each reader now sees the other's cases (`1 <= count(x)`,
+       `count(x) in (1, 2)`, `count(x) = 1 or count(x) = 2`).
+     - **One case kept apart, measured.** `args_holding_on_absent` never read
+       a literal `in` list as rejecting 0: that atom is decided whole, by
+       `_literal_membership_on_absent`. Reading `count(tag) by species in
+       (5, 3)` as rejecting 0 is more precise, but `final_cover.elect_cover`
+       then takes the count's gate group as a cover candidate. It elected a
+       row-grain join plus a GROUP BY over the species-grain lookup main
+       reads (oracle `first` seed 1196, both models). So
+       `zero_rejections(atom, membership=False)` keeps main's rule there.
+       Letting the election see the precise answer without that regression
+       is open work.
+     - **The sets a condition reads.** "The columns of the sets a condition
+       tests membership in" was spelled six times. `identity_group` and
+       `merge_irrelevant_group_by` each had a `_membership_sets`.
+       `predicate_pushdown` had `_existence_addresses` and an inline copy,
+       and `join_hoist` an inline copy. "Does a condition read a set" was
+       `_reads_a_set` in `condition_placement` and `projection`, plus
+       `strategy_builder`'s filter-member test. All read
+       `condition_utility.membership_set_addresses`, whose docstring keeps
+       the one rule the copies agreed on: a literal list is no set.
+     - **Plans.** See the gate below.
+
+105. **The physical layer reads its facts from below the planner (landed).**
+     - **The premise.** Join resolution and the merge node are built from the
+       planner's output, so they should not import it. They did, through ten
+       in-function imports, each with a comment naming the cycle it dodged.
+       Each one was a fact that lived in the wrong module, not a cycle.
+     - **What a condition does on an absent group.**
+       `holds_on_absent_group` and `args_holding_on_absent` (and
+       `_literal_membership_on_absent`) are facts about an atom, so they move
+       to `condition_utility`. `merge_node` and `join_resolution` import them
+       normally.
+     - **What a condition proves non-null.** `non_null_proofs` moves from
+       `grain_utility` to `condition_utility`, beside the walkers it calls.
+       That ends the `join_resolution` to `grain_utility` cycle, so
+       `grain_utility` imports `complete_key_domain` normally too.
+     - **The environment's functional dependencies.** The build-environment
+       closure (`build_fd_closure`, `strict_fd_closure`, `joined_fd_closure`,
+       `row_keys`, `minimize_build_grain` and their facts cache) moves to
+       `trilogy/core/processing/functional_dependency.py`.
+       `v4_helper/functional_dependency.py` keeps only the closure over the
+       planner's `ConceptAttrs`. Seven in-function imports go, with
+       `join_resolution._fd_closure`, a wrapper that existed only to import
+       lazily. `models/build.py` still imports the module lazily: models sit
+       below processing.
+     - **Authored key groups.** `coalescing_axis_group`, `is_coalescing_axis`,
+       `axis_scalar_reads` (from `presence_probe`) and
+       `authored_join_pair_candidates` with `AuthoredJoinPair` (from
+       `node_generators.common`) read only the environment's declared
+       relations. They move to `join_key_groups`, which already held
+       `is_join_key_group`. That was join resolution's last in-function
+       import.
+     - **A rowset's row identity.** `concept_graph._rowset_row_identity` was
+       imported privately and lazily by `group_node`. It is
+       `BuildEnvironment.rowset_row_identity`, beside seam 99's `rowset_of`
+       and `rowset_relation_keys`.
+     - **Seven were never needed.** Each imported a module its own file
+       already imported at the top, or one with no path back: `group_node`
+       (`discovery_utility`), `discovery_utility` (`condition_utility`,
+       `graph_models`), `strategy_builder` (`condition_placement`,
+       `discovery_utility`), `datasource_nodes` (`union_node`), and
+       `query_processor` (`compute_safe_address`).
+     - **What is left.** Over `trilogy/core/processing`,
+       `trilogy/core/optimizations` and `query_processor.py`, in-function
+       imports fall from 36 to 11:
+       - seven are the planner's own recursion (`search_concepts`,
+         `build_node`);
+       - two are the optimizer reading the dialect;
+       - one is the graph library;
+       - one is `history`'s select node.
+
+106. **Twins (landed).** An AST scan of every function body, with names and
+     docstrings normalized, found these copies:
+     - **`counted_key`**: an exact copy in `group_node` and `concept_graph`.
+       It moves to `build.counted_key`, a fact of the concept.
+     - **`graph_models._condition_canonical_addresses`**: a copy of
+       `condition_utility.condition_required_addresses`.
+     - **`join_resolution._gate_passes_padding` and `_unfiltered_copy`**:
+       they shared a 10-line prefix (one side past filters the other
+       skipped, its grain determined by the other's rows, the merge applying
+       the rest). It is `_gated_pair`, and each reads it.
+     - **The kept-set feeder**: a set planned under the WHERE is searched at
+       its content's grain and projected to its columns. That was written in
+       `strategy_builder._CleanFeederCache` and again in
+       `condition_sources._kept_feeder`, which reached two private
+       `strategy_builder` functions through a lazy import. They are
+       `discovery_utility.at_own_grain` and `group_node.set_feeder`.
+
+     **Gate** (seams 104 to 106 together, against `2ee1842`).
+     - **Suite** (`-n 4`): 62,043 passed. The 17 failures are `main`'s
+       credential-bound BigQuery, Snowflake and GCS tests. SQL capture
+       against `main`: 0 plans moved. The 28 keys that differ are the README's
+       known noise (`test_fixed_value_lifecycle_laws` column order,
+       `test_input_narrowing` arm order), plus temp paths, ports and a
+       Rust-binary test that skips on the base.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `main`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models, 36,000 queries. 0 with different SQL, 0 broken, 0 still bad.
+       The first run moved `first` seed 1196; see seam 104's kept case.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
 ## Gate used
 

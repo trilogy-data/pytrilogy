@@ -72,16 +72,18 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildDatasource,
     BuildFunction,
-    BuildRowsetItem,
     BuildWhereClause,
+    handle_content,
     is_grain_pinned,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Completion, Keyspace, Region, spans_in_play
 from trilogy.core.processing.condition_utility import gather_non_null_proofs
+from trilogy.core.processing.functional_dependency import (
+    minimize_build_grain,
+)
 from trilogy.core.processing.join_key_groups import axis_member_keys
 
-from .functional_dependency import minimize_build_grain
 from .group_rules import overlap_components
 from .models import ConceptAttrs
 from .region_reads import arguments_within
@@ -228,9 +230,9 @@ def rowset_witness(
     # canonical spelling may be another pseudonym of the same value that the
     # body never read (an earlier rowset's `local._a_st`, keyed on the order)
     declared = {
-        h.address: h.lineage.content.address
+        h.address: content.address
         for h in handles
-        if isinstance(h.lineage, BuildRowsetItem)
+        if (content := handle_content(h)) is not None
     }
     contents = {h: canonical.get(a, a) for h, a in declared.items()}
     keys = {
@@ -251,7 +253,7 @@ def rowset_witness(
     nullable = {
         h.address
         for h in handles
-        if isinstance(h.lineage, BuildRowsetItem) and h.lineage.content.is_nullable
+        if (content := handle_content(h)) is not None and content.is_nullable
     }
     for key in sorted(frozenset().union(*keys.values()) - handles_of.keys()):
         carriers = sorted(
