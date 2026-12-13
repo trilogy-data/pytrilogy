@@ -40,6 +40,16 @@ def pairing_keys(grain: Iterable[str]) -> frozenset[str]:
     return frozenset(grain) - {ALL_ROWS_ADDRESS}
 
 
+class JoinedRows(Enum):
+    """The groups holding a scoped rowset join's rows (`joined_rows`)."""
+
+    # the rowsets joined, every padded row kept: what a WHERE aggregate over
+    # the joined rows reads
+    PADDED = "padded_rows"
+    # that join under the WHERE: what the select's aggregates and FINAL read
+    HOST = "joined_rows"
+
+
 class DomainKind(Enum):
     """Where a demanded region's own rows come from."""
 
@@ -215,6 +225,8 @@ class GroupAttrs(_HeldKeys, Labelled):
     label: str = ""
     # See `GroupBucket.boundary`.
     boundary: str | None = None
+    # See `GroupBucket.joined_rows`.
+    joined_rows: JoinedRows | None = None
     primary_members: tuple[str, ...] = ()
     # See `GroupBucket.carried_spans`.
     carried_spans: tuple[str, ...] = ()
@@ -303,6 +315,7 @@ class GroupAttrs(_HeldKeys, Labelled):
             grain_components=bucket.grain_components,
             label=bucket.label,
             boundary=bucket.boundary,
+            joined_rows=bucket.joined_rows,
             primary_members=tuple(bucket.primary_members),
             carried_spans=tuple(bucket.carried_spans),
             member_depths=dict(bucket.member_depths),
@@ -530,6 +543,8 @@ class GroupBucket(_HeldKeys, Labelled):
     discriminator: str = ""
     # The rowset a ROWSET bucket is the boundary of; None for any other.
     boundary: str | None = None
+    # Set on the two groups `joined_rows` mints; None for any other.
+    joined_rows: JoinedRows | None = None
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()
     # Rowsets an aggregate's arguments read from: the rows it is computed over.

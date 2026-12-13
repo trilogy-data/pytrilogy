@@ -29,6 +29,7 @@ from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import address_node, datasource_node, node_address
 from trilogy.core.models.build import (
     BoolExpr,
+    BuildAggregateWrapper,
     BuildComparison,
     BuildConcept,
     BuildConditional,
@@ -39,6 +40,7 @@ from trilogy.core.models.build import (
     BuildRowsetItem,
     BuildUnionDatasource,
     get_grouped_aggregate_wrapper,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
@@ -1590,18 +1592,15 @@ def _null_group_is_padding(concept: BuildConcept, side: SideFacts) -> bool:
     """An aggregate of one rowset's columns keyed by columns `side` never holds
     NULL in: its NULL group holds only rows the side pads, where it reads NULL.
     One reading another rowset reads that rowset's values there (135371)."""
-    keys = concept.grain.components if concept.grain else set()
-    arguments = concept.lineage.concept_arguments if concept.lineage else []
-    names = {
-        c.lineage.rowset.name if isinstance(c.lineage, BuildRowsetItem) else None
-        for c in arguments
-    }
+    wrapper = concept.lineage
+    if not isinstance(wrapper, BuildAggregateWrapper) or not wrapper.by:
+        return False
+    names = {rowset_of(c) for c in wrapper.function.concept_arguments}
     return (
-        bool(keys)
-        and len(names) == 1
+        len(names) == 1
         and None not in names
-        and all(k.rpartition(".")[0] in names for k in keys)
-        and not {f"c~{k}" for k in keys} & side.nullables
+        and all(rowset_of(k) in names for k in wrapper.by)
+        and not {address_node(k.address) for k in wrapper.by} & side.nullables
     )
 
 

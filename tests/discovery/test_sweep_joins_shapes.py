@@ -1338,7 +1338,7 @@ READ_ONCE = [
         "select t.city, r.v0, t.w1, sum(r.v0) as p0, rank t.w1 over t.city order "
         "by max(t.w1) by t.city, r.v0, t.w1 asc nulls last as p1 subset join "
         "r.city = t.city where r.city = 'B';",
-        3,
+        2,
         [("B", 1, 2, 1, 1)],
     ),
     (
@@ -1368,7 +1368,7 @@ READ_ONCE = [
         "with t as select species, count(tree_id) as w0;\n"
         "select t.species, r.v0, t.w0, max(r.v0) as p0, max(t.w0) as p1 union "
         "join r.species = t.species where r.species is not null;",
-        2,
+        1,
         [
             ("Acer", 3, 3, 3, 3),
             ("Acer", 7, 3, 7, 3),
@@ -1391,7 +1391,7 @@ READ_ONCE = [
         "rowset t <- select tree_form, sum(height) as w0;\n"
         "select r.tree_form, t.tree_form, r.v0, t.w0, min(r.v0) as p0 union "
         "join r.tree_form = t.tree_form where not (min(t.w0) by t.tree_form < 5);",
-        3,
+        2,
         [("broadleaf", "broadleaf", 15, 15, 15), (None, None, None, None, None)],
     ),
     (
@@ -1399,7 +1399,7 @@ READ_ONCE = [
         "with t as select species, city, sum(height) as w0 where city = 'B';\n"
         "select r.species, r.v0, t.city, min(t.w0) as p0 union join "
         "r.species = t.species where min(r.v0) by t.city < 1;",
-        3,
+        2,
         [],
     ),
     (
@@ -1415,7 +1415,7 @@ READ_ONCE = [
         "with t as select tag, sum(height) as w0;\n"
         "select r.tag, r.v0, t.w0, min(t.w0) as p0, sum(r.v0) by r.tag as p1 "
         "union join r.tag = t.tag where min(r.v0) by * > 2 or r.tag = 'zz';",
-        3,
+        2,
         [("x", 5, 10, 10, 5), ("y", 7, 7, 7, 7)],
     ),
     (

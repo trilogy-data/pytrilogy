@@ -98,7 +98,7 @@ from .join_plan import (
     merge_axes,
     row_identity,
 )
-from .joined_rows import host_joined_rows
+from .joined_rows import host_joined_rows, joined_rows_group
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -1847,6 +1847,30 @@ class _InputPass:
     region_join_keys: frozenset[str]
     solid: set[str]
     pin_anchors: dict[str, frozenset[str]]
+    # the group holding a scoped rowset join's rows under the WHERE, if any
+    joined_rows: str | None
+
+
+def _groups_joined_rows(gid: str, ctx: _InputPass) -> bool:
+    """`gid` groups the rows the joined-rows host holds."""
+    host = ctx.joined_rows
+    return (
+        host is not None
+        and ctx.facts[gid].derivation in GROUPING_DERIVATIONS
+        and ctx.group_graph.has_edge(host, gid)
+    )
+
+
+def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
+    """The shown columns a group of the joined rows holds on each of its rows:
+    those its grain fixes. FINAL reads them there, as it reads the group's
+    keys; read off the host they are the joined rows again, paired back with
+    the group and deduplicated (39726, 143848)."""
+    host = ctx.joined_rows
+    if host is None or not _groups_joined_rows(gid, ctx):
+        return set()
+    shown = ctx.io.capability[gid] & ctx.mandatory_alias_addresses
+    return shown & ctx.io.capability[host]
 
 
 def _final_pin_anchors(ctx: _InputPass) -> frozenset[str]:
@@ -1937,6 +1961,7 @@ def _group_inputs(gid: str, ctx: _InputPass) -> None:
             mand = _offered_to_final(
                 cap_gid & ctx.mandatory_alias_addresses, fact, environment
             )
+            mand |= _held_off_joined_rows(gid, ctx)
             for desc in nx.descendants(ctx.lineage_sub, gid):
                 if facts[desc].derivation in GROUPING_DERIVATIONS:
                     mand -= io.outputs[desc]
@@ -2070,7 +2095,14 @@ def _group_inputs(gid: str, ctx: _InputPass) -> None:
             # a set beside it feeds no rows: it supplies nothing
             sibling_providable: set[str] = set()
             for sib in row_parents(group_graph, group_edges, succ):
-                if sib != gid and facts[sib].derivation not in GROUPING_DERIVATIONS:
+                if (
+                    sib != gid
+                    and facts[sib].derivation not in GROUPING_DERIVATIONS
+                    # the host beside a group of its own rows: a column that
+                    # group's grain fixes is read through it, not paired back
+                    # onto it from the host (35056)
+                    and not (sib == ctx.joined_rows and _groups_joined_rows(gid, ctx))
+                ):
                     sibling_providable |= io.capability.get(sib, set())
             keep = fact.primary | fact.grain
             demanded -= sibling_providable - keep
@@ -2497,6 +2529,7 @@ def _concept_sets(
         region_join_keys=region_join_keys,
         solid=solid,
         pin_anchors=pin_anchors,
+        joined_rows=joined_rows_group(attrs),
     )
     for gid in reversed(topo):
         _group_inputs(gid, ctx)

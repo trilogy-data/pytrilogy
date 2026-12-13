@@ -68,19 +68,19 @@ def test_a_disjunction_of_null_rejecting_gates_covers_its_totals():
 @pytest.mark.parametrize("model", ["", SUMMARY])
 def test_a_union_join_the_where_cuts_to_its_covered_side_joins_inner(model: str):
     joins, rows = _joins_and_rows(BASE + model, UNION_CUT_LEFT)
-    assert joins == ["INNER"] * 3
+    assert joins == ["INNER"] * 2
     assert rows == [("A", 5, 8, 8, 8)]
 
 
 def test_a_covered_right_beside_the_stream_holding_its_partners_joins_inner():
     joins, rows = _joins_and_rows(BASE, UNION_CUT_RIGHT)
-    assert joins == ["LEFT OUTER", "INNER"]
+    assert joins == ["LEFT OUTER"]
     assert rows == [("Quercus", 5, 5, 1), ("Tilia", 2, None, 0)]
 
 
 def test_a_subset_join_the_where_cuts_to_its_subset_side_joins_inner():
     joins, rows = _joins_and_rows(BASE, SUBSET_CUT)
-    assert joins == ["INNER"] * 4
+    assert joins == ["INNER"] * 3
     assert rows == []
 
 

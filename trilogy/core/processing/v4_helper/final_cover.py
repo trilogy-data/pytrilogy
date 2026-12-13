@@ -21,7 +21,7 @@ from trilogy.core.processing.functional_dependency import (
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .group_graph import read_row_parents
-from .joined_rows import is_joined_rows
+from .joined_rows import joined_rows_group
 from .models import ExtentOwnership, GroupAttrs
 
 
@@ -461,7 +461,7 @@ def elect_cover(
         per_group, exposed, mandatory_list, groups, group_graph, group_edges
     )
     return _rowset_columns_off_own_rows(
-        per_group, attrs, exposed, mandatory_list, groups, environment, group_graph
+        per_group, attrs, exposed, mandatory_list, groups, environment
     )
 
 
@@ -521,12 +521,6 @@ def _pairs_losslessly(
     return held[gid] <= fixed or held[other] <= fixed
 
 
-def _unapplied_at_final(attrs: dict[str, GroupAttrs], gid: str) -> bool:
-    final = attrs.get(FINAL_NODE_ID)
-    reapplied = final.condition_atoms if final else []
-    return any(a not in reapplied for a in attrs[gid].condition_atoms)
-
-
 def _rowset_columns_off_own_rows(
     per_group: dict[str, list[BuildConcept]],
     attrs: dict[str, GroupAttrs],
@@ -534,7 +528,6 @@ def _rowset_columns_off_own_rows(
     mandatory_list: Sequence[BuildConcept],
     groups: Collection[str],
     environment: BuildEnvironment,
-    group_graph: nx.DiGraph,
 ) -> dict[str, list[BuildConcept]]:
     """Selected columns of two rowsets are one joined row's
     (`Rowsets.shown_columns_are_one_rows`). An aggregate grouped by one of
@@ -560,28 +553,15 @@ def _rowset_columns_off_own_rows(
         if attrs[gid].derivation == Derivation.ROWSET
         for a in attrs[gid].primary_members
     }
-    own = dict(boundaries)
     relations = environment.scoped_join_relations()
     # the joined rows, past the WHERE, hold every boundary column paired
-    host = next((gid for gid in groups if is_joined_rows(gid)), None)
+    host = joined_rows_group({gid: attrs[gid] for gid in groups})
     if host is not None:
         boundaries |= {a: host for a in exposed[host] if a in boundaries}
-        grouped = _grouped_off_host(
-            host, per_group, attrs, columns, relations, group_graph
-        )
-        if host in per_group and grouped is not None:
-            # its rows passed the WHERE: a column it shows comes off it, any
-            # other off its own rowset
-            own |= {a: grouped for a in exposed[grouped] if a in columns}
-            return _host_columns_off_own_rows(per_group, host, own, columns)
-    padded = bool(environment.domain_graph.padded_members())
     apart = {
         gid
         for gid in holders
         if attrs[gid].derivation in GROUPING_DERIVATIONS
-        # a WHERE host's rows are the kept ones; a padded boundary's never
-        # passed it, unless FINAL applies it again
-        and not (padded and _unapplied_at_final(attrs, gid))
         and (
             attrs[gid].is_condition
             or not any(
@@ -601,43 +581,6 @@ def _rowset_columns_off_own_rows(
                 and c.address in boundaries
             )
             out[boundaries[c.address] if moved else gid].append(c)
-    return out
-
-
-def _grouped_off_host(
-    host: str,
-    per_group: dict[str, list[BuildConcept]],
-    attrs: dict[str, GroupAttrs],
-    columns: set[str],
-    relations: Sequence[frozenset[str]],
-    group_graph: nx.DiGraph,
-) -> str | None:
-    """A contributor grouping the host's rows by every shown column holds
-    the select's rows, past the WHERE: the host adds none."""
-    return next(
-        (
-            gid
-            for gid in sorted(per_group)
-            if gid != host
-            and attrs[gid].derivation in GROUPING_DERIVATIONS
-            and host in nx.ancestors(group_graph, gid)
-            and columns <= _with_mates(attrs[gid].grain_components, relations)
-        ),
-        None,
-    )
-
-
-def _host_columns_off_own_rows(
-    per_group: dict[str, list[BuildConcept]],
-    host: str,
-    own: dict[str, str],
-    columns: set[str],
-) -> dict[str, list[BuildConcept]]:
-    out: dict[str, list[BuildConcept]] = defaultdict(list)
-    for gid, concepts in per_group.items():
-        for c in concepts:
-            moved = gid == host and c.address in columns and c.address in own
-            out[own[c.address] if moved else gid].append(c)
     return out
 
 
