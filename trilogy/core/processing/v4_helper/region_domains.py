@@ -538,10 +538,13 @@ def decide_region_domains(
     must be evaluated on the solid rows (`_needs_solid_rows`). Decided on the
     scope's whole root demand, before any entity peel."""
     relation_spans = environment.domain_graph.coalescing_relation_members()
+    # a key carried only to pair with a rowset handle: the boundary's body
+    # pads its region, and a domain beside it would hold the rows twice
+    pairing_only = {a.address for a in concept_attrs.values() if a.relation_only}
     labels = sorted({b.label for b in buckets.values()})
     domains: list[RegionDomain] = []
     for region in keyspace.live_regions:
-        if not region.has_own_rows:
+        if not region.has_own_rows or region.spans <= pairing_only:
             continue
         assert all(span in environment.concepts for span in region.spans), region
         for label in labels:
