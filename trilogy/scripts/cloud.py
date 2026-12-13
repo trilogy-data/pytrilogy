@@ -125,7 +125,7 @@ import threading
 import time
 import tomllib
 import webbrowser
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -4113,8 +4113,17 @@ def _concurrently(work: Callable[[T], R], items: Sequence[T]) -> Iterator[R]:
     sync that stopped part-way is safe to re-run.
     """
     pool = ThreadPoolExecutor(max_workers=SYNC_CONCURRENCY)
+    # Submitted a pool's worth ahead, not all at once: ``pool.map`` queues
+    # every item, and fast ones all run before a slow earlier result lets
+    # the failure through.
+    pending: deque[Future[R]] = deque()
     try:
-        yield from pool.map(work, items)
+        for item in items:
+            pending.append(pool.submit(work, item))
+            if len(pending) == SYNC_CONCURRENCY:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
     finally:
         pool.shutdown(cancel_futures=True)
 

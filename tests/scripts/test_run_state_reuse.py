@@ -13,9 +13,11 @@ import duckdb
 import pytest
 from click.testing import CliRunner
 
-from trilogy import Dialects
+import trilogy.execution.state as state_pkg
+from trilogy import Dialects, Executor
 from trilogy.core.enums import AddressType
 from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.environment import Environment
 from trilogy.execution.state import (
     BaseStateStore,
     RefreshAssetError,
@@ -24,7 +26,10 @@ from trilogy.execution.state import (
     execute_refresh_plan,
     state_store,
 )
-from trilogy.execution.state.state_store import _reads_from
+from trilogy.execution.state.state_store import RunStores, _reads_from, run_stores
+from trilogy.execution.state.watermarks import DatasourceWatermark
+from trilogy.scripts.dependency import ScriptNode
+from trilogy.scripts.refresh import _keep_root_readings, _reuse_root_readings
 from trilogy.scripts.trilogy import cli
 
 MODEL = """
@@ -300,3 +305,285 @@ def test_a_failed_build_is_read_again(monkeypatch):
     assert asset.datasource_id not in store.watermarks
     # Nor does it count as rebuilt to its current definition.
     assert asset.datasource_id not in store._model_refreshed
+
+
+def test_a_directory_with_nothing_to_do_reads_everything_once(workspace, reads):
+    model, _ = workspace
+    _refresh(model.parent)
+    reads.clear()
+
+    snapshot = _refresh(model.parent, exit_code=2)
+    assert sorted(reads) == [
+        "everything",
+        "only_x",
+        "roots",
+        "roots where city = 'X'",
+    ]
+    for name in ("everything", "only_x"):
+        assert _entry(snapshot, name).status == "fresh"
+
+
+def test_a_directory_snapshot_reads_again_only_what_was_built(workspace, reads):
+    model, files = workspace
+    _refresh(model.parent)
+    _write_source(files["src"], x_day=10, y_day=25)
+    reads.clear()
+
+    snapshot = _refresh(model.parent)
+    # Planned, judged again live as the node runs, and read once built.
+    assert reads.count("everything") == 3
+    assert reads.count("roots where city = 'X'") == 1
+    everything = _entry(snapshot, "everything")
+    assert everything.status == "fresh"
+    assert _values(everything.observed_watermarks) == ["2024-01-25"]
+
+
+def _root_at(location: str) -> Datasource:
+    return _root(Address(location=location, type=AddressType.PARQUET))
+
+
+def test_root_readings_survive_only_what_they_do_not_read():
+    stores = RunStores()
+    reading = {"source": DatasourceWatermark(keys={})}
+    stores.keep_roots("src.parquet", reading)
+    stores.note_build("out.parquet")
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is reading
+
+    stores.note_change("src.parquet")
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
+
+
+def test_a_refresh_script_keeps_nothing():
+    stores = RunStores()
+    stores.keep_roots("src.parquet", {})
+    stores.keep(Path("model.preql"), BaseStateStore())
+    stores.note_script()
+    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
+    assert stores.catch_up(Path("model.preql"), Environment()) is None
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_a_dry_run_reports_a_changed_model_as_still_stale(workspace, directory):
+    model, _ = workspace
+    target = model.parent if directory else model
+    _refresh(target)
+    recorded = target.parent / "recorded.json"
+    (target.parent / "state.json").replace(recorded)
+    text = model.read_text(encoding="utf-8")
+    model.write_text(text.replace("greatest(ts_a, ts_b)", "greatest(ts_b, ts_a)"))
+
+    snapshot = _refresh(target, "--dry-run", "--state-input", str(recorded))
+    for name in ("everything", "only_x"):
+        assert _entry(snapshot, name).stale_reason == "model changed since last build"
+
+
+@pytest.fixture
+def root_reads(monkeypatch, reads) -> list[str]:
+    """``reads``, plus each root a directory probes directly, as ``root:<id>``."""
+    probe = state_pkg.get_concept_max_watermarks
+
+    def counted(ds, refs, executor):
+        reads.append(f"root:{ds.identifier}")
+        return probe(ds, refs, executor)
+
+    monkeypatch.setattr(state_pkg, "get_concept_max_watermarks", counted)
+    return reads
+
+
+MIRRORED = """
+key id int;
+property id.ts datetime;
+property id.mirror_ts datetime;
+
+root datasource source (id, ts)
+grain (id)
+file `src.parquet`;
+
+datasource built (id, ts)
+grain (id)
+file `built.parquet`
+freshness by ts;
+
+root datasource mirror (id, ts: mirror_ts)
+grain (id)
+file `./buil*.parquet`;
+
+datasource downstream (id, mirror_ts)
+grain (id)
+file `downstream.parquet`
+freshness by mirror_ts;
+"""
+
+
+def _write_ts(path: Path, day: int) -> None:
+    path.unlink(missing_ok=True)
+    duckdb.sql(
+        f"COPY (SELECT 1 AS id, TIMESTAMP '2024-01-{day:02}' AS ts) "
+        f"TO '{path.as_posix()}' (FORMAT PARQUET)"
+    )
+
+
+@pytest.fixture
+def mirrored(tmp_path) -> Path:
+    """A root (``mirror``) whose glob covers a target the run builds."""
+    project = tmp_path / "project"
+    project.mkdir()
+    _write_ts(project / "src.parquet", 20)
+    _write_ts(project / "built.parquet", 10)
+    (project / "model.preql").write_text(MIRRORED, encoding="utf-8")
+    _refresh(project)
+    return project
+
+
+def test_a_directory_probes_each_root_once(mirrored, root_reads):
+    root_reads.clear()
+    _refresh(mirrored, exit_code=2)
+    assert sorted(r for r in root_reads if r.startswith("root:")) == [
+        "root:mirror",
+        "root:source",
+    ]
+
+
+def test_a_root_reading_what_was_built_is_probed_again(mirrored, root_reads):
+    _write_ts(mirrored / "src.parquet", 25)
+    root_reads.clear()
+
+    snapshot = _refresh(mirrored)
+    # The source is reused; the mirror covers the rebuilt file, so it is not.
+    assert sorted(r for r in root_reads if r.startswith("root:")) == [
+        "root:mirror",
+        "root:mirror",
+        "root:source",
+    ]
+    downstream = _entry(snapshot, "downstream")
+    assert downstream.status == "stale"
+    assert _values(downstream.expected_watermarks) == ["2024-01-25"]
+
+
+def test_a_directory_failed_build_is_read_again(workspace, reads, monkeypatch):
+    model, files = workspace
+    _refresh(model.parent)
+    _write_source(files["src"], x_day=10, y_day=25)
+    reads.clear()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(Executor, "update_datasource", fail)
+    snapshot = _refresh(model.parent, exit_code=1)
+    # Planned, judged live as the node ran, and read again after it failed.
+    assert reads.count("everything") == 3
+    assert _entry(snapshot, "everything").status == "stale"
+
+
+def test_a_directory_checks_recorded_state_before_reporting_it(workspace, reads):
+    model, _ = workspace
+    _refresh(model.parent)
+    recorded = model.parent.parent / "recorded.json"
+    (model.parent.parent / "state.json").replace(recorded)
+    reads.clear()
+
+    _refresh(model.parent, "--state-input", str(recorded), exit_code=2)
+    assert sorted(reads) == [
+        "everything",
+        "only_x",
+        "roots",
+        "roots where city = 'X'",
+    ]
+
+
+def test_a_directory_keeps_nothing_once_a_refresh_script_runs(
+    workspace, reads, monkeypatch
+):
+    model, files = workspace
+    text = model.read_text(encoding="utf-8")
+    model.write_text(
+        text.replace(
+            "file `" + files["src"].as_posix() + "`;",
+            "file `" + files["src"].as_posix() + "`\n"
+            "freshness by `probe.py`\nrefresh `load.py`;",
+        ),
+        encoding="utf-8",
+    )
+    loaded = {"done": True}
+
+    def run_load(script, cwd=None):
+        _write_source(files["src"], x_day=10, y_day=25)
+        loaded["done"] = True
+
+    monkeypatch.setattr(state_store, "run_freshness_probe", lambda _: loaded["done"])
+    monkeypatch.setattr(state_store, "run_refresh_script", run_load)
+    _refresh(model.parent)
+    loaded["done"] = False
+    reads.clear()
+
+    snapshot = _refresh(model.parent)
+    # Untouched by any build, but the script could have written it.
+    assert reads.count("only_x") == 4
+    assert _values(_entry(snapshot, "everything").observed_watermarks) == ["2024-01-25"]
+
+
+def _store_over_output() -> tuple[Executor, BaseStateStore]:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(ROOT_OVER_OUTPUT)
+    store = BaseStateStore()
+    store.get_stale_assets(executor.environment, executor)
+    return executor, store
+
+
+def test_catching_up_on_a_build_counts_it_as_rebuilt():
+    executor, store = _store_over_output()
+    stores = RunStores()
+    stores.keep(Path("model.preql"), store)
+    stores.note_build("built_table")
+    assert stores.catch_up(Path("model.preql"), executor.environment) is store
+    assert "built" not in store.watermarks
+    assert store._model_refreshed == {"built"}
+
+
+def test_catching_up_on_a_failed_build_reads_it_again():
+    executor, store = _store_over_output()
+    stores = RunStores()
+    stores.keep(Path("model.preql"), store)
+    stores.note_change("built_table")
+    stores.catch_up(Path("model.preql"), executor.environment)
+    assert "built" not in store.watermarks
+    assert not store._model_refreshed
+
+
+def test_a_dry_run_records_nothing():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(ROOT_OVER_OUTPUT)
+    store = BaseStateStore()
+    plan = create_refresh_plan(executor, state_store=store)
+    reading = store.watermarks["built"]
+    with run_stores() as stores:
+        stores.keep_roots("source", {})
+        execute_refresh_plan(executor, plan, dry_run=True, state_store=store)
+        assert stores.root_readings("source", [_root("built_table")]) == {}
+    assert store.watermarks["built"] is reading
+    assert not store._model_refreshed
+
+
+def test_root_readings_are_kept_and_reused_by_address():
+    node = ScriptNode(path=Path("model.preql"))
+    reading = DatasourceWatermark(keys={})
+    roots = {"a": _root("a_table"), "b": _root("b_table")}
+    address_map = {"a": "a_table", "b": "b_table"}
+    with run_stores() as stores:
+        _keep_root_readings(
+            {"a_table": set(), "b_table": set()}, {"a": reading}, address_map
+        )
+        stores.note_build("b_table")
+        plan = {node: {"a_table": {"ts"}, "b_table": {"ts"}}}
+        reused = _reuse_root_readings(
+            plan, {"a_table": ["a"], "b_table": ["b"]}, roots, {"a": True, "b": True}
+        )
+    assert reused == {"a": reading}
+    assert plan == {node: {"b_table": {"ts"}}}
+
+
+def test_root_readings_need_a_refresh():
+    plan = {ScriptNode(path=Path("model.preql")): {"a_table": {"ts"}}}
+    assert _reuse_root_readings(plan, {}, {}, {}) == {}
+    assert plan == {ScriptNode(path=Path("model.preql")): {"a_table": {"ts"}}}

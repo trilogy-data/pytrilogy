@@ -904,13 +904,36 @@ def state_store_factory(factory: StateStoreFactory | None) -> Iterator[None]:
 
 
 class RunStores:
-    """The stores a refresh planned and built through, by script.
+    """The stores a refresh planned through, by script, and what it changed.
 
     The snapshot taken when the run ends picks its script's store up again, so
-    it reads the warehouse only for what the run changed."""
+    it reads the warehouse only for what the run changed. A single file builds
+    through the store it planned with (``take``); a directory builds each
+    address through a store of its own, so the planning store is told what
+    changed afterwards (``catch_up``)."""
 
     def __init__(self) -> None:
         self._stores: dict[Path, StateStore] = {}
+        # root address -> ds_id -> reading, for a directory's root probe.
+        self._roots: dict[str, dict[str, DatasourceWatermark]] = {}
+        self._built: list[str] = []
+        self._changed: list[str] = []
+        # A refresh script ran: it can write anything, so nothing read is kept.
+        self._unknowable = False
+        self._lock = threading.Lock()
+
+    def note_build(self, address: str) -> None:
+        with self._lock:
+            self._built.append(address)
+
+    def note_change(self, address: str) -> None:
+        """Something was written at ``address``, but not a complete build."""
+        with self._lock:
+            self._changed.append(address)
+
+    def note_script(self) -> None:
+        with self._lock:
+            self._unknowable = True
 
     def keep(self, script: Path, store: StateStore) -> None:
         self._stores[script.resolve()] = store
@@ -922,6 +945,36 @@ class RunStores:
         if store is not None:
             store.drop_recorded()
         return store
+
+    def catch_up(self, script: Path, env: Environment) -> StateStore | None:
+        """``take``, then tell the store what the run changed since it read."""
+        store = self.take(script)
+        if store is None or self._unknowable:
+            return None
+        for address in self._changed:
+            store.invalidate_address(env, address)
+        for address in self._built:
+            store.record_build(env, address)
+        return store
+
+    def keep_roots(
+        self, address: str, readings: dict[str, DatasourceWatermark]
+    ) -> None:
+        with self._lock:
+            self._roots[address] = readings
+
+    def root_readings(
+        self, address: str, roots: list[Datasource]
+    ) -> dict[str, DatasourceWatermark] | None:
+        """What was read of the roots at ``address``, unless the run changed
+        something one of them reads."""
+        readings = self._roots.get(address)
+        if readings is None or self._unknowable:
+            return None
+        changed = [*self._built, *self._changed]
+        if any(_reads_from(root, moved) for root in roots for moved in changed):
+            return None
+        return readings
 
 
 # Ambient for the same reason as _ACTIVE_FACTORY.
@@ -1335,8 +1388,9 @@ def _run_one_asset(
 
     For SQL-kind, hides other not-yet-refreshed SQL datasources from the planner
     so generated SQL doesn't read through stale upstream tables. After a
-    successful refresh (real or dry-run), invalidates the store's cache for this
-    physical address so downstream evaluations re-query.
+    successful refresh, records the build so downstream evaluations re-query.
+    A dry run built nothing and records nothing: counted as rebuilt, a changed
+    model would read fresh to everything after it, the snapshot included.
     """
     if on_refresh:
         on_refresh(asset.datasource_id, asset.reason)
@@ -1358,6 +1412,8 @@ def _run_one_asset(
                     f"# refresh script (dry-run): {datasource.refresh_script}",
                 )
             return
+        if (run_stores := get_run_stores()) is not None:
+            run_stores.note_script()
         try:
             run_refresh_script(
                 datasource.refresh_script,
@@ -1402,11 +1458,17 @@ def _run_one_asset(
         except Exception as e:
             # What a failed build left behind is unknown.
             store.invalidate_address(executor.environment, datasource.safe_address)
+            if not dry_run and (run_stores := get_run_stores()) is not None:
+                run_stores.note_change(datasource.safe_address)
             raise RefreshAssetError(asset.datasource_id, asset.reason, e) from e
         if on_refresh_query and sql is not None:
             on_refresh_query(asset.datasource_id, sql)
+    if dry_run:
+        return
     # Invalidate so any downstream re-eval queries the post-refresh state.
     store.record_build(executor.environment, datasource.safe_address)
+    if (run_stores := get_run_stores()) is not None:
+        run_stores.note_build(datasource.safe_address)
 
 
 def execute_refresh_plan(
