@@ -491,7 +491,10 @@ def test_a_bridge_through_a_derived_connector_keeps_its_rows():
             [(1,)],
         ),
         ("where order_id is null select count(customer_id) as n;", [(1,)]),
-        ("where bal > 150 and order_id is null select count(customer_id) as n;", [(1,)]),
+        (
+            "where bal > 150 and order_id is null select count(customer_id) as n;",
+            [(1,)],
+        ),
         ("where order_id is null select customer_id, bal;", [(2, Decimal("300.0"))]),
     ],
 )
