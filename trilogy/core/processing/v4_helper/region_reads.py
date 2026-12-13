@@ -150,16 +150,6 @@ def keyless(address: str, keyspace: Keyspace) -> bool:
     return not keyspace.keys_by_address.get(address)
 
 
-def fed_gate(
-    address: str, region: Region, keyspace: Keyspace, environment: BuildEnvironment
-) -> bool:
-    """A keyless value the region's rows feed (`avg(bal) by *` over the
-    customers, the ones with no order included)."""
-    return keyless(address, keyspace) and aggregates_over_region(
-        (address,), region, keyspace, environment
-    )
-
-
 def restated_over_region(
     address: str,
     region: Region,
