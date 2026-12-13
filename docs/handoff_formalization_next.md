@@ -1083,16 +1083,29 @@ question of whether the inner select alone is right: run it bare.
     Still wrong on both, open: 10735 (a hidden column splitting a window's
     projection), 83855, 137479, 124972 (a summary raise in the inner select)
     and about 25 more seeds in the sweep's `still_bad` list.
-  - Accepted extra joins (0.3.576): 9 seeds in `accepted_regressions.json`,
-    one join each, no extra scans. The 84 accepted before the host cost
-    nothing now.
-    - 39726 is required: the host keeps a padded superset row whose atom
-      holds, which main dropped (wrong on a `city = 'A'` variant), so the
-      output aggregate's read off the host stays.
-    - 8 (35056, 35098, 134195, 141517, 143848, 161086, 162979, 175297) read an
-      output window off the host in its own CTE and join it back at the
-      output grain. Open: a window over the host's rows at the output grain
-      could rank in the host read, but folding it unsoundly broke ~43 seeds.
+  - Accepted extra joins (0.3.578): 1 seed in `accepted_regressions.json`
+    (162979, one join, no extra scan). The 9 listed at 0.3.576 were not one
+    cause and none needed its join:
+    - 134195, 161086: the test that a WHERE aggregate holds a row per joined
+      row re-derived "determined by" from `keys`; it now reads the FD closure
+      (strict over one side's rows, joined over padded rows: 3180).
+    - 35056, 35098, 141517, 175297: a group of the host's rows did not carry
+      the shown columns its grain fixes, so FINAL paired the host back on.
+      The host is no longer a providing sibling of a group of its own rows.
+    - 39726, 143848: FINAL read those columns off the host; a group of the
+      host's rows is now demanded for them (`_held_off_joined_rows`). 39726
+      was listed as required; it answers right at main's cost.
+    - 162979 (open): a WHERE aggregate keyed by a hidden column is grouped
+      off the host in its own CTE and joined back; main used a HAVING.
+  - The host and the padded layer are named by `GroupBucket.joined_rows`
+    (`JoinedRows`), never by their id strings. Rules the host made dead were
+    removed (FINAL's `_unapplied_at_final`, `_grouped_off_host`,
+    `_host_columns_off_own_rows`; `_on_kept_side`; the ranked-union and
+    coarser-barrier exceptions; the semi-join pushdown change). The fixture
+    suites, not a sample sweep, decide whether a rule is dead: the bridge
+    rule in `row_identity` and the `padded` argument of
+    `_aggregate_axis_members` read as dead on 15,000 sampled queries and
+    are needed (shape tests 97-100, 107).
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`

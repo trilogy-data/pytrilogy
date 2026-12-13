@@ -4041,13 +4041,13 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     and widening grouped readers to the host's columns. The widening read a
     column across a padded join as if the join key fixed it (10958) and
     mutated shared group nodes into keyless joins (25757).
-  - Cost: over the queries right on both, 44,982 take fewer joins and 18
-    (9 seeds) more, none more scans; net -63,342 joins, -55,282 CTEs and -21
-    scans over the whole range, no summary read lost. The 9 costlier seeds
-    are in `local_scripts/oracle_sweep/accepted_regressions.json`: 39726
-    needs its read (the host keeps a padded superset row main dropped, which
-    is wrong on a `city = 'A'` variant); 8 read an output window off the host
-    in its own CTE and join it back at the output grain (open).
+  - Cost (0.3.578, against main at 0.3.577 over seeds 0-180,000): 166
+    queries fixed, none broken; 60,726 queries take fewer joins and 2 (one
+    seed, 162979) more, none more scans; net -95,873 joins, -74,853 CTEs
+    and -21 scans, no summary read lost. 162979 is in
+    `local_scripts/oracle_sweep/accepted_regressions.json` (a WHERE
+    aggregate keyed by a hidden column, grouped off the host and joined
+    back; open).
 
 - **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
   every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept
