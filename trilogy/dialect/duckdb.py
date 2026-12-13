@@ -317,6 +317,18 @@ LOAD shellfs FROM query_farm;
 """
 
 
+def telemetry_launch_prefix() -> str:
+    """The shell words, as a SQL literal's body, that put the telemetry launcher
+    in front of a script while a run is traced. The shell expands them to
+    nothing otherwise, so an untraced run launches the script as before. The
+    script is appended, then a closing brace."""
+    from trilogy.telemetry import launch
+    from trilogy.telemetry.sources import SPOOL_ENV
+
+    words = shlex.join([sys.executable, "-I", "-S", launch.__file__])
+    return f"${{{SPOOL_ENV}:+{words} ".replace("'", "''")
+
+
 def get_python_datasource_setup_sql(
     enabled: bool,
     is_windows: bool = False,
@@ -394,7 +406,7 @@ SELECT r.* FROM __build b, read_arrow(getvariable('__trilogy_uv_temp_dir') || md
 LOAD arrow;
 SET VARIABLE __trilogy_uv_temp_dir = '{err_dir}';
 CREATE OR REPLACE MACRO uv_run(script, args := '') AS TABLE
-    SELECT * FROM read_arrow(CASE WHEN suffix(script, '.py') THEN 'uv run --no-project --quiet ' ELSE '' END || script || ' ' || args || ' 2>''' || getvariable('__trilogy_uv_temp_dir') || md5(script || args) || '.err'' |');
+    SELECT * FROM read_arrow('{telemetry_launch_prefix()}' || script || '}} ' || CASE WHEN suffix(script, '.py') THEN 'uv run --no-project --quiet ' ELSE '' END || script || ' ' || args || ' 2>''' || getvariable('__trilogy_uv_temp_dir') || md5(script || args) || '.err'' |');
 """
 
 
@@ -591,6 +603,8 @@ _PIPE_FAILURE = re.compile(r"Pipe process exited abnormally code=(-?\d+): (.*?) 
 _PIPE_SCRIPT = re.compile(
     r'duckdb_uv "[^"]*" "[^"]*" "([^"]*)"|--quiet (\S+)|^(?!uv |call )(\S+) .*2>'
 )
+# the telemetry launcher's words (telemetry_launch_prefix), unexpanded
+_PIPE_LAUNCH = re.compile(r"^\$\{\w+:\+[^}]*\} ")
 _PIPE_STDERR = re.compile(r"""["']([^"']+\.err)["']""")
 
 
@@ -622,7 +636,7 @@ def python_datasource_failure(error: Exception) -> PythonDatasourceError | None:
     failure = _PIPE_FAILURE.search(str(error))
     if failure is None:
         return None
-    command = failure.group(2)
+    command = _PIPE_LAUNCH.sub("", failure.group(2))
     script = _PIPE_SCRIPT.search(command)
     sidecar = _PIPE_STDERR.search(command)
     stderr = ""

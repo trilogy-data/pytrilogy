@@ -21,6 +21,8 @@ from typing import Any
 SPOOL_ENV = "TRILOGY_TELEMETRY_SPOOL"
 # "type" keeps an error's exception name only: its text can carry data
 ERRORS_ENV = "TRILOGY_TELEMETRY_ERRORS"
+# set by the launcher (trilogy.telemetry.launch) so its record and this one merge
+RUN_ENV = "TRILOGY_TELEMETRY_RUN"
 RECORD_VERSION = 1
 MAX_ERROR_LENGTH = 2000
 
@@ -43,6 +45,7 @@ def run_record(
         "script": sys.argv[0],
         "source": report.source,
         "pid": os.getpid(),
+        "run": os.environ.get(RUN_ENV),
         "start_ns": start_ns,
         "end_ns": end_ns,
         "rows": report.rows,

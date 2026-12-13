@@ -1,6 +1,8 @@
-"""Script datasources report their own runs: a source built on ``trilogy.io``
-leaves one record per run in a spool directory named in the environment, and
-each record becomes a span under the query that ran the script.
+"""Script datasources report their runs: the launcher in front of every
+script (``trilogy.telemetry.launch``) and, when the script is built on
+``trilogy.io``, the script itself each leave a record in a spool directory
+named in the environment. The two records of one run share a run id and merge;
+each run becomes a span under the query that ran the script.
 
 The environment is the only channel that reaches a script the engine itself
 spawns, and it is process-wide, so the query is matched rather than known:
@@ -23,9 +25,11 @@ from trilogy.telemetry.model import (
     LOCATION,
     OPERATION,
     ROWS_OUT,
+    SOURCE_EXIT_CODE,
     SOURCE_NAME,
     SOURCE_PID,
     SOURCE_SCRIPT,
+    SOURCE_STARTUP_NS,
     ErrorDetail,
     Location,
     Operation,
@@ -82,10 +86,26 @@ def source_span(
     span.set(SOURCE_NAME, name)
     span.set(SOURCE_PID, _int(record.get("pid")))
     span.set(ROWS_OUT, _int(record.get("rows")))
+    span.set(SOURCE_STARTUP_NS, _int(record.get("startup_ns")))
+    span.set(SOURCE_EXIT_CODE, _int(record.get("exit_code")))
     error = _error(record, errors)
     span.status = Status.ERROR if error else Status.OK
     span.status_message = error
     return span
+
+
+def _launched(launch: dict[str, Any], own: dict[str, Any] | None) -> dict[str, Any]:
+    """One run: launch to exit from the launcher, the rest from the script."""
+    code = _int(launch.get("exit_code"))
+    merged = {**(own or {}), **launch}
+    if own is None:
+        merged["error"] = f"exit code {code}" if code else None
+        return merged
+    own_start, start = _int(own.get("start_ns")), _int(launch.get("start_ns"))
+    if own_start is not None and start is not None:
+        merged["startup_ns"] = max(own_start - start, 0)
+    merged["error"] = own.get("error") or (f"exit code {code}" if code else None)
+    return merged
 
 
 def _read(path: Path) -> dict[str, Any] | None:
@@ -110,6 +130,9 @@ class SourceSpool:
         os.environ[ERRORS_ENV] = errors.value
         self._queries: deque[tuple[Span, str]] = deque(maxlen=WATCHED_QUERIES)
         self._lock = threading.Lock()
+        # a script's own records, waiting on the launcher's record of their run
+        self._waiting: dict[str, dict[str, Any]] = {}
+        self._draining = False
 
     def watch(self, query: Span, sql: str) -> None:
         """Remember a query a script's run may turn out to belong to."""
@@ -117,12 +140,31 @@ class SourceSpool:
             self._queries.append((query, sql))
 
     def records(self) -> list[dict[str, Any]]:
-        """Every run reported since the last call, oldest first."""
+        """Every run reported since the last call, oldest first. A script's
+        own record waits for its launcher's, which lands when the script exits,
+        so a run that is still going is reported once, whole."""
         found = [_read(path) for path in sorted(self.directory.glob("*.json"))]
-        return sorted(
-            (r for r in found if r is not None),
-            key=lambda r: _int(r.get("start_ns")) or 0,
-        )
+        launches: list[dict[str, Any]] = []
+        runs: list[dict[str, Any]] = []
+        for record in (r for r in found if r is not None):
+            run = _text(record.get("run"))
+            if record.get("launcher") is True:
+                launches.append(record)
+            elif run is None:
+                runs.append(record)
+            else:
+                self._waiting[run] = record
+        for launch in launches:
+            own = self._waiting.pop(_text(launch.get("run")) or "", None)
+            runs.append(_launched(launch, own))
+        if self._draining:
+            runs.extend(self._waiting.values())
+            self._waiting.clear()
+        return sorted(runs, key=lambda r: _int(r.get("start_ns")) or 0)
+
+    def drain(self) -> None:
+        """From now on, report a script's own record without its launcher's."""
+        self._draining = True
 
     def query_of(self, record: dict[str, Any]) -> Span | None:
         """The latest query that names the script, preferring one that was
