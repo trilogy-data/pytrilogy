@@ -14,6 +14,8 @@ import pytest
 from click.testing import CliRunner
 
 from trilogy import Dialects
+from trilogy.core.enums import AddressType
+from trilogy.core.models.datasource import Address, Datasource
 from trilogy.execution.state import (
     BaseStateStore,
     RefreshAssetError,
@@ -22,6 +24,7 @@ from trilogy.execution.state import (
     execute_refresh_plan,
     state_store,
 )
+from trilogy.execution.state.state_store import _reads_from
 from trilogy.scripts.trilogy import cli
 
 MODEL = """
@@ -230,10 +233,54 @@ def test_building_what_a_root_reads_drops_the_roots_reading():
     store.get_stale_assets(executor.environment, executor)
     assert {"source", "reread"} <= set(store.watermarks)
 
-    store.invalidate_address(executor.environment, "built_table")
-    assert list(store.watermarks) == ["source"]
+    store.record_build(executor.environment, "built_table")
+    assert not store.watermarks
     assert not store.concept_max_watermarks
     assert store._model_refreshed == {"built"}
+
+
+def test_only_what_was_built_counts_as_rebuilt():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(ROOT_OVER_OUTPUT)
+    store = BaseStateStore()
+    plan = create_refresh_plan(executor, state_store=store)
+    assert [a.datasource_id for a in plan.refresh_assets] == ["built"]
+    execute_refresh_plan(executor, plan, state_store=store)
+    assert store._model_refreshed == {"built"}
+
+
+def _root(address: Address | str) -> Datasource:
+    return Datasource(name="root", columns=[], address=address, is_root=True)
+
+
+@pytest.mark.parametrize(
+    "address, built, reads",
+    [
+        ("orders", "orders", True),
+        ('"Orders"', "orders", True),
+        ("analytics.orders", "orders", True),
+        ("orders", "orders_archive", False),
+        (
+            Address(location="./data/*.parquet", type=AddressType.PARQUET),
+            "data/x.parquet",
+            True,
+        ),
+        (
+            Address(location="data/y.parquet", type=AddressType.PARQUET),
+            "data/x.parquet",
+            False,
+        ),
+        (
+            Address(location="SELECT * FROM ignored", type=AddressType.QUERY),
+            "orders",
+            True,
+        ),
+        (Address(location="load.py", type=AddressType.PYTHON_SCRIPT), "orders", True),
+        (Address(location="load.sql", type=AddressType.SQL), "orders", True),
+    ],
+)
+def test_what_a_root_reads(address, built, reads):
+    assert _reads_from(_root(address), built) is reads
 
 
 def test_a_failed_build_is_read_again(monkeypatch):

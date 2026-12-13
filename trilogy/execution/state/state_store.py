@@ -1,5 +1,6 @@
+import posixpath
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -9,7 +10,7 @@ from typing import Protocol, runtime_checkable
 
 from trilogy import Executor
 from trilogy.constants import logger
-from trilogy.core.enums import Purpose
+from trilogy.core.enums import AddressType, Purpose
 from trilogy.core.models.datasource import (
     Address,
     Datasource,
@@ -73,19 +74,35 @@ TABLE_NOT_FOUND_REASON = "table not found"
 UNBUILT_REASONS = frozenset({FILE_NOT_FOUND_REASON, TABLE_NOT_FOUND_REASON})
 
 
-def _reads_from(root: Datasource, address: str) -> bool:
-    """Whether building ``address`` can change what ``root`` holds: they are the
-    same location, the root's pattern covers it, or its query names it. What a
-    program reads is unknowable, so one is taken as independent."""
-    if root.safe_address == address:
+def _normalized_location(location: str) -> str:
+    """One spelling per location: no quotes, one case, one path form. Matching
+    too much only costs a re-read; too little keeps a reading that moved."""
+    location = location.replace("\\", "/").replace('"', "").replace("`", "")
+    location = location.strip().lower()
+    return posixpath.normpath(location) if "/" in location else location
+
+
+def _same_location(built: str, location: str) -> bool:
+    """Equal, a covering glob, or one a schema-qualified form of the other."""
+    if built == location or fnmatch(built, location):
         return True
+    shorter, longer = sorted((built, location), key=len)
+    return "/" not in longer and longer.endswith(f".{shorter}")
+
+
+def _reads_from(root: Datasource, address: str) -> bool:
+    """Whether building ``address`` can change what ``root`` holds. A query, a
+    program or a SQL file reads what it likes, unseen: it is taken to read
+    everything. A table or data file reads its own location(s) only."""
+    built = _normalized_location(address)
     if not isinstance(root.address, Address):
-        return False
-    if root.address.is_query:
-        return address in root.address.location
+        return _same_location(built, _normalized_location(root.address))
+    kind = root.address.type
+    if root.address.is_query or kind.is_program or kind == AddressType.SQL:
+        return True
     return any(
-        address == location or ("*" in location and fnmatch(address, location))
-        for location in (root.address.location, *root.address.additional_locations)
+        _same_location(built, _normalized_location(location))
+        for location in root.address.all_locations
     )
 
 
@@ -106,9 +123,9 @@ class StateStore(Protocol):
 
     def invalidate(self, ds_id: str) -> None: ...
 
-    def invalidate_address(
-        self, env: Environment, address: str, built: bool = True
-    ) -> None: ...
+    def invalidate_address(self, env: Environment, address: str) -> None: ...
+
+    def record_build(self, env: Environment, address: str) -> None: ...
 
     def drop_recorded(self) -> None: ...
 
@@ -230,11 +247,21 @@ class BaseStateStore:
                     for other, key in self._declarations.items()
                     if key == declaration
                 }
-            for spelling in spellings:
-                self.watermarks.pop(spelling, None)
-                self.partitions.pop(spelling, None)
-                self._model_refreshed.add(spelling)
+            self._forget(spellings)
+            self._mark_rebuilt(spellings)
             self._drop_root_expectations()
+
+    def _forget(self, ds_ids: Iterable[str]) -> None:
+        """Under the lock: drop what was read of each datasource."""
+        for ds_id in ds_ids:
+            self.watermarks.pop(ds_id, None)
+            self.partitions.pop(ds_id, None)
+
+    def _mark_rebuilt(self, ds_ids: Iterable[str]) -> None:
+        """Under the lock: these were just built to their current definition,
+        so a recorded model fingerprint no longer describes them. The only
+        writer of ``_model_refreshed``."""
+        self._model_refreshed.update(ds_ids)
 
     def _drop_root_expectations(self) -> None:
         """Under the lock: forget everything computed from the roots, the
@@ -293,50 +320,42 @@ class BaseStateStore:
         """Forget every observation handed to this store rather than read by it.
         Nothing here; a seeded store overrides it."""
 
-    def invalidate_address(
-        self, env: Environment, address: str, built: bool = True
-    ) -> None:
-        """Drop cached watermarks and probe memo for every datasource at a
-        physical address.
+    def invalidate_address(self, env: Environment, address: str) -> None:
+        """What is at a physical address changed: read it again.
 
-        Called after a refresh completes so downstream evaluations re-query
-        against the post-refresh state. Multiple datasources may share an
-        address (root + non-root pointing at the same table); they all share
-        the underlying data so all entries must be evicted.
+        Every datasource at the address shares its data (root + non-root may
+        point at one table), so all are dropped, as is any root that reads it
+        (``_reads_from``). Expectations come from the roots alone, so they
+        survive unless such a root exists: a build must not cost re-asking them.
 
-        Expectations come from the roots alone, so they survive unless a root
-        reads from the address: a build must not cost re-asking them.
-
-        ``built=False`` is a build that failed: what the address holds has to be
-        read again, but it was not brought up to the current definition.
+        Not a build: a failed one ends here too. ``record_build`` is the one
+        that counts the address as rebuilt to its current definition.
         """
-        affected_ids: list[str] = []
-        rebuilt_ids: set[str] = set()
-        affected_probes: set[str] = set()
-        root_moved = False
-        for ds in env.datasources.values():
-            if ds.safe_address == address:
-                rebuilt_ids.add(ds.identifier)
-            if ds.is_root and _reads_from(ds, address):
-                root_moved = True
-            elif ds.safe_address != address:
-                continue
-            affected_ids.append(ds.identifier)
-            if ds.freshness_probe:
-                affected_probes.add(ds.freshness_probe)
+        self._invalidate(env, address)
+
+    def record_build(self, env: Environment, address: str) -> None:
+        """A build at ``address`` succeeded: invalidate it, and count what is
+        there as rebuilt to its current definition."""
+        built = self._invalidate(env, address)
         with self._lock:
-            for ds_id in affected_ids:
-                self.watermarks.pop(ds_id, None)
-                self.partitions.pop(ds_id, None)
-                # A root reading the address moved, but was not rebuilt.
-                if built and ds_id in rebuilt_ids:
-                    self._model_refreshed.add(ds_id)
-            for probe in affected_probes:
+            self._mark_rebuilt(built)
+
+    def _invalidate(self, env: Environment, address: str) -> set[str]:
+        """Invalidate ``address``; the datasources located at it."""
+        datasources = list(env.datasources.values())
+        at_address = [ds for ds in datasources if ds.safe_address == address]
+        readers = [ds for ds in datasources if ds.is_root and _reads_from(ds, address)]
+        moved = at_address + readers
+        probes = {ds.freshness_probe for ds in moved if ds.freshness_probe}
+        with self._lock:
+            self._forget(ds.identifier for ds in moved)
+            for probe in probes:
                 self._probe_results.pop(probe, None)
             # Rebuilt from what is held: a target's keys may only exist now.
             self.concept_max_watermarks.clear()
-            if root_moved:
+            if readers:
                 self._drop_root_expectations()
+        return {ds.identifier for ds in at_address}
 
     def recorded_model_fingerprint(
         self, env: Environment, ds: Datasource
@@ -1347,7 +1366,7 @@ def _run_one_asset(
         except Exception as e:
             raise RefreshAssetError(asset.datasource_id, asset.reason, e) from e
         # Invalidate before the post-refresh re-probe so the probe reads fresh.
-        store.invalidate_address(executor.environment, datasource.safe_address)
+        store.record_build(executor.environment, datasource.safe_address)
         if datasource.freshness_probe and not store.run_freshness_probe_cached(
             datasource.freshness_probe
         ):
@@ -1382,14 +1401,12 @@ def _run_one_asset(
             )
         except Exception as e:
             # What a failed build left behind is unknown.
-            store.invalidate_address(
-                executor.environment, datasource.safe_address, built=False
-            )
+            store.invalidate_address(executor.environment, datasource.safe_address)
             raise RefreshAssetError(asset.datasource_id, asset.reason, e) from e
         if on_refresh_query and sql is not None:
             on_refresh_query(asset.datasource_id, sql)
     # Invalidate so any downstream re-eval queries the post-refresh state.
-    store.invalidate_address(executor.environment, datasource.safe_address)
+    store.record_build(executor.environment, datasource.safe_address)
 
 
 def execute_refresh_plan(
