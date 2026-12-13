@@ -23,6 +23,7 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildParenthetical,
     BuildRowsetItem,
+    handle_content,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import (
@@ -185,8 +186,8 @@ def _concept_coverage_addresses(
         and (
             concept.is_aggregate
             or (
-                isinstance(concept.lineage, BuildRowsetItem)
-                and concept.lineage.content.is_aggregate
+                (content := handle_content(concept)) is not None
+                and content.is_aggregate
             )
         )
         and concept.grain
@@ -1404,8 +1405,8 @@ def _handle_contents(source: QueryDatasource) -> set[str]:
     return {
         address
         for c in source.output_concepts
-        if c.address in declared and isinstance(c.lineage, BuildRowsetItem)
-        for address in c.lineage.content.all_spellings
+        if c.address in declared and (content := handle_content(c)) is not None
+        for address in content.all_spellings
     }
 
 

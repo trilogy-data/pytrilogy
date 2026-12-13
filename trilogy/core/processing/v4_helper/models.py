@@ -212,6 +212,8 @@ class GroupAttrs(_HeldKeys):
     derivation: Derivation | None = None
     grain_components: frozenset[str] = frozenset()
     label: str = ""
+    # See `GroupBucket.boundary`.
+    boundary: str | None = None
     primary_members: tuple[str, ...] = ()
     # See `GroupBucket.carried_spans`.
     carried_spans: tuple[str, ...] = ()
@@ -299,6 +301,7 @@ class GroupAttrs(_HeldKeys):
             derivation=bucket.derivation,
             grain_components=bucket.grain_components,
             label=bucket.label,
+            boundary=bucket.boundary,
             primary_members=tuple(bucket.primary_members),
             carried_spans=tuple(bucket.carried_spans),
             member_depths=dict(bucket.member_depths),
@@ -362,7 +365,8 @@ class ConceptAttrs:
     # mode, which `partition_aggregates` splits buckets on (one CTE cannot
     # carry both a flat GROUP BY and a GROUP BY ROLLUP).
     grouping_mode: AggregateGroupingMode | None = None
-    rowset_name: str | None = None
+    # the rowset boundary this node is planned inside (`_node_boundary`)
+    boundary: str | None = None
     aggregate_input_grain: frozenset[str] = frozenset()
     # True for a COUNT whose argument's value IS the key carrying the
     # aggregate's residual input grain (count of a key, or of a FILTER over a
@@ -523,6 +527,8 @@ class GroupBucket(_HeldKeys):
     # split, which can land two co-grain buckets with disjoint upstream
     # sources. Empty string for rules that don't need it.
     discriminator: str = ""
+    # The rowset a ROWSET bucket is the boundary of; None for any other.
+    boundary: str | None = None
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()
     # Rowsets an aggregate's arguments read from: the rows it is computed over.

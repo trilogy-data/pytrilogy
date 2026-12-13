@@ -880,7 +880,7 @@ def _ranked_pairs(
     return sorted(direct or keyed or pairs, key=lambda p: p[1].address)
 
 
-def _body_minted(concept: BuildConcept, rowset_name: str) -> bool:
+def body_minted(concept: BuildConcept, rowset_name: str) -> bool:
     return concept.name.startswith(rowset_alias_prefix(rowset_name))
 
 
@@ -959,7 +959,7 @@ def _joinable_rowset_outputs(
             isinstance(lineage, BuildRowsetItem)
             and isinstance(lineage.content, BuildConcept)
             and not _crossjoinable(lineage.content)
-            and not _body_minted(_alias_source(lineage.content), lineage.rowset.name)
+            and not body_minted(_alias_source(lineage.content), lineage.rowset.name)
         ):
             out.setdefault(lineage.rowset.name, []).append((concept, lineage.content))
     return out

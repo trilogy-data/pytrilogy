@@ -338,6 +338,7 @@ def _own_bucket(
         grain_components=frozenset(),
         label=label,
         discriminator=f"{rowset[0].discriminator}:{extent}" if rowset else extent,
+        boundary=rowset[0].boundary if rowset else None,
         extent_spans=region.spans,
         null_member_spans=null_members,
         reason=RootReason.REGION,
@@ -664,6 +665,7 @@ def split_carried_only_row_streams(
                 discriminator=(
                     f"{bucket.discriminator}:reads:{'|'.join(sorted(region.spans))}"
                 ),
+                boundary=bucket.boundary,
             )
             for idx in carried_only:
                 addr = bucket.primary_members[idx]

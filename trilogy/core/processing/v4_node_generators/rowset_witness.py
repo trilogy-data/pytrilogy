@@ -80,11 +80,11 @@ def rowset_witnesses(
     """Every rowset the plan reads a handle of, as a source of the plan."""
     lineages: dict[str, BuildRowsetLineage] = {}
     for attrs in concept_attrs.values():
-        if attrs.rowset_name is None or attrs.rowset_name in lineages:
+        if attrs.boundary is None or attrs.boundary in lineages:
             continue
         concept = environment.concepts.get(attrs.address)
         if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-            lineages[attrs.rowset_name] = concept.lineage.rowset
+            lineages[attrs.boundary] = concept.lineage.rowset
     out: list[RowsetWitness] = []
     for name in sorted(lineages):
         witness = history.read_rowset_witness(name)

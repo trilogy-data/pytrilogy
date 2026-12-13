@@ -40,7 +40,9 @@ from trilogy.core.models.build import (
     BuildRowsetLineage,
     BuildSubselectComparison,
     BuildWhereClause,
+    body_address,
     get_concept_arguments,
+    handle_content,
     is_grouping_identity,
     rollup_reaggregate,
     rowset_of,
@@ -633,14 +635,7 @@ def _rowset_row_identity(
     by_body: dict[str, BuildConcept] = {}
     for address in sorted(rowset.derived_concepts):
         member = environment.concepts.get(address)
-        if member is not None and isinstance(member.lineage, BuildRowsetItem):
-            content = member.lineage.content
-            body = (
-                content.lineage.concept_arguments[0].address
-                if isinstance(content.lineage, BuildFunction)
-                and content.lineage.operator == FunctionType.ALIAS
-                else content.address
-            )
+        if member is not None and (body := body_address(member)) is not None:
             by_body.setdefault(body, member)
     out: list[BuildConcept] = []
     for comp in sorted(rowset.select.grain.components):
@@ -710,7 +705,7 @@ def _walk_scoped_aggregate_grain_inputs(
         # it) is read at its rowset's identity, as a bare one is
         out: list[BuildConcept] = []
         for c in inputs:
-            if isinstance(c.lineage, BuildRowsetItem):
+            if rowset_of(c) is not None:
                 out.extend(
                     _walk_scoped_aggregate_grain_inputs(aggregate, c, environment)
                 )
@@ -895,9 +890,7 @@ def _aggregate_relation_members(
         else []
     )
     candidates |= {arg.address for arg in read}
-    own_anchor_args = {
-        arg.address for arg in read if not isinstance(arg.lineage, BuildRowsetItem)
-    }
+    own_anchor_args = {arg.address for arg in read if rowset_of(arg) is None}
     row_identity = _row_identity_components(concept, environment)
     return frozenset(
         addr
@@ -1309,7 +1302,7 @@ def _unsourced_relation_mates(
         mate = _own_concept(address, environment)
         if (
             mate is None
-            or not isinstance(mate.lineage, BuildRowsetItem)
+            or rowset_of(mate) is None
             or address in demanded
             or (authored is not None and address in authored)
         ):
@@ -1335,7 +1328,7 @@ def _unsourced_relation_mates(
             member_anchor = subset_map.get(member)
             if (
                 member_anchor is not None
-                and not isinstance(member_concept.lineage, BuildRowsetItem)
+                and rowset_of(member_concept) is None
                 and anchor_rowset_counts.get(
                     environment.rowset_of(member_anchor) or "", 0
                 )
@@ -1940,6 +1933,39 @@ def _grain_off_its_readers(
     return grain - readers if readers else grain
 
 
+def _node_boundary(concept: BuildConcept, environment: BuildEnvironment) -> str | None:
+    """The rowset boundary a concept node is planned inside: a handle's own
+    rowset, and the two non-handles only a boundary can compute.
+
+    Every handle of one rowset shares a row population (the rowset is one
+    sub-query, planned in full by `gen_rowset`), so the rowset grouping rule
+    buckets them into one boundary group, multiselect (merge/align) rowsets
+    included: their arms and any cross-arm HAVING resolve inside
+    `resolve_rowset`, and a per-grain split would leave FINAL unable to
+    source the rest. A demanded multiselect/union OUTPUT (the ORDER BY carry
+    of a union column the select groups away) has no source of its own but
+    the boundary wrapping it. A presence probe over a ROWSET member is
+    computed inside the member's boundary, before the merge reads the member
+    as the fused coalesce (never NULL)."""
+    if (name := rowset_of(concept)) is not None:
+        return name
+    if concept.derivation in (Derivation.TVF_UNION, Derivation.MULTISELECT):
+        return next(
+            (
+                name
+                for handle in environment.concepts.values()
+                if (content := handle_content(handle)) is not None
+                and content.address == concept.address
+                and (name := rowset_of(handle)) is not None
+            ),
+            None,
+        )
+    if is_presence_probe(concept.address):
+        member = probe_member_address(concept.address, environment)
+        return environment.rowset_of(member) if member else None
+    return None
+
+
 def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     """Walk lineage from a concept toward its roots, under a fixed label.
 
@@ -1990,40 +2016,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         grouping_mode = (
             grouping.mode if grouping is not None else AggregateGroupingMode.STANDARD
         )
-    # Rowset identity: every handle of one rowset shares a row population (the
-    # rowset is one sub-query, planned in full by `gen_rowset`), so the rowset
-    # grouping rule buckets them into a single boundary group by name. This
-    # holds for multiselect (merge/align) rowsets too: the arms and any
-    # cross-arm HAVING are resolved inside `resolve_rowset`, so the outer
-    # boundary must NOT fragment per-grain (each boundary would expose only a
-    # subset of handles, and the FINAL merge could not source the rest).
-    rowset_name = rowset_of(concept)
-    if rowset_name is None and concept.derivation in (
-        Derivation.TVF_UNION,
-        Derivation.MULTISELECT,
-    ):
-        # A demanded multiselect/union OUTPUT itself (`local._combined_sort_k`,
-        # e.g. the ORDER-BY carry of a union column the select groups away)
-        # has no independent source: only the boundary wrapping the multiselect
-        # can produce it. Tag it with that rowset so it buckets into the
-        # boundary and `resolve_rowset` exposes it as a demanded content.
-        for handle_concept in environment.concepts.values():
-            hlineage = handle_concept.lineage
-            if (
-                isinstance(hlineage, BuildRowsetItem)
-                and hlineage.content.address == concept.address
-            ):
-                rowset_name = hlineage.rowset.name
-                break
-    elif rowset_name is None and is_presence_probe(concept.address):
-        # A presence probe over a ROWSET member has no datasource to pin to:
-        # its value must be computed INSIDE the member's rowset boundary,
-        # pre-merge (post-merge the member reads as the fused group coalesce,
-        # never NULL). Tag it with the member's rowset so the rowset grouping
-        # rule buckets it into that boundary and `resolve_rowset` discharges it
-        # as an obligation output.
-        member = probe_member_address(concept.address, environment)
-        rowset_name = environment.rowset_of(member) if member else None
+    boundary = _node_boundary(concept, environment)
     is_rename = (
         isinstance(concept.lineage, BuildFunction)
         and concept.lineage.operator == FunctionType.ALIAS
@@ -2102,7 +2095,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         depth_label=classify_depth(concept, eff_label, root_like),
         grain_components=out_grain,
         grouping_mode=grouping_mode,
-        rowset_name=rowset_name,
+        boundary=boundary,
         aggregate_input_grain=aggregate_input_grain,
         aggregate_distinct_rewritable=(
             bool(aggregate_input_grain)
@@ -2512,7 +2505,7 @@ def _constraint_crosses_rowset(
     boundary."""
     return (
         attrs[dst].derivation == Derivation.ROWSET
-        and attrs[src].rowset_name != attrs[dst].rowset_name
+        and attrs[src].boundary != attrs[dst].boundary
     )
 
 
@@ -2655,7 +2648,7 @@ def _lineage_leaves(concepts: list[BuildConcept]) -> list[BuildConcept]:
         if concept.address in seen:
             continue
         seen.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem) or concept.lineage is None:
+        if concept.lineage is None or rowset_of(concept) is not None:
             leaves.append(concept)
             continue
         stack.extend(concept.lineage.concept_arguments)
@@ -2681,7 +2674,7 @@ def _add_rowset_handle_relations(
         ]
     )
     rowsets = {rowset_of(c) for c in _lineage_leaves(mandatory_list)} - {None}
-    if not rowsets or all(isinstance(c.lineage, BuildRowsetItem) for c in leaves):
+    if not rowsets or all(rowset_of(c) is not None for c in leaves):
         return
     statement = _statement_scoped_relation_members(environment)
     for canonical, members in sorted(environment.scoped_join_key_groups.items()):

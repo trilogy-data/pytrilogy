@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from trilogy.constants import MagicConstants, logger
 from trilogy.core import graph as nx
-from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
@@ -57,11 +57,11 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    BuildRowsetItem,
     BuildWhereClause,
     LooseBuildConceptList,
     generate_concept_name,
     get_concept_arguments,
+    handle_content,
     rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
@@ -83,7 +83,10 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
 )
-from trilogy.core.processing.discovery_utility import raise_if_disconnected_for
+from trilogy.core.processing.discovery_utility import (
+    body_minted,
+    raise_if_disconnected_for,
+)
 from trilogy.core.processing.grain_utility import non_null_proofs
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
@@ -480,7 +483,7 @@ def _lineage_existence_arg_groups(
         if concept is None or concept.address in visited:
             continue
         visited.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem):
+        if rowset_of(concept) is not None:
             continue
         if isinstance(concept.lineage, BuildFilterItem):
             out.extend(concept.lineage.where.existence_arguments or ())
@@ -3020,11 +3023,10 @@ def _mangled_rowset_content_addresses(environment: BuildEnvironment) -> set[str]
         *environment.concepts.values(),
         *environment.alias_origin_lookup.values(),
     ]:
-        lineage = concept.lineage
-        if isinstance(lineage, BuildRowsetItem) and lineage.content.name.startswith(
-            rowset_alias_prefix(lineage.rowset.name)
-        ):
-            out.add(lineage.content.address)
+        content = handle_content(concept)
+        name = rowset_of(concept)
+        if content is not None and name is not None and body_minted(content, name):
+            out.add(content.address)
     return out
 
 
@@ -3938,9 +3940,7 @@ def _raise_if_rowset_islanded(
     if len(row_bearing) < 2:
         return
     if not any(
-        isinstance(o.lineage, BuildRowsetItem)
-        for p in row_bearing
-        for o in p.output_concepts
+        rowset_of(o) is not None for p in row_bearing for o in p.output_concepts
     ):
         return
     mangled_contents = _mangled_rowset_content_addresses(environment)

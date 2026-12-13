@@ -4,7 +4,7 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildRowsetItem,
+    handle_content,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -37,9 +37,8 @@ def _aggregate_inputs(concept: BuildConcept) -> list[BuildConcept]:
     """The concepts an aggregate column reads, unwrapping rowset items. A rowset
     concept over `sum(x)` reports ROWSET derivation and wraps the real aggregate."""
     lineage = concept.lineage
-    if isinstance(lineage, BuildRowsetItem):
-        content = lineage.content
-        if isinstance(content, BuildConcept) and content.address != concept.address:
+    if (content := handle_content(concept)) is not None:
+        if content.address != concept.address:
             return _aggregate_inputs(content)
         return []
     if isinstance(lineage, BuildAggregateWrapper):
