@@ -597,6 +597,12 @@ FOUND_SEEDS: list[int] = [
     174572,
     177619,
     178242,
+    # 0.3.576: a window over the joined rows groups away a rowset key with no
+    # key of its own; a WHERE gate stands in for a rowset only grouped by its
+    # join keys
+    16403,
+    76455,
+    135559,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
