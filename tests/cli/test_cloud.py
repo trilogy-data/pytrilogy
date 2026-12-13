@@ -5304,6 +5304,42 @@ schedule = "0 0 7 * * *"
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
 
+    def test_a_schedule_split_across_two_crons_is_deleted_once(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """Superseded for both groups, so each used to delete it, and the
+        second delete's 404 ended the sync with schedules still unmade."""
+        root = self._repo(
+            tmp_path,
+            """
+[cloud]
+
+[[cloud.job]]
+key = "refresh"
+name = "space-refresh"
+entrypoint = "refresh.preql"
+operation = "refresh"
+schedule = "0 0 6 * * *"
+
+[[cloud.job]]
+key = "publish"
+name = "space-publish"
+entrypoint = "publish.preql"
+operation = "run"
+schedule = "0 0 7 * * *"
+""",
+        )
+        shared = _schedule_payload(
+            "shared", "0 0 5 * * *", job_names=["space-refresh", "space-publish"]
+        )
+        shared["job_ids"] = ["job-refresh", "job-publish"]
+        self._seed(logged_in, schedules=[shared])
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/schedules"
+        assert len(logged_in.requests_for("DELETE", f"{path}/sched-1")) == 1
+        assert len(logged_in.requests_for("POST", path)) == 2
+
     def test_another_groups_schedule_is_left_alone(
         self, logged_in, run_cloud, tmp_path
     ):

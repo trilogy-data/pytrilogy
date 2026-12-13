@@ -4078,11 +4078,19 @@ def _sync_tree(
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
     removed: set[str] = set()
+    removed_lock = threading.Lock()
 
     def reconcile(group: tuple[tuple[Path, str | None], list[Job]]) -> None:
         (config_path, cron), jobs = group
         _reconcile_schedule(
-            client, org, jobs, cron, schedules, declared_by_toml[config_path], removed
+            client,
+            org,
+            jobs,
+            cron,
+            schedules,
+            declared_by_toml[config_path],
+            removed,
+            removed_lock,
         )
 
     for _ in _concurrently(reconcile, list(groups.items())):
@@ -4618,6 +4626,7 @@ def _reconcile_schedule(
     schedules: Sequence[ScheduleExt],
     owned: Sequence[Job],
     removed: set[str],
+    removed_lock: threading.Lock,
 ) -> None:
     """Bring one group's schedule in line with what its config declares.
 
@@ -4641,8 +4650,8 @@ def _reconcile_schedule(
     does not churn `next_run_at`.
 
     *schedules* is the org's list, fetched once by the caller. *removed* is
-    shared by the groups of one sync: a row whose jobs now span two crons is
-    superseded for both, and is deleted once.
+    shared by the groups of one sync, which run at once: a row whose jobs now
+    span two crons is superseded for both, and is deleted once.
     """
     ids = {job.id for job in jobs}
     names = {job.name for job in jobs}
@@ -4663,9 +4672,10 @@ def _reconcile_schedule(
         )
 
     def remove(schedule: ScheduleExt) -> bool:
-        if schedule.id in removed:
-            return False
-        removed.add(schedule.id)
+        with removed_lock:
+            if schedule.id in removed:
+                return False
+            removed.add(schedule.id)
         client.delete(f"/orgs/{org}/schedules/{schedule.id}")
         return True
 
