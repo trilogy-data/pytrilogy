@@ -233,6 +233,7 @@ def test_building_what_a_root_reads_drops_the_roots_reading():
     store.invalidate_address(executor.environment, "built_table")
     assert list(store.watermarks) == ["source"]
     assert not store.concept_max_watermarks
+    assert store._model_refreshed == {"built"}
 
 
 def test_a_failed_build_is_read_again(monkeypatch):

@@ -311,9 +311,12 @@ class BaseStateStore:
         read again, but it was not brought up to the current definition.
         """
         affected_ids: list[str] = []
+        rebuilt_ids: set[str] = set()
         affected_probes: set[str] = set()
         root_moved = False
         for ds in env.datasources.values():
+            if ds.safe_address == address:
+                rebuilt_ids.add(ds.identifier)
             if ds.is_root and _reads_from(ds, address):
                 root_moved = True
             elif ds.safe_address != address:
@@ -325,7 +328,8 @@ class BaseStateStore:
             for ds_id in affected_ids:
                 self.watermarks.pop(ds_id, None)
                 self.partitions.pop(ds_id, None)
-                if built:
+                # A root reading the address moved, but was not rebuilt.
+                if built and ds_id in rebuilt_ids:
                     self._model_refreshed.add(ds_id)
             for probe in affected_probes:
                 self._probe_results.pop(probe, None)
