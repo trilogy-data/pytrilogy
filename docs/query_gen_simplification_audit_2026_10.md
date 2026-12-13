@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -8102,6 +8102,101 @@ election, not the padded fallback.
        generators).
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
+
+118. **A decision census over the whole suite; seam 117's caution
+     withdrawn (measured).**
+     - **The run.** Seam 93's plugin on `main` at `fe0b5e5`, the whole
+       suite (62,102 passed; the 17 failures are the credential-bound
+       BigQuery, Snowflake and GCS tests), with `-p sqlcap` beside it so the
+       same run is the gate's base capture.
+
+       | finding | sites |
+       |---|---|
+       | `CONSTANT` | 722 |
+       | `DEAD ARM` | 626 (32 with an arm of three lines or more) |
+       | `UNREACHED` | 116 |
+       | `FIXED` | 14 |
+       | `RESTATED` | 677 |
+
+     - **Seam 117's caution does not reproduce.** `region_domains` is
+       rewritten and counted (953,990 operand evaluations over the suite,
+       30 reported sites; `region_reads` 107,184, `extent_ownership`
+       79,643), on a run of one file and on the whole suite alike. Its
+       verdicts stand.
+     - **Reading it.** Of the 116 unreached operands, 57 are the fallback of
+       an `x or default`. The 32 dead arms of three lines or more, and the
+       unreached `if` tests, were read one by one for whether construction
+       rules the arm out. Many are guards that raise a planner-bug error, and
+       two are `TYPE_CHECKING` imports. Two are ruled out by construction and
+       deleted (seam 119), and one is seam 117's lead (seam 120). These are
+       kept, each for a named reason:
+       - `_null_holds_at_final`'s superset-side tail is pinned by oracle
+         seeds past the suite's range (54051, 20230).
+       - `_island_type`'s outer arm, `_mark_present`'s UNION arm and
+         `_capped`'s second round are rules for a shape the suite does not
+         draw; without them the failure is wrong rows.
+       - `gen_select_merge_node`'s bare-coalescing-axis decline (never taken
+         in 100,544 calls) is a veto: without it one member's table would be
+         projected as the axis.
+       - `create_select_node_candidate`'s all-constant arm (211,293 calls) is
+         fallback sourcing, as seam 93 found.
+       - `_active_parent_ctes`' source-map fallback and `seed_ctes`' last
+         loop are optimizer fallbacks that never rescue.
+
+119. **Two arms construction rules out (landed).**
+     - **The bridge's datasource gap-fill** (`_datasource_nodes_for_bridge`,
+       with `_bridge_has_non_basic_merge`). It re-registered a datasource
+       node present in the bridge graph but missing from its `.datasources`
+       map. In 95,095 checks every node was already registered, and
+       construction says why:
+       - every way a node enters the reference graph registers it in the
+         same step (`env_processor`, the graph's own upgrade path);
+       - every way one leaves drops both (`remove_node`,
+         `remove_reference_nodes`, `subgraph`, `copy`);
+       - the bridge's own additions are concept nodes and edges from
+         registered scans.
+
+       `_concept_has_non_basic_merge_origin` keeps its other reader (the
+       local concept walk).
+     - **`_merge_condition_routing`'s tail.** It returned the WHERE as a
+       parent's own, INNER-joined, when a parent applied it exactly but some
+       atom applied nowhere (`remaining is not None`). A parent whose
+       `preexisting_conditions` equals the WHERE holds every one of its
+       atoms (`_node_condition_atoms`), so `remaining` is `None` there: the
+       loop could not return.
+
+120. **A strategy node's parents are `QueryDatasource`s (landed; seam 117's
+     lead).** `StrategyNode.resolve` returns a `QueryDatasource`, so what a
+     merge, a group or a projection resolves its parents to is one, never a
+     bare `BuildDatasource` (a scan's table is a leaf of the scan's own
+     datasource). Seam 117 measured the cost of saying so as twelve
+     signatures, for one arm. Typing it lets the merge drop every arm for the
+     other kind:
+     - `_row_reads`' aggregate arm (unreached over the suite);
+     - the `isinstance` tests in `_limited`, the duplicate fold's hidden
+       columns, `_group_decision`'s grouping-set pass-through, both
+       drop-the-merge short-circuits and the merge's rollup carry;
+     - the same tests in `StrategyNode._resolve` and `GroupNode._resolve`.
+
+     The readers that take a merge's parents beside other sources
+     (`get_node_joins`, `narrow_join_types`, the grain rules,
+     `resolve_concept_map`, ...) take a `Sequence` of either kind. They walk
+     down to a scan's table, so they keep both arms.
+
+121. **One owner for a conjunction's atoms and for a key's lookup grain
+     (landed; twins).** Seam 106's AST scan covered the planner, so it did
+     not match the optimizer and the models:
+     - `atom_contract.and_atoms` and `execute._and_atoms` were the same
+       recursion, and `predicate_pushdown` spelled it a third time through
+       `BuildConditional.decompose`. Each is that method or the atom
+       itself, so `models.build.and_atoms` says it once and all three read
+       it. `address_inputs._and_atoms` also opens parentheses, and
+       `having_normalization`'s reads the authored tree; both stay.
+     - `existence_having_fold._keyed_on` and
+       `reuse_parent_lookup._unique_on` (a CTE with one row per value of a
+       key) are `optimizations.utils.keyed_on`.
+
+     **Gate**: GATE_PLACEHOLDER
 
 ## Gate used
 
