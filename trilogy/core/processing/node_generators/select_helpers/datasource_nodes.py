@@ -7,6 +7,8 @@ from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.graph_models import (
     ReferenceGraph,
     datasource_has_filter_sensitive_aggregate,
+    is_concept_node,
+    node_address,
 )
 from trilogy.core.models.build import (
     BoolExpr,
@@ -59,10 +61,6 @@ class SourceNodeCandidate:
     force_group: bool
     group_source_count: int
     conditions_deferred: bool
-
-
-def extract_address(node: str) -> str:
-    return node.split("~")[1].split("@")[0]
 
 
 def finalize_select_node(
@@ -139,8 +137,8 @@ def subgraph_concepts(
     for c in unique(list(requested), "address"):
         by_canonical[c.canonical_address].append(c)
     out: list[BuildConcept] = []
-    for node in (n for n in subgraph if n.startswith("c~")):
-        winner = environment.canonical_concepts[extract_address(node)]
+    for node in (n for n in subgraph if is_concept_node(n)):
+        winner = environment.canonical_concepts[node_address(node)]
         out.extend(by_canonical.get(winner.canonical_address) or [winner])
     return unique(out, "address")
 

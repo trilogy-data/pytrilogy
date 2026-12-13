@@ -48,7 +48,6 @@ from trilogy.core.processing.functional_dependency import (
 )
 from trilogy.core.processing.utility import walk_lineage
 
-from .concept_graph import condition_stage_of_label
 from .constants import (
     GROUPING_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
@@ -167,9 +166,7 @@ def _d1_calc_subgraph(
         if n not in pristine
         and _constrains_scanned_output(concept_graph, concept_edges, concept_attrs, n)
     ]
-    stage_of = {
-        n: condition_stage_of_label(concept_attrs[n].label) for n in d1_subgraph
-    }
+    stage_of = {n: concept_attrs[n].condition_stage for n in d1_subgraph}
     roots_by_stage: dict[int | None, list[set[str]]] = {}
     for stage in {stage_of[n] for n in (*pristine, *cycle_only)}:
         # Each semijoin set is its own discovery; other pristine calcs share

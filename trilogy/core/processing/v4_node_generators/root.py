@@ -12,8 +12,9 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import (
     and_optional,
-    combine_condition_atoms,
     decompose_condition,
+    split_where,
+    where_of,
 )
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
@@ -188,14 +189,12 @@ def _staged_precondition_clauses(
     stage_index = hosting_stage_index(staged_conditions, row_args)
     if not stage_index:
         return []
-    combined = combine_condition_atoms(
-        [
-            atom
-            for clause in staged_conditions[:stage_index]
-            for atom in decompose_condition(clause.conditional)
-        ]
+    prior = where_of(
+        atom
+        for clause in staged_conditions[:stage_index]
+        for atom in decompose_condition(clause.conditional)
     )
-    return [BuildWhereClause(conditional=combined)] if combined is not None else []
+    return [prior] if prior is not None else []
 
 
 def _inheritable_atoms(
@@ -229,10 +228,8 @@ def _inheritable_atoms(
         if not has_existence_args(atom)
         and all(arg.address in available for arg in atom.row_arguments)
     ]
-    if not keep:
-        return []
-    combined = combine_condition_atoms(keep)
-    return [BuildWhereClause(conditional=combined)] if combined is not None else []
+    clause = where_of(keep)
+    return [clause] if clause is not None else []
 
 
 def _resolve_root_condition_sources(
@@ -397,26 +394,10 @@ def _resolve_row_arg_source(
     )
 
 
-def _where_clause(atoms: list[BoolExpr]) -> BuildWhereClause | None:
-    combined = combine_condition_atoms(atoms)
-    return BuildWhereClause(conditional=combined) if combined is not None else None
-
-
-def _split_aggregate_gates(
-    conditions: BuildWhereClause | None,
-) -> tuple[BuildWhereClause | None, BuildWhereClause | None]:
-    """(row atoms, cross-row gates): an atom with an aggregate-derived argument
-    needs a feeder merge; the rest can ride the row scan itself."""
-    if conditions is None:
-        return None, None
-    row_atoms: list[BoolExpr] = []
-    gates: list[BoolExpr] = []
-    for atom in decompose_condition(conditions.conditional):
-        if any(arg.derivation == Derivation.AGGREGATE for arg in atom.row_arguments):
-            gates.append(atom)
-        else:
-            row_atoms.append(atom)
-    return _where_clause(row_atoms), _where_clause(gates)
+def _aggregate_gate(atom: BoolExpr) -> bool:
+    """A cross-row gate: an atom with an aggregate-derived argument needs a
+    feeder merge; the rest can ride the row scan itself."""
+    return any(arg.derivation == Derivation.AGGREGATE for arg in atom.row_arguments)
 
 
 def _conjoin(
@@ -490,7 +471,7 @@ def gen_root(
         # is then widened by the gates' keys alone: judged on the mixed clause,
         # the widening declines and the gate feeder, planned with no row
         # correlation, has nothing to join back on.
-        row_atoms, gates = _split_aggregate_gates(row_conditions)
+        row_atoms, gates = split_where(row_conditions, _aggregate_gate)
         node = None
         scanned: BuildWhereClause | None = None
         if row_atoms is not None and gates is not None:

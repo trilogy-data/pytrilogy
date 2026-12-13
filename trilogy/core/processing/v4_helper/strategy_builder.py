@@ -79,12 +79,12 @@ from trilogy.core.processing.aggregate_rollup import (
 )
 from trilogy.core.processing.condition_utility import (
     args_holding_on_absent,
-    combine_condition_atoms,
     condition_implies,
     decompose_condition,
     gather_non_null_proofs,
     membership_set_addresses,
     non_null_proofs,
+    where_of,
 )
 from trilogy.core.processing.discovery_utility import (
     at_own_grain,
@@ -100,6 +100,7 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
     strict_fd_determines_all,
 )
+from trilogy.core.processing.grain_utility import grain_claim_unheld
 from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
 )
@@ -131,7 +132,6 @@ from trilogy.utility import UniqueList, assume_unique, unique
 from .concept_graph import (
     _function_of,
     _relation_mates,
-    _scope_and_phase,
     _statement_scoped_relation_members,
     renamed_coalescing_relation,
     through_renames,
@@ -406,16 +406,6 @@ def _projection_over(
     )
     widen_projection(projected, concepts)
     return projected
-
-
-def _wrap_atoms(atoms: list[BoolExpr]) -> BuildWhereClause | None:
-    """AND-combine a list of condition atoms into a single BuildWhereClause."""
-    if not atoms:
-        return None
-    combined = combine_condition_atoms(atoms)
-    if combined is None:
-        return None
-    return BuildWhereClause(conditional=combined)
 
 
 def _root_atoms_satisfiable_from(
@@ -741,9 +731,17 @@ def _node_existence_arg_groups(node: StrategyNode) -> list[tuple[BuildConcept, .
     )
 
 
-def _iter_strategy_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
-    """`root` and every node above it, each visited once. Lazy, so an `any()`
-    over it stops at the first match instead of walking the whole tree."""
+def _parents(node: StrategyNode) -> list[StrategyNode]:
+    return node.parents
+
+
+def _iter_strategy_nodes(
+    root: StrategyNode,
+    parents_of: Callable[[StrategyNode], list[StrategyNode]] = _parents,
+) -> Iterator[StrategyNode]:
+    """`root` and every node above it through `parents_of`, each visited once.
+    Lazy, so an `any()` over it stops at the first match instead of walking
+    the whole tree."""
     seen: set[int] = set()
     stack = [root]
     while stack:
@@ -752,7 +750,7 @@ def _iter_strategy_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
             continue
         seen.add(id(node))
         yield node
-        stack.extend(node.parents)
+        stack.extend(parents_of(node))
 
 
 def _strategy_nodes(root: StrategyNode) -> list[StrategyNode]:
@@ -1030,16 +1028,12 @@ class _PlannedReads:
                 environment=self.environment,
                 graph=self.g,
                 history=self.history,
-                conditions=_wrap_atoms(group.condition_atoms),
+                conditions=where_of(group.condition_atoms),
                 arm_local=arm_local,
             )
         )
 
     def regroups(self, outputs: list[BuildConcept], gids: list[str]) -> bool:
-        from trilogy.core.processing.v4_node_generators.basic import (  # cycle
-            grain_claim_unheld,
-        )
-
         if len(gids) != 1:
             return False
         environment = self.environment
@@ -1467,7 +1461,7 @@ def _drops_relation_side(
     side's rows."""
     if (
         attrs[pgid].derivation != Derivation.ROWSET
-        or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
+        or not attrs[other_pgid].is_condition
     ):
         return False
     names = environment.rowsets_of(c.address for c in node.output_concepts)
@@ -1621,7 +1615,7 @@ def _parent_nodes_for(
         # asked for, so a slice of just the asked-for columns is the parent's
         # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
         # binders, not join paths).
-        conditions = _wrap_atoms(attrs[pgid].condition_atoms)
+        conditions = where_of(attrs[pgid].condition_atoms)
         preexisting = asked.preexisting if asked else None
         # a slice is the parent's rows narrowed, so it is sourced under the
         # parent's own scope (under the consumer's, a span a region domain owns
@@ -3541,21 +3535,6 @@ def _subtree_restrictions(node: StrategyNode) -> tuple[list[BoolExpr], bool]:
     return conditions, opaque
 
 
-def _iter_row_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
-    """`root` and every node its rows come from: a membership's set feeders are
-    read by subselect, so a filter under one restricts the set, not these rows
-    (`Filters.set_gate_restricts_no_row`)."""
-    seen: set[int] = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        yield node
-        stack.extend(_row_source_parents(node))
-
-
 def _restrictions_survive(node: StrategyNode, siblings: list[StrategyNode]) -> bool:
     """Every row restriction `node` applies, a sibling applies too, so
     dropping it from the merge removes no rows."""
@@ -3564,10 +3543,12 @@ def _restrictions_survive(node: StrategyNode, siblings: list[StrategyNode]) -> b
         return False
     if not conditions:
         return True
+    # a filter under a set feeder restricts the set, not the sibling's rows
+    # (`Filters.set_gate_restricts_no_row`)
     sibling_conditions = [
         current.conditions
         for sibling in siblings
-        for current in _iter_row_nodes(sibling)
+        for current in _iter_strategy_nodes(sibling, _row_source_parents)
         if current.conditions is not None
     ]
     return all(
@@ -4329,10 +4310,7 @@ def _gate_sides(
 
 def _gates_alone(group: GroupAttrs) -> bool:
     """A WHERE aggregate's own group: its rows are every row's groups."""
-    return (
-        _scope_and_phase(group.label)[1] == "condition"
-        and group.derivation in GROUPING_DERIVATIONS
-    )
+    return group.is_condition and group.derivation in GROUPING_DERIVATIONS
 
 
 def _row_grain(concepts: Iterable[BuildConcept]) -> frozenset[str]:
@@ -6871,7 +6849,7 @@ def _group_applies_conditions(
     best redundant; for a ROLLUP contributor it is destructive: the feeder
     re-join pairs on grouping keys the ROLLUP NULLs at subtotal rows, so the
     subtotal/total rows drop."""
-    held = _wrap_atoms(
+    held = where_of(
         _atoms_at(attrs, gid)
         + accumulated_atoms_above(group_graph, attrs, gid)
         + _atoms_of_groups_aggregated(group_graph, attrs, gid, environment)
@@ -7116,7 +7094,7 @@ def _resourced_root_contributor(
         )
         request = RootRequest(
             frozenset(c.address for c in projected),
-            _wrap_atoms(satisfiable),
+            where_of(satisfiable),
             environment.span_scope,
             preexisting=root_request.preexisting,
         )
@@ -7525,7 +7503,7 @@ def _gate_key_row_stream(
     Else the scan holding a property key the sides' grain determines
     (`count_distinct(tag) by tree_form` beside rows keyed by `species`)."""
     hosts = sorted(
-        (attrs[gid].derivation != Derivation.BASIC, gid.startswith("grp:[@"), gid)
+        (attrs[gid].derivation != Derivation.BASIC, attrs[gid].is_condition, gid)
         for gid in candidates
         if attrs[gid].derivation in (Derivation.BASIC, Derivation.ROOT)
         and address in attrs[gid].output_concepts
@@ -7651,7 +7629,7 @@ def _assemble_final_node(
     # A cross-arm post-merge filter (e.g. `cnt_00 <= cnt_99`) that no pre-final
     # group could host was deferred onto FINAL by `_inject_conditions`; apply it
     # as a WHERE over the assembled merge, where both columns coexist.
-    final_conditions = _wrap_atoms(attrs[FINAL_NODE_ID].condition_atoms)
+    final_conditions = where_of(attrs[FINAL_NODE_ID].condition_atoms)
     final_contract = _required_final_contract(attrs)
     mandatory_addresses = {c.address for c in mandatory_list}
     # Row-args a FINAL-deferred filter needs that aren't user outputs (a global
@@ -8154,7 +8132,7 @@ def _assemble_final_node(
     # merge must know them so its join typing never null-extends the branch
     # that carries one; a row-preserving join there resurrects rows the
     # request WHERE rejected.
-    applied_atoms = _wrap_atoms(
+    applied_atoms = where_of(
         [atom for group in attrs.values() for atom in group.condition_atoms]
     )
     merged = MergeNode(
@@ -8542,8 +8520,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         return None
     primary_addrs = set(a.primary_members)
     outputs, atoms = _group_outputs_and_atoms(attrs, gid, outputs, environment)
-    injected = _wrap_atoms(atoms)
-    preexisting = _wrap_atoms(accumulated_atoms_above(group_graph, attrs, gid))
+    injected = where_of(atoms)
+    preexisting = where_of(accumulated_atoms_above(group_graph, attrs, gid))
     needed = _group_needed(
         group_graph, group_edges, attrs, gid, outputs, injected, environment
     ) | {c.address for c in ctx.passthroughs.get(gid, ())}
@@ -8615,7 +8593,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         # knows a grouping parent's atoms as FINAL's does
         # (`Filters.window_reads_gated_rows`).
         keyspace = environment.span_scope.keyspace
-        applied_atoms = _wrap_atoms(
+        applied_atoms = where_of(
             [
                 atom
                 for parent in parent_builds
@@ -9070,7 +9048,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         built,
         feeder_cache,
         preferred=existence_predecessors(group_graph, group_edges, gid),
-        select_phase=_scope_and_phase(a.label)[1] == "blank",
+        select_phase=not a.is_condition,
     )
     return node
 
@@ -9300,7 +9278,7 @@ def _group_demand(
     outputs = _concepts_at(environment, _select_addresses(attrs[gid]))
     outputs, atoms = _group_outputs_and_atoms(attrs, gid, outputs, environment)
     return _group_needed(
-        group_graph, group_edges, attrs, gid, outputs, _wrap_atoms(atoms), environment
+        group_graph, group_edges, attrs, gid, outputs, where_of(atoms), environment
     )
 
 

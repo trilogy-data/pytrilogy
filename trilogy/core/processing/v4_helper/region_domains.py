@@ -29,7 +29,6 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 
-from .concept_graph import _scope_and_phase
 from .condition_placement import ConditionPlacement, PlacementReason
 from .constants import (
     FINAL_NODE_ID,
@@ -44,6 +43,7 @@ from .extent_ownership import (
     takes_a_value_on_padding,
 )
 from .keyspace import lineage_reads
+from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
 from .projection import reads_a_rollup
 from .region_reads import (
@@ -144,13 +144,9 @@ def _scope_members(
 ) -> Iterator[str]:
     """Primary members of `derivations` buckets in `label` (`exact`) or in any
     phase of its scope."""
-    scope = _scope_and_phase(label)[0]
+    scope = label_scope(label)
     for bucket in buckets.values():
-        in_scope = (
-            bucket.label == label
-            if exact
-            else _scope_and_phase(bucket.label)[0] == scope
-        )
+        in_scope = bucket.label == label if exact else bucket.scope == scope
         if in_scope and bucket.derivation in derivations:
             yield from bucket.primary_members
 
@@ -239,7 +235,7 @@ def _counted(
         label in (None, a.label)
         and a.derivation == Derivation.AGGREGATE
         and not a.existence_only
-        and _scope_and_phase(a.label)[1] != "condition"
+        and not a.is_condition
         and aggregates_over_region((a.address,), region, keyspace, environment)
         for a in concept_attrs.values()
     )
@@ -588,7 +584,7 @@ def carry_region_spans(
     for bucket in domains:
         region = keyspace.region_of(bucket.extent_spans)
         assert region is not None, bucket.extent_spans
-        scope = _scope_and_phase(bucket.label)[0]
+        scope = bucket.scope
         solid = [
             b
             for b in buckets.values()
@@ -602,7 +598,7 @@ def carry_region_spans(
         for scan in buckets.values():
             if (
                 scan.reason is not RootReason.CONDITION
-                or _scope_and_phase(scan.label)[0] != scope
+                or scan.scope != scope
                 or all(keyspace.carried_on(m, region) for m in scan.primary_members)
             ):
                 continue
@@ -754,14 +750,14 @@ def feed_region_domains_to_present_scalars(
             continue
         region = keyspace.region_of(domain.extent_spans)
         assert region is not None, domain.extent_spans
-        scope = _scope_and_phase(domain.label)[0]
+        scope = domain.scope
         # a row stream that must never see an extension row (`solid_groups`)
         # keeps every aggregate it reads solid too
         solid = solid_groups(group_graph, attrs, region, keyspace, environment)
         for gid, a in attrs.items():
             if (
                 a.derivation in ROW_STREAM_DERIVATIONS
-                and _scope_and_phase(a.label)[0] == scope
+                and a.scope == scope
                 and a.primary_members
             ):
                 if not _reads_region_domain(
@@ -814,7 +810,7 @@ def _counts_the_domain(
     if (
         a.derivation != Derivation.AGGREGATE
         or a.label == domain.label
-        or _scope_and_phase(a.label)[0] != _scope_and_phase(domain.label)[0]
+        or a.scope != domain.scope
         or not a.grain_components <= {ALL_ROWS_ADDRESS}
         or not aggregates_over_region(a.primary_members, region, keyspace, environment)
     ):
@@ -904,7 +900,7 @@ def _detach_solid_roots(
     """Replace the solid roots `gid` reads with the domain, keeping one that
     supplies a read the domain does not hold: a condition phase's private scan
     holds columns the domain, taken from the row stream, never saw."""
-    scope = _scope_and_phase(domain.label)[0]
+    scope = domain.scope
     reads = frozenset().union(
         *(lineage_reads(m, environment) for m in attrs[gid].primary_members)
     )
@@ -912,7 +908,7 @@ def _detach_solid_roots(
         if (
             attrs[pred].derivation == Derivation.ROOT
             and not attrs[pred].extent_spans
-            and _scope_and_phase(attrs[pred].label)[0] == scope
+            and attrs[pred].scope == scope
             and edge_kind(group_edges, pred, gid) == EdgeKind.LINEAGE
             and reads & set(attrs[pred].members) <= set(domain.primary_members)
         ):

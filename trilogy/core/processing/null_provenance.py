@@ -26,6 +26,7 @@ from trilogy.core.models.execute import (
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,
+    equivalent_addresses,
     joined_right_ids,
     left_deep_joins,
 )
@@ -167,11 +168,7 @@ def _optional_leaf_addresses(datasource: BuildDatasource) -> set[str]:
     """What a table's own `?` bindings let it hold no member of. A column
     nullable only because its concept declares NULL names a member on every
     row, so it weakens no claim."""
-    out: set[str] = set()
-    for concept in datasource.optional_concepts:
-        out.add(concept.address)
-        out.update(concept.pseudonyms)
-    return out
+    return equivalent_addresses(datasource.optional_concepts)
 
 
 def _no_leaf_addresses(datasource: BuildDatasource) -> set[str]:

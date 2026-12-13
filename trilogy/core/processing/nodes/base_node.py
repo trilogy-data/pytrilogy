@@ -321,9 +321,9 @@ def nullability_aliases(concept: BuildConcept) -> set[str]:
     """Every address a concept's nullability can arrive under: its own, its
     pseudonyms and, for a rowset handle, the body content it wraps (a handle
     is a new address over that content)."""
-    aliases = {concept.address, *concept.pseudonyms}
+    aliases = concept.equivalent_addresses
     if (content := handle_content(concept)) is not None:
-        aliases.update((content.address, *content.pseudonyms))
+        aliases |= content.equivalent_addresses
     return aliases
 
 
@@ -334,8 +334,7 @@ def _visible_addresses(
     canonical: set[str] = set()
     for parent in parents:
         for output in parent.usable_outputs:
-            addresses.add(output.address)
-            addresses.update(output.pseudonyms)
+            addresses.update(output.equivalent_addresses)
             canonical.add(output.canonical_address)
     return addresses, canonical
 

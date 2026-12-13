@@ -265,6 +265,16 @@ def base_datasource(
     return None
 
 
+def datasource_providing(
+    cte: CTE, addresses: set[str]
+) -> BuildDatasource | QueryDatasource | None:
+    """The first datasource of `cte`'s source that outputs every address."""
+    for ds in cte.source.datasources:
+        if addresses <= {c.address for c in ds.output_concepts}:
+            return ds
+    return None
+
+
 def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
     """Render ``cte`` against a throwaway dialect and return the per-parent map
     of addresses it actually consumed. The renderer follows alias/lineage

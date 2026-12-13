@@ -12,10 +12,9 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import (
     and_optional,
-    combine_condition_atoms,
-    decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    split_where,
 )
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode
@@ -38,21 +37,7 @@ def has_existence_args(atom: BoolExpr) -> bool:
 def split_existence_atoms(
     conditions: BuildWhereClause | None,
 ) -> tuple[BuildWhereClause | None, BuildWhereClause | None]:
-    if conditions is None:
-        return None, None
-    row_atoms: list[BoolExpr] = []
-    existence_atoms: list[BoolExpr] = []
-    for atom in decompose_condition(conditions.conditional):
-        if has_existence_args(atom):
-            existence_atoms.append(atom)
-        else:
-            row_atoms.append(atom)
-    return _where_of(row_atoms), _where_of(existence_atoms)
-
-
-def _where_of(atoms: list[BoolExpr]) -> BuildWhereClause | None:
-    combined = combine_condition_atoms(atoms)
-    return BuildWhereClause(conditional=combined) if combined is not None else None
+    return split_where(conditions, has_existence_args)
 
 
 def condition_row_args(conditions: BuildWhereClause | None) -> UniqueList[BuildConcept]:

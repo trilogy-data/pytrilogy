@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
@@ -997,12 +997,30 @@ def combine_condition_atoms(
     return result
 
 
+def where_of(atoms: Iterable[BoolExpr]) -> BuildWhereClause | None:
+    """AND-combine condition atoms into one where clause (None if empty)."""
+    combined = combine_condition_atoms(list(atoms))
+    return BuildWhereClause(conditional=combined) if combined is not None else None
+
+
 def combine_where_clauses(
     clauses: list[BuildWhereClause],
 ) -> BuildWhereClause | None:
     """AND-combine whole where clauses into one (None if empty)."""
-    combined = combine_condition_atoms([clause.conditional for clause in clauses])
-    return BuildWhereClause(conditional=combined) if combined is not None else None
+    return where_of(clause.conditional for clause in clauses)
+
+
+def split_where(
+    conditions: BuildWhereClause | None, matches: Callable[[BoolExpr], bool]
+) -> tuple[BuildWhereClause | None, BuildWhereClause | None]:
+    """(the atoms `matches` rejects, the ones it accepts), each as a clause."""
+    if conditions is None:
+        return None, None
+    atoms = decompose_condition(conditions.conditional)
+    return (
+        where_of(a for a in atoms if not matches(a)),
+        where_of(a for a in atoms if matches(a)),
+    )
 
 
 def merge_conditions_and_dedup(
@@ -1755,20 +1773,24 @@ def side_padding_proofs(atom: BoolExpr, columns: set[str]) -> list[set[str]]:
             address
             for address in proof
             if address in columns
-            or (address in concepts and _derives_from(concepts[address], columns))
+            or (address in concepts and lineage_reads_any([concepts[address]], columns))
         }
         for proof in padding_disjuncts(atom)
     ]
 
 
-def _derives_from(concept: BuildConcept, columns: set[str]) -> bool:
+def lineage_reads_any(
+    starts: Iterable[BuildConcept], addresses: Collection[str]
+) -> bool:
+    """Whether one of `starts`, or a concept their lineage reads, is in
+    `addresses`."""
     seen: set[str] = set()
-    stack = list(concept.lineage.concept_arguments) if concept.lineage else []
+    stack = list(starts)
     while stack:
         current = stack.pop()
-        if current.address in columns:
+        if current.address in addresses:
             return True
-        if current.address in seen or not current.lineage:
+        if current.address in seen or current.lineage is None:
             continue
         seen.add(current.address)
         stack.extend(current.lineage.concept_arguments)

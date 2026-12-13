@@ -4,11 +4,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from trilogy.core import graph as nx
-
+from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
@@ -90,8 +87,6 @@ def get_disconnected_components(
     concept_map: dict[str, set[BuildConcept]],
 ) -> tuple[int, list]:
     """Find if any of the datasources are not linked"""
-    from trilogy.core import graph as nx
-
     graph = nx.Graph()
     all_concepts = set()
     for datasource, concepts in concept_map.items():
@@ -410,19 +405,6 @@ def applied_atoms(source: BuildDatasource | QueryDatasource) -> list[BoolExpr]:
     ]
 
 
-def nullable_addresses_with_pseudonyms(
-    datasource: BuildDatasource | QueryDatasource,
-) -> set[str]:
-    """Nullable address sets include each concept's pseudonyms, so a NULLABLE
-    modifier sitting on the pre-merge address is still found when looked up
-    under the merged target address."""
-    out: set[str] = set()
-    for concept in datasource.nullable_concepts:
-        out.add(concept.address)
-        out.update(concept.pseudonyms)
-    return out
-
-
 _EMPTY_ADDRS: frozenset[str] = frozenset()
 
 
@@ -448,7 +430,7 @@ def find_nullable_concepts(
     datasource_map = {i: x for x, i in typed_idents}
 
     nullable_addrs: dict[str, set[str]] = {
-        i: nullable_addresses_with_pseudonyms(x) for x, i in typed_idents
+        i: equivalent_addresses(x.nullable_concepts) for x, i in typed_idents
     }
     output_addrs: dict[str, set[str]] = {
         i: {c.address for c in x.output_concepts} for x, i in typed_idents
