@@ -126,7 +126,8 @@ import time
 import tomllib
 import webbrowser
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from dataclasses import fields as dataclass_fields
@@ -150,9 +151,9 @@ from trilogy.scripts.cloud_models import (
     IssuedDeployToken,
     IssuedToken,
     Job,
+    JobRow,
     JobRun,
     JobRunExt,
-    JobSummary,
     JobVersion,
     Me,
     OrgSummary,
@@ -275,8 +276,13 @@ DEFAULT_OPERATION = "run"
 # write, but a client that trusted that would hang on a database someone
 # repaired by hand.
 MAX_WORKSPACE_DEPTH = 5
+#: Jobs (and schedules) a sync writes at once. Each write is mostly waiting on
+#: the API, and a project of hundreds of jobs pays that wait once per job.
+SYNC_CONCURRENCY = 8
 
 M = TypeVar("M", bound=BaseModel)
+T = TypeVar("T")
+R = TypeVar("R")
 
 
 class CloudError(click.ClickException):
@@ -1814,18 +1820,21 @@ def _jobs_named(client: CloudClient, org: str, name: str) -> list[str] | None:
             return ids
 
 
-def _job_summaries(client: CloudClient, org: str) -> list[JobSummary]:
-    """Every job in the org as a summary row, paged off ``/v2``.
+def _job_summaries(
+    client: CloudClient, org: str, content: bool = False
+) -> list[JobRow]:
+    """Every job in the org as a row, paged off ``/v2``.
 
-    A whole-job list carries every job's files and config, which for a large
-    org is tens of MB per call; the summary is what matching needs, and a
-    caller that writes a job fetches that one whole. An API without the paged
-    list answers with the whole list, cut down to the same rows.
+    A whole-job list carries every job's files, which for a large org is tens
+    of MB per call. *content* asks for everything but the files. An API without
+    the paged list answers with the whole list, cut down to the same rows.
     """
-    rows: list[JobSummary] = []
+    rows: list[JobRow] = []
     cursor: str | None = None
     while True:
         query: dict[str, str | int] = {"limit": 200}
+        if content:
+            query["include"] = "content"
         if cursor:
             query["cursor"] = cursor
         path = f"/v2/orgs/{org}/jobs?{urlencode(query)}"
@@ -1834,12 +1843,12 @@ def _job_summaries(client: CloudClient, org: str) -> list[JobSummary]:
         except CloudError as exc:
             if exc.status == 404:
                 return [
-                    JobSummary.model_validate(job.model_dump())
+                    JobRow.model_validate(job.model_dump())
                     for job in client.get_many(f"/orgs/{org}/jobs", Job)
                 ]
             raise
         rows.extend(
-            client._validate("GET", path, JobSummary, item)
+            client._validate("GET", path, JobRow, item)
             for item in page.get("items", [])
         )
         cursor = page.get("next_cursor")
@@ -2175,6 +2184,21 @@ def _job_payload(
     }
     _apply_carried(payload, CARRIED_FIELDS, declared, carried)
     return payload
+
+
+def _write_changes_nothing(payload: Mapping[str, Any], existing: Job) -> bool:
+    """Whether the platform would answer this ``PUT`` with the job it has.
+
+    The fields the platform compares, plus the name and description it moves
+    without minting a version. ``source_fingerprint`` is outside both: it
+    records the push that introduced the content, not the last to re-send it.
+    """
+    if existing.current_version_id is None:
+        return False
+    return all(
+        payload.get(field) == getattr(existing, field)
+        for field in ("name", "config", "files", "operation", *CARRIED_FIELDS)
+    )
 
 
 def _upsert_job(
@@ -3955,11 +3979,11 @@ def _sync_tree(
     # and a dry run compares against *production's* jobs — reporting "would
     # update" for rows it would never touch.
     if env_name is not None and not env_exists:
-        by_key: dict[str, JobSummary] = {}
+        by_key: dict[str, JobRow] = {}
     else:
         by_key = {
             job.source_key: job
-            for job in _job_summaries(client, org)
+            for job in _job_summaries(client, org, content=True)
             if job.source_key and job.environment_id == env_id
         }
     # Fetched once rather than per project: a sync of twenty directories should
@@ -4024,17 +4048,26 @@ def _sync_tree(
     # `_reconcile_schedule`: matching on the group alone cannot recognize the
     # row it wrote yesterday once the group has gained or lost a job.
     declared_by_toml: dict[Path, list[Job]] = {}
-    for project in projects:
-        outcome, job = _sync_one(
+    # Read and cut once per toml: it is parsed to be cut, and a multi-job
+    # project's jobs all carry the same one.
+    config_texts = {
+        path: job_config_text(path.read_text(encoding="utf-8"))
+        for path in {project.config_path for project in projects}
+    }
+
+    def sync_one(project: DeployableProject) -> tuple[dict, Job | None]:
+        return _sync_one(
             client,
             org,
             project,
             by_key,
             env_id,
-            schedules,
             dry_run,
+            config_texts[project.config_path],
             workspace_ids.get(project.config_path),
         )
+
+    for project, (outcome, job) in zip(projects, _concurrently(sync_one, projects)):
         results.append(outcome)
         print_info(f"  {outcome['outcome']:>12}  {project.name}")
         if job is not None and env_id is None:
@@ -4043,10 +4076,16 @@ def _sync_tree(
             ).append(job)
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
-    for (config_path, cron), jobs in groups.items():
+    removed: set[str] = set()
+
+    def reconcile(group: tuple[tuple[Path, str | None], list[Job]]) -> None:
+        (config_path, cron), jobs = group
         _reconcile_schedule(
-            client, org, jobs, cron, schedules, declared_by_toml[config_path]
+            client, org, jobs, cron, schedules, declared_by_toml[config_path], removed
         )
+
+    for _ in _concurrently(reconcile, list(groups.items())):
+        pass
 
     pruned = _prune_stale(client, org, projects, by_key, dry_run) if prune else 0
     return SyncReport(
@@ -4058,6 +4097,19 @@ def _sync_tree(
         workspaces=workspaces,
         pruned=pruned,
     )
+
+
+def _concurrently(work: Callable[[T], R], items: Sequence[T]) -> Iterator[R]:
+    """*work* over *items*, ``SYNC_CONCURRENCY`` at a time, results in order.
+
+    The first failure is raised and the items not yet started are dropped; a
+    sync that stopped part-way is safe to re-run.
+    """
+    pool = ThreadPoolExecutor(max_workers=SYNC_CONCURRENCY)
+    try:
+        yield from pool.map(work, items)
+    finally:
+        pool.shutdown(cancel_futures=True)
 
 
 #: Where `bootstrap --write-workflow` puts the workflow when no path is given.
@@ -4356,7 +4408,7 @@ def _prune_stale(
     client: CloudClient,
     org: str,
     projects: Sequence[DeployableProject],
-    by_key: Mapping[str, JobSummary],
+    by_key: Mapping[str, JobRow],
     dry_run: bool,
 ) -> int:
     """Delete jobs in this environment whose source directory is gone.
@@ -4436,10 +4488,10 @@ def _sync_one(
     client: CloudClient,
     org: str,
     project: DeployableProject,
-    by_key: Mapping[str, JobSummary],
+    by_key: Mapping[str, JobRow],
     env_id: str | None,
-    schedules: Sequence[ScheduleExt],
     dry_run: bool,
+    config_text: str,
     workspace_id: str | None = None,
 ) -> tuple[dict, Job | None]:
     """Create or update one project's job.
@@ -4461,7 +4513,6 @@ def _sync_one(
             project.directory.resolve(), project.include, project.exclude
         )
         files = [f for f in files if f["name"] != "trilogy.toml"]
-    config_text = job_config_text(project.config_path.read_text(encoding="utf-8"))
     # Digest over what identifies *this* job. In workspace mode its files live
     # elsewhere, so the entrypoint stands in for them: two jobs sharing a
     # workspace differ by which script they run, and a fingerprint that
@@ -4471,14 +4522,15 @@ def _sync_one(
         project.origin,
     )
 
-    # Matched on the summary, then read whole: an update carries forward what
-    # the project does not declare, which only the job's content says.
+    # An update carries forward what the project does not declare, which only
+    # the job's content says. The list row has it for a job without files; any
+    # other is read whole.
     match = by_key.get(project.source_key)
-    found = (
-        client.get_one(f"/orgs/{org}/jobs/{quote(match.id, safe='')}", Job)
-        if match is not None
-        else None
-    )
+    found: Job | None = None
+    if match is not None:
+        found = match.as_job(org) or client.get_one(
+            f"/orgs/{org}/jobs/{quote(match.id, safe='')}", Job
+        )
     action = "update" if found else "create"
     payload = _job_payload(
         name=project.name,
@@ -4525,7 +4577,10 @@ def _sync_one(
             )
         print_info(f"    {'bound':>12}  {project.name} to its project workspace")
 
-    job, outcome = _upsert_job(client, org, encoded, found)
+    if found is not None and _write_changes_nothing(payload, found):
+        job, outcome = found, "unchanged"
+    else:
+        job, outcome = _upsert_job(client, org, encoded, found)
 
     # The server is authoritative on the name, and an API older than renameable
     # jobs answers with the one it already had. Saying so is the difference
@@ -4561,6 +4616,7 @@ def _reconcile_schedule(
     cron: str | None,
     schedules: Sequence[ScheduleExt],
     owned: Sequence[Job],
+    removed: set[str],
 ) -> None:
     """Bring one group's schedule in line with what its config declares.
 
@@ -4583,7 +4639,9 @@ def _reconcile_schedule(
     no schedule update route; an unchanged one is left untouched, so a sync
     does not churn `next_run_at`.
 
-    *schedules* is the org's list, fetched once by the caller.
+    *schedules* is the org's list, fetched once by the caller. *removed* is
+    shared by the groups of one sync: a row whose jobs now span two crons is
+    superseded for both, and is deleted once.
     """
     ids = {job.id for job in jobs}
     names = {job.name for job in jobs}
@@ -4603,11 +4661,18 @@ def _reconcile_schedule(
             and bool(bound_names & names)
         )
 
+    def remove(schedule: ScheduleExt) -> bool:
+        if schedule.id in removed:
+            return False
+        removed.add(schedule.id)
+        client.delete(f"/orgs/{org}/schedules/{schedule.id}")
+        return True
+
     mine = [s for s in schedules if is_mine(s)]
     if cron is None:
         for schedule in mine:
-            client.delete(f"/orgs/{org}/schedules/{schedule.id}")
-            print_info(f"    {'unscheduled':>12}  {label}")
+            if remove(schedule):
+                print_info(f"    {'unscheduled':>12}  {label}")
         return
 
     # "Already correct" means the cadence *and* the bindings match: ownership
@@ -4620,11 +4685,13 @@ def _reconcile_schedule(
     stale = [s for s in mine if s not in current]
     if current:
         for schedule in stale:
-            client.delete(f"/orgs/{org}/schedules/{schedule.id}")
-            print_info(f"    {'unscheduled':>12}  a superseded schedule for {label}")
+            if remove(schedule):
+                print_info(
+                    f"    {'unscheduled':>12}  a superseded schedule for {label}"
+                )
         return
     for schedule in mine:
-        client.delete(f"/orgs/{org}/schedules/{schedule.id}")
+        remove(schedule)
     # Named after the group rather than any one member: with several jobs
     # there is no member whose name describes the row, and a schedule called
     # after the first one alphabetically would be a worse lie than a generic
