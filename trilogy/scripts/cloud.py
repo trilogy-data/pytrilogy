@@ -127,7 +127,7 @@ import tomllib
 import webbrowser
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from dataclasses import fields as dataclass_fields
@@ -4077,8 +4077,7 @@ def _sync_tree(
             ).append(job)
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
-    removed: set[str] = set()
-    removed_lock = threading.Lock()
+    removals = _ScheduleRemovals(client, org)
 
     def reconcile(group: tuple[tuple[Path, str | None], list[Job]]) -> None:
         (config_path, cron), jobs = group
@@ -4089,8 +4088,7 @@ def _sync_tree(
             cron,
             schedules,
             declared_by_toml[config_path],
-            removed,
-            removed_lock,
+            removals,
         )
 
     for _ in _concurrently(reconcile, list(groups.items())):
@@ -4618,6 +4616,40 @@ def _sync_one(
     }, job
 
 
+class _ScheduleRemovals:
+    """The schedules one sync deletes, each deleted once.
+
+    Groups are reconciled at once, and a schedule whose jobs now span two crons
+    is superseded for both. Every group that removes it waits for the one
+    delete and shares its result, so no replacement is created while the old
+    row can still fire.
+    """
+
+    def __init__(self, client: CloudClient, org: str) -> None:
+        self._client = client
+        self._org = org
+        self._lock = threading.Lock()
+        self._deletes: dict[str, Future[None]] = {}
+
+    def remove(self, schedule_id: str) -> bool:
+        """Return once the schedule is gone; True for the caller that deleted
+        it. A failed delete raises for every caller."""
+        with self._lock:
+            existing = self._deletes.get(schedule_id)
+            if existing is None:
+                delete = self._deletes[schedule_id] = Future()
+        if existing is not None:
+            existing.result()
+            return False
+        try:
+            self._client.delete(f"/orgs/{self._org}/schedules/{schedule_id}")
+        except BaseException as e:
+            delete.set_exception(e)
+            raise
+        delete.set_result(None)
+        return True
+
+
 def _reconcile_schedule(
     client: CloudClient,
     org: str,
@@ -4625,8 +4657,7 @@ def _reconcile_schedule(
     cron: str | None,
     schedules: Sequence[ScheduleExt],
     owned: Sequence[Job],
-    removed: set[str],
-    removed_lock: threading.Lock,
+    removals: _ScheduleRemovals,
 ) -> None:
     """Bring one group's schedule in line with what its config declares.
 
@@ -4649,9 +4680,8 @@ def _reconcile_schedule(
     no schedule update route; an unchanged one is left untouched, so a sync
     does not churn `next_run_at`.
 
-    *schedules* is the org's list, fetched once by the caller. *removed* is
-    shared by the groups of one sync, which run at once: a row whose jobs now
-    span two crons is superseded for both, and is deleted once.
+    *schedules* is the org's list, fetched once by the caller. *removals* is
+    shared by the groups of one sync, which run at once.
     """
     ids = {job.id for job in jobs}
     names = {job.name for job in jobs}
@@ -4671,18 +4701,10 @@ def _reconcile_schedule(
             and bool(bound_names & names)
         )
 
-    def remove(schedule: ScheduleExt) -> bool:
-        with removed_lock:
-            if schedule.id in removed:
-                return False
-            removed.add(schedule.id)
-        client.delete(f"/orgs/{org}/schedules/{schedule.id}")
-        return True
-
     mine = [s for s in schedules if is_mine(s)]
     if cron is None:
         for schedule in mine:
-            if remove(schedule):
+            if removals.remove(schedule.id):
                 print_info(f"    {'unscheduled':>12}  {label}")
         return
 
@@ -4696,13 +4718,13 @@ def _reconcile_schedule(
     stale = [s for s in mine if s not in current]
     if current:
         for schedule in stale:
-            if remove(schedule):
+            if removals.remove(schedule.id):
                 print_info(
                     f"    {'unscheduled':>12}  a superseded schedule for {label}"
                 )
         return
     for schedule in mine:
-        remove(schedule)
+        removals.remove(schedule.id)
     # Named after the group rather than any one member: with several jobs
     # there is no member whose name describes the row, and a schedule called
     # after the first one alphabetically would be a worse lie than a generic
