@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildConcept, BuildRowsetItem
+from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 
 from .concept_graph import _scope_and_phase
@@ -238,13 +238,6 @@ def _subset_anchor(
     return None
 
 
-def _rowset_name(address: str, environment: BuildEnvironment) -> str | None:
-    concept = environment.concepts.get(address)
-    if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-        return concept.lineage.rowset.name
-    return None
-
-
 def _subset_rowsets(
     attrs: dict[str, GroupAttrs], environment: BuildEnvironment
 ) -> tuple[list[tuple[str, str]], dict[str, str]]:
@@ -253,14 +246,13 @@ def _subset_rowsets(
     pairs = [
         (sub, anchor)
         for s, a in environment.domain_graph.statement_subset_pairs()
-        if (sub := _rowset_name(s, environment))
-        and (anchor := _rowset_name(a, environment))
+        if (sub := environment.rowset_of(s)) and (anchor := environment.rowset_of(a))
     ]
     if not pairs:
         return [], {}
     rowset_of: dict[str, str] = {}
     for gid, attr in attrs.items():
-        names = {_rowset_name(a, environment) for a in attr.output_concepts}
+        names = {environment.rowset_of(a) for a in attr.output_concepts}
         if len(names) == 1 and (name := names.pop()):
             rowset_of[gid] = name
     return pairs, rowset_of

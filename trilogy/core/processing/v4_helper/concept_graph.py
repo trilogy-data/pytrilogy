@@ -43,6 +43,7 @@ from trilogy.core.models.build import (
     get_concept_arguments,
     is_grouping_identity,
     rollup_reaggregate,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
@@ -157,12 +158,6 @@ def _axis_reads(concept: BuildConcept, environment: BuildEnvironment) -> set[str
         )
         out.add(member or arg.address)
     return out
-
-
-def _rowset_of(concept: BuildConcept) -> str | None:
-    """The rowset `concept` is a handle of."""
-    lineage = concept.lineage
-    return lineage.rowset.name if isinstance(lineage, BuildRowsetItem) else None
 
 
 def _union_key_siblings(
@@ -567,7 +562,7 @@ def _collapsible_anchor(concept: BuildConcept, environment: BuildEnvironment) ->
     rowset_name = lineage.rowset.name
     for addr in environment.statement_output_addresses or ():
         authored = environment.concepts.get(addr)
-        if authored is not None and _rowset_of(authored) == rowset_name:
+        if authored is not None and rowset_of(authored) == rowset_name:
             return False
     return True
 
@@ -590,7 +585,7 @@ def _rowset_local_grain_identity(
     consuming aggregate already groups BY: those are first-class row
     contributors whose canonical the co-grain siblings must keep sharing
     (redirecting breaks the zip's same-key narrowing evidence)."""
-    own_rowset = _rowset_of(grain_concept)
+    own_rowset = rowset_of(grain_concept)
     if own_rowset == rowset_name:
         return grain_concept
     if not _collapsible_anchor(grain_concept, environment):
@@ -599,7 +594,7 @@ def _rowset_local_grain_identity(
         return grain_concept
     for mate in sorted(_relation_mates(grain_concept.address, environment)):
         mate_concept = _own_concept(mate, environment)
-        if mate_concept is not None and _rowset_of(mate_concept) == rowset_name:
+        if mate_concept is not None and rowset_of(mate_concept) == rowset_name:
             return mate_concept
     return grain_concept
 
@@ -609,11 +604,7 @@ def _aggregate_by_rowsets(aggregate: BuildConcept) -> frozenset[str]:
     lineage = aggregate.lineage
     if not isinstance(lineage, BuildAggregateWrapper):
         return frozenset()
-    return frozenset(
-        by.lineage.rowset.name
-        for by in lineage.by
-        if isinstance(by.lineage, BuildRowsetItem)
-    )
+    return frozenset(n for by in lineage.by if (n := rowset_of(by)))
 
 
 def _rowset_row_identity(
@@ -951,15 +942,8 @@ def _where_keeps_padded_rows(
     }
     if axis & reads:
         return True
-    names = {n for a in axis if (n := _rowset_name_of(a, environment))}
-    return any(
-        _rowset_name_of(a, environment) in names for a in walk.null_holding_reads
-    )
-
-
-def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
-    concept = environment.concepts.get(address)
-    return _rowset_of(concept) if concept is not None else None
+    names = {n for a in axis if (n := environment.rowset_of(a))}
+    return any(environment.rowset_of(a) in names for a in walk.null_holding_reads)
 
 
 def _aggregate_axis_members(
@@ -1332,14 +1316,10 @@ def _unsourced_relation_mates(
             return None
         return mate
 
-    def _anchor_rowset_name(address: str) -> str | None:
-        concept = environment.concepts.get(address)
-        return _rowset_of(concept) if concept is not None else None
-
     out: dict[str, BuildConcept] = {}
     anchor_rowset_counts: dict[str, int] = {}
     for anchor in set(subset_map.values()):
-        name = _anchor_rowset_name(anchor)
+        name = environment.rowset_of(anchor)
         if name is not None:
             anchor_rowset_counts[name] = anchor_rowset_counts.get(name, 0) + 1
     for canonical, members in environment.scoped_join_key_groups.items():
@@ -1357,7 +1337,7 @@ def _unsourced_relation_mates(
                 member_anchor is not None
                 and not isinstance(member_concept.lineage, BuildRowsetItem)
                 and anchor_rowset_counts.get(
-                    _anchor_rowset_name(member_anchor) or "", 0
+                    environment.rowset_of(member_anchor) or "", 0
                 )
                 == 1
             ):
@@ -1703,12 +1683,12 @@ def _rowset_key_handles(
     exposes the grain the value is computed at."""
     if concept.derivation != Derivation.BASIC or not concept.keys:
         return []
-    read_rowsets = {_rowset_of(u) for u in upstreams} - {None}
+    read_rowsets = {rowset_of(u) for u in upstreams} - {None}
     upstream_addrs = {u.address for u in upstreams}
     out: list[BuildConcept] = []
     for key in sorted(concept.keys - upstream_addrs):
         handle = environment.concepts.get(key)
-        if handle is not None and _rowset_of(handle) in read_rowsets:
+        if handle is not None and rowset_of(handle) in read_rowsets:
             out.append(handle)
     return out
 
@@ -2017,10 +1997,11 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # cross-arm HAVING are resolved inside `resolve_rowset`, so the outer
     # boundary must NOT fragment per-grain (each boundary would expose only a
     # subset of handles, and the FINAL merge could not source the rest).
-    rowset_name = None
-    if isinstance(concept.lineage, BuildRowsetItem):
-        rowset_name = concept.lineage.rowset.name
-    elif concept.derivation in (Derivation.TVF_UNION, Derivation.MULTISELECT):
+    rowset_name = rowset_of(concept)
+    if rowset_name is None and concept.derivation in (
+        Derivation.TVF_UNION,
+        Derivation.MULTISELECT,
+    ):
         # A demanded multiselect/union OUTPUT itself (`local._combined_sort_k`,
         # e.g. the ORDER-BY carry of a union column the select groups away)
         # has no independent source: only the boundary wrapping the multiselect
@@ -2034,7 +2015,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             ):
                 rowset_name = hlineage.rowset.name
                 break
-    elif is_presence_probe(concept.address):
+    elif rowset_name is None and is_presence_probe(concept.address):
         # A presence probe over a ROWSET member has no datasource to pin to:
         # its value must be computed INSIDE the member's rowset boundary,
         # pre-merge (post-merge the member reads as the fused group coalesce,
@@ -2042,9 +2023,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         # rule buckets it into that boundary and `resolve_rowset` discharges it
         # as an obligation output.
         member = probe_member_address(concept.address, environment)
-        member_concept = environment.concepts.get(member) if member else None
-        if member_concept is not None:
-            rowset_name = _rowset_of(member_concept)
+        rowset_name = environment.rowset_of(member) if member else None
     is_rename = (
         isinstance(concept.lineage, BuildFunction)
         and concept.lineage.operator == FunctionType.ALIAS
@@ -2701,7 +2680,7 @@ def _add_rowset_handle_relations(
             *(c for clause in conditions for c in clause.concept_arguments),
         ]
     )
-    rowsets = {_rowset_of(c) for c in _lineage_leaves(mandatory_list)} - {None}
+    rowsets = {rowset_of(c) for c in _lineage_leaves(mandatory_list)} - {None}
     if not rowsets or all(isinstance(c.lineage, BuildRowsetItem) for c in leaves):
         return
     statement = _statement_scoped_relation_members(environment)
@@ -2712,7 +2691,7 @@ def _add_rowset_handle_relations(
         concepts = [
             c for addr in sorted(relation) if (c := environment.concepts.get(addr))
         ]
-        handles = [c for c in concepts if _rowset_of(c) in rowsets]
+        handles = [c for c in concepts if rowset_of(c) in rowsets]
         mates = [c for c in concepts if c.derivation == Derivation.ROOT]
         for handle in handles:
             handle_nid = node_id("", handle.address)

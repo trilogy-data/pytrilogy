@@ -20,8 +20,8 @@ from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildConcept,
     BuildFilterItem,
-    BuildRowsetItem,
     get_concept_row_arguments,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 
@@ -599,25 +599,14 @@ def _boundary_columns(
     carries them all, projected or not (an axis-only side projects none, and
     is named by its grain). A grain spelled by a join key's mate (`t` keyed by
     `r.tag`) names the mate's rowset, whose columns `t`'s rows do not hold."""
-    names = _rowset_names(
-        {*group.output_concepts, *group.input_concepts, *group.members}, environment
-    ) or _rowset_names(set(group.grain_components), environment)
+    names = environment.rowsets_of(
+        {*group.output_concepts, *group.input_concepts, *group.members}
+    ) or environment.rowsets_of(group.grain_components)
     if not names:
         return frozenset()
     return frozenset(
-        c.address
-        for c in environment.concepts.values()
-        if isinstance(c.lineage, BuildRowsetItem) and c.lineage.rowset.name in names
+        c.address for c in environment.concepts.values() if rowset_of(c) in names
     )
-
-
-def _rowset_names(addresses: set[str], environment: BuildEnvironment) -> set[str]:
-    return {
-        c.lineage.rowset.name
-        for addr in addresses
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-    }
 
 
 def _over_own_rows(group: GroupAttrs) -> frozenset[str]:

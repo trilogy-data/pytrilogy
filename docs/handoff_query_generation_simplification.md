@@ -13,7 +13,7 @@ beside a row filter (a no-key total showed its every-row value, and a
 WHERE-scope rank was ranked over the filtered rows). 2.3(b) closed with seam 49 (the
 planner stamps the filter collapse's grain half). 2.1 step 4 landed, and the
 key-set join rule's planner debt is one model-fact firing. 2.7 is optional
-with 0 firings. The grouping-set TVF (4) is done but for one plan-size lead,
+with 0 firings. The grouping-set TVF (4) is done (seam 100 closed its last lead),
 and seam 55 closed 2.3(b)'s last plan-size lead (a rowset boundary). Seam 56
 took base-region completions out of seam 1's owner election, seam 57
 made the rank structural and took lookups out of completion-kept spans, and
@@ -208,6 +208,15 @@ binds (`_absent_witness_spans`). A set-term census
 cannot see; nine were removed. Four clauses of the extent code are left,
 each pinned to a row or a plan size: `fed_gate`, `_lookup_spans`,
 `_slice_scope` and `relation_only`.
+
+Seam 99 gave a rowset handle's rowset one owner (`build.rowset_of`,
+`rowsets_read_by`, `BuildEnvironment.rowset_of`, `rowsets_of`,
+`rowset_relation_keys`) in place of ten private helpers and eleven inline
+copies. Seam 100 closed the grouping-set TVF's last lead (section 4): the
+fold's only saving is an alias. Seam 101 re-ran the decision census over the
+code since seam 93 and took the one fallback that restated its own first
+call; it also measured moving `relation_only` into the keyspace (a domain
+still holds the span, so it stays the election's).
 
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
@@ -464,10 +473,10 @@ every reader asks `BuildEnvironment.pass_of`. The readers were ablated one by
 one (seam 10, seventh slice, of `docs/query_gen_simplification_audit_2026_10.md`):
 14 of 28 toggles are deleted. Each of the 12 sites kept names a test or a set of
 plans that moves without it: 7 for rows, 5 for plan size (the other two toggles
-were unions of kept sites). The plan-size half is the
-only open lead: `_fold_rollup_key_dims` both saves and costs plans, so
-narrowing it (fold only a dim no later read can compute above the pass) could
-delete its remainder. Do not re-ablate the others without a new premise.
+were unions of kept sites). The plan-size half's
+lead, `_fold_rollup_key_dims`, is closed (audit, seam 100): without it 10 law
+reads lose a 32-character alias and 4 plans gain a CTE, a join or a regroup.
+Do not re-ablate the others without a new premise.
 
 Gate any change here with `tests/engine/test_duckdb_rollup_tvf_laws.py`
 (rowset reads against the statement) and

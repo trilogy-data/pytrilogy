@@ -62,6 +62,7 @@ from trilogy.core.models.build import (
     LooseBuildConceptList,
     generate_concept_name,
     get_concept_arguments,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import arg_to_datatype, holds_unique_elements
@@ -1495,29 +1496,10 @@ def _drops_relation_side(
         or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
     ):
         return False
-    names = {
-        c.lineage.rowset.name
-        for c in node.output_concepts
-        if isinstance(c.lineage, BuildRowsetItem)
-    }
-    keys = {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    names = environment.rowsets_of(c.address for c in node.output_concepts)
+    keys = environment.rowset_relation_keys(names)
     return bool(keys) and not _held_keys(environment, keys) & {
         c.address for c in other.output_concepts
-    }
-
-
-def _rowsets_at(environment: BuildEnvironment, addresses: Iterable[str]) -> set[str]:
-    return {
-        c.lineage.rowset.name
-        for a in addresses
-        if (c := environment.concepts.get(a)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
     }
 
 
@@ -1703,18 +1685,6 @@ def _parent_nodes_for(
                 staged_conditions=staged_conditions,
                 arm_local=arm_local,
             )
-            if sliced is None:
-                sliced = plan_source(
-                    SourceRequest(
-                        outputs=outputs,
-                        environment=environment,
-                        graph=graph,
-                        history=history,
-                        conditions=conditions,
-                        complete_partials=complete_partials,
-                        arm_local=arm_local,
-                    )
-                )
         if sliced is None:
             return node.copy()
         # weighed with its membership feeders wired, as `node` was: unwired,
@@ -3489,11 +3459,7 @@ def _carry_join_keys(
         if not available:
             continue
         parent_outputs = {concept.address for concept in parent.output_concepts}
-        parent_rowsets = {
-            concept.lineage.rowset.name
-            for concept in parent.output_concepts
-            if isinstance(concept.lineage, BuildRowsetItem)
-        }
+        parent_rowsets = environment.rowsets_of(parent_outputs)
         existence = {concept.address for concept in parent.existence_concepts}
         carried: list[BuildConcept] = []
         input_candidates: list[BuildConcept] = []
@@ -3509,8 +3475,8 @@ def _carry_join_keys(
             # would render the mate's value under the handle's address.
             if (
                 parent_rowsets
-                and isinstance(concept.lineage, BuildRowsetItem)
-                and concept.lineage.rowset.name not in parent_rowsets
+                and (name := rowset_of(concept))
+                and name not in parent_rowsets
             ):
                 continue
             if not renders_at(parent, concept, available):
@@ -4010,22 +3976,16 @@ def _raise_if_rowset_islanded(
         # needs the bridge rowset's (ws, nxt) pairs as a merge contributor,
         # which synthesis does not build; the merge would silently cross-join
         # ON 1=1. Detect the bridge and raise the typed error instead.
-        def _rowset_of(addr: str) -> str | None:
-            concept = environment.concepts.get(addr)
-            if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-                return concept.lineage.rowset.name
-            return None
-
         exposed_rowsets = {
             name
             for p in row_bearing
             for o in p.output_concepts
-            if (name := _rowset_of(o.address)) is not None
+            if (name := environment.rowset_of(o.address)) is not None
         }
         rowsets_by_component: dict[int, set[str]] = defaultdict(set)
         for idx, comp in enumerate(component):
             for addr in keys[idx]:
-                name = _rowset_of(addr)
+                name = environment.rowset_of(addr)
                 if name is not None and name not in exposed_rowsets:
                     rowsets_by_component[comp].add(name)
         bridge_counts: Counter[str] = Counter()
@@ -6974,9 +6934,9 @@ def _atoms_of_groups_aggregated(
         reach = set(a.output_concepts) | strict_fd_closure(
             environment, a.grain_components
         )
-        if set(group.input_concepts) <= reach and _rowsets_at(
-            environment, group.input_concepts
-        ) <= _rowsets_at(environment, a.output_concepts):
+        if set(group.input_concepts) <= reach and environment.rowsets_of(
+            group.input_concepts
+        ) <= environment.rowsets_of(a.output_concepts):
             atoms.extend(x for x in a.condition_atoms if x not in atoms)
     return atoms
 
