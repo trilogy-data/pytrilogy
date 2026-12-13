@@ -14,6 +14,7 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
+from trilogy.core.graph_models import concept_to_node
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -35,6 +36,7 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
+from trilogy.core.processing.condition_utility import conditions_mutually_exclusive
 from trilogy.core.processing.constants import ROOT_DERIVATIONS
 from trilogy.core.processing.grain_utility import (
     _grain_coverage_addresses,
@@ -413,8 +415,6 @@ def _anchor_nodes(concept: BuildConcept) -> list[str]:
     node, its default-grain node, and its direct source args' default-grain
     nodes (derived concepts may not carry their own node, but their sources do).
     """
-    from trilogy.core.graph_models import concept_to_node
-
     nodes = [
         concept_to_node(concept),
         concept_to_node(concept.with_default_grain()),
@@ -1440,10 +1440,6 @@ def raise_if_where_outside_partitions(
 ) -> None:
     """Post-failure refiner: every source of some output's root is a partial
     whose `complete where` the WHERE excludes, so no source holds those rows."""
-    from trilogy.core.processing.condition_utility import (
-        conditions_mutually_exclusive,
-    )
-
     if conditions is None:
         return
     datasources = list(environment.datasources.values())
@@ -1560,3 +1556,15 @@ def raise_if_filter_disconnected(
             + filter_disconnect_context(output_concepts),
             subgraphs=[[c.address for c in group] for group in groups],
         )
+
+
+def at_own_grain(concept: BuildConcept) -> BuildConcept:
+    """A filter claims the grain of the select it was built in; planned
+    standalone under the WHERE it is a set of its content's values, and at the
+    select's grain the search pairs it with rows a summary does not hold."""
+    if not isinstance(concept.lineage, BuildFilterItem):
+        return concept
+    content = concept.lineage.content
+    if not isinstance(content, BuildConcept):
+        return concept
+    return concept.with_grain(BuildGrain(components={content.address}))

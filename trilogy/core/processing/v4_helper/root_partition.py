@@ -41,6 +41,11 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.functional_dependency import (
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_determines,
+)
 from trilogy.core.processing.utility import walk_lineage
 
 from .concept_graph import condition_stage_of_label
@@ -51,11 +56,6 @@ from .constants import (
     EdgeKind,
 )
 from .edges import EdgeMap, edge_kind, feeds_existence
-from .functional_dependency import (
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_determines,
-)
 from .group_rules import overlap_components
 from .keyspace import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason

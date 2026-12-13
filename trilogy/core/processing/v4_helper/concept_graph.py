@@ -26,7 +26,7 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.author import SelectLineage, UnionSelectLineage
+from trilogy.core.models.author import SelectLineage
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -37,10 +37,9 @@ from trilogy.core.models.build import (
     BuildOperandArgs,
     BuildParenthetical,
     BuildRowsetItem,
-    BuildRowsetLineage,
     BuildSubselectComparison,
     BuildWhereClause,
-    body_address,
+    counted_key,
     get_concept_arguments,
     handle_content,
     is_grouping_identity,
@@ -58,8 +57,15 @@ from trilogy.core.processing.condition_utility import (
     padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
-from trilogy.core.processing.node_generators.presence_probe import (
+from trilogy.core.processing.functional_dependency import (
+    minimize_build_grain,
+    origin_relation_stored,
+    strict_fd_determines,
+)
+from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
+)
+from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
     probe_member_address,
@@ -84,9 +90,6 @@ from .edges import (
 )
 from .functional_dependency import (
     concept_attr_fd_closure,
-    minimize_build_grain,
-    origin_relation_stored,
-    strict_fd_determines,
 )
 from .models import ConceptAttrs
 from .network_build import null_sensitive
@@ -609,43 +612,6 @@ def _aggregate_by_rowsets(aggregate: BuildConcept) -> frozenset[str]:
     return frozenset(n for by in lineage.by if (n := rowset_of(by)))
 
 
-def _rowset_row_identity(
-    rowset: BuildRowsetLineage, environment: BuildEnvironment
-) -> list[BuildConcept]:
-    """A rowset's row identity expressed in its own members: the authored
-    select's grain, prefix-mapped into the rowset namespace.
-
-    Every member of one rowset shares this identity: an aggregate over any
-    member consumes the rowset's ROWS, so per-member inherited FD grains must
-    not stand in for it (they would split same-output-grain sums into sibling
-    aggregate buckets re-joined null-safe on the dim tuple, and dedup a
-    deliberately fanned-out member). Empty when the select is grainless or a
-    grain key has no member handle; callers fall back to the per-member
-    walk. A set op's identity is its key outputs (its arms' grain and a UNION
-    ALL's arm key)."""
-    if isinstance(rowset.select, UnionSelectLineage):
-        return [
-            member
-            for address in sorted(rowset.derived_concepts)
-            if (member := environment.concepts.get(address)) is not None
-            and member.purpose == Purpose.KEY
-        ]
-    # a renamed output (`s_cust as cust`) re-exposes its body column through
-    # a select alias; the grain is spelled in body columns
-    by_body: dict[str, BuildConcept] = {}
-    for address in sorted(rowset.derived_concepts):
-        member = environment.concepts.get(address)
-        if member is not None and (body := body_address(member)) is not None:
-            by_body.setdefault(body, member)
-    out: list[BuildConcept] = []
-    for comp in sorted(rowset.select.grain.components):
-        member = by_body.get(comp) or environment.concepts.get(f"{rowset.name}.{comp}")
-        if member is None:
-            return []
-        out.append(member)
-    return out
-
-
 def _scoped_canonical(
     concept: BuildConcept, environment: BuildEnvironment
 ) -> BuildConcept:
@@ -716,11 +682,11 @@ def _walk_scoped_aggregate_grain_inputs(
         return out
     # Counting a key counts its own values; anything else ranges over the
     # rowset's identity.
-    counted = _counted_key(aggregate)
+    counted = counted_key(aggregate)
     inputs = (
         []
         if counted is not None and counted.address == concept.address
-        else _rowset_row_identity(lineage.rowset, environment)
+        else environment.rowset_row_identity(lineage.rowset)
     )
     if inputs and environment.scoped_join_key_groups:
         inputs = [_scoped_canonical(c, environment) for c in inputs]
@@ -1521,27 +1487,6 @@ def _function_of(concept: BuildConcept, keys: set[str]) -> bool:
     return all(_function_of(c, keys) for c in concept.concept_arguments)
 
 
-def _counted_key(concept: BuildConcept) -> BuildConcept | None:
-    """The key a COUNT counts: `count(order_id)`, or the content of
-    `count(order_id ? cond)`. Counting a key is counting at the key's grain."""
-    if not isinstance(concept.lineage, BuildAggregateWrapper):
-        return None
-    function = concept.lineage.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return None
-    content = function.arguments[0]
-    if not isinstance(content, BuildConcept):
-        return None
-    if content.derivation == Derivation.FILTER and isinstance(
-        content.lineage, BuildFilterItem
-    ):
-        inner = content.lineage.content
-        if not isinstance(inner, BuildConcept):
-            return None
-        content = inner
-    return content if content.purpose == Purpose.KEY else None
-
-
 def _aggregate_distinct_rewritable(
     concept: BuildConcept,
     datasources: Sequence[BuildDatasource],
@@ -1561,7 +1506,7 @@ def _aggregate_distinct_rewritable(
     (`count(user_id)` beside post-fact sums must still count post-less
     users). A sibling whose stream binds the key partially is refused at the
     fold (`ConceptAttrs.aggregate_partial_keys`)."""
-    content = _counted_key(concept)
+    content = counted_key(concept)
     if content is None:
         return False
     if input_grain - out_grain != frozenset({content.address}):
@@ -2111,7 +2056,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         ),
         counted_key=(
             counted.address
-            if not reaggregated and (counted := _counted_key(concept))
+            if not reaggregated and (counted := counted_key(concept))
             else None
         ),
         aggregate_operator=(

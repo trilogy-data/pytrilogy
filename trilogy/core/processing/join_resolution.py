@@ -59,12 +59,23 @@ from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     CONDITION_TYPES,
+    args_holding_on_absent,
     decompose_condition,
     is_scalar_condition,
+    non_null_proofs,
     padding_disjuncts,
     zero_rejections,
 )
-from trilogy.core.processing.join_key_groups import axis_member_keys
+from trilogy.core.processing.functional_dependency import (
+    row_keys,
+    strict_fd_closure,
+)
+from trilogy.core.processing.join_key_groups import (
+    authored_join_pair_candidates,
+    axis_member_keys,
+    axis_scalar_reads,
+    is_coalescing_axis,
+)
 from trilogy.core.processing.null_provenance import (
     provenance,
     side_nullable,
@@ -1007,8 +1018,6 @@ def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -
 def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
     """The keys, as join nodes, that filters `passed` went through and
     `skipped` did not force non-null: a NULL there is a row they rejected."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     return {
         f"c~{a}"
@@ -1018,22 +1027,33 @@ def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
     }
 
 
+def _gated_pair(
+    left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
+) -> tuple[bool, list[BoolExpr]] | None:
+    """One side past filters the other skipped, which the merge applies itself
+    after every join, its grain determined by the other's rows (a
+    WHERE-filtered total over them, or a filtered copy): whether the left is
+    the unfiltered side, and the filters only the other passed."""
+    left_in_right = _passed_all(right.filters, left.filters)
+    if left_in_right == _passed_all(left.filters, right.filters):
+        return None
+    rows, filtered = (left, right) if left_in_right else (right, left)
+    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
+        return None
+    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
+    if not _passed_all(applied, extra):
+        return None
+    return left_in_right, extra
+
+
 def _gate_passes_padding(
     left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
 ) -> bool:
-    """One side past filters the other skipped, which the merge re-applies,
-    its grain determined by the other's rows, and one of them holds on its
-    padding (`sum(x) by k is null`): a row the gated side lacks failed the
-    gate, and preserved it would pass it
-    (`NullReject.gated_side_padding_passes_gate`)."""
-    left_in_right = _passed_all(right.filters, left.filters)
-    if left_in_right == _passed_all(left.filters, right.filters):
-        return False
-    rows, filtered = (left, right) if left_in_right else (right, left)
-    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
-        return False
-    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
-    return _passed_all(applied, extra) and any(map(_passes_on_padding, extra))
+    """A gated pair (`_gated_pair`) one of whose filters holds on its padding
+    (`sum(x) by k is null`): a row the gated side lacks failed the gate, and
+    preserved it would pass it (`NullReject.gated_side_padding_passes_gate`)."""
+    pair = _gated_pair(left, right, applied)
+    return pair is not None and any(map(_passes_on_padding, pair[1]))
 
 
 def _passed_all(atoms: Sequence[BoolExpr], of: Sequence[BoolExpr]) -> bool:
@@ -1043,45 +1063,21 @@ def _passed_all(atoms: Sequence[BoolExpr], of: Sequence[BoolExpr]) -> bool:
 def _unfiltered_copy(
     left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
 ) -> bool | None:
-    """One side past filters the other skipped, all of which the merge applies
-    itself after every join, its grain determined by the other's rows (a
-    WHERE-filtered total over them, or a filtered copy): whether the left is
-    the unfiltered one. INNER would apply those filters to the unfiltered
-    rows before a later join reads them, so the unfiltered rows are kept."""
-    left_in_right = _passed_all(right.filters, left.filters)
-    right_in_left = _passed_all(left.filters, right.filters)
-    if left_in_right == right_in_left:
+    """A gated pair (`_gated_pair`) none of whose filters holds on its
+    padding: whether the left is the unfiltered side. INNER would apply those
+    filters to the unfiltered rows before a later join reads them, so the
+    unfiltered rows are kept."""
+    pair = _gated_pair(left, right, applied)
+    if pair is None or any(map(_passes_on_padding, pair[1])):
         return None
-    rows, filtered = (left, right) if left_in_right else (right, left)
-    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
-        return None
-    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
-    if not _passed_all(applied, extra) or any(map(_passes_on_padding, extra)):
-        return None
-    return left_in_right
+    return pair[0]
 
 
 def _passes_on_padding(atom: BoolExpr) -> bool:
     """Whether `atom` can hold on a row the filtered side pads: re-applied
     after the join it would pass the rows it rejected
     (`SelectGrain.gate_on_padding_passes_rejected`)."""
-    # local import: v4_helper's package init imports this module
-    from trilogy.core.processing.v4_helper.condition_placement import (
-        args_holding_on_absent,
-    )
-
     return bool(args_holding_on_absent(atom))
-
-
-def _fd_closure(
-    environment: BuildEnvironment, determinants: Collection[str]
-) -> frozenset[str]:
-    # local import: v4_helper's package init imports this module
-    from trilogy.core.processing.v4_helper.functional_dependency import (
-        strict_fd_closure,
-    )
-
-    return strict_fd_closure(environment, determinants)
 
 
 def _dimension_of(lookup: SideFacts, fact: SideFacts) -> bool:
@@ -2757,9 +2753,6 @@ def _closure_keys(
     bare key the rows of every table binding it."""
     if environment is None:
         return frozenset(concept.keys or ())
-    # Imported lazily: the v4 helper package imports join resolution.
-    from trilogy.core.processing.v4_helper.functional_dependency import row_keys
-
     return row_keys(concept, environment)
 
 
@@ -3554,7 +3547,7 @@ def _planned_pair_nodes(
             )
             for group in (both, either - both)
         )
-        determined = _fd_closure(
+        determined = strict_fd_closure(
             environment, [node.removeprefix("c~") for node in out[nodes]]
         )
         # only a third side holding the key can close the gap
@@ -3708,7 +3701,8 @@ def _side_facts(
         rollup_padded=frozenset(rollup_keys),
         grain=frozenset(canon_node(a) for a in datasource.grain.components),
         determined=frozenset(
-            canon_node(a) for a in _fd_closure(environment, datasource.grain.components)
+            canon_node(a)
+            for a in strict_fd_closure(environment, datasource.grain.components)
         ),
         # Hosting a domain requires binding it COMPLETELY: a side carrying a
         # `~` key only partially (the fact's FK column) exposes the address
@@ -4395,8 +4389,6 @@ def _null_rejecting(atom: BoolExpr) -> bool:
 def _rejected_inputs(atom: BoolExpr) -> set[str]:
     """The inputs whose NULL (or a padded COUNT's 0) fails `atom`: a
     disjunction fails only where each disjunct does (`s = 2 or s <= 8`)."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     while isinstance(atom, BuildParenthetical) and isinstance(
         atom.content, CONDITION_TYPES
@@ -4460,8 +4452,6 @@ def _padding_rejected(
     """A filter `over` `ds`'s rows is false where a column only `padded`
     provides is NULL: a row a join drops for want of a `padded` partner
     would hold NULL there, so the filter drops it anyway."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     for atom in over:
         for address in non_null_proofs(atom):
@@ -4943,15 +4933,6 @@ def get_node_joins(
             ds_node: replace(side, span_padding=matrix.get(ds_node, {}))
             for ds_node, side in sides.items()
         }
-
-    # Local import: common.py imports nodes.merge_node, which imports this module.
-    from trilogy.core.processing.node_generators.common import (
-        authored_join_pair_candidates,
-    )
-    from trilogy.core.processing.node_generators.presence_probe import (
-        axis_scalar_reads,
-        is_coalescing_axis,
-    )
 
     # an EQUAL key (`merge a into b`, `merge equal a = b`) declares one domain,
     # not that every side carries all of it: the join preserves both until each

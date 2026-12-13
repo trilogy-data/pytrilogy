@@ -21,8 +21,10 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.node_generators.presence_probe import (
+from trilogy.core.processing.join_key_groups import (
     coalescing_axis_group,
+)
+from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
     probe_member_address,

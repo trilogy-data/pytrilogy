@@ -79,9 +79,11 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Completion, Keyspace, Region, spans_in_play
 from trilogy.core.processing.condition_utility import gather_non_null_proofs
+from trilogy.core.processing.functional_dependency import (
+    minimize_build_grain,
+)
 from trilogy.core.processing.join_key_groups import axis_member_keys
 
-from .functional_dependency import minimize_build_grain
 from .group_rules import overlap_components
 from .models import ConceptAttrs
 from .region_reads import arguments_within

@@ -16,13 +16,18 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
-from trilogy.core.processing.condition_utility import is_scalar_condition
+from trilogy.core.processing.condition_utility import (
+    is_scalar_condition,
+    membership_set_addresses,
+)
+from trilogy.core.processing.functional_dependency import (
+    build_fd_determines,
+)
 from trilogy.core.processing.nodes import SelectNode, StrategyNode, UnionNode
 from trilogy.core.processing.nodes.select_node_v2 import RowsetNode
 from trilogy.utility import append_new
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS, ROW_STREAM_DERIVATIONS
-from .functional_dependency import build_fd_determines
 
 
 def parent_output_addresses(node: StrategyNode) -> set[str]:
@@ -390,13 +395,6 @@ def decided_at_output_grain(
     return True
 
 
-def _reads_a_set(where: BuildWhereClause) -> bool:
-    """A REAL membership (`x in <other column/select>`), whose existence side
-    carries concepts. A literal IN-list (`month in (1,2,3,4)`) is also
-    modeled as a subselect comparison but has none: a plain scalar predicate."""
-    return any(arg for tup in (where.existence_arguments or ()) for arg in tup)
-
-
 def shared_filter_predicate(
     concepts: list[BuildConcept], sets: bool = False
 ) -> BuildWhereClause | None:
@@ -414,7 +412,7 @@ def shared_filter_predicate(
     if len(distinct) != 1:
         return None
     where = next(iter(distinct.values()))
-    return None if _reads_a_set(where) and not sets else where
+    return None if membership_set_addresses(where) and not sets else where
 
 
 def filter_row_predicate(

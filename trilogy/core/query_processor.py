@@ -37,6 +37,7 @@ from trilogy.core.models.author import (
     SelectLineage,
     WhereClause,
     combine_staged_wheres,
+    compute_safe_address,
     prepend_where_stage,
 )
 from trilogy.core.models.build import (
@@ -1542,8 +1543,6 @@ def _binding_safe_address(
     otherwise it is a display label only and the bound concept itself is the
     field. Computed expressions have no address, so they require a projected
     alias."""
-    from trilogy.core.models.author import compute_safe_address
-
     if binding.alias is not None:
         namespace = environment.namespace or DEFAULT_NAMESPACE
         alias_safe = compute_safe_address(namespace, binding.alias)

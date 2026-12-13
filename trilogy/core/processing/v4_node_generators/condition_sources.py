@@ -20,12 +20,15 @@ from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.processing.discovery_utility import at_own_grain
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import StrategyNode
+from trilogy.core.processing.nodes.group_node import set_feeder
 from trilogy.core.processing.v4_helper.condition_injection import (
     ConditionSources,
     inject_condition_at_node,
 )
+from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.utility import assume_unique, unique
 
@@ -149,24 +152,16 @@ def _kept_feeder(
     kept: list[BuildWhereClause],
 ) -> StrategyNode | None:
     """The set planned under the WHERE, one row per set value."""
-    from trilogy.core.processing.v4_helper.condition_placement import (
-        planning_a_set,
-    )
-    from trilogy.core.processing.v4_helper.strategy_builder import (
-        _at_own_grain,
-        _feeder_at_set_grain,
-    )
-
     with planning_a_set():
         node = search_parent(
-            [_at_own_grain(c) for c in args],
+            [at_own_grain(c) for c in args],
             environment,
             history,
             graph,
             depth,
             conditions=kept,
         )
-    return _feeder_at_set_grain(node, tuple(args)) if node is not None else None
+    return set_feeder(node, tuple(args)) if node is not None else None
 
 
 def resolve_and_inject_condition(

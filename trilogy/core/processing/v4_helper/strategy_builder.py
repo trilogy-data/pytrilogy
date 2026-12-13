@@ -78,19 +78,33 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.condition_utility import (
+    args_holding_on_absent,
     combine_condition_atoms,
     condition_implies,
     decompose_condition,
     gather_non_null_proofs,
+    membership_set_addresses,
+    non_null_proofs,
 )
 from trilogy.core.processing.discovery_utility import (
+    at_own_grain,
     body_minted,
+    check_if_group_required,
     raise_if_disconnected_for,
 )
-from trilogy.core.processing.grain_utility import non_null_proofs
+from trilogy.core.processing.functional_dependency import (
+    build_fd_closure,
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
+from trilogy.core.processing.join_key_groups import (
+    axis_scalar_reads,
+)
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
-    axis_scalar_reads,
     is_presence_probe,
 )
 from trilogy.core.processing.nodes import (
@@ -109,6 +123,7 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.group_node import set_feeder
 from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
@@ -129,8 +144,8 @@ from .condition_injection import (
 )
 from .condition_placement import (
     accumulated_atoms_above,
-    args_holding_on_absent,
     feeder_conditions_implied,
+    planning_a_set,
 )
 from .constants import (
     AGGREGATING_DERIVATIONS,
@@ -155,14 +170,6 @@ from .edges import (
 )
 from .extent_ownership import takes_a_value_on_padding
 from .final_cover import elect_cover, output_covers, record_twin_reuse
-from .functional_dependency import (
-    build_fd_closure,
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
-)
 from .group_graph import (
     GroupedRowMemo,
     read_row_parents,
@@ -604,9 +611,7 @@ class _CleanFeederCache:
         if not search:
             return None
         if kept:
-            search = [_at_own_grain(concept) for concept in search]
-        from .condition_placement import planning_a_set
-
+            search = [at_own_grain(concept) for concept in search]
         with planning_a_set():
             info = search_concepts(
                 mandatory_list=search,
@@ -623,7 +628,7 @@ class _CleanFeederCache:
         if node is not None and kept:
             # planned under the WHERE, it carries the WHERE's columns too:
             # none is a column of the set
-            return _feeder_at_set_grain(node, group)
+            return set_feeder(node, group)
         if node is not None and len(group) > 1:
             # Side-channel-only: slice to the subselect's columns so a shared
             # extra output can't promote the feeder to a row-join candidate
@@ -634,18 +639,6 @@ class _CleanFeederCache:
             if sliced and len(sliced) < len(node.output_concepts):
                 node.set_output_concepts(sliced)
         return node
-
-
-def _at_own_grain(concept: BuildConcept) -> BuildConcept:
-    """A filter claims the grain of the select it was built in; planned
-    standalone under the WHERE it is a set of its content's values, and at the
-    select's grain the search pairs it with rows a summary does not hold."""
-    if not isinstance(concept.lineage, BuildFilterItem):
-        return concept
-    content = concept.lineage.content
-    if not isinstance(content, BuildConcept):
-        return concept
-    return concept.with_grain(BuildGrain(components={content.address}))
 
 
 def _covering_built_node(
@@ -668,28 +661,6 @@ def _covering_built_node(
         if addresses <= {o.address for o in source_node.output_concepts}:
             return source_node
     return None
-
-
-def _feeder_at_set_grain(
-    feeder: StrategyNode, group: tuple[BuildConcept, ...]
-) -> StrategyNode:
-    """Project a provider down to a semijoin RHS: the subselect's columns
-    only, one row per set value. The slice keeps a shared extra output from
-    promoting the feeder to a row-join candidate; the group dedups a provider
-    built at a finer grain than the set. `GroupNode` elides itself when the
-    provider is already at the set's grain."""
-    addresses = {concept.address for concept in group}
-    members = [o for o in feeder.output_concepts if o.address in addresses]
-    return GroupNode(
-        output_concepts=members,
-        input_concepts=members,
-        environment=feeder.environment,
-        parents=[feeder],
-        partial_concepts=[c for c in feeder.partial_concepts if c.address in addresses],
-        nullable_concepts=[
-            c for c in feeder.nullable_concepts if c.address in addresses
-        ],
-    )
 
 
 def _existence_parents_for(
@@ -746,7 +717,7 @@ def _existence_parents_for(
                 continue
         # one slice per membership: each projects only its own set's columns
         feeder = _deep_copy_node(source_node) if is_cyclic else source_node.copy()
-        existence_parents.append(_feeder_at_set_grain(feeder, group))
+        existence_parents.append(set_feeder(feeder, group))
     return existence_parents
 
 
@@ -4583,7 +4554,7 @@ def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
     (`Filters.held_lookup_beside_a_set`)."""
     return any(
         isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
-        and any(lineage.where.existence_arguments or ())
+        and membership_set_addresses(lineage.where)
         for m in group.primary_members
     )
 
@@ -6629,8 +6600,6 @@ def _final_dedup_targets(
     environment: BuildEnvironment,
 ) -> list[BuildConcept] | None:
     """The outputs the FINAL dedup projects `node` to; None when it keeps it."""
-    from trilogy.core.processing.discovery_utility import check_if_group_required
-
     if not final_contract.deduplicate_to_grain:
         return None
     contract_outputs = [

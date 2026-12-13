@@ -61,10 +61,10 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    non_null_proofs,
     opaque_binding_addresses,
     zero_rejections,
 )
-from trilogy.core.processing.grain_utility import non_null_proofs
 from trilogy.core.processing.join_resolution import (
     OUTER_JOIN_TYPES,
     preserved_sources,

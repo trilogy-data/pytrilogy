@@ -55,6 +55,9 @@ from trilogy.core.processing.aggregate_rollup import (
 from trilogy.core.processing.condition_utility import (
     condition_implies,
 )
+from trilogy.core.processing.functional_dependency import (
+    origin_relation_stored,
+)
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.common import (
     relevant_authored_join_pairs,
@@ -65,9 +68,6 @@ from trilogy.core.processing.node_generators.presence_probe import (
     probe_member_address,
 )
 from trilogy.core.processing.scan_partials import scan_partial_addresses
-from trilogy.core.processing.v4_helper.functional_dependency import (
-    origin_relation_stored,
-)
 from trilogy.core.processing.v4_helper.network_coalescing import (
     axis_families,
     downgrade_axis_bindings,

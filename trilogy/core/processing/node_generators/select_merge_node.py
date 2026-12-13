@@ -41,12 +41,12 @@ from trilogy.core.processing.discovery_validation import (
     ValidationResult,
     validate_stack,
 )
+from trilogy.core.processing.join_key_groups import (
+    coalescing_axis_group,
+)
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.common import (
     reinject_common_join_keys_v2,
-)
-from trilogy.core.processing.node_generators.presence_probe import (
-    coalescing_axis_group,
 )
 from trilogy.core.processing.node_generators.select_helpers.condition_routing import (
     absence_atoms,

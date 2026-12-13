@@ -20,8 +20,10 @@ from trilogy.core.processing.condition_utility import (
     _eval_literal_comparison,
     _flip_op,
     _literal_value,
-    _not_null_concept,
     conditions_cover_domain,
+    holds_at_zero,
+    not_null_concept,
+    zero_rejections,
 )
 
 
@@ -60,29 +62,29 @@ y = _concept("y")
 
 class TestNotNullConcept:
     def test_concept_is_not_null_left(self):
-        assert _not_null_concept(_is_not_null(x)) is x
+        assert not_null_concept(_is_not_null(x)) is x
 
     def test_concept_is_not_null_reversed_operands(self):
         reversed_atom = BuildComparison(
             left=MagicConstants.NULL, right=x, operator=ComparisonOperator.IS_NOT
         )
-        assert _not_null_concept(reversed_atom) is x
+        assert not_null_concept(reversed_atom) is x
 
     def test_concept_vs_concept_is_not_returns_none(self):
         both_concepts = BuildComparison(
             left=x, right=y, operator=ComparisonOperator.IS_NOT
         )
-        assert _not_null_concept(both_concepts) is None
+        assert not_null_concept(both_concepts) is None
 
     def test_wrong_operator_returns_none(self):
         eq = BuildComparison(left=x, right=5, operator=ComparisonOperator.EQ)
-        assert _not_null_concept(eq) is None
+        assert not_null_concept(eq) is None
 
     def test_non_comparison_returns_none(self):
         cond = BuildConditional(
             left=_is_not_null(x), right=_is_not_null(y), operator=BooleanOperator.AND
         )
-        assert _not_null_concept(cond) is None
+        assert not_null_concept(cond) is None
 
 
 class TestFlipOp:
@@ -223,3 +225,33 @@ def test_atom_proves_non_null_and_branch():
         left=_is_not_null(x), right=_is_not_null(y), operator=BooleanOperator.AND
     )
     assert _atom_proves_non_null(cond, between=False) == {x.address, y.address}
+
+
+def _cmp(left, op: ComparisonOperator, right) -> BuildComparison:
+    return BuildComparison(left=left, right=right, operator=op)
+
+
+def test_holds_at_zero_reads_either_side():
+    assert holds_at_zero(_cmp(x, ComparisonOperator.GTE, 1)) == (x, False)
+    assert holds_at_zero(_cmp(1, ComparisonOperator.LTE, x)) == (x, False)
+    assert holds_at_zero(_cmp(x, ComparisonOperator.LT, 3)) == (x, True)
+    assert holds_at_zero(_cmp(x, ComparisonOperator.GT, y)) is None
+
+
+def test_zero_rejections_and_or():
+    rejects_x = _cmp(x, ComparisonOperator.GT, 0)
+    rejects_y = _cmp(y, ComparisonOperator.EQ, 2)
+    both = BuildConditional(
+        left=rejects_x, right=rejects_y, operator=BooleanOperator.AND
+    )
+    either = BuildConditional(
+        left=rejects_x, right=rejects_y, operator=BooleanOperator.OR
+    )
+    assert zero_rejections(both) == {x.address, y.address}
+    assert zero_rejections(either) == set()
+
+
+def test_zero_rejections_membership_is_optional():
+    member = _cmp(x, ComparisonOperator.IN, TupleWrapper([5, 3], type=DataType.INTEGER))
+    assert zero_rejections(member) == {x.address}
+    assert zero_rejections(member, membership=False) == set()
