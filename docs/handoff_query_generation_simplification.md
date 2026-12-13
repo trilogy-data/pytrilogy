@@ -225,6 +225,18 @@ field decided once, for a concept node (`ConceptAttrs.boundary`,
 `concept_graph._node_boundary`) and for a group (`GroupBucket.boundary`),
 so no reader parses a discriminator or guesses a rowset from a namespace.
 
+Seams 104 to 106 gave the condition questions one owner each in
+`condition_utility`: `null_test`, `holds_at_zero` and `zero_rejections`
+(two owners that disagreed), `membership_set_addresses` (six spellings),
+`holds_on_absent_group`, `args_holding_on_absent` and `non_null_proofs`.
+They also moved what the physical layer read out of the planner below it:
+the environment's functional dependencies
+(`trilogy/core/processing/functional_dependency.py`), the authored key
+groups (`join_key_groups`) and `BuildEnvironment.rowset_row_identity`.
+Join resolution and the merge node no longer import the planner, and the
+planner's in-function imports fall from 36 to 11. Exact twins an AST scan
+found are one function each.
+
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
 

@@ -199,7 +199,7 @@ Rowset discovery:
 - `_add_rowset_handle_relations` RELATION edges: 9 pins.
 - `_rowset_relation_keys`, `_arg_rowset_populations`, the scan-advertisable
   rowset exclusion, the `_walk_aggregate_grain_inputs` ROWSET leaf, the
-  scoped grain-identity cluster (`_rowset_row_identity`,
+  scoped grain-identity cluster (`BuildEnvironment.rowset_row_identity`,
   `_rowset_local_grain_identity`, `_aggregate_authored_grain`): 1 to 5 pins
   each; q64 goes from 8 to 16 CTEs without the grain-identity cluster.
 - `RowsetWitness` sources in the keyspace: 24 pins, 0 corpus moves.
@@ -265,7 +265,14 @@ handle's rowset one owner (seam 9's tag half, as a name), seam 100 closed
 seam 10's last plan-size lead as measured, and seam 101 took the one
 unreachable fallback a census of the newer code found. Seams 102 and 103
 closed seam 9: a handle's content has one owner, and a node's and a group's
-boundary is a field decided once. Seam 1 was re-measured: its blocker is the ranked owner
+boundary is a field decided once. Seams 104 to 106 gave one owner each to
+the condition questions asked in two or more places (a null test, a value
+at zero, the sets a condition reads, what holds on an absent group, what a
+condition proves non-null), moved the environment's functional
+dependencies and authored key groups below the planner, and harvested the
+exact twins an AST scan found: the physical layer no longer imports the
+planner, and the planner's in-function imports fall from 36 to 11, all of
+them its own recursion or a type. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7659,6 +7666,109 @@ election, not the padded fallback.
       `filters`, `compositions`, seeds 0 to 3,000, both models, 36,000
       queries): 0 statements with different SQL, 0 broken, 0 still bad.
     - Fuzzer: 540/540.
+
+104. **One owner for what a condition says about NULL, zero and sets
+     (landed).**
+     - **The premise.** Seams 99 to 103 gave a rowset handle's questions one
+       owner. The condition atoms had the same shape: one question, spelled
+       per module, each copy with its own edge cases.
+     - **A null test.** "Which concept does `x is [not] null` test" was
+       spelled four times: `condition_utility._not_null_concept`,
+       `condition_routing._is_null_test`, the inline operand test of
+       `datasource_condition_atom_state`, and
+       `grain_utility._null_tested_addresses`. It is
+       `condition_utility.null_test` (the concept, and whether the atom asks
+       for NULL), read through `is_null_concept` and `not_null_concept`.
+     - **A value at zero.** "Does this comparison hold where a COUNT reads 0"
+       had two owners that disagreed. `condition_utility` (`_zero_default_proves`,
+       `_fails_at_zero`, `zero_rejections`) read either operand order and any
+       foldable literal, but only a conjunction's atoms.
+       `condition_placement` (`_ABSENT_COMPARISONS`, `_holds_at_zero`,
+       `_rejects_zero`) read a disjunction (rejected only where both sides
+       reject), but only `count <op> number`. It is one function,
+       `condition_utility.holds_at_zero`. `zero_rejections` walks a whole
+       condition: a conjunction rejects what either side does, a disjunction
+       what both do. Each reader now sees the other's cases (`1 <= count(x)`,
+       `count(x) in (1, 2)`, `count(x) = 1 or count(x) = 2`).
+     - **The sets a condition reads.** "The columns of the sets a condition
+       tests membership in" was spelled six times. `identity_group` and
+       `merge_irrelevant_group_by` each had a `_membership_sets`.
+       `predicate_pushdown` had `_existence_addresses` and an inline copy,
+       and `join_hoist` an inline copy. "Does a condition read a set" was
+       `_reads_a_set` in `condition_placement` and `projection`, plus
+       `strategy_builder`'s filter-member test. All read
+       `condition_utility.membership_set_addresses`, whose docstring keeps
+       the one rule the copies agreed on: a literal list is no set.
+     - **Plans.** See the gate below.
+
+105. **The physical layer reads its facts from below the planner (landed).**
+     - **The premise.** Join resolution and the merge node are built from the
+       planner's output, so they should not import it. They did, through ten
+       in-function imports, each with a comment naming the cycle it dodged.
+       Each one was a fact that lived in the wrong module, not a cycle.
+     - **What a condition does on an absent group.**
+       `holds_on_absent_group` and `args_holding_on_absent` (and
+       `_literal_membership_on_absent`) are facts about an atom, so they move
+       to `condition_utility`. `merge_node` and `join_resolution` import them
+       normally.
+     - **What a condition proves non-null.** `non_null_proofs` moves from
+       `grain_utility` to `condition_utility`, beside the walkers it calls.
+       That ends the `join_resolution` to `grain_utility` cycle, so
+       `grain_utility` imports `complete_key_domain` normally too.
+     - **The environment's functional dependencies.** The build-environment
+       closure (`build_fd_closure`, `strict_fd_closure`, `joined_fd_closure`,
+       `row_keys`, `minimize_build_grain` and their facts cache) moves to
+       `trilogy/core/processing/functional_dependency.py`.
+       `v4_helper/functional_dependency.py` keeps only the closure over the
+       planner's `ConceptAttrs`. Seven in-function imports go, with
+       `join_resolution._fd_closure`, a wrapper that existed only to import
+       lazily. `models/build.py` still imports the module lazily: models sit
+       below processing.
+     - **Authored key groups.** `coalescing_axis_group`, `is_coalescing_axis`,
+       `axis_scalar_reads` (from `presence_probe`) and
+       `authored_join_pair_candidates` with `AuthoredJoinPair` (from
+       `node_generators.common`) read only the environment's declared
+       relations. They move to `join_key_groups`, which already held
+       `is_join_key_group`. That was join resolution's last in-function
+       import.
+     - **A rowset's row identity.** `concept_graph._rowset_row_identity` was
+       imported privately and lazily by `group_node`. It is
+       `BuildEnvironment.rowset_row_identity`, beside seam 99's `rowset_of`
+       and `rowset_relation_keys`.
+     - **Seven were never needed.** Each imported a module its own file
+       already imported at the top, or one with no path back: `group_node`
+       (`discovery_utility`), `discovery_utility` (`condition_utility`,
+       `graph_models`), `strategy_builder` (`condition_placement`,
+       `discovery_utility`), `datasource_nodes` (`union_node`), and
+       `query_processor` (`compute_safe_address`).
+     - **What is left.** Over `trilogy/core/processing`,
+       `trilogy/core/optimizations` and `query_processor.py`, in-function
+       imports fall from 36 to 11:
+       - seven are the planner's own recursion (`search_concepts`,
+         `build_node`);
+       - two are the optimizer reading the dialect;
+       - one is the graph library;
+       - one is `history`'s select node.
+
+106. **Twins (landed).** An AST scan of every function body, with names and
+     docstrings normalized, found these copies:
+     - **`counted_key`**: an exact copy in `group_node` and `concept_graph`.
+       It moves to `build.counted_key`, a fact of the concept.
+     - **`graph_models._condition_canonical_addresses`**: a copy of
+       `condition_utility.condition_required_addresses`.
+     - **`join_resolution._gate_passes_padding` and `_unfiltered_copy`**:
+       they shared a 10-line prefix (one side past filters the other
+       skipped, its grain determined by the other's rows, the merge applying
+       the rest). It is `_gated_pair`, and each reads it.
+     - **The kept-set feeder**: a set planned under the WHERE is searched at
+       its content's grain and projected to its columns. That was written in
+       `strategy_builder._CleanFeederCache` and again in
+       `condition_sources._kept_feeder`, which reached two private
+       `strategy_builder` functions through a lazy import. They are
+       `discovery_utility.at_own_grain` and `group_node.set_feeder`.
+
+     **Gate** (seams 104 to 106 together, against `2ee1842`).
+     GATE_PLACEHOLDER
 
 ## Gate used
 
