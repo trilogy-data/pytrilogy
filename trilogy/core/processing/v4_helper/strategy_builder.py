@@ -2673,37 +2673,23 @@ def _window_rows_at_grain(
         if not concept.grain.abstract
         for component in concept.grain.components
     }
-    # an abstract grain is no constant where it keys a parent's rows (a
-    # rowset column the joined rows are keyed by): each value is a row
-    dropped = {
-        concept.address
-        for parent in parents
-        for concept in parent.output_concepts
-        if concept.grain.abstract
-        and concept.address in parent.resolve().grain.components
-        and concept.address not in needed
-    }
     kept = unique(
         [
             concept
             for parent in parents
             for concept in parent.output_concepts
             if concept.address in needed
-            or concept.address not in dropped
-            and not concept.grain.components & dropped
-            and (
-                concept.grain.abstract
-                or (
-                    _at_or_above(concept, grain, environment)
-                    and not _keyed_finer(concept, grain, environment)
-                )
+            or concept.grain.abstract
+            or (
+                _at_or_above(concept, grain, environment)
+                and not _keyed_finer(concept, grain, environment)
             )
         ],
         "address",
     )
     addresses = {concept.address for concept in kept}
     _show_hidden(parents, addresses)
-    if not dropped and all(
+    if all(
         build_fd_determines_all(
             environment, addresses, parent.resolve().grain.components
         )

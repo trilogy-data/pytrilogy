@@ -1868,13 +1868,9 @@ def _null_holds_at_final(
         for a in shown - scope.scoped_join_member_addresses
         if not _rowset_names({a}, scope) <= names
     }
-    # A barrier coarser than a shown column fixes no row of its side: FINAL
-    # reads that side's rows unfiltered, never padded (61748: `by r.city`
-    # beside `r.species`).
     return bool(sides) and (
         others <= _barrier_columns(barriers, buckets, frozenset())
         or all(_is_global(buckets[gid]) for gid in barriers)
-        or not shown <= _barrier_closure(barriers, buckets, scope)
     )
 
 
