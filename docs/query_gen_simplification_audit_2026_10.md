@@ -8196,7 +8196,22 @@ election, not the padded fallback.
        `reuse_parent_lookup._unique_on` (a CTE with one row per value of a
        key) are `optimizations.utils.keyed_on`.
 
-     **Gate**: GATE_PLACEHOLDER
+     **Gate** (seams 118 to 121 together, against `fe0b5e5`).
+     - **Suite** (`-n 4`): 62,103 passed. The 17 failures are `main`'s
+       credential-bound BigQuery, Snowflake and GCS tests (62,102 passed on
+       `main`). SQL capture against `main`: no plan changes its CTE or join
+       count. The 128 differing keys are the README's known noise:
+       - random ports and hashes (`test_unbuilt_sources`, the GCS test);
+       - grain-check column order (`test_mocking`, `test_gcat`);
+       - the dashboard and CLI ingest tests;
+       - `test_input_narrowing`'s arm order and capture timing.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `fe0b5e5`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models, 36,000 queries. 0 broken, 0 still bad, 0 statements
+       with different SQL.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
 ## Gate used
 
