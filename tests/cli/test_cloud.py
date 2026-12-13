@@ -11,6 +11,7 @@ import gzip
 import json
 import os
 import threading
+import time
 import tomllib
 from datetime import UTC, datetime
 from http.client import IncompleteRead
@@ -4351,6 +4352,22 @@ class TestCloudSync:
         with pytest.raises(CloudError):
             list(cloud_mod._concurrently(work, range(5000)))
         assert len(started) < 5000
+
+    def test_concurrent_work_starts_no_more_than_a_pool_past_a_slow_result(self):
+        started: list[int] = []
+
+        def work(i: int) -> int:
+            started.append(i)
+            if i == 0:
+                time.sleep(0.2)
+            if i == 3:
+                raise CloudError("no")
+            return i
+
+        with pytest.raises(CloudError):
+            list(cloud_mod._concurrently(work, range(5000)))
+        # The three before the failure each let one more start.
+        assert len(started) <= 3 + cloud_mod.SYNC_CONCURRENCY
 
     def test_it_follows_the_cursor_to_a_match_on_a_later_page(
         self, logged_in, run_cloud, tmp_path
