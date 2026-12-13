@@ -2195,8 +2195,9 @@ def _write_changes_nothing(payload: Mapping[str, Any], existing: Job) -> bool:
     """
     if existing.current_version_id is None:
         return False
+    stored = existing.model_dump()
     return all(
-        payload.get(field) == getattr(existing, field)
+        payload.get(field) == stored[field]
         for field in ("name", "config", "files", "operation", *CARRIED_FIELDS)
     )
 
