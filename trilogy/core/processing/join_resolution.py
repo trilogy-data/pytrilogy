@@ -70,7 +70,12 @@ from trilogy.core.processing.functional_dependency import (
     row_keys,
     strict_fd_closure,
 )
-from trilogy.core.processing.join_key_groups import axis_member_keys
+from trilogy.core.processing.join_key_groups import (
+    authored_join_pair_candidates,
+    axis_member_keys,
+    axis_scalar_reads,
+    is_coalescing_axis,
+)
 from trilogy.core.processing.null_provenance import (
     provenance,
     side_nullable,
@@ -4928,15 +4933,6 @@ def get_node_joins(
             ds_node: replace(side, span_padding=matrix.get(ds_node, {}))
             for ds_node, side in sides.items()
         }
-
-    # Local import: common.py imports nodes.merge_node, which imports this module.
-    from trilogy.core.processing.node_generators.common import (
-        authored_join_pair_candidates,
-    )
-    from trilogy.core.processing.node_generators.presence_probe import (
-        axis_scalar_reads,
-        is_coalescing_axis,
-    )
 
     # an EQUAL key (`merge a into b`, `merge equal a = b`) declares one domain,
     # not that every side carries all of it: the join preserves both until each

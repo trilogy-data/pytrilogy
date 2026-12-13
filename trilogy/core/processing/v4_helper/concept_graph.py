@@ -64,8 +64,10 @@ from trilogy.core.processing.functional_dependency import (
     origin_relation_stored,
     strict_fd_determines,
 )
-from trilogy.core.processing.node_generators.presence_probe import (
+from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
+)
+from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
     probe_member_address,

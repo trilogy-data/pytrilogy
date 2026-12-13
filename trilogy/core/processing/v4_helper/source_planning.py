@@ -51,6 +51,7 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 from trilogy.core.processing.join_key_groups import (
+    coalescing_axis_group,
     is_join_key_group,
     without_transits,
 )
@@ -60,7 +61,6 @@ from trilogy.core.processing.node_generators.common import (
     inject_authored_join_key_terminals,
 )
 from trilogy.core.processing.node_generators.presence_probe import (
-    coalescing_axis_group,
     gen_coalescing_axis_node,
     is_presence_probe,
     member_binding_datasources,

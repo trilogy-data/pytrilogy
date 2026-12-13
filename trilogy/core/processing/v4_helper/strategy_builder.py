@@ -98,9 +98,11 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
     strict_fd_determines_all,
 )
+from trilogy.core.processing.join_key_groups import (
+    axis_scalar_reads,
+)
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
-    axis_scalar_reads,
     is_presence_probe,
 )
 from trilogy.core.processing.nodes import (
