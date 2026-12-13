@@ -1,7 +1,6 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity
@@ -46,12 +45,10 @@ from trilogy.core.processing.nodes import (
     StrategyNode,
 )
 from trilogy.core.processing.nodes.select_node_v2 import scan_stamps
+from trilogy.core.processing.nodes.union_node import UnionNode
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.core.processing.utility import padding
 from trilogy.utility import UniqueList, unique
-
-if TYPE_CHECKING:
-    from trilogy.core.processing.nodes.union_node import UnionNode
 
 LOGGER_PREFIX = "[GEN_ROOT_MERGE_NODE]"
 
@@ -497,9 +494,7 @@ def create_union_datasource_candidate(
     datasources: Sequence[BuildDatasource],
     depth: int,
     conditions: BuildWhereClause | None = None,
-) -> tuple["UnionNode", bool, int]:
-    from trilogy.core.processing.nodes.union_node import UnionNode
-
+) -> tuple[UnionNode, bool, int]:
     logger.info(
         f"{padding(depth)}{LOGGER_PREFIX} generating union node parents with condition {conditions}"
     )

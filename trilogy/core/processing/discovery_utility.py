@@ -14,6 +14,7 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
+from trilogy.core.graph_models import concept_to_node
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -414,8 +415,6 @@ def _anchor_nodes(concept: BuildConcept) -> list[str]:
     node, its default-grain node, and its direct source args' default-grain
     nodes (derived concepts may not carry their own node, but their sources do).
     """
-    from trilogy.core.graph_models import concept_to_node
-
     nodes = [
         concept_to_node(concept),
         concept_to_node(concept.with_default_grain()),
