@@ -1,5 +1,6 @@
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from trilogy import Executor
@@ -57,7 +58,7 @@ from trilogy.telemetry.tracer import statement_span, traced_fetch
 from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
-    from trilogy.execution.state import RefreshPolicy
+    from trilogy.execution.state import RefreshPolicy, StateStore
 
 
 def get_statement_type(statement: PROCESSED_STATEMENT_TYPES) -> str:
@@ -416,6 +417,7 @@ def _plan_and_execute_refresh(
     addr_map: dict[str, str],
     name: str,
     stats: ExecutionStats | None = None,
+    state_store: "StateStore | None" = None,
 ) -> StateRefreshResult:
     from trilogy.execution.state import execute_refresh_plan
 
@@ -508,6 +510,7 @@ def _plan_and_execute_refresh(
             on_refresh=on_refresh,
             on_refresh_query=on_refresh_query,
             dry_run=dry_run,
+            state_store=state_store,
         )
 
     if result.had_stale and not quiet:
@@ -524,6 +527,29 @@ def _plan_and_execute_refresh(
     return result
 
 
+def _plan_refresh(
+    exec: Executor, policy: "RefreshPolicy", script: Path | None
+) -> "tuple[RefreshPlan, StateStore | None]":
+    """Plan one script, plus the store the plan was read through, for the build
+    and the post-run snapshot to continue with."""
+    from trilogy.execution.state import (
+        RefreshKind,
+        create_refresh_plan,
+        get_run_stores,
+        new_state_store,
+    )
+
+    store = new_state_store()
+    plan = create_refresh_plan(exec, policy=policy, state_store=store)
+    # A refresh script can write anything, so nothing read before one is kept.
+    if any(asset.kind == RefreshKind.SCRIPT for asset in plan.refresh_assets):
+        return plan, None
+    stores = get_run_stores()
+    if stores is not None and script is not None:
+        stores.keep(script, store)
+    return plan, store
+
+
 def execute_script_for_refresh(
     exec: Executor,
     node: ScriptNode,
@@ -534,7 +560,7 @@ def execute_script_for_refresh(
     dry_run: bool = False,
 ) -> ExecutionStats:
     """Refresh stale assets in a single script file."""
-    from trilogy.execution.state import RefreshPolicy, create_refresh_plan
+    from trilogy.execution.state import RefreshPolicy
 
     policy = policy if policy is not None else RefreshPolicy()
     validation = []
@@ -546,7 +572,7 @@ def execute_script_for_refresh(
 
     validate_refresh_policy(policy, exec.environment)
 
-    plan = create_refresh_plan(exec, policy=policy)
+    plan, store = _plan_refresh(exec, policy, node.path)
     if not plan.refresh_assets:
         require_a_source_of_truth(
             exec.environment.datasources.values(), plan.watermarks
@@ -565,6 +591,7 @@ def execute_script_for_refresh(
         addr_map,
         node.path.name,
         stats,
+        state_store=store,
     )
     stats.update_count = result.refreshed_count
 
@@ -581,17 +608,18 @@ def execute_refresh_mode(
     print_watermarks: bool = False,
     dry_run: bool = False,
     interactive: bool = False,
+    script: Path | None = None,
 ) -> StateRefreshResult:
     """Execute refresh mode on an already-parsed executor.
 
     What this builds is scoped by ``policy.build_scope``, which the caller sets
     from the entrypoint (``RefreshParams.policy``) — the entrypoint is not passed
     separately, so there is one place a narrowing can go missing."""
-    from trilogy.execution.state import RefreshPolicy, create_refresh_plan
+    from trilogy.execution.state import RefreshPolicy
 
     policy = policy if policy is not None else RefreshPolicy()
     validate_refresh_policy(policy, exec.environment)
-    plan = create_refresh_plan(exec, policy=policy)
+    plan, store = _plan_refresh(exec, policy, script)
     if not plan.refresh_assets:
         require_a_source_of_truth(
             exec.environment.datasources.values(), plan.watermarks
@@ -608,4 +636,5 @@ def execute_refresh_mode(
         print_watermarks=print_watermarks,
         addr_map=addr_map,
         name="",
+        state_store=store,
     )

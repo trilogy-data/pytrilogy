@@ -54,8 +54,11 @@ from trilogy.execution.state.snapshot import (
     stable_asset_key,
     stale_partitions,
 )
-from trilogy.execution.state.state_store import state_store_factory
-from trilogy.execution.state.watermarks import StaleAsset
+from trilogy.execution.state.state_store import (
+    get_run_stores,
+    state_store_factory,
+)
+from trilogy.execution.state.watermarks import DatasourceWatermark, StaleAsset
 from trilogy.scripts.click_utils import report_options, validate_dialect
 from trilogy.scripts.common import (
     CLIRuntimeParams,
@@ -123,6 +126,7 @@ def _first_recorded(recorded: Mapping[str, T], group: list[Datasource]) -> T | N
 def _partition_states(
     ds: Datasource,
     probed: ProbedPartitions,
+    watermark: DatasourceWatermark | None,
     run_id: str | None,
 ) -> tuple[list[PartitionState] | None, PartitionSummary | None]:
     """Per-slice state for a partitioned datasource, or None if unpartitioned.
@@ -138,7 +142,11 @@ def _partition_states(
         return None, None
     observed, expected = sides
     return build_partition_states(
-        ds, observed, expected, probed_at=utc_now_iso(), run_id=run_id
+        ds,
+        observed,
+        expected,
+        probed_at=watermark.probed_at if watermark else utc_now_iso(),
+        run_id=run_id,
     )
 
 
@@ -162,6 +170,7 @@ def _snapshot_from_directory(
     merged_concept_max = _merge_dicts(
         [p.concept_max_watermarks for _, p in probe.plans_by_node]
     )
+    merged_scoped = _merge_dicts([p.scoped_watermarks for _, p in probe.plans_by_node])
     merged_partitions: ProbedPartitions = _merge_dicts(
         [p.partitions for _, p in probe.plans_by_node]
     )
@@ -177,12 +186,14 @@ def _snapshot_from_directory(
         key = _asset_key(ds, address, project_root)
         keys_by_address.setdefault(address, key)
         scripts = probe.ds_to_scripts.get(ds_id) or []
-        partitions, partition_summary = _partition_states(ds, merged_partitions, run_id)
+        partitions, partition_summary = _partition_states(
+            ds, merged_partitions, merged_watermarks.get(ds_id), run_id
+        )
         state = build_datasource_state(
             ds,
             merged_watermarks.get(ds_id),
             stale_map.get(ds_id),
-            merged_concept_max,
+            merged_scoped.get(ds_id, merged_concept_max),
             script=_declaring_script(
                 ds, scripts[0].path if scripts else None, project_root
             ),
@@ -275,12 +286,14 @@ def snapshot_for_parsed_script(
         ds = evidenced_spelling(group, stale_map, probed_partitions, watermarks)
         key = _asset_key(ds, ds.safe_address, project_root)
         keys_by_address.setdefault(ds.safe_address, key)
-        partitions, partition_summary = _partition_states(ds, probed_partitions, run_id)
+        partitions, partition_summary = _partition_states(
+            ds, probed_partitions, watermarks.get(ds.identifier), run_id
+        )
         state = build_datasource_state(
             ds,
             watermarks.get(ds.identifier),
             stale_map.get(ds.identifier),
-            store.concept_max_watermarks,
+            store.judged_against(ds),
             script=_declaring_script(ds, script_path, project_root),
             partitions=partitions,
             partition_summary=partition_summary,
@@ -325,6 +338,9 @@ def _snapshot_from_file(
     project_root = project_root_for(config, PathlibPath(directory))
 
     node = ScriptNode(path=input_path.resolve())
+    # What the run that just finished already read, less what it built.
+    run_stores = get_run_stores()
+    state_store = run_stores.take(node.path) if run_stores else None
     executor = create_executor_for_script(
         node,
         cli_params.param,
@@ -347,6 +363,7 @@ def _snapshot_from_file(
             target=str(input_path),
             dialect=edialect.value,
             run_id=run_id,
+            state_store=state_store,
         )
     finally:
         executor.close()

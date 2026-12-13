@@ -117,6 +117,10 @@ class SnapshotStateStore(BaseStateStore):
         self.project_root = project_root.resolve() if project_root else None
         self._by_address = managed_states_by_address(snapshot)
         self._seeded = False
+        self._seeds: dict[str, DatasourceWatermark] = {}
+        self._partition_seeds: dict[
+            str, tuple[list[PartitionObservation], list[PartitionObservation]]
+        ] = {}
 
     def _recorded_state(
         self, ds: Datasource, project_root: Path
@@ -187,6 +191,16 @@ class SnapshotStateStore(BaseStateStore):
                 self.watermarks.setdefault(ds_id, watermark)
             for ds_id, sides in seeded_partitions.items():
                 self.partitions.setdefault(ds_id, sides)
+            self._seeds, self._partition_seeds = seeded, seeded_partitions
+
+    def drop_recorded(self) -> None:
+        with self._lock:
+            for ds_id, watermark in self._seeds.items():
+                if self.watermarks.get(ds_id) is watermark:
+                    del self.watermarks[ds_id]
+            for ds_id, sides in self._partition_seeds.items():
+                if self.partitions.get(ds_id) is sides:
+                    del self.partitions[ds_id]
 
     def partition_asset(
         self,

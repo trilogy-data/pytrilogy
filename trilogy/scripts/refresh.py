@@ -1226,6 +1226,7 @@ def refresh(
             from trilogy.execution.state.phases import phase_recording
             from trilogy.execution.state.state_store import (
                 model_fingerprint_baseline,
+                run_stores,
             )
             from trilogy.scripts.env_commands import (
                 announce_activation,
@@ -1254,6 +1255,7 @@ def refresh(
             with (
                 env_activation_scope(activation),
                 model_fingerprint_baseline(baseline),
+                run_stores(),
                 phase_recording() as recorder,
             ):
                 try:
@@ -1280,7 +1282,7 @@ def refresh(
                             activation, str(input), param, cli_params.config_path
                         )
                 finally:
-                    # Frozen first: the snapshot re-probes, and a datasource
+                    # Frozen first: the snapshot may probe, and a datasource
                     # never probed during execution must not acquire a fake
                     # begin phase from the end-of-run pass.
                     recorder.freeze()

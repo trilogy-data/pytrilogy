@@ -2,6 +2,8 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
+from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
@@ -9,6 +11,7 @@ from trilogy import Executor
 from trilogy.constants import logger
 from trilogy.core.enums import Purpose
 from trilogy.core.models.datasource import (
+    Address,
     Datasource,
     UpdateKey,
     UpdateKeys,
@@ -70,6 +73,22 @@ TABLE_NOT_FOUND_REASON = "table not found"
 UNBUILT_REASONS = frozenset({FILE_NOT_FOUND_REASON, TABLE_NOT_FOUND_REASON})
 
 
+def _reads_from(root: Datasource, address: str) -> bool:
+    """Whether building ``address`` can change what ``root`` holds: they are the
+    same location, the root's pattern covers it, or its query names it. What a
+    program reads is unknowable, so one is taken as independent."""
+    if root.safe_address == address:
+        return True
+    if not isinstance(root.address, Address):
+        return False
+    if root.address.is_query:
+        return address in root.address.location
+    return any(
+        address == location or ("*" in location and fnmatch(address, location))
+        for location in (root.address.location, *root.address.additional_locations)
+    )
+
+
 @runtime_checkable
 class StateStore(Protocol):
     """The contract the refresh planner/executor requires of a state store.
@@ -87,7 +106,11 @@ class StateStore(Protocol):
 
     def invalidate(self, ds_id: str) -> None: ...
 
-    def invalidate_address(self, env: Environment, address: str) -> None: ...
+    def invalidate_address(
+        self, env: Environment, address: str, built: bool = True
+    ) -> None: ...
+
+    def drop_recorded(self) -> None: ...
 
     def watermark_asset(
         self, datasource: Datasource, executor: Executor
@@ -131,6 +154,8 @@ class StateStore(Protocol):
         root_assets: set[str] | None = None,
     ) -> tuple[list[PartitionObservation], list[PartitionObservation]] | None: ...
 
+    def judged_against(self, ds: Datasource) -> dict[str, UpdateKey]: ...
+
     def run_freshness_probe_cached(self, probe_path: str) -> bool: ...
 
 
@@ -139,6 +164,9 @@ class BaseStateStore:
     def __init__(self, cache: ColumnStatsCache | None = None) -> None:
         self.watermarks: dict[str, DatasourceWatermark] = {}
         self.concept_max_watermarks: dict[str, UpdateKey] = {}
+        # The part of it the roots do not carry directly, each a query over them.
+        # Kept apart because only a root moving changes it.
+        self._derived_max_watermarks: dict[str, UpdateKey] = {}
         # scope (` where <complete where>`) -> address -> expectation, for the
         # targets that hold only part of their population.
         self._scoped_max_watermarks: dict[str, dict[str, UpdateKey]] = {}
@@ -206,8 +234,15 @@ class BaseStateStore:
                 self.watermarks.pop(spelling, None)
                 self.partitions.pop(spelling, None)
                 self._model_refreshed.add(spelling)
-            self.concept_max_watermarks.clear()
-            self._scoped_max_watermarks.clear()
+            self._drop_root_expectations()
+
+    def _drop_root_expectations(self) -> None:
+        """Under the lock: forget everything computed from the roots, the
+        expected side of every partition comparison included."""
+        self.concept_max_watermarks.clear()
+        self._derived_max_watermarks.clear()
+        self._scoped_max_watermarks.clear()
+        self.partitions.clear()
 
     def _note_declaration(self, ds: Datasource) -> None:
         """Under the lock: ``invalidate`` iterates this map, and probes run in
@@ -254,7 +289,13 @@ class BaseStateStore:
                 return shared
         return None
 
-    def invalidate_address(self, env: Environment, address: str) -> None:
+    def drop_recorded(self) -> None:
+        """Forget every observation handed to this store rather than read by it.
+        Nothing here; a seeded store overrides it."""
+
+    def invalidate_address(
+        self, env: Environment, address: str, built: bool = True
+    ) -> None:
         """Drop cached watermarks and probe memo for every datasource at a
         physical address.
 
@@ -262,23 +303,36 @@ class BaseStateStore:
         against the post-refresh state. Multiple datasources may share an
         address (root + non-root pointing at the same table); they all share
         the underlying data so all entries must be evicted.
+
+        Expectations come from the roots alone, so they survive unless a root
+        reads from the address: a build must not cost re-asking them.
+
+        ``built=False`` is a build that failed: what the address holds has to be
+        read again, but it was not brought up to the current definition.
         """
         affected_ids: list[str] = []
         affected_probes: set[str] = set()
+        root_moved = False
         for ds in env.datasources.values():
-            if ds.safe_address == address:
-                affected_ids.append(ds.identifier)
-                if ds.freshness_probe:
-                    affected_probes.add(ds.freshness_probe)
+            if ds.is_root and _reads_from(ds, address):
+                root_moved = True
+            elif ds.safe_address != address:
+                continue
+            affected_ids.append(ds.identifier)
+            if ds.freshness_probe:
+                affected_probes.add(ds.freshness_probe)
         with self._lock:
             for ds_id in affected_ids:
                 self.watermarks.pop(ds_id, None)
                 self.partitions.pop(ds_id, None)
-                self._model_refreshed.add(ds_id)
+                if built:
+                    self._model_refreshed.add(ds_id)
             for probe in affected_probes:
                 self._probe_results.pop(probe, None)
+            # Rebuilt from what is held: a target's keys may only exist now.
             self.concept_max_watermarks.clear()
-            self._scoped_max_watermarks.clear()
+            if root_moved:
+                self._drop_root_expectations()
 
     def recorded_model_fingerprint(
         self, env: Environment, ds: Datasource
@@ -488,32 +542,38 @@ class BaseStateStore:
 
         # Derived concepts (e.g. `auto x <- greatest(a, b)`) that don't appear
         # directly on any root — query their expected value using only roots.
-        missing_derived: dict[str, str] = {}
+        # A target holding part of its population is judged against the roots
+        # inside that part (``_expected_watermarks``), so it asks nothing here.
+        derived: dict[str, str] = {}
         for ds_id, watermark in self.watermarks.items():
             if ds_id in root_assets:
+                continue
+            ds = env.datasources.get(ds_id)
+            if ds is not None and ds.non_partial_for is not None:
                 continue
             for key, val in watermark.keys.items():
                 if (
                     val.type
                     in (UpdateKeyType.INCREMENTAL_KEY, UpdateKeyType.UPDATE_TIME)
                     and key not in concept_max_watermarks
-                    and key not in missing_derived
+                    and key not in derived
                 ):
                     # Keys are concept addresses, so this is an exact lookup —
                     # which may lazily materialize an auto-derived property
                     # (``created_at.date``) rather than scanning for a name.
                     concept = env.concepts.get(key)
                     if concept is not None and concept.lineage is not None:
-                        missing_derived[key] = concept.address
+                        derived[key] = concept.address
 
-        if missing_derived:
-            derived_maxes = get_concept_max_watermarks_abstract(
-                list(missing_derived.values()), executor, root_assets
+        unasked = [a for a in derived.values() if a not in self._derived_max_watermarks]
+        if unasked:
+            self._derived_max_watermarks.update(
+                get_concept_max_watermarks_abstract(unasked, executor, root_assets)
             )
-            for key, concept_address in missing_derived.items():
-                wm = derived_maxes[concept_address]
-                if wm.value is not None:
-                    concept_max_watermarks[key] = wm
+        for key, concept_address in derived.items():
+            wm = self._derived_max_watermarks[concept_address]
+            if wm.value is not None:
+                concept_max_watermarks[key] = wm
 
         self.concept_max_watermarks = concept_max_watermarks
 
@@ -544,6 +604,15 @@ class BaseStateStore:
             with self._lock:
                 scoped.update(found)
         return {**self.concept_max_watermarks, **{k: scoped[k] for k in keys}}
+
+    def judged_against(self, ds: Datasource) -> dict[str, UpdateKey]:
+        """The expectations already worked out for ``ds``, for reporting beside
+        its verdict. Never probes."""
+        scoped = self._scoped_max_watermarks.get(scope_where(ds), {})
+        return {
+            **self.concept_max_watermarks,
+            **{key: value for key, value in scoped.items() if value.value is not None},
+        }
 
     def is_stale(
         self,
@@ -811,6 +880,48 @@ def state_store_factory(factory: StateStoreFactory | None) -> Iterator[None]:
         set_state_store_factory(previous)
 
 
+class RunStores:
+    """The stores a refresh planned and built through, by script.
+
+    The snapshot taken when the run ends picks its script's store up again, so
+    it reads the warehouse only for what the run changed."""
+
+    def __init__(self) -> None:
+        self._stores: dict[Path, StateStore] = {}
+
+    def keep(self, script: Path, store: StateStore) -> None:
+        self._stores[script.resolve()] = store
+
+    def take(self, script: Path) -> StateStore | None:
+        """Hand the store over, holding only what this run read for itself: a
+        recorded state repeated into the next one would never be checked."""
+        store = self._stores.pop(script.resolve(), None)
+        if store is not None:
+            store.drop_recorded()
+        return store
+
+
+# Ambient for the same reason as _ACTIVE_FACTORY.
+_ACTIVE_RUN_STORES: RunStores | None = None
+
+
+def get_run_stores() -> RunStores | None:
+    return _ACTIVE_RUN_STORES
+
+
+@contextmanager
+def run_stores() -> Iterator[RunStores]:
+    """Scope a refresh and the snapshot that follows it to one set of stores."""
+    global _ACTIVE_RUN_STORES
+    previous = _ACTIVE_RUN_STORES
+    stores = RunStores()
+    _ACTIVE_RUN_STORES = stores
+    try:
+        yield stores
+    finally:
+        _ACTIVE_RUN_STORES = previous
+
+
 # Ambient model-fingerprint baseline: logical physical location -> effective
 # hash the asset was last built with. Same plain-module-global pattern (and
 # reason) as _ACTIVE_FACTORY: stores are constructed on refresh worker
@@ -918,6 +1029,9 @@ class RefreshPlan:
     root_assets: int
     all_assets: int
     root_watermarks: dict[str, DatasourceWatermark] = field(default_factory=dict)
+    # ds_id -> what it was judged against, for a target holding part of its
+    # population; everything else is judged against concept_max_watermarks.
+    scoped_watermarks: dict[str, dict[str, UpdateKey]] = field(default_factory=dict)
     # ds_id -> (observed slices, expected slices); partitioned datasources only.
     partitions: dict[
         str, tuple[list[PartitionObservation], list[PartitionObservation]]
@@ -1064,6 +1178,11 @@ def create_refresh_plan(
         root_assets=root_assets,
         all_assets=all_assets,
         root_watermarks=root_watermarks,
+        scoped_watermarks={
+            ds.identifier: state_store.judged_against(ds)
+            for ds in executor.environment.datasources.values()
+            if ds.non_partial_for is not None
+        },
         partitions=partitions,
         out_of_scope=out_of_scope,
         skip_assertions=policy.skip_assertions,
@@ -1258,6 +1377,10 @@ def _run_one_asset(
                 check_assertions=asset.datasource_id not in skip_assertions,
             )
         except Exception as e:
+            # What a failed build left behind is unknown.
+            store.invalidate_address(
+                executor.environment, datasource.safe_address, built=False
+            )
             raise RefreshAssetError(asset.datasource_id, asset.reason, e) from e
         if on_refresh_query and sql is not None:
             on_refresh_query(asset.datasource_id, sql)

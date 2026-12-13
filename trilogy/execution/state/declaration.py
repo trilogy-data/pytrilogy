@@ -116,7 +116,7 @@ def rekey_watermark(
     keys = _rekey(watermark.keys, _key_map(source, target))
     if keys is None:
         return None
-    return DatasourceWatermark(keys=keys, unreadable=watermark.unreadable)
+    return replace(watermark, keys=keys)
 
 
 def rekey_partitions(
