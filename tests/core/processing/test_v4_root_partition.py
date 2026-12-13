@@ -490,10 +490,19 @@ def test_a_bridge_through_a_derived_connector_keeps_its_rows():
             "where bal > avg_bal and order_id is null select count(customer_id) as n;",
             [(1,)],
         ),
+        ("where order_id is null select count(customer_id) as n;", [(1,)]),
+        (
+            "where bal > 150 and order_id is null select count(customer_id) as n;",
+            [(1,)],
+        ),
+        ("where order_id is null select customer_id, bal;", [(2, Decimal("300.0"))]),
     ],
 )
-def test_a_gate_the_region_feeds_reads_the_domain_unless_absence_is_tested(
+def test_an_absence_atom_precedes_the_selects_own_aggregation(
     query: str, expected: list[tuple]
 ):
+    """`order_id is null` keeps the orderless customer; a domain would restate
+    it at its join back, after `count(customer_id)` counted. Without a gate
+    beside it the planner raised (seam 116)."""
     _, rows = _trace(query, _SCALAR)
     assert rows == expected

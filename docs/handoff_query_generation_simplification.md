@@ -205,9 +205,9 @@ election runs over, and a solid slice leaves out only the `~` a witness
 binds (`_absent_witness_spans`). A set-term census
 (`local_scripts/sql_ab/set_term_census_plugin.py`) counts the operands of
 `|`, `-` and `&` that never change a result, which the decision census
-cannot see; nine were removed. Four clauses of the extent code are left,
+cannot see; nine were removed. Four clauses of the extent code were left,
 each pinned to a row or a plan size: `fed_gate`, `_lookup_spans`,
-`_slice_scope` and `relation_only`.
+`_slice_scope` and `relation_only` (retired by seam 115).
 
 Seam 99 gave a rowset handle's rowset one owner (`build.rowset_of`,
 `rowsets_read_by`, `BuildEnvironment.rowset_of`, `rowsets_of`,
@@ -266,9 +266,20 @@ plans and grow none. Seam 114 corrected the status: seam 98's three bad seeds
 match on `main` today, and seam 11's planner-owned collapse was closed by
 seam 49.
 
+Seam 115 retired `relation_only` from the election: a region whose every
+span is a key carried only to pair with a rowset handle gets no domain
+(`region_domains.decide_region_domains`), so the election has nothing to
+subtract, and the pinned plan loses 3 CTEs and 2 joins. Seam 116 fixed a
+planner error on `main` (`where order_id is null select count(customer_id)`
+raised): `fed_gate` is asked of the selected values as well as the WHERE's
+inputs, so a keyless count the region feeds keeps the padded plan beside an
+absence atom. Three wider rules that would have deleted `fed_gate` fail rows
+or grow plans (audit, seam 116). Seam 117 re-measured the other two clauses.
+
 What remains of any size is seam 1 of the audit (extension rows as a
-first-class row source), section 5 below: four clauses, each pinned to a row
-or a plan size, which a redesign rather than a harvest would retire.
+first-class row source), section 5 below: three clauses (`fed_gate`,
+`_lookup_spans`, `_slice_scope`), each pinned to a row or a plan size, which
+a redesign rather than a harvest would retire.
 
 Pipeline stages as used below:
 
