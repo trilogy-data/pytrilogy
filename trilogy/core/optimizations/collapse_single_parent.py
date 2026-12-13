@@ -10,8 +10,8 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildConceptArgs,
+    BuildRowsetItem,
     BuildWindowItem,
-    rowset_of,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -207,7 +207,7 @@ def produces_unbound_rowset(cte: CTE, domain_graph: "DomainGraph | None") -> boo
     (resolvable from its own datasource columns) is safe to fold. With no
     domain graph, any aliased rowset output is treated as unbound."""
     for column in cte.output_columns:
-        if rowset_of(column) is None:
+        if not isinstance(column.lineage, BuildRowsetItem):
             continue
         for pseudonym in column.pseudonyms:
             if domain_graph is None or not domain_graph.binding_sources(pseudonym):
