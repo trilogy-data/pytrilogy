@@ -7590,7 +7590,9 @@ election, not the padded fallback.
        `dialect._content`, `rowset._body_address`, the inline alias unwrap in
        `concept_graph`, and `strategy_builder`'s copy of the body-minted name
        test (it calls `discovery_utility.body_minted`, which was private).
-     - **What stays.** A `BuildRowsetItem` test that dispatches on the
+     - **What stays.** `collapse_single_parent.produces_unbound_rowset` keeps
+       its `isinstance` test: its unit tests stub a handle's lineage without
+       a rowset. A `BuildRowsetItem` test that dispatches on the
        lineage's type (the renderer, `scope_diagnostics`, `render_binding`)
        or reads the rowset itself (its select, its `derived_concepts`) is not
        this question. `join_plan._is_handle` asks the derivation, which also
