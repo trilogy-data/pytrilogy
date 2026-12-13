@@ -123,6 +123,18 @@ def _with_mates(
     return addresses.union(*(r for r in relations if r & addresses))
 
 
+def _reads_joined_keys_alone(
+    conditions: list[BuildWhereClause], environment: BuildEnvironment
+) -> bool:
+    """Each atom reads only `union` join keys: the joined key, present on
+    every joined row, so each side filters its own rows by it before the join
+    and no host is needed."""
+    keys = environment.domain_graph.coalescing_relation_members()
+    return all(
+        {c.address for c in clause.row_arguments} <= keys for clause in conditions
+    )
+
+
 def _row_grain(
     bucket: GroupBucket,
     relations: list[frozenset[str]],
@@ -228,6 +240,8 @@ def host_joined_rows(
     rowsets = _joined_rowsets(environment)
     boundaries = _boundaries(buckets, rowsets)
     if len(boundaries) < 2:
+        return None
+    if _reads_joined_keys_alone(conditions, environment):
         return None
     read = {c.address for clause in conditions for c in clause.row_arguments}
     conds = _condition_groups(buckets, read)

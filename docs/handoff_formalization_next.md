@@ -1098,14 +1098,15 @@ question of whether the inner select alone is right: run it bare.
     - 162979 (open): a WHERE aggregate keyed by a hidden column is grouped
       off the host in its own CTE and joined back; main used a HAVING.
   - The host and the padded layer are named by `GroupBucket.joined_rows`
-    (`JoinedRows`), never by their id strings. Rules the host made dead were
-    removed (FINAL's `_unapplied_at_final`, `_grouped_off_host`,
-    `_host_columns_off_own_rows`; `_on_kept_side`; the ranked-union and
-    coarser-barrier exceptions; the semi-join pushdown change). The fixture
-    suites, not a sample sweep, decide whether a rule is dead: the bridge
-    rule in `row_identity` and the `padded` argument of
-    `_aggregate_axis_members` read as dead on 15,000 sampled queries and
-    are needed (shape tests 97-100, 107).
+    (`JoinedRows`), never by their id strings. FINAL's `_grouped_off_host`
+    and `_host_columns_off_own_rows` are gone: the demand rule above is
+    their upstream form. No other rule was removed. A rule that reads as
+    dead on a sweep stays unless it is also dead by argument: removing
+    `_on_kept_side`, the bridge rule in `row_identity`, the `padded`
+    argument of `_aggregate_axis_members` or the semi-join pushdown change
+    passed sampled sweeps and broke fixture tests (shape tests 97-100, 107;
+    `test_superset_filter_is_the_rowsets_having`; the TPC-DS q64 probe). A
+    case a sweep cannot reach wants a test, not a deletion.
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`

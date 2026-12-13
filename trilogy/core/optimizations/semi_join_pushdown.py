@@ -1,7 +1,8 @@
-"""Mirror a consumer's INNER join onto the aggregate CTE it restricts.
+"""Mirror a consumer's INNER or LEFT join onto the aggregate CTE it restricts.
 
-When a CTE grouped on key ``K`` is INNER-joined by a downstream consumer to a
-relation that only some ``K`` values survive, the group is still computed over
+When a CTE grouped on key ``K`` is joined by a downstream consumer, as the
+right side of an INNER or LEFT join, to a relation that only some ``K`` values
+survive, the group is still computed over
 every ``K`` in the base table and the surplus groups are discarded after the
 fact. Hand-written SQL expresses these as correlated ``EXISTS`` and the engine
 plans the restriction into the scan; the grouped-CTE shape hides it.
@@ -41,6 +42,7 @@ from trilogy.core.enums import JoinType, SourceType
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.execute import (
     CTE,
+    ConceptPair,
     Join,
     RecursiveCTE,
     SemiJoinFilter,
@@ -48,6 +50,20 @@ from trilogy.core.models.execute import (
 )
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import is_grouped_cte, is_sole_consumer, reaches
+
+# The joined CTE's rows that match no feeder row are dropped by either join.
+MIRRORED_JOINS = {JoinType.INNER, JoinType.LEFT_OUTER}
+
+
+def _pairs_by_feeder(join: Join) -> list[tuple[CTE | UnionCTE, list[ConceptPair]]]:
+    """A join's pairs grouped by the node each reads its key from, most keys
+    first: a probe on one feeder's keys is weaker than the join, but exact."""
+    groups: dict[str, list[ConceptPair]] = {}
+    for pair in join.pairs or []:
+        groups.setdefault(pair.node.name, []).append(pair)
+    ordered = sorted(groups.values(), key=lambda g: (-len(g), g[0].node.name))
+    return [(g[0].node, g) for g in ordered]
+
 
 # A restriction may only ride below these; anything that reorders, pads or
 # truncates rows changes which groups exist independently of the key.
@@ -182,27 +198,23 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
         changed = False
         inlined = {p.name for p in cte.inlined_parents}
         for join in cte.joins:
-            if not isinstance(join, Join) or join.join_type != JoinType.INNER:
+            if not isinstance(join, Join) or join.join_type not in MIRRORED_JOINS:
                 continue
             if not join.pairs or join.has_predicate:
                 continue
             if join.left_local is not None:
                 continue
-            # Each pair names the node its LEFT key reads from; a feeder has to
-            # be one relation, and one this consumer actually renders as a CTE.
-            sources = {pair.node.name for pair in join.pairs}
-            if len(sources) != 1:
-                continue
-            restrictor = join.pairs[0].node
-            if restrictor.name in inlined or restrictor.name == cte.name:
-                # An inlined datasource has no CTE to select from; the feeder
-                # would have to be synthesized as a subquery over the raw table
-                # plus the consumer's own predicates.
-                continue
-            if not any(p.name == restrictor.name for p in cte.dependency_nodes()):
-                continue
-            if self._apply(cte, join.right, restrictor, join, inverse_map):
-                changed = True
+            for restrictor, pairs in _pairs_by_feeder(join):
+                if restrictor.name in inlined or restrictor.name == cte.name:
+                    # An inlined datasource has no CTE to select from; the feeder
+                    # would have to be synthesized as a subquery over the raw
+                    # table plus the consumer's own predicates.
+                    continue
+                if not any(p.name == restrictor.name for p in cte.dependency_nodes()):
+                    continue
+                if self._apply(cte, join.right, restrictor, pairs, inverse_map):
+                    changed = True
+                    break
         return changed, None
 
     def _apply(
@@ -210,7 +222,7 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
         consumer: CTE,
         aggregate: CTE | UnionCTE,
         restrictor: CTE | UnionCTE,
-        join: Join,
+        pairs: list[ConceptPair],
         inverse_map: dict[str, list[CTE | UnionCTE]],
     ) -> bool:
         if not isinstance(aggregate, CTE) or isinstance(aggregate, RecursiveCTE):
@@ -236,7 +248,7 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
 
         keys: list[BuildConcept] = []
         members: list[BuildConcept] = []
-        for pair in join.pairs or []:
+        for pair in pairs:
             # Pair sides are (left=restrictor, right=aggregate) by construction,
             # but both must be genuinely exposed to render.
             local = exposed_key(aggregate, pair.right)
@@ -285,7 +297,7 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
             return False
         target.semi_join_filters.append(semi)
         self.log(
-            f"Mirrored {consumer.name}'s INNER join onto {target.name} as a "
+            f"Mirrored {consumer.name}'s join onto {target.name} as a "
             f"semi-join against {restrictor.name} on "
             f"{[k.address for k in keys]}"
         )
