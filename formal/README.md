@@ -3992,10 +3992,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
 - **`joins`: padded aggregate reads, rowset bridges, WHERE holds past
   padding; the WHERE hosted once on the joined rows** (0.3.576). Swept seeds
   0-180,000 (360,000 queries, base and summary models) against main at
-  de023b9: 164 queries that were wrong on main are right (82 seeds), and 6
-  that were right broke (3 seeds: 16403, 76455, 135559; open, handoff area
-  4c). Main holds 222 failing queries in that range (24 raise), the branch 64
-  (8 raise).
+  de023b9: 166 queries that were wrong on main are right (83 seeds), and none
+  that were right broke. Main holds 222 failing queries in that range (24
+  raise), the branch 56 (6 raise).
   - The WHERE has one home: a `joined_rows` group over the joined rowsets
     that every consumer reads (`v4_helper/joined_rows.py`), padded by a
     `padded_rows` layer where a padded join needs its NULL rows. Condition
@@ -4032,14 +4031,23 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (`Rowsets.filtered_groups_rejoined_hold_no_where`; 89516).
   - A `union` join-key atom filters the rows a window ranks
     (`Rowsets.where_on_union_key_filters_ranked_rows`; 2553).
-  - Cost: over the queries right on both, 43,672 take fewer joins and 28
-    (14 seeds) more, 2 (1 seed) one more scan; net -61,806 joins and -25,901
-    CTEs over the whole range. The 15 costlier seeds are in
-    `local_scripts/oracle_sweep/accepted_regressions.json`: 13 an output
-    aggregate or window read off the host in its own CTE and joined back at
-    the output grain, 1 a rowset read twice at row grain, 1 an extra scan for
-    a `by *` WHERE aggregate. The 84 accepted in the first half of this round
-    no longer cost anything.
+  - A WHERE gate stands in for a rowset only where it holds that rowset's
+    relation key: a key the gate carries beside its grain counts only where
+    the grain determines the rowset's rows (`max(r.v0) by r.species` does not
+    hold `r.tree_form` over rows keyed by `r.v0` too; 135559, 49370, 161866).
+    A repeat read of a rowset is told apart only by its row-value arguments,
+    and twin scans under a rank stay apart (16403, 76455, 7275, 13364).
+  - Tried and dropped as unsound: folding an output window into the host,
+    and widening grouped readers to the host's columns. The widening read a
+    column across a padded join as if the join key fixed it (10958) and
+    mutated shared group nodes into keyless joins (25757).
+  - Cost: over the queries right on both, 44,982 take fewer joins and 18
+    (9 seeds) more, none more scans; net -63,342 joins, -55,282 CTEs and -21
+    scans over the whole range, no summary read lost. The 9 costlier seeds
+    are in `local_scripts/oracle_sweep/accepted_regressions.json`: 39726
+    needs its read (the host keeps a padded superset row main dropped, which
+    is wrong on a `city = 'A'` variant); 8 read an output window off the host
+    in its own CTE and join it back at the output grain (open).
 
 - **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
   every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept

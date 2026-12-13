@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 64 failing queries of 360,000 in 0-180,000 (main 222; area 4c).
+still holds 56 failing queries of 360,000 in 0-180,000 (main 222; area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1069,28 +1069,30 @@ question of whether the inner select alone is right: run it bare.
     and would also drop the 25 redundant reapplies that cost a join.
   - The WHERE is hosted once (0.3.576): a `joined_rows` group every consumer
     reads (`v4_helper/joined_rows.py`), so most FINAL reapplies are gone.
-  - Left after 0.3.576 (64 failing queries of 360,000; 8 raise; main 222 and
-    24). 82 seeds fixed, among them 812, 61748, 81985, 89209, 135371, 2553,
+  - Left after 0.3.576 (56 failing queries of 360,000; 6 raise; main 222 and
+    24). 83 seeds fixed, among them 812, 61748, 81985, 89209, 135371, 2553,
     28020, 53709, 89516, 91908, 120503, 122158, 127655, 131414, 138254, 150849.
-    Broken by the host (right on main), open:
-    - 16403, 76455: duplicate rows. A window reads the host at row grain, and
-      its input group keeps hidden host keys yet claims the output grain, so
-      FINAL skips the GROUP BY.
-    - 135559: raises. A keyless join between the WHERE aggregate
-      `max(r.v0) by r.species` and `t` by `tree_form` under `union`, from
-      `_finish_read_partials`.
+    None that main answers is broken. The three the host first broke were
+    fixed in-round: 16403 and 76455 (a repeat read told apart only by its
+    row-value arguments; twin scans under a rank kept apart) and 135559 (a
+    gate's extra key counts only where its grain determines the rowset's
+    rows). Folding an output window into the host and widening grouped
+    readers to the host's columns were tried and dropped: the widening read
+    a column across a padded join as if the key fixed it (10958) and mutated
+    shared group nodes into keyless joins (25757).
     Still wrong on both, open: 10735 (a hidden column splitting a window's
     projection), 83855, 137479, 124972 (a summary raise in the inner select)
     and about 25 more seeds in the sweep's `still_bad` list.
-  - Accepted extra joins (0.3.576): 15 seeds in `accepted_regressions.json`,
-    one join or scan each. The 84 accepted before the host cost nothing now.
-    - An output aggregate or window read off the host in its own CTE and
-      joined back at the output grain (13; 39726 is the smallest: `count(t.city)`
-      at the host's own grain). Folding an aggregate at the host's grain into
-      the host read would win them.
-    - 7275: `r`'s grain carries `tree_id`, which its own WHERE filters, so the
-      host reads `r` at row grain and the output aggregate reads it again.
-    - 13364: one more scan for a `by *` WHERE aggregate, two joins fewer.
+  - Accepted extra joins (0.3.576): 9 seeds in `accepted_regressions.json`,
+    one join each, no extra scans. The 84 accepted before the host cost
+    nothing now.
+    - 39726 is required: the host keeps a padded superset row whose atom
+      holds, which main dropped (wrong on a `city = 'A'` variant), so the
+      output aggregate's read off the host stays.
+    - 8 (35056, 35098, 134195, 141517, 143848, 161086, 162979, 175297) read an
+      output window off the host in its own CTE and join it back at the
+      output grain. Open: a window over the host's rows at the output grain
+      could rank in the host read, but folding it unsoundly broke ~43 seeds.
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
