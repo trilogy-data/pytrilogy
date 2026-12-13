@@ -84,10 +84,10 @@ yummy as (
 SELECT
     \"cheerful\".\"sales_channel\" as \"sales_channel\",
     \"cheerful\".\"sales_item_sk\" as \"sales_item_sk\",
-    sum(\"cheerful\".\"sales_return_amount\") as \"return_amt\",
-    sum(\"cheerful\".\"sales_return_quantity\") as \"return_qty\",
     sum(\"abundant\".\"sales_net_paid\") as \"sale_paid\",
-    sum(\"abundant\".\"sales_quantity\") as \"sale_qty\"
+    sum(\"abundant\".\"sales_quantity\") as \"sale_qty\",
+    sum(\"cheerful\".\"sales_return_amount\") as \"return_amt\",
+    sum(\"cheerful\".\"sales_return_quantity\") as \"return_qty\"
 FROM
     \"cheerful\"
     INNER JOIN \"abundant\" on \"cheerful\".\"sales_channel\" = \"abundant\".\"sales_channel\" AND \"cheerful\".\"sales_item_sk\" = \"abundant\".\"sales_item_sk\" AND \"cheerful\".\"sales_order_id\" = \"abundant\".\"sales_order_id\"
