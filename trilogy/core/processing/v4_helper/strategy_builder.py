@@ -84,6 +84,7 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     membership_set_addresses,
+    non_null_proofs,
 )
 from trilogy.core.processing.discovery_utility import (
     body_minted,
@@ -97,7 +98,6 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
     strict_fd_determines_all,
 )
-from trilogy.core.processing.grain_utility import non_null_proofs
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
     axis_scalar_reads,

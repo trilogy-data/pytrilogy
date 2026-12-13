@@ -62,6 +62,7 @@ from trilogy.core.processing.condition_utility import (
     args_holding_on_absent,
     decompose_condition,
     is_scalar_condition,
+    non_null_proofs,
     padding_disjuncts,
     zero_rejections,
 )
@@ -1012,8 +1013,6 @@ def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -
 def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
     """The keys, as join nodes, that filters `passed` went through and
     `skipped` did not force non-null: a NULL there is a row they rejected."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     return {
         f"c~{a}"
@@ -4385,8 +4384,6 @@ def _null_rejecting(atom: BoolExpr) -> bool:
 def _rejected_inputs(atom: BoolExpr) -> set[str]:
     """The inputs whose NULL (or a padded COUNT's 0) fails `atom`: a
     disjunction fails only where each disjunct does (`s = 2 or s <= 8`)."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     while isinstance(atom, BuildParenthetical) and isinstance(
         atom.content, CONDITION_TYPES
@@ -4450,8 +4447,6 @@ def _padding_rejected(
     """A filter `over` `ds`'s rows is false where a column only `padded`
     provides is NULL: a row a join drops for want of a `padded` partner
     would hold NULL there, so the filter drops it anyway."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     for atom in over:
         for address in non_null_proofs(atom):

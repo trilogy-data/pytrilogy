@@ -12,14 +12,12 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildComparison,
     BuildConcept,
     BuildConceptArgs,
     BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildGrain,
-    BuildParenthetical,
     BuildRowsetItem,
     handle_content,
 )
@@ -36,14 +34,12 @@ from trilogy.core.models.execute import (
     pair_matches_nulls,
 )
 from trilogy.core.processing.condition_utility import (
-    NULL_PROPAGATING_OPS,
-    concepts_implied_non_null,
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
     is_null_concept,
     is_scalar_condition,
-    membership_proves_non_null,
+    non_null_proofs,
     opaque_binding_addresses,
 )
 from trilogy.core.processing.functional_dependency import (
@@ -112,37 +108,6 @@ def anti_join_preserved_grain(
     if not (null_tests & intrinsic_outputs):
         return None
     return preserved_side.effective_grain
-
-
-def non_null_proofs(
-    condition: BoolExpr,
-) -> set[str]:
-    """Concept addresses that this condition forces non-null in surviving rows.
-
-    Logical-stage analysis: only descends through null-propagating operators,
-    not ``IS NOT NULL``. The merge-stage caller can't see how merged join keys
-    will materialize as ``COALESCE(left.k, right.k)`` at SQL time, so honoring
-    ``IS NOT NULL`` here would claim a shared key non-null on either side
-    individually. The post-CTE ``DowngradeFullJoinOnGuards`` pass operates on
-    materialized SQL and can safely honor the fuller form.
-    """
-    proofs: set[str] = set()
-    for atom in decompose_condition(condition):
-        if isinstance(atom, BuildParenthetical):
-            if isinstance(
-                atom.content,
-                BoolExpr,
-            ):
-                proofs |= non_null_proofs(atom.content)
-            continue
-        if not isinstance(atom, BuildComparison):
-            continue
-        if atom.operator in NULL_PROPAGATING_OPS:
-            proofs |= concepts_implied_non_null(atom.left)
-            proofs |= concepts_implied_non_null(atom.right)
-        else:
-            proofs |= membership_proves_non_null(atom)
-    return proofs
 
 
 def _source_concept_for_address(
@@ -1163,8 +1128,6 @@ def force_domain_sides(
     hold a value of each key the side has."""
     if not isinstance(join, Join) or not domain_keys or len(join.pairs or []) != 1:
         return
-    from trilogy.core.processing.join_resolution import complete_key_domain
-
     pair = join.pairs[0]
     left_forced = (
         pair.left.address in domain_keys

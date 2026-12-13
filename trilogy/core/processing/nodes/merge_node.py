@@ -32,6 +32,7 @@ from trilogy.core.processing.condition_utility import (
     gather_non_null_proofs,
     gather_or_groups,
     holds_on_absent_group,
+    non_null_proofs,
     padding_disjuncts,
     side_padding_proofs,
 )
@@ -48,7 +49,6 @@ from trilogy.core.processing.grain_utility import (
     is_identity_group,
     narrow_directional_join_types,
     narrow_join_types,
-    non_null_proofs,
     rows_unique_at_outputs,
 )
 from trilogy.core.processing.join_resolution import (
