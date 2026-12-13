@@ -133,6 +133,7 @@ from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
     NESTED_DEPTHS,
+    REPEAT_BLIND_AGGREGATES,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
@@ -176,6 +177,7 @@ from .join_plan import (
     elect_bridges,
     plan_final_join,
 )
+from .joined_rows import is_joined_rows
 from .models import (
     ExtentOwnership,
     FinalAssemblyContract,
@@ -1894,6 +1896,139 @@ def _filter_applied_beside(
     return False
 
 
+def _widen_grouped_readers(
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    window_reads: set[str] | None = None,
+) -> list[StrategyNode]:
+    """A group built over a sibling parent takes the sibling's columns its
+    group keys determine: one row per group still (`max(r.v0)` at the joined
+    rows' own grain beside them), so the sibling drops as its ancestor rather
+    than joining back on the keys (`_drop_ancestor_parents`). A window reads
+    its rows deduped to its own grain (`_window_rows_at_grain`), so beside one
+    only the columns it reads (`window_reads`) count, and a finer sibling the
+    group then holds every read of drops too."""
+    dropped: set[int] = set()
+    for group in parents:
+        if not isinstance(group, GroupNode) or group.force_group:
+            continue
+        keys = {o.address for o in group.output_concepts if not o.is_aggregate}
+        available = parent_output_addresses(group)
+        # a region's rows are paired, not derived: the group may hold fewer
+        if reads[id(group)] and window_reads is None:
+            continue
+        for other in parents:
+            if other is group or id(other) in dropped:
+                continue
+            # built straight on the sibling: through another parent its rows
+            # are the sibling's paired with that parent, maybe fewer
+            if (
+                reads[id(other)] != reads[id(group)]
+                or not any(
+                    parent is other or _same_relation(parent, other)
+                    for parent in group.parents
+                )
+                or len(group.parents) != 1
+            ):
+                continue
+            held = {o.address for o in group.output_concepts}
+            missing = [
+                o
+                for o in other.output_concepts
+                if o.address not in held
+                and (window_reads is None or o.address in window_reads)
+            ]
+            # a column the sibling holds partial pairs as one: read off the
+            # group it would pair as complete
+            if not all(
+                o.address in available
+                and o not in other.partial_lcl
+                and strict_fd_determines(group.environment, keys, o.address)
+                for o in missing
+            ):
+                continue
+            if missing:
+                widen_projection(group, missing, input_candidates=missing)
+            if window_reads is not None:
+                dropped.add(id(other))
+    return [p for p in parents if id(p) not in dropped]
+
+
+def _keeps_rows(node: StrategyNode, adding: Sequence[BuildConcept]) -> bool:
+    """`node`, as it stands and widened with `adding` off its one parent,
+    holds exactly that parent's rows: a plain projection, or a group the
+    parent already sits at the grain of."""
+    from trilogy.core.processing.discovery_utility import check_if_group_required
+
+    if node.conditions is not None or node.limit is not None or node.force_group:
+        return False
+    if isinstance(node, SelectNode):
+        return node.datasource is None and not node.existence_concepts
+    if not isinstance(node, GroupNode) or node.grouping_pass() is not None:
+        return False
+    # as it stands too: widened past its grain, an aggregate's groups change
+    return not any(
+        check_if_group_required(
+            outputs, [node.parents[0].resolve()], node.environment, node.depth
+        ).required
+        for outputs in (
+            node.output_concepts,
+            unique([*node.output_concepts, *adding], "address"),
+        )
+    )
+
+
+def _windows_over_row_siblings(
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    origin: dict[int, str] | None = None,
+    absorbed: dict[int, list[StrategyNode]] | None = None,
+) -> list[StrategyNode]:
+    """A window keeps its input's rows, so a sibling projecting that same input
+    without regrouping it (`max(t.w1)` already at the input's grain) becomes
+    the window's input and passes through it, rather than joining back to the
+    window on their shared keys."""
+    out = list(parents)
+    for i, window in enumerate(out):
+        if not isinstance(window, WindowNode) or len(window.parents) != 1:
+            continue
+        source = window.parents[0]
+        for other in out:
+            if (
+                other is window
+                or reads[id(other)] != reads[id(window)]
+                or len(other.parents) != 1
+                or not (
+                    other.parents[0] is source
+                    or _same_relation(other.parents[0], source)
+                )
+            ):
+                continue
+            available = parent_output_addresses(other)
+            adding = [c for c in window.input_concepts if c.address in available]
+            if len(adding) != len(window.input_concepts) or not _keeps_rows(
+                other, adding
+            ):
+                continue
+            host = other.copy()
+            widen_projection(host, adding, input_candidates=adding)
+            rebuilt = window.copy()
+            rebuilt.parents = [host]
+            widen_projection(
+                rebuilt, other.output_concepts, input_candidates=other.output_concepts
+            )
+            if origin is not None and id(window) in origin:
+                origin[id(rebuilt)] = origin[id(window)]
+            if absorbed is not None:
+                absorbed[id(rebuilt)] = [*absorbed.pop(id(window), []), other]
+            out[i] = rebuilt
+            out = [p for p in out if p is not other]
+            return _windows_over_row_siblings(
+                out, {**reads, id(rebuilt): reads[id(window)]}, origin, absorbed
+            )
+    return out
+
+
 def _drop_ancestor_parents(
     parents: list[StrategyNode], reads: Mapping[int, frozenset[str]]
 ) -> list[StrategyNode]:
@@ -2838,6 +2973,26 @@ def _at_input_grain(
         if len(grained) == 1:
             return _at_input_grain(grained[0], keys, environment, seen)
     return False
+
+
+def _repeat_blind(
+    outputs: list[BuildConcept],
+    primary_addrs: set[str],
+    partials: Mapping[str, BuildConcept],
+) -> bool:
+    """Every aggregate computed here reads its input's set of row values: a row
+    repeated finer than the input grain changes none (`ValueSet.value_set_min_exact`).
+    An inner aggregate's rows are no such set: the input grain completes them."""
+    computed = [c for c in outputs if c.address in primary_addrs]
+    return bool(computed) and all(
+        isinstance(c.lineage, BuildAggregateWrapper)
+        and c.lineage.function.operator in REPEAT_BLIND_AGGREGATES
+        and not any(
+            _scalar_of_aggregate(arg)
+            for arg in _parent_supplied_args(c, primary_addrs, partials)
+        )
+        for c in computed
+    )
 
 
 def _parents_already_at_input_grain(
@@ -4260,6 +4415,7 @@ def _pre_merge_parents(
     keying: frozenset[str] = frozenset(),
     rendered: Mapping[str, frozenset[str]] | None = None,
     narrowed: Mapping[int, frozenset[str]] | None = None,
+    window_reads: set[str] | None = None,
 ) -> list[StrategyNode]:
     """Collapse a multi-parent set into a single MergeNode that auto-joins
     on shared output concepts. Non-merging generators (GroupNode for
@@ -4284,6 +4440,9 @@ def _pre_merge_parents(
         return parents
     absorbed: dict[int, list[StrategyNode]] = {}
     parents = _fold_passthrough_parents(parents, reads, absorbed)
+    if len(parents) <= 1:
+        return parents
+    parents = _widen_grouped_readers(parents, reads, window_reads)
     if len(parents) <= 1:
         return parents
     parents = _drop_ancestor_parents(parents, reads)
@@ -7967,6 +8126,12 @@ def _assemble_final_node(
     parents = _fold_passthrough_parents(
         parents, _region_reads_by_side(group_graph, attrs, parents, origin), absorbed
     )
+    parents = _windows_over_row_siblings(
+        parents,
+        _region_reads_by_side(group_graph, attrs, parents, origin),
+        origin,
+        absorbed,
+    )
     # a folded constant is held by the side it was widened onto, through any
     # projection or fold that side went through since
     constants = _folded_constants(folded, replaced, absorbed)
@@ -8668,8 +8833,14 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             and edge_kind(group_edges, parent.group_id, gid) == EdgeKind.CONSTRAINT
             for parent in parent_builds
         )
-        parents = _apply_input_contracts(
-            parent_builds, attrs, a, needed, ctx.folds.rendered, environment
+        # the joined rows read each rowset at its own row grain: no contract
+        # projects them
+        parents = (
+            [build.node for build in parent_builds]
+            if is_joined_rows(gid)
+            else _apply_input_contracts(
+                parent_builds, attrs, a, needed, ctx.folds.rendered, environment
+            )
         )
         narrowed = {
             id(parent): frozenset(o.address for o in parent.usable_outputs)
@@ -8806,6 +8977,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             keying=a.keying_bridges,
             rendered=ctx.folds.rendered,
             narrowed=narrowed,
+            window_reads=needed if derivation == Derivation.WINDOW else None,
         )
     # ROOT scans source columns from datasources directly, not from their
     # group-graph predecessors. A `constraint`-edge predecessor (e.g. a
@@ -8877,6 +9049,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
+        and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
     )
     # An input grain that is the group's own is one input row per group: each
     # aggregate is that row's value, read off the repeated rows without a dedup

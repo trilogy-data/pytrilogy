@@ -1338,7 +1338,7 @@ READ_ONCE = [
         "select t.city, r.v0, t.w1, sum(r.v0) as p0, rank t.w1 over t.city order "
         "by max(t.w1) by t.city, r.v0, t.w1 asc nulls last as p1 subset join "
         "r.city = t.city where r.city = 'B';",
-        3,
+        2,
         [("B", 1, 2, 1, 1)],
     ),
     (
