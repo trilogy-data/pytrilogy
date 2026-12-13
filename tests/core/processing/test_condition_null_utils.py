@@ -21,7 +21,9 @@ from trilogy.core.processing.condition_utility import (
     _flip_op,
     _literal_value,
     conditions_cover_domain,
+    holds_at_zero,
     not_null_concept,
+    zero_rejections,
 )
 
 
@@ -223,3 +225,33 @@ def test_atom_proves_non_null_and_branch():
         left=_is_not_null(x), right=_is_not_null(y), operator=BooleanOperator.AND
     )
     assert _atom_proves_non_null(cond, between=False) == {x.address, y.address}
+
+
+def _cmp(left, op: ComparisonOperator, right) -> BuildComparison:
+    return BuildComparison(left=left, right=right, operator=op)
+
+
+def test_holds_at_zero_reads_either_side():
+    assert holds_at_zero(_cmp(x, ComparisonOperator.GTE, 1)) == (x, False)
+    assert holds_at_zero(_cmp(1, ComparisonOperator.LTE, x)) == (x, False)
+    assert holds_at_zero(_cmp(x, ComparisonOperator.LT, 3)) == (x, True)
+    assert holds_at_zero(_cmp(x, ComparisonOperator.GT, y)) is None
+
+
+def test_zero_rejections_and_or():
+    rejects_x = _cmp(x, ComparisonOperator.GT, 0)
+    rejects_y = _cmp(y, ComparisonOperator.EQ, 2)
+    both = BuildConditional(
+        left=rejects_x, right=rejects_y, operator=BooleanOperator.AND
+    )
+    either = BuildConditional(
+        left=rejects_x, right=rejects_y, operator=BooleanOperator.OR
+    )
+    assert zero_rejections(both) == {x.address, y.address}
+    assert zero_rejections(either) == set()
+
+
+def test_zero_rejections_membership_is_optional():
+    member = _cmp(x, ComparisonOperator.IN, TupleWrapper([5, 3], type=DataType.INTEGER))
+    assert zero_rejections(member) == {x.address}
+    assert zero_rejections(member, membership=False) == set()

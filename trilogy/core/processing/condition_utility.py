@@ -1329,21 +1329,31 @@ def _zero_default_proves(atom: BuildComparison) -> set[str]:
     return {at_zero[0].address}
 
 
-def zero_rejections(condition: object) -> set[str]:
+def zero_rejections(condition: object, membership: bool = True) -> set[str]:
     """Concepts ``condition`` is false for wherever they read 0 (``n >= 1``):
     a COUNT over no rows is 0, not NULL, so only these reject a group that
     counted none. A conjunction rejects what either side does, a disjunction
-    what both do."""
+    what both do. Without ``membership``, a literal ``in`` list rejects
+    nothing."""
     if isinstance(condition, BuildParenthetical):
-        return zero_rejections(condition.content)
+        return zero_rejections(condition.content, membership)
     if isinstance(condition, BuildConditional):
-        left = zero_rejections(condition.left)
-        right = zero_rejections(condition.right)
+        left = zero_rejections(condition.left, membership)
+        right = zero_rejections(condition.right, membership)
         return (
             left | right if condition.operator == BooleanOperator.AND else left & right
         )
+    if not membership and _is_membership(condition):
+        return set()
     at_zero = holds_at_zero(condition)
     return {at_zero[0].address} if at_zero is not None and not at_zero[1] else set()
+
+
+def _is_membership(atom: object) -> bool:
+    return isinstance(atom, BuildComparison) and atom.operator in (
+        ComparisonOperator.IN,
+        ComparisonOperator.NOT_IN,
+    )
 
 
 def holds_on_absent_group(atom: BoolExpr) -> bool:
@@ -1371,14 +1381,16 @@ def args_holding_on_absent(atom: BoolExpr) -> frozenset[str]:
     (`sum(x) by * is null and max(x) by city > 3` holds wherever the total is
     padding, however `max` is decided), and each COUNT, which reads 0 there,
     not NULL (`min(x) by species - count(id) by * > 3` holds on 5 - 0),
-    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`)."""
+    unless a comparison of it to a literal rejects 0 (`count(id) by k = 2`).
+    A literal membership list does not count as rejecting 0 here: that atom is
+    decided whole, by `_literal_membership_on_absent`."""
     if not isinstance(atom, BuildConceptArgs):
         return frozenset()
     aggregates = [c for c in atom.row_arguments if c.is_aggregate]
     if holds_on_absent_group(atom):
         return frozenset(c.address for c in aggregates)
     proofs = gather_non_null_proofs(atom)
-    rejected = zero_rejections(atom)
+    rejected = zero_rejections(atom, membership=False)
     return frozenset(
         c.address
         for c in aggregates
