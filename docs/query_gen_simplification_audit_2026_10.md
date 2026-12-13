@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -7917,6 +7917,87 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy` and `black` are clean. `ruff check` reports only the 173
        findings `main` has.
+
+112. **A ROOT bridge is its keys' lookup; seam 104's kept case lands
+     (landed; seam 107's lead).**
+     - **The premise.** Seam 107 traced the costlier plan of `select
+       species, avg(height) by tree_form as v0 where count_distinct(tag) by
+       species = 2 having v0 > 1` to the cover, and asked for an election
+       that knows which group the merge bridges a gate's key through. Traced
+       again, the election is right: the gate's own group holds exactly the
+       species that passed. The cost is the bridge. `join_plan.elect_bridges`
+       picks the ROOT holding `species` and `tree_form` to join the gate's
+       group to the value by `tree_form`, and that ROOT was built at row
+       grain (the trees joined to the species lookup). The FINAL joined it
+       whole and regrouped (`GROUP BY 1, 2`). A ROOT *contributor* is
+       re-sourced to what the merge reads (`_resourced_root_contributor`);
+       a bridge never was.
+     - **The rule.** A ROOT bridge supplies only the keys it pairs on (and
+       the keys the plan has it carry). Where one unfiltered scan of its own
+       binds them, it is re-sourced and deduplicated to them as a contributor
+       is (`strategy_builder._resourced_root_bridge`). Two limits, each a
+       measured plan or row:
+       - A bridge holding an argument of the FINAL's WHERE stays whole: the
+         WHERE reads it there. Without this, 9 `test_padded_null_pairing`
+         seeds fail to render (`amount is null` lost its column).
+       - A re-source reading more than one scan, or under a WHERE, builds a
+         second copy of rows the bridge's node already shares. The first cut
+         took any strict subset of the bridge's scans, and grew 26 plans by
+         a CTE and often a join (filters laws 83978, 146267, 660213, the
+         dimension-chain laws); the one-scan rule grows none.
+     - **Seam 104's kept case.** `zero_rejections` reads a literal `in`
+       list as it reads `=`, so `count(x) by k in (5, 3)` rejects 0 in
+       `args_holding_on_absent` too. The `membership` flag and
+       `_is_membership` are gone. Seed 1196 keeps its size (4 joins, 5 CTEs; the join order moves),
+       and `= 2` and `in (2, 5)` plan alike
+       (`test_gate_key_bridge_lookup.py`, red on `main`).
+
+113. **The cover's rank, censused (landed; one term narrowed).**
+     - **The tool.** `local_scripts/sql_ab/cover_rank_census_plugin.py`
+       wraps `final_cover.ranked` (the rank is now a named call, not a
+       `sort` key) and, for every election of two or more candidates,
+       drops each term in turn and counts the elections whose winner moves.
+     - **The run** (whole suite, 106,681 elections): every term decides.
+       The ancestor count decides 90,979, the rows-filtered test 2,736, the
+       selected key 1,278, membership 222, the gate under a FINAL WHERE 166,
+       the steering 104, a skipped row atom 86, the absent atom 49, a set
+       only read 48, and `dim_keys` 3. Nothing to delete.
+     - **The absent atom, narrowed.** Seam 107 called `feeds_absent_atom` a
+       demotion meant for something else. Ablated over the files where it
+       decides, it moves 13 law plans: 12 smaller (to a CTE and a join
+       fewer) and one larger, spellings 11030 (`select tree_id, species,
+       ... where (... or sum(height) by city, species is null)`). There the
+       select's rows are finer than the gate's group, and read off it they
+       pair back through a copy of the row stream. The term now demotes a
+       gate only where its grain does not determine the select's row values.
+       The 12 stay smaller and 11030 stays as on `main`.
+
+114. **Status corrections.**
+     - Seam 98's three seeds bad on `main` (`joins` 812 and 2553, `rowsets`
+       1210) match the oracle on `main` today, both models.
+     - Seam 11's "planner-owned collapse" was closed by seam 49 (handoff
+       2.3(b)); the status lists that named it as open were stale.
+     - What is left: seam 1's four pinned clauses (a redesign), and handoff
+       2.7 (optional, 0 firings).
+
+     **Gate** (seams 112 to 114 together, against `6e9b046`).
+     - **Suite** (`-n 4`): 62,153 passed. The 17 failures are `main`'s
+       credential-bound BigQuery, Snowflake and GCS tests; the oracle
+       runner's `test_deadline_without_sigalrm_ends_a_plan_that_loops` hung
+       its worker as in seam 98 and passes alone. SQL capture against
+       `main`: 28 plans move, all smaller, 33 CTEs and 9 joins fewer in all
+       (11 dimension-chain laws, 8 expressions, 4 sweep, 2 spellings, a
+       filters shape, `test_where_gate_pairing` and two
+       `test_derived_key_domain` cases). None grows. The other keys that
+       differ are the README's known noise.
+     - **Corpus** (204 statements): 0 moved.
+     - **Oracle A/B** against `main`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 0 broken, 0 still bad, no more joins, scans or summary
+       reads; 12 statements with different SQL (`first` 567, 1196, 2542,
+       2942; `spellings` 342, 567).
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
 ## Gate used
 

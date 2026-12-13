@@ -7159,8 +7159,9 @@ def _resourced_root_bridge(
     not the trees joined to it), it is re-sourced and deduplicated to them as
     a ROOT contributor is, so the FINAL joins the lookup instead of
     regrouping the row stream. A re-source reading more (a join, a WHERE)
-    builds a second copy of rows the bridge's own node already shares. One holding an argument of the FINAL's WHERE stays whole:
-    the WHERE reads it there."""
+    builds a second copy of rows the bridge's own node already shares. A
+    bridge holding an argument of the FINAL's WHERE stays whole: the WHERE
+    reads it there."""
     if (
         root_request is None
         or attrs[gid].derivation != Derivation.ROOT
