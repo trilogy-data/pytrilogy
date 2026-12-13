@@ -92,6 +92,13 @@ from .edges import (
 from .functional_dependency import (
     concept_attr_fd_closure,
 )
+from .labels import (
+    condition_label,
+    condition_stage_of_label,
+    is_condition_label,
+    label_scope,
+    stage_condition_label,
+)
 from .models import ConceptAttrs
 from .network_build import null_sensitive
 from .projection import (
@@ -113,21 +120,6 @@ from .union_arms import (
 )
 
 UpstreamFetcher = Callable[[BuildConcept, BuildEnvironment], list[BuildConcept]]
-
-
-# Phase suffix appended to a label when a concept is reached via the WHERE
-# recursion. The same concept can appear once in the SELECT (blank) sub-graph
-# and once in the WHERE (condition) sub-graph; the suffix is what keeps them
-# distinct so we don't try to promote/demote a single shared node.
-PHASE_CONDITION_SUFFIX = "@condition"
-
-# A `then where` chain gives each stage's cross-row computations a distinct
-# input population (the rows passing the stages before it). Population is
-# identity: two gates over different populations must not share a node, a
-# bucket, or a feeder scan. Each cross-row-hosting stage after the first
-# therefore plans under a stage-qualified condition label, splitting its whole
-# lineage subtree (and its root_d1 feeder) from the other stages'.
-_STAGE_QUALIFIER_PREFIX = ":s"
 
 
 def _resolved(concept: BuildConcept, environment: BuildEnvironment) -> BuildConcept:
@@ -273,55 +265,6 @@ def derived_key(concept: BuildConcept) -> bool:
     )
 
 
-def _split_condition_label(label: str) -> tuple[str, int | None] | None:
-    """Split a condition-phase label into its (scope, stage index) parts, or
-    None if it is not a condition-phase label at all. The stage index is None
-    for the plain `@condition` phase and an int for a stage-qualified
-    `@condition:s<N>` one. Sole parser of the label format."""
-    scope, sep, qualifier = label.partition(PHASE_CONDITION_SUFFIX)
-    if not sep:
-        return None
-    if not qualifier:
-        return scope, None
-    if qualifier.startswith(_STAGE_QUALIFIER_PREFIX):
-        stage = qualifier[len(_STAGE_QUALIFIER_PREFIX) :]
-        if stage.isdigit():
-            return scope, int(stage)
-    return None
-
-
-def _scope_and_phase(label: str) -> tuple[str, str]:
-    """Split a label into its (scope, phase) parts. scope is "" for the outer
-    query and the rowset name for rowset internals; phase is "blank" or
-    "condition" (including stage-qualified `@condition:s<N>` labels, which are
-    one phase here; callers that care about the stage ask for it by name)."""
-    parsed = _split_condition_label(label)
-    if parsed is None:
-        return label, "blank"
-    return parsed[0], "condition"
-
-
-def _condition_label(scope_label: str) -> str:
-    """Build the condition-phase label from a blank-phase label."""
-    return f"{scope_label}{PHASE_CONDITION_SUFFIX}"
-
-
-def stage_condition_label(scope_label: str, stage_index: int) -> str:
-    """The condition-phase label for a specific `then where` stage's cross-row
-    computations."""
-    return (
-        f"{scope_label}{PHASE_CONDITION_SUFFIX}"
-        f"{_STAGE_QUALIFIER_PREFIX}{stage_index}"
-    )
-
-
-def condition_stage_of_label(label: str) -> int | None:
-    """The `then where` stage index a condition-phase label is qualified with,
-    or None for the plain condition phase (and all non-condition labels)."""
-    parsed = _split_condition_label(label)
-    return parsed[1] if parsed else None
-
-
 def _effective_label(
     concept: BuildConcept, label: str, materialized_roots: frozenset[str] = frozenset()
 ) -> str:
@@ -342,7 +285,7 @@ def _effective_label(
         Derivation.ROOT,
         Derivation.UNION,
     ):
-        return _scope_and_phase(label)[0]
+        return label_scope(label)
     return label
 
 
@@ -358,8 +301,7 @@ def classify_depth(
 
     A `materialized_roots` concept is a datasource scan, not a row-shape
     barrier, so it never gets the d0 (barrier) tag."""
-    _, phase = _scope_and_phase(label)
-    if phase == "condition":
+    if is_condition_label(label):
         return DepthLabel.D1
     if (
         concept.address not in materialized_roots
@@ -451,7 +393,7 @@ def _upstream_labels(
     every other derivation hands its recursion label down unchanged."""
     if not is_union_concept(concept):
         return [label] * len(upstreams)
-    scope = _scope_and_phase(label)[0]
+    scope = label_scope(label)
     by_address = {
         arg.address: nest_scope(scope, arm_scope(identity))
         for arg, identity in zip(
@@ -477,7 +419,7 @@ def _arm_scopes_sourcing(
     arm's key). Empty means: walk under the blank scope as usual."""
     scopes_of: dict[str, set[str]] = defaultdict(set)
     for node_attrs in attrs.values():
-        scopes_of[node_attrs.address].add(_scope_and_phase(node_attrs.label)[0])
+        scopes_of[node_attrs.address].add(node_attrs.scope)
     shared: set[str] | None = None
     stack = [concept]
     seen: set[str] = set()
@@ -2910,7 +2852,7 @@ def build_concept_graph(
     for clause in conditions:
         for concept in clause.concept_arguments:
             resolved = _resolved(concept, environment)
-            base_label = staged_labels.get(resolved.address, _condition_label(""))
+            base_label = staged_labels.get(resolved.address, condition_label(""))
             # An argument sourced only inside union arms is a filter on those
             # arms' rows: walk it under each arm's scope so its atom hosts on
             # the arm's own scan (see `_arm_scopes_sourcing`).
@@ -2919,7 +2861,7 @@ def build_concept_graph(
                 (
                     stage_condition_label(scope, stage)
                     if stage is not None
-                    else _condition_label(scope)
+                    else condition_label(scope)
                 )
                 for scope in _arm_scopes_sourcing(resolved, environment, attrs)
             ] or [base_label]
@@ -3029,8 +2971,8 @@ def build_concept_graph(
             # A set the row also reads (`dx ? x in dx`) is planned twice: the
             # row's value, and the set under the condition phase.
             slabel = (
-                _condition_label(flabel)
-                if addr in row_read and _split_condition_label(flabel) is None
+                condition_label(flabel)
+                if addr in row_read and not is_condition_label(flabel)
                 else flabel
             )
             _add_concept(source, existence_walk, slabel)
@@ -3054,7 +2996,7 @@ def build_concept_graph(
         for cc in clause.concept_arguments:
             resolved = _resolved(cc, environment)
             sid = walk.node_of(
-                resolved, staged_labels.get(resolved.address, _condition_label(""))
+                resolved, staged_labels.get(resolved.address, condition_label(""))
             )
             if sid in graph:
                 sink_ids.add(sid)
@@ -3152,16 +3094,16 @@ def build_concept_graph(
     # `then where` stage qualifiers collapse into the one condition phase here
     # on purpose: the constraint is "filter inputs sit above the barrier",
     # which every stage's gate owes the barrier alike.
-    nodes_by_scope_phase: dict[tuple[str, str], list[str]] = {}
+    nodes_by_scope_phase: dict[tuple[str, bool], list[str]] = {}
     for n in graph.nodes:
-        scope, phase = _scope_and_phase(attrs[n].label)
-        nodes_by_scope_phase.setdefault((scope, phase), []).append(n)
+        key = (attrs[n].scope, attrs[n].is_condition)
+        nodes_by_scope_phase.setdefault(key, []).append(n)
     scopes_present = dict.fromkeys(scope for scope, _ in nodes_by_scope_phase)
     for scope in scopes_present:
-        condition_nodes = nodes_by_scope_phase.get((scope, "condition"), [])
+        condition_nodes = nodes_by_scope_phase.get((scope, True), [])
         d0_blank_nodes = [
             n
-            for n in nodes_by_scope_phase.get((scope, "blank"), [])
+            for n in nodes_by_scope_phase.get((scope, False), [])
             if attrs[n].depth_label == DepthLabel.D0
         ]
         for src in condition_nodes:
@@ -3186,13 +3128,13 @@ def build_concept_graph(
     # propagation, JOIN-key projection, strategy parent selection) can
     # treat existence siblings as side-channel, not JOIN partners.
     for existence_addr, row_addr in existence_arg_pairs:
-        existence_nid = node_id(_condition_label(""), existence_addr)
+        existence_nid = node_id(condition_label(""), existence_addr)
         # The row arg may be in either the blank or @condition phase
         # depending on whether it's also a SELECT output, or in a
         # stage-qualified condition phase when it's a later stage's cross-row
         # computation. Connect to whichever exists; the atom's host bucket
         # consumes from there.
-        row_candidates = ["", _condition_label("")]
+        row_candidates = ["", condition_label("")]
         if row_addr in staged_labels:
             row_candidates.append(staged_labels[row_addr])
         for candidate_label in row_candidates:
@@ -3219,7 +3161,7 @@ def build_concept_graph(
     #     (one feeding only a membership subselect's set still needs a host).
     mandatory_blank_ids = dict.fromkeys(node_id("", c.address) for c in mandatory_list)
     conditioned = _shown_filter_contents(mandatory_blank_ids, attrs, environment)
-    outer_condition_nodes = nodes_by_scope_phase.get(("", "condition"), [])
+    outer_condition_nodes = nodes_by_scope_phase.get(("", True), [])
     eligible = [
         src
         for src in outer_condition_nodes

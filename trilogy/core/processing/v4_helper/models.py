@@ -17,6 +17,7 @@ from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .edges import EdgeMap
+from .labels import Labelled
 
 
 def nulls_grouping_keys(mode: AggregateGroupingMode | None) -> bool:
@@ -198,7 +199,7 @@ class _HeldKeys:
 
 
 @dataclass
-class GroupAttrs(_HeldKeys):
+class GroupAttrs(_HeldKeys, Labelled):
     """Strongly-typed per-group state. Lives in a side dict
     (``dict[str, GroupAttrs]``) keyed by group id rather than on the
     nx.DiGraph node attributes: the graph stays as topology + edge metadata
@@ -343,7 +344,7 @@ class GroupAttrs(_HeldKeys):
 
 
 @dataclass
-class ConceptAttrs:
+class ConceptAttrs(Labelled):
     """Strongly-typed per-concept-node state. Like `GroupAttrs`, lives in a
     side dict (``dict[str, ConceptAttrs]``) keyed by concept-graph node id
     rather than on the nx.DiGraph node attributes: the graph stays as
@@ -496,7 +497,7 @@ class BuildInfo:
 
 
 @dataclass
-class GroupBucket(_HeldKeys):
+class GroupBucket(_HeldKeys, Labelled):
     """In-flight working state for one group while we're assembling
     `group_graph`. Once all groups are populated, fields are unpacked onto the
     final nx node as attributes.

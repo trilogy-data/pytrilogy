@@ -368,6 +368,14 @@ def _visible_outputs(
     return [c for c in source.output_concepts if c.address not in hidden]
 
 
+def _keep_no_right_row(join: Join) -> None:
+    """The right side keeps no row of its own: RIGHT becomes INNER, FULL LEFT."""
+    if join.join_type == JoinType.RIGHT_OUTER:
+        join.join_type = JoinType.INNER
+    elif join.join_type == JoinType.FULL:
+        join.join_type = JoinType.LEFT_OUTER
+
+
 def _cap_lookup_joins(
     joins: list[SourceJoin | UnnestJoin], lookups: Collection[str]
 ) -> None:
@@ -381,10 +389,7 @@ def _cap_lookup_joins(
             continue
         if not any(pair.node.identifier in lookups for pair in join.pairs):
             continue
-        if join.join_type == JoinType.RIGHT_OUTER:
-            join.join_type = JoinType.INNER
-        elif join.join_type == JoinType.FULL:
-            join.join_type = JoinType.LEFT_OUTER
+        _keep_no_right_row(join)
 
 
 def _cap_gate_joins(
@@ -406,10 +411,7 @@ def _cap_gate_joins(
             for p in join.pairs or []
         ):
             continue
-        if join.join_type == JoinType.RIGHT_OUTER:
-            join.join_type = JoinType.INNER
-        elif join.join_type == JoinType.FULL:
-            join.join_type = JoinType.LEFT_OUTER
+        _keep_no_right_row(join)
 
 
 def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:

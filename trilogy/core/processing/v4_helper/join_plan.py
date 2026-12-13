@@ -32,7 +32,6 @@ from trilogy.core.processing.functional_dependency import (
 
 from .concept_graph import (
     _memberships,
-    _scope_and_phase,
     _statement_scoped_relation_members,
 )
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
@@ -417,7 +416,7 @@ def row_identity(
         not keys
         and group.derivation == Derivation.BASIC
         and not group.grain_components
-        and _scope_and_phase(group.label)[1] == "condition"
+        and group.is_condition
     ):
         keys |= _member_keys(group.primary_members, environment) & available
     return frozenset(keys) | (held & available)
@@ -1305,7 +1304,7 @@ def plan_final_join(
         # aggregate's group only gates the rows, pairing on its own keys
         if (
             attrs[gid].derivation in GROUPING_DERIVATIONS
-            and _scope_and_phase(attrs[gid].label)[1] != "condition"
+            and not attrs[gid].is_condition
         ):
             held |= siblings
         # an extra row stream is joined as built: its input rows' columns are

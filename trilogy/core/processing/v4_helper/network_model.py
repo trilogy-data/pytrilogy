@@ -611,10 +611,6 @@ class Obligation:
         return (self.kind, self.subject)
 
 
-def node_address(node: str) -> str:
-    return node.split("~", maxsplit=1)[1].split("@", maxsplit=1)[0]
-
-
 def union(parent: dict[str, str], left: str, right: str) -> bool:
     a, b = find(parent, left), find(parent, right)
     if a == b:

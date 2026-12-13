@@ -18,7 +18,6 @@ from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
 )
 
-from .concept_graph import _scope_and_phase
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .group_graph import read_row_parents
@@ -272,7 +271,7 @@ def _single_row_value(concept: BuildConcept) -> bool:
 def _where_atoms(attrs: dict[str, GroupAttrs], groups: Collection[str]) -> list:
     seen: list = []
     for gid in groups:
-        if _scope_and_phase(attrs[gid].label)[1] == "condition":
+        if attrs[gid].is_condition:
             continue
         for atom in attrs[gid].condition_atoms:
             if atom not in seen:
@@ -321,9 +320,7 @@ def elect_cover(
         for atom in attrs[FINAL_NODE_ID].condition_atoms:
             absent_args |= args_holding_on_absent(atom)
 
-    gate_groups = [
-        gid for gid in groups if _scope_and_phase(attrs[gid].label)[1] == "condition"
-    ]
+    gate_groups = [gid for gid in groups if attrs[gid].is_condition]
     # one gate is read off its own group's rows; two pair only on the statement's
     final_gated = (
         FINAL_NODE_ID in attrs
@@ -334,10 +331,10 @@ def elect_cover(
     def gate_group_under_final(gid: str) -> bool:
         # a WHERE the FINAL applies pairs each gate with the statement's rows:
         # a gate's own group holds its grain alone, so the gates join on nothing
-        return final_gated and _scope_and_phase(attrs[gid].label)[1] == "condition"
+        return final_gated and attrs[gid].is_condition
 
     def feeds_absent_atom(gid: str) -> bool:
-        return _scope_and_phase(attrs[gid].label)[1] == "condition" and bool(
+        return attrs[gid].is_condition and bool(
             absent_args & set(attrs[gid].output_concepts)
         )
 
@@ -367,7 +364,7 @@ def elect_cover(
         )
 
     def skips_row_atoms(gid: str) -> bool:
-        if not row_atoms or _scope_and_phase(attrs[gid].label)[1] != "condition":
+        if not row_atoms or not attrs[gid].is_condition:
             return False
         held = {
             str(atom)
@@ -586,7 +583,7 @@ def _rowset_columns_off_own_rows(
         # passed it, unless FINAL applies it again
         and not (padded and _unapplied_at_final(attrs, gid))
         and (
-            _scope_and_phase(attrs[gid].label)[1] == "condition"
+            attrs[gid].is_condition
             or not any(
                 _pairs_losslessly(held, gid, o, exposed, relations, environment)
                 for o in holders

@@ -47,6 +47,7 @@ from trilogy.core.optimizations.utils import (
     add_datasource_sorted,
     append_condition,
     condition_contains_atom,
+    datasource_providing,
     is_grouped_cte,
     output_addresses,
     render_cte_used_map,
@@ -99,17 +100,6 @@ class JoinHoist(OptimizationRule):
                 output_addresses(p)
             ):
                 return p
-        return None
-
-    def _find_left_base_datasource(
-        self, parent_cte: CTE, fk_addresses: set[str]
-    ) -> QueryDatasource | BuildDatasource | None:
-        """Find which datasource on parent_cte.source provides the FK columns
-        (used as the new join's key pairs' node)."""
-        for ds in parent_cte.source.datasources:
-            ds_outputs = {c.address for c in ds.output_concepts}
-            if fk_addresses.issubset(ds_outputs):
-                return ds
         return None
 
     def _find_left_base_join_cte(
@@ -349,7 +339,7 @@ class JoinHoist(OptimizationRule):
 
         if not self._parent_already_joins_dim(parent_cte, dim_qds):
             fk_addresses = {p.left.address for p in (join.pairs or [])}
-            left_base_ds = self._find_left_base_datasource(parent_cte, fk_addresses)
+            left_base_ds = datasource_providing(parent_cte, fk_addresses)
             if left_base_ds is None:
                 self.debug(
                     f"Cannot locate left base for FK {fk_addresses} on "

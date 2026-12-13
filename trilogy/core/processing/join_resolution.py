@@ -26,6 +26,7 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.exceptions import UnresolvableQueryException
+from trilogy.core.graph_models import address_node, datasource_node, node_address
 from trilogy.core.models.build import (
     BoolExpr,
     BuildComparison,
@@ -63,6 +64,7 @@ from trilogy.core.processing.condition_utility import (
     args_holding_on_absent,
     decompose_condition,
     is_scalar_condition,
+    lineage_reads_any,
     non_null_proofs,
     padding_disjuncts,
     zero_rejections,
@@ -85,6 +87,7 @@ from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,
     applied_atoms,
+    equivalent_addresses,
     join_left_sources,
     joined_right_ids,
     left_deep_joins,
@@ -1024,7 +1027,7 @@ def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
     `skipped` did not force non-null: a NULL there is a row they rejected."""
 
     return {
-        f"c~{a}"
+        address_node(a)
         for atom in passed.filters
         if not any(atom == b for b in skipped.filters)
         for a in non_null_proofs(atom)
@@ -2876,14 +2879,11 @@ def _raise_if_keyless_row_bearing_join(
         if node in direct_cache:
             return direct_cache[node]
         ds = ds_node_map[node]
-        addrs: set[str] = set()
-        for concept in ds.output_concepts:
-            addrs.add(concept.address)
-            # Pseudonyms are same-value addresses (an alias output IS its
-            # source column): the axis a sibling renders under the original
-            # name.
-            addrs.update(concept.pseudonyms)
-        result = frozenset({_canon(a) for a in addrs})
+        # pseudonyms are same-value addresses (an alias output IS its source
+        # column): the axis a sibling renders under the original name
+        result = frozenset(
+            {_canon(a) for a in equivalent_addresses(ds.output_concepts)}
+        )
         direct_cache[node] = result
         return result
 
@@ -3362,7 +3362,7 @@ def _absent_key_groups(
     return [
         group
         for group in groups.values()
-        if all(f"ds~{p.node.identifier}" in absent for p in group)
+        if all(datasource_node(p.node.identifier) in absent for p in group)
     ]
 
 
@@ -3491,7 +3491,10 @@ def _coalesced_padding_clauses(
         if key not in other.value_nullables or not any(p.is_nullable for p in group):
             continue
         sides = {
-            f"ds~{p.node.identifier}": (p, facts.side(f"ds~{p.node.identifier}"))
+            datasource_node(p.node.identifier): (
+                p,
+                facts.side(datasource_node(p.node.identifier)),
+            )
             for p in group
         }
         if not any(key in side.value_nullables for _, side in sides.values()):
@@ -3603,35 +3606,36 @@ def _planned_pair_nodes(
     determine and a third side holds."""
     held = frozenset().union(*columns.values())
     roots = environment.address_roots(
-        {node.removeprefix("c~") for node in held}
+        {node_address(node) for node in held}
         | frozenset().union(*planned_pairs.values())
     )
     out: dict[frozenset[str], frozenset[str]] = {}
     gaps: dict[frozenset[str], frozenset[str]] = {}
     for pair, keys in planned_pairs.items():
         planned = {roots.get(address, address) for address in keys}
-        sides = [columns.get(f"ds~{identifier}", frozenset()) for identifier in pair]
-        nodes = frozenset(f"ds~{identifier}" for identifier in pair)
+        sides = [
+            columns.get(datasource_node(identifier), frozenset()) for identifier in pair
+        ]
+        nodes = frozenset(datasource_node(identifier) for identifier in pair)
         both = frozenset.intersection(*sides)
         either = frozenset().union(*sides)
         out[nodes], gap = (
             frozenset(
                 node
                 for node in group
-                if roots.get(node.removeprefix("c~"), node.removeprefix("c~"))
-                in planned
+                if roots.get(node_address(node), node_address(node)) in planned
             )
             for group in (both, either - both)
         )
         determined = strict_fd_closure(
-            environment, [node.removeprefix("c~") for node in out[nodes]]
+            environment, [node_address(node) for node in out[nodes]]
         )
         # only a third side holding the key can close the gap
         others = frozenset().union(
             *(cols for side, cols in columns.items() if side not in nodes)
         )
         gaps[nodes] = frozenset(
-            node for node in gap & others if node.removeprefix("c~") not in determined
+            node for node in gap & others if node_address(node) not in determined
         )
     return out, gaps
 
@@ -4183,23 +4187,10 @@ def _filtered_past(
     that group's values, non-null, whatever the atom rejects (139876)."""
     own = {c.address for c in side.output_concepts} - keys
     return bool(rows.filters) and not any(
-        (null_group or not padding_disjuncts(atom)) and _reads_any(atom, own)
+        (null_group or not padding_disjuncts(atom))
+        and lineage_reads_any(atom.concept_arguments, own)
         for atom in rows.filters
     )
-
-
-def _reads_any(atom: BoolExpr, addresses: set[str]) -> bool:
-    seen: set[str] = set()
-    stack = list(atom.concept_arguments)
-    while stack:
-        concept = stack.pop()
-        if concept.address in addresses:
-            return True
-        if concept.address in seen or concept.lineage is None:
-            continue
-        seen.add(concept.address)
-        stack.extend(concept.lineage.concept_arguments)
-    return False
 
 
 def _keeps_every_row(merge: QueryDatasource, target: str, narrowed: bool) -> bool:
@@ -4975,7 +4966,7 @@ def get_node_joins(
     )
 
     def canon_node(address: str) -> str:
-        return f"c~{canonical.get(address, address)}"
+        return address_node(canonical.get(address, address))
 
     ds_node_map: dict[str, DataSource] = {}
     ds_concept_map: dict[tuple[str, str], BuildConcept] = {}
@@ -4983,7 +4974,7 @@ def get_node_joins(
     host_canon = {canon_node(a) for a in host_grain} if host_grain else None
 
     for datasource in datasources:
-        ds_node = f"ds~{datasource.identifier}"
+        ds_node = datasource_node(datasource.identifier)
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
             datasource, environment, canon_node, host_canon, scope.held
@@ -5099,7 +5090,7 @@ def get_node_joins(
         padded_join=bool(environment.domain_graph.padded_members()),
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
-        seed=f"ds~{seed}" if seed else None,
+        seed=datasource_node(seed) if seed else None,
         applied=tuple(applied),
         consumer_applied=tuple(consumer_applied),
         covered=covered,
@@ -5112,7 +5103,7 @@ def get_node_joins(
         facts,
         side_ranks=_stated_order(
             {
-                f"ds~{identifier}": rank
+                datasource_node(identifier): rank
                 for identifier, rank in (side_ranks or {}).items()
             },
             facts,

@@ -42,12 +42,12 @@ from trilogy.core.processing.grain_utility import (
     _grain_coverage_addresses,
     concept_source_address,
     determined_past_nulls,
-    nullable_spellings,
     padded_filters,
 )
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     GroupRequiredResponse,
+    equivalent_addresses,
 )
 from trilogy.core.union_find import find
 from trilogy.utility import unique
@@ -212,7 +212,7 @@ def check_if_group_required(
     # `lines FULL JOIN returns`, `return_id` names the line on the returned
     # rows alone, and the unreturned lines under one NULL are not one row
     # (`select return_id, reason, pname` gave the product's two lines twice).
-    nullable = nullable_spellings(
+    nullable = equivalent_addresses(
         c for parent in parents for c in parent.nullable_concepts
     )
     if determined_past_nulls(

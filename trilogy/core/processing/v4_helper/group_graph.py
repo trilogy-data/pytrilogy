@@ -55,7 +55,6 @@ from trilogy.core.processing.node_generators.presence_probe import is_presence_p
 from .concept_graph import (
     _statement_scoped_relation_members,
     computed_origin_relation_members,
-    condition_stage_of_label,
 )
 from .condition_placement import (
     PlacementReason,
@@ -261,9 +260,7 @@ def _fold_rollup_key_dims(
         for gid, b in buckets.items()
         if b.derivation == Derivation.AGGREGATE and b.nulls_grouping_keys
     ]
-    import os as _os
-
-    if not rollups or _os.environ.get("NOFOLD"):
+    if not rollups:
         return
     # Most specific (largest key set) first so a dim folds into the rollup whose
     # keys most tightly cover it.
@@ -362,7 +359,7 @@ def _materialize_group_graph(
             continue
         gu = primary_group[u]
         if d1_feeders and v in d1_subgraph:
-            stage = condition_stage_of_label(concept_attrs[v].label)
+            stage = concept_attrs[v].condition_stage
             gu = d1_feeders.get(stage, {}).get(u, gu)
         gv = primary_group[v]
         if gu == gv:

@@ -20,6 +20,9 @@ from trilogy.core.graph_models import (
     ReferenceGraph,
     concept_to_node,
     datasource_to_node,
+    is_concept_node,
+    is_datasource_node,
+    node_address,
 )
 from trilogy.core.models.build import (
     BoolExpr,
@@ -108,7 +111,6 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceNetwork,
     SourceSolution,
     find,
-    node_address,
     union,
 )
 from trilogy.core.processing.v4_helper.network_search import search_sources
@@ -802,7 +804,7 @@ def _network_source(
     def _keep(node: str) -> bool:
         if node in chosen or node in rollup_nodes:
             return True
-        if not node.startswith("c~"):
+        if not is_concept_node(node):
             return False
         address = node_address(node)
         # `keep_addresses` is in equivalence-class terms; a graph node may spell a
@@ -946,7 +948,7 @@ def _datasource_nodes_for_bridge(
             if isinstance(ds, BuildDatasource)
             for concept in ds.output_concepts
         }
-        for ds_node in sorted(n for n in plan.graph.nodes if n.startswith("ds~")):
+        for ds_node in sorted(n for n in plan.graph.nodes if is_datasource_node(n)):
             if ds_node in plan.graph.datasources:
                 continue
             source_ds = request.graph.datasources.get(ds_node)
@@ -965,7 +967,7 @@ def _datasource_nodes_for_bridge(
                 unsearched[ds_node] = frozenset(
                     node_address(n)
                     for n in _graph_neighbors(plan.graph, ds_node)
-                    if n.startswith("c~")
+                    if is_concept_node(n)
                 )
     for ds_node in sorted(node for node in plan.graph.datasources):
         concept_nodes = _local_concept_nodes_for_datasource(
@@ -1184,14 +1186,14 @@ def _datasource_grain_concept_nodes(
     environment: BuildEnvironment,
 ) -> list[str]:
     selected_addresses = {
-        node_address(node) for node in concept_nodes if node.startswith("c~")
+        node_address(node) for node in concept_nodes if is_concept_node(node)
     }
     datasource = graph.datasources.get(ds_node)
     if datasource is None:
         return []
     grain_addresses: set[str] = set()
     for node in concept_nodes:
-        if node.startswith("c~") and isinstance(datasource, BuildUnionDatasource):
+        if is_concept_node(node) and isinstance(datasource, BuildUnionDatasource):
             grain_addresses.update(_concept_node_grain_addresses(node))
     for address in selected_addresses:
         concept = environment.concepts.get(address)
@@ -1206,7 +1208,7 @@ def _datasource_grain_concept_nodes(
     nodes = [
         neighbor
         for neighbor in graph.neighbors(ds_node)
-        if neighbor.startswith("c~") and node_address(neighbor) in grain_addresses
+        if is_concept_node(neighbor) and node_address(neighbor) in grain_addresses
     ]
     node_addresses = {node_address(node) for node in nodes}
     for address in sorted(grain_addresses - node_addresses):
@@ -1343,7 +1345,7 @@ def _original_datasource_concept_nodes(
         return concept_nodes
     ds_obj = source_graph.datasources.get(ds_node)
     for neighbor in source_graph.neighbors(ds_node):
-        if not neighbor.startswith("c~"):
+        if not is_concept_node(neighbor):
             continue
         address = node_address(neighbor)
         if address not in bridge_addresses or address not in environment.concepts:
@@ -1386,10 +1388,10 @@ def _local_concept_nodes_for_datasource(
         for neighbor in graph.neighbors(node):
             if neighbor in seen:
                 continue
-            if neighbor.startswith("ds~"):
+            if is_datasource_node(neighbor):
                 continue
             seen.add(neighbor)
-            if not neighbor.startswith("c~"):
+            if not is_concept_node(neighbor):
                 continue
             address = node_address(neighbor)
             canonical = environment.canonical_concepts.get(address)
@@ -2399,7 +2401,7 @@ def _lineage_connected(graph: ReferenceGraph, outputs: list[BuildConcept]) -> bo
         matches = {
             node
             for node in graph.nodes
-            if node.startswith("c~") and node_address(node) in concept.spellings
+            if is_concept_node(node) and node_address(node) in concept.spellings
         }
         if not matches:
             return False
