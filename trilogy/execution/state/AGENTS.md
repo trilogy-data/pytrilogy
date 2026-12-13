@@ -74,9 +74,24 @@ Central class for watermark collection and staleness detection.
 - `watermark_all_assets`: queries DB for watermarks. **Skips any `ds_id` already in `self.watermarks`** — callers can pre-seed with `initial_watermarks` to avoid redundant queries.
 - `is_stale(env, executor, ds_id, root_assets=None, force=False)`: single-asset staleness check. Returns a `StaleAsset` (with `kind`) if stale, else `None`. Honors `force=True` to short-circuit and emit a forced asset with the right kind. Lazily populates watermarks/concept_max as needed.
 - `get_stale_assets`: thin wrapper that calls `is_stale` for every datasource in `env`. Use this for whole-environment staleness scans.
-- `invalidate(ds_id)` / `invalidate_address(env, address)`: drop cached watermarks + probe memo entries after a refresh so subsequent `is_stale` calls re-query the post-refresh state. `invalidate_address` walks the env to drop every ds_id pointing at that physical address (root + non-root may share data).
+- `invalidate(ds_id)` / `invalidate_address(env, address)`: drop cached watermarks + probe memo entries after a refresh so subsequent `is_stale` calls re-query the post-refresh state. `invalidate_address` walks the env to drop every ds_id pointing at that physical address (root + non-root may share data). Expectations read from the roots survive it unless a root reads from the address (`_reads_from`: the same normalized location or a covering glob; a query, program or SQL-file root is opaque and taken to read everything, never matched on its text). It never counts anything as rebuilt: a successful build calls `record_build`, a failed one only `invalidate_address`. `_mark_rebuilt` is the one writer of `_model_refreshed`.
 - `run_freshness_probe_cached(path)`: memoized wrapper around `run_freshness_probe`. Same probe path used by N datasources in one refresh invocation = one subprocess call. Memo keyed by path; cleared by `invalidate_address` for any ds whose `freshness_probe` matches.
 - A `threading.Lock` guards cache mutations — managed nodes evaluate in parallel, so reads/writes must serialize.
+
+### One run, one look at the warehouse
+
+A single-file `refresh` plans, builds and writes its `--state-file` snapshot
+through one store (`RunStores`, installed by the command): the snapshot
+re-probes only the addresses the run built or failed to build. Each watermark
+carries its own `probed_at`, so a reused reading is reported at the time it was
+taken. Exceptions, all probed fresh: a run that fails before planning, a plan
+holding a SCRIPT asset (a script can write anything), recorded state from
+`--state-input` (`drop_recorded`; repeating it would leave it unchecked), and a
+directory refresh, whose nodes each have their own store.
+
+A target holding part of its population (`non_partial_for`) is judged against
+the roots inside that part only; `judged_against(ds)` is what reports should
+show beside its verdict, not `concept_max_watermarks`.
 
 ### Schema drift
 
@@ -120,7 +135,7 @@ location — env prefixes stripped, since fingerprints are env-invariant).
 
 Rules that are load-bearing:
 
-- `invalidate`/`invalidate_address` mark the asset in `_model_refreshed`, and
+- `invalidate`/`record_build` mark the asset in `_model_refreshed`, and
   the check never fires for marked assets. The recorded hash describes the
   PRE-refresh build and lives in an immutable file, so without the mark the
   post-refresh re-evaluations (`execute_refresh_plan`'s cascade, directory

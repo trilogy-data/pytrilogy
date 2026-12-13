@@ -31,6 +31,7 @@ from trilogy.execution.state.exceptions import (
     is_schema_mismatch_error,
 )
 from trilogy.execution.state.isolation import hidden_datasources
+from trilogy.utility import utc_now_iso
 
 WatermarkValueType = str | int | float | Decimal | datetime | date | None
 
@@ -76,6 +77,10 @@ class DatasourceWatermark:
     #: all None for a reason that has nothing to do with what the table holds,
     #: so staleness must not compare them - the asset needs rebuilding outright.
     unreadable: bool = False
+    #: When the values were read. They can be reported much later (the post-run
+    #: snapshot reuses the plan's), and a reader ordering observations by age
+    #: must see this time, not the report's. Not part of what was observed.
+    probed_at: str = field(default_factory=utc_now_iso, compare=False)
 
 
 class RefreshKind(Enum):
