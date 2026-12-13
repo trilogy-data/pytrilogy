@@ -85,6 +85,7 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildSubselectItem,
     BuildWindowItem,
+    body_column,
     rollup_reaggregate,
 )
 from trilogy.core.models.core import (
@@ -249,13 +250,6 @@ def _aggregates_a_constant(function: Any) -> bool:
     )
 
 
-def _content(c: BuildConcept) -> BuildConcept:
-    """A rowset handle's body column (`s.o0` computed here is a `count`)."""
-    while isinstance(c.lineage, BuildRowsetItem):
-        c = c.lineage.content
-    return c
-
-
 def _aggregates_rows(cte: Any) -> bool:
     """A CTE computing an aggregate over the rows it reads, including a
     summary column it re-sums to a coarser grain."""
@@ -264,7 +258,7 @@ def _aggregates_rows(cte: Any) -> bool:
     rolled = {c.address for c in cte.rollup_concepts}
     return any(
         (
-            _content(c).derivation == Derivation.AGGREGATE
+            body_column(c).derivation == Derivation.AGGREGATE
             and (c.address in rolled or not cte.source_map.get(c.address))
         )
         # a value over a partial this CTE re-sums (`count(id) - max(h)`)
@@ -453,8 +447,7 @@ def _is_build_row_tuple(x: Any) -> bool:
 
 def _constant_column(c: BuildConcept) -> bool:
     """A constant, a rowset's column of one, or a scalar over constants."""
-    while isinstance(c.lineage, BuildRowsetItem):
-        c = c.lineage.content
+    c = body_column(c)
     if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
         args = c.lineage.rendered_concept_arguments
         return bool(args) and all(_constant_column(a) for a in args)

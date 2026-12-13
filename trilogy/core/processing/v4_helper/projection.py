@@ -11,6 +11,7 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildRowsetItem,
     BuildWhereClause,
+    handle_content,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
@@ -85,8 +86,8 @@ def boundary_handles(handles: Iterable[BuildConcept], available: set[str]) -> se
     return {
         h.address
         for h in handles
-        if isinstance(h.lineage, BuildRowsetItem)
-        and concept_satisfiable(h.lineage.content, available)
+        if (content := handle_content(h)) is not None
+        and concept_satisfiable(content, available)
     }
 
 
@@ -344,8 +345,8 @@ def widen_projection(
             for c in [*input_candidates, *output_concepts]
             if c.derivation != Derivation.CONSTANT
             for content in (
-                iter_row_lineage(c.lineage.content)
-                if c.address in bounded and isinstance(c.lineage, BuildRowsetItem)
+                iter_row_lineage(handle_content(c) or c)
+                if c.address in bounded
                 else (c,)
             )
         ]

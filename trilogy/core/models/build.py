@@ -488,6 +488,32 @@ def rowset_of(concept: Concept | BuildConcept | None) -> str | None:
     return lineage.rowset.name if isinstance(lineage, RowsetItem) else None
 
 
+def handle_content(concept: BuildConcept | None) -> BuildConcept | None:
+    """The body column `concept` is a handle of; None for a non-handle."""
+    if concept is None or not isinstance(concept.lineage, BuildRowsetItem):
+        return None
+    return concept.lineage.content
+
+
+def body_address(handle: BuildConcept) -> str | None:
+    """The body column a handle re-exposes, through its select alias
+    (`s_cust as cust` re-exposes `s_cust`); None for a non-handle."""
+    content = handle_content(handle)
+    if content is None:
+        return None
+    lineage = content.lineage
+    if isinstance(lineage, BuildFunction) and lineage.operator == FunctionType.ALIAS:
+        return lineage.concept_arguments[0].address
+    return content.address
+
+
+def body_column(concept: BuildConcept) -> BuildConcept:
+    """The column a chain of handles reads in its innermost body."""
+    while (content := handle_content(concept)) is not None:
+        concept = content
+    return concept
+
+
 def rowsets_read_by(concepts: Iterable[BuildConcept]) -> set[str]:
     """Names of the rowsets whose handles these concepts are or derive from
     (`buyers_a.cust_id as a_cust` reads `buyers_a`); the walk stops at a

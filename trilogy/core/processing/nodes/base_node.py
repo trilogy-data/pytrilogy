@@ -18,8 +18,8 @@ from trilogy.core.models.build import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderBy,
-    BuildRowsetItem,
     LooseBuildConceptList,
+    handle_content,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import Join, QueryDatasource, UnnestJoin
@@ -322,8 +322,7 @@ def nullability_aliases(concept: BuildConcept) -> set[str]:
     pseudonyms and, for a rowset handle, the body content it wraps (a handle
     is a new address over that content)."""
     aliases = {concept.address, *concept.pseudonyms}
-    if isinstance(concept.lineage, BuildRowsetItem):
-        content = concept.lineage.content
+    if (content := handle_content(concept)) is not None:
         aliases.update((content.address, *content.pseudonyms))
     return aliases
 

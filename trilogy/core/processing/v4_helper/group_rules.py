@@ -220,7 +220,7 @@ def _arg_rowset_populations(
             if pred in visited:
                 continue
             visited.add(pred)
-            rowset = concept_attrs[pred].rowset_name
+            rowset = concept_attrs[pred].boundary
             if rowset is not None:
                 pops.add(rowset)
                 continue
@@ -1756,7 +1756,7 @@ def _partition_by_scope(
         discriminators[full_key] = discriminator
     buckets: list[GroupBucket] = []
     for full_key, members in members_by_key.items():
-        scope, _, grouping_mode = full_key
+        scope, key, grouping_mode = full_key
         depths = {d.depth_label for _, d in members}
         depth_label = (
             DepthLabel.STAR
@@ -1766,6 +1766,9 @@ def _partition_by_scope(
         bucket = _bucket_for(depth_label, derivation, frozenset(), label=scope)
         if (discriminator := discriminators[full_key]) is not None:
             bucket.discriminator = discriminator
+        if derivation == Derivation.ROWSET:
+            assert isinstance(key, str)
+            bucket.boundary = key
         _apply_grouping_mode(bucket, grouping_mode)
         for node, data in members:
             bucket.grain_components |= data.grain_components
@@ -1775,8 +1778,8 @@ def _partition_by_scope(
 
 
 def _rowset_key(node: str, data: ConceptAttrs) -> tuple[object, str | None]:
-    assert data.rowset_name is not None
-    return data.rowset_name, f"rowset:{data.rowset_name}"
+    assert data.boundary is not None
+    return data.boundary, f"rowset:{data.boundary}"
 
 
 def _constant_key(node: str, data: ConceptAttrs) -> tuple[object, str | None]:

@@ -33,6 +33,7 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildRowsetItem,
     BuildWhereClause,
+    handle_content,
     is_grouping_identity,
     rowset_of,
     rowsets_read_by,
@@ -169,7 +170,7 @@ def _assign_groups(
         # rowset member) is an obligation of that rowset's boundary: route it
         # to the rowset rule so it buckets with the boundary group and
         # `resolve_rowset` materializes it pre-merge.
-        derivation = Derivation.ROWSET if a.rowset_name is not None else a.derivation
+        derivation = Derivation.ROWSET if a.boundary is not None else a.derivation
         by_derivation[derivation].append((node, a))
 
     assigner = _GroupAssigner(
@@ -1076,9 +1077,7 @@ def _rowset_relation_keys(
     (`_aggregate_axis_members`)."""
     if len(row_parents) < 2:
         return frozenset()
-    rowsets = frozenset().union(
-        *(_group_rowsets(attrs[pred], environment) for pred in row_parents)
-    )
+    rowsets = frozenset().union(*(_group_rowsets(attrs[pred]) for pred in row_parents))
     if not rowsets:
         return frozenset()
     statement = _statement_scoped_relation_members(environment)
@@ -1099,11 +1098,9 @@ def _rowset_relation_keys(
     return frozenset(keys)
 
 
-def _group_rowsets(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
-    """The rowsets a ROWSET group reads out; empty for any other group."""
-    if group.derivation != Derivation.ROWSET:
-        return frozenset()
-    return frozenset(environment.rowsets_of(group.members))
+def _group_rowsets(group: GroupAttrs) -> frozenset[str]:
+    """The rowset a ROWSET group is the boundary of; empty for any other."""
+    return frozenset() if group.boundary is None else frozenset({group.boundary})
 
 
 def _edge_relation_keys(
@@ -1116,7 +1113,7 @@ def _edge_relation_keys(
     (`subset join rs2.cid = customer_id` asks the rowset for `rs2.cid` and the
     customers scan for `customer_id`). A member it already outputs it carries
     either way."""
-    own = _group_rowsets(parent, environment)
+    own = _group_rowsets(parent)
     return frozenset(
         key
         for key in relation_keys
@@ -1252,12 +1249,7 @@ def _rowset_body_shapes_rows(
 ) -> bool:
     """A rowset's body groups or windows its rows when any of its columns does."""
     for addr in handle.rowset.derived_concepts:
-        concept = environment.concepts.get(addr)
-        content = (
-            concept.lineage.content
-            if concept is not None and isinstance(concept.lineage, BuildRowsetItem)
-            else None
-        )
+        content = handle_content(environment.concepts.get(addr))
         if content is not None and any(
             c.derivation in GROUPING_DERIVATIONS for c in iter_row_lineage(content)
         ):

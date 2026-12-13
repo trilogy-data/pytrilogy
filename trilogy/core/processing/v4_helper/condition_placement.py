@@ -33,7 +33,6 @@ from trilogy.core.models.build import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildParenthetical,
-    BuildRowsetItem,
     BuildSubselectComparison,
     BuildWhereClause,
 )
@@ -2361,14 +2360,11 @@ def _staged_precondition_placements(
     return extra
 
 
-def _is_rowset_handle(
-    addr: str, attrs_by_address: dict[str, ConceptAttrs], environment: BuildEnvironment
-) -> bool:
-    ca = attrs_by_address.get(addr)
-    if ca is not None:
-        return ca.rowset_name is not None
-    concept = environment.concepts.get(addr)
-    return concept is not None and isinstance(concept.lineage, BuildRowsetItem)
+def _boundary_of(addr: str, scope: "_PlacementScope") -> str | None:
+    """The boundary `addr` is planned inside: its node's, or for an address
+    the graph holds no node of, the rowset it is a handle of."""
+    ca = scope.attrs_by_address.get(addr)
+    return ca.boundary if ca is not None else scope.environment.rowset_of(addr)
 
 
 @dataclass
@@ -2429,16 +2425,6 @@ class _PlacementScope:
         )
 
 
-def _own_rowset_handle(addr: str, own_rowset: str, scope: _PlacementScope) -> bool:
-    ca = scope.attrs_by_address.get(addr)
-    if ca is not None and ca.rowset_name is not None:
-        return ca.rowset_name == own_rowset
-    if (name := scope.environment.rowset_of(addr)) is not None:
-        return name == own_rowset
-    namespace = addr.rpartition(".")[0]
-    return namespace == own_rowset or namespace.endswith(f".{own_rowset}")
-
-
 def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set[str]:
     """The scoped-join members `gid` is a relation side through.
 
@@ -2451,7 +2437,8 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     scoped join's canonical (the mate's address), which would swallow
     the relation and un-flag the boundary."""
     scoped_join_member_addresses = scope.scoped_join_member_addresses
-    if b.derivation != Derivation.ROWSET:
+    own_rowset = b.boundary
+    if own_rowset is None:
         # A rowset handle a plain group emits is its own key relabelled as
         # the axis (`t as r_filtered_r_ticket`), never that side's rows:
         # owning it would put both sides in one scan. A handle declared a
@@ -2460,10 +2447,8 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
         return {
             addr
             for addr in members & scoped_join_member_addresses
-            if not _is_rowset_handle(addr, scope.attrs_by_address, scope.environment)
-            or addr in scope.subset_sources
+            if _boundary_of(addr, scope) is None or addr in scope.subset_sources
         }
-    own_rowset = b.discriminator.removeprefix("rowset:")
     members = scope.group_members.get(gid, set()) | set(b.grain_components)
     # A boundary participates through its member HANDLE even when the
     # select never demands it (`union join return_demos.demo_id =
@@ -2473,7 +2458,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     members |= {
         addr
         for addr in scoped_join_member_addresses
-        if _own_rowset_handle(addr, own_rowset, scope)
+        if _boundary_of(addr, scope) == own_rowset
     }
     # Own-side identity is the boundary's OWN handles only: scoped-merge
     # canonicalization relabels a collapsed handle to the OTHER side's
@@ -2485,7 +2470,7 @@ def _relation_side_keys(gid: str, b: GroupBucket, scope: _PlacementScope) -> set
     return {
         addr
         for addr in members & scoped_join_member_addresses
-        if _own_rowset_handle(addr, own_rowset, scope)
+        if _boundary_of(addr, scope) == own_rowset
     }
 
 
@@ -3195,8 +3180,10 @@ def plan_condition_placements(
                 own |= set(member_attrs.keys)
                 relatable |= set(member_attrs.keys) | set(member_attrs.pseudonyms)
         group_own_keys[gid] = own
-        group_relatable[gid] = relatable | _rowset_relation_keys(
-            members, buckets[gid], attrs_by_address, environment
+        # a boundary pairs on its rowset's relation keys whatever columns it
+        # lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`
+        group_relatable[gid] = relatable | environment.rowset_relation_keys(
+            {buckets[gid].boundary}
         )
     # Every concept that is the RHS set of some membership (`x in <set>`) in this
     # query, and the groups that PRODUCE one. A membership must never be injected
@@ -3285,24 +3272,6 @@ def plan_condition_placements(
     placements.extend(_pin_input_placements(placements, scope))
     _check_final_atoms_precede_aggregates(placements, mandatory_list, environment)
     return placements
-
-
-def _rowset_relation_keys(
-    members: set[str],
-    bucket: GroupBucket,
-    attrs_by_address: dict[str, ConceptAttrs],
-    environment: BuildEnvironment,
-) -> set[str]:
-    """A rowset boundary pairs on its rowset's relation keys whatever columns
-    it lists: `r`'s boundary of `r.tree_id` joins `t` on `r.species`."""
-    if bucket.derivation != Derivation.ROWSET:
-        return set()
-    names = {
-        ca.rowset_name
-        for m in members
-        if (ca := attrs_by_address.get(m)) is not None and ca.rowset_name
-    }
-    return environment.rowset_relation_keys(names)
 
 
 def _drop_covered_final_reapplies(

@@ -218,6 +218,13 @@ code since seam 93 and took the one fallback that restated its own first
 call; it also measured moving `relation_only` into the keyspace (a domain
 still holds the span, so it stays the election's).
 
+Seams 102 and 103 closed seam 9 of the audit (the boundary tag): a handle's
+body column has one owner (`build.handle_content`, `body_column`,
+`body_address`) in place of 44 inline unwraps, and a rowset boundary is a
+field decided once, for a concept node (`ConceptAttrs.boundary`,
+`concept_graph._node_boundary`) and for a group (`GroupBucket.boundary`),
+so no reader parses a discriminator or guesses a rowset from a namespace.
+
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below.
 

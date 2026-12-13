@@ -299,7 +299,7 @@ class TestFilterExistenceOnly:
 
 class TestRowsetTagging:
     def test_plain_select_rowset_concept_tagged_with_name(self):
-        """A PLAIN-select rowset's outputs carry `rowset_name` so the rowset
+        """A PLAIN-select rowset's outputs carry their `boundary` so the rowset
         grouping rule can bucket them together (q59)."""
         _, benv = _build(ROWSET_MODEL)
         rowset_concept = benv.concepts["high_value.store_id"]
@@ -307,9 +307,9 @@ class TestRowsetTagging:
             [rowset_concept], benv, [], datasources=authored_datasources(benv)
         )
         nid = next(n for n, a in cattrs.items() if a.address == "high_value.store_id")
-        assert cattrs[nid].rowset_name == "high_value"
+        assert cattrs[nid].boundary == "high_value"
 
-    def test_non_rowset_concept_has_no_rowset_name(self):
+    def test_non_rowset_concept_has_no_boundary(self):
         _, benv = _build(ROWSET_MODEL)
         _, cattrs, _ = build_concept_graph(
             [benv.concepts["local.store_id"]],
@@ -317,7 +317,7 @@ class TestRowsetTagging:
             [],
             datasources=authored_datasources(benv),
         )
-        assert cattrs["local.store_id"].rowset_name is None
+        assert cattrs["local.store_id"].boundary is None
 
 
 # ----- gen_multiselect -------------------------------------------

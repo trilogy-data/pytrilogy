@@ -181,6 +181,7 @@ def test_a_member_computed_off_a_handle_is_its_rowsets_side() -> None:
     rowset = GroupAttrs(
         depth_label=DepthLabel.D1,
         derivation=Derivation.ROWSET,
+        boundary="rs",
         primary_members=("rs.oid",),
     )
     scan = GroupAttrs(

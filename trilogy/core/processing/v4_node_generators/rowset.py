@@ -3,16 +3,18 @@
 from dataclasses import dataclass, field
 
 from trilogy.constants import logger
-from trilogy.core.enums import Derivation, FunctionType
+from trilogy.core.enums import Derivation
 from trilogy.core.models.author import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build import (
     BuildConcept,
-    BuildFunction,
     BuildGrain,
     BuildMultiSelectLineage,
     BuildRowsetItem,
     BuildSelectLineage,
     BuildWhereClause,
+    body_address,
+    handle_content,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
@@ -127,21 +129,9 @@ def _probed_member_handle(
             continue
         member_addr = probe_member_address(concept.address, environment)
         member = environment.concepts.get(member_addr) if member_addr else None
-        if member is not None and isinstance(member.lineage, BuildRowsetItem):
+        if rowset_of(member) is not None:
             return member
     return None
-
-
-def _body_address(handle: BuildConcept) -> str:
-    """The body column a handle re-exposes, through its select alias."""
-    assert isinstance(handle.lineage, BuildRowsetItem)
-    content = handle.lineage.content
-    if (
-        isinstance(content.lineage, BuildFunction)
-        and content.lineage.operator == FunctionType.ALIAS
-    ):
-        return content.lineage.concept_arguments[0].address
-    return content.address
 
 
 def _body_grain_handles(
@@ -154,8 +144,8 @@ def _body_grain_handles(
     by_body: dict[str, BuildConcept] = {}
     for address in sorted(derived):
         handle = environment.concepts.get(address)
-        if handle is not None and isinstance(handle.lineage, BuildRowsetItem):
-            by_body.setdefault(_body_address(handle), handle)
+        if handle is not None and (body := body_address(handle)) is not None:
+            by_body.setdefault(body, handle)
     grain = built.grain.components
     if not grain or not grain <= by_body.keys():
         return None
@@ -180,7 +170,7 @@ def _fans_subset_join(
     read_addresses = {h.address for h in read}
     if isinstance(built, BuildMultiSelectLineage):
         return not set(derived) <= read_addresses
-    bodies = {_body_address(h) for h in read if isinstance(h.lineage, BuildRowsetItem)}
+    bodies = {b for h in read if (b := body_address(h)) is not None}
     return not built.grain.components <= bodies
 
 
@@ -213,7 +203,7 @@ def resolve_rowset(
     rowset's handles together), but a recursive nested-rowset search can hand a
     bucket of plain roots here; bail to None so the caller treats it as a
     normal group rather than asserting."""
-    rowset_outputs = [o for o in outputs if isinstance(o.lineage, BuildRowsetItem)]
+    rowset_outputs = [o for o in outputs if rowset_of(o) is not None]
     if not rowset_outputs:
         probed = _probed_member_handle(outputs, environment)
         if probed is None:
@@ -281,10 +271,9 @@ def resolve_rowset(
             produced_by_pseudonym.setdefault(pseudonym, out)
     coalesced: dict[str, BuildConcept] = {}
     for demanded_handle in outputs:
-        dlineage = demanded_handle.lineage
-        if not isinstance(dlineage, BuildRowsetItem):
+        content = handle_content(demanded_handle)
+        if content is None:
             continue
-        content = dlineage.content
         if content.address not in produced and content.address in produced_by_pseudonym:
             coalesced.setdefault(content.address, content)
     if coalesced:
@@ -302,12 +291,10 @@ def resolve_rowset(
     # rowset (a deferred WHERE's arg exposed through a scoped relation) is not
     # one of `derived` and is skipped.
     for handle in [*rowset_outputs, *_rowset_handles(environment, derived)]:
-        hlineage = handle.lineage
+        content = handle_content(handle)
         if handle.address in boundary or handle.address not in derived:
             continue
-        if not isinstance(hlineage, BuildRowsetItem):
-            continue
-        if hlineage.content.address not in produced:
+        if content is None or content.address not in produced:
             continue
         if (
             handle.address not in demanded
@@ -315,7 +302,7 @@ def resolve_rowset(
             and not handle.pseudonyms
         ):
             continue
-        boundary.add(handle, produced[hlineage.content.address])
+        boundary.add(handle, produced[content.address])
 
     # A rowset wrapping a multiselect: an aligned handle's content is the
     # multiselect concept, which the renderer resolves via `find_source`; it
@@ -342,7 +329,7 @@ def resolve_rowset(
             demanded_content.derivation
             not in (Derivation.TVF_UNION, Derivation.MULTISELECT)
             or demanded_content.address in boundary
-            or isinstance(demanded_content.lineage, BuildRowsetItem)
+            or rowset_of(demanded_content) is not None
             or demanded_content.address not in produced
         ):
             continue
@@ -364,16 +351,11 @@ def resolve_rowset(
         member_handle = environment.concepts.get(member_addr)
         if member_handle is None:
             continue
-        if member_addr not in boundary and isinstance(
-            member_handle.lineage, BuildRowsetItem
-        ):
-            if member_handle.lineage.content.address not in produced:
+        member_content = handle_content(member_handle)
+        if member_addr not in boundary and member_content is not None:
+            if member_content.address not in produced:
                 continue
-            boundary.add(
-                member_handle,
-                produced[member_handle.lineage.content.address],
-                hidden=True,
-            )
+            boundary.add(member_handle, produced[member_content.address], hidden=True)
         boundary.add(probe)
 
     # OBLIGATION: a DERIVED relation member (`union join cur.wk + 53 = fut.wk`)
@@ -406,7 +388,7 @@ def resolve_rowset(
                 # member to the other side's derivation; that path owns it
                 or member_concept.address != member_addr
                 or member_concept.lineage is None
-                or isinstance(member_concept.lineage, BuildRowsetItem)
+                or rowset_of(member_concept) is not None
             ):
                 continue
             arg_addrs = {a.address for a in member_concept.concept_arguments}
@@ -421,16 +403,15 @@ def resolve_rowset(
             pending: list[tuple[BuildConcept, BuildConcept]] = []
             for arg_addr in sorted(arg_addrs - boundary.addresses):
                 arg_handle = environment.concepts.get(arg_addr)
+                arg_content = handle_content(arg_handle)
                 if (
                     arg_addr not in derived
                     or arg_handle is None
-                    or not isinstance(arg_handle.lineage, BuildRowsetItem)
-                    or arg_handle.lineage.content.address not in produced
+                    or arg_content is None
+                    or arg_content.address not in produced
                 ):
                     break
-                pending.append(
-                    (arg_handle, produced[arg_handle.lineage.content.address])
-                )
+                pending.append((arg_handle, produced[arg_content.address]))
             else:
                 for arg_handle, arg_input in pending:
                     boundary.add(arg_handle, arg_input)
@@ -446,9 +427,7 @@ def resolve_rowset(
     # rs.cid = customer_id` otherwise drops the customers a filtered body
     # misses.
     scoped_partial = [
-        h
-        for h in handles
-        if h.address in subset_sources and isinstance(h.lineage, BuildRowsetItem)
+        h for h in handles if h.address in subset_sources and rowset_of(h) is not None
     ]
     if owned_handles:
         scoped_partial.extend(
