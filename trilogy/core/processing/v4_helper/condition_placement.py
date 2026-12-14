@@ -548,14 +548,7 @@ def _choose_groups(
 ) -> tuple[str, ...]:
     upstream_most = _upstream_most(candidates, lineage_ancestors_graph)
     main_upstream = [gid for gid in upstream_most if gid in main_lineage]
-    main_cands = [gid for gid in candidates if gid in main_lineage]
-    if main_upstream:
-        return tuple(main_upstream)
-    if upstream_most:
-        return tuple(upstream_most)
-    if main_cands:
-        return tuple(main_cands)
-    return tuple(candidates)
+    return tuple(main_upstream or upstream_most or candidates)
 
 
 def _aggregated_arguments(
