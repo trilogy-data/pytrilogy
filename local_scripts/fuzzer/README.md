@@ -112,3 +112,21 @@ Any failure gets a stable directory beneath `repros/<case-id>/` containing:
 
 Both output directories are ignored by Git. Copy a repro elsewhere when it
 should become a committed regression test or bug handoff.
+
+## Scoped joins against a base commit
+
+`scoped_joins.py` is a second, oracle-free fuzzer. It builds two-rowset
+`subset`/`union`/`equal` join queries from templates the oracle sweep's
+`joins` generator does not reach (an unpartitioned `row_number`, filtered-key
+columns, a `having` on a rowset, windows over a partner's columns), runs each
+on the working tree and on a base commit, and compares them:
+
+```powershell
+.venv/Scripts/python.exe -m local_scripts.fuzzer.scoped_joins --base origin/main --queries 1500 --seed 11
+```
+
+It exits non-zero on `broken` (the base answers, the tree does not) or
+`more_joins`. `rows_differ` is listed unjudged: there is no oracle here, the
+base is wrong on some of these shapes, and a `row_number` ordered by a tied
+value numbers its rows differently from one plan to the next. Work one by hand
+against the fixture rows before calling it a regression or a fix.

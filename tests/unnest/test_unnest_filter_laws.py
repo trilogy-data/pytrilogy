@@ -250,6 +250,8 @@ GROUPED = {
     "distinct": ("count_distinct(tree_id)", lambda ts: len(ts)),
 }
 
+REPEAT_BLIND = {"max", "distinct"}
+
 GROUPINGS = {
     "element": ("{e}", lambda t, k: (k,)),
     "city": ("city, {e}", lambda t, k: (t[1], k)),
@@ -318,7 +320,8 @@ def without_repeats(data: Data) -> Data:
 def test_unique_list_groups_without_a_dedup(spelling, grouping, aggregate, seed):
     """A list declared `::unique` (and holding each element once) pairs each
     element with its row once, so the group needs no dedup: the plan drops it
-    and answers as before (`Cover.unique_list_pairs_are_distinct`)."""
+    and answers as before (`Cover.unique_list_pairs_are_distinct`). A
+    repeat-blind aggregate (`max`, `count_distinct`) needs none either way."""
     data = without_repeats(random_data(seed))
     model, element = SPELLINGS[spelling]
     (select, key), (expr, agg) = GROUPINGS[grouping], GROUPED[aggregate]
@@ -332,4 +335,10 @@ def test_unique_list_groups_without_a_dedup(spelling, grouping, aggregate, seed)
     plain_sql, _ = _grouped(plain, query, data)
     sql, got = _grouped(declared, query, data)
     assert got == grouped_reference(data, key, agg), (query, sql)
-    assert sql.upper().count("GROUP BY") < plain_sql.upper().count("GROUP BY"), sql
+    groups, plain_groups = sql.upper().count("GROUP BY"), plain_sql.upper().count(
+        "GROUP BY"
+    )
+    if aggregate in REPEAT_BLIND:
+        assert groups == plain_groups == 1, sql
+    else:
+        assert groups < plain_groups, sql

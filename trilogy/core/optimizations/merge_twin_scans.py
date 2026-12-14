@@ -24,14 +24,15 @@ from trilogy.core.optimizations.utils import repoint_consumers
 from trilogy.utility import append_new, assume_unique
 
 
-def _read(cte: DatasourceCTE) -> tuple | None:
-    """What a bare scan reads: one table under one condition."""
+def _read(cte: DatasourceCTE, ranked: bool = False) -> tuple | None:
+    """What a bare scan reads: one table under one condition. A grouped scan's
+    ORDER BY and LIMIT (`ranked`) rank its groups, not the rows it reads."""
     if (
         cte.joins
         or cte.parent_ctes
         or cte.inlined_parents
-        or cte.limit is not None
-        or cte.order_by
+        or not ranked
+        and (cte.limit is not None or cte.order_by)
     ):
         return None
     return (
@@ -349,7 +350,7 @@ class MergeTwinScans(OptimizationRule):
         allow_shared: bool,
         having: BoolExpr | None = None,
     ) -> bool:
-        read = _read(cte)
+        read = _read(cte, ranked=allow_shared)
         if read is None or _inlined_anywhere(cte.name, inverse_map[cte.name]):
             return False
         where = cte.condition_placement.where if having else cte.condition

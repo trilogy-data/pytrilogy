@@ -549,10 +549,60 @@ FOUND_SEEDS: list[int] = [
     95842,
     105603,
     116572,
-    # wrong on main: a superset side's NULL test left off FINAL past a barrier
-    # keyed short of the shown columns; a union key gated past a ranked total
+    # 0.3.576
     812,
     2553,
+    61748,
+    81985,
+    122158,
+    89209,
+    125997,
+    131414,
+    135371,
+    138254,
+    28020,
+    53709,
+    89516,
+    150849,
+    158095,
+    # 0.3.576: the WHERE hosted once on the joined rows
+    71256,
+    120157,
+    32529,
+    52556,
+    98142,
+    17783,
+    157098,
+    30310,
+    64433,
+    99424,
+    18018,
+    50292,
+    # 0.3.576: the host reads rows through a WHERE aggregate that carries them
+    1017,
+    4257,
+    6604,
+    437,
+    3180,
+    106033,
+    167410,
+    # 0.3.576: FINAL reads the host's columns off the WHERE-filtered grouping
+    101979,
+    # 0.3.576: a presence probe stays off joined rows read through padding
+    75790,
+    # 0.3.576: a superset side's own WHERE leaves the joined rows only where
+    # keyed by the join key and rejecting NULL
+    11754,
+    57676,
+    174572,
+    177619,
+    178242,
+    # 0.3.576: a window over the joined rows groups away a rowset key with no
+    # key of its own; a WHERE gate stands in for a rowset only grouped by its
+    # join keys
+    16403,
+    76455,
+    135559,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

@@ -13,17 +13,17 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.575.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.576.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 140,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 180,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 207 failing queries of 280,000 in 0-140,000 (area 4c).
+still holds 56 failing queries of 360,000 in 0-180,000 (main 222; area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1067,8 +1067,75 @@ question of whether the inner select alone is right: run it bare.
     the joined rows from parts and pads them (7429, 19118). Hosting
     the WHERE on one joined-rows node every consumer reads is the real fix,
     and would also drop the 25 redundant reapplies that cost a join.
-  - Left after 0.3.574 (207 failing queries of 280,000; 13 raise), largest
-    first:
+  - The WHERE is hosted once (0.3.576): a `joined_rows` group every consumer
+    reads (`v4_helper/joined_rows.py`), so most FINAL reapplies are gone.
+  - Left after 0.3.576 (56 failing queries of 360,000; 6 raise; main 222 and
+    24). 83 seeds fixed, among them 812, 61748, 81985, 89209, 135371, 2553,
+    28020, 53709, 89516, 91908, 120503, 122158, 127655, 131414, 138254, 150849.
+    None that main answers is broken. The three the host first broke were
+    fixed in-round: 16403 and 76455 (a repeat read told apart only by its
+    row-value arguments; twin scans under a rank kept apart) and 135559 (a
+    gate's extra key counts only where its grain determines the rowset's
+    rows). Folding an output window into the host and widening grouped
+    readers to the host's columns were tried and dropped: the widening read
+    a column across a padded join as if the key fixed it (10958) and mutated
+    shared group nodes into keyless joins (25757).
+    Still wrong on both, open: 10735 (a hidden column splitting a window's
+    projection), 83855, 137479, 124972 (a summary raise in the inner select)
+    and about 25 more seeds in the sweep's `still_bad` list.
+  - Accepted extra joins (0.3.578): 1 seed in `accepted_regressions.json`
+    (162979, one join, no extra scan). The 9 listed at 0.3.576 were not one
+    cause and none needed its join:
+    - 134195, 161086: the test that a WHERE aggregate holds a row per joined
+      row re-derived "determined by" from `keys`; it now reads the FD closure
+      (strict over one side's rows, joined over padded rows: 3180).
+    - 35056, 35098, 141517, 175297: a group of the host's rows did not carry
+      the shown columns its grain fixes, so FINAL paired the host back on.
+      The host is no longer a providing sibling of a group of its own rows.
+    - 39726, 143848: FINAL read those columns off the host; a group of the
+      host's rows is now demanded for them (`_held_off_joined_rows`). 39726
+      was listed as required; it answers right at main's cost.
+    - 162979 (open): a WHERE aggregate keyed by a hidden column is grouped
+      off the host in its own CTE and joined back; main used a HAVING.
+  - The host and the padded layer are named by `GroupBucket.joined_rows`
+    (`JoinedRows`), never by their id strings.
+  - Rules removed at 0.3.578, each with its reason:
+    - FINAL's `_grouped_off_host` and `_host_columns_off_own_rows`: the
+      demand rule above is their upstream form.
+    - `_reads_joined_keys_alone` (no host for a WHERE on `union` keys
+      alone): it cost a join on about one query in 85 and changed no answer.
+    - The window-grain rule in `_window_rows_at_grain` (an abstract-grain
+      parent key grouped away) and the coarser-barrier disjunct of
+      `_null_holds_at_final`: neither fires on the seeds it was written for
+      (16403, 76455, 61748), and on joins outside the generator the first
+      left queries unrenderable and the second returned padded rows a
+      `subset` join never holds (`tests/test_joined_rows_fuzz_witnesses.py`).
+  - Rules that read as dead on a sampled sweep and are not: `_on_kept_side`
+    (main's pushdown of a kept side's filter, pinned by
+    `test_superset_filter_is_the_rowsets_having`), the semi-join pushdown
+    change (TPC-DS q64 probe), FINAL's `_unapplied_at_final` guard (7209,
+    87504 take a join more without it), the bridge rule in `row_identity`
+    and the `padded` argument of `_aggregate_axis_members` (shape tests
+    97-100, 107). Remove a rule on an argument or a witness query, not on
+    a sweep alone.
+  - The sweep's generator is narrow. `local_scripts/fuzzer/scoped_joins.py`
+    builds joins outside it (unpartitioned `row_number`, filtered-key
+    columns, `having` rowsets) and compares the tree with a base commit; it
+    has no oracle. 6,000 of them against main at 0.3.578: 1,309 runs fewer
+    joins, 98 newly answered, none newly failing, 24 (12 queries) more
+    joins, 253 with other rows.
+    - Fixed from it: a window's pre-grouping (`_at_or_above`) dropped a
+      column FINAL had routed through the window on the grain's FD closure;
+      both now use that test.
+    - Open: the 12 costlier queries (nine cost the same on the first host
+      commit; two come from `_held_off_joined_rows` holding columns on each
+      of several windows, where narrowing it to a sole window cost about 30
+      other queries a join).
+    - Open: the rows that differ. Two worked by hand: main kept a row its
+      own WHERE rejects (the tree is right); both wrong under an
+      unpartitioned `row_number`. Some are `row_number` tie order. These
+      shapes want an oracle.
+  - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
       totals only; a keyed barrier's FINAL pads rows the filter never saw
@@ -1111,7 +1178,9 @@ question of whether the inner select alone is right: run it bare.
       reapply at FINAL (+1,560 joins over 1,508 queries, 0.3.572) is
       redundant where another conjunct FINAL applies already rejects the
       padding. Still kept conservatively in 49910, 82466, 95081.
-    - Accepted extra joins (0.3.575): 58 seeds (115 queries, +116 joins)
+    - Accepted extra joins (0.3.575, measured against 0.3.574; that list is
+      replaced by the 0.3.576 one above, but the cost stays in main): 58 seeds
+      (115 queries, +116 joins)
       cost one join more than main, each listed with its reason in
       `local_scripts/oracle_sweep/accepted_regressions.json`. They are grouped
       by shape, not reduced one by one; reduce a few before trusting a group's

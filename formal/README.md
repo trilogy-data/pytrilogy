@@ -3989,6 +3989,66 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     'linden'` past the aggregates (31656). More in
     `docs/handoff_formalization_next.md` area 4c.
 
+- **`joins`: padded aggregate reads, rowset bridges, WHERE holds past
+  padding; the WHERE hosted once on the joined rows** (0.3.576). Swept seeds
+  0-180,000 (360,000 queries, base and summary models) against main at
+  de023b9: 166 queries that were wrong on main are right (83 seeds), and none
+  that were right broke. Main holds 222 failing queries in that range (24
+  raise), the branch 56 (6 raise).
+  - The WHERE has one home: a `joined_rows` group over the joined rowsets
+    that every consumer reads (`v4_helper/joined_rows.py`), padded by a
+    `padded_rows` layer where a padded join needs its NULL rows. Condition
+    placement puts an atom there instead of copying it down each branch and
+    reapplying it at FINAL, which drops most of the old FINAL reapplies.
+  - The host reads a rowset at its own row grain, or through a WHERE
+    aggregate that carries its rows; FINAL reads the host's columns off the
+    filtered grouping rather than a fresh unfiltered read.
+  - A presence probe that would read padding past the host keeps its plan.
+  - A never-padded (superset) side's own atom stays on its rowset only when
+    that rowset is keyed by the join key and the atom rejects NULL: a finer
+    side's filter drops no partner, and NULL-holding atoms pass the padded
+    rows (11754, 57676, 174572, 177619, 178242).
+  - A presence probe on a side's key reads that side's own column, not the
+    coalesced key (`Rowsets.presence_probe_reads_own_side`).
+  - A rowset is a bridge only on the axes its rows hold uniquely
+    (`Rowsets.bridge_unique_on_its_key`).
+  - Under a padded join (`union`, or `subset` on its subset side) a WHERE
+    keeps padded rows an aggregate must read: a key test feeding a count
+    (`Rowsets.padded_group_counts_zero`), a NULL test over a padded column the
+    group does not fix (`Rowsets.padded_null_test_drops_partnered_keys`), and
+    a WHERE aggregate keyed by a padded column
+    (`Rowsets.where_aggregate_groups_padded_rows`; 135371, 28020, 53709,
+    150849). A one-rowset test keyed by the joined key adds only NULLs, and
+    keeps main's plan (63651).
+  - A `by *` total makes no rowset finer, and an empty total pads `subset`
+    rows as a lookup (`Rowsets.total_makes_no_rowset_finer`,
+    `Rowsets.empty_total_pads_subset_rows`); a barrier coarser
+    than a shown column fixes no row (`Rowsets.total_by_coarser_key_fixes_no_row`).
+  - A WHERE host keeps the columns of the rows it kept
+    (`Rowsets.host_holds_kept_columns`; 81985), unless a padded join pads them
+    and FINAL does not reapply the WHERE (158095, 133808); groups filtered
+    below a window that a rowset reaches around do not hold the WHERE
+    (`Rowsets.filtered_groups_rejoined_hold_no_where`; 89516).
+  - A `union` join-key atom filters the rows a window ranks
+    (`Rowsets.where_on_union_key_filters_ranked_rows`; 2553).
+  - A WHERE gate stands in for a rowset only where it holds that rowset's
+    relation key: a key the gate carries beside its grain counts only where
+    the grain determines the rowset's rows (`max(r.v0) by r.species` does not
+    hold `r.tree_form` over rows keyed by `r.v0` too; 135559, 49370, 161866).
+    A repeat read of a rowset is told apart only by its row-value arguments,
+    and twin scans under a rank stay apart (16403, 76455, 7275, 13364).
+  - Tried and dropped as unsound: folding an output window into the host,
+    and widening grouped readers to the host's columns. The widening read a
+    column across a padded join as if the join key fixed it (10958) and
+    mutated shared group nodes into keyless joins (25757).
+  - Cost (0.3.578, against main at 0.3.577 over seeds 0-180,000): 166
+    queries fixed, none broken; 60,730 queries take fewer joins and 2 (one
+    seed, 162979) more, none more scans; net -95,875 joins, -73,011 CTEs
+    and -21 scans, no summary read lost. 162979 is in
+    `local_scripts/oracle_sweep/accepted_regressions.json` (a WHERE
+    aggregate keyed by a hidden column, grouped off the host and joined
+    back; open).
+
 - **`joins`: a NULL-holding WHERE reads padded rows; narrowed joins read
   every row; a barrier's WHERE reapplied beside totals** (0.3.575). Swept
   seeds 0-140,000 (280,000 queries, base and summary models): 53 queries
