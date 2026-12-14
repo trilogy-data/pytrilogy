@@ -2418,6 +2418,9 @@ class BuildDatasource:
     non_partial_for: BuildWhereClause | None = None
     # See ``Datasource.column_level_partial_addresses``.
     column_level_partial_addresses: set[str] = field(default_factory=set)
+    # Bindings a `subset` merge or join marks partial: a covering union keeps
+    # them partial, as it does a column-level ``~``.
+    subset_merge_addresses: set[str] = field(default_factory=set)
 
     def __hash__(self):
         return self.identifier.__hash__()
@@ -2751,6 +2754,7 @@ def union_unhealed_partial_addresses(
     discriminators: dict[str, BuildConcept] = {}
     for child in children:
         intrinsic |= child.column_level_partial_addresses
+        intrinsic |= child.subset_merge_addresses
         if child.non_partial_for is not None:
             for c in child.non_partial_for.concept_arguments:
                 discriminators[c.address] = c
@@ -5617,8 +5621,8 @@ class Factory:
             non_partial_for=(
                 factory.build(base.non_partial_for) if base.non_partial_for else None
             ),
-            column_level_partial_addresses=set(base.column_level_partial_addresses)
-            | {
+            column_level_partial_addresses=set(base.column_level_partial_addresses),
+            subset_merge_addresses={
                 c.concept.address
                 for c in columns
                 if c.origin_concept_address in factory.scoped_partial_sources

@@ -4,6 +4,10 @@ partial datasources, as binding `~key` on each arm does (issue 1298)."""
 import pytest
 
 from trilogy import Dialects
+from trilogy.core.models.build import (
+    BuildDatasource,
+    union_unhealed_partial_addresses,
+)
 
 MODEL = """
 key org_id int;
@@ -43,22 +47,21 @@ def test_subset_merge_over_partial_union_keeps_unmatched_keys(col: str, merge: s
     assert [tuple(r) for r in rows] == [(1, 1), (2, 1), (3, 0)]
 
 
-def test_subset_merge_over_partial_union_marks_arm_column_partial():
+def _arms(merge: str) -> list[BuildDatasource]:
     executor = Dialects.DUCK_DB.default_executor()
-    executor.execute_text(
-        MODEL.format(col="job_org", merge="merge job_org into ~org_id;")
-    )
+    executor.execute_text(MODEL.format(col="job_org", merge=merge))
     build = executor.environment.materialize_for_select()
-    for name in ("jobs_a", "jobs_b"):
-        assert build.datasources[name].column_level_partial_addresses == {
-            "local.org_id"
-        }
+    return [build.datasources[name] for name in ("jobs_a", "jobs_b")]
 
 
-def test_equal_merge_over_partial_union_stays_inner():
-    executor = Dialects.DUCK_DB.default_executor()
-    executor.execute_text(
-        MODEL.format(col="job_org", merge="merge job_org into org_id;")
-    )
-    build = executor.environment.materialize_for_select()
-    assert not build.datasources["jobs_a"].column_level_partial_addresses
+def test_subset_merge_stays_partial_through_a_covering_union():
+    arms = _arms("merge job_org into ~org_id;")
+    assert all(arm.subset_merge_addresses == {"local.org_id"} for arm in arms)
+    assert all(not arm.column_level_partial_addresses for arm in arms)
+    assert union_unhealed_partial_addresses(arms) == {"local.org_id"}
+
+
+def test_equal_merge_is_healed_by_a_covering_union():
+    arms = _arms("merge job_org into org_id;")
+    assert all(not arm.subset_merge_addresses for arm in arms)
+    assert not union_unhealed_partial_addresses(arms)
