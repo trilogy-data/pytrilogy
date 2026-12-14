@@ -828,6 +828,283 @@ def _final_pairs_set_gates(atom: BoolExpr, scope: "_PlacementScope") -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _FilteredBranch:
+    """What the chosen hosts' filtered branch covers and shows FINAL."""
+
+    chosen: tuple[str, ...]
+    mandatory: set[str]
+    covered: set[str]
+    unfiltered: set[str]
+    final_exposable: set[str]
+    collapsing_hosts: list[GroupBucket]
+    covered_members: set[str]
+    regrouped: set[str]
+    held: list[set[str]]
+    suppliers: list[str]
+
+    @property
+    def all_collapsing(self) -> bool:
+        """Every host emits a GROUP BY."""
+        return bool(self.chosen) and len(self.collapsing_hosts) == len(self.chosen)
+
+
+def _covered_groups(
+    chosen_groups: tuple[str, ...], atom: BoolExpr, scope: "_PlacementScope"
+) -> tuple[set[str], set[str]]:
+    """The hosts' downstream cover, less the filter streams it reads unfiltered."""
+    covered: set[str] = set(chosen_groups)
+    for gid in chosen_groups:
+        covered |= nx.descendants(scope.group_graph, gid)
+    unfiltered = _unfiltered_filter_streams(covered, chosen_groups, atom, scope)
+    covered -= unfiltered
+    return covered, unfiltered
+
+
+def _final_exposable(scope: "_PlacementScope") -> set[str]:
+    """Inputs FINAL can read off its own contributors, condition-phase groups
+    included: a population twin merges into FINAL keyed by its grain."""
+    final_exposable: set[str] = set()
+    for gid in scope.group_graph.predecessors(FINAL_NODE_ID):
+        b = scope.buckets.get(gid)
+        if b is not None:
+            final_exposable |= set(b.primary_members) | scope.carried[gid]
+    return final_exposable
+
+
+def _branch_outputs(
+    covered: set[str], chosen_groups: tuple[str, ...], scope: "_PlacementScope"
+) -> tuple[set[str], set[str], list[set[str]]]:
+    """Outputs the filtered branch itself supplies: the hosts' own columns and
+    what their descendants compute, the keys it regroups by, and each covered
+    group's held columns. A descendant's grain keys are not counted, since
+    they may ride through from an unfiltered parent."""
+    buckets = scope.buckets
+    covered_members: set[str] = set()
+    regrouped: set[str] = set()
+    held: list[set[str]] = []
+    for gid in covered:
+        if gid not in buckets:
+            continue
+        own = set(buckets[gid].primary_members)
+        covered_members |= own
+        if gid in chosen_groups:
+            own |= scope.carried[gid] | set(buckets[gid].grain_components)
+            covered_members |= own
+        elif buckets[gid].derivation in GROUPING_DERIVATIONS:
+            own |= set(buckets[gid].grain_components)
+            regrouped |= set(buckets[gid].grain_components)
+        held.append(own)
+    return covered_members, regrouped, held
+
+
+def _delivered_keys(
+    covered: set[str],
+    chosen_groups: tuple[str, ...],
+    suppliers: list[str],
+    mandatory_addrs: set[str],
+    scope: "_PlacementScope",
+) -> set[str]:
+    """The columns some group showing an output carries on to FINAL."""
+    buckets = scope.buckets
+    carried = scope.carried
+    group_graph = scope.group_graph
+    environment = scope.environment
+    delivered = set().union(
+        *(
+            set(buckets[gid].primary_members)
+            | set(buckets[gid].grain_components)
+            | carried[gid]
+            for gid in suppliers
+        )
+    )
+    # a host shows its own keys when every other stream showing an output
+    # is one of its inputs (`fc` and `v0` of a min by `fc, v0`)
+    for gid in chosen_groups:
+        inputs = nx.ancestors(group_graph, gid)
+        if gid in buckets and not any(
+            other not in covered
+            and other not in inputs
+            and other in buckets
+            and buckets[other].depth_label not in NESTED_DEPTHS
+            and set(buckets[other].primary_members) & mandatory_addrs
+            for other in group_graph.predecessors(FINAL_NODE_ID)
+        ):
+            delivered |= set(buckets[gid].grain_components)
+    # a covered group FINAL reads keyed on the row identity pins each of
+    # its rows (`tree_id` beside a window over its filters)
+    row_columns = {
+        c.address
+        for c in environment.concepts.values()
+        if c.derivation == Derivation.ROOT and not c.is_aggregate
+    }
+    for gid in covered & set(group_graph.predecessors(FINAL_NODE_ID)):
+        if (
+            gid in buckets
+            and buckets[gid].depth_label not in NESTED_DEPTHS
+            and build_fd_determines_all(
+                environment, buckets[gid].grain_components, row_columns
+            )
+        ):
+            delivered |= set(buckets[gid].grain_components)
+    return delivered
+
+
+def _filtered_branch(
+    chosen_groups: tuple[str, ...], atom: BoolExpr, scope: "_PlacementScope"
+) -> _FilteredBranch:
+    """The cover hosting the atom at `chosen_groups` filters, and what it shows."""
+    buckets = scope.buckets
+    mandatory_addrs = {c.address for c in scope.mandatory_list}
+    covered, unfiltered = _covered_groups(chosen_groups, atom, scope)
+    final_exposable = _final_exposable(scope)
+    collapsing_hosts = [
+        buckets[gid] for gid in chosen_groups if _emits_group_by(gid, buckets)
+    ]
+    covered_members, regrouped, held = _branch_outputs(covered, chosen_groups, scope)
+    # a host's keys pin FINAL's rows only as far as a group showing an output
+    # carries them on: one regrouped past (`min(count(x) by city, species)
+    # over city`) leaves the finer key to an unfiltered stream
+    # (one-row totals alone beside no unfiltered stream leave them as they were)
+    suppliers = [
+        gid
+        for gid in covered
+        if gid in buckets and set(buckets[gid].primary_members) & mandatory_addrs
+    ]
+    if unfiltered or any(not _is_global(buckets[gid]) for gid in suppliers):
+        delivered = _delivered_keys(
+            covered, chosen_groups, suppliers, mandatory_addrs, scope
+        )
+        held = [own & delivered for own in held]
+    return _FilteredBranch(
+        chosen_groups,
+        mandatory_addrs,
+        covered,
+        unfiltered,
+        final_exposable,
+        collapsing_hosts,
+        covered_members,
+        regrouped,
+        held,
+        suppliers,
+    )
+
+
+def _collapsed_hosts_reapply(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    looked_up: set[str],
+    branch: _FilteredBranch,
+    scope: "_PlacementScope",
+) -> bool:
+    """Whether FINAL re-applies an atom every host collapses by GROUP BY."""
+    buckets = scope.buckets
+    environment = scope.environment
+    mandatory_addrs = branch.mandatory
+    keys = mandatory_addrs & set().union(
+        *(buckets[gid].grain_components for gid in branch.covered if gid in buckets)
+    )
+    keys -= _filters_the_keys_decide(keys, environment)
+    # a filter stream shown beside the host never passed the atom: at the
+    # select grain and read by FINAL alone, its rows are FINAL's (a
+    # regrouped or windowed one's are not), which hold the row values the
+    # atom reads (`tag` of a set gate is no column of them); so are they
+    # where the filtered branch keys no shown column, which then pins none
+    # (`Filters.filter_beside_host_owes_gate`)
+    shown_unfiltered = {
+        c.address for c in atom.row_arguments if not c.is_aggregate
+    } <= mandatory_addrs and any(
+        (set(buckets[gid].grain_components) <= mandatory_addrs or not keys)
+        and set(scope.group_graph.successors(gid)) == {FINAL_NODE_ID}
+        for gid in branch.unfiltered
+        if gid in buckets
+    )
+    return row_inputs <= branch.final_exposable and (
+        shown_unfiltered
+        # under `union` every side pads: a shown column off a stream the
+        # hosts never filtered brings FINAL that stream's rows. FINAL
+        # re-applies an atom rejecting its padding, keyed by the join
+        # key it shows (a gate by another key pairs on nothing there)
+        or bool(looked_up)
+        and bool(scope.scoped_join_member_addresses)
+        and _coalescing_scope(scope)
+        and bool(padding_disjuncts(atom))
+        and _aggregate_keys(atom) <= scope.scoped_join_member_addresses
+        and _keys_shown(_aggregate_keys(atom), mandatory_addrs, environment)
+        or (not branch.suppliers and _gate_keys_own_its_rows(atom, environment))
+        or not any(
+            build_fd_determines_all(environment, own, keys) for own in branch.held
+        )
+    )
+
+
+def _uncovered_contributor_reapplies(
+    gid: str,
+    b: GroupBucket,
+    atom: BoolExpr,
+    row_inputs: set[str],
+    branch: _FilteredBranch,
+    scope: "_PlacementScope",
+) -> bool:
+    """Whether select-phase group `gid`, outside the cover and showing an
+    output, brings FINAL rows the atom must be re-applied on."""
+    if gid in branch.covered:
+        return False
+    if b.depth_label in NESTED_DEPTHS:
+        return False
+    mandatory_addrs = branch.mandatory
+    members = set(b.primary_members) | scope.carried[gid]
+    if not (members & mandatory_addrs):
+        return False
+    if row_inputs <= members:
+        return True
+    # a filter shown beside the host read its rows past it
+    # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them,
+    # unless a window numbered them first (240133)
+    if (
+        gid in branch.unfiltered
+        and _read_by_final_alone(gid, scope)
+        and _aggregate_keys(atom)
+        and not _pairs_on_host_grain(gid, branch.chosen, scope)
+        and row_inputs <= branch.final_exposable
+    ):
+        return True
+    # The atom is hosted at an aggregate as a pre-aggregation filter, and
+    # that filter reaches this contributor's rows only through a join on
+    # the host's grain. When the contributor must reach FINAL (it alone
+    # supplies a mandatory output) and the atom is not decided per group
+    # (a row key compared against a population twin, a row-grain flag
+    # derived from an aggregate), the join fans the surviving groups back
+    # out to every row, so re-apply at FINAL, which can read the inputs
+    # off its other contributors. A dimension projection whose outputs
+    # the host grain determines is pinned by that join and needs none,
+    # unless the atom holds on a group the host never formed: the join
+    # then keeps the rows it rejected, padded like a key with no rows,
+    # and FINAL can read the atom's columns on its own rows: a column finer
+    # than the host grain has no value there, only one off a group keyed
+    # on nothing FINAL holds.
+    own_outputs = (members & mandatory_addrs) - branch.covered_members
+    if not (branch.all_collapsing and own_outputs):
+        return False
+    environment = scope.environment
+    collapsing_hosts = branch.collapsing_hosts
+    accepts_absent = holds_on_absent_group(atom)
+    if any(
+        build_fd_determines_all(environment, host.grain_components, own_outputs)
+        for host in collapsing_hosts
+    ):
+        return accepts_absent and _final_reads_at_host_grain(
+            atom, collapsing_hosts, environment
+        )
+    return accepts_absent or (
+        row_inputs <= branch.final_exposable
+        and not all(
+            _decided_per_group(row_inputs, host, scope.buckets)
+            for host in collapsing_hosts
+        )
+    )
+
+
 def _uncovered_exposing_output_contributor(
     chosen_groups: tuple[str, ...], atom: BoolExpr, scope: "_PlacementScope"
 ) -> bool:
@@ -847,198 +1124,27 @@ def _uncovered_exposing_output_contributor(
     never a mandatory output, so they cannot be the unfiltered projection that
     re-fans the universe. (They DO receive row atoms, see
     `_nested_scope_swallows_atom`, just not as outputs.)"""
-    buckets = scope.buckets
-    carried = scope.carried
-    group_graph = scope.group_graph
-    environment = scope.environment
     row_inputs = {c.address for c in atom.row_arguments}
-    mandatory_addrs = {c.address for c in scope.mandatory_list}
-    accepts_absent = holds_on_absent_group(atom)
-    covered: set[str] = set(chosen_groups)
-    for gid in chosen_groups:
-        covered |= nx.descendants(group_graph, gid)
-    unfiltered = _unfiltered_filter_streams(covered, chosen_groups, atom, scope)
-    covered -= unfiltered
-    # Inputs FINAL can read off its own contributors, condition-phase groups
-    # included: a population twin merges into FINAL keyed by its grain.
-    final_exposable: set[str] = set()
-    for gid in group_graph.predecessors(FINAL_NODE_ID):
-        b = buckets.get(gid)
-        if b is not None:
-            final_exposable |= set(b.primary_members) | carried[gid]
-    collapsing_hosts = [
-        buckets[gid] for gid in chosen_groups if _emits_group_by(gid, buckets)
-    ]
-    # Outputs the filtered branch itself supplies: the hosts' own columns and
-    # what their descendants compute. A descendant's grain keys are not
-    # counted, since they may ride through from an unfiltered parent.
-    covered_members: set[str] = set()
-    regrouped: set[str] = set()
-    held: list[set[str]] = []
-    for gid in covered:
-        if gid not in buckets:
-            continue
-        own = set(buckets[gid].primary_members)
-        covered_members |= own
-        if gid in chosen_groups:
-            own |= carried[gid] | set(buckets[gid].grain_components)
-            covered_members |= own
-        elif buckets[gid].derivation in GROUPING_DERIVATIONS:
-            own |= set(buckets[gid].grain_components)
-            regrouped |= set(buckets[gid].grain_components)
-        held.append(own)
-    # a host's keys pin FINAL's rows only as far as a group showing an output
-    # carries them on: one regrouped past (`min(count(x) by city, species)
-    # over city`) leaves the finer key to an unfiltered stream
-    # (one-row totals alone beside no unfiltered stream leave them as they were)
-    suppliers = [
-        gid
-        for gid in covered
-        if gid in buckets and set(buckets[gid].primary_members) & mandatory_addrs
-    ]
-    if unfiltered or any(not _is_global(buckets[gid]) for gid in suppliers):
-        delivered = set().union(
-            *(
-                set(buckets[gid].primary_members)
-                | set(buckets[gid].grain_components)
-                | carried[gid]
-                for gid in suppliers
-            )
-        )
-        # a host shows its own keys when every other stream showing an output
-        # is one of its inputs (`fc` and `v0` of a min by `fc, v0`)
-        for gid in chosen_groups:
-            inputs = nx.ancestors(group_graph, gid)
-            if gid in buckets and not any(
-                other not in covered
-                and other not in inputs
-                and other in buckets
-                and buckets[other].depth_label not in NESTED_DEPTHS
-                and set(buckets[other].primary_members) & mandatory_addrs
-                for other in group_graph.predecessors(FINAL_NODE_ID)
-            ):
-                delivered |= set(buckets[gid].grain_components)
-        # a covered group FINAL reads keyed on the row identity pins each of
-        # its rows (`tree_id` beside a window over its filters)
-        row_columns = {
-            c.address
-            for c in environment.concepts.values()
-            if c.derivation == Derivation.ROOT and not c.is_aggregate
-        }
-        for gid in covered & set(group_graph.predecessors(FINAL_NODE_ID)):
-            if (
-                gid in buckets
-                and buckets[gid].depth_label not in NESTED_DEPTHS
-                and build_fd_determines_all(
-                    environment, buckets[gid].grain_components, row_columns
-                )
-            ):
-                delivered |= set(buckets[gid].grain_components)
-        held = [own & delivered for own in held]
+    branch = _filtered_branch(chosen_groups, atom, scope)
     # every output is the filtered branch's own, a group key it regroups the
     # kept rows by included (`tree_form` of `min(sum(x) by city, species)`):
     # FINAL reads nothing an unfiltered row stream adds. Keys split over two
     # branches (`city` off one, `tree_form` off another) are paired by a row
     # stream the atom never filtered (`SelectGrain.split_keys_pair_unkept`).
-    all_collapsing = bool(chosen_groups) and len(collapsing_hosts) == len(chosen_groups)
     # a lookup a host's grain determines (`tree_form` of `species`) adds no rows
-    looked_up = mandatory_addrs - covered_members - regrouped
-    if all_collapsing and (
+    looked_up = branch.mandatory - branch.covered_members - branch.regrouped
+    if branch.all_collapsing and (
         not looked_up
         or any(
-            build_fd_determines_all(environment, host.grain_components, looked_up)
-            for host in collapsing_hosts
+            build_fd_determines_all(scope.environment, host.grain_components, looked_up)
+            for host in branch.collapsing_hosts
         )
     ):
-        keys = mandatory_addrs & set().union(
-            *(buckets[gid].grain_components for gid in covered if gid in buckets)
-        )
-        keys -= _filters_the_keys_decide(keys, environment)
-        # a filter stream shown beside the host never passed the atom: at the
-        # select grain and read by FINAL alone, its rows are FINAL's (a
-        # regrouped or windowed one's are not), which hold the row values the
-        # atom reads (`tag` of a set gate is no column of them); so are they
-        # where the filtered branch keys no shown column, which then pins none
-        # (`Filters.filter_beside_host_owes_gate`)
-        shown_unfiltered = {
-            c.address for c in atom.row_arguments if not c.is_aggregate
-        } <= mandatory_addrs and any(
-            (set(buckets[gid].grain_components) <= mandatory_addrs or not keys)
-            and set(group_graph.successors(gid)) == {FINAL_NODE_ID}
-            for gid in unfiltered
-            if gid in buckets
-        )
-        return row_inputs <= final_exposable and (
-            shown_unfiltered
-            # under `union` every side pads: a shown column off a stream the
-            # hosts never filtered brings FINAL that stream's rows. FINAL
-            # re-applies an atom rejecting its padding, keyed by the join
-            # key it shows (a gate by another key pairs on nothing there)
-            or bool(looked_up)
-            and bool(scope.scoped_join_member_addresses)
-            and _coalescing_scope(scope)
-            and bool(padding_disjuncts(atom))
-            and _aggregate_keys(atom) <= scope.scoped_join_member_addresses
-            and _keys_shown(_aggregate_keys(atom), mandatory_addrs, environment)
-            or (not suppliers and _gate_keys_own_its_rows(atom, environment))
-            or not any(build_fd_determines_all(environment, own, keys) for own in held)
-        )
-    for gid, b in buckets.items():
-        if gid in covered:
-            continue
-        if b.depth_label in NESTED_DEPTHS:
-            continue
-        members = set(b.primary_members) | carried[gid]
-        if not (members & mandatory_addrs):
-            continue
-        if row_inputs <= members:
-            return True
-        # a filter shown beside the host read its rows past it
-        # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them,
-        # unless a window numbered them first (240133)
-        if (
-            gid in unfiltered
-            and _read_by_final_alone(gid, scope)
-            and _aggregate_keys(atom)
-            and not _pairs_on_host_grain(gid, chosen_groups, scope)
-            and row_inputs <= final_exposable
-        ):
-            return True
-        # The atom is hosted at an aggregate as a pre-aggregation filter, and
-        # that filter reaches this contributor's rows only through a join on
-        # the host's grain. When the contributor must reach FINAL (it alone
-        # supplies a mandatory output) and the atom is not decided per group
-        # (a row key compared against a population twin, a row-grain flag
-        # derived from an aggregate), the join fans the surviving groups back
-        # out to every row, so re-apply at FINAL, which can read the inputs
-        # off its other contributors. A dimension projection whose outputs
-        # the host grain determines is pinned by that join and needs none,
-        # unless the atom holds on a group the host never formed: the join
-        # then keeps the rows it rejected, padded like a key with no rows,
-        # and FINAL can read the atom's columns on its own rows: a column finer
-        # than the host grain has no value there, only one off a group keyed
-        # on nothing FINAL holds.
-        own_outputs = (members & mandatory_addrs) - covered_members
-        if not (all_collapsing and own_outputs):
-            continue
-        if any(
-            build_fd_determines_all(environment, host.grain_components, own_outputs)
-            for host in collapsing_hosts
-        ):
-            if accepts_absent and _final_reads_at_host_grain(
-                atom, collapsing_hosts, environment
-            ):
-                return True
-            continue
-        if accepts_absent or (
-            row_inputs <= final_exposable
-            and not all(
-                _decided_per_group(row_inputs, host, buckets)
-                for host in collapsing_hosts
-            )
-        ):
-            return True
-    return False
+        return _collapsed_hosts_reapply(atom, row_inputs, looked_up, branch, scope)
+    return any(
+        _uncovered_contributor_reapplies(gid, b, atom, row_inputs, branch, scope)
+        for gid, b in scope.buckets.items()
+    )
 
 
 def _aggregate_keys(atom: BoolExpr) -> set[str]:
