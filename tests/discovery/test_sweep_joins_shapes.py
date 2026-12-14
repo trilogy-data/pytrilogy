@@ -1418,6 +1418,33 @@ CASES += [
             (7, "Acer", 1, 10),
         ],
     ),
+    # 147230, 160927: a rowset column a group of the joined rows fixes by its
+    # grain comes off that group, not off its own rowset's rows, where a
+    # padded row holds no value to pair on
+    (
+        "with r as select city, count(tree_id) as v1 where city = 'B';\n"
+        "rowset t <- select city, tree_form, sum(height) as w0;\n"
+        "select r.v1, t.city, t.tree_form, sum(t.w0) by r.v1 as p0, "
+        "avg(t.w0) as p1 subset join r.city = t.city;",
+        [
+            (2, "B", "broadleaf", 9, 7),
+            (2, "B", "linden", 9, 2),
+            (None, "A", "broadleaf", 8, 8),
+            (None, "A", None, 8, None),
+        ],
+    ),
+    (
+        "with r as select city, tree_form, sum(height) as v0;\n"
+        "rowset t <- select city, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, t.w0, r.tree_form, max(t.w0) as p0, "
+        "max(t.w0) by t.w0 as p1 subset join t.city = r.city;",
+        [
+            ("A", 4, "broadleaf", 4, 4),
+            ("A", 4, None, 4, 4),
+            ("B", None, "broadleaf", None, None),
+            ("B", None, "linden", None, None),
+        ],
+    ),
 ]
 
 

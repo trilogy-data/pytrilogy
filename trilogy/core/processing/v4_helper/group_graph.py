@@ -1849,6 +1849,8 @@ class _InputPass:
     pin_anchors: dict[str, frozenset[str]]
     # the group holding a scoped rowset join's rows under the WHERE, if any
     joined_rows: str | None
+    # the rowsets each aggregate group's rows come from (`GroupBucket.populations`)
+    populations: dict[str, frozenset[str]]
 
 
 def _groups_joined_rows(gid: str, ctx: _InputPass) -> bool:
@@ -1873,17 +1875,36 @@ def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
     return shown & ctx.io.capability[host]
 
 
+def _never_padded(rowsets: set[str], environment: BuildEnvironment) -> bool:
+    """Every rowset of `rowsets` is a `subset join`'s kept side."""
+    kept = environment.domain_graph.statement_kept_side_keys()
+    keys = {
+        a
+        for r in environment.scoped_join_relations()
+        for a in r
+        if environment.rowsets_of({a}) <= rowsets
+    }
+    return bool(keys) and keys <= kept
+
+
 def _rowset_columns_fixed_here(gid: str, ctx: _InputPass) -> set[str]:
     """The shown rowset columns a group keyed across joined rowsets fixes by
     its grain: the select grain dropped them through a join key
     (`t.tree_id -> t.tag = r.tag`), so FINAL reads them here. Read off their
     own rowset, they pair on the rest of the grain alone and fan out (45002).
-    One whose join mate is in the grain FINAL pairs on the mate (40350)."""
+    So for a grain on one rowset over the joined rows, if no join pads that
+    rowset: off their own rows they hold no value on its padded rows to pair
+    on (147230). One whose join mate is in the grain FINAL pairs on the mate
+    (40350)."""
     fact = ctx.facts[gid]
     environment = ctx.demand.environment
-    if (
-        fact.derivation not in GROUPING_DERIVATIONS
-        or len(environment.rowsets_of(fact.grain)) < 2
+    grain_rowsets = environment.rowsets_of(fact.grain)
+    if fact.derivation not in GROUPING_DERIVATIONS or not (
+        len(grain_rowsets) >= 2
+        or (
+            len(grain_rowsets | ctx.populations.get(gid, frozenset())) >= 2
+            and _never_padded(grain_rowsets, environment)
+        )
     ):
         return set()
     shown = {
@@ -2551,6 +2572,7 @@ def _concept_sets(
         solid=solid,
         pin_anchors=pin_anchors,
         joined_rows=joined_rows_group(attrs),
+        populations={gid: b.populations for gid, b in buckets.items()},
     )
     for gid in reversed(topo):
         _group_inputs(gid, ctx)
