@@ -41,11 +41,11 @@ GROUP BY
     4),
 cheerful as (
 SELECT
-    \"customer_current_address_customer_address\".\"CA_CITY\" as \"customer_current_address_city\",
     \"highfalutin\".\"customer_first_name\" as \"customer_first_name\",
     \"highfalutin\".\"customer_last_name\" as \"customer_last_name\",
     \"highfalutin\".\"customer_sk\" as \"bought_store_sales_customer_sk\",
-    \"highfalutin\".\"customer_sk\" as \"customer_sk\"
+    \"highfalutin\".\"customer_sk\" as \"customer_sk\",
+    \"customer_current_address_customer_address\".\"CA_CITY\" as \"customer_current_address_city\"
 FROM
     \"highfalutin\"
     INNER JOIN \"memory\".\"customer_address\" as \"customer_current_address_customer_address\" on \"highfalutin\".\"customer_current_address_sk\" = \"customer_current_address_customer_address\".\"CA_ADDRESS_SK\")
