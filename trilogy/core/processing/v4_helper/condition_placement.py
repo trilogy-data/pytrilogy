@@ -553,14 +553,7 @@ def _choose_groups(
 ) -> tuple[str, ...]:
     upstream_most = _upstream_most(candidates, lineage_ancestors_graph)
     main_upstream = [gid for gid in upstream_most if gid in main_lineage]
-    main_cands = [gid for gid in candidates if gid in main_lineage]
-    if main_upstream:
-        return tuple(main_upstream)
-    if upstream_most:
-        return tuple(upstream_most)
-    if main_cands:
-        return tuple(main_cands)
-    return tuple(candidates)
+    return tuple(main_upstream or upstream_most or candidates)
 
 
 def _aggregated_arguments(
@@ -2489,37 +2482,105 @@ def _row_ancestors(gid: str, scope: _PlacementScope) -> set[str]:
     return nx.ancestors(rows, gid)
 
 
-def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlacement]:
-    """Where one decomposed condition atom is injected."""
+def _barrier_placement(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    barriers: tuple[str, ...],
+    dropped_hosts: list[str],
+    probes: bool,
+    scope: _PlacementScope,
+) -> list[ConditionPlacement]:
+    """An atom hosted at the grouping barriers its dropped boundary hosts
+    flow through, and at FINAL too where FINAL shows rows the barriers never
+    filtered."""
     buckets = scope.buckets
     group_graph = scope.group_graph
-    host_graph = scope.host_graph
-    main_lineage = scope.main_lineage
     mandatory_list = scope.mandatory_list
-    nested_ids = scope.nested_ids
-    row_inputs = {c.address for c in atom.row_arguments}
-    host = joined_rows_group(buckets)
-    # a presence probe reads its side's own key, which joined rows read
-    # through the padded join coalesce away (`Rowsets.presence_probe_reads_own_side`)
-    probe_lost = any(is_presence_probe(a) for a in row_inputs) and (
-        joined_rows_group(buckets, JoinedRows.PADDED) is not None
-    )
-    if (
-        host is not None
-        and row_inputs <= scope.reachable_input(host)
-        and not probe_lost
-        and not _on_kept_side(atom, row_inputs, scope)
-    ):
-        return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
-    candidates = _candidate_groups(atom, row_inputs, scope)
-    candidates += _entity_peels_beside_row_stream(
-        candidates,
+    # a boundary showing an output that reaches FINAL past the barrier
+    # (two joined rowsets beside a `by *` total over them) brings FINAL
+    # rows the barrier never filtered. FINAL reads NULL where the plan
+    # padded, so only an atom rejecting NULL reapplies there.
+    shown = {c.address for c in mandatory_list}
+    # decided past the first barrier alone, as before its siblings were
+    # hosted: reapplied at FINAL a relation key reads one side's
+    # padding (767), and elsewhere it costs FINAL a join
+    rejects_null = bool(padding_disjuncts(atom))
+    # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
+    # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
+    # nor a `subset` key, which FINAL reads off one side's padding
+    boundaries = dropped_hosts + [
+        g
+        for g in group_graph
+        if g in buckets
+        and g not in dropped_hosts
+        and buckets[g].derivation == Derivation.ROWSET
+        and not probes
+        and (
+            _coalescing_scope(scope)
+            or not row_inputs & scope.scoped_join_member_addresses
+        )
+    ]
+    # FINAL shows a rowset's column past every barrier: the atom must
+    # reach it, holding on NULL or not (where FINAL's rows are joined)
+    shown_past = _shown_past_barriers(
+        barriers,
+        shown,
+        boundaries,
         buckets,
-        scope.group_members,
-        main_lineage,
-        row_inputs,
-        scope.environment,
+        _keys_barriers_hold(barriers, buckets, scope),
+    ) and (
+        rejects_null
+        or _null_holds_at_final(scope, row_inputs, barriers, buckets, shown)
     )
+    # an atom on a join key or its presence, every shown column off a
+    # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
+    # `r`'s own key, not the joined one)
+    from_barriers = (probes or row_inputs <= scope.scoped_join_member_addresses) and (
+        shown <= _barrier_columns(barriers, buckets, scope.scoped_join_member_addresses)
+    )
+    past = (
+        shown_past
+        or rejects_null
+        and not from_barriers
+        and (
+            _is_global(buckets[barriers[0]])
+            and row_inputs <= scope.scoped_join_member_addresses
+            and _siblings_keyed_by_rows(barriers[:1], shown, group_graph, buckets)
+            or not _final_reads_unfiltered_aggregate(barriers, group_graph, buckets)
+            and not _barrier_keyed_by_shown(
+                barriers, shown, group_graph, buckets, scope
+            )
+        )
+    ) and _reaches_final_past(
+        barriers,
+        [
+            h
+            for h in boundaries
+            if h in buckets and shown & set(buckets[h].primary_members)
+        ],
+        group_graph,
+    )
+    return [
+        ConditionPlacement(
+            atom=atom,
+            group_ids=(*barriers, FINAL_NODE_ID) if past else barriers,
+            reason=PlacementReason.UPSTREAM_MOST,
+        )
+    ]
+
+
+def _relation_hosts(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    candidates: list[str],
+    scope: _PlacementScope,
+) -> tuple[list[str], list[ConditionPlacement] | None]:
+    """The candidates left once the hosts an active preserving relation (or
+    a post-merge axis) rules out are dropped, or the atom's placement where
+    that decides it."""
+    buckets = scope.buckets
+    group_graph = scope.group_graph
+    main_lineage = scope.main_lineage
     # A presence probe's null test is only meaningful ABOVE the merge
     # that null-extends it: hosting it at the member's own rowset
     # boundary reads the probe one-sided (never NULL for `is not
@@ -2626,90 +2687,25 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             and not probes
             and set(candidates) <= set(barriers)
         ) and barriers:
-            # a boundary showing an output that reaches FINAL past the barrier
-            # (two joined rowsets beside a `by *` total over them) brings FINAL
-            # rows the barrier never filtered. FINAL reads NULL where the plan
-            # padded, so only an atom rejecting NULL reapplies there.
-            shown = {c.address for c in mandatory_list}
-            # decided past the first barrier alone, as before its siblings were
-            # hosted: reapplied at FINAL a relation key reads one side's
-            # padding (767), and elsewhere it costs FINAL a join
-            rejects_null = bool(padding_disjuncts(atom))
-            # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
-            # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
-            # nor a `subset` key, which FINAL reads off one side's padding
-            boundaries = dropped_hosts + [
-                g
-                for g in group_graph
-                if g in buckets
-                and g not in dropped_hosts
-                and buckets[g].derivation == Derivation.ROWSET
-                and not probes
-                and (
-                    _coalescing_scope(scope)
-                    or not row_inputs & scope.scoped_join_member_addresses
-                )
-            ]
-            # FINAL shows a rowset's column past every barrier: the atom must
-            # reach it, holding on NULL or not (where FINAL's rows are joined)
-            shown_past = _shown_past_barriers(
-                barriers,
-                shown,
-                boundaries,
-                buckets,
-                _keys_barriers_hold(barriers, buckets, scope),
-            ) and (
-                rejects_null
-                or _null_holds_at_final(scope, row_inputs, barriers, buckets, shown)
+            return candidates, _barrier_placement(
+                atom, row_inputs, barriers, dropped_hosts, probes, scope
             )
-            # an atom on a join key or its presence, every shown column off a
-            # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
-            # `r`'s own key, not the joined one)
-            from_barriers = (
-                probes or row_inputs <= scope.scoped_join_member_addresses
-            ) and (
-                shown
-                <= _barrier_columns(
-                    barriers, buckets, scope.scoped_join_member_addresses
-                )
-            )
-            past = (
-                shown_past
-                or rejects_null
-                and not from_barriers
-                and (
-                    _is_global(buckets[barriers[0]])
-                    and row_inputs <= scope.scoped_join_member_addresses
-                    and _siblings_keyed_by_rows(
-                        barriers[:1], shown, group_graph, buckets
-                    )
-                    or not _final_reads_unfiltered_aggregate(
-                        barriers, group_graph, buckets
-                    )
-                    and not _barrier_keyed_by_shown(
-                        barriers, shown, group_graph, buckets, scope
-                    )
-                )
-            ) and _reaches_final_past(
-                barriers,
-                [
-                    h
-                    for h in boundaries
-                    if h in buckets and shown & set(buckets[h].primary_members)
-                ],
-                group_graph,
-            )
-            return [
-                ConditionPlacement(
-                    atom=atom,
-                    group_ids=(*barriers, FINAL_NODE_ID) if past else barriers,
-                    reason=PlacementReason.UPSTREAM_MOST,
-                )
-            ]
         if dropped_rowset_host or (
             candidates and not any(gid in main_lineage for gid in candidates)
         ):
-            return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+            return candidates, [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+    return candidates, None
+
+
+def _post_aggregation_hosts(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    candidates: list[str],
+    scope: _PlacementScope,
+) -> tuple[list[str], list[ConditionPlacement] | None]:
+    """The candidates at or below every aggregate output the atom reads, or
+    FINAL where the producers' branches only reconverge there."""
+    buckets = scope.buckets
     # An atom referencing an aggregate OUTPUT is a post-aggregation
     # predicate: it may only be hosted at that aggregate's producer
     # group (HAVING) or downstream of it. An upstream scan can carry
@@ -2732,7 +2728,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         if not candidates:
             # The producers' branches only reconverge at FINAL. Over a
             # region domain, the producer joins nothing below it.
-            return [
+            return candidates, [
                 _at_final(
                     atom,
                     (
@@ -2742,64 +2738,70 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
                     ),
                 )
             ]
-    closures = _producer_closures(row_inputs, group_graph, buckets, scope.group_outputs)
-    restricted = [gid for gid in candidates if all(gid in reach for reach in closures)]
-    # A self-contained membership whose ONLY hosts are membership-set
-    # producers (output and set share one scan, so the set's producer is
-    # the sole candidate) has nowhere neutral to land: placing it on a
-    # producer is self-referential. Route to FINAL, where each set is a
-    # subselect feeder. Memberships with a real consumer candidate (`x
-    # in <set>` over a separate output aggregate) are untouched.
-    if atom.existence_arguments and restricted:
-        neutral = [g for g in restricted if g not in scope.existence_set_producers]
-        if not neutral:
-            return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
-        restricted = neutral
-    if not atom.existence_arguments and _reads_past_region_domain(row_inputs, scope):
-        # an atom over aggregates BY the span (`count(return_id) by
-        # item_sk = 0`) is a per-member value. Applied on the input of
-        # a sibling aggregate keyed by the span it would drop the
-        # member's rows there, and the domain pads the member back
-        # (`count(sale_id) by item_sk`): that pair unites at FINAL. A
-        # host grouped by something else (`count(customer_id) by
-        # status`) still takes it on its input rows, member by member.
-        # So does a ROLLUP pass keyed by the span: nothing pads a
-        # member back above it, and FINAL would test its subtotal rows.
-        hosts = _region_domain_grouping_hosts(
-            candidates, buckets, group_graph, scope.group_edges
+    return candidates, None
+
+
+def _region_domain_placement(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    candidates: list[str],
+    scope: _PlacementScope,
+) -> ConditionPlacement:
+    buckets = scope.buckets
+    group_graph = scope.group_graph
+    mandatory_list = scope.mandatory_list
+    # an atom over aggregates BY the span (`count(return_id) by
+    # item_sk = 0`) is a per-member value. Applied on the input of
+    # a sibling aggregate keyed by the span it would drop the
+    # member's rows there, and the domain pads the member back
+    # (`count(sale_id) by item_sk`): that pair unites at FINAL. A
+    # host grouped by something else (`count(customer_id) by
+    # status`) still takes it on its input rows, member by member.
+    # So does a ROLLUP pass keyed by the span: nothing pads a
+    # member back above it, and FINAL would test its subtotal rows.
+    hosts = _region_domain_grouping_hosts(
+        candidates, buckets, group_graph, scope.group_edges
+    )
+    # an aggregate the atom's own value reads is decided before the atom
+    # (`order_status` of `min(amount) by user_id`): it never filters its
+    # input
+    read = _lineage_closure(row_inputs, scope.environment)
+    hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
+    hosts += _window_hosts(candidates, buckets)
+    if _over_aggregates_by_span(row_inputs, buckets, scope.keyspace, scope.environment):
+        hosts = tuple(
+            h
+            for h in hosts
+            if buckets[h].nulls_grouping_keys
+            or not _grain_within_a_span(buckets[h], buckets)
         )
-        # an aggregate the atom's own value reads is decided before the atom
-        # (`order_status` of `min(amount) by user_id`): it never filters its
-        # input
-        read = _lineage_closure(row_inputs, scope.environment)
-        hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
-        hosts += _window_hosts(candidates, buckets)
-        if _over_aggregates_by_span(
-            row_inputs, buckets, scope.keyspace, scope.environment
-        ):
-            hosts = tuple(
-                h
-                for h in hosts
-                if buckets[h].nulls_grouping_keys
-                or not _grain_within_a_span(buckets[h], buckets)
+    return ConditionPlacement(
+        atom=atom,
+        group_ids=(
+            hosts + (FINAL_NODE_ID,)
+            if hosts
+            and (
+                _outputs_beside_hosts(hosts, buckets, mandatory_list)
+                or _domain_rows_beside_hosts(
+                    hosts, buckets, group_graph, mandatory_list
+                )
             )
-        return [
-            ConditionPlacement(
-                atom=atom,
-                group_ids=(
-                    hosts + (FINAL_NODE_ID,)
-                    if hosts
-                    and (
-                        _outputs_beside_hosts(hosts, buckets, mandatory_list)
-                        or _domain_rows_beside_hosts(
-                            hosts, buckets, group_graph, mandatory_list
-                        )
-                    )
-                    else hosts or (FINAL_NODE_ID,)
-                ),
-                reason=PlacementReason.FINAL_SPAN_DOMAIN,
-            )
-        ]
+            else hosts or (FINAL_NODE_ID,)
+        ),
+        reason=PlacementReason.FINAL_SPAN_DOMAIN,
+    )
+
+
+def _disconnected_gate(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    candidates: list[str],
+    scope: _PlacementScope,
+) -> list[ConditionPlacement] | None:
+    """FINAL for a gate only groups disconnected from rootless outputs
+    produce; a typed error for one beside real datasource outputs."""
+    main_lineage = scope.main_lineage
+    mandatory_list = scope.mandatory_list
     # A gate whose row inputs are only producible by groups disconnected
     # from the mandatory outputs (e.g. `where x = 1` beside a rootless
     # `unnest([...])`/constant output) has no covering contributor to host
@@ -2843,6 +2845,63 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             "filter's model.",
             subgraphs=[output_addrs, input_addrs],
         )
+    return None
+
+
+def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlacement]:
+    """Where one decomposed condition atom is injected."""
+    buckets = scope.buckets
+    group_graph = scope.group_graph
+    host_graph = scope.host_graph
+    main_lineage = scope.main_lineage
+    mandatory_list = scope.mandatory_list
+    nested_ids = scope.nested_ids
+    row_inputs = {c.address for c in atom.row_arguments}
+    host = joined_rows_group(buckets)
+    # a presence probe reads its side's own key, which joined rows read
+    # through the padded join coalesce away (`Rowsets.presence_probe_reads_own_side`)
+    probe_lost = any(is_presence_probe(a) for a in row_inputs) and (
+        joined_rows_group(buckets, JoinedRows.PADDED) is not None
+    )
+    if (
+        host is not None
+        and row_inputs <= scope.reachable_input(host)
+        and not probe_lost
+        and not _on_kept_side(atom, row_inputs, scope)
+    ):
+        return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
+    candidates = _candidate_groups(atom, row_inputs, scope)
+    candidates += _entity_peels_beside_row_stream(
+        candidates,
+        buckets,
+        scope.group_members,
+        main_lineage,
+        row_inputs,
+        scope.environment,
+    )
+    candidates, placed = _relation_hosts(atom, row_inputs, candidates, scope)
+    if placed is not None:
+        return placed
+    candidates, placed = _post_aggregation_hosts(atom, row_inputs, candidates, scope)
+    if placed is not None:
+        return placed
+    closures = _producer_closures(row_inputs, group_graph, buckets, scope.group_outputs)
+    restricted = [gid for gid in candidates if all(gid in reach for reach in closures)]
+    # A self-contained membership whose ONLY hosts are membership-set
+    # producers (output and set share one scan, so the set's producer is
+    # the sole candidate) has nowhere neutral to land: placing it on a
+    # producer is self-referential. Route to FINAL, where each set is a
+    # subselect feeder. Memberships with a real consumer candidate (`x
+    # in <set>` over a separate output aggregate) are untouched.
+    if atom.existence_arguments and restricted:
+        neutral = [g for g in restricted if g not in scope.existence_set_producers]
+        if not neutral:
+            return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+        restricted = neutral
+    if not atom.existence_arguments and _reads_past_region_domain(row_inputs, scope):
+        return [_region_domain_placement(atom, row_inputs, candidates, scope)]
+    if (placed := _disconnected_gate(atom, row_inputs, candidates, scope)) is not None:
+        return placed
     agg_outputs = _aggregate_outputs(row_inputs, buckets)
     if _routes_to_final_for_cross_grain_aggregates(agg_outputs, buckets):
         # A gate over aggregates of several grains filters the rows every

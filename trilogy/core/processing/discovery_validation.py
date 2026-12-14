@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from enum import Enum
 
 from trilogy.core.enums import Derivation, Granularity
@@ -20,47 +21,44 @@ from trilogy.core.processing.utility import (
 )
 
 
-def _is_scalar_only(node: StrategyNode, condition: BoolExpr | None = None) -> bool:
-    """A node whose visible outputs are all single-row scalars. Such nodes are
-    cross-joined into the consumer, so their preexisting_conditions are
-    independent of the outer query's row-level conditions. The exemption holds
-    only while `condition` does not filter one of this node's own outputs."""
-    # A pure-literal condition (no row arguments) belongs to no scope's rows and
-    # must always be applied; the overlap check below would vacuously exempt it.
+def _self_contained(
+    node: StrategyNode,
+    condition: BoolExpr | None,
+    holds: Callable[[BuildConcept], bool],
+) -> bool:
+    """Whether every visible output of `node` `holds`, and `condition` reads
+    rows (a pure-literal condition belongs to no scope's rows and must always
+    be applied) without filtering one of those outputs: a filter on the node's
+    own rows must be applied."""
     if condition is not None and not condition.row_arguments:
         return False
     resolved = node.resolve()
-    visible = [
-        c for c in resolved.output_concepts if c.address not in resolved.hidden_concepts
-    ]
-    if not visible:
+    visible = {
+        c.address: c
+        for c in resolved.output_concepts
+        if c.address not in resolved.hidden_concepts
+    }
+    if not visible or not all(holds(c) for c in visible.values()):
         return False
-    if not all(c.granularity == Granularity.SINGLE_ROW for c in visible):
-        return False
-    if condition is not None:
-        visible_addresses = {c.address for c in visible}
-        if any(arg.address in visible_addresses for arg in condition.row_arguments):
-            return False
-    return True
+    return condition is None or not any(
+        arg.address in visible for arg in condition.row_arguments
+    )
+
+
+def _is_scalar_only(node: StrategyNode, condition: BoolExpr | None = None) -> bool:
+    """A node whose visible outputs are all single-row scalars. Such nodes are
+    cross-joined into the consumer, so their preexisting_conditions are
+    independent of the outer query's row-level conditions."""
+    return _self_contained(
+        node, condition, lambda c: c.granularity == Granularity.SINGLE_ROW
+    )
 
 
 def _is_independent_scope(node: StrategyNode, condition: BoolExpr) -> bool:
     """A node whose visible outputs are all rowset-derived is a self-contained
-    subquery scope, so its preexisting_conditions are independent of `condition`
-    unless the condition filters one of the rowset's own outputs; that is a
-    consumer filter on the rowset's rows and must be applied."""
-    if not condition.row_arguments:
-        return False
-    resolved = node.resolve()
-    visible = [
-        c for c in resolved.output_concepts if c.address not in resolved.hidden_concepts
-    ]
-    if not visible:
-        return False
-    if not all(c.derivation == Derivation.ROWSET for c in visible):
-        return False
-    visible_addresses = {c.address for c in visible}
-    return not any(arg.address in visible_addresses for arg in condition.row_arguments)
+    subquery scope, so its preexisting_conditions are independent of
+    `condition`."""
+    return _self_contained(node, condition, lambda c: c.derivation == Derivation.ROWSET)
 
 
 def _node_condition_implies(

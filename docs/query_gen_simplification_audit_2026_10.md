@@ -8213,6 +8213,118 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
+122. **A group's build in owned steps (landed).** `_build_group`
+     (`strategy_builder.py`) was 574 lines; it is 248. Each block that owned
+     one decision is a function that returns what it decided:
+     - `_region_aggregate_parents`: an aggregate over a region (its parents
+       and outputs);
+     - `_merge_parents`: the non-UNION parent merge (parents, element
+       filters, outputs);
+     - `_dedup_aggregate_input` and `_dedup_columns`: a repeated aggregate
+       input deduplicated at its grain, with an early return where nothing
+       repeats or the input is already at grain;
+     - `_answered_request`: a twin's request first, then a holder's read;
+     - `_ordered_select_addresses` (a rowset's own handles first) and
+       `_stamp_region_rows`.
+
+123. **FINAL assembly in owned steps (landed).** `_assemble_final_node` was
+     600 lines of locals threaded through one merge; it is 121. The join plan
+     and the state its phases share are one `_FinalAssembly` (what is
+     mandatory, the cover, the arms delivered, the final conditions and
+     contract, the bridges and gates, with the projected, wrapped, narrowed
+     and absorbed sets the phases grow). Each phase is a function of it:
+     `_resourced_final_roots`, `_shaped_final_sides`,
+     `_joined_final_bridges`, `_raise_if_rowset_islanded`, `_final_outputs`
+     (which returns a `_FinalOutputs`: the outputs, pseudonym-only and
+     filter-argument addresses, axis mates, region keys and argument nodes),
+     `_joined_final_gates` and `_final_merge`.
+
+124. **A WHERE atom's placement in owned steps (landed).** `_place_atom`
+     (`condition_placement.py`) was 444 lines; it is 144. Its exits are each
+     a function: `_barrier_placement` (an atom held above a barrier),
+     `_relation_hosts` and `_post_aggregation_hosts` (each returns the
+     candidates left, or the placement it settled),
+     `_region_domain_placement` and `_disconnected_gate` (which raises
+     `DisconnectedConceptsException` where no host connects the atom).
+
+125. **A merge's resolve in owned steps (landed).** `MergeNode._resolve` was
+     358 lines; it is 225:
+     - `_merged_sources`: parents by source identifier, the planned groups
+       each holds, and which are lookups, rows or gates (`_SourceKeys`);
+     - `_dropped_merge`: both short-circuits that return a parent answering
+       the merge;
+     - `_pregrain_components`, `_rollups`;
+     - `_settle_join_types`: every cap and narrowing of the join types, in
+       their order;
+     - `_coalesce_key_classes`: one source set per OUTER key class.
+
+126. **Twins, and two terms construction rules out (landed).**
+     - `discovery_validation._is_scalar_only` and `_is_independent_scope`
+       were one test with a different per-output predicate; both are
+       `_self_contained(node, condition, holds)`.
+     - `execute._null_extended_sides` (a `SourceJoin`, by identifier) and
+       `_null_extended_names` (a CTE `Join`, by name) read which sides a
+       join type pads the same way; both are `_padded_sides`.
+     - `join_resolution`'s `scoped_keys` unioned `scoped_partial_derived`
+       into the scoped-join group members (the set-term census found the
+       term idle 219,656 times). Construction says why: it is a subset of
+       `scoped_merge_sources`, every one of which is a key of the canonical
+       map, and every key of that map is a member of its group
+       (`DomainGraph.join_key_groups`). The term is deleted.
+     - `condition_placement._choose_groups`' third fallback (the candidates
+       on the main lineage) needs `_upstream_most` to return nothing for
+       some candidates, which only a cycle could do. The graph is acyclic
+       (the same placement topologically sorts it, as `group_graph` sorts
+       the whole group graph). It is
+       `main_upstream or upstream_most or candidates`.
+
+     **Measured, not landed.**
+     - `predicate_pushdown.pushdown_remove_drops` has no caller by name but
+       is registered (`register_remover`); it stays.
+     - `query_processor.get_datasource_cte`'s second (base datasource) loop
+       never rescued over the suite, but the failure without it is a
+       `ValueError` naming no cause; kept as seam 118 keeps fallbacks.
+     - The set-term census (`set_term_census_plugin.py`, 1,537 sites, 111
+       idle terms on `3cc1f78`) left `merge_node`'s
+       `full_relation_keys() | coalescing_relation_members()`,
+       `condition_placement`'s producers, and terms in `grain_utility`,
+       `group_graph`, `network_build` and `source_planning`. None is a
+       subset by construction that this pass could show: each is idle on the
+       suite's shapes only.
+
+     **Status.** Every design seam but seam 1 is landed or closed. Seam 1's
+     remaining rules (`fed_gate`, `_lookup_spans`, `_slice_scope`,
+     `_absent_witness_spans`, `_pads_keys`, and seam 97's two plan-size
+     terms) are a redesign, not a cleanup; handoff 2.7 stays optional with
+     0 firings. The planner's longest functions after this pass:
+     `build_concept_graph` (508), `resolve_rowset` (353), `_add_concept`
+     (283), `gen_select_merge_node` (273) and `_concept_sets` (264).
+
+     **Gate** (seams 122 to 126 together, against `3cc1f78`).
+     - **Suite** (`-n 3`): 62,102 passed, as on `main`. The 17 failures are
+       `main`'s own (credential-bound BigQuery, Snowflake and GCS), test for
+       test. SQL capture against `main`: no plan changes its CTE or join
+       count. Of the 203 moved keys, 199 are the README's known noise
+       (dashboards, `test_input_narrowing`, the CLI and ingest tests), plus
+       column order in `test_validation_laws` and
+       `test_fixed_value_lifecycle_laws`.
+     - **Lead, not this pass's.** `test_derived_key_domain`'s
+       `test_statement_wide_gate_beside_a_region[*-query3-*]` plans one of
+       two ways depending on what ran before it in the process. Run alone,
+       `main` keeps the `< 2` gate at FINAL beside a LEFT join of its
+       aggregate. After the rest of its file it pushes the gate below the
+       per-customer GROUP BY. Every commit here and `main` give the same
+       answer for the same order (bisected: run alone, every commit keeps
+       the gate at FINAL; after the whole file, every commit pushes it).
+       The two plans are the same size and both pass. A plan that depends on
+       earlier statements means some planner cache is keyed too loosely.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `3cc1f78`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 0 broken, 0 still bad, 0 statements with different SQL.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
+
 ## Gate used
 
 ```

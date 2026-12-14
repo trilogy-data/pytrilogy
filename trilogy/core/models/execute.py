@@ -2754,24 +2754,22 @@ class UnionCTE:
 def _null_extended_sides(join: SourceJoin) -> list[str]:
     """The members a join may NULL-extend, whichever way it is written:
     `a LEFT JOIN b` and `b RIGHT JOIN a` are one relation."""
-    right = [join.right.identifier]
-    left = sorted(
-        {
-            ds.identifier
-            for ds in (
-                join.left,
-                *(pair.node for pair in join.pairs or []),
-            )
-            if ds is not None
-        }
-    )
-    if join.join_type == JoinType.LEFT_OUTER:
-        return right
-    if join.join_type == JoinType.RIGHT_OUTER:
-        return left
-    if join.join_type == JoinType.FULL:
+    left = {
+        ds.identifier
+        for ds in (join.left, *(pair.node for pair in join.pairs or []))
+        if ds is not None
+    }
+    return _padded_sides(join.join_type, join.right.identifier, left)
+
+
+def _padded_sides(join_type: JoinType, right: str, left: set[str]) -> list[str]:
+    if join_type == JoinType.LEFT_OUTER:
+        return [right]
+    if join_type == JoinType.RIGHT_OUTER:
+        return sorted(left)
+    if join_type == JoinType.FULL:
         # pads both sides, so `a FULL JOIN b` and `b FULL JOIN a` are one
-        return sorted({*left, *right})
+        return sorted({*left, right})
     return []
 
 
@@ -2940,18 +2938,8 @@ def _fold_pairs(
 
 def _null_extended_names(join: Join) -> list[str]:
     """`_null_extended_sides` by CTE name: what a CTE-level join pads."""
-    right = [join.right.name]
-    left = sorted(
-        {n.name for n in (join.left, *(p.node for p in join.pairs)) if n is not None}
-    )
-    if join.join_type == JoinType.LEFT_OUTER:
-        return right
-    if join.join_type == JoinType.RIGHT_OUTER:
-        return left
-    if join.join_type == JoinType.FULL:
-        # pads both sides, so `a FULL JOIN b` and `b FULL JOIN a` are one
-        return sorted({*left, *right})
-    return []
+    left = {n.name for n in (join.left, *(p.node for p in join.pairs)) if n is not None}
+    return _padded_sides(join.join_type, join.right.name, left)
 
 
 def _pair_norm(right_name: str, p: ConceptPair) -> frozenset[tuple[str, str]]:
