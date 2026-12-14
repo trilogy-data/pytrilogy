@@ -943,6 +943,10 @@ def _nullable_join(
                 keys, padded, other, facts
             ):
                 return _preserving(left_values)
+            # the groups an atom over the joined rows kept pair only with the
+            # rows it kept (83855; 131051 dropped padded ones)
+            if facts.applied or facts.consumer_applied:
+                return JoinType.INNER
             return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
         # null-safe equality), so INNER would shed both extension families.
@@ -1009,14 +1013,9 @@ def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bo
     """`side`'s NULL group on `keys` is minted only where a query-scoped join
     padded the other side (`p0 by r.big` over the rows of `t` that `r`
     lacks), so it pairs null-safe with those padded rows of the stream
-    (`Rowsets.padded_key_groups_read_once`). An atom over the joined rows may
-    have dropped them (131051), so the reading waits for none."""
+    (`Rowsets.padded_key_groups_read_once`)."""
     extent = keys & side.extent_nullables
-    return (
-        bool(facts.scoped_keys and extent)
-        and not facts.applied + facts.consumer_applied
-        and extent <= side.guest_padded
-    )
+    return bool(facts.scoped_keys and extent) and extent <= side.guest_padded
 
 
 def _padding_unheld(

@@ -1118,5 +1118,22 @@ theorem own_rows_hold_no_padding :
       (groups.filter fun g => rAcer.any (col 1 · == g.1)).length = 1 := by
   decide
 
+/-- `subset join r.tree_form = t.tree_form`, `r` at `(form, v0)` holding a
+NULL `v0` and a Quercus, `t` at `(form, w0)` three forms. A HAVING over `min(t.w0)
+by r.v0` that holds on every group keeps all four joined rows, two of them `t`'s
+alone, in `v0`'s NULL group. Preserved as the walk's first side, the groups
+reached `t` only through `r`'s own rows: two rows (83855). -/
+def rFormV0 : List Row := [[some 1, none], [some 1, some 2]]
+def tFormW0 : List Row := [[some 1, some 7], [none, none], [some 2, some 2]]
+
+def minByV0 (xs : List Joined) (x : Joined) : Option Nat :=
+  ((xs.filter (rCol 1 · == rCol 1 x)).filterMap (tCol 1)).min?
+
+theorem having_keeps_padded_groups :
+    let joined := fullJoin 0 0 rFormV0 tFormW0
+    (joined.filter fun x => minByV0 joined x != some 10).length = 4 ∧
+      (joined.filter (·.1.isSome)).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy
