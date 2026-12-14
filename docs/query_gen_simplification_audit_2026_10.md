@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126 and 128 to 133 split the planner's longest decision functions into owned steps, and seam 127 fixed a plan that depended on an alias an earlier statement left behind. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -8324,6 +8324,117 @@ election, not the padded fallback.
        both models. 0 broken, 0 still bad, 0 statements with different SQL.
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
+
+127. **A key is spelled as its tables bind it (landed; bug fix, seam 126's
+     lead).** Seam 126 found `test_derived_key_domain`'s statement-wide gate
+     planning two ways depending on what ran before it. The cause is not a
+     cache. The module shares one executor, and `select customer_id as c2, ...`
+     leaves `c2` in its environment, in `customer_id`'s value class. The class
+     is named by its smallest member (`BuildEnvironment.address_roots`), so
+     `c2` became the keyspace's spelling of the customer:
+     - a region's present keys were spelled by the class root (`local.c2`);
+     - its spans kept the spelling they were bound under (`local.customer_id`).
+
+     A span was then not among the keys present on its own region, and the
+     WHERE gate on the per-customer count was pushed below the GROUP BY. The
+     plan flips with the alias's name alone: `a_cust` beside `b2` keeps the
+     FINAL gate, `zz_cust` beside `b2` or `zz9` pushes it. Every fresh
+     executor plans the FINAL gate.
+
+     `keyspace._compute_facts` now roots each class at a name the scope's
+     tables bind, where one does; a class no table binds keeps its root. A
+     rowset handle's internal name (`local._s_sk`) had the same leak: it sorted
+     before `item_sk` and added a second spelling to `Keyspace.witnessed`.
+     That entry is gone; the body still names its own alias first. Pinned by
+     `test_plan_ignores_an_unrelated_alias` (fails on `main` for `c2`).
+
+128. **The concept graph's build in owned steps (landed).**
+     - `build_concept_graph` was 508 lines; it is 81. Its walk is built once
+       (`_graph_walk`), and each pass is a function of it:
+       - `_walk_conditions` (the WHERE, under each arm's scope);
+       - `_walk_collapsed_relation_origins` (a collapsed relation member's
+         computed origin);
+       - `_walk_existence_sources`;
+       - `_sink_ids`;
+       - `_atom_uses` (an `_AtomUses`: row and existence arguments, the
+         existence pairs, a gate's grains and peers);
+       - `_mark_existence_only`, `_add_constraint_edges`,
+         `_add_existence_edges`;
+       - `_backfill_condition_edges` (with `_backfill_sources` and
+         `_unkeyed_constants`);
+       - `_stamp_datasource_bindings`.
+     - `_add_concept` was 292 lines; it is 92:
+       - `_node_grains` returns a `_NodeGrains` (out grain, an aggregate's
+         input grain and the axis it pairs on, re-aggregation);
+       - `_concept_attrs` and `_grouping_mode` build the node's attributes;
+       - `_lineage_upstreams` and `_extend_axis_upstreams` decide what it
+         reads;
+       - `_resolved_origin` substitutes a pseudonym's origin.
+
+129. **A rowset's resolve in owned steps (landed).** `resolve_rowset` was
+     353 lines; it is 108. Each obligation on the boundary is a function:
+     - which handles it carries: `_target_handles`, `_handed_spans`,
+       `_produced`;
+     - what it adds: `_add_handles`, `_add_align_arms`,
+       `_add_multiselect_contents`, `_add_presence_probes`;
+     - its relation members: `_add_relation_members`, with
+       `_relation_member` and `_member_arg_inputs`;
+     - what it is: `_scoped_partial`, `_nullable_handles`,
+       `_boundary_grain`;
+     - the filter it injects: `_apply_conditions`.
+
+130. **Source search's merge node in owned steps (landed).**
+     `gen_select_merge_node` was 273 lines; it is 55:
+     - `_split_request`, with the bare-coalescing-axis decline in
+       `_is_bare_coalescing_axis`;
+     - `_abstract_only_node` and `_constant_only_node`;
+     - `_normal_scans` and `_root_searches`;
+     - `_lone_scan_leaves_absence`;
+     - `_merge_grouping` and `_merge_over_parents`;
+     - `_candidate_validates`.
+
+131. **The group graph's sets in owned steps (landed).**
+     - `_concept_sets` was 265 lines; it is 85:
+       - `_stated_facts` (the four grain corrections, in order);
+       - `_region_domains` (a `_RegionDomains`);
+       - `_forward_capability` (a `_CapabilityPass`, with
+         `_group_capability`, `_root_capability`, `_grain_mates` and
+         `_preserved_capability`);
+       - `_final_gate_grains` and `_existence_demand`.
+     - `_group_inputs` was 232 lines; it is 9: `_group_outputs` (FINAL's
+       reads through `_final_outputs` and its four sibling rules, another
+       consumer's through `_consumer_outputs`) and `_group_reads`.
+
+132. **A merge's joins in owned steps (landed).** `get_node_joins` was 256
+     lines; it is 76. Its inner `canon_node` closure is `_canon_node`. Each
+     side's spelling and facts are a `_MergeSides`. The padding matrix,
+     full-join keys and complete-EQUAL marks are `_with_span_padding`,
+     `_full_join_nodes` and `_with_complete_equal`, the facts `_join_facts`,
+     and each join with its agreement `_source_joins`.
+
+133. **FINAL's join plan, the source network and the exposing-contributor
+     rule in owned steps (landed).**
+     - `plan_final_join` was 235 lines; it is 58. Its `held_by` closure is
+       `_held_by` over a `_FinalSides`. Each step is a function: the pins,
+       the identity's two passes, the carry demands, the sibling keys, the
+       carries, the reach and the pairings.
+     - `_network_source` was 211 lines; it is 64. The memoized verdict is
+       `_verdict_key` and `_cached_decision`, the search `_searched_network`,
+       the one-scan hand-off `_defers_to_direct`, the bridge
+       `_bridge_concepts` and `_bridge_answers`, and its `_keep` closure is
+       `_keeps_node`.
+     - `condition_placement._uncovered_exposing_output_contributor` was 211
+       lines; it is 40. It reads a `_FilteredBranch` (`_filtered_branch`) and
+       decides through `_collapsed_hosts_reapply` and
+       `_uncovered_contributor_reapplies`.
+
+     **Status.** Every design seam but seam 1 is landed or closed. Seam 1's
+     remaining rules (`fed_gate`, `_lookup_spans`, `_slice_scope`,
+     `_absent_witness_spans`, `_pads_keys`, and seam 97's two plan-size
+     terms) are a redesign; handoff 2.7 stays optional. No planner function
+     is over 250 lines any more. The longest left are `_build_group` (248),
+     `MergeNode._resolve` (225), `_parent_nodes_for` (209) and
+     `_split_root_dimension_clusters` (208).
 
 ## Gate used
 
