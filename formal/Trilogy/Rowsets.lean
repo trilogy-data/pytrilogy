@@ -1135,5 +1135,19 @@ theorem having_keeps_padded_groups :
       (joined.filter (·.1.isSome)).length = 2 := by
   decide
 
+/-- `r` at `(city, v0, v1)` with two rows sharing `(city, v1)` (Acer's `a1` and
+its NULL `v0`), joined to `t`'s one city. A select of `r.city, r.v1` beside a
+rank over the joined rows shows their distinct tuples: one. A rowset column is
+a column of its rows, never an aggregate of the select, so the window's rows are
+no select-grain groups; read as one through `t.w0`'s body, the rows were shown
+undeduplicated (10735). -/
+def rSplitByV0 : List Row := [[some 1, some 1, some 1], [some 1, none, some 1]]
+
+theorem window_rows_dedup_to_shown :
+    let ranked := (fullJoin 0 0 rSplitByV0 [[some 1, some 5]]).map
+      fun x => [rCol 0 x, rCol 2 x, tCol 1 x, some 1]
+    ranked.length = 2 ∧ ranked.eraseDups.length = 1 := by
+  decide
+
 end Rowsets
 end Trilogy

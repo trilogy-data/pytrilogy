@@ -118,7 +118,10 @@ them (`own_rows_hold_no_padding`): kept as the preserved side, every group
 of the other rowset alone was lost. A HAVING over such groups keeps the rows
 of the groups it kept, padded ones included (`having_keeps_padded_groups`):
 preserved as the walk's first side, the group met `t`'s rows only through
-`r`'s own and lost those of `t` alone.
+`r`'s own and lost those of `t` alone. A window over the joined rows shows
+their distinct tuples when it reads only rowset columns
+(`window_rows_dedup_to_shown`): a rowset column read as the select's
+aggregate through its body skipped the dedup.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1291,6 +1294,21 @@ CASES += [
         "select r.v0, t.w0, min(t.w0) by r.v0 as p1 "
         "subset join r.tree_form = t.tree_form having p1 > 2;",
         [("Quercus", 7, 7)],
+    ),
+    # 10735: a window ordered by a rowset column is deduped to the shown tuples
+    (
+        "rowset r <- select city, tree_id ? height > 2 as v0, species ? "
+        "max(height) by tree_form > 0 as v1;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select r.city, r.v1, t.w0, rank t.w0 over r.city order by t.w0 desc as p0 "
+        "equal join r.city = t.city;",
+        [
+            ("A", "Acer", 5, 1),
+            ("A", "Quercus", 5, 1),
+            ("A", None, 5, 1),
+            ("B", "Acer", 7, 1),
+            ("B", "Tilia", 7, 1),
+        ],
     ),
 ]
 
