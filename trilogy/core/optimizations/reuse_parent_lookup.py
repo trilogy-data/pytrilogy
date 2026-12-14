@@ -106,7 +106,11 @@ def _referenced_elsewhere(consumer: CTE, join: Join, lookup: CTE) -> bool:
 def _carry(holder: CTE, lookup: CTE, addresses: list[str]) -> None:
     present = output_addresses(holder)
     for column in lookup.output_columns:
-        if column.address not in addresses or column.address in present:
+        if column.address not in addresses:
+            continue
+        # an output an earlier pass hid as unused is read again now
+        holder.hidden_concepts.discard(column.address)
+        if column.address in present:
             continue
         append_new(holder.output_columns, column)
         holder.source_map[column.address] = [lookup.name]
@@ -114,7 +118,6 @@ def _carry(holder: CTE, lookup: CTE, addresses: list[str]) -> None:
         holder.source.source_map.setdefault(column.address, set()).add(lookup.source)
         if column.address not in {c.address for c in holder.nullable_concepts}:
             holder.nullable_concepts.append(column)
-        holder.hidden_concepts.discard(column.address)
 
 
 def _drop_lookup(consumer: CTE, join: Join, lookup: CTE, holder: CTE) -> None:

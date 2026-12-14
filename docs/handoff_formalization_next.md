@@ -274,6 +274,10 @@ or fix their planning beyond keeping existing tests green.
 - A rule for windows over rows must skip a window over an aggregate or over
   the select's own groups: those number groups the gate already reached as
   a barrier. 0.3.550's window backfill broke 9 queries before it did.
+- A rule that newly fires (a join type it now accepts) meets CTE states it
+  never met: `ReuseParentLookup` on a matched INNER ran after a hide pass
+  and read a hidden column (0.3.582). A rule that adds a reader to a CTE
+  shows what it reads.
 - New obligation kinds go into Rust too (`network_search.rs`, its `Kind`
   rank, and the parity cases of `test_v4_network_search.py`).
 
@@ -1081,8 +1085,20 @@ question of whether the inner select alone is right: run it bare.
     a column across a padded join as if the key fixed it (10958) and mutated
     shared group nodes into keyless joins (25757).
     Still wrong on both, open: 10735 (a hidden column splitting a window's
-    projection), 83855, 137479, 124972 (a summary raise in the inner select)
+    projection), 83855, 124972 (a summary raise in the inner select)
     and about 25 more seeds in the sweep's `still_bad` list.
+  - 137479, reduced (0.3.582): `with r as select species, tree_form,
+    min(height) by tree_form as v2 where species = 'Acer'; with t as select
+    species, tree_form; select r.tree_form, r.v2, t.tree_form,
+    count(t.species) as c union join r.species = t.species;` returns 1 row of
+    4 (`subset join` too). The aggregate groups by `r.tree_form, t.tree_form`
+    and FINAL reads `r.v2` off `r`'s rows, joined as the preserved side
+    (`r LEFT JOIN agg`): every group `r` pads is lost, all of them where `r`
+    is empty. The lookup's side should be the optional one
+    (`join_resolution._nullable_join`). Keeping `r.v2` in the author-time
+    grain does not help: the build re-reduces it through `joined_fd_closure`,
+    which is itself unsound where a padded side has a real row with a NULL
+    determinant (`r.tree_form` NULL for Ulmus beside padded rows).
   - Accepted extra joins (0.3.578): 1 seed in `accepted_regressions.json`
     (162979, one join, no extra scan). The 9 listed at 0.3.576 were not one
     cause and none needed its join:
@@ -1166,7 +1182,7 @@ question of whether the inner select alone is right: run it bare.
       side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
       it that way, decide before changing it).
     - 120,000-140,000 left: 122158 and 131414 raise, 124972 raises in the
-      summary model, 125997 (rank), 127655, 137479, 138254 (unreduced).
+      summary model, 125997 (rank), 127655, 138254 (unreduced).
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
     - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each

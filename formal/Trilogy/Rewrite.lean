@@ -763,4 +763,33 @@ theorem hoist_takes_elision_proof :
     caseOn 1 (some 1, some 3) = some 3 ∧ caseOn 1 (none, some 3) = none := by
   decide
 
+/-! ## A read rerouted to a parent that hid it (`ReuseParentLookup`) -/
+
+/-- A CTE's projection: the columns it outputs, less those a
+`HideUnusedConcepts` pass hid because no consumer read them then. -/
+structure Proj where
+  outs : List Nat
+  hidden : List Nat
+
+def Proj.shows (p : Proj) (c : Nat) : Bool := p.outs.contains c && !p.hidden.contains c
+
+/-- The carry before 0.3.582: a column the holder already outputs is left as
+it is, hidden or not. -/
+def carryOld (p : Proj) (c : Nat) : Proj :=
+  if p.outs.contains c then p else ⟨c :: p.outs, p.hidden.filter (· != c)⟩
+
+/-- The carry now: the reroute is a new reader, so the column is shown. -/
+def carry (p : Proj) (c : Nat) : Proj :=
+  ⟨if p.outs.contains c then p.outs else c :: p.outs, p.hidden.filter (· != c)⟩
+
+theorem carry_shows (p : Proj) (c : Nat) : (carry p c).shows c := by
+  unfold carry Proj.shows
+  by_cases h : c ∈ p.outs <;> simp [h]
+
+/-- Hiding is sound for the readers it saw; a reroute after it reads a column
+the holder no longer selects (the nightly's spellings 362302: `tag as v0`
+rerouted to the joined CTE that hid it). -/
+theorem carry_old_reads_hidden : (carryOld ⟨[0], [0]⟩ 0).shows 0 = false := by
+  decide
+
 end Trilogy.Rewrite
