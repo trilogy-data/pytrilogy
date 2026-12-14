@@ -565,7 +565,11 @@ def _identifying(
 def _compute_facts(
     environment: BuildEnvironment, datasources: Sequence[BuildDatasource]
 ) -> ModelFacts:
-    canonical = environment.address_roots()
+    bound_names = {c.concept.address for ds in datasources for c in ds.columns}
+    canonical = {
+        **environment.address_roots(),
+        **environment.address_roots(bound_names),
+    }
     identities = _row_identities(environment, datasources)
     bound = tuple(
         _source_facts(ds, canonical, identities[ds.identifier]) for ds in datasources

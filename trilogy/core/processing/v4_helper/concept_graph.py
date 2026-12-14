@@ -1933,70 +1933,127 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     its member's own scan, so it belongs in the ROOT bucket where `plan_source`
     pins it per side) but its lineage IS walked: the probe's argument is the
     group's axis key, which the plan still needs as the join spine."""
-    environment = walk.environment
-    graph = walk.graph
-    datasources = walk.datasources
-    datasource_addresses = walk.datasource_addresses
-    alternatives = _alternative_origins(concept, environment, datasource_addresses)
+    alternatives = _alternative_origins(
+        concept, walk.environment, walk.datasource_addresses
+    )
     use_hub = len(alternatives) >= 2
     if not use_hub:
         # 0 or 1 genuine alternative: substitute the (satisfiable) origin in
         # place. A same-address origin (recursive-merge demotion) and a single
         # struct-field arm both take this path: no hub, no resolution pass.
-        origin = _resolve_pseudonym_origin(concept, environment, datasource_addresses)
-        if origin is not None:
-            concept = origin
-    root_like = walk.root_like
-    is_materialized_root = concept.address in walk.materialized_roots
-    computed_on_scan = concept.address in walk.pinned_probes | walk.scan_computed
-    eff_label = _effective_label(concept, label, root_like)
+        concept = _resolved_origin(concept, walk)
+    eff_label = _effective_label(concept, label, walk.root_like)
     nid = node_id(eff_label, concept.address)
-    if nid in graph:
+    if nid in walk.graph:
         return
-    # Surface the aggregate's grouping mode (STANDARD / ROLLUP / CUBE /
-    # GROUPING_SETS) so downstream group-partitioning can split distinct
-    # modes into their own buckets: two AGGREGATEs sharing grain but
-    # using different grouping modes need separate CTEs (one emits GROUP
-    # BY, the other GROUP BY ROLLUP).
-    grouping_mode: AggregateGroupingMode | None = None
-    if not is_materialized_root and isinstance(concept.lineage, BuildAggregateWrapper):
-        grouping = environment.pass_of(concept)
-        grouping_mode = (
-            grouping.mode if grouping is not None else AggregateGroupingMode.STANDARD
-        )
-    boundary = _node_boundary(concept, environment)
-    is_rename = (
-        isinstance(concept.lineage, BuildFunction)
-        and concept.lineage.operator == FunctionType.ALIAS
+    is_materialized_root = concept.address in walk.materialized_roots
+    grains = _node_grains(concept, walk, is_materialized_root)
+    walk.graph.add_node(nid)
+    walk.attrs[nid] = _concept_attrs(
+        concept, eff_label, grains, is_materialized_root, walk
     )
+    # Materialized root: a datasource provides this concept directly (a
+    # precomputed/summary table), so stop here exactly like a ROOT leaf;
+    # walking its lineage would re-derive it from base instead.
+    if is_materialized_root:
+        return
+    # Rowset boundary: a ROWSET concept is the outer's "handle" on a
+    # sub-query. From the outer graph's perspective it's a leaf; the actual
+    # lineage lives inside the rowset's inner select, planned separately.
+    # Stopping here is what prevents an outer BASIC group from absorbing the
+    # rowset's internal BASIC computations and forming a group-level cycle.
+    if concept.derivation == Derivation.ROWSET:
+        return
+    # Multiple distinct derivable origins: emit each as a mutually-exclusive
+    # ALTERNATIVE parent of this bare-key hub (`local.a` reachable via `uA.a` OR
+    # `uB.a`). `resolve_alternatives` (run before the group graph) keeps the
+    # cheapest satisfiable arm and contracts the hub away, so every downstream
+    # pass sees a single ordinary lineage parent.
+    if use_hub:
+        for origin in alternatives:
+            _add_concept(origin, walk, label)
+            add_edge(
+                walk.graph,
+                walk.edges,
+                walk.node_of(origin, label),
+                nid,
+                EdgeKind.LINEAGE,
+                alt_group=concept.address,
+            )
+        return
+    upstreams = _lineage_upstreams(concept, grains, walk.environment)
+    upstream_labels = _upstream_labels(concept, upstreams, label, walk.environment)
+    for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
+        # Substitute here too so the edge wires to the origin's node (the
+        # recursive call below adds the origin, not the bare key); otherwise
+        # the bare key gets an implicit graph node with no attrs entry. A
+        # genuine multi-alternative upstream is left as the bare key: its
+        # recursion builds the hub, and the edge below wires to that hub.
+        if (
+            len(
+                _alternative_origins(
+                    upstream, walk.environment, walk.datasource_addresses
+                )
+            )
+            < 2
+        ):
+            upstream = _resolved_origin(upstream, walk)
+        _add_concept(upstream, walk, upstream_walk_label)
+        add_edge(
+            walk.graph,
+            walk.edges,
+            walk.node_of(upstream, upstream_walk_label),
+            nid,
+            EdgeKind.LINEAGE,
+        )
+
+
+def _resolved_origin(concept: BuildConcept, walk: _Walk) -> BuildConcept:
+    return (
+        _resolve_pseudonym_origin(concept, walk.environment, walk.datasource_addresses)
+        or concept
+    )
+
+
+@dataclass(frozen=True)
+class _NodeGrains:
+    """The grain a concept's node outputs at, and an aggregate's input grain
+    with the `union join` axis it pairs on."""
+
+    out: frozenset[str]
+    aggregate_input: frozenset[str]
+    coalesced_axis: frozenset[str]
+    # re-aggregated from a partial: it reads that partial's rows, not its
+    # function's own arguments
+    reaggregated: bool
+
+
+def _node_grains(
+    concept: BuildConcept, walk: _Walk, is_materialized_root: bool
+) -> _NodeGrains:
+    environment = walk.environment
     out_grain = frozenset(concept.grain.components) if concept.grain else frozenset()
     if concept.derivation == Derivation.FILTER and concept.address in walk.demanded:
         out_grain = _grain_off_its_readers(concept, out_grain, environment)
-    if not is_materialized_root and derived_key(concept):
+    if is_materialized_root:
+        if _scalar_of_materialized(concept, walk.materialized_roots, environment):
+            out_grain = frozenset()
+        return _NodeGrains(out_grain, frozenset(), frozenset(), False)
+    if derived_key(concept):
         # A derived key's values are its own grain, but the stream deriving it
         # holds one per input row, and pairs with its siblings on those rows'
         # keys (`crown2` by `cls` and `genus` joins back to the trees on both).
         out_grain = derived_key_inputs(concept, environment.concepts)
-    if not is_materialized_root:
-        out_grain = axis_scalar_reads(concept, environment) or out_grain
+    out_grain = axis_scalar_reads(concept, environment) or out_grain
     if _scalar_of_materialized(concept, walk.materialized_roots, environment):
         out_grain = frozenset()
     if (
-        not is_materialized_root
-        and concept.derivation == Derivation.AGGREGATE
+        concept.derivation == Derivation.AGGREGATE
         and environment.scoped_join_key_groups
     ):
         out_grain = _aggregate_authored_grain(concept, out_grain, environment)
-    aggregate_input_grain = (
-        frozenset()
-        if is_materialized_root
-        else _aggregate_input_grain(concept, environment, out_grain)
-    )
-    # re-aggregated from a partial: it reads that partial's rows, not its
-    # function's own arguments
-    reaggregated = (
-        not is_materialized_root and concept.address in environment.partial_sources
-    )
+    aggregate_input_grain = _aggregate_input_grain(concept, environment, out_grain)
+    reaggregated = concept.address in environment.partial_sources
     # Under a STATEMENT-scoped join to a ROWSET, an aggregate whose inputs
     # ride the relation reads them per relation row: a `union join` axis pairs
     # its input stream, a relation the `by` names widens its grain. Global
@@ -2010,8 +2067,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # -1))`), or over a member itself, which reads as the coalesced axis
     # (`count(b.k)` counts the axis, as `select b.k` projects it).
     if (
-        not is_materialized_root
-        and concept.derivation == Derivation.AGGREGATE
+        concept.derivation == Derivation.AGGREGATE
         and (
             dimension_grain
             or (not reaggregated and null_sensitive(concept))
@@ -2041,27 +2097,41 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         )
         out_grain |= widen
         aggregate_input_grain |= coalesced_axis
-    graph.add_node(nid)
-    walk.attrs[nid] = ConceptAttrs(
+    return _NodeGrains(out_grain, aggregate_input_grain, coalesced_axis, reaggregated)
+
+
+def _concept_attrs(
+    concept: BuildConcept,
+    eff_label: str,
+    grains: _NodeGrains,
+    is_materialized_root: bool,
+    walk: _Walk,
+) -> ConceptAttrs:
+    datasources = walk.datasources
+    aggregate_input_grain = grains.aggregate_input
+    reaggregated = grains.reaggregated
+    lineage = concept.lineage
+    return ConceptAttrs(
         address=concept.address,
         label=eff_label,
         derivation=(
             Derivation.ROOT
-            if (is_materialized_root or computed_on_scan)
+            if is_materialized_root
+            or concept.address in walk.pinned_probes | walk.scan_computed
             else concept.derivation
         ),
         purpose=concept.purpose,
         granularity=concept.granularity,
-        depth_label=classify_depth(concept, eff_label, root_like),
-        grain_components=out_grain,
-        grouping_mode=grouping_mode,
-        boundary=boundary,
+        depth_label=classify_depth(concept, eff_label, walk.root_like),
+        grain_components=grains.out,
+        grouping_mode=_grouping_mode(concept, is_materialized_root, walk.environment),
+        boundary=_node_boundary(concept, walk.environment),
         aggregate_input_grain=aggregate_input_grain,
         aggregate_distinct_rewritable=(
             bool(aggregate_input_grain)
             and not reaggregated
             and _aggregate_distinct_rewritable(
-                concept, datasources, aggregate_input_grain, out_grain
+                concept, datasources, aggregate_input_grain, grains.out
             )
         ),
         aggregate_partial_keys=(
@@ -2075,137 +2145,111 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             else None
         ),
         aggregate_operator=(
-            (
-                rollup_reaggregate(concept)
-                if reaggregated
-                else concept.lineage.function.operator
-            )
-            if isinstance(concept.lineage, BuildAggregateWrapper)
+            (rollup_reaggregate(concept) if reaggregated else lineage.function.operator)
+            if isinstance(lineage, BuildAggregateWrapper)
             else None
         ),
-        fixed_grain=isinstance(concept.lineage, BuildAggregateWrapper)
-        and not concept.lineage.grain_inherited,
+        fixed_grain=isinstance(lineage, BuildAggregateWrapper)
+        and not lineage.grain_inherited,
         grain_pin_anchors=_grain_pin_anchors(concept),
         keys=frozenset(concept.keys or set()),
         binding_determinants=_binding_determinants(concept.address, datasources),
         pseudonyms=frozenset(concept.pseudonyms),
-        is_rename=is_rename,
+        is_rename=isinstance(lineage, BuildFunction)
+        and lineage.operator == FunctionType.ALIAS,
     )
 
-    # Materialized root: a datasource provides this concept directly (a
-    # precomputed/summary table), so stop here exactly like a ROOT leaf;
-    # walking its lineage would re-derive it from base instead.
-    if is_materialized_root:
-        return
 
-    # Rowset boundary: a ROWSET concept is the outer's "handle" on a
-    # sub-query. From the outer graph's perspective it's a leaf; the actual
-    # lineage lives inside the rowset's inner select, planned separately.
-    # Stopping here is what prevents an outer BASIC group from absorbing the
-    # rowset's internal BASIC computations and forming a group-level cycle.
-    if concept.derivation == Derivation.ROWSET:
-        return
+def _grouping_mode(
+    concept: BuildConcept, is_materialized_root: bool, environment: BuildEnvironment
+) -> AggregateGroupingMode | None:
+    """The aggregate's grouping mode (STANDARD / ROLLUP / CUBE /
+    GROUPING_SETS), so downstream group-partitioning can split distinct modes
+    into their own buckets: two AGGREGATEs sharing grain but using different
+    grouping modes need separate CTEs (one emits GROUP BY, the other GROUP BY
+    ROLLUP)."""
+    if is_materialized_root or not isinstance(concept.lineage, BuildAggregateWrapper):
+        return None
+    grouping = environment.pass_of(concept)
+    return grouping.mode if grouping is not None else AggregateGroupingMode.STANDARD
 
-    # Multiple distinct derivable origins: emit each as a mutually-exclusive
-    # ALTERNATIVE parent of this bare-key hub (`local.a` reachable via `uA.a` OR
-    # `uB.a`). `resolve_alternatives` (run before the group graph) keeps the
-    # cheapest satisfiable arm and contracts the hub away, so every downstream
-    # pass sees a single ordinary lineage parent.
-    if use_hub:
-        for origin in alternatives:
-            _add_concept(origin, walk, label)
-            add_edge(
-                graph,
-                walk.edges,
-                walk.node_of(origin, label),
-                nid,
-                EdgeKind.LINEAGE,
-                alt_group=concept.address,
-            )
-        return
 
-    # Per-derivation upstream fetcher (see `_UPSTREAM`): everything the
-    # fetcher returns is a real lineage dependency; the concept's input
-    # CTE has to contain it for this node to render correctly. An
-    # aggregate's grain keys aren't optional metadata; they're what keeps
-    # row identity intact through the SUM. Same story for window
-    # partition keys and filter property keys. So every fetcher result
-    # gets a lineage edge, not just `concept_arguments`.
+def _lineage_upstreams(
+    concept: BuildConcept, grains: _NodeGrains, environment: BuildEnvironment
+) -> list[BuildConcept]:
+    """Per-derivation upstream fetcher (see `_UPSTREAM`): everything the
+    fetcher returns is a real lineage dependency; the concept's input CTE has
+    to contain it for this node to render correctly. An aggregate's grain keys
+    aren't optional metadata; they're what keeps row identity intact through
+    the SUM. Same story for window partition keys and filter property keys.
+    So every fetcher result gets a lineage edge, not just
+    `concept_arguments`."""
     upstreams = upstream_concepts(concept, environment)
     upstreams.extend(_rowset_key_handles(concept, upstreams, environment))
-    # A BASIC whose grain is the coalesced axis of a rowset-crossing preserving
-    # relation reads the COMPLETED axis row: a null-sensitive scalar
-    # (`coalesce(web.qty, 0) + ...`) computed on only the sides it reads gets
-    # NULL-padded by the merge above instead of evaluating on the padded row
-    # (a customer present on one side only comes back NULL, not 0). Wire the
-    # axis member itself as an upstream so the axis-owning boundary parents
-    # this group and the completion merge sits below the computation.
-    #
-    # A pure rename needs the same upstream for a different reason: it projects
-    # to its alias alone, so the axis its source binds never reaches the FINAL
-    # merge and that join goes keyless (`select rs.k, dim.attr as a subset join
-    # rs.k = dim.key`).
-    # A presence probe reads its own side's member, never the axis.
     if (
-        not is_materialized_root
-        and concept.derivation == Derivation.BASIC
+        concept.derivation == Derivation.BASIC
         and environment.scoped_join_key_groups
         and not is_presence_probe(concept.address)
     ):
-        upstream_addrs = {u.address for u in upstreams}
-        scoped = _statement_scoped_relation_members(environment)
-        # Under a `union join` every side null-extends, so a NULL-absorbing
-        # scalar, or one reading a member (the coalesced axis: `upper(r.k)`
-        # on a row of `t` alone), reads the axis from each side.
-        coalescing = environment.domain_graph.coalescing_relation_members()
-        reads = _axis_reads(concept, environment) & coalescing
-        if not null_sensitive(concept) and not reads:
-            coalescing = set()
-        for addr in sorted((out_grain | reads) & scoped):
-            if not _relation_crosses_row_shape_barrier(addr, environment):
-                continue
-            relation = {addr} | (
-                _relation_mates(addr, environment) & coalescing
-                if addr in coalescing
-                else set()
-            )
-            for member in sorted(relation - upstream_addrs):
-                axis = environment.concepts.get(member)
-                if axis is not None:
-                    upstreams.append(axis)
-                    upstream_addrs.add(member)
-        # A rename of a `union join` member is the coalesced axis, as the bare
-        # member is; its build grain is empty (the alias collapses onto the
-        # member), so the axis is read off its source, from every side.
-        upstreams.extend(
-            c
-            for c in renamed_coalescing_relation(concept, environment)
-            if c.address not in upstream_addrs
-        )
+        _extend_axis_upstreams(concept, grains.out, upstreams, environment)
     # The `union join` axis an aggregate's input pairs on is read from every
     # side, so each side's scan parents the aggregate.
     upstream_addrs = {u.address for u in upstreams}
-    upstreams.extend(_known_concepts(coalesced_axis - upstream_addrs, environment))
-    upstream_labels = _upstream_labels(concept, upstreams, label, environment)
-    for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
-        # Substitute here too so the edge wires to the origin's node (the
-        # recursive call below adds the origin, not the bare key); otherwise
-        # the bare key gets an implicit graph node with no attrs entry. A
-        # genuine multi-alternative upstream is left as the bare key: its
-        # recursion builds the hub, and the edge below wires to that hub.
-        if len(_alternative_origins(upstream, environment, datasource_addresses)) < 2:
-            upstream = (
-                _resolve_pseudonym_origin(upstream, environment, datasource_addresses)
-                or upstream
-            )
-        _add_concept(upstream, walk, upstream_walk_label)
-        add_edge(
-            graph,
-            walk.edges,
-            walk.node_of(upstream, upstream_walk_label),
-            nid,
-            EdgeKind.LINEAGE,
+    upstreams.extend(
+        _known_concepts(grains.coalesced_axis - upstream_addrs, environment)
+    )
+    return upstreams
+
+
+def _extend_axis_upstreams(
+    concept: BuildConcept,
+    out_grain: frozenset[str],
+    upstreams: list[BuildConcept],
+    environment: BuildEnvironment,
+) -> None:
+    """A BASIC whose grain is the coalesced axis of a rowset-crossing
+    preserving relation reads the COMPLETED axis row: a null-sensitive scalar
+    (`coalesce(web.qty, 0) + ...`) computed on only the sides it reads gets
+    NULL-padded by the merge above instead of evaluating on the padded row (a
+    customer present on one side only comes back NULL, not 0). Wire the axis
+    member itself as an upstream so the axis-owning boundary parents this
+    group and the completion merge sits below the computation.
+
+    A pure rename needs the same upstream for a different reason: it projects
+    to its alias alone, so the axis its source binds never reaches the FINAL
+    merge and that join goes keyless (`select rs.k, dim.attr as a subset join
+    rs.k = dim.key`). A presence probe reads its own side's member, never the
+    axis."""
+    upstream_addrs = {u.address for u in upstreams}
+    scoped = _statement_scoped_relation_members(environment)
+    # Under a `union join` every side null-extends, so a NULL-absorbing
+    # scalar, or one reading a member (the coalesced axis: `upper(r.k)` on a
+    # row of `t` alone), reads the axis from each side.
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    reads = _axis_reads(concept, environment) & coalescing
+    if not null_sensitive(concept) and not reads:
+        coalescing = set()
+    for addr in sorted((out_grain | reads) & scoped):
+        if not _relation_crosses_row_shape_barrier(addr, environment):
+            continue
+        relation = {addr} | (
+            _relation_mates(addr, environment) & coalescing
+            if addr in coalescing
+            else set()
         )
+        for member in sorted(relation - upstream_addrs):
+            axis = environment.concepts.get(member)
+            if axis is not None:
+                upstreams.append(axis)
+                upstream_addrs.add(member)
+    # A rename of a `union join` member is the coalesced axis, as the bare
+    # member is; its build grain is empty (the alias collapses onto the
+    # member), so the axis is read off its source, from every side.
+    upstreams.extend(
+        c
+        for c in renamed_coalescing_relation(concept, environment)
+        if c.address not in upstream_addrs
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2808,20 +2852,82 @@ def build_concept_graph(
     query's BASIC groups stay independent of any rowset's internal BASICs
     (which `partition_basics_by_signature` would otherwise bucket together,
     forming a group-level cycle through the rowset)."""
-    graph: nx.DiGraph = nx.DiGraph()
-    edges: EdgeMap = {}
-    attrs: dict[str, ConceptAttrs] = {}
-    datasource_addresses = frozenset(
-        c.address for ds in datasources for c in ds.output_concepts
+    walk = _graph_walk(
+        mandatory_list,
+        environment,
+        conditions,
+        materialized_roots,
+        datasources,
+        scan_filtered_roots,
     )
-    walk = _Walk(
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    # Outer SELECT: blank-phase label "".
+    for concept in mandatory_list:
+        _add_concept(concept, walk)
+    _host_outputs_on_row_preserving_aggregates(mandatory_list, walk)
+    staged_labels = _staged_condition_labels(conditions, staged_conditions)
+    _walk_conditions(conditions, staged_labels, walk)
+    # Unreferenced rowset-handle key-group mates of demanded members (see
+    # `_unsourced_relation_mates`): without a node here the mate's rowset never
+    # enters the plan and the relation axis collapses to one side's domain.
+    for mate in _unsourced_relation_mates(mandatory_list, conditions, environment):
+        _add_concept(mate, walk)
+    if environment.scoped_join_key_groups:
+        _walk_collapsed_relation_origins(mandatory_list, conditions, walk)
+        _add_rowset_handle_relations(mandatory_list, conditions, walk)
+    # A ROWSET concept stays a leaf in the outer graph (see `_add_concept`):
+    # its inner select is a self-contained sub-query that `gen_rowset` plans
+    # recursively through v4's own `search_concepts`, so the inner lineage
+    # never enters the outer concept/group graph (an inner walk here would
+    # miss the inner HAVING and multiselect arms).
+    _walk_existence_sources(walk)
+
+    # Collapse pseudonym hubs to a single arm now: after every `_add_concept`
+    # call (so all hubs exist) but before the constraint/existence EDGE passes
+    # below, which must see the winning origin node exactly as substitution would
+    # have left it. Sinks anchor hub-sink remapping and protect demanded nodes
+    # from the losing-arm prune.
+    sink_ids = _sink_ids(mandatory_list, conditions, staged_labels, walk)
+    resolve_alternatives(
+        graph, edges, attrs, environment, walk.datasource_addresses, sink_ids
+    )
+    _stamp_determining_key_roots(attrs, environment)
+
+    uses = _atom_uses(conditions)
+    _mark_existence_only(mandatory_list, uses, sink_ids, walk)
+    for n in graph.nodes:
+        if attrs[n].address in scan_filtered_roots:
+            attrs[n].scan_filtered = True
+        if attrs[n].address in coarse_rolled_roots:
+            attrs[n].coarse_rolled = True
+    nodes_by_scope_phase = _add_constraint_edges(uses.row_args, walk)
+    _constrain_aggregates_by_root_conditions(walk, uses.row_args)
+    _add_existence_edges(uses.existence_pairs, staged_labels, walk)
+    _backfill_condition_edges(
+        mandatory_list, nodes_by_scope_phase.get(("", True), []), uses, walk
+    )
+    _stamp_datasource_bindings(walk)
+    return graph, attrs, edges
+
+
+def _graph_walk(
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    conditions: list[BuildWhereClause],
+    materialized_roots: frozenset[str],
+    datasources: Sequence[BuildDatasource],
+    scan_filtered_roots: frozenset[str],
+) -> _Walk:
+    return _Walk(
         environment=environment,
-        graph=graph,
-        edges=edges,
-        attrs=attrs,
+        graph=nx.DiGraph(),
+        edges={},
+        attrs={},
         datasources=datasources,
         materialized_roots=materialized_roots,
-        datasource_addresses=datasource_addresses,
+        datasource_addresses=frozenset(
+            c.address for ds in datasources for c in ds.output_concepts
+        ),
         pinned_probes=pinned_probe_addresses(environment, datasources),
         scan_computed=scan_filter_derivations(
             conditions, scan_filtered_roots, environment
@@ -2838,20 +2944,20 @@ def build_concept_graph(
             for c in atom.row_arguments
         ),
     )
-    # Outer SELECT: blank-phase label "".
-    for concept in mandatory_list:
-        _add_concept(concept, walk)
-    _host_outputs_on_row_preserving_aggregates(mandatory_list, walk)
-    # Outer WHERE: condition-phase label "@condition". The same concept that
-    # also appears in the SELECT gets a separate node here, so depth labels
-    # are never retro-promoted. A later `then where` stage's
-    # cross-row computation walks under a stage-qualified condition label
-    # instead: its input population differs per stage, so its lineage subtree
-    # (and its root_d1 feeder, downstream) must not be shared across stages.
-    staged_labels = _staged_condition_labels(conditions, staged_conditions)
+
+
+def _walk_conditions(
+    conditions: list[BuildWhereClause], staged_labels: dict[str, str], walk: _Walk
+) -> None:
+    """Outer WHERE: condition-phase label "@condition". The same concept that
+    also appears in the SELECT gets a separate node here, so depth labels are
+    never retro-promoted. A later `then where` stage's cross-row computation
+    walks under a stage-qualified condition label instead: its input
+    population differs per stage, so its lineage subtree (and its root_d1
+    feeder, downstream) must not be shared across stages."""
     for clause in conditions:
         for concept in clause.concept_arguments:
-            resolved = _resolved(concept, environment)
+            resolved = _resolved(concept, walk.environment)
             base_label = staged_labels.get(resolved.address, condition_label(""))
             # An argument sourced only inside union arms is a filter on those
             # arms' rows: walk it under each arm's scope so its atom hosts on
@@ -2863,100 +2969,102 @@ def build_concept_graph(
                     if stage is not None
                     else condition_label(scope)
                 )
-                for scope in _arm_scopes_sourcing(resolved, environment, attrs)
+                for scope in _arm_scopes_sourcing(
+                    resolved, walk.environment, walk.attrs
+                )
             ] or [base_label]
             for walk_label in walk_labels:
                 _add_concept(resolved, walk, walk_label)
 
-    # Unreferenced rowset-handle key-group mates of demanded members (see
-    # `_unsourced_relation_mates`): without a node here the mate's rowset never
-    # enters the plan and the relation axis collapses to one side's domain.
-    for mate in _unsourced_relation_mates(mandatory_list, conditions, environment):
-        _add_concept(mate, walk)
 
-    # A statement-scoped join key authored as a computed expression (`union
-    # join rank orders.oid order by orders.amt desc = customers.rnk`) is
-    # canonicalized onto the relation's other side by the build-scope merge
-    # collapse, leaving the member address a bare redirect whose computed
-    # lineage survives only in `alias_origin_lookup`. The axis is an EQUALITY
-    # between two different lineages, not two spellings of one lineage, so
-    # the collapsed side's computation is still load-bearing: without it the
-    # relation has no computable member on its side and the plan degrades to
-    # an axis-less cross join. Re-inject every collapsed member's origin as a
-    # first-class node; the relation itself (scoped_join_key_groups) supplies
-    # the equivalence downstream. Rowset members are untouched; they are
-    # carved out of the collapse and their computation lives behind the
-    # rowset boundary already.
-    #
-    # GLOBAL merge members with a computed origin ride the same rail: `merge
-    # recursive_parent into root_parent.id` is likewise an equality between two
-    # different lineages (the collapsed side's RECURSIVE computation IS the
-    # join), so its origin must be re-injected too or the plan degrades to the
-    # same cross join. Gated on the relation being DEMANDED (a member is an
-    # output or condition arg): a query that merely filters on a side's
-    # property (`where parent.label = 'A' select count(id)`) is served by the
-    # condition-feeder fallback joining below the consumer, and restructuring
-    # its graph into relation-partitioned sides breaks that path (over-count).
-    # A global `merge union` is gated the same way: it lives in every
-    # statement, not just the ones that read it. Statement relations stay
-    # unconditional: declared in the query, always in play.
-    if environment.scoped_join_key_groups:
-        demanded_addresses = {c.address for c in mandatory_list} | {
-            c.address for clause in conditions for c in clause.concept_arguments
-        }
-        relation_members = set(
-            _relation_members_declared_by(
-                environment, lambda e: e.scope is EdgeScope.STATEMENT
-            )
+def _walk_collapsed_relation_origins(
+    mandatory_list: list[BuildConcept],
+    conditions: list[BuildWhereClause],
+    walk: _Walk,
+) -> None:
+    """A statement-scoped join key authored as a computed expression (`union
+    join rank orders.oid order by orders.amt desc = customers.rnk`) is
+    canonicalized onto the relation's other side by the build-scope merge
+    collapse, leaving the member address a bare redirect whose computed
+    lineage survives only in `alias_origin_lookup`. The axis is an EQUALITY
+    between two different lineages, not two spellings of one lineage, so the
+    collapsed side's computation is still load-bearing: without it the
+    relation has no computable member on its side and the plan degrades to an
+    axis-less cross join. Re-inject every collapsed member's origin as a
+    first-class node; the relation itself (scoped_join_key_groups) supplies
+    the equivalence downstream. Rowset members are untouched; they are carved
+    out of the collapse and their computation lives behind the rowset boundary
+    already.
+
+    GLOBAL merge members with a computed origin ride the same rail: `merge
+    recursive_parent into root_parent.id` is likewise an equality between two
+    different lineages (the collapsed side's RECURSIVE computation IS the
+    join), so its origin must be re-injected too or the plan degrades to the
+    same cross join. Gated on the relation being DEMANDED (a member is an
+    output or condition arg): a query that merely filters on a side's property
+    (`where parent.label = 'A' select count(id)`) is served by the
+    condition-feeder fallback joining below the consumer, and restructuring
+    its graph into relation-partitioned sides breaks that path (over-count).
+    A global `merge union` is gated the same way: it lives in every statement,
+    not just the ones that read it. Statement relations stay unconditional:
+    declared in the query, always in play."""
+    environment, graph, edges = walk.environment, walk.graph, walk.edges
+    demanded_addresses = {c.address for c in mandatory_list} | {
+        c.address for clause in conditions for c in clause.concept_arguments
+    }
+    relation_members = set(
+        _relation_members_declared_by(
+            environment, lambda e: e.scope is EdgeScope.STATEMENT
         )
-        gated_members = computed_origin_relation_members(
-            environment
-        ) | _relation_members_declared_by(
-            environment, lambda e: e.null_extends and e.scope is EdgeScope.GLOBAL
-        )
-        for relation in environment.scoped_join_relations():
-            if relation & gated_members and relation & demanded_addresses:
-                relation_members |= relation
-        for member in sorted(relation_members):
-            if member in datasource_addresses:
-                continue
-            resolved_member = environment.concepts.get(member)
-            if resolved_member is None or resolved_member.address == member:
-                continue
-            origin = environment.alias_origin_lookup.get(member)
-            if origin is None or origin.lineage is None:
-                continue
-            canonical = resolved_member
-            _add_concept(origin, walk)
-            _add_concept(canonical, walk)
-            origin_nid = walk.node_of(origin)
-            canonical_nid = walk.node_of(canonical)
-            if (
-                origin_nid in graph
-                and canonical_nid in graph
-                and origin_nid != canonical_nid
-                and not graph.has_edge(origin_nid, canonical_nid)
-            ):
-                add_edge(graph, edges, origin_nid, canonical_nid, EdgeKind.RELATION)
-        _add_rowset_handle_relations(mandatory_list, conditions, walk)
+    )
+    gated_members = computed_origin_relation_members(
+        environment
+    ) | _relation_members_declared_by(
+        environment, lambda e: e.null_extends and e.scope is EdgeScope.GLOBAL
+    )
+    for relation in environment.scoped_join_relations():
+        if relation & gated_members and relation & demanded_addresses:
+            relation_members |= relation
+    for member in sorted(relation_members):
+        if member in walk.datasource_addresses:
+            continue
+        canonical = environment.concepts.get(member)
+        if canonical is None or canonical.address == member:
+            continue
+        origin = environment.alias_origin_lookup.get(member)
+        if origin is None or origin.lineage is None:
+            continue
+        _add_concept(origin, walk)
+        _add_concept(canonical, walk)
+        origin_nid = walk.node_of(origin)
+        canonical_nid = walk.node_of(canonical)
+        if (
+            origin_nid in graph
+            and canonical_nid in graph
+            and origin_nid != canonical_nid
+            and not graph.has_edge(origin_nid, canonical_nid)
+        ):
+            add_edge(graph, edges, origin_nid, canonical_nid, EdgeKind.RELATION)
 
-    # A ROWSET concept stays a leaf in the outer graph (see `_add_concept`):
-    # its inner select is a self-contained sub-query that `gen_rowset` plans
-    # recursively through v4's own `search_concepts`, so the inner lineage
-    # never enters the outer concept/group graph (an inner walk here would
-    # miss the inner HAVING and multiselect arms).
 
-    # Filter-nested existence: a semijoin inside a derived FILTER concept
-    # (`final_zips <- substring(zips ? zips in substring(p_cust_zip,1,5), 1,
-    # 2)`) needs its existence source built as a side-channel subselect, not
-    # merged into the filter's row stream. `_upstream_filter` already dropped
-    # the existence-only args from the filter's lineage; here each source is
-    # walked under the filter node's label and wired with an `existence` edge
-    # to the filter so it lands in its own group and renders as `... IN
-    # (SELECT src FROM <cte>)`. The source is walked as written, but a stored
-    # set (`big` bound beside unbound inputs) still reads as a root.
+def _walk_existence_sources(walk: _Walk) -> None:
+    """Filter-nested existence: a semijoin inside a derived FILTER concept
+    (`final_zips <- substring(zips ? zips in substring(p_cust_zip,1,5), 1,
+    2)`) needs its existence source built as a side-channel subselect, not
+    merged into the filter's row stream. `_upstream_filter` already dropped
+    the existence-only args from the filter's lineage; here each source is
+    walked under the filter node's label and wired with an `existence` edge to
+    the filter so it lands in its own group and renders as `... IN (SELECT src
+    FROM <cte>)`. The source is walked as written, but a stored set (`big`
+    bound beside unbound inputs) still reads as a root."""
+    environment, graph, edges, attrs = (
+        walk.environment,
+        walk.graph,
+        walk.edges,
+        walk.attrs,
+    )
     existence_walk = _Walk(
-        environment, graph, edges, attrs, datasources, materialized_roots
+        environment, graph, edges, attrs, walk.datasources, walk.materialized_roots
     )
     for nid in list(graph.nodes):
         fconcept = environment.concepts.get(attrs[nid].address)
@@ -2982,45 +3090,52 @@ def build_concept_graph(
                     graph, edges, src_nid, nid, EdgeKind.EXISTENCE, in_lineage=True
                 )
 
-    # Collapse pseudonym hubs to a single arm now: after every `_add_concept`
-    # call (so all hubs exist) but before the constraint/existence EDGE passes
-    # below, which must see the winning origin node exactly as substitution would
-    # have left it. Sinks anchor hub-sink remapping and protect demanded nodes
-    # from the losing-arm prune.
+
+def _sink_ids(
+    mandatory_list: list[BuildConcept],
+    conditions: list[BuildWhereClause],
+    staged_labels: dict[str, str],
+    walk: _Walk,
+) -> set[str]:
     sink_ids: set[str] = set()
     for c in mandatory_list:
         sid = walk.node_of(c)
-        if sid in graph:
+        if sid in walk.graph:
             sink_ids.add(sid)
     for clause in conditions:
         for cc in clause.concept_arguments:
-            resolved = _resolved(cc, environment)
+            resolved = _resolved(cc, walk.environment)
             sid = walk.node_of(
                 resolved, staged_labels.get(resolved.address, condition_label(""))
             )
-            if sid in graph:
+            if sid in walk.graph:
                 sink_ids.add(sid)
-    resolve_alternatives(
-        graph, edges, attrs, environment, datasource_addresses, sink_ids
-    )
-    _stamp_determining_key_roots(attrs, environment)
+    return sink_ids
 
-    # Classify how each atom uses its concept arguments. A row-argument
-    # gets joined into the consumer's row stream; an existence-argument
-    # is consumed via a side-channel subselect (IN/EXISTS) and must never
-    # be modeled as JOIN partner. We collect both sets so the constraint
-    # and existence edge passes below can flow strictly along the right
-    # channel for each address.
-    row_arg_addresses: set[str] = set()
-    existence_arg_addresses: set[str] = set()
-    existence_arg_pairs: list[tuple[str, str]] = []  # (existence_addr, row_addr)
-    beside_sets: set[str] = set()
-    gate_grains: dict[str, frozenset[str]] = defaultdict(frozenset)
-    gate_peers: dict[str, set[str]] = defaultdict(set)
+
+@dataclass
+class _AtomUses:
+    """How the WHERE's atoms use their concept arguments. A row argument is
+    joined into the consumer's row stream; an existence argument is consumed
+    via a side-channel subselect (IN/EXISTS) and is never a JOIN partner, so
+    the constraint and existence edge passes flow strictly along the right
+    channel for each address."""
+
+    row_args: set[str]
+    existence_args: set[str]
+    # (existence address, row address)
+    existence_pairs: list[tuple[str, str]]
+    beside_sets: set[str]
+    gate_grains: dict[str, frozenset[str]]
+    gate_peers: dict[str, set[str]]
+
+
+def _atom_uses(conditions: list[BuildWhereClause]) -> _AtomUses:
+    uses = _AtomUses(set(), set(), [], set(), defaultdict(frozenset), defaultdict(set))
     for clause in conditions:
         for atom in decompose_condition(clause.conditional):
             atom_row_addrs = [c.address for c in atom.row_arguments]
-            row_arg_addresses.update(atom_row_addrs)
+            uses.row_args.update(atom_row_addrs)
             if not any(atom.existence_arguments):
                 atom_grain = frozenset(
                     k
@@ -3029,19 +3144,36 @@ def build_concept_graph(
                     for k in c.grain.components
                 )
                 for address in atom_row_addrs:
-                    gate_grains[address] |= atom_grain
-                    gate_peers[address] |= set(atom_row_addrs) - {address}
+                    uses.gate_grains[address] |= atom_grain
+                    uses.gate_peers[address] |= set(atom_row_addrs) - {address}
             if any(atom.existence_arguments):
-                beside_sets.update(atom_row_addrs)
+                uses.beside_sets.update(atom_row_addrs)
             for arg_group in atom.existence_arguments or ():
-                existence_arg_addresses.update(ec.address for ec in arg_group)
-            existence_arg_pairs += _existence_row_pairs(atom, atom_row_addrs)
-    # Tag nodes that appear only as existence args (not as row args anywhere)
-    # so partition_roots can place them in their own scan buckets; they're
-    # side-channel subselect sources, not part of the main row stream
-    # (`b.order_number` from `a.order_number not in b.order_number`).
-    # An output, or a lineage input of another concept (`dx in x` with `dx <-
-    # x ? ...`), is read by the row stream too, so it is not existence-only.
+                uses.existence_args.update(ec.address for ec in arg_group)
+            uses.existence_pairs += _existence_row_pairs(atom, atom_row_addrs)
+    return uses
+
+
+def _mark_existence_only(
+    mandatory_list: list[BuildConcept],
+    uses: _AtomUses,
+    sink_ids: set[str],
+    walk: _Walk,
+) -> None:
+    """Tag nodes that appear only as existence args (not as row args
+    anywhere) so partition_roots can place them in their own scan buckets;
+    they're side-channel subselect sources, not part of the main row stream
+    (`b.order_number` from `a.order_number not in b.order_number`). An output,
+    or a lineage input of another concept (`dx in x` with `dx <- x ? ...`), is
+    read by the row stream too, so it is not existence-only.
+
+    Lineage-level existence sources: the filter-nested pass wired an
+    EXISTENCE edge from a derived membership's RHS (`auto f <- a in b`: b) to
+    its consumer, but b appears in no statement-WHERE atom, so the address
+    sweep can't see it. The graph itself carries the classification: an
+    address consumed ONLY through EXISTENCE edges and demanded by no sink
+    feeds side-channel subselects exclusively."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
     row_stream_reads = {c.address for c in mandatory_list} | {
         attrs[n].address
         for n in graph.nodes
@@ -3050,21 +3182,12 @@ def build_concept_graph(
             for succ in graph.successors(n)
         )
     }
-    existence_only_addresses = (
-        existence_arg_addresses - row_arg_addresses - row_stream_reads
-    )
+    existence_only_addresses = uses.existence_args - uses.row_args - row_stream_reads
     for n in graph.nodes:
         if attrs[n].address in existence_only_addresses:
             attrs[n].existence_only = True
-
-    # Lineage-level existence sources: the filter-nested pass above wired an
-    # EXISTENCE edge from a derived membership's RHS (`auto f <- a in b`: b)
-    # to its consumer, but b appears in no statement-WHERE atom, so the
-    # address sweep can't see it. The graph itself carries the classification:
-    # an address consumed ONLY through EXISTENCE edges and demanded by no sink
-    # feeds side-channel subselects exclusively.
     feeds_existence: set[str] = set()
-    row_demanded: set[str] = set(row_arg_addresses)
+    row_demanded: set[str] = set(uses.row_args)
     for n in graph.nodes:
         addr = attrs[n].address
         if n in sink_ids:
@@ -3077,23 +3200,22 @@ def build_concept_graph(
     for n in graph.nodes:
         if attrs[n].address in feeds_existence - row_demanded:
             attrs[n].existence_only = True
-    for n in graph.nodes:
-        if attrs[n].address in scan_filtered_roots:
-            attrs[n].scan_filtered = True
-        if attrs[n].address in coarse_rolled_roots:
-            attrs[n].coarse_rolled = True
 
-    # Group nodes by scope-and-phase. Condition-phase nodes are d1 by
-    # construction; the only d0 candidates live in the matching blank-phase
-    # scope. Constraint edges flow strictly from condition-phase ROW-ARG
-    # nodes to blank-phase row-shape barriers in the same scope; these
-    # are the only d1s that will JOIN into the d0's row stream. A condition
-    # concept that only ever appears as an existence-arg gets an explicit
-    # `existence` edge instead (below), so the dataflow distinction is
-    # carried in the graph rather than recovered later via heuristics.
-    # `then where` stage qualifiers collapse into the one condition phase here
-    # on purpose: the constraint is "filter inputs sit above the barrier",
-    # which every stage's gate owes the barrier alike.
+
+def _add_constraint_edges(
+    row_args: set[str], walk: _Walk
+) -> dict[tuple[str, bool], list[str]]:
+    """Group nodes by scope-and-phase. Condition-phase nodes are d1 by
+    construction; the only d0 candidates live in the matching blank-phase
+    scope. Constraint edges flow strictly from condition-phase ROW-ARG nodes
+    to blank-phase row-shape barriers in the same scope; these are the only
+    d1s that will JOIN into the d0's row stream. A condition concept that only
+    ever appears as an existence-arg gets an explicit `existence` edge instead,
+    so the dataflow distinction is carried in the graph rather than recovered
+    later via heuristics. `then where` stage qualifiers collapse into the one
+    condition phase here on purpose: the constraint is "filter inputs sit
+    above the barrier", which every stage's gate owes the barrier alike."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
     nodes_by_scope_phase: dict[tuple[str, bool], list[str]] = {}
     for n in graph.nodes:
         key = (attrs[n].scope, attrs[n].is_condition)
@@ -3107,8 +3229,7 @@ def build_concept_graph(
             if attrs[n].depth_label == DepthLabel.D0
         ]
         for src in condition_nodes:
-            src_address = attrs[src].address
-            if src_address not in row_arg_addresses:
+            if attrs[src].address not in row_args:
                 continue
             for dst in d0_blank_nodes:
                 if _constraint_crosses_rowset(attrs, src, dst):
@@ -3117,17 +3238,22 @@ def build_concept_graph(
                 # constraint ordering it would carry is implied by the lineage.
                 if not graph.has_edge(src, dst):
                     add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
+    return nodes_by_scope_phase
 
-    _constrain_aggregates_by_root_conditions(walk, row_arg_addresses)
 
-    # Existence edges: for each `... IN <subselect>` atom, the existence
-    # source must be built and topologically ordered before the host
-    # consumer, but its rows never JOIN into the host's row stream; the
-    # renderer reads them via a subselect against the source CTE. Mark
-    # this with a distinct edge kind so downstream passes (group-edge
-    # propagation, JOIN-key projection, strategy parent selection) can
-    # treat existence siblings as side-channel, not JOIN partners.
-    for existence_addr, row_addr in existence_arg_pairs:
+def _add_existence_edges(
+    existence_pairs: list[tuple[str, str]],
+    staged_labels: dict[str, str],
+    walk: _Walk,
+) -> None:
+    """For each `... IN <subselect>` atom, the existence source must be built
+    and topologically ordered before the host consumer, but its rows never
+    JOIN into the host's row stream; the renderer reads them via a subselect
+    against the source CTE. A distinct edge kind lets downstream passes
+    (group-edge propagation, JOIN-key projection, strategy parent selection)
+    treat existence siblings as side-channel, not JOIN partners."""
+    graph = walk.graph
+    for existence_addr, row_addr in existence_pairs:
         existence_nid = node_id(condition_label(""), existence_addr)
         # The row arg may be in either the blank or @condition phase
         # depending on whether it's also a SELECT output, or in a
@@ -3145,103 +3271,26 @@ def build_concept_graph(
                 and existence_nid != row_nid
                 and not graph.has_edge(existence_nid, row_nid)
             ):
-                add_edge(graph, edges, existence_nid, row_nid, EdgeKind.EXISTENCE)
+                add_edge(graph, walk.edges, existence_nid, row_nid, EdgeKind.EXISTENCE)
 
-    # Backfill: if a condition-phase node has no successor (no d0 barrier
-    # consumed it), wire a constraint from it to the matching blank-phase
-    # mandatory outputs so the condition has somewhere to land (a purely
-    # scalar SELECT over row-grain rows has no d0 to absorb the WHERE).
-    #
-    # Limits:
-    #   - skip ROOT-derivation condition nodes (in-scan attributes the
-    #     mandatory walk already produces);
-    #   - require the node's address to appear as a row argument (existence
-    #     args don't need row-stream consumers);
-    #   - skip nodes that already have an outgoing edge into the row stream
-    #     (one feeding only a membership subselect's set still needs a host).
+
+def _backfill_condition_edges(
+    mandatory_list: list[BuildConcept],
+    outer_condition_nodes: list[str],
+    uses: _AtomUses,
+    walk: _Walk,
+) -> None:
+    """Backfill: if a condition-phase node has no successor (no d0 barrier
+    consumed it), wire a constraint from it to the matching blank-phase
+    mandatory outputs so the condition has somewhere to land (a purely scalar
+    SELECT over row-grain rows has no d0 to absorb the WHERE)."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
     mandatory_blank_ids = dict.fromkeys(node_id("", c.address) for c in mandatory_list)
-    conditioned = _shown_filter_contents(mandatory_blank_ids, attrs, environment)
-    outer_condition_nodes = nodes_by_scope_phase.get(("", True), [])
-    eligible = [
-        src
-        for src in outer_condition_nodes
-        if attrs[src].derivation != Derivation.ROOT
-        and attrs[src].address in row_arg_addresses
-    ]
-    backfill = [
-        src
-        for src in eligible
-        if _reaches_only_sets(
-            graph, edges, attrs, src, mandatory_blank_ids, beside_sets
-        )
-    ]
-    # reaching a shown filter only through its condition's aggregate, the
-    # condition gates the filter's own rows
-    through_condition = {
-        src
-        for src in eligible
-        if src not in backfill
-        and not _barrier_at_gate_grain(graph, attrs, src, gate_grains)
-        and _reaches_only_sets(
-            graph,
-            edges,
-            attrs,
-            src,
-            mandatory_blank_ids,
-            beside_sets,
-            conditioned,
-        )
-    }
-    # an atom gates the filter's rows with all its values: a total beside one
-    # its condition reads goes with it (`Filters.gate_takes_its_total`)
-    held = {attrs[src].address for src in through_condition}
-    through_condition |= {
-        src
-        for src in eligible
-        if src not in backfill
-        and not attrs[src].grain_components - {ALL_ROWS_ADDRESS}
-        and gate_peers[attrs[src].address] & held
-        and _reaches_only_sets(
-            graph,
-            edges,
-            attrs,
-            src,
-            mandatory_blank_ids,
-            beside_sets,
-            conditioned,
-        )
-    }
-    backfill += sorted(through_condition)
-    # a window over the select's own groups, or beside a value read off them,
-    # numbers those, not rows
-    off_gate_keys = [
-        src
-        for src in eligible
-        if src not in backfill and _windows_off_gate_keys(graph, edges, attrs, src)
-    ]
-    if off_gate_keys and not any(
-        n in attrs and _groups_rows(graph, edges, attrs, n, environment)
-        for n in mandatory_blank_ids
-    ):
-        backfill += sorted(off_gate_keys)
-    # a constant is the same value on every row: the rowed outputs carry a
-    # condition its grain has no key for, which it would join on no key (`4`
-    # at `big, city` beside `min(height) by species`). Constrained by some of
-    # the condition's inputs and not others, it reads a partial gate, so it
-    # takes all of them or none.
-    unkeyed = {
-        dst
-        for dst in mandatory_blank_ids
-        if dst in graph.nodes
-        and attrs[dst].derivation == Derivation.CONSTANT
-        and any(
-            not attrs[src].grain_components - {ALL_ROWS_ADDRESS}
-            <= concept_attr_fd_closure(
-                attrs, attrs[dst].grain_components, include_empty_grain=False
-            )
-            for src in backfill
-        )
-    }
+    conditioned = _shown_filter_contents(mandatory_blank_ids, attrs, walk.environment)
+    backfill, through_condition = _backfill_sources(
+        outer_condition_nodes, mandatory_blank_ids, conditioned, uses, walk
+    )
+    unkeyed = _unkeyed_constants(mandatory_blank_ids, backfill, walk)
     for src in backfill:
         # a scalar output whose grain lacks a condition's key has nothing to
         # join it on, so the condition filters the scans its inputs come from
@@ -3267,19 +3316,128 @@ def build_concept_graph(
                 continue
             add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
 
-    # Stamp ROOT-leaf nodes with the datasources binding them, so
-    # `partition_roots` can relate two roots that share a physical row stream
-    # even when the demanded lineage graph never connects them (a fact FK
-    # column beside a fact property, each consumed only by its own rename).
+
+def _backfill_sources(
+    outer_condition_nodes: list[str],
+    mandatory_blank_ids: dict[str, None],
+    conditioned: Mapping[str, str],
+    uses: _AtomUses,
+    walk: _Walk,
+) -> tuple[list[str], set[str]]:
+    """The condition nodes to backfill, and those of them that reach a shown
+    filter only through its condition.
+
+    Limits:
+      - skip ROOT-derivation condition nodes (in-scan attributes the
+        mandatory walk already produces);
+      - require the node's address to appear as a row argument (existence
+        args don't need row-stream consumers);
+      - skip nodes that already have an outgoing edge into the row stream
+        (one feeding only a membership subselect's set still needs a host)."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    eligible = [
+        src
+        for src in outer_condition_nodes
+        if attrs[src].derivation != Derivation.ROOT
+        and attrs[src].address in uses.row_args
+    ]
+    backfill = [
+        src
+        for src in eligible
+        if _reaches_only_sets(
+            graph, edges, attrs, src, mandatory_blank_ids, uses.beside_sets
+        )
+    ]
+    # reaching a shown filter only through its condition's aggregate, the
+    # condition gates the filter's own rows
+    through_condition = {
+        src
+        for src in eligible
+        if src not in backfill
+        and not _barrier_at_gate_grain(graph, attrs, src, uses.gate_grains)
+        and _reaches_only_sets(
+            graph,
+            edges,
+            attrs,
+            src,
+            mandatory_blank_ids,
+            uses.beside_sets,
+            conditioned,
+        )
+    }
+    # an atom gates the filter's rows with all its values: a total beside one
+    # its condition reads goes with it (`Filters.gate_takes_its_total`)
+    held = {attrs[src].address for src in through_condition}
+    through_condition |= {
+        src
+        for src in eligible
+        if src not in backfill
+        and not attrs[src].grain_components - {ALL_ROWS_ADDRESS}
+        and uses.gate_peers[attrs[src].address] & held
+        and _reaches_only_sets(
+            graph,
+            edges,
+            attrs,
+            src,
+            mandatory_blank_ids,
+            uses.beside_sets,
+            conditioned,
+        )
+    }
+    backfill += sorted(through_condition)
+    # a window over the select's own groups, or beside a value read off them,
+    # numbers those, not rows
+    off_gate_keys = [
+        src
+        for src in eligible
+        if src not in backfill and _windows_off_gate_keys(graph, edges, attrs, src)
+    ]
+    if off_gate_keys and not any(
+        n in attrs and _groups_rows(graph, edges, attrs, n, walk.environment)
+        for n in mandatory_blank_ids
+    ):
+        backfill += sorted(off_gate_keys)
+    return backfill, through_condition
+
+
+def _unkeyed_constants(
+    mandatory_blank_ids: dict[str, None], backfill: list[str], walk: _Walk
+) -> set[str]:
+    """A constant is the same value on every row: the rowed outputs carry a
+    condition its grain has no key for, which it would join on no key (`4` at
+    `big, city` beside `min(height) by species`). Constrained by some of the
+    condition's inputs and not others, it reads a partial gate, so it takes
+    all of them or none."""
+    attrs = walk.attrs
+    return {
+        dst
+        for dst in mandatory_blank_ids
+        if dst in walk.graph.nodes
+        and attrs[dst].derivation == Derivation.CONSTANT
+        and any(
+            not attrs[src].grain_components - {ALL_ROWS_ADDRESS}
+            <= concept_attr_fd_closure(
+                attrs, attrs[dst].grain_components, include_empty_grain=False
+            )
+            for src in backfill
+        )
+    }
+
+
+def _stamp_datasource_bindings(walk: _Walk) -> None:
+    """Stamp ROOT-leaf nodes with the datasources binding them, so
+    `partition_roots` can relate two roots that share a physical row stream
+    even when the demanded lineage graph never connects them (a fact FK
+    column beside a fact property, each consumed only by its own rename)."""
     binding_map: dict[str, set[str]] = defaultdict(set)
     columns: dict[str, frozenset[str]] = {}
-    for ds in datasources:
+    for ds in walk.datasources:
         columns[ds.identifier] = frozenset(o.address for o in ds.output_concepts)
         for out in ds.output_concepts:
             binding_map[out.address].add(ds.identifier)
-    for n in graph.nodes:
-        node_attrs = attrs[n]
-        bound_concept = environment.concepts.get(node_attrs.address)
+    for n in walk.graph.nodes:
+        node_attrs = walk.attrs[n]
+        bound_concept = walk.environment.concepts.get(node_attrs.address)
         if bound_concept is not None and bound_concept.lineage is not None:
             continue
         bindings = set(binding_map.get(node_attrs.address, set()))
@@ -3290,4 +3448,3 @@ def build_concept_graph(
             node_attrs.datasource_columns = frozenset().union(
                 *(columns[b] for b in bindings)
             )
-    return graph, attrs, edges
