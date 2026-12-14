@@ -173,6 +173,21 @@ def test_bad_flags_do_not_report_as_a_script_error(capsys):
     assert ERROR_PREFIX not in capsys.readouterr().err
 
 
+def exits_with_a_message() -> list[dict]:
+    raise SystemExit("needs a city")
+
+
+def test_a_source_exiting_with_a_message_reports_a_script_error(capsys):
+    assert run(exits_with_a_message, argv=[]) == SCRIPT_ERROR_EXIT_CODE
+    line = next(
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith(ERROR_PREFIX)
+    )
+    detail = json.loads(line[len(ERROR_PREFIX) :])
+    assert (detail["type"], detail["message"]) == ("SystemExit", "needs a city")
+
+
 def test_source_decorator_keeps_the_function_callable(out: Path):
     decorated = source(rows)
     assert decorated() == ROWS
