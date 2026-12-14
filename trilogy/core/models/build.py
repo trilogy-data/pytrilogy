@@ -5617,7 +5617,12 @@ class Factory:
             non_partial_for=(
                 factory.build(base.non_partial_for) if base.non_partial_for else None
             ),
-            column_level_partial_addresses=set(base.column_level_partial_addresses),
+            column_level_partial_addresses=set(base.column_level_partial_addresses)
+            | {
+                c.concept.address
+                for c in columns
+                if c.origin_concept_address in factory.scoped_partial_sources
+            },
         )
         if use_cache:
             self.datasource_build_cache[ds_key] = rval
