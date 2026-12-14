@@ -22,8 +22,7 @@ removes a CTE, so it can happen only finitely often and drive no cycle.
 from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
-from trilogy.core.enums import BooleanOperator
-from trilogy.core.models.build import BuildConditional
+from trilogy.core.models.build import and_atoms
 from trilogy.core.models.execute import CTE, UnionCTE
 
 AtomRemover = Callable[[CTE, Any], bool]
@@ -50,16 +49,6 @@ def register_remover(
         return removes
 
     return register
-
-
-def and_atoms(condition: object) -> list:
-    """Every AND-ed atom, a bare boolean concept included, which
-    ``decompose_condition`` keeps bundled with its siblings."""
-    if isinstance(condition, BuildConditional) and (
-        condition.operator == BooleanOperator.AND
-    ):
-        return and_atoms(condition.left) + and_atoms(condition.right)
-    return [condition]
 
 
 def removable(cte: CTE, atom: Any, phases: Collection[str] | None = None) -> str | None:

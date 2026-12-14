@@ -410,7 +410,7 @@ _EMPTY_ADDRS: frozenset[str] = frozenset()
 
 def find_nullable_concepts(
     source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
-    datasources: list[BuildDatasource | QueryDatasource],
+    datasources: Sequence[BuildDatasource | QueryDatasource],
     joins: list[SourceJoin | UnnestJoin],
 ) -> list[str]:
     """Give a set of datasources and joins, find the concepts

@@ -2,7 +2,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from trilogy.core.enums import (
-    BooleanOperator,
     Derivation,
     JoinType,
     SetOperator,
@@ -15,6 +14,7 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildParenthetical,
     BuildWindowItem,
+    and_atoms,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -24,7 +24,6 @@ from trilogy.core.models.execute import (
     UnionCTE,
 )
 from trilogy.core.optimizations.atom_contract import (
-    and_atoms,
     register_remover,
     removable,
 )
@@ -1073,13 +1072,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     # an atom sourced entirely from parent CTEs and covered by every parent
     # that exposes its concepts is redundant.
     existence_set = set(existence_only) | _set_feeders(cte)
-    if (
-        isinstance(condition, BuildConditional)
-        and condition.operator == BooleanOperator.AND
-    ):
-        atoms = condition.decompose()
-    else:
-        atoms = [condition]
+    atoms = and_atoms(condition)
     surviving: list = []
     for atom in atoms:
         if not (

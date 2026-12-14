@@ -151,7 +151,7 @@ def calculate_effective_parent_grain(
 
 def check_if_group_required(
     downstream_concepts: list[BuildConcept],
-    parents: list[QueryDatasource | BuildDatasource],
+    parents: Sequence[QueryDatasource | BuildDatasource],
     environment: BuildEnvironment,
     depth: int = 0,
 ) -> GroupRequiredResponse:
