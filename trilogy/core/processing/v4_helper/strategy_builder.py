@@ -2635,10 +2635,16 @@ def _at_or_above(
 ) -> bool:
     """A value the window's grain determines rides through its group:
     `max(height) by tree_form` beside a window over `species` is one value
-    per species, though `tree_form` is no component of that grain."""
+    per species, though `tree_form` is no component of that grain. So does
+    the column itself where the grain fixes it, the test FINAL elects a
+    passthrough on (`_fold_descendant_contributors`): a rowset key carrying a
+    grain of its own (`r.tag` at `r.tag, r.v2`) under a window over its
+    partner's rows."""
     components = concept.grain.components
-    return components <= grain or build_fd_determines_all(
-        environment, grain, components
+    return (
+        components <= grain
+        or build_fd_determines_all(environment, grain, components)
+        or build_fd_determines_all(environment, grain, {concept.address})
     )
 
 
