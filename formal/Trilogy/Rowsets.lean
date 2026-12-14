@@ -1182,5 +1182,16 @@ theorem grain_fixed_column_read_off_group :
         tTagId.map fun b => (a, col 1 b)).length = 6 := by
   decide
 
+/-- `union join r.tag = t.tag`, both sides holding the tags `x` and `y`.
+`where t.tag is null` tests whether a joined row has `t`: none lacks it, so no
+row passes. Tested on `t`'s own rows first, where every row has `t`, the WHERE
+emptied `t` and the full join padded both rows of `r` back (57714). -/
+def rTwoTags : List Row := [[some 1], [some 2]]
+
+theorem presence_probe_tests_joined_rows :
+    ((fullJoin 0 0 rTwoTags rTwoTags).filter (·.2.isNone)).length = 0 ∧
+      (fullJoin 0 0 rTwoTags (rTwoTags.filter fun _ => false)).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy

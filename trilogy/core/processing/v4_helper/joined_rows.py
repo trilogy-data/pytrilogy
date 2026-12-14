@@ -92,12 +92,11 @@ def _needs_joined_rows(
 ) -> bool:
     """An aggregate over rows of two joined rowsets, or of one under a WHERE
     reading another (`sum(r.v1) by *` under `t.w0 is null`): its rows exist
-    only on the join. A group keyed by another rowset's column reads that
-    rowset's rows too (`count(r.city) by t.species` counts 0 on a species
-    `r` pads). Without one, each side filters its own rows."""
-    read = (
-        bucket.populations | environment.rowsets_of(bucket.grain_components)
-    ) & frozenset(boundaries)
+    only on the join. A group keyed by another rowset's column, or by a join
+    key, reads that rowset's rows too (`count(r.city) by t.species` counts 0
+    on a species `r` pads). Without one, each side filters its own rows."""
+    keys = _with_mates(bucket.grain_components, environment.scoped_join_relations())
+    read = (bucket.populations | environment.rowsets_of(keys)) & frozenset(boundaries)
     return bucket.derivation != Derivation.WINDOW and (
         len(read) >= 2 or bool(filtering - read)
     )

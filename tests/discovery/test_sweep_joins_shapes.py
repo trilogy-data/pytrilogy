@@ -133,7 +133,10 @@ key test beside an atom holding on NULL forces no side present: narrowed
 INNER, the row of `t` alone was lost. A group keyed across both rowsets
 holds the shown rowset columns its grain fixes through a join key
 (`grain_fixed_column_read_off_group`): read off their own rowset and paired
-on the rest of the grain, every tag met every tree.
+on the rest of the grain, every tag met every tree. A group keyed by a join
+key reads both sides' rows, so a presence probe beside it tests the joined
+rows: placed on the side's own aggregate, it emptied that side and the other
+came back padded.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1382,6 +1385,22 @@ CASES += [
         "select r.v0, r.tag, t.tree_id, max(t.w0) by r.v0 as p0, sum(r.v0) as p1 "
         "equal join r.tag = t.tag;",
         [(1, "x", "a1", 1, 4), (1, "x", "a3", 1, 4), (1, "y", "b1", 1, 2)],
+    ),
+    # 57714: a presence probe beside an aggregate keyed by the joined key
+    # tests the joined rows, not the side's own
+    (
+        "with r as select tag, max(height) as v0;\n"
+        "with t as select tag, city, sum(height) as w0;\n"
+        "select r.tag, t.city, sum(t.w0) as p0 union join r.tag = t.tag "
+        "where t.tag is null;",
+        [],
+    ),
+    (
+        "with r as select tag, max(height) as v0;\n"
+        "with t as select tag, city, sum(height) as w0 where tag = 'x';\n"
+        "select r.tag, t.city, count(t.w0) as p0 union join r.tag = t.tag "
+        "where t.tag is null;",
+        [("y", None, 0)],
     ),
 ]
 
