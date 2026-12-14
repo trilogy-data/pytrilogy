@@ -1,5 +1,5 @@
 query_id = "29"
-gen_length = 6163
+gen_length = 5927
 preql_size = 1692
 comp_size = 1350
 generated_sql = """
@@ -12,7 +12,6 @@ SELECT
     \"store_sales_store_returns\".\"SR_TICKET_NUMBER\" as \"store_sales__returned_ticket\",
     \"store_sales_store_sales\".\"SS_CUSTOMER_SK\" as \"store_sales_customer_sk\",
     \"store_sales_store_sales\".\"SS_QUANTITY\" as \"store_sales_quantity\",
-    \"store_sales_store_sales\".\"SS_STORE_SK\" as \"store_sales_store_sk\",
     \"store_sales_store_store\".\"S_STORE_ID\" as \"store_sales_store_id\",
     \"store_sales_store_store\".\"S_STORE_NAME\" as \"store_sales_store_name\"
 FROM
@@ -41,8 +40,7 @@ GROUP BY
     3,
     4,
     5,
-    6,
-    \"vacuous\".\"store_sales_store_sk\"),
+    6),
 concerned as MATERIALIZED (
 SELECT
     \"vacuous\".\"store_sales_customer_sk\" as \"catalog_customer_item_cat_customer_sk\",
@@ -104,17 +102,7 @@ SELECT
     \"macho\".\"_per_pair_item_id\" as \"_per_pair_item_id\"
 FROM
     \"young\"
-    INNER JOIN \"macho\" on \"young\".\"_per_pair_store_name\" is not distinct from \"macho\".\"store_sales_store_name\" AND \"young\".\"_per_pair_store_text_id\" is not distinct from \"macho\".\"store_sales_store_id\" AND \"young\".\"store_sales_customer_sk\" = \"macho\".\"store_sales_customer_sk\" AND \"young\".\"store_sales_item_sk\" = \"macho\".\"_per_pair_item_sk\"
-GROUP BY
-    1,
-    2,
-    3,
-    4,
-    5,
-    6,
-    7,
-    \"young\".\"_per_pair_customer_sk\",
-    \"macho\".\"_per_pair_item_sk\")
+    INNER JOIN \"macho\" on \"young\".\"_per_pair_store_name\" is not distinct from \"macho\".\"store_sales_store_name\" AND \"young\".\"_per_pair_store_text_id\" is not distinct from \"macho\".\"store_sales_store_id\" AND \"young\".\"store_sales_customer_sk\" = \"macho\".\"store_sales_customer_sk\" AND \"young\".\"store_sales_item_sk\" = \"macho\".\"_per_pair_item_sk\")
 SELECT
     \"kaput\".\"_per_pair_item_id\" as \"store_sales_item_name\",
     \"kaput\".\"_per_pair_item_desc\" as \"store_sales_item_desc\",

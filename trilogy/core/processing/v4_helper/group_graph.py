@@ -934,6 +934,8 @@ def _consumer_required_input_grain(
     # filter's per-row CASE at a merge that lacks the aggregate arg). Drop it.
     grain: set[str] = set(attrs[gid].grain_components) - set(attrs[gid].primary_members)
     row_preds = row_parents(group_graph, group_edges, gid)
+    if _over_grouped_rows(attrs, gid, row_preds):
+        grain = set()
     filtered = sum(attrs[p].derivation == Derivation.FILTER for p in row_preds)
     for pred in row_preds:
         # beside paired facts, a row derivation on its own slice joins the
@@ -982,6 +984,24 @@ def _consumer_required_input_grain(
             # filtered row streams (`Rows.coarse_pair_squares`)
             grain |= attrs[gid].aggregate_input_grain
     return pairing_keys(grain)
+
+
+def _over_grouped_rows(
+    attrs: dict[str, GroupAttrs], gid: str, row_preds: Iterable[str]
+) -> bool:
+    """A BASIC whose every input a grouping parent outputs is computed on that
+    parent's rows: its own grain (`store.sk` of `store.id as sid`) is no key
+    of them (`sid` over an aggregate grouped by `store.id`)."""
+    if attrs[gid].derivation != Derivation.BASIC:
+        return False
+    grouped = set().union(
+        *(
+            attrs[p].output_concepts
+            for p in row_preds
+            if attrs[p].derivation in GROUPING_DERIVATIONS
+        )
+    )
+    return bool(grouped) and set(attrs[gid].input_concepts) <= grouped
 
 
 # Consumers that JOIN their row parents (vs. stack/expand them). Only these need
