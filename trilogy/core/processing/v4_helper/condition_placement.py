@@ -1454,7 +1454,11 @@ def _over_aggregates_by_span(
 ) -> bool:
     """Every input is an aggregate keyed on a region domain's spans: a value
     per member of the region, 0 on the member no fact row references."""
-    spans = [bucket.extent_spans for bucket in buckets.values() if bucket.extent_spans]
+    spans = [
+        keyspace.entities_of(bucket.extent_spans)
+        for bucket in buckets.values()
+        if bucket.extent_spans
+    ]
     if not spans or not row_inputs:
         return False
     for address in row_inputs:

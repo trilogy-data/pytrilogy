@@ -898,6 +898,7 @@ def build_keyspace(
             keys_by_address=keys_by_address,
             witnessed=witnessed,
             unread_spans=unread,
+            canonical=canonical,
         )
     requested_roots = frozenset(
         canonical.get(a.address, a.address)
@@ -1031,6 +1032,7 @@ def build_keyspace(
         value_null_spans=_value_null_spans(scope.datasources, canonical)
         & spans_in_play(regions),
         axis_arms=axis_arms,
+        canonical=canonical,
     )
 
 

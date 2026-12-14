@@ -118,6 +118,9 @@ class Keyspace:
     # per merged attribute (`union join a.year = b.year`, `merge`), the key
     # each arm reaches it through: one value on whichever arm a row is of
     axis_arms: tuple[frozenset[str], ...] = ()
+    # name -> the entity name `present`, `reach` and `keys_of` spell it by;
+    # `spans` keep the binding's own spelling
+    canonical: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
     # (address, region, id(environment)) -> `extent_ownership.null_on_padding`
     padding_nulls: dict[tuple[str, Region, int], bool] = field(
         default_factory=dict, compare=False, repr=False
@@ -244,6 +247,9 @@ class Keyspace:
     def keys_of(self, address: str) -> frozenset[str]:
         return self.keys_by_address.get(address, frozenset())
 
+    def entities_of(self, addresses: Iterable[str]) -> frozenset[str]:
+        return frozenset(self.canonical.get(a, a) for a in addresses)
+
     def carried_on(self, address: str, region: Region) -> bool:
         """Does an extension row of ``region`` hold a value for ``address``: it
         is keyed on what a lookup from the region's spans reaches. An entity
@@ -260,7 +266,7 @@ class Keyspace:
             return False
         return any(
             other is not region
-            and other.spans & (arms - region.reach)
+            and self.entities_of(other.spans) & (arms - region.reach)
             and keys <= other.reach
             for arms in self.axis_arms
             if arms & region.reach
