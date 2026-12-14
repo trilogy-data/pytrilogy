@@ -1936,6 +1936,19 @@ class QueryDatasource:
                 self.nullable_concepts + inferred, "address"
             )
 
+    def _read_from_parents(self) -> list[BuildConcept]:
+        """Outputs a parent already holds: grouped here only as keys, so a
+        COUNT among them is the parent's, padded where a join here missed."""
+        return [
+            c
+            for c in self.output_concepts
+            if any(
+                isinstance(source, QueryDatasource)
+                and any(o.address == c.address for o in source.output_concepts)
+                for source in self.source_map.get(c.address, ())
+            )
+        ]
+
     def __post_init__(self) -> None:
         if self.set_operator is SetOperator.UNION_ALL:
             self.datasources = sorted(self.datasources, key=lambda ds: ds.identifier)
@@ -1962,19 +1975,6 @@ class QueryDatasource:
             ),
             self.region_zero_filled | self.zero_filled,
         )
-
-    def _read_from_parents(self) -> list[BuildConcept]:
-        """Outputs a parent already holds: grouped here only as keys, so a
-        COUNT among them is the parent's, padded where a join here missed."""
-        return [
-            c
-            for c in self.output_concepts
-            if any(
-                isinstance(source, QueryDatasource)
-                and any(o.address == c.address for o in source.output_concepts)
-                for source in self.source_map.get(c.address, ())
-            )
-        ]
         if CONFIG.validate_missing:
             all_concepts = self.input_concepts + self.output_concepts
             mapped_canonical = {
