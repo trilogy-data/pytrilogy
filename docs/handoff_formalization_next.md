@@ -1118,12 +1118,23 @@ question of whether the inner select alone is right: run it bare.
     and the `padded` argument of `_aggregate_axis_members` (shape tests
     97-100, 107). Remove a rule on an argument or a witness query, not on
     a sweep alone.
-  - The sweep's generator is narrow. 6,000 template-built joins outside it
-    (unpartitioned `row_number`, filtered-key columns, `having` rowsets)
-    against main: 1,305 runs fewer joins, 98 newly answered, 24 (12
-    queries) more joins, 2 (one query) newly unrenderable, 238 with other
-    rows and no oracle to judge them (main is wrong on the one worked by
-    hand). Open: those 12 and the one raise; an oracle for these shapes.
+  - The sweep's generator is narrow. `local_scripts/fuzzer/scoped_joins.py`
+    builds joins outside it (unpartitioned `row_number`, filtered-key
+    columns, `having` rowsets) and compares the tree with a base commit; it
+    has no oracle. 6,000 of them against main at 0.3.578: 1,309 runs fewer
+    joins, 98 newly answered, none newly failing, 24 (12 queries) more
+    joins, 253 with other rows.
+    - Fixed from it: a window's pre-grouping (`_at_or_above`) dropped a
+      column FINAL had routed through the window on the grain's FD closure;
+      both now use that test.
+    - Open: the 12 costlier queries (nine cost the same on the first host
+      commit; two come from `_held_off_joined_rows` holding columns on each
+      of several windows, where narrowing it to a sole window cost about 30
+      other queries a join).
+    - Open: the rows that differ. Two worked by hand: main kept a row its
+      own WHERE rejects (the tree is right); both wrong under an
+      unpartitioned `row_number`. Some are `row_number` tie order. These
+      shapes want an oracle.
   - Older notes (0.3.574/0.3.575), largest first:
     - A NULL-holding WHERE on the superset side's columns under `subset`
       beside a keyed barrier (812, 61748): 0.3.574 holds it past `by *`
