@@ -10,6 +10,7 @@ column carries NULL as a VALUE, so that rejoin has to pair null-safely; a plain
 import pytest
 
 from trilogy import Dialects, Environment
+from trilogy.core.models.build import concepts_to_build_grain_concepts
 
 MODEL = """
 key item_sk int;
@@ -613,3 +614,17 @@ def test_unsold_item_counts_no_lines(query):
     # over its solid readers, and nothing is FULL
     sql = executor.generate_sql(query)[-1]
     assert "FULL JOIN" not in sql, sql
+
+
+def test_a_renamed_key_is_not_determined_by_its_own_spelling():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(
+        UNSOLD_MODEL
+        + "rowset s <- select order_number as o, item_sk as k, item_desc as d;"
+    )
+    env = executor.environment.materialize_for_select()
+    selected = ["local._s_o", "local._s_k", "local._s_d"]
+    assert concepts_to_build_grain_concepts(selected, env) == {
+        "local._s_o",
+        "local._s_k",
+    }

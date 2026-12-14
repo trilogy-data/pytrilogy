@@ -242,6 +242,7 @@ def test_optimizer_steps_diff_each_phase_against_the_last():
 # planner fields a serializer leaves out on purpose
 _UNTRACED = {
     "SpanScope.keyspace": "the plan's keyspace step records it",
+    "Keyspace.canonical": "the environment's value roots; the traced keys are spelled by them",
     "MergeNode.environment": "planner context, not plan state",
     "MergeNode.depth": "planner context, not plan state",
     "QueryDatasource.source_map": "per-column routing; the tree's joins show it",

@@ -453,7 +453,7 @@ def test_rowset_witness_spells_the_body_padding_by_the_handle(monkeypatch):
     seen = _spied(monkeypatch, UNSOLD_MODEL, ROWSET_QUERY)
     outer = next(k for k in seen if "s.d" in k.outputs)
     assert outer.in_play_spans == frozenset({"s.sk"})
-    assert outer.witnessed == {"local.item_sk": "s.sk", "local._s_sk": "s.sk"}
+    assert outer.witnessed == {"local.item_sk": "s.sk"}
 
 
 def test_key_no_handle_spells_is_spelled_by_what_carries_it(monkeypatch):
@@ -482,7 +482,6 @@ def test_rowset_over_a_rowset_is_a_region_of_the_reader(monkeypatch):
         "t.sk": "s.sk2",
         "local._s_sk2": "s.sk2",
         "local.item_sk": "s.sk2",
-        "local._t_sk": "s.sk2",
     }
 
 
@@ -700,10 +699,10 @@ def test_emptied_completion_demands_nothing(monkeypatch):
 
 
 def test_entity_is_spelled_the_same_with_and_without_a_license(monkeypatch):
-    """`customer_id as c2` earlier in the session makes `c2` the canonical
-    spelling. Healing the last `~` must not change that: the plan keyspace
-    (no license left) and heal's (as authored) key `undelivered_customer`
-    alike."""
+    """`customer_id as c2` earlier in the session adds a spelling of the
+    customer, which stays `customer_id`'s: healing the last `~` must not change
+    that, so the plan keyspace (no license left) and heal's (as authored) key
+    `undelivered_customer` alike."""
     healed, planned = Spy(build_keyspace), Spy(build_keyspace)
     monkeypatch.setattr(partial_bridging, "build_keyspace", healed)
     monkeypatch.setattr(rowset_witness, "build_keyspace", planned)
@@ -715,7 +714,7 @@ def test_entity_is_spelled_the_same_with_and_without_a_license(monkeypatch):
     executor.generate_sql("select undelivered_customer;")
     assert _extensions(planned.seen[0]) == []
     spelled = healed.seen[0].keys_by_address["local.undelivered_customer"]
-    assert spelled == frozenset({"local.c2"})
+    assert spelled == frozenset({"local.customer_id"})
     assert planned.seen[0].keys_by_address["local.undelivered_customer"] == spelled
 
 

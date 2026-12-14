@@ -76,6 +76,17 @@ def twin_rows(derived: Executor, materialized: Executor, query: str) -> list[tup
 CTE_NAME = re.compile(r"^(\w+) as (?:MATERIALIZED )?\(", re.MULTILINE)
 
 
+def plan_shape(sql: str) -> str:
+    """`sql` with its CTEs renamed in order of definition: CTE names come
+    from a per-environment counter, not from the plan."""
+    names = {n: f"cte_{i}" for i, n in enumerate(dict.fromkeys(CTE_NAME.findall(sql)))}
+    if not names:
+        return sql
+    return re.sub(
+        r"\b(" + "|".join(map(re.escape, names)) + r")\b", lambda m: names[m[1]], sql
+    )
+
+
 def cte_rows(executor: Executor, sql: str, name: str) -> int:
     head = sql[: sql.rindex("\nSELECT")]
     return executor.execute_raw_sql(f"{head}\nSELECT count(*) FROM {name}").fetchone()[

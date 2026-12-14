@@ -2167,9 +2167,7 @@ class QueryDatasource:
             # identity: dropping it reverts EXCEPT/INTERSECT to UNION_ALL,
             # re-sorting arms and renaming the merged source (#1078)
             set_operator=self.set_operator,
-            partial_concepts=unique(
-                self.partial_concepts + other.partial_concepts, "address"
-            ),
+            partial_concepts=_merged_partials(self, other),
             rollup_concepts=unique(
                 self.rollup_concepts + other.rollup_concepts, "address"
             ),
@@ -2749,6 +2747,23 @@ class UnionCTE:
                     self.internal_ctes[self_by_name[other_cte.name]] + other_cte
                 )
         return self
+
+
+def _merged_partials(
+    left: QueryDatasource, right: QueryDatasource
+) -> list[BuildConcept]:
+    """One set of rows: a concept either side holds in full is full."""
+    full = {
+        c.address
+        for side in (left, right)
+        for c in side.output_concepts
+        if c.address not in {p.address for p in side.partial_concepts}
+    }
+    return [
+        c
+        for c in unique(left.partial_concepts + right.partial_concepts, "address")
+        if c.address not in full
+    ]
 
 
 def _null_extended_sides(join: SourceJoin) -> list[str]:
