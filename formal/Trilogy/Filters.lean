@@ -1674,4 +1674,18 @@ theorem gate_row_pads_no_total :
     gate = true ∧ (if gate then total.toList else []) = [] := by
   decide
 
+/-- `species ? sum(height) by species != 2` beside a filter collapsed to the
+species grain, the sum re-summed from `(city, species)` partials in the same
+group. The filter reads only the group's own sum, so it is one value per
+species: taking the MAX of it over the group's rows changes nothing, and
+written as one it nested the re-sum inside the MAX (joins 75995). Partials are
+`(species, h)`. -/
+theorem filter_over_group_sum_is_per_group :
+    let parts : List (Nat × Nat) := [(0, 3), (0, 7), (1, 5), (2, 2)]
+    let sumOf (s : Nat) := ((parts.filter (·.1 == s)).map (·.2)).sum
+    let v0 (s : Nat) : Option Nat := filt (fun _ => sumOf s != 2) (fun _ => s) ()
+    ((parts.filter (·.1 == 0)).map fun _ => v0 0).eraseDups = [some 0] ∧
+      v0 2 = none := by
+  decide
+
 end Trilogy.Filters

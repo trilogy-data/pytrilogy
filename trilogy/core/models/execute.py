@@ -275,10 +275,19 @@ def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
 
 def collapsed_filters(cte: CTE) -> frozenset[str]:
     """The filters a grouping CTE renders (an output, or an argument of one
-    it computes) that collapse at its grain (`collapses_at`)."""
+    it computes) that collapse at its grain (`collapses_at`). An aggregate
+    it evaluates (or re-sums) is one value per group, like a grain key: a
+    predicate reading only those needs no collapse, and wrapped in one it
+    nests the aggregate inside the MAX."""
     if not cte.group_to_grain:
         return frozenset()
     grain = set(cte.grain.components)
+    grain |= {c.address for c in cte.rollup_concepts}
+    grain |= {
+        c.address
+        for c in cte.output_columns
+        if c.derivation == Derivation.AGGREGATE and not cte.source_map.get(c.address)
+    }
     found: set[str] = set()
     seen: set[str] = set()
     stack = list(cte.output_columns)
