@@ -165,26 +165,27 @@ def base_join_to_join(
     """Bind a datasource-level join onto the CTEs built for its datasources."""
     if isinstance(base_join, UnnestJoin):
         return base_join
+    return base_join.bound_keys().bind(partial(_datasource_cte, ctes))
 
-    def get_datasource_cte(
-        datasource: BuildDatasource | QueryDatasource,
-    ) -> CTE | UnionCTE:
-        eligible = set()
-        for cte in ctes:
-            if cte.source.identifier == datasource.identifier:
+
+def _datasource_cte(
+    ctes: list[CTE | UnionCTE], datasource: BuildDatasource | QueryDatasource
+) -> CTE | UnionCTE:
+    """The CTE built for `datasource`, or for a source based on it."""
+    eligible = set()
+    for cte in ctes:
+        if cte.source.identifier == datasource.identifier:
+            return cte
+        eligible.add(cte.source.identifier)
+    for cte in ctes:
+        base = cte.source.base_datasource
+        if base is not None:
+            if base.identifier == datasource.identifier:
                 return cte
-            eligible.add(cte.source.identifier)
-        for cte in ctes:
-            base = cte.source.base_datasource
-            if base is not None:
-                if base.identifier == datasource.identifier:
-                    return cte
-                eligible.add(base.identifier)
-        raise ValueError(
-            f"Could not find CTE for datasource {datasource.identifier}; have {eligible}"
-        )
-
-    return base_join.bound_keys().bind(get_datasource_cte)
+            eligible.add(base.identifier)
+    raise ValueError(
+        f"Could not find CTE for datasource {datasource.identifier}; have {eligible}"
+    )
 
 
 def _pseudonym_closure(address: str, ctes: list[CTE | UnionCTE]) -> set[str]:
@@ -1680,9 +1681,6 @@ def _process_chart_layer(
         if binding.title is not None:
             field_titles[safe] = binding.title
 
-    def _single(role: str) -> str | None:
-        return role_map.get(role)
-
     x_field = role_map.get("x_axis")
     y_field = role_map.get("y_axis")
     return ProcessedChartLayer(
@@ -1692,13 +1690,13 @@ def _process_chart_layer(
         field_titles=field_titles,
         x_fields=[x_field] if x_field else [],
         y_fields=[y_field] if y_field else [],
-        color_field=_single("color"),
-        size_field=_single("size"),
-        group_field=_single("group"),
-        x_trellis_field=_single("x_trellis"),
-        y_trellis_field=_single("y_trellis"),
-        geo_field=_single("geo"),
-        annotation_field=_single("annotation"),
+        color_field=role_map.get("color"),
+        size_field=role_map.get("size"),
+        group_field=role_map.get("group"),
+        x_trellis_field=role_map.get("x_trellis"),
+        y_trellis_field=role_map.get("y_trellis"),
+        geo_field=role_map.get("geo"),
+        annotation_field=role_map.get("annotation"),
     )
 
 

@@ -5472,6 +5472,20 @@ def _renders_rename_of_member(concept: BuildConcept, domain: GroupAttrs) -> bool
     )
 
 
+def _exposed_outputs(
+    gid: str,
+    rendered: dict[str, frozenset[str]],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    complete_only: bool,
+) -> set[str]:
+    """What a group renders; with `complete_only`, less its declared partials."""
+    outputs = set(rendered[gid])
+    if complete_only:
+        return outputs - declared_partial(attrs[gid], environment)
+    return outputs
+
+
 def _add_partial_completion_contributors(
     groups: Sequence[str],
     per_group: dict[str, list[BuildConcept]],
@@ -5505,13 +5519,6 @@ def _add_partial_completion_contributors(
     if not environment.scoped_join_key_groups:
         return
     chosen = set(per_group)
-
-    def _complete_outputs(gid: str) -> set[str]:
-        return set(rendered[gid]) - declared_partial(attrs[gid], environment)
-
-    def _outputs(gid: str) -> set[str]:
-        return set(rendered[gid])
-
     covered: set[str] = set()
     covered_partial: set[str] = set()
     for gid, concepts in per_group.items():
@@ -5530,10 +5537,10 @@ def _add_partial_completion_contributors(
         # subset anchor must expose it COMPLETE: a partial carrier can't clear
         # the demanded member's own partial.
         if relation & covered & coalescing:
-            expose = _outputs
+            complete_only = False
             triggers = relation & covered
         elif relation & covered_partial:
-            expose = _complete_outputs
+            complete_only = True
             triggers = relation & covered_partial
         else:
             continue
@@ -5544,19 +5551,25 @@ def _add_partial_completion_contributors(
         }
         exposed: set[str] = set()
         for gid in chosen:
-            exposed |= expose(gid)
+            exposed |= _exposed_outputs(
+                gid, rendered, attrs, environment, complete_only
+            )
         for addr in sorted(mates - exposed):
             provider = next(
                 (
                     gid
                     for gid in sorted(groups)
-                    if gid not in chosen and addr in expose(gid)
+                    if gid not in chosen
+                    and addr
+                    in _exposed_outputs(
+                        gid, rendered, attrs, environment, complete_only
+                    )
                 ),
                 None,
             )
             if provider is None:
                 continue
-            if expose is _outputs and any(
+            if not complete_only and any(
                 triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
                 for gid in chosen
             ):
@@ -5819,6 +5832,16 @@ def _hosts_rename(
     )
 
 
+def _available_to_host(
+    gid: str,
+    rendered: dict[str, frozenset[str]],
+    per_group: dict[str, list[BuildConcept]],
+) -> set[str]:
+    """What a contributor can host a rename over: what it renders and what the
+    cover gave it."""
+    return set(rendered[gid]) | {c.address for c in per_group[gid]}
+
+
 def _promote_final_aliases_to_grouping_contributors(
     plan: _Plan,
     cover: "_FinalCover",
@@ -5832,13 +5855,6 @@ def _promote_final_aliases_to_grouping_contributors(
     group_graph, group_edges, attrs = plan.group_graph, plan.group_edges, plan.attrs
     per_group, rendered = cover.per_group, cover.rendered
     projections = cover.projections
-
-    def has_grouping_output(gid: str) -> bool:
-        return _renders_grouping_rows(rendered[gid], environment)
-
-    def available(gid: str) -> set[str]:
-        return set(rendered[gid]) | {c.address for c in per_group[gid]}
-
     for concept in mandatory_list:
         current_gid = next(
             (
@@ -5853,10 +5869,11 @@ def _promote_final_aliases_to_grouping_contributors(
             for gid in per_group
             if gid != current_gid
             and attrs[gid].derivation in GROUPING_DERIVATIONS
-            and has_grouping_output(gid)
+            and _renders_grouping_rows(rendered[gid], environment)
         ]
         for gid in grouping_candidates:
-            if not _hosts_rename(concept, available(gid), environment):
+            available = _available_to_host(gid, rendered, per_group)
+            if not _hosts_rename(concept, available, environment):
                 continue
             projections.setdefault(gid, []).append(concept)
             for old_gid in list(per_group):
@@ -5902,11 +5919,12 @@ def _promote_final_aliases_to_grouping_contributors(
             # row key both were sourced at.
             if (
                 attrs[gid].derivation not in GROUPING_DERIVATIONS
-                and not has_grouping_output(gid)
+                and not _renders_grouping_rows(rendered[gid], environment)
                 and gid not in nx.ancestors(group_graph, src_gid)
             ):
                 continue
-            if not all(_hosts_rename(c, available(gid), environment) for c in members):
+            available = _available_to_host(gid, rendered, per_group)
+            if not all(_hosts_rename(c, available, environment) for c in members):
                 continue
             if not feeder_conditions_implied(group_graph, attrs, src_gid, gid):
                 continue
