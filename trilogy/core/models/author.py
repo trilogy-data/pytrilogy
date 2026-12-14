@@ -1526,8 +1526,9 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
                     if parent_keys:
                         pkeys.update(parent_keys)
                     elif x.purpose == Purpose.KEY and _is_alias(new_lineage):
-                        # a renamed key reads the rows that bind it
-                        pkeys |= environment.bound_on(x.address)
+                        # a renamed key has its origin's grain: the rows that
+                        # bind it, or the key itself where only its table does
+                        pkeys |= environment.bound_on(x.address) or {x.address}
                 final_grain = _row_grain(pkeys, grain, environment)
                 keys = final_grain.components
         return new_lineage, final_grain, keys

@@ -1,5 +1,5 @@
 query_id = "29"
-gen_length = 5870
+gen_length = 6163
 preql_size = 1692
 comp_size = 1350
 generated_sql = """
@@ -12,6 +12,7 @@ SELECT
     \"store_sales_store_returns\".\"SR_TICKET_NUMBER\" as \"store_sales__returned_ticket\",
     \"store_sales_store_sales\".\"SS_CUSTOMER_SK\" as \"store_sales_customer_sk\",
     \"store_sales_store_sales\".\"SS_QUANTITY\" as \"store_sales_quantity\",
+    \"store_sales_store_sales\".\"SS_STORE_SK\" as \"store_sales_store_sk\",
     \"store_sales_store_store\".\"S_STORE_ID\" as \"store_sales_store_id\",
     \"store_sales_store_store\".\"S_STORE_NAME\" as \"store_sales_store_name\"
 FROM
@@ -23,14 +24,14 @@ FROM
 WHERE
     \"store_sales_sale_date_date\".\"D_MOY\" = 9 and \"store_sales_sale_date_date\".\"D_YEAR\" = 1999 and \"store_sales_return_date_date\".\"D_MOY\" BETWEEN 9 AND 12 and \"store_sales_return_date_date\".\"D_YEAR\" = 1999 and \"store_sales_store_sales\".\"SS_CUSTOMER_SK\" = \"store_sales_store_returns\".\"SR_CUSTOMER_SK\"
 ),
-late as (
+macho as (
 SELECT
-    \"store_sales_item_items\".\"I_ITEM_DESC\" as \"_per_pair_item_desc\",
-    \"store_sales_item_items\".\"I_ITEM_ID\" as \"_per_pair_item_id\",
-    \"vacuous\".\"store_sales_customer_sk\" as \"_per_pair_customer_sk\",
+    \"vacuous\".\"store_sales_customer_sk\" as \"store_sales_customer_sk\",
     \"vacuous\".\"store_sales_item_sk\" as \"_per_pair_item_sk\",
-    \"vacuous\".\"store_sales_store_id\" as \"_per_pair_store_text_id\",
-    \"vacuous\".\"store_sales_store_name\" as \"_per_pair_store_name\"
+    \"vacuous\".\"store_sales_store_id\" as \"store_sales_store_id\",
+    \"vacuous\".\"store_sales_store_name\" as \"store_sales_store_name\",
+    \"store_sales_item_items\".\"I_ITEM_DESC\" as \"_per_pair_item_desc\",
+    \"store_sales_item_items\".\"I_ITEM_ID\" as \"_per_pair_item_id\"
 FROM
     \"vacuous\"
     INNER JOIN \"memory\".\"item\" as \"store_sales_item_items\" on \"vacuous\".\"store_sales_item_sk\" = \"store_sales_item_items\".\"I_ITEM_SK\"
@@ -40,7 +41,8 @@ GROUP BY
     3,
     4,
     5,
-    6),
+    6,
+    \"vacuous\".\"store_sales_store_sk\"),
 concerned as MATERIALIZED (
 SELECT
     \"vacuous\".\"store_sales_customer_sk\" as \"catalog_customer_item_cat_customer_sk\",
@@ -72,10 +74,11 @@ GROUP BY
     2),
 young as (
 SELECT
+    \"concerned\".\"store_sales_customer_sk\" as \"_per_pair_customer_sk\",
     \"concerned\".\"store_sales_customer_sk\" as \"store_sales_customer_sk\",
     \"concerned\".\"store_sales_item_sk\" as \"store_sales_item_sk\",
-    \"concerned\".\"store_sales_store_id\" as \"store_sales_store_id\",
-    \"concerned\".\"store_sales_store_name\" as \"store_sales_store_name\",
+    \"concerned\".\"store_sales_store_id\" as \"_per_pair_store_text_id\",
+    \"concerned\".\"store_sales_store_name\" as \"_per_pair_store_name\",
     max(\"wakeful\".\"catalog_customer_item_cat_quantity\") as \"_per_pair_cq\",
     sum(\"concerned\".\"store_sales_quantity\") as \"_per_pair_sq\",
     sum(\"concerned\".\"store_sales_return_quantity\") as \"_per_pair_srq\"
@@ -86,32 +89,42 @@ WHERE
     \"wakeful\".\"catalog_customer_item_cat_quantity\" > 0
 
 GROUP BY
+    2,
+    3,
+    4,
+    5),
+kaput as (
+SELECT
+    \"young\".\"_per_pair_cq\" as \"_per_pair_cq\",
+    \"young\".\"_per_pair_sq\" as \"_per_pair_sq\",
+    \"young\".\"_per_pair_srq\" as \"_per_pair_srq\",
+    \"young\".\"_per_pair_store_name\" as \"_per_pair_store_name\",
+    \"young\".\"_per_pair_store_text_id\" as \"_per_pair_store_text_id\",
+    \"macho\".\"_per_pair_item_desc\" as \"_per_pair_item_desc\",
+    \"macho\".\"_per_pair_item_id\" as \"_per_pair_item_id\"
+FROM
+    \"young\"
+    INNER JOIN \"macho\" on \"young\".\"_per_pair_store_name\" is not distinct from \"macho\".\"store_sales_store_name\" AND \"young\".\"_per_pair_store_text_id\" is not distinct from \"macho\".\"store_sales_store_id\" AND \"young\".\"store_sales_customer_sk\" = \"macho\".\"store_sales_customer_sk\" AND \"young\".\"store_sales_item_sk\" = \"macho\".\"_per_pair_item_sk\"
+GROUP BY
     1,
     2,
     3,
-    4),
-friendly as (
+    4,
+    5,
+    6,
+    7,
+    \"young\".\"_per_pair_customer_sk\",
+    \"macho\".\"_per_pair_item_sk\")
 SELECT
-    \"late\".\"_per_pair_item_desc\" as \"_per_pair_item_desc\",
-    \"late\".\"_per_pair_item_id\" as \"_per_pair_item_id\",
-    \"late\".\"_per_pair_store_name\" as \"_per_pair_store_name\",
-    \"late\".\"_per_pair_store_text_id\" as \"_per_pair_store_text_id\",
-    \"young\".\"_per_pair_cq\" as \"_per_pair_cq\",
-    \"young\".\"_per_pair_sq\" as \"_per_pair_sq\",
-    \"young\".\"_per_pair_srq\" as \"_per_pair_srq\"
+    \"kaput\".\"_per_pair_item_id\" as \"store_sales_item_name\",
+    \"kaput\".\"_per_pair_item_desc\" as \"store_sales_item_desc\",
+    \"kaput\".\"_per_pair_store_text_id\" as \"store_sales_store_text_id\",
+    \"kaput\".\"_per_pair_store_name\" as \"store_name\",
+    max(\"kaput\".\"_per_pair_sq\") as \"store_sales_quantity\",
+    max(\"kaput\".\"_per_pair_srq\") as \"store_returns_quantity\",
+    max(\"kaput\".\"_per_pair_cq\") as \"catalog_sales_quantity\"
 FROM
-    \"late\"
-    INNER JOIN \"young\" on \"late\".\"_per_pair_customer_sk\" = \"young\".\"store_sales_customer_sk\" AND \"late\".\"_per_pair_item_sk\" = \"young\".\"store_sales_item_sk\" AND \"late\".\"_per_pair_store_name\" is not distinct from \"young\".\"store_sales_store_name\" AND \"late\".\"_per_pair_store_text_id\" is not distinct from \"young\".\"store_sales_store_id\")
-SELECT
-    \"friendly\".\"_per_pair_item_id\" as \"store_sales_item_name\",
-    \"friendly\".\"_per_pair_item_desc\" as \"store_sales_item_desc\",
-    \"friendly\".\"_per_pair_store_text_id\" as \"store_sales_store_text_id\",
-    \"friendly\".\"_per_pair_store_name\" as \"store_name\",
-    max(\"friendly\".\"_per_pair_sq\") as \"store_sales_quantity\",
-    max(\"friendly\".\"_per_pair_srq\") as \"store_returns_quantity\",
-    max(\"friendly\".\"_per_pair_cq\") as \"catalog_sales_quantity\"
-FROM
-    \"friendly\"
+    \"kaput\"
 GROUP BY
     1,
     2,

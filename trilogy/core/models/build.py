@@ -364,10 +364,14 @@ def _concept_is_relevant(
         and all(c in other_addresses for c in concept.keys)
     ):
         return False
+    # a key is not determined by its own spellings (`o <- order_number`)
     if (
         concept.purpose == Purpose.KEY
         and concept.keys
-        and all(c in other_addresses and c != concept.address for c in concept.keys)
+        and all(
+            c in other_addresses and c not in concept.equivalent_addresses
+            for c in concept.keys
+        )
     ):
         return False
     if concept.purpose in (Purpose.METRIC,):
