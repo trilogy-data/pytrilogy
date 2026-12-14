@@ -1873,6 +1873,28 @@ def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
     return shown & ctx.io.capability[host]
 
 
+def _rowset_columns_fixed_here(gid: str, ctx: _InputPass) -> set[str]:
+    """The shown rowset columns a group keyed across joined rowsets fixes by
+    its grain: the select grain dropped them through a join key
+    (`t.tree_id -> t.tag = r.tag`), so FINAL reads them here. Read off their
+    own rowset, they pair on the rest of the grain alone and fan out (45002)."""
+    fact = ctx.facts[gid]
+    environment = ctx.demand.environment
+    if (
+        fact.derivation not in GROUPING_DERIVATIONS
+        or len(environment.rowsets_of(fact.grain)) < 2
+    ):
+        return set()
+    shown = {
+        a
+        for a in (ctx.io.capability[gid] & ctx.mandatory_alias_addresses) - fact.grain
+        if (c := environment.concepts.get(a)) is not None
+        and c.derivation == Derivation.ROWSET
+        and not c.is_aggregate
+    }
+    return shown & joined_fd_closure(environment, fact.grain)
+
+
 def _final_pin_anchors(ctx: _InputPass) -> frozenset[str]:
     """A pinned value is evaluated on the select's rows, keyed by its anchors
     (`grain_pin`): FINAL pairs it with the row stream on them, so every group
@@ -1962,6 +1984,7 @@ def _group_inputs(gid: str, ctx: _InputPass) -> None:
                 cap_gid & ctx.mandatory_alias_addresses, fact, environment
             )
             mand |= _held_off_joined_rows(gid, ctx)
+            mand |= _rowset_columns_fixed_here(gid, ctx)
             for desc in nx.descendants(ctx.lineage_sub, gid):
                 if facts[desc].derivation in GROUPING_DERIVATIONS:
                     mand -= io.outputs[desc]

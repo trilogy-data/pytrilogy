@@ -1164,5 +1164,23 @@ theorem where_on_padding_reads_joined_rows :
       (fullJoin 0 0 (rSpeciesCity.filter (col 1 · == none)) tFourSpecies).length = 4 := by
   decide
 
+/-- `equal join r.tag = t.tag`, `r` at `(tag, tree_id)` four trees tagged `x`
+and two `y`, `t` three of them. `sum(r.v0) by r.v0, r.tag, t.tree_id` reduces
+`r.tag` out of its grain through `t.tree_id -> t.tag = r.tag`; the joined rows
+show three `(r.tag, t.tree_id)` tuples. Read off `r`'s own rows and paired with
+the groups on `r.v0` alone (one value), every tag met every tree: six (45002).
+The group's grain fixes `r.tag`, so it is read off the group. -/
+def rTagId : List Row :=
+  [[some 1, some 1], [some 1, some 3], [some 1, some 4], [some 1, some 6],
+    [some 2, some 2], [some 2, some 5]]
+def tTagId : List Row := [[some 1, some 1], [some 1, some 3], [some 2, some 5]]
+
+theorem grain_fixed_column_read_off_group :
+    ((fullJoin 0 0 rTagId tTagId).filterMap fun x =>
+        if x.2.isSome then some (rCol 0 x, tCol 1 x) else none).eraseDups.length = 3 ∧
+      ((rTagId.map (col 0)).eraseDups.flatMap fun a =>
+        tTagId.map fun b => (a, col 1 b)).length = 6 := by
+  decide
+
 end Rowsets
 end Trilogy

@@ -128,7 +128,12 @@ rows (`where_on_padding_reads_joined_rows`): its groups hold the other
 side's rows too, so a WHERE on its own side's columns that holds on NULL keeps
 the padded groups (a COUNT reads 0 there) and rejects the groups whose own
 rows it rejected. Filtered on its own rows first, the padded groups came
-back for every key, or none at all once the merge narrowed INNER.
+back for every key, or none at all once the merge narrowed INNER. A `union`
+key test beside an atom holding on NULL forces no side present: narrowed
+INNER, the row of `t` alone was lost. A group keyed across both rowsets
+holds the shown rowset columns its grain fixes through a join key
+(`grain_fixed_column_read_off_group`): read off their own rowset and paired
+on the rest of the grain, every tag met every tree.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1369,6 +1374,15 @@ CASES += [
         "where r.v0 is null and r.species = 'Acer';",
         [],
     ),
+    # 45002: a rowset column the grain fixes through a join key comes off the
+    # group, not off its own rowset paired on the rest of the grain
+    (
+        "with r as select tag, tree_id, count(tree_id) as v0;\n"
+        "with t as select tag, tree_id, count(tree_id) as w0 where height > 2;\n"
+        "select r.v0, r.tag, t.tree_id, max(t.w0) by r.v0 as p0, sum(r.v0) as p1 "
+        "equal join r.tag = t.tag;",
+        [(1, "x", "a1", 1, 4), (1, "x", "a3", 1, 4), (1, "y", "b1", 1, 2)],
+    ),
 ]
 
 
@@ -1609,7 +1623,7 @@ READ_ONCE = [
         "select t.tree_form, r.species, t.w1, max(t.w1) as p0 equal join "
         "r.tree_form = t.tree_form where max(t.w1) by r.species > 1 "
         "or t.tree_form = 'broadleaf';",
-        5,
+        4,
         [
             ("broadleaf", "Acer", 7, 7),
             ("broadleaf", "Acer", 8, 8),
