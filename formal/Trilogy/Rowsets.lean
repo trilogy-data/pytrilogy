@@ -1102,5 +1102,21 @@ theorem padded_rows_fail_keyed_where :
       (fullJoin 0 0 rPadKeys tIdW).length = 2 := by
   decide
 
+/-- `union join r.species = t.species`, `r` holding Acer (broadleaf) alone,
+`t` four species. Grouped by `r.tree_form, t.tree_form`, the joined rows hold
+four groups, three of them NULL on `r.tree_form`: the rows of `t` alone. `r`'s
+own rows hold no such row, so a lookup of `r.v2 by r.tree_form` that keeps
+`r`'s rows and pairs the groups onto them keeps one group of four (137479).
+The groups are the rows; `r` is looked up onto them. -/
+def tFourForms : List Row :=
+  [[some 1, some 1], [some 2, some 1], [some 3, none], [some 4, some 2]]
+
+theorem own_rows_hold_no_padding :
+    let groups :=
+      ((fullJoin 0 0 rAcer tFourForms).map fun x => (rCol 1 x, tCol 1 x)).eraseDups
+    groups.length = 4 ∧
+      (groups.filter fun g => rAcer.any (col 1 · == g.1)).length = 1 := by
+  decide
+
 end Rowsets
 end Trilogy

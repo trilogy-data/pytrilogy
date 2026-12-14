@@ -380,6 +380,9 @@ class SideFacts:
     leaves: frozenset[str] = frozenset()
     # the tables every row of the side holds a row of (no join pads them)
     row_tables: frozenset[str] = frozenset()
+    # its rows come through the statement's own join of rowsets, so hold the
+    # rows that join pads; a rowset's own rows do not
+    reads_scoped_join: bool = False
     # the one table a one-row total reads every row of, bare: the total holds
     # its row exactly when that table holds one (`_total_input`)
     total_of: str | None = None
@@ -915,9 +918,12 @@ def _nullable_join(
         if host is not None:
             # a feeder's guest NULL is a fact row, not extension padding: it
             # pairs only with the host's NULL for the same rows
-            feeder = right_facts if host == left else left_facts
-            if keys & feeder.guest_padded and _null_groups_unanchored(
-                keys, left_facts, right_facts
+            feeder, held = (
+                (right_facts, left_facts) if host == left else (left_facts, right_facts)
+            )
+            if keys & feeder.guest_padded and (
+                _null_groups_unanchored(keys, left_facts, right_facts)
+                or _padding_unheld(keys, feeder, held, facts)
             ):
                 return JoinType.FULL
             return _preserving(host == left)
@@ -930,8 +936,12 @@ def _nullable_join(
         if left_values != bool(
             keys & right_facts.extent_nullables
         ) and not facts.authored(keys):
-            padded = left_facts if left_values else right_facts
-            if not _guest_padding_only(keys, padded, facts):
+            padded, other = (
+                (left_facts, right_facts) if left_values else (right_facts, left_facts)
+            )
+            if not _guest_padding_only(keys, padded, facts) or _padding_unheld(
+                keys, padded, other, facts
+            ):
                 return _preserving(left_values)
             return _preserving(not left_values)
         # Padding for different spans never pairs (`get_node_joins` drops the
@@ -1006,6 +1016,20 @@ def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bo
         bool(facts.scoped_keys and extent)
         and not facts.applied + facts.consumer_applied
         and extent <= side.guest_padded
+    )
+
+
+def _padding_unheld(
+    keys: set[str], padded: SideFacts, other: SideFacts, facts: JoinFacts
+) -> bool:
+    """`padded`'s NULL group on `keys` holds rows a query-scoped join padded,
+    and `other` holds a rowset's own rows, which that join never padded, nor
+    does this merge pair them with their partner: no row of `other` pairs with
+    that group (`Rowsets.own_rows_hold_no_padding`)."""
+    return (
+        bool(keys & padded.guest_padded)
+        and not other.reads_scoped_join
+        and not any(pair & facts.scoped_keys for pair in facts.pair_keys.values())
     )
 
 
@@ -2103,6 +2127,17 @@ def _row_tables(ds: DataSource) -> frozenset[str]:
     return frozenset().union(
         *(_row_tables(sub) for sub in ds.datasources if sub.identifier not in skipped)
     )
+
+
+def _reads_scoped_join(ds: DataSource, members: frozenset[str]) -> bool:
+    if not members or not isinstance(ds, QueryDatasource):
+        return False
+    return any(
+        pair.left.address in members or pair.right.address in members
+        for join in ds.joins
+        if isinstance(join, Join)
+        for pair in join.pairs or []
+    ) or any(_reads_scoped_join(sub, members) for sub in ds.datasources)
 
 
 def _join_bases(ds: QueryDatasource) -> list[str]:
@@ -3808,6 +3843,9 @@ def _side_facts(
         filters=tuple(applied_atoms(datasource)),
         leaves=leaf_tables(datasource),
         row_tables=_row_tables(datasource),
+        reads_scoped_join=_reads_scoped_join(
+            datasource, environment.all_scoped_join_group_members()
+        ),
         total_of=_total_input(datasource),
         span_bindings={
             canon_node(c.address): partial_binding_sources(datasource, c.address)

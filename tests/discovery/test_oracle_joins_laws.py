@@ -603,6 +603,8 @@ FOUND_SEEDS: list[int] = [
     16403,
     76455,
     135559,
+    # 0.3.583: a group's padded NULL rows are no lookup onto a rowset's own rows
+    137479,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

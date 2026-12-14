@@ -112,6 +112,11 @@ kept ones under a padded join unless FINAL reapplies it
 brings rowset rows around hold no WHERE for it
 (`filtered_groups_rejoined_hold_no_where`).
 
+0.3.583: groups of the joined rows whose NULL key group holds the rows a
+rowset was padded on are the rows, and a rowset's own rows are looked up onto
+them (`own_rows_hold_no_padding`): kept as the preserved side, every group
+of the other rowset alone was lost.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1221,6 +1226,46 @@ CASES += [
         "select t.city, r.v0, t.w0, max(t.w0) by t.city as p0 union join "
         "r.city = t.city where min(t.w0) by t.city != 10;",
         [("A", 5, 5, 5), ("B", 7, 7, 7)],
+    ),
+    # 137479: groups of the joined rows looked up off `r`'s own rows
+    (
+        "with r as select species, tree_form, min(height) by tree_form as v2 "
+        "where species = 'Acer';\n"
+        "with t as select species, tree_form;\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c union join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 3, "broadleaf", 1),
+            (None, None, "broadleaf", 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
+    ),
+    (
+        "with r as select species, tree_form, min(height) by tree_form as v2 "
+        "where species = 'Acer';\n"
+        "with t as select species, tree_form;\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c subset join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 3, "broadleaf", 1),
+            (None, None, "broadleaf", 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
+    ),
+    (
+        "with r as select species, tree_form, max(height) by tree_form as v2 "
+        "where species != 'Tilia';\n"
+        "with t as select species, tree_form where species != 'Quercus';\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c union join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 7, "broadleaf", 1),
+            ("broadleaf", 7, None, 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
     ),
 ]
 
