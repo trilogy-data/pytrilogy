@@ -8532,6 +8532,9 @@ election, not the padded fallback.
        noise: dashboard statements per worker, `test_input_narrowing`, the
        ingest CLI, unbuilt sources (statement order), `test_validate_fix`,
        the GCS hash and the BigQuery temp table's hashed name.
+     - **Oracle A/B** against `1754274`: the same 6 families, seeds 0 to
+       3,000, both models. 0 broken, 0 still bad, 0 SQL changed.
+     - **Fuzzer:** 540/540.
 
 ## Gate used
 
