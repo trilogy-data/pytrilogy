@@ -7,6 +7,7 @@ the contributors that actually merge. See `docs/join_axis_audit_2026_10.md`.
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -285,6 +286,263 @@ def ranked(candidates: list[str], rank: Callable[[str], tuple]) -> list[str]:
     return sorted(candidates, key=rank, reverse=True)
 
 
+@dataclass(frozen=True)
+class _CoverReads:
+    """What each concept's election reads: the candidates' graph and facts,
+    and the statement's row atoms, gates and selection. `memos` cache
+    `_rows_pass` per WHERE atom across every concept."""
+
+    group_graph: nx.DiGraph
+    group_edges: EdgeMap
+    attrs: dict[str, GroupAttrs]
+    groups: Collection[str]
+    mandatory_list: Sequence[BuildConcept]
+    environment: BuildEnvironment
+    coalescing: set[str]
+    exposed: dict[str, frozenset[str]]
+    row_graph: nx.DiGraph
+    row_atoms: set[str]
+    suppliers: set[str]
+    where_atoms: list
+    absent_args: set[str]
+    final_gated: bool
+    row_values: set[str]
+    memos: list[dict[str, bool]]
+    subset_pairs: list[tuple[str, str]]
+    rowset_of: dict[str, str]
+    selected: set[str]
+
+
+def _row_graph(group_graph: nx.DiGraph, group_edges: EdgeMap) -> nx.DiGraph:
+    """A side-channel set feeds no rows: reading a host through one is not
+    reading that host's side."""
+    row_graph = group_graph.copy()
+    row_graph.remove_edges_from(edges_of_kind(group_edges, EdgeKind.EXISTENCE))
+    return row_graph
+
+
+def _absent_args(attrs: dict[str, GroupAttrs]) -> set[str]:
+    """A FINAL re-applying an atom that holds on an absent group reads no output
+    off a group producing that atom's arguments: joined as a side, its rows
+    meet the select's padded and pass."""
+    absent_args: set[str] = set()
+    if FINAL_NODE_ID in attrs:
+        for atom in attrs[FINAL_NODE_ID].condition_atoms:
+            absent_args |= args_holding_on_absent(atom)
+    return absent_args
+
+
+def _final_gated(attrs: dict[str, GroupAttrs], groups: Collection[str]) -> bool:
+    """One gate is read off its own group's rows; two pair only on the
+    statement's."""
+    gate_groups = [gid for gid in groups if attrs[gid].is_condition]
+    return (
+        FINAL_NODE_ID in attrs
+        and bool(attrs[FINAL_NODE_ID].condition_atoms)
+        and len(gate_groups) > 1
+    )
+
+
+def _cover_reads(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    groups: Collection[str],
+    mandatory_list: Sequence[BuildConcept],
+    environment: BuildEnvironment,
+) -> _CoverReads:
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    exposed = {gid: exposes(attrs[gid], environment) for gid in groups}
+    row_graph = _row_graph(group_graph, group_edges)
+    row_atoms = _row_atoms(attrs, groups)
+    suppliers = _sole_suppliers(exposed, groups, mandatory_list)
+    where_atoms = _where_atoms(attrs, groups)
+    absent_args = _absent_args(attrs)
+    final_gated = _final_gated(attrs, groups)
+    row_values = {c.address for c in mandatory_list if not c.is_aggregate}
+    memos: list[dict[str, bool]] = [{} for _ in where_atoms]
+    subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
+    return _CoverReads(
+        group_graph,
+        group_edges,
+        attrs,
+        groups,
+        mandatory_list,
+        environment,
+        coalescing,
+        exposed,
+        row_graph,
+        row_atoms,
+        suppliers,
+        where_atoms,
+        absent_args,
+        final_gated,
+        row_values,
+        memos,
+        subset_pairs,
+        rowset_of,
+        {c.address for c in mandatory_list},
+    )
+
+
+def _gate_group_under_final(reads: _CoverReads, gid: str) -> bool:
+    # a WHERE the FINAL applies pairs each gate with the statement's rows:
+    # a gate's own group holds its grain alone, so the gates join on nothing
+    return reads.final_gated and reads.attrs[gid].is_condition
+
+
+def _feeds_absent_atom(reads: _CoverReads, gid: str) -> bool:
+    # a gate whose grain holds the select's row values is read as the
+    # select's own rows; finer rows (`tree_id` beside a gate by `city,
+    # species`) it pairs back through a copy of the row stream
+    attrs = reads.attrs
+    return (
+        attrs[gid].is_condition
+        and bool(reads.absent_args & set(attrs[gid].output_concepts))
+        and not build_fd_determines_all(
+            reads.environment, attrs[gid].grain_components, reads.row_values
+        )
+    )
+
+
+def _only_sets_read(reads: _CoverReads, gid: str) -> bool:
+    # a group whose own members are selected holds the statement's rows too
+    return reads.selected.isdisjoint(
+        reads.attrs[gid].primary_members
+    ) and feeds_only_sets(reads.group_graph, reads.group_edges, gid)
+
+
+def _rows_filtered(reads: _CoverReads, gid: str) -> bool:
+    return all(
+        _rows_pass(
+            gid,
+            atom,
+            reads.group_graph,
+            reads.group_edges,
+            reads.attrs,
+            memo,
+            reads.rowset_of,
+            reads.subset_pairs,
+        )
+        for atom, memo in zip(reads.where_atoms, reads.memos)
+    )
+
+
+def _skips_row_atoms(reads: _CoverReads, gid: str) -> bool:
+    attrs = reads.attrs
+    if not reads.row_atoms or not attrs[gid].is_condition:
+        return False
+    held = {
+        str(atom)
+        for g in nx.ancestors(reads.group_graph, gid) | {gid}
+        if g in attrs
+        for atom in attrs[g].condition_atoms
+    }
+    return not reads.row_atoms <= held
+
+
+def _cover_candidates(reads: _CoverReads, concept: BuildConcept) -> list[str]:
+    """The groups that could supply `concept`, empty when none exposes it."""
+    attrs, groups, exposed = reads.attrs, reads.groups, reads.exposed
+    environment = reads.environment
+    addr = concept.address
+    mates = coalescing_mates(environment, addr)
+    candidates = [gid for gid in groups if exposed[gid] & (mates | {addr})]
+    # Only fall back to pseudonym coverage (struct fields produced under
+    # their derivable origin address) when nothing provides the concept
+    # directly; a plain alias keeps its own contributor.
+    if not candidates:
+        candidates = [
+            gid
+            for gid in groups
+            if any(
+                output_covers(c, concept)
+                for address in exposed[gid]
+                if (c := environment.concepts.get(address)) is not None
+            )
+        ]
+    if not candidates:
+        return candidates
+    # a set supplies no output another group holds: its rows are the ones
+    # its own condition kept (`SelectGrain.set_supplies_no_output`)
+    candidates = [
+        gid
+        for gid in candidates
+        if not only_a_set(reads.group_graph, reads.group_edges, gid)
+    ] or candidates
+    # A COALESCING mate carries only its own side's domain: a group that
+    # never read the one hosting the concept itself misses that side's rows.
+    if addr in reads.coalescing:
+        hosts = {gid for gid in candidates if addr in attrs[gid].members}
+        if hosts:
+            candidates = [
+                gid
+                for gid in candidates
+                if gid in hosts or hosts & nx.ancestors(reads.row_graph, gid)
+            ]
+    return candidates
+
+
+def _cover_ranks(
+    reads: _CoverReads, concept: BuildConcept, candidates: list[str]
+) -> dict[str, tuple]:
+    """A dim peeled off a row stream decorates the stream's keys; its own
+    key carries every entity, not the rows the stream's WHERE kept.
+    A property read beside its selected key (`tree_form` beside
+    `species`) comes with the key: a group holding it without the key
+    (`max(x) by city, tree_form`) pairs it with the key's rows on the
+    other columns alone (`SelectGrain.property_without_its_key_misjoins`).
+    A WHERE aggregate's own group reads every row, never the rows the
+    WHERE kept: an output read off it skips the row atoms placed on the
+    select's rows (`SelectGrain.gate_group_skips_row_atoms`)."""
+    attrs, environment, group_graph = reads.attrs, reads.environment, reads.group_graph
+    addr = concept.address
+    keyed = _selected_keys(concept, reads.mandatory_list)
+    steered = {
+        gid
+        for gid in candidates
+        if _steered_off(
+            gid, candidates, addr, attrs, reads.row_graph, reads.suppliers, environment
+        )
+    }
+    return {
+        gid: (
+            keyed <= reads.exposed[gid],
+            not _skips_row_atoms(reads, gid),
+            not _gate_group_under_final(reads, gid),
+            _rows_filtered(reads, gid)
+            or (_single_row_value(concept) and _single_valued(attrs[gid], environment)),
+            not _feeds_absent_atom(reads, gid),
+            # an aggregate only a set reads holds the set's rows
+            # (`Filters.set_input_supplies_no_output`)
+            not _only_sets_read(reads, gid),
+            gid not in steered,
+            sum(1 for a in nx.ancestors(group_graph, gid) if a in reads.groups),
+            addr not in attrs[gid].dim_keys,
+            addr in attrs[gid].members,
+        )
+        for gid in candidates
+    }
+
+
+def _cover_winner(
+    reads: _CoverReads, ownership: ExtentOwnership, addr: str, candidates: list[str]
+) -> str:
+    """The top-ranked candidate, unless a holder of `addr`'s extent decides:
+    a group that READ a holder carries its rows too, and more besides: the
+    reader furthest down stands in for a source holding its region (a domain
+    is read off itself)."""
+    group_graph = reads.group_graph
+    winner = candidates[0]
+    holders = ownership.holders_of(addr)
+    readers = [g for g in candidates if holders & nx.ancestors(group_graph, g)]
+    if not readers and (held := [g for g in candidates if g in holders]):
+        winner = held[0]
+    elif readers and not any(reads.attrs[g].extent_spans for g in holders):
+        winner = max(readers, key=lambda g: len(nx.ancestors(group_graph, g)))
+    return winner
+
+
 def elect_cover(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -308,176 +566,22 @@ def elect_cover(
     rows, so any other candidate exposes only the members the fact bound.
     """
     per_group: dict[str, list[BuildConcept]] = defaultdict(list)
-    coalescing = environment.domain_graph.coalescing_relation_members()
-    exposed = {gid: exposes(attrs[gid], environment) for gid in groups}
-    # a side-channel set feeds no rows: reading a host through one is not
-    # reading that host's side
-    row_graph = group_graph.copy()
-    row_graph.remove_edges_from(edges_of_kind(group_edges, EdgeKind.EXISTENCE))
-    row_atoms = _row_atoms(attrs, groups)
-    suppliers = _sole_suppliers(exposed, groups, mandatory_list)
-
-    where_atoms = _where_atoms(attrs, groups)
-    # a FINAL re-applying an atom that holds on an absent group reads no output
-    # off a group producing that atom's arguments: joined as a side, its rows
-    # meet the select's padded and pass
-    absent_args: set[str] = set()
-    if FINAL_NODE_ID in attrs:
-        for atom in attrs[FINAL_NODE_ID].condition_atoms:
-            absent_args |= args_holding_on_absent(atom)
-
-    gate_groups = [gid for gid in groups if attrs[gid].is_condition]
-    # one gate is read off its own group's rows; two pair only on the statement's
-    final_gated = (
-        FINAL_NODE_ID in attrs
-        and bool(attrs[FINAL_NODE_ID].condition_atoms)
-        and len(gate_groups) > 1
+    reads = _cover_reads(
+        group_graph, group_edges, attrs, groups, mandatory_list, environment
     )
-
-    def gate_group_under_final(gid: str) -> bool:
-        # a WHERE the FINAL applies pairs each gate with the statement's rows:
-        # a gate's own group holds its grain alone, so the gates join on nothing
-        return final_gated and attrs[gid].is_condition
-
-    row_values = {c.address for c in mandatory_list if not c.is_aggregate}
-
-    def feeds_absent_atom(gid: str) -> bool:
-        # a gate whose grain holds the select's row values is read as the
-        # select's own rows; finer rows (`tree_id` beside a gate by `city,
-        # species`) it pairs back through a copy of the row stream
-        return (
-            attrs[gid].is_condition
-            and bool(absent_args & set(attrs[gid].output_concepts))
-            and not build_fd_determines_all(
-                environment, attrs[gid].grain_components, row_values
-            )
-        )
-
-    memos: list[dict[str, bool]] = [{} for _ in where_atoms]
-    subset_pairs, rowset_of = _subset_rowsets(attrs, environment)
-    selected = {c.address for c in mandatory_list}
-
-    def only_sets_read(gid: str) -> bool:
-        # a group whose own members are selected holds the statement's rows too
-        return selected.isdisjoint(attrs[gid].primary_members) and feeds_only_sets(
-            group_graph, group_edges, gid
-        )
-
-    def rows_filtered(gid: str) -> bool:
-        return all(
-            _rows_pass(
-                gid,
-                atom,
-                group_graph,
-                group_edges,
-                attrs,
-                memo,
-                rowset_of,
-                subset_pairs,
-            )
-            for atom, memo in zip(where_atoms, memos)
-        )
-
-    def skips_row_atoms(gid: str) -> bool:
-        if not row_atoms or not attrs[gid].is_condition:
-            return False
-        held = {
-            str(atom)
-            for g in nx.ancestors(group_graph, gid) | {gid}
-            if g in attrs
-            for atom in attrs[g].condition_atoms
-        }
-        return not row_atoms <= held
-
     for concept in mandatory_list:
-        addr = concept.address
-        mates = coalescing_mates(environment, addr)
-        candidates = [gid for gid in groups if exposed[gid] & (mates | {addr})]
-        # Only fall back to pseudonym coverage (struct fields produced under
-        # their derivable origin address) when nothing provides the concept
-        # directly; a plain alias keeps its own contributor.
-        if not candidates:
-            candidates = [
-                gid
-                for gid in groups
-                if any(
-                    output_covers(c, concept)
-                    for address in exposed[gid]
-                    if (c := environment.concepts.get(address)) is not None
-                )
-            ]
+        candidates = _cover_candidates(reads, concept)
         if not candidates:
             continue
-        # a set supplies no output another group holds: its rows are the ones
-        # its own condition kept (`SelectGrain.set_supplies_no_output`)
-        candidates = [
-            gid for gid in candidates if not only_a_set(group_graph, group_edges, gid)
-        ] or candidates
-        # A COALESCING mate carries only its own side's domain: a group that
-        # never read the one hosting the concept itself misses that side's rows.
-        if addr in coalescing:
-            hosts = {gid for gid in candidates if addr in attrs[gid].members}
-            if hosts:
-                candidates = [
-                    gid
-                    for gid in candidates
-                    if gid in hosts or hosts & nx.ancestors(row_graph, gid)
-                ]
-        # A dim peeled off a row stream decorates the stream's keys; its own
-        # key carries every entity, not the rows the stream's WHERE kept.
-        # A property read beside its selected key (`tree_form` beside
-        # `species`) comes with the key: a group holding it without the key
-        # (`max(x) by city, tree_form`) pairs it with the key's rows on the
-        # other columns alone (`SelectGrain.property_without_its_key_misjoins`).
-        # A WHERE aggregate's own group reads every row, never the rows the
-        # WHERE kept: an output read off it skips the row atoms placed on the
-        # select's rows (`SelectGrain.gate_group_skips_row_atoms`).
-        keyed = _selected_keys(concept, mandatory_list)
-        steered = {
-            gid
-            for gid in candidates
-            if _steered_off(
-                gid, candidates, addr, attrs, row_graph, suppliers, environment
-            )
-        }
-        ranks = {
-            gid: (
-                keyed <= exposed[gid],
-                not skips_row_atoms(gid),
-                not gate_group_under_final(gid),
-                rows_filtered(gid)
-                or (
-                    _single_row_value(concept)
-                    and _single_valued(attrs[gid], environment)
-                ),
-                not feeds_absent_atom(gid),
-                # an aggregate only a set reads holds the set's rows
-                # (`Filters.set_input_supplies_no_output`)
-                not only_sets_read(gid),
-                gid not in steered,
-                sum(1 for a in nx.ancestors(group_graph, gid) if a in groups),
-                addr not in attrs[gid].dim_keys,
-                addr in attrs[gid].members,
-            )
-            for gid in candidates
-        }
+        ranks = _cover_ranks(reads, concept, candidates)
         candidates = ranked(candidates, ranks.__getitem__)
-        winner = candidates[0]
-        holders = ownership.holders_of(addr)
-        # a group that READ a holder carries its rows too, and more besides:
-        # the reader furthest down stands in for a source holding its region
-        # (a domain is read off itself)
-        readers = [g for g in candidates if holders & nx.ancestors(group_graph, g)]
-        if not readers and (held := [g for g in candidates if g in holders]):
-            winner = held[0]
-        elif readers and not any(attrs[g].extent_spans for g in holders):
-            winner = max(readers, key=lambda g: len(nx.ancestors(group_graph, g)))
+        winner = _cover_winner(reads, ownership, concept.address, candidates)
         per_group[winner].append(concept)
     per_group = _keys_off_one_tuple(
-        per_group, exposed, mandatory_list, groups, group_graph, group_edges
+        per_group, reads.exposed, mandatory_list, groups, group_graph, group_edges
     )
     return _rowset_columns_off_own_rows(
-        per_group, attrs, exposed, mandatory_list, groups, environment
+        per_group, attrs, reads.exposed, mandatory_list, groups, environment
     )
 
 

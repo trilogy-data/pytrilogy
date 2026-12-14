@@ -768,163 +768,191 @@ def _is_row_stream_output(
     return False
 
 
-def _cosource_component_groups(
+def _root_reach(
+    node: str,
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+) -> tuple[set[str], bool]:
+    """Forward lineage reach of a root, following only LINEAGE edges (a
+    d1->d0 ordering rides its own CONSTRAINT edge and is excluded here), and
+    whether it feeds a UNION. A UNION consumer is the arm's projection, not a
+    shared consumer: roots feeding it converge there the way output roots
+    converge at FINAL, so it is recorded as convergence rather than reach."""
+    seen: set[str] = set()
+    visited = {node}
+    stack = [node]
+    stacked = False
+    while stack:
+        cur = stack.pop()
+        for nxt in lineage_successors(concept_graph, concept_edges, cur):
+            if nxt in visited:
+                continue
+            if concept_attrs[nxt].derivation == Derivation.UNION:
+                stacked = True
+                continue
+            visited.add(nxt)
+            stack.append(nxt)
+            # A pure output alias is a 1:1 relabel of its own source, not
+            # a shared consumer that forces a join. Counting it as reach
+            # is what makes `select x as t` take the split path where
+            # `select x` bails to the safe single bucket; walk through it
+            # to whatever really consumes it instead.
+            if not concept_attrs[nxt].is_rename:
+                seen.add(nxt)
+    return seen, stacked
+
+
+def _model_graph(
+    main_items: list[NodeItem], concept_graph: nx.DiGraph, concept_edges: EdgeMap
+) -> nx.Graph:
+    """The concept graph undirected, less memberships, plus each PROPERTY
+    root's edge to its KEY root."""
+    # A membership (`x in set`) is a side-channel subselect, never a join,
+    # so its EXISTENCE edge relates no two models.
+    undirected = concept_graph.to_undirected()
+    undirected.remove_edges_from(
+        (u, v)
+        for (u, v), edge in concept_edges.items()
+        if edge.kind == EdgeKind.EXISTENCE
+    )
+    # A PROPERTY root and its KEY root are FD-related even when the
+    # lineage graph never joins them (a pure two-alias projection
+    # `select cust_id as x, cname as y` has one BASIC per root and
+    # no shared consumer); the table binding both is what relates
+    # them, and splitting them cross-joins ON 1=1 (cartesian rows).
+    # Properties only: two KEYS related through a fact FK (user_id
+    # on posts) must NOT co-source; `count(user_id)` reads the
+    # users table, not the post FK column's deduped domain.
+    for node, key_node in _property_key_pairs(main_items):
+        undirected.add_edge(node, key_node)
+    return undirected
+
+
+def _aggregate_reach(
+    reaches: list[set[str]], concept_attrs: dict[str, ConceptAttrs]
+) -> list[bool]:
+    return [
+        any(
+            concept_attrs[x].derivation in (Derivation.AGGREGATE, Derivation.GROUP_TO)
+            for x in reach
+        )
+        for reach in reaches
+    ]
+
+
+def _link_shared_bindings(
+    undirected: nx.Graph, main_items: list[NodeItem], aggregate_reach: list[bool]
+) -> None:
+    """A PROPERTY root and another root BOUND BY THE SAME DATASOURCE sit on
+    one physical row stream (`select group_id as g, nullable_amount as v`:
+    the fact binds its FK column beside its property; each root feeds
+    only its own rename, so no shared consumer relates them and splitting
+    cross-joins ON 1=1 with any WHERE applied to just one leg). Only when
+    NEITHER root feeds a grain-collapsing consumer: an aggregate defines
+    its own input domain (`count(user_id)` counts the users table, not
+    the fact FK column's fan) and must keep its independent source."""
+    n = len(main_items)
+    for i in range(n):
+        node_i, data_i = main_items[i]
+        if data_i.purpose != Purpose.PROPERTY or not data_i.datasource_bindings:
+            continue
+        if aggregate_reach[i]:
+            continue
+        for j in range(n):
+            if i == j or aggregate_reach[j]:
+                continue
+            node_j, data_j = main_items[j]
+            if data_i.datasource_bindings & data_j.datasource_bindings:
+                undirected.add_edge(node_i, node_j)
+
+
+def _link_where_scans(undirected: nx.Graph, main_items: list[NodeItem]) -> None:
+    """A WHERE row argument filters every scan of the select's rows: a root
+    bound beside it is read under it, aggregate or not. Without a shared
+    consumer (a summary serving one aggregate, the trees another) the
+    split would read the other scan unfiltered
+    (`Rollup.where_filters_every_scan`). A dimension's column filters
+    every scan binding its key (`tree_form` the trees, through `species`).
+    So does a WHERE aggregate's key, which pairs the gate with the rows
+    (`Filters.gate_keys_tie_the_scans`)."""
+    n = len(main_items)
+    for i in range(n):
+        node_i, data_i = main_items[i]
+        if (
+            not (data_i.where_row_arg or data_i.where_gate_key)
+            or not data_i.datasource_bindings
+        ):
+            continue
+        determinants = data_i.keys | data_i.determining_key_roots
+        bindings = data_i.datasource_bindings.union(
+            *(
+                data_k.datasource_bindings
+                for _, data_k in main_items
+                if data_k.address in determinants
+            )
+        )
+        for j in range(n):
+            node_j, data_j = main_items[j]
+            if i != j and bindings & data_j.datasource_bindings:
+                undirected.add_edge(node_i, node_j)
+
+
+def _output_components(
     main_items: list[NodeItem],
+    reaches: list[set[str]],
     concept_graph: nx.DiGraph,
     concept_edges: EdgeMap,
     concept_attrs: dict[str, ConceptAttrs],
     output_addresses: frozenset[str],
-) -> list[list[NodeItem]]:
-    """The co-source decision for one side-partition of root concepts: reach
-    overlap unions, the zero-reach single-bucket bailout, and output-converging
-    co-sourcing. See `partition_roots` for the full rules."""
-    addr_of = {node: data.address for node, data in main_items}
-    # Forward lineage reach per root, following only LINEAGE edges (a
-    # d1->d0 ordering rides its own CONSTRAINT edge and is excluded here).
-    # A UNION consumer is the arm's projection, not a shared consumer: roots
-    # feeding it converge there the way output roots converge at FINAL, so it
-    # is recorded as convergence (`feeds_union`) rather than reach.
-    reaches: list[set[str]] = []
-    feeds_union: list[bool] = []
-    for node, _ in main_items:
-        seen: set[str] = set()
-        visited = {node}
-        stack = [node]
-        stacked = False
-        while stack:
-            cur = stack.pop()
-            for nxt in lineage_successors(concept_graph, concept_edges, cur):
-                if nxt in visited:
-                    continue
-                if concept_attrs[nxt].derivation == Derivation.UNION:
-                    stacked = True
-                    continue
-                visited.add(nxt)
-                stack.append(nxt)
-                # A pure output alias is a 1:1 relabel of its own source, not
-                # a shared consumer that forces a join. Counting it as reach
-                # is what makes `select x as t` take the split path where
-                # `select x` bails to the safe single bucket; walk through it
-                # to whatever really consumes it instead.
-                if not concept_attrs[nxt].is_rename:
-                    seen.add(nxt)
-        reaches.append(seen)
-        feeds_union.append(stacked)
-
-    # Bail out to one bucket if any root has zero reach; see partition_roots.
-    can_split = bool(main_items) and all(reaches)
-    if not can_split:
-        return [list(main_items)] if main_items else []
-
+) -> tuple[dict[int, int], list[bool]]:
+    """Each output root's model component (roots sharing one co-source), and
+    whether each root feeds an aggregate. Only roots in the same
+    weakly-connected component of the concept graph co-source: roots in
+    different components (unrelated models, no join/merge path) only meet at
+    a cross-product of single-row aggregates; forcing them into one scan
+    yields an unsourceable disconnected root group (`select sum(av), sum(bv)`
+    over two unrelated models)."""
     n = len(main_items)
-    # Co-source roots that converge at the query output projection: each
-    # output root maps to its concept-graph component id, and roots sharing
-    # one merge. `reaches` holds node ids; map to addresses to test membership.
-    output_component: dict[int, int] = {}
-    aggregate_reach: list[bool] = []
-    if output_addresses:
-        output_roots = [
-            i
-            for i in range(n)
-            if addr_of[main_items[i][0]] in output_addresses
-            or any(concept_attrs[x].address in output_addresses for x in reaches[i])
-        ]
-        # Only co-source output-converging roots that lie in the same
-        # weakly-connected component of the concept graph. Roots in
-        # different components (unrelated models, no join/merge path) only
-        # meet at a cross-product of single-row aggregates; forcing them
-        # into one scan yields an unsourceable disconnected root group
-        # (`select sum(av), sum(bv)` over two unrelated models).
-        # A membership (`x in set`) is a side-channel subselect, never a join,
-        # so its EXISTENCE edge relates no two models.
-        undirected = concept_graph.to_undirected()
-        undirected.remove_edges_from(
-            (u, v)
-            for (u, v), edge in concept_edges.items()
-            if edge.kind == EdgeKind.EXISTENCE
-        )
-        # A PROPERTY root and its KEY root are FD-related even when the
-        # lineage graph never joins them (a pure two-alias projection
-        # `select cust_id as x, cname as y` has one BASIC per root and
-        # no shared consumer); the table binding both is what relates
-        # them, and splitting them cross-joins ON 1=1 (cartesian rows).
-        # Properties only: two KEYS related through a fact FK (user_id
-        # on posts) must NOT co-source; `count(user_id)` reads the
-        # users table, not the post FK column's deduped domain.
-        for node, key_node in _property_key_pairs(main_items):
-            undirected.add_edge(node, key_node)
-        # A PROPERTY root and another root BOUND BY THE SAME DATASOURCE sit on
-        # one physical row stream (`select group_id as g, nullable_amount as v`:
-        # the fact binds its FK column beside its property; each root feeds
-        # only its own rename, so no shared consumer relates them and splitting
-        # cross-joins ON 1=1 with any WHERE applied to just one leg). Only when
-        # NEITHER root feeds a grain-collapsing consumer: an aggregate defines
-        # its own input domain (`count(user_id)` counts the users table, not
-        # the fact FK column's fan) and must keep its independent source.
-        aggregate_reach = [
-            any(
-                concept_attrs[x].derivation
-                in (Derivation.AGGREGATE, Derivation.GROUP_TO)
-                for x in reaches[i]
-            )
-            for i in range(n)
-        ]
-        for i in range(n):
-            node_i, data_i = main_items[i]
-            if data_i.purpose != Purpose.PROPERTY or not data_i.datasource_bindings:
-                continue
-            if aggregate_reach[i]:
-                continue
-            for j in range(n):
-                if i == j or aggregate_reach[j]:
-                    continue
-                node_j, data_j = main_items[j]
-                if data_i.datasource_bindings & data_j.datasource_bindings:
-                    undirected.add_edge(node_i, node_j)
-        # A WHERE row argument filters every scan of the select's rows: a root
-        # bound beside it is read under it, aggregate or not. Without a shared
-        # consumer (a summary serving one aggregate, the trees another) the
-        # split would read the other scan unfiltered
-        # (`Rollup.where_filters_every_scan`). A dimension's column filters
-        # every scan binding its key (`tree_form` the trees, through `species`).
-        # So does a WHERE aggregate's key, which pairs the gate with the rows
-        # (`Filters.gate_keys_tie_the_scans`).
-        for i in range(n):
-            node_i, data_i = main_items[i]
-            if (
-                not (data_i.where_row_arg or data_i.where_gate_key)
-                or not data_i.datasource_bindings
-            ):
-                continue
-            determinants = data_i.keys | data_i.determining_key_roots
-            bindings = data_i.datasource_bindings.union(
-                *(
-                    data_k.datasource_bindings
-                    for _, data_k in main_items
-                    if data_k.address in determinants
-                )
-            )
-            for j in range(n):
-                node_j, data_j = main_items[j]
-                if i != j and bindings & data_j.datasource_bindings:
-                    undirected.add_edge(node_i, node_j)
-        comp_of: dict[str, int] = {}
-        for ci, comp in enumerate(nx.connected_components(undirected)):
-            for node in comp:
-                comp_of[node] = ci
-        for i in output_roots:
-            output_component[i] = comp_of.get(main_items[i][0], -1 - i)
+    # `reaches` holds node ids; map to addresses to test membership.
+    addr_of = {node: data.address for node, data in main_items}
+    output_roots = [
+        i
+        for i in range(n)
+        if addr_of[main_items[i][0]] in output_addresses
+        or any(concept_attrs[x].address in output_addresses for x in reaches[i])
+    ]
+    undirected = _model_graph(main_items, concept_graph, concept_edges)
+    aggregate_reach = _aggregate_reach(reaches, concept_attrs)
+    _link_shared_bindings(undirected, main_items, aggregate_reach)
+    _link_where_scans(undirected, main_items)
+    comp_of: dict[str, int] = {}
+    for ci, comp in enumerate(nx.connected_components(undirected)):
+        for node in comp:
+            comp_of[node] = ci
+    output_component = {i: comp_of.get(main_items[i][0], -1 - i) for i in output_roots}
+    return output_component, aggregate_reach
 
-    # Two output roots whose reach is a ROW STREAM (`upper(name)` beside
-    # `quantity * 2`) recombine at FINAL as one row stream, and the axis that
-    # pairs them (the fact's FK) is a datasource fact no lineage edge shows:
-    # sourced apart, the merge has nothing to join on (`ON 1=1`). Co-source
-    # them whatever their component, as the direct spelling `name, quantity`
-    # is (a leaf output has no reach, so it never splits). An aggregate
-    # defines its own input domain and keeps its independent source, unless
-    # its input is a row of the statement besides (`customer_id` beside
-    # `count(customer_id) by *`).
-    row_stream = [
+
+def _row_streams(
+    main_items: list[NodeItem],
+    output_component: dict[int, int],
+    aggregate_reach: list[bool],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+    output_addresses: frozenset[str],
+) -> list[bool]:
+    """Two output roots whose reach is a ROW STREAM (`upper(name)` beside
+    `quantity * 2`) recombine at FINAL as one row stream, and the axis that
+    pairs them (the fact's FK) is a datasource fact no lineage edge shows:
+    sourced apart, the merge has nothing to join on (`ON 1=1`). Co-source
+    them whatever their component, as the direct spelling `name, quantity`
+    is (a leaf output has no reach, so it never splits). An aggregate
+    defines its own input domain and keeps its independent source, unless
+    its input is a row of the statement besides (`customer_id` beside
+    `count(customer_id) by *`)."""
+    return [
         i in output_component
         and (
             not aggregate_reach[i]
@@ -936,8 +964,55 @@ def _cosource_component_groups(
                 output_addresses,
             )
         )
-        for i in range(n)
+        for i in range(len(main_items))
     ]
+
+
+def _cosource_component_groups(
+    main_items: list[NodeItem],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+    output_addresses: frozenset[str],
+) -> list[list[NodeItem]]:
+    """The co-source decision for one side-partition of root concepts: reach
+    overlap unions, the zero-reach single-bucket bailout, and output-converging
+    co-sourcing. See `partition_roots` for the full rules."""
+    walked = [
+        _root_reach(node, concept_graph, concept_edges, concept_attrs)
+        for node, _ in main_items
+    ]
+    reaches = [reach for reach, _ in walked]
+    feeds_union = [stacked for _, stacked in walked]
+    # Bail out to one bucket if any root has zero reach; see partition_roots.
+    can_split = bool(main_items) and all(reaches)
+    if not can_split:
+        return [list(main_items)] if main_items else []
+
+    n = len(main_items)
+    # Co-source roots that converge at the query output projection: each
+    # output root maps to its concept-graph component id, and roots sharing
+    # one merge.
+    output_component: dict[int, int] = {}
+    aggregate_reach: list[bool] = []
+    if output_addresses:
+        output_component, aggregate_reach = _output_components(
+            main_items,
+            reaches,
+            concept_graph,
+            concept_edges,
+            concept_attrs,
+            output_addresses,
+        )
+    row_stream = _row_streams(
+        main_items,
+        output_component,
+        aggregate_reach,
+        concept_graph,
+        concept_edges,
+        concept_attrs,
+        output_addresses,
+    )
     related = [
         (i, j)
         for i in range(n)
