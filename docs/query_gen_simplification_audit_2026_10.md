@@ -8428,6 +8428,21 @@ election, not the padded fallback.
 
      **Gate** (seams 128 to 133, rebased on `f843b03`).
      - **Corpus** (204 statements): 0 moved.
+     - **Suite** (`-n 4`): 62,279 passed on both sides. The 17 failures are
+       the same credential-bound BigQuery, Snowflake and GCS tests.
+     - **SQL capture against `f843b03`:** 228 moved keys, all the README's
+       noise. That is 150 dashboard keys (statements per worker), plus the
+       grain-check column order, `test_input_narrowing`, ingest, CLI,
+       unbuilt sources, `test_mocking`, `test_gcat` and the GCS hash.
+       - `test_fixed_value_lifecycle_laws`, `test_script_source` (UNION
+         order of static-arg partitions) and `test_validate_fix` (16 vs 17
+         statements) also moved. Run alone, each moves a different
+         parameter or matches `f843b03`.
+       - The derived-key-domain and invariance moves of the first gate are
+         gone: #1302 plans them on `main`.
+     - **Oracle A/B** against `f843b03`: the same 6 families, seeds 0 to
+       3,000, both models. 0 broken, 0 still bad, 0 SQL changed.
+     - **Fuzzer:** 540/540.
 
 ## Gate used
 
