@@ -152,6 +152,7 @@ from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
     NESTED_DEPTHS,
+    REPEAT_BLIND_AGGREGATES,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
@@ -192,6 +193,7 @@ from .models import (
     FinalAssemblyContract,
     GroupAttrs,
     InputChannel,
+    JoinedRows,
     pairing_keys,
 )
 from .network_build import null_sensitive
@@ -1458,7 +1460,9 @@ def _drops_relation_side(
     nothing (`Rowsets.gate_keeps_its_relation`). A key's mate in a group that
     does not coalesce (`subset`, `merge`) is the key on every row, so a gate
     keyed by `t.k` holds `r.k` too; a `union` mate is NULL on the other
-    side's rows."""
+    side's rows. A key the gate carries beside its grain holds only where
+    that grain determines the rowset's rows: `max(r.v0) by r.species` does
+    not hold `r.tree_form` over rows keyed by `r.v0` too (135559)."""
     if (
         attrs[pgid].derivation != Derivation.ROWSET
         or not attrs[other_pgid].is_condition
@@ -1466,9 +1470,11 @@ def _drops_relation_side(
         return False
     names = environment.rowsets_of(c.address for c in node.output_concepts)
     keys = environment.rowset_relation_keys(names)
-    return bool(keys) and not _held_keys(environment, keys) & {
-        c.address for c in other.output_concepts
-    }
+    grain = set(attrs[other_pgid].grain_components) | other.resolve().grain.components
+    held = grain
+    if strict_fd_determines_all(environment, grain, node.resolve().grain.components):
+        held = grain | {c.address for c in other.output_concepts}
+    return bool(keys) and not _held_keys(environment, keys) & held
 
 
 def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
@@ -2629,10 +2635,16 @@ def _at_or_above(
 ) -> bool:
     """A value the window's grain determines rides through its group:
     `max(height) by tree_form` beside a window over `species` is one value
-    per species, though `tree_form` is no component of that grain."""
+    per species, though `tree_form` is no component of that grain. So does
+    the column itself where the grain fixes it, the test FINAL elects a
+    passthrough on (`_fold_descendant_contributors`): a rowset key carrying a
+    grain of its own (`r.tag` at `r.tag, r.v2`) under a window over its
+    partner's rows."""
     components = concept.grain.components
-    return components <= grain or build_fd_determines_all(
-        environment, grain, components
+    return (
+        components <= grain
+        or build_fd_determines_all(environment, grain, components)
+        or build_fd_determines_all(environment, grain, {concept.address})
     )
 
 
@@ -2762,6 +2774,26 @@ def _at_input_grain(
         if len(grained) == 1:
             return _at_input_grain(grained[0], keys, environment, seen)
     return False
+
+
+def _repeat_blind(
+    outputs: list[BuildConcept],
+    primary_addrs: set[str],
+    partials: Mapping[str, BuildConcept],
+) -> bool:
+    """Every aggregate computed here reads its input's set of row values: a row
+    repeated finer than the input grain changes none (`ValueSet.value_set_min_exact`).
+    An inner aggregate's rows are no such set: the input grain completes them."""
+    computed = [c for c in outputs if c.address in primary_addrs]
+    return bool(computed) and all(
+        isinstance(c.lineage, BuildAggregateWrapper)
+        and c.lineage.function.operator in REPEAT_BLIND_AGGREGATES
+        and not any(
+            _scalar_of_aggregate(arg)
+            for arg in _parent_supplied_args(c, primary_addrs, partials)
+        )
+        for c in computed
+    )
 
 
 def _parents_already_at_input_grain(
@@ -8919,8 +8951,14 @@ def _merge_parents(
         and edge_kind(group_edges, parent.group_id, gid) == EdgeKind.CONSTRAINT
         for parent in parent_builds
     )
-    parents = _apply_input_contracts(
-        parent_builds, attrs, a, needed, ctx.folds.rendered, environment
+    # the joined rows read each rowset at its own row grain: no contract
+    # projects them
+    parents = (
+        [build.node for build in parent_builds]
+        if a.joined_rows == JoinedRows.HOST
+        else _apply_input_contracts(
+            parent_builds, attrs, a, needed, ctx.folds.rendered, environment
+        )
     )
     narrowed = {
         id(parent): frozenset(o.address for o in parent.usable_outputs)
@@ -9102,6 +9140,7 @@ def _dedup_aggregate_input(
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
+        and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
     )
     # An input grain that is the group's own is one input row per group: each
     # aggregate is that row's value, read off the repeated rows without a dedup

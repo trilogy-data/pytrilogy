@@ -36,7 +36,7 @@ def _joins_and_rows(query: str) -> tuple[list[str], list[tuple]]:
 
 def test_a_gate_over_one_union_side_joins_that_side_inner():
     joins, rows = _joins_and_rows(UNION_UNDER_A_GATE)
-    assert joins == ["INNER"] * 4 + ["LEFT OUTER"]
+    assert joins == ["INNER"] * 3 + ["RIGHT OUTER"]
     assert rows == [(None, 2, 2)]
 
 

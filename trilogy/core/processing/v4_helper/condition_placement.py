@@ -68,12 +68,14 @@ from .edges import (
     lineage_subgraph,
     subgraph_of_kinds,
 )
+from .joined_rows import joined_rows_group
 from .keyspace import lineage_reads
 from .models import (
     ConceptAttrs,
     ConceptSets,
     GroupAttrs,
     GroupBucket,
+    JoinedRows,
     RootReason,
     pairing_keys,
 )
@@ -111,6 +113,9 @@ class PlacementReason(Enum):
     # A row atom keyed on a pinned value's anchors, restricting the scan the
     # pin is evaluated over to the select's rows.
     PIN_INPUT = "pin_input"
+    # A WHERE over a scoped rowset join, applied once on the joined rows that
+    # every aggregate over them and FINAL read (`joined_rows`).
+    JOINED_ROWS = "joined_rows"
 
 
 @dataclass(frozen=True)
@@ -1638,11 +1643,8 @@ def _ranked_aggregates(
     scope: "_PlacementScope",
 ) -> frozenset[str]:
     """The groups a window over an aggregate's groups reads. An atom on a join
-    key too: the window renders as its own CTE, so left to FINAL it filters
-    the ranks, not the rows ranked (1891). Not under `union`, where the key
-    is coalesced past the window: there FINAL filters it (31987)."""
-    if row_inputs & scope.scoped_join_member_addresses and _coalescing_scope(scope):
-        return frozenset()
+    key too, under `union` as well: the window renders as its own CTE, so left
+    to FINAL it filters the ranks, not the rows ranked (1891, 2553)."""
     buckets = scope.buckets
     return frozenset(
         p
@@ -2422,6 +2424,23 @@ def _never_padded_side(gid: str, scope: _PlacementScope) -> bool:
     return bool(keys) and keys <= scope.kept_side_keys
 
 
+def _on_kept_side(atom: BoolExpr, row_inputs: set[str], scope: _PlacementScope) -> bool:
+    """An atom over a never-padded side's own columns filters that rowset,
+    which the joined rows read (`_never_padded_side`). Only a side keyed by
+    the join key: a filter of a finer side's rows drops no partner, and
+    FINAL reads the partner's own rows back. Not an atom holding on NULL,
+    which those rows pass."""
+    if not padding_disjuncts(atom) or row_inputs & scope.scoped_join_member_addresses:
+        return False
+    return any(
+        b.derivation == Derivation.ROWSET
+        and row_inputs <= set(b.primary_members)
+        and _never_padded_side(gid, scope)
+        and b.grain_components <= _relation_side_keys(gid, b, scope)
+        for gid, b in scope.buckets.items()
+    )
+
+
 def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
     """An aggregate whose rows no aggregate below it gates: one computing the
     atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
@@ -2838,6 +2857,19 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     mandatory_list = scope.mandatory_list
     nested_ids = scope.nested_ids
     row_inputs = {c.address for c in atom.row_arguments}
+    host = joined_rows_group(buckets)
+    # a presence probe reads its side's own key, which joined rows read
+    # through the padded join coalesce away (`Rowsets.presence_probe_reads_own_side`)
+    probe_lost = any(is_presence_probe(a) for a in row_inputs) and (
+        joined_rows_group(buckets, JoinedRows.PADDED) is not None
+    )
+    if (
+        host is not None
+        and row_inputs <= scope.reachable_input(host)
+        and not probe_lost
+        and not _on_kept_side(atom, row_inputs, scope)
+    ):
+        return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
     candidates = _candidate_groups(atom, row_inputs, scope)
     candidates += _entity_peels_beside_row_stream(
         candidates,
