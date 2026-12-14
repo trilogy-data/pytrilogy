@@ -57,3 +57,6 @@ reason = "The item join is INNER from planning (the merge's WHERE proves its lef
 
 ["tpc_ds_duckdb/zquery70.log"]
 reason = "A window is no longer re-derived inline in a FINAL sibling over another node's rows (seam 54): the aggregate projection folds into the window branch instead, carrying its columns one CTE further"
+
+["tpc_ds_duckdb/zquery29.log"]
+reason = "per_pair's row grain is its group keys, not {store_name, store_text_id}: a renamed key is no longer read as determined by its own spelling. The store-attribute renames now bucket apart from the item ones (no empty-grain rename ties them), and pairing them on store.sk carries it into the item side's group"
