@@ -1710,6 +1710,23 @@ READ_ONCE = [
             ("y", "y", None, 7, 1, 0),
         ],
     ),
+    # a group of the joined rows keeps a fixed column only for a sibling
+    # FINAL pairs on, not one FINAL reads elsewhere (3532)
+    (
+        "with r as select species, count(tree_id) as v0;\n"
+        "with t as select species, count(tree_id) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select t.w1, t.species, r.v0, max(r.v0) as p0, rank r.v0 over t.w1 "
+        "order by max(r.v0) by t.w1, t.species, r.v0 asc nulls last as p1 "
+        "subset join r.species = t.species;",
+        4,
+        [
+            (2, "Tilia", 1, 1, 1),
+            (3, "Acer", 3, 3, 1),
+            (5, "Quercus", 1, 1, 1),
+            (None, "Ulmus", 1, 1, 1),
+        ],
+    ),
 ]
 
 
