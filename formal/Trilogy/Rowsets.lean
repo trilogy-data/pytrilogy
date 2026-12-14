@@ -1102,5 +1102,52 @@ theorem padded_rows_fail_keyed_where :
       (fullJoin 0 0 rPadKeys tIdW).length = 2 := by
   decide
 
+/-- `union join r.species = t.species`, `r` holding Acer (broadleaf) alone,
+`t` four species. Grouped by `r.tree_form, t.tree_form`, the joined rows hold
+four groups, three of them NULL on `r.tree_form`: the rows of `t` alone. `r`'s
+own rows hold no such row, so a lookup of `r.v2 by r.tree_form` that keeps
+`r`'s rows and pairs the groups onto them keeps one group of four (137479).
+The groups are the rows; `r` is looked up onto them. -/
+def tFourForms : List Row :=
+  [[some 1, some 1], [some 2, some 1], [some 3, none], [some 4, some 2]]
+
+theorem own_rows_hold_no_padding :
+    let groups :=
+      ((fullJoin 0 0 rAcer tFourForms).map fun x => (rCol 1 x, tCol 1 x)).eraseDups
+    groups.length = 4 ∧
+      (groups.filter fun g => rAcer.any (col 1 · == g.1)).length = 1 := by
+  decide
+
+/-- `subset join r.tree_form = t.tree_form`, `r` at `(form, v0)` holding a
+NULL `v0` and a Quercus, `t` at `(form, w0)` three forms. A HAVING over `min(t.w0)
+by r.v0` that holds on every group keeps all four joined rows, two of them `t`'s
+alone, in `v0`'s NULL group. Preserved as the walk's first side, the groups
+reached `t` only through `r`'s own rows: two rows (83855). -/
+def rFormV0 : List Row := [[some 1, none], [some 1, some 2]]
+def tFormW0 : List Row := [[some 1, some 7], [none, none], [some 2, some 2]]
+
+def minByV0 (xs : List Joined) (x : Joined) : Option Nat :=
+  ((xs.filter (rCol 1 · == rCol 1 x)).filterMap (tCol 1)).min?
+
+theorem having_keeps_padded_groups :
+    let joined := fullJoin 0 0 rFormV0 tFormW0
+    (joined.filter fun x => minByV0 joined x != some 10).length = 4 ∧
+      (joined.filter (·.1.isSome)).length = 2 := by
+  decide
+
+/-- `r` at `(city, v0, v1)` with two rows sharing `(city, v1)` (Acer's `a1` and
+its NULL `v0`), joined to `t`'s one city. A select of `r.city, r.v1` beside a
+rank over the joined rows shows their distinct tuples: one. A rowset column is
+a column of its rows, never an aggregate of the select, so the window's rows are
+no select-grain groups; read as one through `t.w0`'s body, the rows were shown
+undeduplicated (10735). -/
+def rSplitByV0 : List Row := [[some 1, some 1, some 1], [some 1, none, some 1]]
+
+theorem window_rows_dedup_to_shown :
+    let ranked := (fullJoin 0 0 rSplitByV0 [[some 1, some 5]]).map
+      fun x => [rCol 0 x, rCol 2 x, tCol 1 x, some 1]
+    ranked.length = 2 ∧ ranked.eraseDups.length = 1 := by
+  decide
+
 end Rowsets
 end Trilogy

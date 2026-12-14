@@ -1,5 +1,5 @@
 query_id = "77"
-gen_length = 8090
+gen_length = 8098
 preql_size = 3184
 comp_size = 3255
 generated_sql = """
@@ -17,7 +17,10 @@ WHERE
     \"ws_sale_date_date\".\"D_DATE\" BETWEEN :period_start AND :period_end and \"ws_web_sales\".\"WS_WEB_PAGE_SK\" is not null
 
 GROUP BY
-    1),
+    1
+HAVING
+    sum(\"ws_web_sales\".\"WS_EXT_SALES_PRICE\") is not null
+),
 resonant as (
 SELECT
     \"ws_web_returns\".\"WR_WEB_PAGE_SK\" as \"wr_grouped_wr_wp_id\",
@@ -31,7 +34,7 @@ WHERE
 
 GROUP BY
     1),
-ceaseless as (
+tearful as (
 SELECT
     \"resonant\".\"wr_grouped_wr_loss\" as \"wr_grouped_wr_loss\",
     \"resonant\".\"wr_grouped_wr_returns\" as \"wr_grouped_wr_returns\",
@@ -41,18 +44,15 @@ SELECT
     \"wary\".\"ws_grouped_ws_wp_id\" as \"ws_grouped_ws_wp_id\"
 FROM
     \"wary\"
-    LEFT OUTER JOIN \"resonant\" on \"wary\".\"ws_grouped_ws_wp_id\" = \"resonant\".\"wr_grouped_wr_wp_id\"
-WHERE
-    \"wary\".\"ws_grouped_ws_sales\" is not null
-),
-tearful as (
+    LEFT OUTER JOIN \"resonant\" on \"wary\".\"ws_grouped_ws_wp_id\" = \"resonant\".\"wr_grouped_wr_wp_id\"),
+cloudy as (
 SELECT
-    \"ceaseless\".\"ws_grouped_ws_profit\" - cast(coalesce(\"ceaseless\".\"wr_grouped_wr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_2_u_profit\",
-    \"ceaseless\".\"ws_grouped_ws_wp_id\" as \"___l0_union_arm_2_u_id\",
-    cast(\"ceaseless\".\"ws_grouped_ws_sales\" as numeric(15,2)) as \"___l0_union_arm_2_u_sales\",
-    cast(coalesce(\"ceaseless\".\"wr_grouped_wr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_2_u_returns\"
+    \"tearful\".\"ws_grouped_ws_profit\" - cast(coalesce(\"tearful\".\"wr_grouped_wr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_2_u_profit\",
+    \"tearful\".\"ws_grouped_ws_wp_id\" as \"___l0_union_arm_2_u_id\",
+    cast(\"tearful\".\"ws_grouped_ws_sales\" as numeric(15,2)) as \"___l0_union_arm_2_u_sales\",
+    cast(coalesce(\"tearful\".\"wr_grouped_wr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_2_u_returns\"
 FROM
-    \"ceaseless\"),
+    \"tearful\"),
 charming as (
 SELECT
     \"ss_store_sales\".\"SS_STORE_SK\" as \"ss_grouped_ss_store_id\",
@@ -65,7 +65,10 @@ WHERE
     \"ss_sale_date_date\".\"D_DATE\" BETWEEN :period_start AND :period_end and \"ss_store_sales\".\"SS_STORE_SK\" is not null
 
 GROUP BY
-    1),
+    1
+HAVING
+    sum(\"ss_store_sales\".\"SS_EXT_SALES_PRICE\") is not null
+),
 macho as (
 SELECT
     \"ss_store_returns\".\"SR_STORE_SK\" as \"sr_grouped_sr_store_id\",
@@ -79,28 +82,25 @@ WHERE
 
 GROUP BY
     1),
-waggish as (
+rambunctious as (
 SELECT
+    \"macho\".\"sr_grouped_sr_loss\" as \"sr_grouped_sr_loss\",
+    \"macho\".\"sr_grouped_sr_returns\" as \"sr_grouped_sr_returns\",
     \"charming\".\"ss_grouped_ss_profit\" as \"ss_grouped_ss_profit\",
     \"charming\".\"ss_grouped_ss_sales\" as \"ss_grouped_ss_sales\",
     \"charming\".\"ss_grouped_ss_store_id\" as \"sr_grouped_sr_store_id\",
-    \"charming\".\"ss_grouped_ss_store_id\" as \"ss_grouped_ss_store_id\",
-    \"macho\".\"sr_grouped_sr_loss\" as \"sr_grouped_sr_loss\",
-    \"macho\".\"sr_grouped_sr_returns\" as \"sr_grouped_sr_returns\"
+    \"charming\".\"ss_grouped_ss_store_id\" as \"ss_grouped_ss_store_id\"
 FROM
     \"charming\"
-    LEFT OUTER JOIN \"macho\" on \"charming\".\"ss_grouped_ss_store_id\" = \"macho\".\"sr_grouped_sr_store_id\"
-WHERE
-    \"charming\".\"ss_grouped_ss_sales\" is not null
-),
-rambunctious as (
+    LEFT OUTER JOIN \"macho\" on \"charming\".\"ss_grouped_ss_store_id\" = \"macho\".\"sr_grouped_sr_store_id\"),
+puffy as (
 SELECT
-    \"waggish\".\"ss_grouped_ss_profit\" - cast(coalesce(\"waggish\".\"sr_grouped_sr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_1_u_profit\",
-    \"waggish\".\"ss_grouped_ss_store_id\" as \"___l0_union_arm_1_u_id\",
-    cast(\"waggish\".\"ss_grouped_ss_sales\" as numeric(15,2)) as \"___l0_union_arm_1_u_sales\",
-    cast(coalesce(\"waggish\".\"sr_grouped_sr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_1_u_returns\"
+    \"rambunctious\".\"ss_grouped_ss_profit\" - cast(coalesce(\"rambunctious\".\"sr_grouped_sr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_1_u_profit\",
+    \"rambunctious\".\"ss_grouped_ss_store_id\" as \"___l0_union_arm_1_u_id\",
+    cast(\"rambunctious\".\"ss_grouped_ss_sales\" as numeric(15,2)) as \"___l0_union_arm_1_u_sales\",
+    cast(coalesce(\"rambunctious\".\"sr_grouped_sr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_1_u_returns\"
 FROM
-    \"waggish\"),
+    \"rambunctious\"),
 uneven as (
 SELECT
     \"cs_catalog_sales\".\"CS_CALL_CENTER_SK\" as \"cs_grouped_cs_cc_id\",
@@ -113,7 +113,10 @@ WHERE
     \"cs_sale_date_date\".\"D_DATE\" BETWEEN :period_start AND :period_end and \"cs_catalog_sales\".\"CS_CALL_CENTER_SK\" is not null
 
 GROUP BY
-    1),
+    1
+HAVING
+    sum(\"cs_catalog_sales\".\"CS_EXT_SALES_PRICE\") is not null
+),
 wakeful as (
 SELECT
     \"cs_catalog_returns\".\"CR_CALL_CENTER_SK\" as \"cr_grouped_cr_cc_id\",
@@ -127,55 +130,52 @@ WHERE
 
 GROUP BY
     1),
-concerned as (
+young as (
 SELECT
+    \"wakeful\".\"cr_grouped_cr_loss\" as \"cr_grouped_cr_loss\",
+    \"wakeful\".\"cr_grouped_cr_returns\" as \"cr_grouped_cr_returns\",
     \"uneven\".\"cs_grouped_cs_cc_id\" as \"cr_grouped_cr_cc_id\",
     \"uneven\".\"cs_grouped_cs_cc_id\" as \"cs_grouped_cs_cc_id\",
     \"uneven\".\"cs_grouped_cs_profit\" as \"cs_grouped_cs_profit\",
-    \"uneven\".\"cs_grouped_cs_sales\" as \"cs_grouped_cs_sales\",
-    \"wakeful\".\"cr_grouped_cr_loss\" as \"cr_grouped_cr_loss\",
-    \"wakeful\".\"cr_grouped_cr_returns\" as \"cr_grouped_cr_returns\"
+    \"uneven\".\"cs_grouped_cs_sales\" as \"cs_grouped_cs_sales\"
 FROM
     \"uneven\"
-    LEFT OUTER JOIN \"wakeful\" on \"uneven\".\"cs_grouped_cs_cc_id\" = \"wakeful\".\"cr_grouped_cr_cc_id\"
-WHERE
-    \"uneven\".\"cs_grouped_cs_sales\" is not null
-),
-young as (
+    LEFT OUTER JOIN \"wakeful\" on \"uneven\".\"cs_grouped_cs_cc_id\" = \"wakeful\".\"cr_grouped_cr_cc_id\"),
+sparkling as (
 SELECT
-    \"concerned\".\"cs_grouped_cs_cc_id\" as \"___l0_union_arm_0_u_id\",
-    \"concerned\".\"cs_grouped_cs_profit\" - cast(coalesce(\"concerned\".\"cr_grouped_cr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_0_u_profit\",
-    cast(\"concerned\".\"cs_grouped_cs_sales\" as numeric(15,2)) as \"___l0_union_arm_0_u_sales\",
-    cast(coalesce(\"concerned\".\"cr_grouped_cr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_0_u_returns\"
+    \"young\".\"cs_grouped_cs_cc_id\" as \"___l0_union_arm_0_u_id\",
+    \"young\".\"cs_grouped_cs_profit\" - cast(coalesce(\"young\".\"cr_grouped_cr_loss\",0) as numeric(15,2)) as \"___l0_union_arm_0_u_profit\",
+    cast(\"young\".\"cs_grouped_cs_sales\" as numeric(15,2)) as \"___l0_union_arm_0_u_sales\",
+    cast(coalesce(\"young\".\"cr_grouped_cr_returns\",0) as numeric(15,2)) as \"___l0_union_arm_0_u_returns\"
 FROM
-    \"concerned\"),
+    \"young\"),
 flashy as (
 SELECT
     :___l0_union_arm_0_u_channel as \"_l0_union_u_channel\",
-    \"young\".\"___l0_union_arm_0_u_id\" as \"_l0_union_u_id\",
-    \"young\".\"___l0_union_arm_0_u_sales\" as \"_l0_union_u_sales\",
-    \"young\".\"___l0_union_arm_0_u_returns\" as \"_l0_union_u_returns\",
-    \"young\".\"___l0_union_arm_0_u_profit\" as \"_l0_union_u_profit\"
+    \"sparkling\".\"___l0_union_arm_0_u_id\" as \"_l0_union_u_id\",
+    \"sparkling\".\"___l0_union_arm_0_u_sales\" as \"_l0_union_u_sales\",
+    \"sparkling\".\"___l0_union_arm_0_u_returns\" as \"_l0_union_u_returns\",
+    \"sparkling\".\"___l0_union_arm_0_u_profit\" as \"_l0_union_u_profit\"
 FROM
-    \"young\"
+    \"sparkling\"
 UNION ALL
 SELECT
     :___l0_union_arm_1_u_channel as \"_l0_union_u_channel\",
-    \"rambunctious\".\"___l0_union_arm_1_u_id\" as \"_l0_union_u_id\",
-    \"rambunctious\".\"___l0_union_arm_1_u_sales\" as \"_l0_union_u_sales\",
-    \"rambunctious\".\"___l0_union_arm_1_u_returns\" as \"_l0_union_u_returns\",
-    \"rambunctious\".\"___l0_union_arm_1_u_profit\" as \"_l0_union_u_profit\"
+    \"puffy\".\"___l0_union_arm_1_u_id\" as \"_l0_union_u_id\",
+    \"puffy\".\"___l0_union_arm_1_u_sales\" as \"_l0_union_u_sales\",
+    \"puffy\".\"___l0_union_arm_1_u_returns\" as \"_l0_union_u_returns\",
+    \"puffy\".\"___l0_union_arm_1_u_profit\" as \"_l0_union_u_profit\"
 FROM
-    \"rambunctious\"
+    \"puffy\"
 UNION ALL
 SELECT
     :___l0_union_arm_2_u_channel as \"_l0_union_u_channel\",
-    \"tearful\".\"___l0_union_arm_2_u_id\" as \"_l0_union_u_id\",
-    \"tearful\".\"___l0_union_arm_2_u_sales\" as \"_l0_union_u_sales\",
-    \"tearful\".\"___l0_union_arm_2_u_returns\" as \"_l0_union_u_returns\",
-    \"tearful\".\"___l0_union_arm_2_u_profit\" as \"_l0_union_u_profit\"
+    \"cloudy\".\"___l0_union_arm_2_u_id\" as \"_l0_union_u_id\",
+    \"cloudy\".\"___l0_union_arm_2_u_sales\" as \"_l0_union_u_sales\",
+    \"cloudy\".\"___l0_union_arm_2_u_returns\" as \"_l0_union_u_returns\",
+    \"cloudy\".\"___l0_union_arm_2_u_profit\" as \"_l0_union_u_profit\"
 FROM
-    \"tearful\"),
+    \"cloudy\"),
 trite as (
 SELECT
     \"flashy\".\"_l0_union_u_channel\" as \"l0_union_u_channel\",

@@ -274,6 +274,10 @@ or fix their planning beyond keeping existing tests green.
 - A rule for windows over rows must skip a window over an aggregate or over
   the select's own groups: those number groups the gate already reached as
   a barrier. 0.3.550's window backfill broke 9 queries before it did.
+- A rule that newly fires (a join type it now accepts) meets CTE states it
+  never met: `ReuseParentLookup` on a matched INNER ran after a hide pass
+  and read a hidden column (0.3.582). A rule that adds a reader to a CTE
+  shows what it reads.
 - New obligation kinds go into Rust too (`network_search.rs`, its `Kind`
   rank, and the parity cases of `test_v4_network_search.py`).
 
@@ -1080,9 +1084,14 @@ question of whether the inner select alone is right: run it bare.
     readers to the host's columns were tried and dropped: the widening read
     a column across a padded join as if the key fixed it (10958) and mutated
     shared group nodes into keyless joins (25757).
-    Still wrong on both, open: 10735 (a hidden column splitting a window's
-    projection), 83855, 137479, 124972 (a summary raise in the inner select)
-    and about 25 more seeds in the sweep's `still_bad` list.
+    Still wrong on both, open: 124972 (a summary raise in the inner select)
+    and about 20 more seeds in the sweep's `still_bad` list. 0.3.583 fixed
+    137479, 83855 and 10735 (`formal/README.md`).
+  - A padded side's NULL determinant: `joined_fd_closure` reduces a grain
+    through `r.tree_form -> r.v2` on rows where `r` pads, which is unsound
+    where `r` also has a real row with a NULL `r.tree_form` (that NULL group
+    pairs null-safe with the padded one). No shape in the model's data shows
+    it (Ulmus, the only NULL form, has no height).
   - Accepted extra joins (0.3.578): 1 seed in `accepted_regressions.json`
     (162979, one join, no extra scan). The 9 listed at 0.3.576 were not one
     cause and none needed its join:
@@ -1151,22 +1160,17 @@ question of whether the inner select alone is right: run it bare.
       and the FINAL walk then FULL-joins the other side back. 91908's filter
       is an INNER join to a HAVING-gated CTE, which the merge does not mark
       as a gate, so the rule reads it as a drop.
-    - A padded NULL group read as a lookup (`_guest_padding_only`) only where
-      no atom filters the joined rows: 83855 (a HAVING) wants it, 131051 (a
-      WHERE aggregate keyed by the padded column) broke with it. Gate on the
-      atoms that read the padded key instead.
     - A WHERE aggregate keyed by the other side's non-key column, not NULL-
       absorbing (135371: `sum(r.v0) by t.tag <= 8`): its input is an INNER
       join of the sides, so the NULL `t.tag` group of `r`'s padded rows is
       lost, and FINAL reads `r` unfiltered. 0.3.575 fixed the NULL-absorbing
       shape (5000) in the grain pin.
-    - Window ranks: a rowset's hidden column splitting the projection under a
-      window (10735); a WHERE reading a join key under `union` (2553).
+    - Window ranks: a WHERE reading a join key under `union` (2553).
     - A presence probe is `coalesce(member)`, so it reads NULL for a present
       side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
       it that way, decide before changing it).
     - 120,000-140,000 left: 122158 and 131414 raise, 124972 raises in the
-      summary model, 125997 (rank), 127655, 137479, 138254 (unreduced).
+      summary model, 125997 (rank), 127655, 138254 (unreduced).
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
     - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each

@@ -1,5 +1,5 @@
 query_id = "14"
-gen_length = 5160
+gen_length = 4888
 preql_size = 1757
 comp_size = 4229
 generated_sql = """
@@ -35,7 +35,7 @@ SELECT
      1  as \"sales_sale_line_item_counter\"
 FROM
     \"memory\".\"web_sales\" as \"sales_web_sales_unified\"),
-late as (
+sweltering as (
 SELECT
     avg(\"cheerful\".\"sales_quantity\" * \"cheerful\".\"sales_list_price\") as \"avg_sales_average_sales\"
 FROM
@@ -49,10 +49,9 @@ HAVING
 ),
 questionable as (
 SELECT
-    \"cheerful\".\"sales_channel\" as \"sales_channel\",
-    \"sales_item_items\".\"I_BRAND_ID\" as \"sales_item_brand_id\",
-    \"sales_item_items\".\"I_CATEGORY_ID\" as \"sales_item_category_id\",
-    \"sales_item_items\".\"I_CLASS_ID\" as \"sales_item_class_id\"
+    \"sales_item_items\".\"I_BRAND_ID\" as \"cross_tuples_ci_brand_id\",
+    \"sales_item_items\".\"I_CATEGORY_ID\" as \"cross_tuples_ci_category_id\",
+    \"sales_item_items\".\"I_CLASS_ID\" as \"cross_tuples_ci_class_id\"
 FROM
     \"cheerful\"
     INNER JOIN \"memory\".\"item\" as \"sales_item_items\" on \"cheerful\".\"sales_item_sk\" = \"sales_item_items\".\"I_ITEM_SK\"
@@ -63,23 +62,11 @@ WHERE
 GROUP BY
     1,
     2,
-    3,
-    4),
-uneven as (
-SELECT
-    \"questionable\".\"sales_item_brand_id\" as \"cross_tuples_ci_brand_id\",
-    \"questionable\".\"sales_item_category_id\" as \"cross_tuples_ci_category_id\",
-    \"questionable\".\"sales_item_class_id\" as \"cross_tuples_ci_class_id\"
-FROM
-    \"questionable\"
-GROUP BY
-    1,
-    2,
     3
 HAVING
-    count(distinct \"questionable\".\"sales_channel\") = 3
+    count(distinct \"cheerful\".\"sales_channel\") = 3
 ),
-young as (
+concerned as (
 SELECT
     \"sales_item_items\".\"I_BRAND_ID\" as \"_l0_filtered_brand_l0\",
     \"sales_item_items\".\"I_CATEGORY_ID\" as \"_l0_filtered_category_l0\",
@@ -92,36 +79,36 @@ FROM
     INNER JOIN \"memory\".\"item\" as \"sales_item_items\" on \"cheerful\".\"sales_item_sk\" = \"sales_item_items\".\"I_ITEM_SK\"
     INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"cheerful\".\"sales_sale_date_sk\" = \"sales_sale_date_date\".\"D_DATE_SK\"
 WHERE
-    \"sales_sale_date_date\".\"D_YEAR\" = 2001 and \"sales_sale_date_date\".\"D_MOY\" = 11 and exists (select 1 from uneven where uneven.\"cross_tuples_ci_brand_id\" is not distinct from \"sales_item_items\".\"I_BRAND_ID\" and uneven.\"cross_tuples_ci_class_id\" is not distinct from \"sales_item_items\".\"I_CLASS_ID\" and uneven.\"cross_tuples_ci_category_id\" is not distinct from \"sales_item_items\".\"I_CATEGORY_ID\")
+    \"sales_sale_date_date\".\"D_YEAR\" = 2001 and \"sales_sale_date_date\".\"D_MOY\" = 11 and exists (select 1 from questionable where questionable.\"cross_tuples_ci_brand_id\" is not distinct from \"sales_item_items\".\"I_BRAND_ID\" and questionable.\"cross_tuples_ci_class_id\" is not distinct from \"sales_item_items\".\"I_CLASS_ID\" and questionable.\"cross_tuples_ci_category_id\" is not distinct from \"sales_item_items\".\"I_CATEGORY_ID\")
 
 GROUP BY
     1,
     2,
     3,
     4),
-friendly as (
+scrawny as (
 SELECT
-    \"young\".\"_l0_filtered_brand_l0\" as \"l0_filtered_brand_l0\",
-    \"young\".\"_l0_filtered_bucket_count_l0\" as \"l0_filtered_bucket_count_l0\",
-    \"young\".\"_l0_filtered_bucket_sum_l0\" as \"l0_filtered_bucket_sum_l0\",
-    \"young\".\"_l0_filtered_category_l0\" as \"l0_filtered_category_l0\",
-    \"young\".\"_l0_filtered_channel_l0\" as \"l0_filtered_channel_l0\",
-    \"young\".\"_l0_filtered_class_l0\" as \"l0_filtered_class_l0\"
+    \"concerned\".\"_l0_filtered_brand_l0\" as \"l0_filtered_brand_l0\",
+    \"concerned\".\"_l0_filtered_bucket_count_l0\" as \"l0_filtered_bucket_count_l0\",
+    \"concerned\".\"_l0_filtered_bucket_sum_l0\" as \"l0_filtered_bucket_sum_l0\",
+    \"concerned\".\"_l0_filtered_category_l0\" as \"l0_filtered_category_l0\",
+    \"concerned\".\"_l0_filtered_channel_l0\" as \"l0_filtered_channel_l0\",
+    \"concerned\".\"_l0_filtered_class_l0\" as \"l0_filtered_class_l0\"
 FROM
-    \"young\"
-    INNER JOIN \"late\" on 1=1
+    \"concerned\"
+    INNER JOIN \"sweltering\" on 1=1
 WHERE
-    \"young\".\"_l0_filtered_bucket_sum_l0\" > \"late\".\"avg_sales_average_sales\"
+    \"concerned\".\"_l0_filtered_bucket_sum_l0\" > \"sweltering\".\"avg_sales_average_sales\"
 )
 SELECT
-    \"friendly\".\"l0_filtered_channel_l0\" as \"channel\",
-    \"friendly\".\"l0_filtered_brand_l0\" as \"i_brand_id\",
-    \"friendly\".\"l0_filtered_class_l0\" as \"i_class_id\",
-    \"friendly\".\"l0_filtered_category_l0\" as \"i_category_id\",
-    sum(\"friendly\".\"l0_filtered_bucket_sum_l0\") as \"sum_sales\",
-    sum(\"friendly\".\"l0_filtered_bucket_count_l0\") as \"sum_number_sales\"
+    \"scrawny\".\"l0_filtered_channel_l0\" as \"channel\",
+    \"scrawny\".\"l0_filtered_brand_l0\" as \"i_brand_id\",
+    \"scrawny\".\"l0_filtered_class_l0\" as \"i_class_id\",
+    \"scrawny\".\"l0_filtered_category_l0\" as \"i_category_id\",
+    sum(\"scrawny\".\"l0_filtered_bucket_sum_l0\") as \"sum_sales\",
+    sum(\"scrawny\".\"l0_filtered_bucket_count_l0\") as \"sum_number_sales\"
 FROM
-    \"friendly\"
+    \"scrawny\"
 GROUP BY
     ROLLUP (1, 2, 3, 4)
 HAVING
