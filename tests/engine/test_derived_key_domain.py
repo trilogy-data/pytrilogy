@@ -21,6 +21,7 @@ from tests.helpers.rows import (
     ExecutorCache,
     customer_twins,
     executor_for,
+    plan_shape,
     sorted_rows,
     twin_rows,
     twins,
@@ -2073,3 +2074,32 @@ def test_a_renamed_key_beside_a_total_is_read_off_one_stream(
         final = executor.generate_sql(query)[-1].rsplit("SELECT", 1)[-1]
         assert final.count("JOIN") == 1
         assert "on 1=1" in final
+
+
+# An alias of a key is another name for it: declaring one, read or not, never
+# changes a plan. `aa` sorts before both keys, so it names their value class
+# wherever names alone decide; `order_id` is bound on its own table only.
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select customer_id, count(order_id) as n where count(order_id) by * > 0 and count(order_id) by customer_id < 2",
+        "select customer_id, count(order_id) as n where count(order_id) by customer_id = 0",
+        "select customer_id, sum(amount) as t where flag = 0 or flag is null",
+        "select name, late_name",
+        "select *rollup((select customer_id, sum(amount_or_zero + 1) as t), customer_id)",
+    ],
+)
+@pytest.mark.parametrize("alias", ["customer_id", "order_id"])
+def test_an_unused_alias_of_a_key_changes_no_plan(alias: str, query: str):
+    model = CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY
+    plain = executor_for(model)
+    aliased = executor_for(model + f"auto aa <- {alias};")
+    statement = query + ";"
+    try:
+        assert plan_shape(aliased.generate_sql(statement)[-1]) == plan_shape(
+            plain.generate_sql(statement)[-1]
+        )
+        assert sorted_rows(aliased, query) == sorted_rows(plain, query)
+    finally:
+        plain.close()
+        aliased.close()

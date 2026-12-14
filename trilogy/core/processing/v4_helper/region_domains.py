@@ -1007,7 +1007,9 @@ def key_aggregates_apart(
             if region.spans & spans
             for value in shown - grain
             if keyspace.defined_on(value, region)
-            for key in implied & region.present & keyspace.keys_of(value)
+            for key in implied
+            if keyspace.canonical.get(key, key)
+            in region.present & keyspace.keys_of(value)
             if key not in _apart_by(grain, region, keyspace, environment)
         ) - set(a.output_concepts)
         if keys:

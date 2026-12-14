@@ -1145,6 +1145,320 @@ def _delivered_keys(
     return frozenset(c.address for c in concepts if c.purpose == Purpose.KEY)
 
 
+@dataclass(frozen=True)
+class _FinalSides:
+    """What the final join's steps read: the graph, the contributors (the
+    cover's `supplying` sides, then the extras) and what each supplies."""
+
+    group_graph: nx.DiGraph
+    attrs: dict[str, GroupAttrs]
+    environment: BuildEnvironment
+    supplying: tuple[str, ...]
+    contributors: tuple[str, ...]
+    cover: dict[str, list[BuildConcept]]
+    built: Mapping[str, frozenset[str]]
+
+
+def _final_sides(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    cover: dict[str, list[BuildConcept]],
+    environment: BuildEnvironment,
+    extras: Sequence[str],
+    built: Mapping[str, frozenset[str]] | None,
+) -> _FinalSides:
+    supplying = tuple(cover)
+    contributors = supplying + tuple(g for g in extras if g not in cover)
+    return _FinalSides(
+        group_graph,
+        attrs,
+        environment,
+        supplying,
+        contributors,
+        {**cover, **{gid: [] for gid in contributors if gid not in cover}},
+        built or {},
+    )
+
+
+def _held_by(
+    sides: _FinalSides,
+    carry_demands: dict[str, frozenset[str]],
+    gid: str,
+    *args: frozenset[str],
+) -> frozenset[str]:
+    """What `gid` holds; a built filter only what its node's columns determine."""
+    held = _held(
+        sides.group_graph, sides.attrs, gid, carry_demands, sides.environment, *args
+    )
+    if gid not in sides.built:
+        return held
+    return held & strict_fd_closure(sides.environment, sides.built[gid])
+
+
+def _final_pins(sides: _FinalSides, axes: frozenset[str]) -> dict[str, frozenset[str]]:
+    return {
+        gid: row_identity(
+            sides.group_graph,
+            sides.attrs,
+            gid,
+            sides.supplying,
+            axes,
+            sides.environment,
+            {c.address for c in sides.cover[gid]},
+        )
+        for gid in sides.contributors
+    }
+
+
+def _base_identity(
+    sides: _FinalSides, pins: dict[str, frozenset[str]]
+) -> dict[str, frozenset[str]]:
+    attrs = sides.attrs
+    return {
+        gid: pins[gid]
+        | attrs[gid].emitted_grain
+        | attrs[gid].anchor_keys
+        | attrs[gid].extent_spans
+        | _delivered_keys(attrs[gid], sides.cover[gid])
+        for gid in sides.contributors
+    }
+
+
+def _final_carry_demands(
+    sides: _FinalSides,
+    pins: dict[str, frozenset[str]],
+    axes: frozenset[str],
+    identity: dict[str, frozenset[str]],
+    contracted: dict[str, frozenset[str]] | None,
+) -> dict[str, frozenset[str]]:
+    attrs, supplying = sides.attrs, sides.supplying
+    carry_demands = {
+        gid: root_carry_demand(
+            attrs,
+            gid,
+            supplying,
+            sides.cover[gid],
+            {g: pins[g] for g in supplying},
+            axes,
+            sides.environment,
+        )
+        for gid in sides.contributors
+        if attrs[gid].derivation == Derivation.ROOT
+    }
+    for gid, keys in (contracted or {}).items():
+        carry_demands[gid] = carry_demands.get(gid, frozenset()) | keys
+    for gid in sides.contributors:
+        if gid not in supplying and attrs[gid].derivation in _ROW_STREAMS:
+            carry_demands[gid] = carry_demands.get(gid, frozenset()) | _root_lookups(
+                attrs[gid], [identity[g] for g in supplying], sides.environment
+            )
+    return carry_demands
+
+
+def _settled_identity(
+    sides: _FinalSides,
+    identity: dict[str, frozenset[str]],
+    carry_demands: dict[str, frozenset[str]],
+    contracted: dict[str, frozenset[str]] | None,
+) -> dict[str, frozenset[str]]:
+    """A row stream is identified by the grain keys its rows turn out to hold
+    (`sale_recency` at customer and sale date holds both off its inputs);
+    settled before what each side is widened to is read off the identities."""
+    attrs, environment = sides.attrs, sides.environment
+    return {
+        gid: identity[gid]
+        | (
+            (attrs[gid].grain_components | _filtered_row_keys(attrs, gid, contracted))
+            & _held_by(sides, carry_demands, gid)
+            if attrs[gid].derivation not in GROUPING_DERIVATIONS
+            else frozenset()
+        )
+        | _filter_output_keys(attrs[gid], environment)
+        | _delivered_value_grain(
+            attrs[gid],
+            sides.cover[gid],
+            _held_by(sides, carry_demands, gid),
+            environment,
+        )
+        for gid in sides.contributors
+    }
+
+
+def _grouped_siblings(
+    sides: _FinalSides,
+    siblings: frozenset[str],
+    gid: str,
+    identity: dict[str, frozenset[str]],
+    sibling_keys: frozenset[str],
+) -> frozenset[str]:
+    """A grouped side carries a grouped or filter sibling's key its own keys
+    determine (`species` of `tree_id`) and the keys it shares do not, and a
+    filter's value it holds every key of (`v0` by `city` beside a window by
+    `fc, v0`: `Filters.pair_on_looked_up_value`). A BASIC sibling's keys
+    count too: a value over aggregates at `species` and `tree_form` stands at
+    `species`, and a bridge at `tree_form` keys neither side
+    (`SelectGrain.coarse_bridge_fans_out`)."""
+    attrs, environment = sides.attrs, sides.environment
+    grouped_keys = frozenset(
+        k
+        for o in sides.contributors
+        if o != gid
+        and (
+            attrs[o].derivation in GROUPING_DERIVATIONS
+            or attrs[o].derivation in (Derivation.FILTER, Derivation.BASIC)
+        )
+        for k in identity[o]
+        if (c := environment.concepts.get(k)) is not None
+        and c.derivation in _ROW_STREAMS
+    )
+    siblings |= (
+        grouped_keys & strict_fd_closure(environment, identity[gid])
+    ) - strict_fd_closure(environment, identity[gid] & sibling_keys)
+    return siblings | frozenset(
+        k
+        for o in sides.contributors
+        if o != gid
+        and attrs[o].derivation == Derivation.FILTER
+        and identity[o]
+        and identity[o] <= identity[gid]
+        for k in attrs[o].output_concepts
+        if k in sibling_keys and k not in identity[gid]
+    )
+
+
+def _sibling_keys(
+    sides: _FinalSides,
+    gid: str,
+    identity: dict[str, frozenset[str]],
+    carry_demands: dict[str, frozenset[str]],
+    carries: dict[str, frozenset[str]],
+) -> frozenset[str]:
+    """The siblings' keys `gid` may be widened to; an extra side is joined as
+    built, never widened to a sibling's key."""
+    attrs = sides.attrs
+    sibling_keys = frozenset().union(
+        *(identity[o] for o in sides.contributors if o != gid)
+    )
+    if gid not in sides.supplying:
+        return frozenset()
+    if not (
+        _over_groups_only(sides.group_graph, attrs, gid)
+        or (attrs[gid].derivation in GROUPING_DERIVATIONS)
+    ):
+        return sibling_keys
+    siblings = _looked_up_keys(
+        sibling_keys,
+        identity[gid],
+        # a side already planned holds what it looks up
+        (
+            carries.get(o) or _held_by(sides, carry_demands, o, identity[o])
+            for o in sides.contributors
+            if o != gid
+        ),
+        sides.environment,
+    )
+    if attrs[gid].derivation in GROUPING_DERIVATIONS:
+        return _grouped_siblings(sides, siblings, gid, identity, sibling_keys)
+    return siblings
+
+
+def _final_carries(
+    sides: _FinalSides,
+    identity: dict[str, frozenset[str]],
+    carry_demands: dict[str, frozenset[str]],
+    members: frozenset[str],
+) -> dict[str, frozenset[str]]:
+    attrs, environment = sides.attrs, sides.environment
+    carries: dict[str, frozenset[str]] = {}
+    for gid in sides.contributors:
+        siblings = _sibling_keys(sides, gid, identity, carry_demands, carries)
+        held = _held_by(sides, carry_demands, gid, identity[gid], siblings)
+        # a group's rows look up a property of its keys (`tree_form` beside
+        # `species`) to pair with a sibling holding only the property; a WHERE
+        # aggregate's group only gates the rows, pairing on its own keys
+        if (
+            attrs[gid].derivation in GROUPING_DERIVATIONS
+            and not attrs[gid].is_condition
+        ):
+            held |= siblings
+        # an extra row stream is joined as built: its input rows' columns are
+        # no column of it (a filter at `tree_id` over rows holding `city`)
+        if gid not in sides.supplying and attrs[gid].derivation == Derivation.FILTER:
+            held &= (
+                frozenset(attrs[gid].output_concepts)
+                | identity[gid]
+                | carry_demands.get(gid, frozenset())
+            )
+        carries[gid] = (
+            held
+            | _renderable(held, members, environment)
+            | _renderable(held, siblings, environment, frozenset({Derivation.BASIC}))
+        )
+    return carries
+
+
+def _final_reach(
+    sides: _FinalSides,
+    identity: dict[str, frozenset[str]],
+    carries: dict[str, frozenset[str]],
+    members: frozenset[str],
+) -> dict[str, frozenset[str]]:
+    """Authored members a row stream's identity determines: it can be widened
+    to them, so the relation pairs it, but they are no key to carry."""
+    attrs = sides.attrs
+    return {
+        gid: carries[gid]
+        | (
+            members & strict_fd_closure(sides.environment, identity[gid])
+            if identity[gid]
+            and gid in sides.supplying
+            and attrs[gid].derivation not in (*GROUPING_DERIVATIONS, Derivation.ROOT)
+            else frozenset()
+        )
+        for gid in sides.contributors
+    }
+
+
+def _final_pairings(
+    sides: _FinalSides,
+    identity: dict[str, frozenset[str]],
+    carries: dict[str, frozenset[str]],
+    reach: dict[str, frozenset[str]],
+    scalars: frozenset[str],
+    pins: dict[str, frozenset[str]],
+    columns: Mapping[str, frozenset[str]] | None,
+) -> tuple[Pairing, ...]:
+    attrs, environment = sides.attrs, sides.environment
+    pairings = tuple(
+        pairing
+        for left, right in combinations(sides.contributors, 2)
+        if (
+            pairing := _pair(
+                left,
+                right,
+                identity,
+                carries,
+                reach,
+                scalars,
+                environment,
+                (
+                    frozenset().union(*(identity[g] for g in sides.supplying))
+                    if attrs[left].derivation == Derivation.ROOT
+                    and attrs[right].derivation == Derivation.ROOT
+                    else frozenset()
+                ),
+            )
+        ).keys
+        or pairing.implied
+        or pairing.kind == PairingKind.SCALAR
+    )
+    if columns:
+        pairings = tuple(
+            _keyed_on_held(p, columns, carries, pins, environment) for p in pairings
+        )
+    return tuple(_keyed_apart(p, environment) for p in pairings)
+
+
 def plan_final_join(
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
@@ -1171,199 +1485,22 @@ def plan_final_join(
     `columns` are those columns of a merge's filter sides, read to key their
     pairings only: a side's carries stay what it can be widened to
     (`_keyed_on_held`)."""
-    built = built or {}
-
-    def held_by(gid: str, *args: frozenset[str]) -> frozenset[str]:
-        held = _held(group_graph, attrs, gid, carry_demands, environment, *args)
-        if gid not in built:
-            return held
-        return held & strict_fd_closure(environment, built[gid])
-
-    supplying = tuple(cover)
-    contributors = supplying + tuple(g for g in extras if g not in cover)
-    cover = {**cover, **{gid: [] for gid in contributors if gid not in cover}}
+    sides = _final_sides(group_graph, attrs, cover, environment, extras, built)
+    supplying, contributors = sides.supplying, sides.contributors
     axes = merge_axes(supplying, attrs, mandatory_list, authored) | frozenset().union(
         *(_paired_grain(attrs[gid]) for gid in supplying)
     )
-    pins = {
-        gid: row_identity(
-            group_graph,
-            attrs,
-            gid,
-            supplying,
-            axes,
-            environment,
-            {c.address for c in cover[gid]},
-        )
-        for gid in contributors
-    }
-    identity = {
-        gid: pins[gid]
-        | attrs[gid].emitted_grain
-        | attrs[gid].anchor_keys
-        | attrs[gid].extent_spans
-        | _delivered_keys(attrs[gid], cover[gid])
-        for gid in contributors
-    }
-    carry_demands = {
-        gid: root_carry_demand(
-            attrs,
-            gid,
-            supplying,
-            cover[gid],
-            {g: pins[g] for g in supplying},
-            axes,
-            environment,
-        )
-        for gid in contributors
-        if attrs[gid].derivation == Derivation.ROOT
-    }
-    for gid, keys in (contracted or {}).items():
-        carry_demands[gid] = carry_demands.get(gid, frozenset()) | keys
-    for gid in contributors:
-        if gid not in supplying and attrs[gid].derivation in _ROW_STREAMS:
-            carry_demands[gid] = carry_demands.get(gid, frozenset()) | _root_lookups(
-                attrs[gid], [identity[g] for g in supplying], environment
-            )
-    # A row stream is identified by the grain keys its rows turn out to hold
-    # (`sale_recency` at customer and sale date holds both off its inputs);
-    # settled before what each side is widened to is read off the identities.
-    identity = {
-        gid: identity[gid]
-        | (
-            (attrs[gid].grain_components | _filtered_row_keys(attrs, gid, contracted))
-            & held_by(gid)
-            if attrs[gid].derivation not in GROUPING_DERIVATIONS
-            else frozenset()
-        )
-        | _filter_output_keys(attrs[gid], environment)
-        | _delivered_value_grain(attrs[gid], cover[gid], held_by(gid), environment)
-        for gid in contributors
-    }
+    pins = _final_pins(sides, axes)
+    identity = _base_identity(sides, pins)
+    carry_demands = _final_carry_demands(sides, pins, axes, identity, contracted)
+    identity = _settled_identity(sides, identity, carry_demands, contracted)
     members = environment.all_scoped_join_group_members()
-    carries: dict[str, frozenset[str]] = {}
-    for gid in contributors:
-        # an extra side is joined as built, never widened to a sibling's key
-        sibling_keys = frozenset().union(
-            *(identity[o] for o in contributors if o != gid)
-        )
-        if gid not in supplying:
-            siblings: frozenset[str] = frozenset()
-        elif _over_groups_only(group_graph, attrs, gid) or (
-            attrs[gid].derivation in GROUPING_DERIVATIONS
-        ):
-            siblings = _looked_up_keys(
-                sibling_keys,
-                identity[gid],
-                # a side already planned holds what it looks up
-                (
-                    carries.get(o) or held_by(o, identity[o])
-                    for o in contributors
-                    if o != gid
-                ),
-                environment,
-            )
-            # a grouped side carries a grouped or filter sibling's key its own
-            # keys determine (`species` of `tree_id`) and the keys it shares do
-            # not, and a filter's value it holds every key of (`v0` by `city`
-            # beside a window by `fc, v0`: `Filters.pair_on_looked_up_value`).
-            # A BASIC sibling's keys count too: a value over aggregates at
-            # `species` and `tree_form` stands at `species`, and a bridge at
-            # `tree_form` keys neither side (`SelectGrain.coarse_bridge_fans_out`)
-            if attrs[gid].derivation in GROUPING_DERIVATIONS:
-                grouped_keys = frozenset(
-                    k
-                    for o in contributors
-                    if o != gid
-                    and (
-                        attrs[o].derivation in GROUPING_DERIVATIONS
-                        or attrs[o].derivation in (Derivation.FILTER, Derivation.BASIC)
-                    )
-                    for k in identity[o]
-                    if (c := environment.concepts.get(k)) is not None
-                    and c.derivation in _ROW_STREAMS
-                )
-                siblings |= (
-                    grouped_keys & strict_fd_closure(environment, identity[gid])
-                ) - strict_fd_closure(environment, identity[gid] & sibling_keys)
-                siblings |= frozenset(
-                    k
-                    for o in contributors
-                    if o != gid
-                    and attrs[o].derivation == Derivation.FILTER
-                    and identity[o]
-                    and identity[o] <= identity[gid]
-                    for k in attrs[o].output_concepts
-                    if k in sibling_keys and k not in identity[gid]
-                )
-        else:
-            siblings = sibling_keys
-        held = held_by(gid, identity[gid], siblings)
-        # a group's rows look up a property of its keys (`tree_form` beside
-        # `species`) to pair with a sibling holding only the property; a WHERE
-        # aggregate's group only gates the rows, pairing on its own keys
-        if (
-            attrs[gid].derivation in GROUPING_DERIVATIONS
-            and not attrs[gid].is_condition
-        ):
-            held |= siblings
-        # an extra row stream is joined as built: its input rows' columns are
-        # no column of it (a filter at `tree_id` over rows holding `city`)
-        if gid not in supplying and attrs[gid].derivation == Derivation.FILTER:
-            held &= (
-                frozenset(attrs[gid].output_concepts)
-                | identity[gid]
-                | carry_demands.get(gid, frozenset())
-            )
-        carries[gid] = (
-            held
-            | _renderable(held, members, environment)
-            | _renderable(held, siblings, environment, frozenset({Derivation.BASIC}))
-        )
-    # authored members a row stream's identity determines: it can be widened
-    # to them, so the relation pairs it, but they are no key to carry
-    reach = {
-        gid: carries[gid]
-        | (
-            members & strict_fd_closure(environment, identity[gid])
-            if identity[gid]
-            and gid in supplying
-            and attrs[gid].derivation not in (*GROUPING_DERIVATIONS, Derivation.ROOT)
-            else frozenset()
-        )
-        for gid in contributors
-    }
+    carries = _final_carries(sides, identity, carry_demands, members)
+    reach = _final_reach(sides, identity, carries, members)
     scalars = frozenset(
         gid for gid in contributors if _single_row(group_graph, attrs, gid, environment)
     )
-    pairings = tuple(
-        pairing
-        for left, right in combinations(contributors, 2)
-        if (
-            pairing := _pair(
-                left,
-                right,
-                identity,
-                carries,
-                reach,
-                scalars,
-                environment,
-                (
-                    frozenset().union(*(identity[g] for g in supplying))
-                    if attrs[left].derivation == Derivation.ROOT
-                    and attrs[right].derivation == Derivation.ROOT
-                    else frozenset()
-                ),
-            )
-        ).keys
-        or pairing.implied
-        or pairing.kind == PairingKind.SCALAR
-    )
-    if columns:
-        pairings = tuple(
-            _keyed_on_held(p, columns, carries, pins, environment) for p in pairings
-        )
-    pairings = tuple(_keyed_apart(p, environment) for p in pairings)
+    pairings = _final_pairings(sides, identity, carries, reach, scalars, pins, columns)
     plan = JoinPlan(
         contributors,
         pins,

@@ -82,6 +82,33 @@ order by grouped.gid asc;
     assert rows == [(1, -2), (2, None), (3, -8)]
 
 
+def test_offgrain_having_window_keeps_its_key_beside_partial_bindings() -> None:
+    rows, _ = _run("""
+key return_id int;
+datasource returns (id: return_id, gid: ~group_id) grain (return_id)
+query '''select 1 as id, 1 as gid''';
+key visit_id int;
+datasource visits (id: visit_id, gid: ?group_id) grain (visit_id)
+query '''select 1 as id, 1 as gid''';
+
+rowset grouped <- select
+    group_id as gid,
+    active as flag,
+    sum(event_amount) as total;
+
+select
+    grouped.gid,
+    grouped.total - lag(grouped.total, 1) over (
+        partition by grouped.gid
+        order by grouped.flag asc
+    ) as change
+having grouped.flag = true
+order by grouped.gid asc;
+""")
+
+    assert rows == [(1, -2), (2, None), (3, -8)]
+
+
 def test_rollup_grouping_window_keeps_grand_total_rank() -> None:
     rows, sql = _run("""
 select *rollup((select

@@ -4964,35 +4964,15 @@ def _stated_order(
     )
 
 
-def get_node_joins(
-    datasources: Sequence[DataSource],
-    environment: BuildEnvironment,
-    host_grain: set[str] | None = None,
-    demanded_domains: Collection[str] = frozenset(),
-    scope: SpanScope | None = None,
-    *,
-    planned_pairs: Mapping[frozenset[str], frozenset[str]],
-    side_ranks: Mapping[str, int] | None = None,
-    seed: str | None = None,
-    applied: Sequence[BoolExpr] = (),
-    consumer_applied: Sequence[BoolExpr] = (),
-) -> list[SourceJoin]:
-    """`scope` is the merge's `~` routing: its keyspace (the spans the plan
-    can pad for, the spellings a rowset body pads them under, its region
-    partition), the spans another group owns and those of regions nothing
-    demands, which leave the demanded domains. `planned_pairs` is
-    the merge's join plan pair by pair of sides (by datasource identifier):
-    two sides pair only on what the plan pairs them on, and a column two sides
-    merely share is no key. `side_ranks` is each side's place in the plan's
-    order (by identifier), which the order the walk reads is stated over
-    (`_stated_order`). `seed` is the side the walk
-    starts from when the merge's rows are that side's. Resolve orders and
-    types the joins; it never chooses a key."""
-    scope = scope or SpanScope()
-    keyspace = scope.keyspace
+def _canon_node(canonical: Mapping[str, str], address: str) -> str:
+    return address_node(canonical.get(address, address))
 
-    # each pseudonym class is one graph node, named by a source's own output
-    canonical = environment.address_roots(
+
+def _canonical_roots(
+    datasources: Sequence[DataSource], environment: BuildEnvironment
+) -> dict[str, str]:
+    """Each pseudonym class is one graph node, named by a source's own output."""
+    return environment.address_roots(
         {
             concept.address
             for datasource in datasources
@@ -5001,83 +4981,121 @@ def get_node_joins(
         }
     )
 
-    def canon_node(address: str) -> str:
-        return address_node(canonical.get(address, address))
 
-    ds_node_map: dict[str, DataSource] = {}
-    ds_concept_map: dict[tuple[str, str], BuildConcept] = {}
-    sides: dict[str, SideFacts] = {}
+@dataclass
+class _MergeSides:
+    """Each side by node name: its source, its spelling of each key and its
+    facts."""
+
+    sources: dict[str, DataSource]
+    concepts: dict[tuple[str, str], BuildConcept]
+    facts: dict[str, SideFacts]
+
+
+def _merge_sides(
+    datasources: Sequence[DataSource],
+    environment: BuildEnvironment,
+    canon_node: Callable[[str], str],
+    host_grain: set[str] | None,
+    held: frozenset[str],
+) -> _MergeSides:
+    out = _MergeSides({}, {}, {})
     host_canon = {canon_node(a) for a in host_grain} if host_grain else None
-
     for datasource in datasources:
         ds_node = datasource_node(datasource.identifier)
-        ds_node_map[ds_node] = datasource
-        sides[ds_node], spelled = _side_facts(
-            datasource, environment, canon_node, host_canon, scope.held
+        out.sources[ds_node] = datasource
+        out.facts[ds_node], spelled = _side_facts(
+            datasource, environment, canon_node, host_canon, held
         )
         for node, concept in spelled.items():
-            ds_concept_map.setdefault((ds_node, node), concept)
+            out.concepts.setdefault((ds_node, node), concept)
+    return out
 
-    pair_nodes, pair_gaps = _planned_pair_nodes(
-        {node: side.columns for node, side in sides.items()}, planned_pairs, environment
+
+def _with_span_padding(
+    sides: dict[str, SideFacts],
+    ds_node_map: dict[str, DataSource],
+    spellings: dict[str, str],
+    canon_node: Callable[[str], str],
+) -> dict[str, SideFacts]:
+    """Beside the region contract: a FULL join between two families' padding
+    must not pair NULL with NULL null-safely."""
+    if sum(1 for side in sides.values() if side.nullables) <= 1:
+        return sides
+    matrix = _span_padding_matrix(
+        ds_node_map,
+        {ds_node: side.nullables for ds_node, side in sides.items()},
+        spellings,
+        canon_node,
     )
+    return {
+        ds_node: replace(side, span_padding=matrix.get(ds_node, {}))
+        for ds_node, side in sides.items()
+    }
 
-    # Beside the region contract: a FULL join between two families' padding
-    # must not pair NULL with NULL null-safely.
-    spellings = _span_spellings(keyspace.in_play_spans, environment, keyspace.witnessed)
-    if sum(1 for side in sides.values() if side.nullables) > 1:
-        matrix = _span_padding_matrix(
-            ds_node_map,
-            {ds_node: side.nullables for ds_node, side in sides.items()},
-            spellings,
-            canon_node,
+
+def _full_join_nodes(
+    datasources: Sequence[DataSource],
+    environment: BuildEnvironment,
+    canon_node: Callable[[str], str],
+) -> set[str]:
+    keys = {canon_node(a) for a in environment.domain_graph.outer_relation_keys()}
+    if not keys:
+        return keys
+    # a scalar of a coalescing axis pairs its arms as the axis does
+    return keys | {
+        canon_node(c.address)
+        for datasource in datasources
+        for c in datasource.output_concepts
+        if any(
+            is_coalescing_axis(axis, environment)
+            for axis in axis_scalar_reads(c, environment)
         )
-        sides = {
-            ds_node: replace(side, span_padding=matrix.get(ds_node, {}))
-            for ds_node, side in sides.items()
-        }
+    }
 
-    # an EQUAL key (`merge a into b`, `merge equal a = b`) declares one domain,
-    # not that every side carries all of it: the join preserves both until each
-    # side proves complete (a side built from part of the domain pads the rest,
-    # `test_unnest_filter_laws`). Sides complete here (`complete_equal`) pair as
-    # on any key; the optimizer proves what only the rendered plan shows.
-    full_join_keys = {
-        canon_node(a) for a in environment.domain_graph.outer_relation_keys()
+
+def _with_complete_equal(
+    sides: dict[str, SideFacts],
+    ds_node_map: dict[str, DataSource],
+    equal_nodes: set[str],
+    canon_node: Callable[[str], str],
+    graph: DomainGraph,
+) -> dict[str, SideFacts]:
+    if not equal_nodes:
+        return sides
+    return {
+        ds_node: replace(
+            side,
+            complete_equal=_complete_equal(
+                ds_node_map[ds_node], equal_nodes, canon_node, graph
+            ),
+        )
+        for ds_node, side in sides.items()
     }
-    if full_join_keys:
-        # a scalar of a coalescing axis pairs its arms as the axis does
-        full_join_keys |= {
-            canon_node(c.address)
-            for datasource in datasources
-            for c in datasource.output_concepts
-            if any(
-                is_coalescing_axis(axis, environment)
-                for axis in axis_scalar_reads(c, environment)
-            )
-        }
-    equal_nodes = {
-        canon_node(a) for a in environment.domain_graph.equal_narrowable_keys()
-    }
-    if equal_nodes:
-        sides = {
-            ds_node: replace(
-                side,
-                complete_equal=_complete_equal(
-                    ds_node_map[ds_node],
-                    equal_nodes,
-                    canon_node,
-                    environment.domain_graph,
-                ),
-            )
-            for ds_node, side in sides.items()
-        }
-    declared = frozenset(canon_node(a) for a in _declared_subset_keys(environment))
+
+
+def _join_facts(
+    sides: dict[str, SideFacts],
+    merge_sides: _MergeSides,
+    environment: BuildEnvironment,
+    canon_node: Callable[[str], str],
+    scope: SpanScope,
+    declared: frozenset[str],
+    full_join_keys: set[str],
+    equal_nodes: set[str],
+    pairs: tuple[
+        dict[frozenset[str], frozenset[str]], dict[frozenset[str], frozenset[str]]
+    ],
+    demanded_domains: Collection[str],
+    seed: str | None,
+    applied: Sequence[BoolExpr],
+    consumer_applied: Sequence[BoolExpr],
+) -> JoinFacts:
     covered, boundary_covered, proven_covered, gated_covered, read_through = (
         _covered_keys(
             sides,
-            ds_node_map,
-            ds_concept_map,
+            merge_sides.sources,
+            merge_sides.concepts,
             environment,
             frozenset(full_join_keys) | declared,
         )
@@ -5087,7 +5105,8 @@ def get_node_joins(
         for axis in environment.scoped_join_key_groups
         for key in axis_member_keys(axis, environment)
     }
-    facts = JoinFacts(
+    keyspace = scope.keyspace
+    return JoinFacts(
         sides=sides,
         full_join_keys=frozenset(full_join_keys),
         equal_keys=frozenset(equal_nodes),
@@ -5126,8 +5145,8 @@ def get_node_joins(
         absent_beside=_absent_beside(keyspace, canon_node),
         span_families=span_families,
         padded_join=bool(environment.domain_graph.padded_members()),
-        pair_keys=pair_nodes,
-        pair_gaps=pair_gaps,
+        pair_keys=pairs[0],
+        pair_gaps=pairs[1],
         seed=datasource_node(seed) if seed else None,
         applied=tuple(applied),
         consumer_applied=tuple(consumer_applied),
@@ -5137,86 +5156,176 @@ def get_node_joins(
         gated_covered=gated_covered,
         read_through=read_through,
     )
-    facts = replace(
-        facts,
-        side_ranks=_stated_order(
-            {
-                datasource_node(identifier): rank
-                for identifier, rank in (side_ranks or {}).items()
-            },
-            facts,
-            declared,
+
+
+def _ranked(
+    facts: JoinFacts, side_ranks: Mapping[str, int] | None, declared: frozenset[str]
+) -> JoinFacts:
+    ranks = {
+        datasource_node(identifier): rank
+        for identifier, rank in (side_ranks or {}).items()
+    }
+    return replace(facts, side_ranks=_stated_order(ranks, facts, declared))
+
+
+def _source_join(
+    j: JoinOrderOutput,
+    padded_sides: dict[str, frozenset[str]],
+    outer_padded: frozenset[str],
+    merge: _Merge,
+    environment: BuildEnvironment,
+    agreement: _Agreement,
+) -> SourceJoin:
+    ds_node_map, ds_concept_map = merge.sources, merge.concepts
+    return Join(
+        left=ds_node_map[j.left] if j.left else None,
+        right=ds_node_map[j.right],
+        join_type=j.type,
+        own_type=j.own_type,
+        matched_left=j.matched_left,
+        matched_right=j.matched_right,
+        covers=frozenset(
+            (ds_node_map[sub].identifier, ds_node_map[sup].identifier)
+            for sub, sup in _join_covers(j, merge.facts)
+        ),
+        concepts=[] if not j.keys else None,
+        pairs=reduce_concept_pairs(
+            [
+                ConceptPair(
+                    left=ds_concept_map[(k, concept)],
+                    right=ds_concept_map[(j.right, concept)],
+                    node=ds_node_map[k],
+                    modifiers=_pair_modifiers(
+                        merge,
+                        k,
+                        j.right,
+                        concept,
+                        v,
+                        padded_sides.get(k, frozenset()),
+                        k in outer_padded,
+                    ),
+                )
+                for k, v in sorted(j.keys.items(), key=lambda kv: kv[0] in outer_padded)
+                # sorted: v is a set, and reduce_concept_pairs prunes
+                # greedily in input order, so unordered iteration would
+                # make the surviving pair set vary run to run.
+                for concept in sorted(v)
+                if j.on is None or concept in j.on
+            ],
+            ds_node_map[j.right],
+            j.type,
+            domain_graph=environment.domain_graph,
+            agreement=agreement,
         ),
     )
-    merge = _Merge(facts, ds_node_map, ds_concept_map, spellings, canon_node)
-    joins = resolve_join_order_v2(facts)
-    paddings = _merge_paddings(joins, facts)
-    # Per join, only what the joins BEFORE it padded: a join's own padding of
-    # the joined sides is absence it introduces, not the region's rows.
-    region_padded = [_region_padded_sides(paddings[:i]) for i in range(len(joins))]
-    _raise_if_keyless_row_bearing_join(
-        joins,
-        ds_node_map,
-        canonical,
-        environment,
-    )
+
+
+def _agree_on(agreement: _Agreement, join: SourceJoin) -> None:
+    for pair in join.pairs or []:
+        if not pair.is_nullable:
+            agreement.union(
+                (pair.node.identifier, pair.left.address),
+                (join.right.identifier, pair.right.address),
+            )
+
+
+def _source_joins(
+    joins: list[JoinOrderOutput],
+    paddings: list[list[_MergePadding]],
+    region_padded: list[dict[str, frozenset[str]]],
+    merge: _Merge,
+    environment: BuildEnvironment,
+) -> list[SourceJoin]:
     agreement = _Agreement(strict=True)
     base_joins: list[SourceJoin] = []
     for j, padded_sides, outer_padded in zip(
         joins, region_padded, _padded_before(joins)
     ):
-        base = Join(
-            left=ds_node_map[j.left] if j.left else None,
-            right=ds_node_map[j.right],
-            join_type=j.type,
-            own_type=j.own_type,
-            matched_left=j.matched_left,
-            matched_right=j.matched_right,
-            covers=frozenset(
-                (ds_node_map[sub].identifier, ds_node_map[sup].identifier)
-                for sub, sup in _join_covers(j, facts)
-            ),
-            concepts=[] if not j.keys else None,
-            pairs=reduce_concept_pairs(
-                [
-                    ConceptPair(
-                        left=ds_concept_map[(k, concept)],
-                        right=ds_concept_map[(j.right, concept)],
-                        node=ds_node_map[k],
-                        modifiers=_pair_modifiers(
-                            merge,
-                            k,
-                            j.right,
-                            concept,
-                            v,
-                            padded_sides.get(k, frozenset()),
-                            k in outer_padded,
-                        ),
-                    )
-                    for k, v in sorted(
-                        j.keys.items(), key=lambda kv: kv[0] in outer_padded
-                    )
-                    # sorted: v is a set, and reduce_concept_pairs prunes
-                    # greedily in input order, so unordered iteration would
-                    # make the surviving pair set vary run to run.
-                    for concept in sorted(v)
-                    if j.on is None or concept in j.on
-                ],
-                ds_node_map[j.right],
-                j.type,
-                domain_graph=environment.domain_graph,
-                agreement=agreement,
-            ),
+        base = _source_join(
+            j, padded_sides, outer_padded, merge, environment, agreement
         )
-        for pair in base.pairs or []:
-            if not pair.is_nullable:
-                agreement.union(
-                    (pair.node.identifier, pair.left.address),
-                    (base.right.identifier, pair.right.address),
-                )
+        _agree_on(agreement, base)
         base_joins.append(base)
     for base, guard in zip(
         base_joins, _padding_guards(joins, base_joins, paddings, merge)
     ):
         base.guard = guard
     return base_joins
+
+
+def get_node_joins(
+    datasources: Sequence[DataSource],
+    environment: BuildEnvironment,
+    host_grain: set[str] | None = None,
+    demanded_domains: Collection[str] = frozenset(),
+    scope: SpanScope | None = None,
+    *,
+    planned_pairs: Mapping[frozenset[str], frozenset[str]],
+    side_ranks: Mapping[str, int] | None = None,
+    seed: str | None = None,
+    applied: Sequence[BoolExpr] = (),
+    consumer_applied: Sequence[BoolExpr] = (),
+) -> list[SourceJoin]:
+    """`scope` is the merge's `~` routing: its keyspace (the spans the plan
+    can pad for, the spellings a rowset body pads them under, its region
+    partition), the spans another group owns and those of regions nothing
+    demands, which leave the demanded domains. `planned_pairs` is
+    the merge's join plan pair by pair of sides (by datasource identifier):
+    two sides pair only on what the plan pairs them on, and a column two sides
+    merely share is no key. `side_ranks` is each side's place in the plan's
+    order (by identifier), which the order the walk reads is stated over
+    (`_stated_order`). `seed` is the side the walk
+    starts from when the merge's rows are that side's. Resolve orders and
+    types the joins; it never chooses a key."""
+    scope = scope or SpanScope()
+    keyspace = scope.keyspace
+    canonical = _canonical_roots(datasources, environment)
+    canon_node = partial(_canon_node, canonical)
+    merge_sides = _merge_sides(
+        datasources, environment, canon_node, host_grain, scope.held
+    )
+    ds_node_map = merge_sides.sources
+    pairs = _planned_pair_nodes(
+        {node: side.columns for node, side in merge_sides.facts.items()},
+        planned_pairs,
+        environment,
+    )
+    spellings = _span_spellings(keyspace.in_play_spans, environment, keyspace.witnessed)
+    sides = _with_span_padding(merge_sides.facts, ds_node_map, spellings, canon_node)
+    # an EQUAL key (`merge a into b`, `merge equal a = b`) declares one domain,
+    # not that every side carries all of it: the join preserves both until each
+    # side proves complete (a side built from part of the domain pads the rest,
+    # `test_unnest_filter_laws`). Sides complete here (`complete_equal`) pair as
+    # on any key; the optimizer proves what only the rendered plan shows.
+    full_join_keys = _full_join_nodes(datasources, environment, canon_node)
+    equal_nodes = {
+        canon_node(a) for a in environment.domain_graph.equal_narrowable_keys()
+    }
+    sides = _with_complete_equal(
+        sides, ds_node_map, equal_nodes, canon_node, environment.domain_graph
+    )
+    declared = frozenset(canon_node(a) for a in _declared_subset_keys(environment))
+    facts = _join_facts(
+        sides,
+        merge_sides,
+        environment,
+        canon_node,
+        scope,
+        declared,
+        full_join_keys,
+        equal_nodes,
+        pairs,
+        demanded_domains,
+        seed,
+        applied,
+        consumer_applied,
+    )
+    facts = _ranked(facts, side_ranks, declared)
+    merge = _Merge(facts, ds_node_map, merge_sides.concepts, spellings, canon_node)
+    joins = resolve_join_order_v2(facts)
+    paddings = _merge_paddings(joins, facts)
+    # Per join, only what the joins BEFORE it padded: a join's own padding of
+    # the joined sides is absence it introduces, not the region's rows.
+    region_padded = [_region_padded_sides(paddings[:i]) for i in range(len(joins))]
+    _raise_if_keyless_row_bearing_join(joins, ds_node_map, canonical, environment)
+    return _source_joins(joins, paddings, region_padded, merge, environment)

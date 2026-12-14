@@ -40,7 +40,7 @@ def _grain_pinned(concept: BuildConcept) -> bool:
 
 def _ranked_classes(
     edges: Iterable[tuple[str, str]],
-    rank: Callable[[str], tuple[bool, bool, str]] | None = None,
+    rank: Callable[[str], tuple[bool, bool, bool, str]] | None = None,
 ) -> dict[str, tuple[str, ...]]:
     parent: dict[str, str] = {}
     for left, right in edges:
@@ -519,9 +519,19 @@ class BuildEnvironment:
     def _compute_classes(self, spellings: bool) -> dict[str, tuple[str, ...]]:
         if spellings:
             return _ranked_classes(self._spelling_edges())
-        return _ranked_classes(
-            self._value_edges(),
-            lambda a: (a in self.alias_origin_lookup, a not in self.concepts, a),
+        return _ranked_classes(self._value_edges(), self._value_rank)
+
+    def _value_rank(self, address: str) -> tuple[bool, bool, bool, str]:
+        """A value's own concept names its class, not an alias over it
+        (`auto c2 <- customer_id` is a spelling of `customer_id`): the name
+        alone must not decide which member every consumer reads."""
+        # the plain lookup: the dict's own `get` resolves other spellings
+        concept = dict.get(self.concepts, address)
+        return (
+            address in self.alias_origin_lookup,
+            concept is None,
+            concept is not None and concept.canonical_address != concept.address,
+            address,
         )
 
     @cached_property
