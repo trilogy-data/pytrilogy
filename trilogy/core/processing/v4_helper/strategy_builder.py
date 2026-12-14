@@ -1486,6 +1486,254 @@ def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
     return held
 
 
+def _parent_candidates(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    built: dict[str, StrategyNode],
+    gid: str,
+    aggregate_inputs: Sequence[str],
+) -> list[tuple[str, StrategyNode]]:
+    """`gid`'s built row parents; an aggregate's are the inputs it reads."""
+    candidates: list[tuple[str, StrategyNode]] = []
+    # Existence-kind edges feed a subselect, not the row stream;
+    # `_wire_existence` wires them as side-channel parents post-build.
+    for pgid in read_row_parents(group_graph, group_edges, attrs, gid):
+        node = built.get(pgid)
+        if node is not None:
+            candidates.append((pgid, node))
+
+    if attrs[gid].derivation == Derivation.AGGREGATE:
+        candidates = [(pgid, built[pgid]) for pgid in aggregate_inputs if pgid in built]
+    elif attrs[gid].inlined_members:
+        raise ValueError(
+            f"[v4] {gid} was planned to be computed inline along with "
+            f"{list(attrs[gid].inlined_members)}, but is built. This is a "
+            "planner bug."
+        )
+    return candidates
+
+
+def _slices_roots(consumer: GroupAttrs, environment: BuildEnvironment) -> bool:
+    # an unnest repeats its parent's rows, and its readers pair with it on
+    # them: a slice of the list alone pairs on nothing
+    return consumer.derivation != Derivation.UNNEST and (
+        consumer.derivation in GROUPING_DERIVATIONS
+        or _valued_on_another_fact(consumer.primary_members, environment)
+        or _reads_only_merged_attributes(consumer.primary_members, environment)
+        or _one_entity_beside_paired_facts(consumer.primary_members, environment)
+    )
+
+
+@dataclass(frozen=True)
+class _ParentReads:
+    """What a consumer's parents are read for: the group graph, what the
+    consumer needs, and the build state a ROOT parent's slice is planned in."""
+
+    group_graph: nx.DiGraph
+    attrs: dict[str, GroupAttrs]
+    built: dict[str, StrategyNode]
+    environment: BuildEnvironment
+    graph: ReferenceGraph
+    history: V4History
+    needed: set[str]
+    # needed addresses no candidate outputs under their own name, provided by
+    # their merged spelling (`src_label` for `source_label`)
+    spelled_only: set[str]
+    root_requests: dict[str, RootRequest]
+    consumer: GroupAttrs
+    slices_roots: bool
+    complete_partials: bool
+    staged_conditions: list[BuildWhereClause] | None
+    feeder_cache: "_CleanFeederCache | None"
+    arms_delivered: bool
+
+
+def _provides(reads: _ParentReads, pgid: str, node: StrategyNode) -> set[str]:
+    if isinstance(node, FilterNode) and node.conditions is not None:
+        return set(reads.attrs[pgid].primary_members) & reads.needed
+    return {
+        address
+        for o in node.output_concepts
+        for address in (o.address, *(set(o.pseudonyms) & reads.spelled_only))
+        if address in reads.needed
+    }
+
+
+def _slice_addresses(reads: _ParentReads, parent_outputs: set[str]) -> set[str]:
+    slice_addresses = reads.needed & parent_outputs
+    # A scoped-relation member this scan carries for its MATE (the rowset
+    # handle the merge joins on) is rendered from the mate's own column, so
+    # the slice keeps that column even though the consumer never named it.
+    for address in sorted(slice_addresses):
+        slice_addresses |= _relation_mates(address, reads.environment) & parent_outputs
+    return slice_addresses
+
+
+def _carries_wrong_side(reads: _ParentReads, dropped: set[str]) -> bool:
+    """A shared ROOT carrying the WRONG SIDE of a relation this consumer reads from its mate: under `union join a = rs.b`, a consumer of
+    `rs.b` needs the rowset's column, and the anchor's `a` is the same axis,
+    so the merge pairs on it too and the join gains a key that matches
+    nothing. Projection can't shed it (the two members are pseudonyms, so the
+    shared CTE exposes the handle's alias whatever the outputs say); only a
+    scan without the column will do."""
+    environment = reads.environment
+    relation_members = _statement_scoped_relation_members(environment)
+    return any(
+        address in relation_members
+        and bool(_relation_mates(address, environment) & reads.needed)
+        for address in dropped
+    )
+
+
+def _slice_request(
+    reads: _ParentReads,
+    pgid: str,
+    slice_addresses: set[str],
+    asked: RootRequest | None,
+    absent: frozenset[str],
+    solid: bool,
+) -> RootRequest:
+    # A conditioned scan outputs its WHERE's arguments beyond what it was
+    # asked for, so a slice of just the asked-for columns is the parent's
+    # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
+    # binders, not join paths).
+    conditions = where_of(reads.attrs[pgid].condition_atoms)
+    preexisting = asked.preexisting if asked else None
+    # a slice is the parent's rows narrowed, so it is sourced under the
+    # parent's own scope (under the consumer's, a span a region domain owns
+    # is completed again, and the slice grows a join instead of losing
+    # one), less what the consumer may not extend: an extent-free reader
+    # of a parent that pads would group the padding and pair it back
+    # null-safely (`_slice_scope`)
+    # an aggregate's input slice may read one coalescing arm's rows
+    arm_local = (
+        reads.arms_delivered or reads.consumer.derivation == Derivation.AGGREGATE
+    )
+    return RootRequest(
+        frozenset(slice_addresses),
+        conditions,
+        (
+            _slice_scope(asked.scope, absent)
+            if solid and asked
+            else asked.scope if asked else reads.environment.span_scope
+        ),
+        preexisting=preexisting,
+        arm_local=arm_local,
+    )
+
+
+def _build_slice(
+    reads: _ParentReads, request: RootRequest, slice_addresses: set[str]
+) -> StrategyNode | None:
+    # Imported here: `v4_node_generators` imports this package for its
+    # condition helpers, so a module-level import is a cycle.
+    from trilogy.core.processing.v4_node_generators import build_node
+
+    environment = reads.environment
+    outputs = _concepts_at(environment, sorted(slice_addresses))
+    with under_span_scope(environment, request.scope):
+        return build_node(
+            derivation=Derivation.ROOT,
+            outputs=outputs,
+            parents=[],
+            environment=environment,
+            conditions=request.conditions,
+            preexisting_conditions=request.preexisting,
+            complete_partials=reads.complete_partials,
+            history=reads.history,
+            g=reads.graph,
+            staged_conditions=reads.staged_conditions,
+            arm_local=request.arm_local,
+        )
+
+
+def _parent_for_consumer(
+    reads: _ParentReads, pgid: str, node: StrategyNode
+) -> StrategyNode:
+    """The parent as its consumer reads it: a copy, or a ROOT re-sourced to
+    the slice the consumer reads when that prunes a join."""
+    attrs, environment = reads.attrs, reads.environment
+    if attrs[pgid].derivation != Derivation.ROOT or not reads.slices_roots:
+        return node.copy()
+    # a planned region domain is read as built: a re-sourced slice is a fresh scan
+    # holding no region, so the aggregate would compute its row-stream
+    # arguments over the padded merge (`count(status)` counted the
+    # customer with no order once the slice stopped hitting a stale cache)
+    if _group_region_reads(reads.group_graph, attrs, pgid):
+        return node.copy()
+    parent_outputs = {concept.address for concept in node.output_concepts}
+    slice_addresses = _slice_addresses(reads, parent_outputs)
+    if not slice_addresses or slice_addresses == parent_outputs:
+        return node.copy()
+    carries_wrong_side = _carries_wrong_side(reads, parent_outputs - slice_addresses)
+    slice_demand = slice_addresses | _row_argument_addresses(
+        attrs[pgid].condition_atoms
+    )
+    asked = reads.root_requests.get(pgid)
+    # a reader none of whose values exists on a region the parent pads
+    # through a witness's own `~` reads a slice that pads none of it,
+    # whatever it prunes
+    absent = _absent_witness_spans(reads.consumer, environment.span_scope.keyspace)
+    solid = (
+        asked is not None
+        and bool(absent - asked.scope.declined)
+        and _pads_keys(node, reads.consumer)
+    )
+    # Adopt a narrower rebuild only when it strictly prunes the source set
+    # (drops a join the slice no longer spans), or sheds a wrong side
+    # (`_carries_wrong_side`). Otherwise re-deriving the same conditioned join
+    # just to carry fewer columns is pure CTE duplication: share the
+    # already-built ROOT and let column projection narrow it.
+    if not (
+        carries_wrong_side or solid or _strict_leaf_subset_binds(node, slice_demand)
+    ):
+        return node.copy()
+    request = _slice_request(reads, pgid, slice_addresses, asked, absent, solid)
+    if asked == request:
+        return node.copy()
+    sliced = _build_slice(reads, request, slice_addresses)
+    if sliced is None:
+        return node.copy()
+    # weighed with its membership feeders wired, as `node` was: unwired,
+    # the slice drops the feeders' scans from its leaf set and always
+    # looks narrower, so every grouping consumer re-scans its own copy
+    _wire_existence(sliced, reads.built, reads.feeder_cache)
+    if not (
+        carries_wrong_side
+        or solid
+        or set(_leaf_datasources(sliced)) < set(_leaf_datasources(node))
+    ):
+        return node.copy()
+    return sliced
+
+
+def _covered_by_descendant(
+    reads: _ParentReads,
+    gid: str,
+    pgid: str,
+    node: StrategyNode,
+    candidates: list[tuple[str, StrategyNode]],
+) -> bool:
+    my_provides = _provides(reads, pgid, node)
+    return any(
+        other_pgid != pgid
+        and _may_cover(
+            reads.group_graph,
+            reads.attrs,
+            gid,
+            pgid,
+            other_pgid,
+            row_feeder=not node.existence_concepts and not node.force_group,
+        )
+        and my_provides <= _provides(reads, other_pgid, other_node)
+        and not _drops_relation_side(
+            reads.attrs, reads.environment, pgid, node, other_pgid, other_node
+        )
+        for other_pgid, other_node in candidates
+    )
+
+
 def _parent_nodes_for(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -1517,184 +1765,32 @@ def _parent_nodes_for(
     multi-parent ambiguity for non-merge generators: no JOIN gets
     emitted and the SQL renderer references the dropped parent by name,
     yielding a binder error."""
-    # Imported here: `v4_node_generators` imports this package for its
-    # condition helpers, so a module-level import is a cycle.
-    from trilogy.core.processing.v4_node_generators import build_node
-
-    candidates: list[tuple[str, StrategyNode]] = []
-    # Existence-kind edges feed a subselect, not the row stream;
-    # `_wire_existence` wires them as side-channel parents post-build.
-    for pgid in read_row_parents(group_graph, group_edges, attrs, gid):
-        node = built.get(pgid)
-        if node is not None:
-            candidates.append((pgid, node))
-
-    if attrs[gid].derivation == Derivation.AGGREGATE:
-        candidates = [(pgid, built[pgid]) for pgid in aggregate_inputs if pgid in built]
-    elif attrs[gid].inlined_members:
-        raise ValueError(
-            f"[v4] {gid} was planned to be computed inline along with "
-            f"{list(attrs[gid].inlined_members)}, but is built. This is a "
-            "planner bug."
-        )
-
-    # a needed address no candidate outputs under its own name is provided
-    # by its merged spelling (`src_label` for `source_label`)
-    spelled_only = needed - {
-        o.address for _, node in candidates for o in node.output_concepts
-    }
-
-    def provides(pgid: str, node: StrategyNode) -> set[str]:
-        if isinstance(node, FilterNode) and node.conditions is not None:
-            return set(attrs[pgid].primary_members) & needed
-        return {
-            address
-            for o in node.output_concepts
-            for address in (o.address, *(set(o.pseudonyms) & spelled_only))
-            if address in needed
-        }
-
-    consumer = attrs[gid]
-    # an unnest repeats its parent's rows, and its readers pair with it on
-    # them: a slice of the list alone pairs on nothing
-    slices_roots = consumer.derivation != Derivation.UNNEST and (
-        consumer.derivation in GROUPING_DERIVATIONS
-        or _valued_on_another_fact(consumer.primary_members, environment)
-        or _reads_only_merged_attributes(consumer.primary_members, environment)
-        or _one_entity_beside_paired_facts(consumer.primary_members, environment)
+    candidates = _parent_candidates(
+        group_graph, group_edges, attrs, built, gid, aggregate_inputs
     )
-
-    def parent_for_consumer(pgid: str, node: StrategyNode) -> StrategyNode:
-        if attrs[pgid].derivation != Derivation.ROOT or not slices_roots:
-            return node.copy()
-        # a planned region domain is read as built: a re-sourced slice is a fresh scan
-        # holding no region, so the aggregate would compute its row-stream
-        # arguments over the padded merge (`count(status)` counted the
-        # customer with no order once the slice stopped hitting a stale cache)
-        if _group_region_reads(group_graph, attrs, pgid):
-            return node.copy()
-        parent_outputs = {concept.address for concept in node.output_concepts}
-        slice_addresses = needed & parent_outputs
-        # A scoped-relation member this scan carries for its MATE (the rowset
-        # handle the merge joins on) is rendered from the mate's own column, so
-        # the slice keeps that column even though the consumer never named it.
-        for address in sorted(slice_addresses):
-            slice_addresses |= _relation_mates(address, environment) & parent_outputs
-        if not slice_addresses or slice_addresses == parent_outputs:
-            return node.copy()
-        # Adopt a narrower rebuild only when it strictly prunes the source set
-        # (drops a join the slice no longer spans). Otherwise re-deriving the
-        # same conditioned join just to carry fewer columns is pure CTE
-        # duplication: share the already-built ROOT and let column projection
-        # narrow it.
-        # The exception is a shared ROOT carrying the WRONG SIDE of a relation
-        # this consumer reads from its mate: under `union join a = rs.b`, a
-        # consumer of `rs.b` needs the rowset's column, and the anchor's `a` is
-        # the same axis, so the merge pairs on it too and the join gains a key
-        # that matches nothing. Projection can't shed it (the two members are
-        # pseudonyms, so the shared CTE exposes the handle's alias whatever the
-        # outputs say); only a scan without the column will do.
-        relation_members = _statement_scoped_relation_members(environment)
-        carries_wrong_side = any(
-            address in relation_members
-            and bool(_relation_mates(address, environment) & needed)
-            for address in parent_outputs - slice_addresses
-        )
-        slice_demand = slice_addresses | _row_argument_addresses(
-            attrs[pgid].condition_atoms
-        )
-        asked = root_requests.get(pgid)
-        # a reader none of whose values exists on a region the parent pads
-        # through a witness's own `~` reads a slice that pads none of it,
-        # whatever it prunes
-        absent = _absent_witness_spans(consumer, environment.span_scope.keyspace)
-        solid = (
-            asked is not None
-            and bool(absent - asked.scope.declined)
-            and _pads_keys(node, consumer)
-        )
-        if not (
-            carries_wrong_side or solid or _strict_leaf_subset_binds(node, slice_demand)
-        ):
-            return node.copy()
-        # A conditioned scan outputs its WHERE's arguments beyond what it was
-        # asked for, so a slice of just the asked-for columns is the parent's
-        # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
-        # binders, not join paths).
-        conditions = where_of(attrs[pgid].condition_atoms)
-        preexisting = asked.preexisting if asked else None
-        # a slice is the parent's rows narrowed, so it is sourced under the
-        # parent's own scope (under the consumer's, a span a region domain owns
-        # is completed again, and the slice grows a join instead of losing
-        # one), less what the consumer may not extend: an extent-free reader
-        # of a parent that pads would group the padding and pair it back
-        # null-safely (`_slice_scope`)
-        # an aggregate's input slice may read one coalescing arm's rows
-        arm_local = arms_delivered or consumer.derivation == Derivation.AGGREGATE
-        request = RootRequest(
-            frozenset(slice_addresses),
-            conditions,
-            (
-                _slice_scope(asked.scope, absent)
-                if solid and asked
-                else asked.scope if asked else environment.span_scope
-            ),
-            preexisting=preexisting,
-            arm_local=arm_local,
-        )
-        if asked == request:
-            return node.copy()
-        outputs = _concepts_at(environment, sorted(slice_addresses))
-        with under_span_scope(environment, request.scope):
-            sliced = build_node(
-                derivation=Derivation.ROOT,
-                outputs=outputs,
-                parents=[],
-                environment=environment,
-                conditions=conditions,
-                preexisting_conditions=preexisting,
-                complete_partials=complete_partials,
-                history=history,
-                g=graph,
-                staged_conditions=staged_conditions,
-                arm_local=arm_local,
-            )
-        if sliced is None:
-            return node.copy()
-        # weighed with its membership feeders wired, as `node` was: unwired,
-        # the slice drops the feeders' scans from its leaf set and always
-        # looks narrower, so every grouping consumer re-scans its own copy
-        _wire_existence(sliced, built, feeder_cache)
-        if not (
-            carries_wrong_side
-            or solid
-            or set(_leaf_datasources(sliced)) < set(_leaf_datasources(node))
-        ):
-            return node.copy()
-        return sliced
-
-    parents: list[ParentBuild] = []
-    for pgid, node in candidates:
-        my_provides = provides(pgid, node)
-        covered_by_descendant = any(
-            other_pgid != pgid
-            and _may_cover(
-                group_graph,
-                attrs,
-                gid,
-                pgid,
-                other_pgid,
-                row_feeder=not node.existence_concepts and not node.force_group,
-            )
-            and my_provides <= provides(other_pgid, other_node)
-            and not _drops_relation_side(
-                attrs, environment, pgid, node, other_pgid, other_node
-            )
-            for other_pgid, other_node in candidates
-        )
-        if not covered_by_descendant:
-            parents.append(ParentBuild(pgid, parent_for_consumer(pgid, node)))
-    return parents
+    consumer = attrs[gid]
+    reads = _ParentReads(
+        group_graph,
+        attrs,
+        built,
+        environment,
+        graph,
+        history,
+        needed,
+        needed - {o.address for _, node in candidates for o in node.output_concepts},
+        root_requests,
+        consumer,
+        _slices_roots(consumer, environment),
+        complete_partials,
+        staged_conditions,
+        feeder_cache,
+        arms_delivered,
+    )
+    return [
+        ParentBuild(pgid, _parent_for_consumer(reads, pgid, node))
+        for pgid, node in candidates
+        if not _covered_by_descendant(reads, gid, pgid, node, candidates)
+    ]
 
 
 def _raise_on_discarded_parent_atoms(
@@ -9201,34 +9297,37 @@ def _dedup_aggregate_input(
     return parents, at_grain
 
 
-def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
-    """Build one group of the plan with explicit parent nodes, under the
-    group's span scope. None when it builds nothing (`ctx.unbuilt` says what
-    it owed)."""
-    from trilogy.core.processing.v4_node_generators import build_node  # cycle
+@dataclass(frozen=True)
+class _GroupInputs:
+    """What a group's build settled before its parents are merged: what it
+    selects, the WHERE placed on it and above it, what it reads, and the
+    parents built for it."""
 
+    gid: str
+    a: GroupAttrs
+    derivation: Derivation
+    select_addrs: tuple[str, ...]
+    primary_addrs: set[str]
+    atoms: list[BoolExpr]
+    injected: BuildWhereClause | None
+    preexisting: BuildWhereClause | None
+    needed: set[str]
+    parent_builds: list[ParentBuild]
+    parent_group_ids: set[str]
+    carry_demands: dict[str, frozenset[str]]
+
+
+def _group_inputs(
+    gid: str,
+    ctx: _GroupBuild,
+    derivation: Derivation,
+    select_addrs: tuple[str, ...],
+    outputs: list[BuildConcept],
+) -> tuple[_GroupInputs, list[BuildConcept]]:
+    """`gid`'s inputs, and its outputs with the intermediates it computes."""
     group_graph, group_edges, attrs = ctx.group_graph, ctx.group_edges, ctx.attrs
-    environment, g, history = ctx.environment, ctx.g, ctx.history
-    mandatory_list, built, feeder_cache = (
-        ctx.mandatory_list,
-        ctx.built,
-        ctx.feeder_cache,
-    )
-    complete_partials, staged_conditions = ctx.complete_partials, ctx.staged_conditions
-    depth, arms_delivered, root_requests = (
-        ctx.depth,
-        ctx.arms_delivered,
-        ctx.root_requests,
-    )
+    environment = ctx.environment
     a = attrs[gid]
-    # Only the FINAL sink carries a None derivation, and it is skipped above.
-    assert a.derivation is not None
-    derivation = a.derivation
-    select_addrs = _ordered_select_addresses(a)
-    outputs = _concepts_at(environment, select_addrs)
-    if not outputs:
-        ctx.unbuilt[gid] = outputs
-        return None
     primary_addrs = set(a.primary_members)
     outputs, atoms = _group_outputs_and_atoms(attrs, gid, outputs, environment)
     injected = where_of(atoms)
@@ -9240,52 +9339,48 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         group_graph,
         group_edges,
         attrs,
-        built,
+        ctx.built,
         gid,
         environment,
-        g,
-        history,
+        ctx.g,
+        ctx.history,
         needed=needed,
-        root_requests=root_requests,
-        mandatory_list=mandatory_list,
-        complete_partials=complete_partials,
-        staged_conditions=staged_conditions,
-        feeder_cache=feeder_cache,
-        arms_delivered=arms_delivered,
+        root_requests=ctx.root_requests,
+        mandatory_list=ctx.mandatory_list,
+        complete_partials=ctx.complete_partials,
+        staged_conditions=ctx.staged_conditions,
+        feeder_cache=ctx.feeder_cache,
+        arms_delivered=ctx.arms_delivered,
         aggregate_inputs=ctx.folds.aggregate_inputs.get(gid, ()),
     )
-    parent_group_ids = {parent.group_id for parent in parent_builds}
-    carry_demands = _input_contract_carry_demands(a)
-    candidates = _bridge_candidates(
-        group_graph, ctx.group_edges, attrs, ctx.planned, gid
+    inputs = _GroupInputs(
+        gid,
+        a,
+        derivation,
+        select_addrs,
+        primary_addrs,
+        atoms,
+        injected,
+        preexisting,
+        needed,
+        parent_builds,
+        {parent.group_id for parent in parent_builds},
+        _input_contract_carry_demands(a),
     )
-    element_filters: list[StrategyNode] = []
-    if derivation == Derivation.UNION:
-        parents = _union_arm_parents(
-            parent_builds, attrs, environment, needed, group_graph, built, candidates
-        )
-    else:
-        parents, element_filters, outputs = _merge_parents(
-            gid, ctx, parent_builds, outputs, needed, atoms, carry_demands, candidates
-        )
-    # ROOT scans source columns from datasources directly, not from their
-    # group-graph predecessors. A `constraint`-edge predecessor (e.g. a
-    # d1 aggregate feeding a HAVING-style filter on this root) is real
-    # row-flow at SQL time (INNER JOIN to apply the filter) but doesn't
-    # supply the root's primary scan columns. Pruning by parent outputs
-    # there would strip every requested column and the root would never
-    # build.
-    if derivation not in (Derivation.ROOT, Derivation.UNNEST):
-        wanted = outputs
-        outputs = satisfiable_outputs(
-            outputs,
-            parents,
-            environment.partial_sources,
-            boundary=derivation == Derivation.ROWSET,
-        )
-        if not outputs:
-            ctx.unbuilt[gid] = wanted
-            return None
+    return inputs, outputs
+
+
+def _shaped_parents(
+    inputs: _GroupInputs,
+    ctx: _GroupBuild,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+) -> tuple[list[BuildConcept], list[StrategyNode], BuildWhereClause | None, bool]:
+    """The parents as the generator reads them, with the outputs, the WHERE
+    left to the generator, and whether an aggregate's input grain is its own."""
+    gid, a, derivation = inputs.gid, inputs.a, inputs.derivation
+    environment, primary_addrs = ctx.environment, inputs.primary_addrs
+    injected = inputs.injected
     # For aggregating derivations, peel `injected` off into a pre-filter
     # wrapper so the GroupNode itself sees no `conditions`. GroupNode's
     # non-scalar-condition path reacts to a condition that references an
@@ -9319,8 +9414,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             environment,
             region_spans=frozenset().union(
                 *(
-                    _group_region_reads(group_graph, attrs, build.group_id)
-                    for build in parent_builds
+                    _group_region_reads(ctx.group_graph, ctx.attrs, build.group_id)
+                    for build in inputs.parent_builds
                 )
             ),
         )
@@ -9333,17 +9428,35 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         outputs, parents = _read_first_rows(
             outputs, a.aggregate_first_row_grains, parents, environment
         )
+    return outputs, parents, condition_for_generator, at_grain
+
+
+def _generated_group_node(
+    inputs: _GroupInputs,
+    ctx: _GroupBuild,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    condition_for_generator: BuildWhereClause | None,
+    at_grain: bool,
+    element_filters: list[StrategyNode],
+) -> StrategyNode | None:
+    """The generator's node for the group, or the answer another group's
+    ROOT request already holds; a ROOT's request is kept once answered."""
+    from trilogy.core.processing.v4_node_generators import build_node  # cycle
+
+    gid, a, derivation = inputs.gid, inputs.a, inputs.derivation
+    environment, mandatory_list = ctx.environment, ctx.mandatory_list
     # The same root in two phases (the d1 twin feeding the condition-phase
     # aggregates) asks the same question when the WHERE placed on each is
     # the same; the second reads the first's answer.
     unfolded = ctx.readers
-    arm_local = arms_delivered
+    arm_local = ctx.arms_delivered
     request = (
         RootRequest(
             frozenset(c.address for c in outputs),
             condition_for_generator,
             environment.span_scope,
-            preexisting,
+            inputs.preexisting,
             arm_local,
         )
         if derivation == Derivation.ROOT
@@ -9352,14 +9465,14 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     node = _answered_request(gid, request, outputs, parents, ctx)
     if node is None:
         if derivation == Derivation.ROOT:
-            _raise_on_discarded_parent_atoms(gid, parent_group_ids, attrs)
+            _raise_on_discarded_parent_atoms(gid, inputs.parent_group_ids, ctx.attrs)
         node = build_node(
             derivation=derivation,
             outputs=outputs,
             parents=parents,
             environment=environment,
             conditions=condition_for_generator,
-            preexisting_conditions=preexisting,
+            preexisting_conditions=inputs.preexisting,
             intrinsic_filter_pushdown=_filter_intrinsic_pushdown_safe(
                 unfolded.group_graph,
                 unfolded.attrs,
@@ -9376,11 +9489,11 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 for succ in unfolded.group_graph.successors(gid)
             ),
             grain_keys=a.grain_components,
-            complete_partials=complete_partials,
-            history=history,
-            g=g,
-            staged_conditions=staged_conditions,
-            depth=depth,
+            complete_partials=ctx.complete_partials,
+            history=ctx.history,
+            g=ctx.g,
+            staged_conditions=ctx.staged_conditions,
+            depth=ctx.depth,
             arm_local=arm_local,
         )
         if node is not None and derivation == Derivation.AGGREGATE:
@@ -9389,7 +9502,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
                 node.at_grain_aggregates = frozenset(
                     c.address
                     for c in outputs
-                    if c.address in primary_addrs and c.is_aggregate
+                    if c.address in inputs.primary_addrs and c.is_aggregate
                 )
         if node is not None and element_filters:
             node = _join_element_filters(node, element_filters, environment)
@@ -9397,7 +9510,18 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     if node is not None and node.origin_group is None:
         node.origin_group = gid
     if node is not None and request is not None:
-        root_requests[gid] = request
+        ctx.root_requests[gid] = request
+    return node
+
+
+def _trace_group_build(
+    inputs: _GroupInputs,
+    ctx: _GroupBuild,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    node: StrategyNode | None,
+) -> None:
+    gid, derivation = inputs.gid, inputs.derivation
     if logger.isEnabledFor(logging.INFO):
         logger.info(
             f"[v4] built {gid} derivation={derivation} "
@@ -9405,33 +9529,41 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
             f"parents={[type(p).__name__ for p in parents]} "
             f"-> {type(node).__name__ if node else None}"
         )
-    if plan_trace.active():
-        value_form = gid in ctx.value_forms
-        plan_trace.record(
-            f"built {gid}" + (" (value form)" if value_form else ""),
-            plan_trace.NodeBuiltStep(
-                group=gid,
-                derivation=derivation.value,
-                attrs=plan_trace.jsonable(a),
-                outputs=plan_trace.addresses(outputs),
-                needed=sorted(needed),
-                atoms=[plan_trace.expression(atom) for atom in atoms],
-                preexisting=plan_trace.expression(preexisting),
-                parent_groups=sorted(parent_group_ids),
-                join_keys=sorted(
-                    frozenset().union(
-                        *(carry_demands.get(g, frozenset()) for g in parent_group_ids)
+    if not plan_trace.active():
+        return
+    value_form = gid in ctx.value_forms
+    carry_demands = inputs.carry_demands
+    plan_trace.record(
+        f"built {gid}" + (" (value form)" if value_form else ""),
+        plan_trace.NodeBuiltStep(
+            group=gid,
+            derivation=derivation.value,
+            attrs=plan_trace.jsonable(inputs.a),
+            outputs=plan_trace.addresses(outputs),
+            needed=sorted(inputs.needed),
+            atoms=[plan_trace.expression(atom) for atom in inputs.atoms],
+            preexisting=plan_trace.expression(inputs.preexisting),
+            parent_groups=sorted(inputs.parent_group_ids),
+            join_keys=sorted(
+                frozenset().union(
+                    *(
+                        carry_demands.get(g, frozenset())
+                        for g in inputs.parent_group_ids
                     )
-                ),
-                span_scope=plan_trace.span_scope(environment.span_scope),
-                node=plan_trace.strategy_node(node),
-                value_form=value_form,
+                )
             ),
-        )
-    if node is None:
-        ctx.unbuilt[gid] = outputs
-        return None
-    node = _stamp_region_rows(node, gid, select_addrs, ctx)
+            span_scope=plan_trace.span_scope(ctx.environment.span_scope),
+            node=plan_trace.strategy_node(node),
+            value_form=value_form,
+        ),
+    )
+
+
+def _finished_group_node(
+    inputs: _GroupInputs, ctx: _GroupBuild, node: StrategyNode
+) -> StrategyNode:
+    gid = inputs.gid
+    node = _stamp_region_rows(node, gid, inputs.select_addrs, ctx)
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge
@@ -9443,12 +9575,83 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # aggregating derivation, not the GroupNode above it).
     _wire_existence(
         node,
-        built,
-        feeder_cache,
-        preferred=existence_predecessors(group_graph, group_edges, gid),
-        select_phase=not a.is_condition,
+        ctx.built,
+        ctx.feeder_cache,
+        preferred=existence_predecessors(ctx.group_graph, ctx.group_edges, gid),
+        select_phase=not inputs.a.is_condition,
     )
     return node
+
+
+def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
+    """Build one group of the plan with explicit parent nodes, under the
+    group's span scope. None when it builds nothing (`ctx.unbuilt` says what
+    it owed)."""
+    attrs, environment = ctx.attrs, ctx.environment
+    a = attrs[gid]
+    # Only the FINAL sink carries a None derivation, and it is skipped above.
+    assert a.derivation is not None
+    derivation = a.derivation
+    select_addrs = _ordered_select_addresses(a)
+    outputs = _concepts_at(environment, select_addrs)
+    if not outputs:
+        ctx.unbuilt[gid] = outputs
+        return None
+    inputs, outputs = _group_inputs(gid, ctx, derivation, select_addrs, outputs)
+    candidates = _bridge_candidates(
+        ctx.group_graph, ctx.group_edges, attrs, ctx.planned, gid
+    )
+    element_filters: list[StrategyNode] = []
+    if derivation == Derivation.UNION:
+        parents = _union_arm_parents(
+            inputs.parent_builds,
+            attrs,
+            environment,
+            inputs.needed,
+            ctx.group_graph,
+            ctx.built,
+            candidates,
+        )
+    else:
+        parents, element_filters, outputs = _merge_parents(
+            gid,
+            ctx,
+            inputs.parent_builds,
+            outputs,
+            inputs.needed,
+            inputs.atoms,
+            inputs.carry_demands,
+            candidates,
+        )
+    # ROOT scans source columns from datasources directly, not from their
+    # group-graph predecessors. A `constraint`-edge predecessor (e.g. a
+    # d1 aggregate feeding a HAVING-style filter on this root) is real
+    # row-flow at SQL time (INNER JOIN to apply the filter) but doesn't
+    # supply the root's primary scan columns. Pruning by parent outputs
+    # there would strip every requested column and the root would never
+    # build.
+    if derivation not in (Derivation.ROOT, Derivation.UNNEST):
+        wanted = outputs
+        outputs = satisfiable_outputs(
+            outputs,
+            parents,
+            environment.partial_sources,
+            boundary=derivation == Derivation.ROWSET,
+        )
+        if not outputs:
+            ctx.unbuilt[gid] = wanted
+            return None
+    outputs, parents, condition, at_grain = _shaped_parents(
+        inputs, ctx, outputs, parents
+    )
+    node = _generated_group_node(
+        inputs, ctx, outputs, parents, condition, at_grain, element_filters
+    )
+    _trace_group_build(inputs, ctx, outputs, parents, node)
+    if node is None:
+        ctx.unbuilt[gid] = outputs
+        return None
+    return _finished_group_node(inputs, ctx, node)
 
 
 def _group_outputs_and_atoms(
@@ -9731,7 +9934,7 @@ def _inlined_groups(
     return _FoldPlan(inlined, aggregate_inputs, rendered)
 
 
-def build_strategy_node(
+def _build_plan_folds(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
@@ -9739,21 +9942,9 @@ def build_strategy_node(
     environment: BuildEnvironment,
     g: ReferenceGraph,
     history: V4History,
-    complete_partials: bool = True,
-    staged_conditions: list[BuildWhereClause] | None = None,
-    depth: int = 0,
-    conditions: list[BuildWhereClause] | None = None,
-) -> StrategyNode | None:
-    """Walk groups in topological order, dispatching each to its v4 generator
-    with explicit parent nodes. Returns the most-downstream built node, or
-    None if nothing built. `depth` is the nesting of this plan inside rowset
-    bodies, for trace indentation."""
-    # whether a request may read a coalescing axis off one arm: decided once,
-    # from the statement's shape
-    arms_delivered = axis_arms_delivered(
-        mandatory_list, environment, g.scope.datasources
-    )
-
+    arms_delivered: bool,
+) -> tuple[list[str], _Plan, _FoldPlan]:
+    """The build order, the plan before any fold, and the inline fold."""
     order = _topological_order(group_graph, group_edges)
     record_twin_reuse(group_graph, order, attrs)
     readers = _Plan(
@@ -9772,9 +9963,21 @@ def build_strategy_node(
         history,
         arms_delivered,
     )
-    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
-    plan_scope = environment.span_scope
+    return order, readers, folds
 
+
+def _elect_build_cover(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    order: list[str],
+    folds: _FoldPlan,
+    plan_scope: SpanScope,
+) -> _FinalCover:
+    """Folds the inlined groups into their readers, then elects the FINAL
+    cover and plans its bridges."""
     for gid in order:
         if gid in folds.inlined:
             _fold_into_readers(group_graph, group_edges, attrs, gid)
@@ -9813,31 +10016,20 @@ def build_strategy_node(
             "FINAL cover": cover,
         },
     )
-    built: dict[str, StrategyNode] = {}
-    unbuilt: dict[str, list[BuildConcept]] = {}
-    ctx = _GroupBuild(
-        group_graph,
-        group_edges,
-        attrs,
-        mandatory_list,
-        environment,
-        g,
-        history,
-        complete_partials,
-        staged_conditions,
-        depth,
-        arms_delivered,
-        built,
-        {},
-        _CleanFeederCache(environment, g, history, conditions),
-        unbuilt,
-        cover.groups,
-        readers,
-        folds,
-        cover.passthroughs,
-    )
+    return cover
+
+
+def _build_groups(
+    ctx: _GroupBuild,
+    order: list[str],
+    plan_scope: SpanScope,
+    ownership: ExtentOwnership,
+) -> None:
+    """Builds every planned group in order into `ctx.built`."""
+    group_graph, group_edges, attrs = ctx.group_graph, ctx.group_edges, ctx.attrs
+    built, unbuilt = ctx.built, ctx.unbuilt
     for gid in order:
-        if gid == FINAL_NODE_ID or gid in folds.inlined:
+        if gid == FINAL_NODE_ID or gid in ctx.folds.inlined:
             continue
         plan_trace.set_context(gid)
         # a reader built without a parent that owed it rows fails on the
@@ -9852,7 +10044,7 @@ def build_strategy_node(
         # Scope the group's extent routing over its whole build, including the
         # consumer-side re-sources `_parent_nodes_for` plans below.
         with under_span_scope(
-            environment,
+            ctx.environment,
             _group_span_scope(
                 plan_scope,
                 ownership,
@@ -9872,68 +10064,161 @@ def build_strategy_node(
         if node is not None:
             built[gid] = node
 
-    _raise_if_unbuilt_group_owed(group_graph, attrs, built, unbuilt)
-    # The FINAL assembly is where the owner and the extent-free branches meet;
-    # it must see every span again to host the owner's rows, except the ones
-    # the plan above holds.
-    with under_span_scope(environment, plan_scope):
-        if not built:
+
+def _record_final(
+    label: str,
+    attrs: dict[str, GroupAttrs],
+    ownership: ExtentOwnership,
+    built: dict[str, StrategyNode],
+    final: StrategyNode | None,
+) -> None:
+    if plan_trace.active():
+        plan_trace.record(
+            label,
+            plan_trace.FinalStep(
+                contract=plan_trace.jsonable(attrs[FINAL_NODE_ID].final_contract),
+                extent_ownership=plan_trace.jsonable(ownership),
+                built={gid: repr(node) for gid, node in built.items()},
+                node=plan_trace.strategy_node(final),
+            ),
+        )
+
+
+def _published_final(
+    final: StrategyNode,
+    ctx: _GroupBuild,
+    ownership: ExtentOwnership,
+) -> StrategyNode | None:
+    """The assembled FINAL with its passthroughs elided and its memberships
+    wired; None when a leaf has no source."""
+    _raise_if_output_unrendered(final, ctx.mandatory_list)
+    final = _elide_passthrough_tree(final)
+    if _has_unsourced_leaf(final):
+        # A parent-less, datasource-less node that outputs a ROOT concept (a
+        # base column that must come from a datasource) has no source for
+        # it. This is an unresolvable query (e.g. a projection / aggregate
+        # over concepts from two unconnected namespaces); fail so it raises
+        # UnresolvableQueryException rather than invalid SQL.
+        # Unnest-of-literal / constant leaves output only derived concepts
+        # and are left alone.
+        return None
+    # FINAL's own re-sources host their memberships unwired until here.
+    # they are the select's: a set they read is the WHERE-kept one
+    _wire_existence(final, ctx.built, ctx.feeder_cache, select_phase=True)
+    _drop_stale_resolutions(final, set())
+    _record_final(
+        "FINAL published: passthroughs elided, existence wired",
+        ctx.attrs,
+        ownership,
+        ctx.built,
+        final,
+    )
+    return final
+
+
+def _final_node(
+    ctx: _GroupBuild,
+    cover: _FinalCover,
+    ownership: ExtentOwnership,
+    plan_scope: SpanScope,
+) -> StrategyNode | None:
+    """The FINAL assembly is where the owner and the extent-free branches
+    meet; it must see every span again to host the owner's rows, except the
+    ones the plan above holds."""
+    with under_span_scope(ctx.environment, plan_scope):
+        if not ctx.built:
             return None
         plan_trace.set_context("FINAL")
         final = _assemble_final_node(
-            group_graph,
-            group_edges,
-            attrs,
-            built,
-            mandatory_list,
-            environment,
-            g,
-            history,
+            ctx.group_graph,
+            ctx.group_edges,
+            ctx.attrs,
+            ctx.built,
+            ctx.mandatory_list,
+            ctx.environment,
+            ctx.g,
+            ctx.history,
             ctx.root_requests,
             cover,
             feeder_cache=ctx.feeder_cache,
-            arms_delivered=arms_delivered,
+            arms_delivered=ctx.arms_delivered,
         )
-        if plan_trace.active():
-            plan_trace.record(
-                "FINAL assembled",
-                plan_trace.FinalStep(
-                    contract=plan_trace.jsonable(attrs[FINAL_NODE_ID].final_contract),
-                    extent_ownership=plan_trace.jsonable(ownership),
-                    built={gid: repr(node) for gid, node in built.items()},
-                    node=plan_trace.strategy_node(final),
-                ),
-            )
+        _record_final("FINAL assembled", ctx.attrs, ownership, ctx.built, final)
         plan_trace.set_context(None)
         if final is not None:
-            _raise_if_output_unrendered(final, mandatory_list)
-            final = _elide_passthrough_tree(final)
-            if _has_unsourced_leaf(final):
-                # A parent-less, datasource-less node that outputs a ROOT concept (a
-                # base column that must come from a datasource) has no source for
-                # it. This is an unresolvable query (e.g. a projection / aggregate
-                # over concepts from two unconnected namespaces); fail so it raises
-                # UnresolvableQueryException rather than invalid SQL.
-                # Unnest-of-literal / constant leaves output only derived concepts
-                # and are left alone.
-                return None
-            # FINAL's own re-sources host their memberships unwired until here.
-            # they are the select's: a set they read is the WHERE-kept one
-            _wire_existence(final, built, ctx.feeder_cache, select_phase=True)
-            _drop_stale_resolutions(final, set())
-            if plan_trace.active():
-                plan_trace.record(
-                    "FINAL published: passthroughs elided, existence wired",
-                    plan_trace.FinalStep(
-                        contract=plan_trace.jsonable(
-                            attrs[FINAL_NODE_ID].final_contract
-                        ),
-                        extent_ownership=plan_trace.jsonable(ownership),
-                        built={gid: repr(node) for gid, node in built.items()},
-                        node=plan_trace.strategy_node(final),
-                    ),
-                )
+            final = _published_final(final, ctx, ownership)
         return final
+
+
+def build_strategy_node(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    g: ReferenceGraph,
+    history: V4History,
+    complete_partials: bool = True,
+    staged_conditions: list[BuildWhereClause] | None = None,
+    depth: int = 0,
+    conditions: list[BuildWhereClause] | None = None,
+) -> StrategyNode | None:
+    """Walk groups in topological order, dispatching each to its v4 generator
+    with explicit parent nodes. Returns the most-downstream built node, or
+    None if nothing built. `depth` is the nesting of this plan inside rowset
+    bodies, for trace indentation."""
+    # whether a request may read a coalescing axis off one arm: decided once,
+    # from the statement's shape
+    arms_delivered = axis_arms_delivered(
+        mandatory_list, environment, g.scope.datasources
+    )
+    order, readers, folds = _build_plan_folds(
+        group_graph,
+        group_edges,
+        attrs,
+        mandatory_list,
+        environment,
+        g,
+        history,
+        arms_delivered,
+    )
+    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
+    plan_scope = environment.span_scope
+    cover = _elect_build_cover(
+        group_graph,
+        group_edges,
+        attrs,
+        mandatory_list,
+        environment,
+        order,
+        folds,
+        plan_scope,
+    )
+    unbuilt: dict[str, list[BuildConcept]] = {}
+    ctx = _GroupBuild(
+        group_graph,
+        group_edges,
+        attrs,
+        mandatory_list,
+        environment,
+        g,
+        history,
+        complete_partials,
+        staged_conditions,
+        depth,
+        arms_delivered,
+        {},
+        {},
+        _CleanFeederCache(environment, g, history, conditions),
+        unbuilt,
+        cover.groups,
+        readers,
+        folds,
+        cover.passthroughs,
+    )
+    _build_groups(ctx, order, plan_scope, ownership)
+    _raise_if_unbuilt_group_owed(group_graph, attrs, ctx.built, unbuilt)
+    return _final_node(ctx, cover, ownership, plan_scope)
 
 
 def _set_read_as_value(
