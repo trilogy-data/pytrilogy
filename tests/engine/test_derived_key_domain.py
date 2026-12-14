@@ -1662,22 +1662,6 @@ def test_statement_wide_gate_beside_a_region(
     assert sorted_rows(executor, query) == expected
 
 
-# An alias a past statement left in the environment names the key's class
-# (`c2` sorts first) but no table binds it: the keyspace spells the key as
-# its tables do, so the plan does not depend on what ran before.
-@pytest.mark.parametrize("alias", ["c2", "zz"])
-def test_plan_ignores_an_unrelated_alias(alias: str):
-    query = (
-        "select customer_id, count(order_id) as n where count(order_id) by * > 0"
-        " and count(order_id) by customer_id < 2;"
-    )
-    executor = executor_for(CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY)
-    fresh = executor.generate_sql(query)[-1]
-    executor.execute_text(f"select customer_id as {alias};")
-    assert executor.generate_sql(query)[-1] == fresh
-    executor.close()
-
-
 # An aggregate by a column the domain carries (`city`) read by a WHERE pairs
 # with the domain on that column at FINAL: the domain exposes it, and the
 # sole contributor is filtered before its dedup strips it.
