@@ -1877,7 +1877,8 @@ def _rowset_columns_fixed_here(gid: str, ctx: _InputPass) -> set[str]:
     """The shown rowset columns a group keyed across joined rowsets fixes by
     its grain: the select grain dropped them through a join key
     (`t.tree_id -> t.tag = r.tag`), so FINAL reads them here. Read off their
-    own rowset, they pair on the rest of the grain alone and fan out (45002)."""
+    own rowset, they pair on the rest of the grain alone and fan out (45002).
+    One whose join mate is in the grain FINAL pairs on the mate (40350)."""
     fact = ctx.facts[gid]
     environment = ctx.demand.environment
     if (
@@ -1892,7 +1893,10 @@ def _rowset_columns_fixed_here(gid: str, ctx: _InputPass) -> set[str]:
         and c.derivation == Derivation.ROWSET
         and not c.is_aggregate
     }
-    return shown & joined_fd_closure(environment, fact.grain)
+    paired = set(fact.grain).union(
+        *(r for r in environment.scoped_join_relations() if r & fact.grain)
+    )
+    return (shown - paired) & joined_fd_closure(environment, fact.grain)
 
 
 def _final_pin_anchors(ctx: _InputPass) -> frozenset[str]:

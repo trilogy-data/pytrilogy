@@ -1667,6 +1667,22 @@ READ_ONCE = [
             ("linden", "Tilia", 2, 2),
         ],
     ),
+    # a shown rowset column whose join mate is in the grain pairs on the mate
+    # at FINAL, not off a rejoined group (40350)
+    (
+        "with r as select tag, tree_id, sum(height) as v0 where species != 'Acer';\n"
+        "rowset t <- select tag, max(height) as w0 where height > 2;\n"
+        "select t.tag, r.tag, r.tree_id, t.w0, rank t.w0 over t.tag order by "
+        "max(r.v0) by t.tag, r.tag, r.tree_id, t.w0 desc nulls last as p0, "
+        "count(r.tree_id) as p1 subset join r.tag = t.tag;",
+        3,
+        [
+            ("x", "x", "a3", 5, 1, 1),
+            ("x", "x", "a4", 5, 3, 1),
+            ("x", "x", "b2", 5, 2, 1),
+            ("y", "y", None, 7, 1, 0),
+        ],
+    ),
 ]
 
 
