@@ -8436,6 +8436,37 @@ election, not the padded fallback.
      `MergeNode._resolve` (225), `_parent_nodes_for` (209) and
      `_split_root_dimension_clusters` (208).
 
+     **Lead.** On `main`, `select customer_id, count(order_id) as n where
+     count(order_id) by customer_id = 0` plans 4 CTEs on a fresh executor and
+     3 once `customer_id as c2` has run. Seam 127 keeps the fresh plan
+     whatever ran before, so `test_materialization_invariance`'s case moves
+     3 to 4 CTEs in the suite's order (rows identical, as `main`'s own fresh
+     plan). The 3-CTE plan the mis-spelled keyspace reached is correct; a
+     rule that reaches it from a consistent spelling is the next reader's.
+
+     **Gate** (seams 127 to 133 together, against `ffad94d`).
+     - **Suite** (`-n 4`): 62,242 passed (`main` 62,239, plus seam 127's two
+       pins and the Rust-binary source test, which built here). The 17
+       failures are `main`'s credential-bound BigQuery, Snowflake and GCS
+       tests, test for test. SQL capture against `main`, 71 moved keys:
+       - `test_statement_wide_gate_beside_a_region[*-query3-*]`: the FINAL
+         gate a fresh executor plans (seam 127), same CTE and join counts;
+       - the invariance case of the lead above (3 to 4 CTEs, `main`'s fresh
+         plan);
+       - the rest are the README's known noise: grain-check column order
+         (`test_validation_laws`, `test_fixed_value_lifecycle_laws`,
+         `test_gcat`, `test_mocking`, `test_config`),
+         `test_input_narrowing`, the dashboard, CLI ingest and
+         unbuilt-source tests, and the GCS test's hash.
+     - **Corpus** (204 statements): 0 moved.
+     - **Oracle A/B** against `ffad94d`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 0 broken, 0 still bad, 0 statements with different SQL.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean, and `ruff check trilogy` is too;
+       ruff's findings in `tests/discovery` and `tests/modeling/geography`
+       are `main`'s.
+
 ## Gate used
 
 ```
