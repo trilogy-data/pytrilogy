@@ -8300,7 +8300,30 @@ election, not the padded fallback.
      `build_concept_graph` (508), `resolve_rowset` (353), `_add_concept`
      (283), `gen_select_merge_node` (273) and `_concept_sets` (264).
 
-     GATE_PLACEHOLDER
+     **Gate** (seams 122 to 126 together, against `3cc1f78`).
+     - **Suite** (`-n 3`): 62,102 passed, as on `main`. The 17 failures are
+       `main`'s own (credential-bound BigQuery, Snowflake and GCS), test for
+       test. SQL capture against `main`: no plan changes its CTE or join
+       count. Of the 203 moved keys, 199 are the README's known noise
+       (dashboards, `test_input_narrowing`, the CLI and ingest tests), plus
+       column order in `test_validation_laws` and
+       `test_fixed_value_lifecycle_laws`.
+     - **Lead, not this pass's.** `test_derived_key_domain`'s
+       `test_statement_wide_gate_beside_a_region[*-query3-*]` plans one of
+       two ways depending on what ran before it in the process. Run alone,
+       `main` keeps the `< 2` gate at FINAL beside a LEFT join of its
+       aggregate. After the rest of its file it pushes the gate below the
+       per-customer GROUP BY. Every commit here and `main` give the same
+       answer for the same order (bisected: run alone, every commit keeps
+       the gate at FINAL; after the whole file, every commit pushes it).
+       The two plans are the same size and both pass. A plan that depends on
+       earlier statements means some planner cache is keyed too loosely.
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `3cc1f78`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 0 broken, 0 still bad, 0 statements with different SQL.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
 ## Gate used
 
