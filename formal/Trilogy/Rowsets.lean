@@ -1193,5 +1193,20 @@ theorem presence_probe_tests_joined_rows :
       (fullJoin 0 0 rTwoTags (rTwoTags.filter fun _ => false)).length = 2 := by
   decide
 
+/-- `count(r.city)` beside a value of the padded group, `r` holding two of
+four species. The count is computed per species of `r` and joined to `t`'s
+species: the two `r` lacks are padded, and a count of an empty group is 0. A
+dedup over the joined columns groups the count as a key; read as its own
+count it was left NULL there (39794). -/
+def countOrZero (n : Option Nat) : Nat := n.getD 0
+
+theorem dedup_keeps_padded_count :
+    let counts : List (Nat × Nat) := [(1, 1), (3, 1)]
+    let padded := tFourSpecies.map fun t =>
+      (counts.find? (some ·.1 == col 0 t)).map (·.2)
+    (padded.filter (·.isNone)).length = 2 ∧
+      (padded.map countOrZero) = [1, 0, 1, 0] := by
+  decide
+
 end Rowsets
 end Trilogy

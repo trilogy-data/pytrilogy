@@ -136,7 +136,10 @@ holds the shown rowset columns its grain fixes through a join key
 on the rest of the grain, every tag met every tree. A group keyed by a join
 key reads both sides' rows, so a presence probe beside it tests the joined
 rows: placed on the side's own aggregate, it emptied that side and the other
-came back padded.
+came back padded. A COUNT a grouping source only passes through (FINAL's
+dedup) is its parent's, so a join there that pads it reads 0
+(`dedup_keeps_padded_count`): only a count the source computes or re-sums is
+its own.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1401,6 +1404,19 @@ CASES += [
         "select r.tag, t.city, count(t.w0) as p0 union join r.tag = t.tag "
         "where t.tag is null;",
         [("y", None, 0)],
+    ),
+    # 39794: a count FINAL passes through a dedup GROUP BY is still padded
+    (
+        "with r as select city, species, max(height) as v0 where city = 'B';\n"
+        "rowset t <- select species, sum(height) as w0;\n"
+        "select r.v0, t.species, count(r.city) as p0, avg(t.w0) by r.v0 as p1 "
+        "subset join r.species = t.species;",
+        [
+            (None, "Quercus", 0, 5),
+            (None, "Ulmus", 0, 5),
+            (2, "Tilia", 1, 2),
+            (7, "Acer", 1, 10),
+        ],
     ),
 ]
 

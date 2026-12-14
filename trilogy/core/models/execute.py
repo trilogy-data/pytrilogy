@@ -1946,9 +1946,26 @@ class QueryDatasource:
         self.zero_filled = zero_filled_counts(
             self.output_concepts,
             self.nullable_concepts,
-            self.rollup_concepts if self.group_required else None,
+            (
+                self.rollup_concepts + self._read_from_parents()
+                if self.group_required
+                else None
+            ),
             self.region_zero_filled | self.zero_filled,
         )
+
+    def _read_from_parents(self) -> list[BuildConcept]:
+        """Outputs a parent already holds: grouped here only as keys, so a
+        COUNT among them is the parent's, padded where a join here missed."""
+        return [
+            c
+            for c in self.output_concepts
+            if any(
+                isinstance(source, QueryDatasource)
+                and any(o.address == c.address for o in source.output_concepts)
+                for source in self.source_map.get(c.address, ())
+            )
+        ]
         if CONFIG.validate_missing:
             all_concepts = self.input_concepts + self.output_concepts
             mapped_canonical = {
