@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126 and 128 to 133 split the planner's longest decision functions into owned steps, and seam 127 fixed a plan that depended on an alias an earlier statement left behind. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126 and 128 to 133 split the planner's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -8325,28 +8325,18 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy`, `black` and `ruff check trilogy` are clean.
 
-127. **A key is spelled as its tables bind it (landed; bug fix, seam 126's
-     lead).** Seam 126 found `test_derived_key_domain`'s statement-wide gate
-     planning two ways depending on what ran before it. The cause is not a
-     cache. The module shares one executor, and `select customer_id as c2, ...`
-     leaves `c2` in its environment, in `customer_id`'s value class. The class
-     is named by its smallest member (`BuildEnvironment.address_roots`), so
-     `c2` became the keyspace's spelling of the customer:
-     - a region's present keys were spelled by the class root (`local.c2`);
-     - its spans kept the spelling they were bound under (`local.customer_id`).
-
-     A span was then not among the keys present on its own region, and the
-     WHERE gate on the per-customer count was pushed below the GROUP BY. The
-     plan flips with the alias's name alone: `a_cust` beside `b2` keeps the
-     FINAL gate, `zz_cust` beside `b2` or `zz9` pushes it. Every fresh
-     executor plans the FINAL gate.
-
-     `keyspace._compute_facts` now roots each class at a name the scope's
-     tables bind, where one does; a class no table binds keeps its root. A
-     rowset handle's internal name (`local._s_sk`) had the same leak: it sorted
-     before `item_sk` and added a second spelling to `Keyspace.witnessed`.
-     That entry is gone; the body still names its own alias first. Pinned by
-     `test_plan_ignores_an_unrelated_alias` (fails on `main` for `c2`).
+127. **Seam 126's lead closed by #1302 (measured).** The plan that
+     depended on what ran before was not a cache. The test module shares one
+     executor, and `select customer_id as c2, ...` left `c2` in
+     `customer_id`'s value class. The class was named by its alphabetically
+     first member, so the keyspace spelled the customer `local.c2` in a
+     region's present keys while its spans kept `local.customer_id`, and a
+     reader comparing the two pushed the gate below the GROUP BY. #1302 fixed
+     it at the root: a class is named by the member that is its own canonical
+     concept, and the readers that compare spans with entities translate
+     through `Keyspace.canonical`. This pass had found the same fault and
+     spelled the keyspace by bound names instead; that change is withdrawn
+     in favour of #1302's, which also fixed the FD closure's grainless alias.
 
 128. **The concept graph's build in owned steps (landed).**
      - `build_concept_graph` was 508 lines; it is 81. Its walk is built once
@@ -8436,36 +8426,8 @@ election, not the padded fallback.
      `MergeNode._resolve` (225), `_parent_nodes_for` (209) and
      `_split_root_dimension_clusters` (208).
 
-     **Lead.** On `main`, `select customer_id, count(order_id) as n where
-     count(order_id) by customer_id = 0` plans 4 CTEs on a fresh executor and
-     3 once `customer_id as c2` has run. Seam 127 keeps the fresh plan
-     whatever ran before, so `test_materialization_invariance`'s case moves
-     3 to 4 CTEs in the suite's order (rows identical, as `main`'s own fresh
-     plan). The 3-CTE plan the mis-spelled keyspace reached is correct; a
-     rule that reaches it from a consistent spelling is the next reader's.
-
-     **Gate** (seams 127 to 133 together, against `ffad94d`).
-     - **Suite** (`-n 4`): 62,242 passed (`main` 62,239, plus seam 127's two
-       pins and the Rust-binary source test, which built here). The 17
-       failures are `main`'s credential-bound BigQuery, Snowflake and GCS
-       tests, test for test. SQL capture against `main`, 71 moved keys:
-       - `test_statement_wide_gate_beside_a_region[*-query3-*]`: the FINAL
-         gate a fresh executor plans (seam 127), same CTE and join counts;
-       - the invariance case of the lead above (3 to 4 CTEs, `main`'s fresh
-         plan);
-       - the rest are the README's known noise: grain-check column order
-         (`test_validation_laws`, `test_fixed_value_lifecycle_laws`,
-         `test_gcat`, `test_mocking`, `test_config`),
-         `test_input_narrowing`, the dashboard, CLI ingest and
-         unbuilt-source tests, and the GCS test's hash.
+     **Gate** (seams 128 to 133, rebased on `f843b03`).
      - **Corpus** (204 statements): 0 moved.
-     - **Oracle A/B** against `ffad94d`: 6 families (`first`, `spellings`,
-       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
-       both models. 0 broken, 0 still bad, 0 statements with different SQL.
-     - **Fuzzer:** 540/540.
-     - `mypy trilogy` and `black` are clean, and `ruff check trilogy` is too;
-       ruff's findings in `tests/discovery` and `tests/modeling/geography`
-       are `main`'s.
 
 ## Gate used
 
