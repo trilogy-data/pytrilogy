@@ -36,14 +36,14 @@ from __future__ import annotations
 from typing import Any
 
 from trilogy.core.enums import Derivation, JoinType, Modifier
-from trilogy.core.models.build import BuildConcept, BuildDatasource
+from trilogy.core.models.build import BuildConcept, BuildDatasource, and_atoms
 from trilogy.core.models.execute import (
     CTE,
     Join,
     UnionCTE,
     pair_matches_nulls,
 )
-from trilogy.core.optimizations.atom_contract import and_atoms, register_remover
+from trilogy.core.optimizations.atom_contract import register_remover
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import null_padded_nodes
 from trilogy.core.processing.condition_utility import (

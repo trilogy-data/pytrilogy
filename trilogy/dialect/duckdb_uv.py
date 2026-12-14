@@ -16,6 +16,7 @@ from trilogy.dialect.python_source import (
     is_retryable_uv_error,
     retry_delay,
 )
+from trilogy.telemetry.launch import reported
 
 __all__ = [
     "MAX_ATTEMPTS",
@@ -96,11 +97,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     output_path, error_path, script, script_args = args
-    return run_with_retry(
-        script=script,
-        args=script_args,
-        output_path=Path(output_path),
-        error_path=Path(error_path),
+    return reported(
+        script,
+        lambda: run_with_retry(
+            script=script,
+            args=script_args,
+            output_path=Path(output_path),
+            error_path=Path(error_path),
+        ),
     )
 
 

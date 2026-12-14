@@ -10,6 +10,8 @@ import base64
 import gzip
 import json
 import os
+import threading
+import time
 import tomllib
 from datetime import UTC, datetime
 from http.client import IncompleteRead
@@ -4351,6 +4353,22 @@ class TestCloudSync:
             list(cloud_mod._concurrently(work, range(5000)))
         assert len(started) < 5000
 
+    def test_concurrent_work_starts_no_more_than_a_pool_past_a_slow_result(self):
+        started: list[int] = []
+
+        def work(i: int) -> int:
+            started.append(i)
+            if i == 0:
+                time.sleep(0.2)
+            if i == 3:
+                raise CloudError("no")
+            return i
+
+        with pytest.raises(CloudError):
+            list(cloud_mod._concurrently(work, range(5000)))
+        # The three before the failure each let one more start.
+        assert len(started) <= 3 + cloud_mod.SYNC_CONCURRENCY
+
     def test_it_follows_the_cursor_to_a_match_on_a_later_page(
         self, logged_in, run_cloud, tmp_path
     ):
@@ -5304,11 +5322,9 @@ schedule = "0 0 7 * * *"
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
 
-    def test_a_schedule_split_across_two_crons_is_deleted_once(
-        self, logged_in, run_cloud, tmp_path
-    ):
-        """Superseded for both groups, so each used to delete it, and the
-        second delete's 404 ended the sync with schedules still unmade."""
+    def _split_schedule(self, api, tmp_path: Path) -> Path:
+        """A repo whose two jobs sit on two crons, over one live schedule that
+        still binds both."""
         root = self._repo(
             tmp_path,
             """
@@ -5333,12 +5349,53 @@ schedule = "0 0 7 * * *"
             "shared", "0 0 5 * * *", job_names=["space-refresh", "space-publish"]
         )
         shared["job_ids"] = ["job-refresh", "job-publish"]
-        self._seed(logged_in, schedules=[shared])
+        self._seed(api, schedules=[shared])
+        return root
+
+    def test_a_schedule_split_across_two_crons_is_deleted_once(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """Superseded for both groups, so each used to delete it, and the
+        second delete's 404 ended the sync with schedules still unmade."""
+        root = self._split_schedule(logged_in, tmp_path)
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
         path = f"/orgs/{logged_in.org}/schedules"
         assert len(logged_in.requests_for("DELETE", f"{path}/sched-1")) == 1
         assert len(logged_in.requests_for("POST", path)) == 2
+
+    @pytest.mark.parametrize("delete_fails", [False, True])
+    def test_no_replacement_is_created_before_the_old_schedule_is_gone(
+        self, logged_in, run_cloud, tmp_path, monkeypatch, delete_fails
+    ):
+        """Both groups wait for the one delete: a replacement created beside a
+        live old row fires its jobs twice."""
+        root = self._split_schedule(logged_in, tmp_path)
+        path = f"/orgs/{logged_in.org}/schedules"
+        posted = threading.Event()
+        posted_during_delete: list[bool] = []
+        real_delete, real_post = CloudClient.delete, CloudClient.post_one
+
+        def slow_delete(client, target):
+            # Long enough for the other group to post, if it would.
+            posted_during_delete.append(posted.wait(0.5))
+            if delete_fails:
+                raise CloudError("delete failed")
+            return real_delete(client, target)
+
+        def post_one(client, target, *args, **kwargs):
+            if target == path:
+                posted.set()
+            return real_post(client, target, *args, **kwargs)
+
+        monkeypatch.setattr(CloudClient, "delete", slow_delete)
+        monkeypatch.setattr(CloudClient, "post_one", post_one)
+
+        result = run_cloud("sync", str(root))
+        assert posted_during_delete == [False]
+        assert (result.exit_code != 0) == delete_fails, result.output
+        expected = 0 if delete_fails else 2
+        assert len(logged_in.requests_for("POST", path)) == expected
 
     def test_another_groups_schedule_is_left_alone(
         self, logged_in, run_cloud, tmp_path

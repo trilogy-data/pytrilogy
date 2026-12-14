@@ -811,8 +811,8 @@ def _network_source(
         # non-canonical member of the same class.
         return network.equivalence.get(address, address) in keep_addresses
 
-    # Drop by node rather than taking a subgraph view: the emitter re-points missing
-    # datasources into `plan.graph.datasources`, which a frozen view rejects.
+    # Drop by node rather than taking a subgraph view: the emitter draws each
+    # scan's original concept edges onto `plan.graph`, which a frozen view rejects.
     graph.remove_reference_nodes([n for n in list(graph.nodes) if not _keep(n)])
     if not graph.datasources:
         return None
@@ -901,20 +901,6 @@ def _concept_has_non_basic_merge_origin(
     )
 
 
-def _bridge_has_non_basic_merge(
-    plan: BridgePlan, environment: BuildEnvironment
-) -> bool:
-    """A bridge concept merges with a non-BASIC (recursive/aggregate) origin.
-
-    Such a key is materialized by `_derived_connector_nodes`, not a raw scan, so
-    the datasource-registration gap-fill must stand down for that bridge.
-    """
-    return any(
-        _concept_has_non_basic_merge_origin(concept, environment)
-        for concept in plan.concepts
-    )
-
-
 def _datasource_nodes_for_bridge(
     request: SourceRequest,
     plan: BridgePlan,
@@ -929,46 +915,6 @@ def _datasource_nodes_for_bridge(
     unsearched = {} if unsearched is None else unsearched
     parents: list[StrategyNode] = []
     bridge_addresses = {concept.address for concept in plan.concepts}
-    # A datasource node present in the bridge graph but missing from its
-    # `.datasources` registry (reached through a derived merge key's
-    # reverse-lineage rather than a datasource edge) is re-pointed from the
-    # full source graph so the loop scans it. `plan.graph` is this bridge's
-    # private copy, so this never disturbs the shared graph or the recursive
-    # connector's own bridges.
-    #
-    # Skip entirely when a bridge concept merges with a non-BASIC (recursive /
-    # aggregate) origin: that key is supplied by `_derived_connector_nodes`, and
-    # re-pointing the datasources its subplan consumes lets the bridge scan the
-    # merged key directly, stranding the connector. A BASIC merge key
-    # (`r_last <- split`) is computed inline on the scan, so it is safe.
-    if not _bridge_has_non_basic_merge(plan, request.environment):
-        covered = {
-            concept.address
-            for ds in plan.graph.datasources.values()
-            if isinstance(ds, BuildDatasource)
-            for concept in ds.output_concepts
-        }
-        for ds_node in sorted(n for n in plan.graph.nodes if is_datasource_node(n)):
-            if ds_node in plan.graph.datasources:
-                continue
-            source_ds = request.graph.datasources.get(ds_node)
-            if not isinstance(source_ds, BuildDatasource):
-                continue
-            # Only fill a genuine gap: register the missing source iff it provides
-            # a bridge concept no already-registered datasource covers. Blindly
-            # registering every reachable alternate over-sources a union/semijoin
-            # bridge.
-            provides = {c.address for c in source_ds.output_concepts} & bridge_addresses
-            if provides - covered:
-                plan.graph.datasources[ds_node] = source_ds
-                covered |= provides
-                # the search said nothing of its joins: it pairs on what the
-                # bridge graph links it to
-                unsearched[ds_node] = frozenset(
-                    node_address(n)
-                    for n in _graph_neighbors(plan.graph, ds_node)
-                    if is_concept_node(n)
-                )
     for ds_node in sorted(node for node in plan.graph.datasources):
         concept_nodes = _local_concept_nodes_for_datasource(
             plan.graph,

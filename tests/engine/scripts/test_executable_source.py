@@ -79,6 +79,18 @@ def test_unix_pipe_failure_names_an_executable():
     assert error.script == "/w/bin/landmarks"
 
 
+def test_unix_pipe_failure_names_a_script_behind_the_launcher():
+    error = python_datasource_failure(
+        Exception(
+            "Pipe process exited abnormally code=1: ${TRILOGY_TELEMETRY_SPOOL:+"
+            "/py -I -S /t/launch.py /w/fib.py} uv run --no-project --quiet "
+            "/w/fib.py  2>'/tmp/x.err' |"
+        )
+    )
+    assert error is not None
+    assert error.script == "/w/fib.py"
+
+
 @pytest.fixture
 def landmarks() -> Path:
     binary = LANDMARKS.with_suffix(SUFFIX) if SUFFIX else LANDMARKS

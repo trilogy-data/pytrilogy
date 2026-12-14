@@ -7,12 +7,14 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.execution import DuckDBConfig
 from trilogy.io import telemetry as source_side
-from trilogy.telemetry import InMemoryExporter, Span, summarize, tracing
+from trilogy.telemetry import InMemoryExporter, Span, launch, summarize, tracing
 from trilogy.telemetry.model import (
     ROWS_OUT,
+    SOURCE_EXIT_CODE,
     SOURCE_NAME,
     SOURCE_PID,
     SOURCE_SCRIPT,
+    SOURCE_STARTUP_NS,
     ErrorDetail,
     Operation,
     Status,
@@ -50,6 +52,11 @@ def report(spool: SourceSpool, name: str, **fields) -> None:
     (spool.directory / f"{name}.json").write_text(json.dumps(record(**fields)))
 
 
+def launched(spool: SourceSpool, name: str, run: str, start: int, code: int = 0):
+    record = launch.launch_record(run, "/x/fib.py", start, start + 500, code)
+    (spool.directory / f"{name}.json").write_text(json.dumps(record))
+
+
 def query(start: int, end: int = 0) -> Span:
     return Span("query", "t" * 32, f"{start:016x}", None, start, end)
 
@@ -59,7 +66,8 @@ def of(spans: list[Span], operation: str) -> list[Span]:
 
 
 def test_both_sides_name_the_same_variable():
-    assert SPOOL_ENV == source_side.SPOOL_ENV
+    assert SPOOL_ENV == source_side.SPOOL_ENV == launch.SPOOL_ENV
+    assert source_side.RUN_ENV == launch.RUN_ENV
 
 
 def test_a_record_becomes_a_span():
@@ -175,3 +183,89 @@ def test_a_script_datasource_reports_into_the_trace():
     assert by_kind["source"].rows_out == 9
     assert by_kind["source"].remote_ns == source.duration_ns
     assert by_kind["statement"].remote_ns == ran.duration_ns
+    assert source.attributes[SOURCE_STARTUP_NS] > 0
+    assert source.attributes[SOURCE_EXIT_CODE] == 0
+
+
+def test_a_launch_and_the_scripts_own_record_are_one_run():
+    spool = SourceSpool()
+    try:
+        report(spool, "own", start=300, run="r1", rows=5)
+        assert spool.records() == []
+        launched(spool, "launch", "r1", start=100)
+        (merged,) = spool.records()
+        span = source_span(merged, "t" * 32, None)
+        assert (span.start_ns, span.end_ns, span.status) == (100, 600, Status.OK)
+        assert span.attributes[SOURCE_STARTUP_NS] == 200
+        assert span.attributes[ROWS_OUT] == 5 and span.attributes[SOURCE_PID] == 7
+        assert span.attributes[SOURCE_EXIT_CODE] == 0
+    finally:
+        spool.close()
+
+
+def test_a_launch_alone_is_a_run_and_its_exit_code_its_error():
+    spool = SourceSpool()
+    try:
+        launched(spool, "ok", "r1", start=100)
+        launched(spool, "failed", "r2", start=200, code=3)
+        ok, failed = (source_span(r, "t" * 32, None) for r in spool.records())
+        assert ok.status == Status.OK and ROWS_OUT not in ok.attributes
+        assert failed.status == Status.ERROR
+        assert failed.status_message == "exit code 3"
+    finally:
+        spool.close()
+
+
+def test_a_drained_spool_reports_a_run_whose_launch_never_landed():
+    spool = SourceSpool()
+    try:
+        report(spool, "own", start=300, run="r1")
+        assert spool.records() == []
+        spool.drain()
+        assert [r["start_ns"] for r in spool.records()] == [300]
+    finally:
+        spool.close()
+
+
+def test_the_launcher_reports_only_while_a_consumer_listens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv(SPOOL_ENV, raising=False)
+    assert launch.main(["s", "false"]) == 1
+    assert launch.main([]) == 2
+    monkeypatch.setenv(SPOOL_ENV, str(tmp_path))
+    assert launch.main(["s", "sh", "-c", f'test -n "${launch.RUN_ENV}"']) == 0
+    assert launch.main(["s", "/no/such/binary"]) == 127
+    records = [json.loads(p.read_text()) for p in tmp_path.glob("*.json")]
+    assert sorted(r["exit_code"] for r in records) == [0, 127]
+    assert all(r["launcher"] and r["script"] == "s" for r in records)
+
+
+def test_a_plain_script_reports_into_the_trace_from_launch():
+    executor = Dialects.DUCK_DB.default_executor(
+        environment=Environment(working_path=SCRIPTS),
+        conf=DuckDBConfig(enable_python_datasources=True),
+    )
+    exporter = InMemoryExporter()
+    with tracing(exporter):
+        executor.execute_text(
+            "key fib_index int; property fib_index.fib_value int;"
+            "datasource f(index:fib_index, fibonacci:fib_value) grain (fib_index)"
+            " file `./fib.py`; select count(fib_index) as n;"
+        )
+    (source,) = of(exporter.spans, "source")
+    (ran,) = of(exporter.spans, "query")
+    assert source.name == "fib.py" and source.parent_span_id == ran.span_id
+    assert source.status == Status.OK and source.attributes[SOURCE_EXIT_CODE] == 0
+
+
+def test_the_windows_wrapper_reports_its_whole_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from trilogy.dialect import duckdb_uv
+
+    monkeypatch.setenv(SPOOL_ENV, str(tmp_path))
+    out, err = tmp_path / "o.arrow", tmp_path / "o.err"
+    assert duckdb_uv.main([str(out), str(err), "true"]) == 0
+    (written,) = tmp_path.glob("*.json")
+    assert json.loads(written.read_text())["script"] == "true"

@@ -255,3 +255,15 @@ python local_scripts/sql_ab/set_term_census.py /tmp/terms extent_ownership # one
 A site never evaluated on two sets is left out. As with the decision census,
 an idle term is a candidate: a term that is empty over the suite may be a
 case the suite does not hold.
+
+## Cover rank census
+
+`cover_rank_census_plugin.py` asks which terms of the FINAL cover's rank
+(`final_cover.ranked`, the tuple `elect_cover` orders each concept's
+candidates by) ever pick a winner. Each election of two or more candidates is
+ranked again once per term with that term dropped; a term `decides` an
+election when the winner moves. Sum the per-worker files (audit, seam 113).
+
+```bash
+COVER_RANK=/tmp/cover PYTHONPATH=local_scripts/sql_ab python -m pytest -p cover_rank_census_plugin tests -q -p no:cacheprovider -n 4 -m "not adventureworks_execution"
+```

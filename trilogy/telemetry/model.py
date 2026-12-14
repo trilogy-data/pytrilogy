@@ -36,6 +36,9 @@ DB_SYSTEM = "db.system.name"
 SOURCE_SCRIPT = "trilogy.source.script"
 SOURCE_NAME = "trilogy.source.name"
 SOURCE_PID = "trilogy.source.pid"
+# from launch to the script's own start: uv, the interpreter and its imports
+SOURCE_STARTUP_NS = "trilogy.source.startup_ns"
+SOURCE_EXIT_CODE = "trilogy.source.exit_code"
 
 
 class Operation(str, Enum):

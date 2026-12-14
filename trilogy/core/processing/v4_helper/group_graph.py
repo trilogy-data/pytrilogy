@@ -2193,12 +2193,6 @@ class Demand:
         )
 
     @cached_property
-    def relation_only(self) -> frozenset[str]:
-        return frozenset(
-            a.address for a in self.concept_attrs.values() if a.relation_only
-        )
-
-    @cached_property
     def lineage_parents(self) -> dict[str, set[str]]:
         return _lineage_parents_by_address(self.concept_edges, self.concept_attrs)
 
@@ -2735,10 +2729,7 @@ def build_group_graph(
     _source_asked_root_keys(attrs, demand.environment)
     _refresh_final_contract(group_graph, attrs, demand)
     attrs[FINAL_NODE_ID].extent_ownership = elect_extent_owners(
-        group_graph,
-        attrs,
-        keyspace,
-        relation_only=demand.relation_only,
+        group_graph, attrs, keyspace
     )
     trace_group_graph(
         "phases colored, concept sets written, contracts and extent owners set",

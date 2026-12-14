@@ -113,32 +113,44 @@ that knows them.
 
 ## Script datasources
 
-A script datasource built on `trilogy.io` (`run`, `main`, `@source`) reports
-each of its runs, and the run appears as a `source` span under the query that
-ran it: when the script's function started and finished writing, how many rows
-it wrote (`trilogy.rows.out`), and its error if it failed
-(`trilogy.source.script`, `trilogy.source.name`, `trilogy.source.pid`).
+Every run of a script datasource appears as a `source` span under the query
+that ran it, from launch to exit: `uv` resolving the environment, interpreter
+start-up and imports included (`trilogy.source.script`,
+`trilogy.source.exit_code`). A run that exits non-zero is an error span.
 
-While a run is traced, `TRILOGY_TELEMETRY_SPOOL` names a directory; a script
-that finds it leaves one JSON record there per data run (`trilogy/io/telemetry.py`),
-and the tracer turns the records into spans as it flushes
-(`trilogy/telemetry/sources.py`). It is the environment rather than a flag
-because the engine spawns the script, not trilogy, and because a source that
-does not know the variable is unaffected: this is not part of the command-line
-contract.
+While a run is traced, `TRILOGY_TELEMETRY_SPOOL` names a directory, and two
+things can leave a JSON record there:
 
-- **The span starts when the script's code does.** Interpreter start-up and
-  `uv` resolving dependencies come first and are in the query's time only, so a
-  short script's span is much shorter than its query.
+- **The launcher** (`trilogy/telemetry/launch.py`), for every script. DuckDB's
+  `uv_run` puts it in front of the script only while the variable is set (a
+  shell `${TRILOGY_TELEMETRY_SPOOL:+...}` expansion on Linux and macOS, the
+  `trilogy.dialect.duckdb_uv` wrapper on Windows), so an untraced run launches
+  scripts exactly as before. It is stdlib only and run by path, so it costs one
+  interpreter start. It hands the script a run id in `TRILOGY_TELEMETRY_RUN`.
+- **The script**, when it is built on `trilogy.io` (`run`, `main`, `@source`;
+  `trilogy/io/telemetry.py`): how many rows it wrote (`trilogy.rows.out`), its
+  error if it failed, its source name and pid (`trilogy.source.name`,
+  `trilogy.source.pid`), and the run id.
+
+Records of one run id merge into one span: launch to exit from the launcher,
+the rest from the script, and the gap from launch to the script's own start as
+`trilogy.source.startup_ns`. The tracer turns records into spans as it flushes
+(`trilogy/telemetry/sources.py`); a script's own record waits for its
+launcher's, so a run still going is reported once it ends. It is the
+environment rather than a flag because the engine spawns the script, not
+trilogy, and because a source that does not know the variable is unaffected:
+this is not part of the command-line contract.
+
 - **The query is matched, not known.** The environment is process-wide, so a
   record is given to the latest query whose SQL names the script, preferring
   one that was running when the script started. Two concurrent queries over
   the same script can swap their source spans; a record no query claims hangs
   off the run.
-- **Its clock is the script's.** Start and end are the script's wall clock, so
-  they can sit a few milliseconds outside the query's.
-- A script that does not use `trilogy.io`, the rust crate, and a source served
-  resident (`--vgi`) report nothing yet; their time stays inside the query.
+- **Its clock is the host's.** Start and end are wall clock, so they can sit a
+  few milliseconds outside the query's.
+- A source served resident (`--vgi`) reports nothing yet; its time stays inside
+  the query. A source run outside `uv_run` with `trilogy.io` (staged for
+  another engine) reports only its own record, which starts when its code does.
 
 ## Operator detail
 
@@ -247,7 +259,7 @@ seconds for what is still queued and then gives up.
 ## Not covered yet
 
 - `call` statements run as subprocesses; their time is inside the enclosing
-  span, undivided. So do script datasources that do not report (above).
+  span, undivided. So do resident (`--vgi`) script datasources (above).
 - Rows per trilogy plan node (CTE). The operators are the engine's physical
   plan, which is what it measures.
 

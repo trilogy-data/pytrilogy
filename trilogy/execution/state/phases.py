@@ -126,8 +126,9 @@ class PhaseRecorder:
             if self._frozen:  # froze while this plan was being built
                 return
             for ds_id, watermark in plan.watermarks.items():
+                expected = plan.scoped_watermarks.get(ds_id, concept_max)
                 self._begin.setdefault(
-                    ds_id, BeginObservation(watermark, concept_max, probed_at)
+                    ds_id, BeginObservation(watermark, expected, probed_at)
                 )
             for ds in environment.datasources.values():
                 ds_id = ds.identifier

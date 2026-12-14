@@ -51,13 +51,10 @@ def elect_extent_owners(
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     keyspace: Keyspace,
-    relation_only: frozenset[str] = frozenset(),
 ) -> ExtentOwnership:
     """Elect an owner for each span the statement asks extension rows of
     (`Keyspace.output_demanded_spans`). A `~` FK that only shows up as a join
-    axis is not among them, and with none the whole mechanism is inert. Nor
-    is a key a group carries only to pair with a rowset handle
-    (`relation_only`): the boundary's body pads it, and no group holds it."""
+    axis is not among them, and with none the whole mechanism is inert."""
     # a region with a domain group of its own is demanded by that alone: a
     # derivation absent on it is an output no lookup from the span reaches.
     # The domain is the spans' dimension, so it holds every twin they keep
@@ -68,9 +65,7 @@ def elect_extent_owners(
         if a.extent_spans and (twins := keyspace.regions_of(a.extent_spans))
     }
     held = {r for twins in domains.values() for r in twins}
-    spans = (
-        keyspace.output_demanded_spans.union(*(r.spans for r in held)) - relation_only
-    )
+    spans = keyspace.output_demanded_spans.union(*(r.spans for r in held))
     if not spans:
         return ExtentOwnership()
     # a member counts as well as an output: a stream joining on a span the

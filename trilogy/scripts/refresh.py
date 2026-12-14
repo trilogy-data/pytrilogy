@@ -41,7 +41,7 @@ from trilogy.execution.state import (
     partition_key_addresses,
     target_partition_selector,
 )
-from trilogy.execution.state.state_store import UNBUILT_REASONS
+from trilogy.execution.state.state_store import UNBUILT_REASONS, get_run_stores
 from trilogy.execution.state.watermarks import is_missing_file, is_missing_table
 from trilogy.scripts.click_utils import (
     dry_run_option,
@@ -123,6 +123,53 @@ def _collect_root_watermarks(
         executor.close()
 
 
+def _reuse_root_readings(
+    root_probe_plan: dict[ScriptNode, dict[str, set[str]]],
+    addr_to_ds_ids: dict[str, list[str]],
+    ds_objects: dict[str, Datasource],
+    ds_is_root: dict[str, bool],
+) -> dict[str, DatasourceWatermark]:
+    """Within one refresh, the root readings the run left valid. Their
+    addresses are dropped from ``root_probe_plan``, which probes the rest."""
+    run_stores = get_run_stores()
+    if run_stores is None:
+        return {}
+    reused: dict[str, DatasourceWatermark] = {}
+    for node, addrs in list(root_probe_plan.items()):
+        for addr in list(addrs):
+            roots = [
+                ds_objects[ds_id]
+                for ds_id in addr_to_ds_ids.get(addr, [])
+                if ds_is_root.get(ds_id) and ds_id in ds_objects
+            ]
+            readings = run_stores.root_readings(addr, roots)
+            if readings is not None:
+                reused.update(readings)
+                del addrs[addr]
+        if not addrs:
+            del root_probe_plan[node]
+    return reused
+
+
+def _keep_root_readings(
+    addrs: dict[str, set[str]],
+    readings: dict[str, DatasourceWatermark],
+    address_map: dict[str, str],
+) -> None:
+    run_stores = get_run_stores()
+    if run_stores is None:
+        return
+    for addr in addrs:
+        run_stores.keep_roots(
+            addr,
+            {
+                ds_id: wm
+                for ds_id, wm in readings.items()
+                if address_map.get(ds_id) == addr
+            },
+        )
+
+
 def _probe_owner_node(
     owner_node: ScriptNode,
     address_map: dict[str, str],
@@ -151,6 +198,14 @@ def _probe_owner_node(
     try:
         with safe_open(owner_node.path) as handle:
             executor.parse_text(handle.read(), root=owner_node.path)
+        # Within one refresh, the probe after the build continues the one
+        # before it, re-reading only what the run changed.
+        run_stores = get_run_stores()
+        store = (
+            run_stores.catch_up(owner_node.path, executor.environment)
+            if run_stores
+            else None
+        ) or new_state_store()
         plan = create_refresh_plan(
             executor,
             policy=(
@@ -160,7 +215,10 @@ def _probe_owner_node(
             ),
             skip_datasources=skip_ids,
             initial_watermarks=initial_watermarks,
+            state_store=store,
         )
+        if run_stores:
+            run_stores.keep(owner_node.path, store)
         return owner_node, plan
     finally:
         executor.close()
@@ -531,10 +589,14 @@ def probe_directory_state(
     show_root_concepts(root_addr_to_needed_concepts)
     print_info(f"Probing {total_physical} managed asset(s)...")
 
-    all_root_watermarks: dict[str, DatasourceWatermark] = {}
+    all_root_watermarks = _reuse_root_readings(
+        root_probe_plan, addr_to_ds_ids, ds_objects, ds_is_root
+    )
     if root_probe_plan:
         with (
-            root_probe_progress(len(root_addr_to_needed_concepts)) as _root_progress,
+            root_probe_progress(
+                sum(len(addrs) for addrs in root_probe_plan.values())
+            ) as _root_progress,
             ThreadPoolExecutor(max_workers=parallelism) as pool,
         ):
             root_futures = {
@@ -552,8 +614,10 @@ def probe_directory_state(
             }
             _root_progress.register_futures(root_futures)
             for root_future in as_completed(root_futures):
-                all_root_watermarks.update(root_future.result())
+                readings = root_future.result()
+                all_root_watermarks.update(readings)
                 node = root_futures[root_future]
+                _keep_root_readings(root_probe_plan[node], readings, address_map)
                 for _ in root_probe_plan[node]:
                     _root_progress.advance()
 
@@ -1226,6 +1290,7 @@ def refresh(
             from trilogy.execution.state.phases import phase_recording
             from trilogy.execution.state.state_store import (
                 model_fingerprint_baseline,
+                run_stores,
             )
             from trilogy.scripts.env_commands import (
                 announce_activation,
@@ -1254,6 +1319,7 @@ def refresh(
             with (
                 env_activation_scope(activation),
                 model_fingerprint_baseline(baseline),
+                run_stores(),
                 phase_recording() as recorder,
             ):
                 try:
@@ -1280,7 +1346,7 @@ def refresh(
                             activation, str(input), param, cli_params.config_path
                         )
                 finally:
-                    # Frozen first: the snapshot re-probes, and a datasource
+                    # Frozen first: the snapshot may probe, and a datasource
                     # never probed during execution must not acquire a fake
                     # begin phase from the end-of-run pass.
                     recorder.freeze()

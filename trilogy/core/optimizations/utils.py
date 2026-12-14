@@ -253,6 +253,12 @@ def prune_strands_pseudonym_twin(parent: CTE, kept: list[BuildConcept]) -> bool:
     return False
 
 
+def keyed_on(cte: CTE, key: BuildConcept) -> bool:
+    """One row of `cte` per value of `key`: its grain is the key's identity."""
+    grain = set(cte.grain.components)
+    return bool(grain) and grain <= key.equivalent_addresses
+
+
 def is_grouped_cte(cte: CTE) -> bool:
     return cte.group_to_grain or cte.source.source_type == SourceType.GROUP
 

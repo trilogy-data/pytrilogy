@@ -333,6 +333,7 @@ def decide_heal(
             columns=new_columns,
             column_level_partial_addresses=set(ds.column_level_partial_addresses)
             - healed,
+            subset_merge_addresses=ds.subset_merge_addresses - healed,
         )
     return replacements
 

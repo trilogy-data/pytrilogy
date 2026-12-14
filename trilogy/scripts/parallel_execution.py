@@ -662,6 +662,7 @@ def _dispatch_single_script_execution(
                 print_watermarks=rp.print_watermarks,
                 dry_run=rp.dry_run,
                 interactive=rp.interactive,
+                script=base if isinstance(base, Path) else None,
             )
             if debug:
                 flush_debugging_hooks(exec)

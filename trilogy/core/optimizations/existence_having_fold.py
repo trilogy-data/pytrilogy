@@ -60,6 +60,7 @@ from trilogy.core.optimizations.base_optimization import MergedCTEMap, Optimizat
 from trilogy.core.optimizations.utils import (
     append_condition,
     is_sole_consumer,
+    keyed_on,
     output_addresses,
 )
 from trilogy.core.processing.condition_utility import (
@@ -75,11 +76,6 @@ def _single_pair_inner(join: Join) -> bool:
         and not join.has_predicate
         and len(join.pairs or []) == 1
     )
-
-
-def _keyed_on(cte: CTE, key: BuildConcept) -> bool:
-    grain = set(cte.grain.components)
-    return bool(grain) and grain <= key.equivalent_addresses
 
 
 def _reads_from(cte: CTE, name: str) -> set[str]:
@@ -491,7 +487,7 @@ class FoldExistenceIntoAggregate(OptimizationRule):
             and isinstance(rows, CTE)
             and not isinstance(rows, DatasourceCTE)
             and aggregate.group_to_grain
-            and _keyed_on(aggregate, a_key)
+            and keyed_on(aggregate, a_key)
             and rows.condition is not None
             and not rows.semi_join_filters
             and not rows.existence_source_map
@@ -515,7 +511,7 @@ class FoldExistenceIntoAggregate(OptimizationRule):
         if not consumed <= dim_reads | r_key.equivalent_addresses:
             return False
         if not (
-            _keyed_on(rows, r_key)
+            keyed_on(rows, r_key)
             or (
                 consumer.group_to_grain
                 and all(

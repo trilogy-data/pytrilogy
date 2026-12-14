@@ -8,7 +8,6 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildGroupingSets,
     BuildOrderBy,
     BuildRowsetItem,
@@ -134,9 +133,7 @@ class GroupNode(StrategyNode):
         return None
 
     def _resolve(self) -> QueryDatasource:
-        parent_sources: list[QueryDatasource | BuildDatasource] = [
-            p.resolve() for p in self.parents
-        ]
+        parent_sources = [p.resolve() for p in self.parents]
         grouping_sets = self.grouping_pass()
 
         grains = check_if_group_required(
@@ -254,7 +251,6 @@ class GroupNode(StrategyNode):
             + [
                 c
                 for ps in parent_sources
-                if isinstance(ps, QueryDatasource)
                 for c in ps.partial_concepts
                 if c.address in output_addresses
             ],
@@ -265,7 +261,6 @@ class GroupNode(StrategyNode):
             + [
                 c
                 for ps in parent_sources
-                if isinstance(ps, QueryDatasource)
                 for c in pending_rollups(ps.rollup_concepts, ps.grain)
                 if c.address in output_addresses
             ],
@@ -274,7 +269,7 @@ class GroupNode(StrategyNode):
         base = QueryDatasource(
             input_concepts=self.input_concepts,
             output_concepts=self.output_concepts,
-            datasources=parent_sources,
+            datasources=[*parent_sources],
             source_type=source_type,
             source_map=source_map,
             existence_source_map=resolve_existence_map(

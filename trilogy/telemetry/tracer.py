@@ -243,6 +243,8 @@ class Tracer:
     def shutdown(self) -> None:
         self._finalize()
         self._finish_parked()
+        if self.sources is not None:
+            self.sources.drain()
         self.flush()
         if self.sources is not None:
             self.sources.close()

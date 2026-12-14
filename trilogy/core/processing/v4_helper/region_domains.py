@@ -462,21 +462,30 @@ def _region_domain(
         for address, node_id in zip(b.primary_members, b.primary_node_ids)
         if keyspace.carried_on(address, region)
     }
-    # a statement-wide gate the region's rows feed (`avg(bal) by *`) is
-    # restated over the domain too. Beside an atom testing a value absent on
-    # the region (`order_id is null`), which the domain restates at its join
-    # back as well, the padded plan is the smaller one, and it is right while
-    # nothing takes a value on a padded row
-    gated = not (named or inline) and _tests_absence(
-        condition_arg_addresses, region, keyspace
+    # a statement-wide value the region's rows feed (`avg(bal) by *` in the
+    # WHERE, `count(customer_id)` selected) is evaluated over the domain too.
+    # Beside an atom testing a value absent on the region (`order_id is
+    # null`), which the domain restates at its join back, after a selected
+    # one, the padded plan is the one that applies it first, and the smaller
+    # beside a gate. It is right while nothing takes a value on a padded row
+    gated = (
+        not (named or inline)
+        and _tests_absence(condition_arg_addresses, region, keyspace)
+        and any(
+            fed_gate(address, region, keyspace, environment)
+            for address in (
+                *condition_arg_addresses,
+                *(c.address for c in mandatory_list),
+            )
+        )
     )
     undelivered = sorted(
         address
         for address in condition_arg_addresses
-        if not _filters_region_domain(
+        if gated
+        or not _filters_region_domain(
             address, region, keyspace, set(members), environment, mandatory_list
         )
-        or (gated and fed_gate(address, region, keyspace, environment))
     )
     if undelivered:
         logger.info(
@@ -538,10 +547,13 @@ def decide_region_domains(
     must be evaluated on the solid rows (`_needs_solid_rows`). Decided on the
     scope's whole root demand, before any entity peel."""
     relation_spans = environment.domain_graph.coalescing_relation_members()
+    # a key carried only to pair with a rowset handle: the boundary's body
+    # pads its region, and a domain beside it would hold the rows twice
+    pairing_only = {a.address for a in concept_attrs.values() if a.relation_only}
     labels = sorted({b.label for b in buckets.values()})
     domains: list[RegionDomain] = []
     for region in keyspace.live_regions:
-        if not region.has_own_rows:
+        if not region.has_own_rows or region.spans <= pairing_only:
             continue
         assert all(span in environment.concepts for span in region.spans), region
         for label in labels:

@@ -14,7 +14,6 @@ from trilogy.constants import (
 )
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import (
-    BooleanOperator,
     ComparisonOperator,
     Derivation,
     FunctionClass,
@@ -38,7 +37,6 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConceptArgs,
-    BuildConditional,
     BuildDatasource,
     BuildFilterItem,
     BuildFunction,
@@ -51,6 +49,7 @@ from trilogy.core.models.build import (
     DataType,
     LooseBuildConceptList,
     RawColumnExpr,
+    and_atoms,
     get_concept_row_arguments,
 )
 from trilogy.core.models.datasource import Address
@@ -155,20 +154,12 @@ def _computed_over(
     )
 
 
-def _and_atoms(condition: object) -> list:
-    if isinstance(condition, BuildConditional) and (
-        condition.operator == BooleanOperator.AND
-    ):
-        return _and_atoms(condition.left) + _and_atoms(condition.right)
-    return [condition]
-
-
 def _same_conjunction(left: object, right: object) -> bool:
     """One AND of the same atoms, however it nests: two plans of one CTE can
     group `a and b and c` differently."""
     if left == right:
         return True
-    a, b = _and_atoms(left), _and_atoms(right)
+    a, b = and_atoms(left), and_atoms(right)
     return len(a) == len(b) and all(x in b for x in a) and all(y in a for y in b)
 
 

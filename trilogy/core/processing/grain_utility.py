@@ -78,7 +78,7 @@ def _null_tested_addresses(condition: BoolExpr | None) -> set[str]:
 
 
 def anti_join_preserved_grain(
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
     joins: list[SourceJoin | UnnestJoin],
     condition: BoolExpr | None,
 ) -> BuildGrain | None:
@@ -351,7 +351,7 @@ def _datasource_addresses(source: GrainSource) -> set[str]:
 
 def _left_join_sources(
     join: SourceJoin,
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
 ) -> list[GrainSource]:
     sources = join_left_sources(join)
     if sources:
@@ -365,7 +365,7 @@ def _left_join_sources(
 
 def _left_join_addresses(
     join: SourceJoin,
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
 ) -> set[str]:
     return {
         address
@@ -578,8 +578,8 @@ def _join_key_addresses(join: SourceJoin) -> tuple[set[str], set[str]]:
 def _keys_force(
     key_proofs: frozenset[str] | set[str],
     join: SourceJoin,
-    sources: list[GrainSource],
-    final_datasets: list[GrainSource],
+    sources: Sequence[GrainSource],
+    final_datasets: Sequence[GrainSource],
     key_sources: Mapping[str, str],
 ) -> bool:
     """A consumer's join drops the rows NULL on a column ``sources`` alone
@@ -643,7 +643,7 @@ def _coalesced_beside(
 
 
 def _exclusive_addresses(
-    sources: list[GrainSource], final_datasets: list[GrainSource]
+    sources: Sequence[GrainSource], final_datasets: Sequence[GrainSource]
 ) -> set[str]:
     """Addresses only ``sources`` hold among the merge's datasets: each renders
     off this side alone, never a coalesce with a later join's side."""
@@ -660,7 +660,7 @@ def _exclusive_addresses(
 
 
 def _stream_sources(
-    join: SourceJoin, final_datasets: list[GrainSource], stream: frozenset[str]
+    join: SourceJoin, final_datasets: Sequence[GrainSource], stream: frozenset[str]
 ) -> list[GrainSource]:
     """Every source joined before ``join``: a padded left row is NULL on all
     of them, not only on the ones its ON clause reads."""
@@ -674,8 +674,8 @@ def _stream_sources(
 
 def _paired_key_reads(
     join: Join,
-    side: list[GrainSource],
-    left_sources: list[GrainSource],
+    side: Sequence[GrainSource],
+    left_sources: Sequence[GrainSource],
     key_proofs: set[str],
     key_sources: Mapping[str, str],
 ) -> set[str]:
@@ -698,7 +698,7 @@ def _paired_key_reads(
 def downgrade_join_for_proofs(
     join: SourceJoin | UnnestJoin,
     proofs: set[str],
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
     side_proofs: set[str] | None = None,
     or_groups: list[list[set[str]]] | None = None,
     stream: frozenset[str] = frozenset(),
@@ -821,7 +821,7 @@ def downgrade_directional_join_for_proofs(
     join: SourceJoin | UnnestJoin,
     proofs: set[str],
     or_groups: list[list[set[str]]],
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
     stream: frozenset[str] = frozenset(),
     key_proofs: frozenset[str] | set[str] = frozenset(),
     key_sources: Mapping[str, str] | None = None,
@@ -1175,7 +1175,7 @@ def _relation_proofs(join: SourceJoin | UnnestJoin, proofs: JoinProofs) -> JoinP
 def narrow_join_types(
     joins: list[SourceJoin | UnnestJoin],
     proofs: JoinProofs,
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
 ) -> None:
     """The planner's one narrowing decision over freshly typed joins: the
     preserving form ``get_join_type`` chose is kept only where no surviving
@@ -1227,7 +1227,7 @@ def narrow_join_types(
 def narrow_directional_join_types(
     joins: list[SourceJoin | UnnestJoin],
     proofs: JoinProofs,
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
 ) -> None:
     """Second narrowing step, after the directional joins' key pairs were
     pruned to their preserved source: a LEFT/RIGHT whose padded side the
@@ -1381,7 +1381,7 @@ def rows_identity_at(
 
 
 def is_identity_group(
-    datasets: list[GrainSource],
+    datasets: Sequence[GrainSource],
     joins: list[SourceJoin | UnnestJoin],
     target_grain: BuildGrain,
     condition: BoolExpr | None,
@@ -1413,7 +1413,7 @@ def is_identity_group(
 
 
 def calculate_joined_pregrain(
-    final_datasets: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
     joins: list[SourceJoin | UnnestJoin],
     grain: BuildGrain,
     environment: BuildEnvironment,

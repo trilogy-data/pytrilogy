@@ -2217,7 +2217,7 @@ def leaf_tables(source: DataSource) -> frozenset[str]:
 
 
 def preserved_sources(
-    datasets: list[DataSource],
+    datasets: Sequence[DataSource],
     joins: list[SourceJoin | UnnestJoin],
     declared_only: bool = False,
 ) -> set[str]:
@@ -2303,7 +2303,7 @@ def _binds_partial(source: DataSource, address: str) -> bool:
 
 
 def merge_partial_addresses(
-    datasets: list[DataSource],
+    datasets: Sequence[DataSource],
     joins: list[SourceJoin | UnnestJoin],
     outputs: list[BuildConcept],
     subsets: AbstractSet[str] = frozenset(),
@@ -4928,7 +4928,7 @@ def _stated_order(
 
 
 def get_node_joins(
-    datasources: list[DataSource],
+    datasources: Sequence[DataSource],
     environment: BuildEnvironment,
     host_grain: set[str] | None = None,
     demanded_domains: Collection[str] = frozenset(),

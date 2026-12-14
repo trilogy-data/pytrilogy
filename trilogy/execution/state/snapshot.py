@@ -554,7 +554,9 @@ def watermarks_for_datasource(
     ds_state: DatasourceState, ds: Datasource
 ) -> DatasourceWatermark:
     """Rehydrate a recorded datasource's observations for ``ds``, re-keyed onto
-    its own concept addresses via the physical column bridge."""
+    its own concept addresses via the physical column bridge. It keeps the time
+    the values were read, not the time they were handed over."""
+    read_at = [w.probed_at for w in ds_state.observed_watermarks if w.probed_at]
     return DatasourceWatermark(
         keys={
             # concept_name mirrors the dict key, as every producer in
@@ -567,7 +569,8 @@ def watermarks_for_datasource(
             for entry, key in (
                 (entry, _rekey_for(entry, ds)) for entry in ds_state.observed_watermarks
             )
-        }
+        },
+        probed_at=min(read_at, default=utc_now_iso()),
     )
 
 
@@ -884,7 +887,7 @@ def build_datasource_state(
     else:
         refresh_kind = None
 
-    probed_at = utc_now_iso()
+    probed_at = watermark.probed_at if watermark is not None else utc_now_iso()
     observed, expected = observed_and_expected(watermark, concept_max, ds, probed_at)
 
     if stale is not None:
@@ -956,8 +959,8 @@ def _phase_observations(
     """The phased record for one datasource.
 
     The ``end`` phase is always present: the same values this snapshot was
-    built from, probed post-execution (the snapshot probe runs after the
-    work). The ``begin`` phase and the plan verdict come from the ambient
+    built from, read after the work for anything the run built and possibly
+    before it for the rest (``probed_at`` says when). The ``begin`` phase and the plan verdict come from the ambient
     :class:`~trilogy.execution.state.phases.PhaseRecorder`, which the refresh
     command populates from its own planning probe — absent (run/state ops, or
     an unrecorded refresh), only the end observation is emitted.
