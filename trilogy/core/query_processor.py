@@ -5,7 +5,7 @@ from dataclasses import replace
 from functools import partial
 from math import ceil
 from threading import RLock
-from typing import Any
+from typing import Any, NamedTuple
 
 from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, logger
 from trilogy.core.address_inputs import attach_input_providers
@@ -406,91 +406,91 @@ def datasource_to_cte(
     return held
 
 
-def _datasource_to_cte(
+def _union_to_cte(
     query_datasource: QueryDatasource,
     name_map: dict[str, str],
     built: dict[int, CTE | UnionCTE],
-) -> CTE | UnionCTE:
+) -> UnionCTE:
     parents: list[CTE | UnionCTE] = []
-    if query_datasource.source_type == SourceType.UNION:
-        direct_parents: list[CTE | UnionCTE] = []
-        for child in query_datasource.datasources:
-            assert isinstance(child, QueryDatasource)
-            child_cte = datasource_to_cte(child, name_map, built)
-            direct_parents.append(child_cte)
-            parents += child_cte.parent_ctes
-        human_id = generate_cte_name(query_datasource.identifier, name_map)
-        final = UnionCTE(
-            name=human_id,
-            source=query_datasource,
-            # same-name copies stay until `_process_query`'s dedupe merges them
-            parent_ctes=assume_unique(parents),
-            internal_ctes=direct_parents,
-            output_columns=unique(
-                [
-                    c.with_grain(query_datasource.grain)
-                    for c in query_datasource.output_concepts
-                    + (
-                        [query_datasource.presence_marker]
-                        if query_datasource.presence_marker is not None
-                        else []
-                    )
-                ],
-                "address",
-            ),
-            grain=direct_parents[0].grain,
-            operator=query_datasource.set_operator.value,
-            order_by=query_datasource.ordering,
-            partial_concepts=query_datasource.partial_concepts,
-            rollup_concepts=query_datasource.rollup_concepts,
-        )
-        return final
-
-    # set in the single-source branch when the QDS is one raw, non-constant
-    # BuildDatasource: the candidate for inline-datasource folding
-    leaf_datasource: BuildDatasource | None = None
-
-    if len(query_datasource.datasources) > 1 or any(
-        isinstance(x, QueryDatasource) for x in query_datasource.datasources
-    ):
-        all_new_ctes: list[CTE | UnionCTE] = []
-        for datasource in query_datasource.datasources:
-            if isinstance(datasource, QueryDatasource):
-                sub_datasource = datasource
-            else:
-                sub_datasource = datasource_to_query_datasource(datasource)
-
-            sub_cte = datasource_to_cte(sub_datasource, name_map, built)
-            parents.append(sub_cte)
-            all_new_ctes.append(sub_cte)
-        source_map, existence_map = generate_source_map(query_datasource, all_new_ctes)
-
-    else:
-        # single-source QDS: render directly from its base datasource
-        source = query_datasource.base_datasource
-        if source is not None:
-            # constant datasets have no actual source; render without FROM
-            if source.name == CONSTANT_DATASET:
-                source_map = {k: [] for k in query_datasource.source_map}
-                existence_map = source_map
-            else:
-                source_map = {
-                    k: [] if not v else [source.safe_identifier]
-                    for k, v in query_datasource.source_map.items()
-                }
-                existence_map = source_map
-                if isinstance(source, BuildDatasource):
-                    leaf_datasource = source
-        else:
-            source_map = {k: [] for k in query_datasource.source_map}
-            existence_map = source_map
-
-    marker = query_datasource.presence_marker
-    if marker is not None:
-        source_map[marker.address] = []
+    direct_parents: list[CTE | UnionCTE] = []
+    for child in query_datasource.datasources:
+        assert isinstance(child, QueryDatasource)
+        child_cte = datasource_to_cte(child, name_map, built)
+        direct_parents.append(child_cte)
+        parents += child_cte.parent_ctes
     human_id = generate_cte_name(query_datasource.identifier, name_map)
+    return UnionCTE(
+        name=human_id,
+        source=query_datasource,
+        # same-name copies stay until `_process_query`'s dedupe merges them
+        parent_ctes=assume_unique(parents),
+        internal_ctes=direct_parents,
+        output_columns=unique(
+            [
+                c.with_grain(query_datasource.grain)
+                for c in query_datasource.output_concepts
+                + (
+                    [query_datasource.presence_marker]
+                    if query_datasource.presence_marker is not None
+                    else []
+                )
+            ],
+            "address",
+        ),
+        grain=direct_parents[0].grain,
+        operator=query_datasource.set_operator.value,
+        order_by=query_datasource.ordering,
+        partial_concepts=query_datasource.partial_concepts,
+        rollup_concepts=query_datasource.rollup_concepts,
+    )
 
-    final_joins = [
+
+class _CteSources(NamedTuple):
+    parents: list[CTE | UnionCTE]
+    source_map: dict[str, list[str]]
+    existence_map: dict[str, list[str]]
+    # one raw, non-constant BuildDatasource: the candidate for
+    # inline-datasource folding
+    leaf: BuildDatasource | None
+
+
+def _merged_sources(
+    query_datasource: QueryDatasource,
+    name_map: dict[str, str],
+    built: dict[int, CTE | UnionCTE],
+) -> _CteSources:
+    parents: list[CTE | UnionCTE] = []
+    for datasource in query_datasource.datasources:
+        if isinstance(datasource, QueryDatasource):
+            sub_datasource = datasource
+        else:
+            sub_datasource = datasource_to_query_datasource(datasource)
+        parents.append(datasource_to_cte(sub_datasource, name_map, built))
+    source_map, existence_map = generate_source_map(query_datasource, list(parents))
+    return _CteSources(parents, source_map, existence_map, None)
+
+
+def _single_sources(query_datasource: QueryDatasource) -> _CteSources:
+    """Render directly from the base datasource; the two maps are one dict."""
+    source = query_datasource.base_datasource
+    leaf: BuildDatasource | None = None
+    # constant datasets have no actual source; render without FROM
+    if source is None or source.name == CONSTANT_DATASET:
+        source_map: dict[str, list[str]] = {k: [] for k in query_datasource.source_map}
+    else:
+        source_map = {
+            k: [] if not v else [source.safe_identifier]
+            for k, v in query_datasource.source_map.items()
+        }
+        if isinstance(source, BuildDatasource):
+            leaf = source
+    return _CteSources([], source_map, source_map, leaf)
+
+
+def _cte_joins(
+    query_datasource: QueryDatasource, parents: list[CTE | UnionCTE]
+) -> list[Join | UnnestJoin]:
+    final_joins: list[Join | UnnestJoin] = [
         base_join_to_join(join, [x for x in parents if isinstance(x, (CTE, UnionCTE))])
         for join in query_datasource.joins
     ]
@@ -500,28 +500,13 @@ def _datasource_to_cte(
     rights = [j.right.name for j in final_joins if isinstance(j, Join)]
     if len(rights) != len(set(rights)) or _mirrored_joins(final_joins):
         final_joins = coalesce_duplicate_joins(final_joins)
+    return final_joins
 
-    base_name, base_alias = resolve_cte_base_name_and_alias_v2(
-        human_id, query_datasource, source_map, final_joins
-    )
-    parents = _referenced_parents(
-        parents,
-        query_datasource.base_datasource,
-        source_map,
-        existence_map,
-        final_joins,
-    )
-    cte_class: type[CTE] = CTE
-    extra_kwargs: dict = {}
 
-    if query_datasource.source_type == SourceType.RECURSIVE:
-        cte_class = RecursiveCTE
-    elif leaf_datasource is not None:
-        cte_class = DatasourceCTE
-        extra_kwargs["datasource"] = leaf_datasource
+def _passthrough_columns(query_datasource: QueryDatasource) -> list[BuildConcept]:
     output_addresses = {c.address for c in query_datasource.output_concepts}
     partial_addresses = {c.address for c in query_datasource.partial_concepts}
-    passthrough_columns = [
+    return [
         c
         for c in query_datasource.input_concepts
         if c.address not in output_addresses
@@ -529,6 +514,70 @@ def _datasource_to_cte(
         and c.address in query_datasource.source_map
         and c.pseudonyms
     ]
+
+
+def _cte_class(
+    query_datasource: QueryDatasource, leaf: BuildDatasource | None
+) -> tuple[type[CTE], dict]:
+    if query_datasource.source_type == SourceType.RECURSIVE:
+        return RecursiveCTE, {}
+    if leaf is not None:
+        return DatasourceCTE, {"datasource": leaf}
+    return CTE, {}
+
+
+def _validate_mapped_outputs(cte: CTE) -> None:
+    mapped_canonical = {
+        c.canonical_address for c in cte.output_columns if c.address in cte.source_map
+    }
+    mapped_pseudonyms: set[str] = set()
+    for c in cte.output_columns:
+        if c.address in cte.source_map:
+            mapped_pseudonyms.update(c.pseudonyms)
+    for x in cte.output_columns:
+        if (
+            x.address not in cte.source_map
+            and not any(y in cte.source_map for y in x.pseudonyms)
+            and x.canonical_address not in mapped_canonical
+            and x.address not in mapped_pseudonyms
+        ):
+            raise ValueError(
+                f"Missing {x.address} in {cte.source_map}, source map {cte.source.source_map.keys()} "
+            )
+
+
+def _datasource_to_cte(
+    query_datasource: QueryDatasource,
+    name_map: dict[str, str],
+    built: dict[int, CTE | UnionCTE],
+) -> CTE | UnionCTE:
+    if query_datasource.source_type == SourceType.UNION:
+        return _union_to_cte(query_datasource, name_map, built)
+    if len(query_datasource.datasources) > 1 or any(
+        isinstance(x, QueryDatasource) for x in query_datasource.datasources
+    ):
+        sources = _merged_sources(query_datasource, name_map, built)
+    else:
+        sources = _single_sources(query_datasource)
+    source_map, existence_map = sources.source_map, sources.existence_map
+
+    marker = query_datasource.presence_marker
+    if marker is not None:
+        source_map[marker.address] = []
+    human_id = generate_cte_name(query_datasource.identifier, name_map)
+    final_joins = _cte_joins(query_datasource, sources.parents)
+    base_name, base_alias = resolve_cte_base_name_and_alias_v2(
+        human_id, query_datasource, source_map, final_joins
+    )
+    parents = _referenced_parents(
+        sources.parents,
+        query_datasource.base_datasource,
+        source_map,
+        existence_map,
+        final_joins,
+    )
+    cte_class, extra_kwargs = _cte_class(query_datasource, sources.leaf)
+    passthrough_columns = _passthrough_columns(query_datasource)
     cte = cte_class(
         name=human_id,
         source=query_datasource,
@@ -570,26 +619,7 @@ def _datasource_to_cte(
         **extra_kwargs,
     )
     if CONFIG.validate_missing:
-        mapped_canonical = {
-            c.canonical_address
-            for c in cte.output_columns
-            if c.address in cte.source_map
-        }
-        mapped_pseudonyms: set[str] = set()
-        for c in cte.output_columns:
-            if c.address in cte.source_map:
-                mapped_pseudonyms.update(c.pseudonyms)
-        for x in cte.output_columns:
-            if (
-                x.address not in cte.source_map
-                and not any(y in cte.source_map for y in x.pseudonyms)
-                and x.canonical_address not in mapped_canonical
-                and x.address not in mapped_pseudonyms
-            ):
-                raise ValueError(
-                    f"Missing {x.address} in {cte.source_map}, source map {cte.source.source_map.keys()} "
-                )
-
+        _validate_mapped_outputs(cte)
     return cte
 
 

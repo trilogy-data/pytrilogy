@@ -834,6 +834,287 @@ def _entity_reach(
     return facts.reach_of(frozenset(canonical.get(s, s) for s in spans)) & entities
 
 
+def _keyspace_facts(
+    scope: ScopeDatasources,
+    environment: BuildEnvironment,
+    rowset_witnesses: tuple[RowsetWitness, ...],
+) -> ModelFacts:
+    facts = scope_facts(scope, environment)
+    rowsets = _rowset_sources(rowset_witnesses)
+    if rowsets:
+        facts = _with_rowsets(facts, rowsets)
+    return facts
+
+
+def _declared(
+    concept_attrs: dict[str, ConceptAttrs],
+    rowset_witnesses: tuple[RowsetWitness, ...],
+) -> dict[str, _Declared]:
+    """An existence-only node is a semijoin's subselect, not a row of this plan.
+    A rowset handle declares no keys; its entity is the handle the witness
+    spells its key by (`s.n` lives on `s.d`, the stand-in for the item)."""
+    handle_keys = {
+        handle: keys
+        for witness in rowset_witnesses
+        for handle, keys in witness.entity_handles.items()
+    }
+    return {
+        a.address: (a.purpose, a.derivation, handle_keys.get(a.address, a.keys))
+        for a in concept_attrs.values()
+        if not a.existence_only and not a.relation_only
+    }
+
+
+def _keys_by_address(
+    declared: dict[str, _Declared], facts: ModelFacts, environment: BuildEnvironment
+) -> dict[str, frozenset[str]]:
+    canonical = facts.canonical
+    return {
+        address: frozenset(
+            canonical.get(k, k)
+            for k in _entity_keys(address, declared, facts.identifying, environment)
+        )
+        for address in declared
+    }
+
+
+def _unread_spans(
+    rowset_witnesses: tuple[RowsetWitness, ...],
+    canonical: dict[str, str],
+    entities: frozenset[str],
+) -> frozenset[str]:
+    """A body region no requested entity is present on: every handle read is
+    absent on its rows, so they are not rows of this plan, whatever the body
+    extended them for (`select s.o, s.st` over a body naming the customer; a
+    product region under `select s.u, count(s.i)`)."""
+    return frozenset().union(
+        *(
+            r.spans
+            for w in rowset_witnesses
+            for r in w.regions
+            if r.spans and not {canonical.get(p, p) for p in r.present} & entities
+        )
+    )
+
+
+def _axis_arms(
+    declared: dict[str, _Declared],
+    canonical: dict[str, str],
+    environment: BuildEnvironment,
+) -> tuple[frozenset[str], ...]:
+    return tuple(
+        arms
+        for address in sorted(declared)
+        if len(
+            arms := frozenset(
+                canonical.get(k, k) for k in axis_member_keys(address, environment)
+            )
+        )
+        > 1
+    )
+
+
+@dataclass(frozen=True)
+class _RegionReads:
+    """What every region of a licensed keyspace is read against."""
+
+    facts: ModelFacts
+    environment: BuildEnvironment
+    conditions: list[BuildWhereClause]
+    declared: dict[str, _Declared]
+    keys_by_address: dict[str, frozenset[str]]
+    entities: frozenset[str]
+    requested_roots: frozenset[str]
+    witnesses: dict[frozenset[str], list[_SourceFacts]]
+    connected: dict[str, frozenset[str]]
+    # WHERE null-rejections, less pinned values (`grain_pin`): a pinned value
+    # is evaluated on every select row, padded or not, so no region lacks it
+    rejected: set[str]
+    rejected_roots: frozenset[str]
+    axis_arms: tuple[frozenset[str], ...]
+    base_sources: list[_SourceFacts]
+    peer_bound: frozenset[str]
+    # the row keys the statement's sides pair on
+    paired: frozenset[str]
+    # a coalescing relation's member is valued on every row, from whichever
+    # side the row has
+    coalesced: set[str]
+
+
+def _region_reads(
+    concept_attrs: dict[str, ConceptAttrs],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    conditions: list[BuildWhereClause],
+    facts: ModelFacts,
+    declared: dict[str, _Declared],
+    keys_by_address: dict[str, frozenset[str]],
+    entities: frozenset[str],
+) -> _RegionReads:
+    canonical = facts.canonical
+    requested_roots = frozenset(
+        canonical.get(a.address, a.address)
+        for a in concept_attrs.values()
+        if a.derivation == Derivation.ROOT
+    )
+    witnesses = _witnesses(entities, facts)
+    connected = _connected(entities, facts)
+    rejected = {
+        a
+        for a in null_rejected(conditions)
+        if not is_grain_pinned(environment.concepts.get(a))
+    }
+    rejected_roots = frozenset(canonical.get(a, a) for a in rejected)
+    axis_arms = _axis_arms(declared, canonical, environment)
+    base_sources = witnesses.get(entities, [])
+    peer_bound = facts.peer_bound
+    paired = frozenset(
+        c.address
+        for c in mandatory_list
+        if c.address in declared and declared[c.address][1] != Derivation.AGGREGATE
+    )
+    return _RegionReads(
+        facts,
+        environment,
+        conditions,
+        declared,
+        keys_by_address,
+        entities,
+        requested_roots,
+        witnesses,
+        connected,
+        rejected,
+        rejected_roots,
+        axis_arms,
+        base_sources,
+        peer_bound,
+        paired,
+        environment.domain_graph.coalescing_relation_members(),
+    )
+
+
+def _base_region(reads: _RegionReads) -> Region:
+    entities = reads.entities
+    return Region(
+        present=entities,
+        witnesses=frozenset(s.identifier for s in reads.base_sources),
+        completions=_completions(
+            entities,
+            reads.base_sources,
+            reads.requested_roots,
+            entities,
+            reads.rejected_roots,
+            reads.facts,
+        ),
+    )
+
+
+def _region_peers(reads: _RegionReads, full: frozenset[str]) -> frozenset[str]:
+    """A peer-bound region is a row of this plan only where a per-row
+    grouping's values are absent on it: elsewhere the join's own padding
+    already shows its members (`select model.name, count`)."""
+    if _absent_grouping(full, reads.declared, reads.keys_by_address) or (
+        _split_aggregates(
+            full,
+            reads.declared,
+            reads.keys_by_address,
+            reads.paired,
+            reads.facts,
+            reads.environment,
+        )
+    ):
+        return reads.peer_bound
+    return frozenset()
+
+
+def _region_emptied_by(
+    reads: _RegionReads, full: frozenset[str], reach: frozenset[str]
+) -> frozenset[str]:
+    facts = reads.facts
+    return frozenset(
+        a
+        for a in reads.rejected
+        if not _arm_keys(
+            reads.keys_by_address.get(a, frozenset()), full, reads.axis_arms
+        )
+        <= full
+        and not _counts_the_rows(
+            a,
+            reach,
+            reads.declared,
+            facts.identifying,
+            facts.canonical,
+            reads.environment,
+        )
+    )
+
+
+def _region_own_reach(
+    reads: _RegionReads, full: frozenset[str], spans: frozenset[str]
+) -> frozenset[str]:
+    canonical = reads.facts.canonical
+    return _entity_reach(
+        reads.facts,
+        canonical,
+        reads.entities,
+        frozenset(
+            s
+            for s in spans
+            if canonical.get(s, s) in full
+            or s in reads.coalesced
+            or _spells_present_keys(s, full, reads.keys_by_address)
+        ),
+    )
+
+
+def _region_filtered(reads: _RegionReads, reach: frozenset[str]) -> bool:
+    return any(
+        not (keys := reads.keys_by_address.get(c.address)) or not keys <= reach
+        for clause in reads.conditions
+        for c in clause.row_arguments
+    )
+
+
+def _extension_region(
+    reads: _RegionReads, present: frozenset[str], sources: list[_SourceFacts]
+) -> Region | None:
+    """The smaller region `sources` witness, or None when nothing keeps its
+    rows out of the larger regions (a lookup's `~`, or a bridge's)."""
+    entities, facts = reads.entities, reads.facts
+    # an entity no source relates to this region's rows is cross-joined
+    # onto every row, so it is present here too
+    related: frozenset[str] = frozenset().union(*(reads.connected[e] for e in present))
+    full = present | (entities - related)
+    peers = _region_peers(reads, full)
+    spans_by_witness = {
+        s.identifier: _extension_spans(present, s, reads.witnesses, peers)
+        for s in sources
+    }
+    completions = _completions(
+        present, sources, reads.requested_roots, entities, reads.rejected_roots, facts
+    )
+    spans: frozenset[str] = frozenset().union(
+        *(c.spans for c in completions), *spans_by_witness.values()
+    )
+    if not spans:
+        return None
+    reach = _entity_reach(facts, facts.canonical, entities, spans)
+    return Region(
+        present=full,
+        spans=spans,
+        has_own_rows=any(spans_by_witness.values()),
+        witnesses=frozenset(s.identifier for s in sources),
+        completions=completions,
+        emptied_by=_region_emptied_by(reads, full, reach),
+        reach=reach,
+        own_reach=_region_own_reach(reads, full, spans),
+        filtered=_region_filtered(reads, reach),
+        witness_spans=frozenset().union(
+            *(s.bound[k] for s in sources for k in present & s.bound.keys())
+        ),
+    )
+
+
 def build_keyspace(
     concept_attrs: dict[str, ConceptAttrs],
     mandatory_list: list[BuildConcept],
@@ -849,49 +1130,16 @@ def build_keyspace(
     The facts are read whether or not any `~` survives (pin-heal may have
     dropped the last one): an entity is spelled by the same canonical
     address either way, and a plan's keys are compared across plans."""
-    facts = scope_facts(scope, environment)
-    rowsets = _rowset_sources(rowset_witnesses)
-    if rowsets:
-        facts = _with_rowsets(facts, rowsets)
+    facts = _keyspace_facts(scope, environment, rowset_witnesses)
     licensed = _has_extension_license(scope.datasources) or any(
         w.licensed for w in rowset_witnesses
     )
     witnessed = {s: h for w in rowset_witnesses for s, h in w.spellings.items()}
     canonical = facts.canonical
-    identifying = facts.identifying
-    # an existence-only node is a semijoin's subselect, not a row of this plan.
-    # A rowset handle declares no keys; its entity is the handle the witness
-    # spells its key by (`s.n` lives on `s.d`, the stand-in for the item).
-    handle_keys = {
-        handle: keys
-        for witness in rowset_witnesses
-        for handle, keys in witness.entity_handles.items()
-    }
-    declared = {
-        a.address: (a.purpose, a.derivation, handle_keys.get(a.address, a.keys))
-        for a in concept_attrs.values()
-        if not a.existence_only and not a.relation_only
-    }
-    keys_by_address = {
-        address: frozenset(
-            canonical.get(k, k)
-            for k in _entity_keys(address, declared, identifying, environment)
-        )
-        for address in declared
-    }
+    declared = _declared(concept_attrs, rowset_witnesses)
+    keys_by_address = _keys_by_address(declared, facts, environment)
     entities: frozenset[str] = frozenset().union(*keys_by_address.values())
-    # a body region no requested entity is present on: every handle read is
-    # absent on its rows, so they are not rows of this plan, whatever the
-    # body extended them for (`select s.o, s.st` over a body naming the
-    # customer; a product region under `select s.u, count(s.i)`)
-    unread: frozenset[str] = frozenset().union(
-        *(
-            r.spans
-            for w in rowset_witnesses
-            for r in w.regions
-            if r.spans and not {canonical.get(p, p) for p in r.present} & entities
-        )
-    )
+    unread = _unread_spans(rowset_witnesses, canonical, entities)
     if not licensed or not entities:
         return Keyspace(
             regions=(Region(present=entities),),
@@ -900,125 +1148,23 @@ def build_keyspace(
             unread_spans=unread,
             canonical=canonical,
         )
-    requested_roots = frozenset(
-        canonical.get(a.address, a.address)
-        for a in concept_attrs.values()
-        if a.derivation == Derivation.ROOT
+    reads = _region_reads(
+        concept_attrs,
+        mandatory_list,
+        environment,
+        conditions,
+        facts,
+        declared,
+        keys_by_address,
+        entities,
     )
-    witnesses = _witnesses(entities, facts)
-    connected = _connected(entities, facts)
-    # a pinned value is evaluated on every select row, padded or not
-    # (`grain_pin`): no region lacks it
-    rejected = {
-        a
-        for a in null_rejected(conditions)
-        if not is_grain_pinned(environment.concepts.get(a))
-    }
-    rejected_roots = frozenset(canonical.get(a, a) for a in rejected)
-
-    axis_arms = tuple(
-        arms
-        for address in sorted(declared)
-        if len(
-            arms := frozenset(
-                canonical.get(k, k) for k in axis_member_keys(address, environment)
-            )
-        )
-        > 1
-    )
-    base_sources = witnesses.get(entities, [])
-    peer_bound = facts.peer_bound
-    # the row keys the statement's sides pair on
-    paired = frozenset(
-        c.address
-        for c in mandatory_list
-        if c.address in declared and declared[c.address][1] != Derivation.AGGREGATE
-    )
-    # a coalescing relation's member is valued on every row, from whichever
-    # side the row has
-    coalesced = environment.domain_graph.coalescing_relation_members()
-    regions = [
-        Region(
-            present=entities,
-            witnesses=frozenset(s.identifier for s in base_sources),
-            completions=_completions(
-                entities, base_sources, requested_roots, entities, rejected_roots, facts
-            ),
-        )
-    ]
-    for present, sources in sorted(witnesses.items(), key=_region_order):
+    regions = [_base_region(reads)]
+    for present, sources in sorted(reads.witnesses.items(), key=_region_order):
         if present == entities:
             continue
-        # an entity no source relates to this region's rows is cross-joined
-        # onto every row, so it is present here too
-        related: frozenset[str] = frozenset().union(*(connected[e] for e in present))
-        full = present | (entities - related)
-        # a peer-bound region is a row of this plan only where a per-row
-        # grouping's values are absent on it: elsewhere the join's own padding
-        # already shows its members (`select model.name, count`)
-        peers = (
-            peer_bound
-            if _absent_grouping(full, declared, keys_by_address)
-            or _split_aggregates(
-                full, declared, keys_by_address, paired, facts, environment
-            )
-            else frozenset()
-        )
-        spans_by_witness = {
-            s.identifier: _extension_spans(present, s, witnesses, peers)
-            for s in sources
-        }
-        completions = _completions(
-            present, sources, requested_roots, entities, rejected_roots, facts
-        )
-        # kept out of the larger regions by a lookup's `~`, or by a bridge's
-        spans: frozenset[str] = frozenset().union(
-            *(c.spans for c in completions), *spans_by_witness.values()
-        )
-        if not spans:
-            continue
-        reach = _entity_reach(facts, canonical, entities, spans)
-        regions.append(
-            Region(
-                present=full,
-                spans=spans,
-                has_own_rows=any(spans_by_witness.values()),
-                witnesses=frozenset(s.identifier for s in sources),
-                completions=completions,
-                emptied_by=frozenset(
-                    a
-                    for a in rejected
-                    if not _arm_keys(
-                        keys_by_address.get(a, frozenset()), full, axis_arms
-                    )
-                    <= full
-                    and not _counts_the_rows(
-                        a, reach, declared, identifying, canonical, environment
-                    )
-                ),
-                reach=reach,
-                own_reach=_entity_reach(
-                    facts,
-                    canonical,
-                    entities,
-                    frozenset(
-                        s
-                        for s in spans
-                        if canonical.get(s, s) in full
-                        or s in coalesced
-                        or _spells_present_keys(s, full, keys_by_address)
-                    ),
-                ),
-                filtered=any(
-                    not (keys := keys_by_address.get(c.address)) or not keys <= reach
-                    for clause in conditions
-                    for c in clause.row_arguments
-                ),
-                witness_spans=frozenset().union(
-                    *(s.bound[k] for s in sources for k in present & s.bound.keys())
-                ),
-            )
-        )
+        region = _extension_region(reads, present, sources)
+        if region is not None:
+            regions.append(region)
     return Keyspace(
         regions=tuple(regions),
         keys_by_address=keys_by_address,
@@ -1031,7 +1177,7 @@ def build_keyspace(
         unread_spans=unread,
         value_null_spans=_value_null_spans(scope.datasources, canonical)
         & spans_in_play(regions),
-        axis_arms=axis_arms,
+        axis_arms=reads.axis_arms,
         canonical=canonical,
     )
 

@@ -439,6 +439,41 @@ class _SourceKeys:
     gates: set[str] = field(default_factory=set)
 
 
+@dataclass(frozen=True)
+class _MergeSides:
+    """The merge's deduplicated sources: the existence-only ones, and what
+    the plan says the joined ones pair on and in which order."""
+
+    final_joins: list[NodeJoin] | None
+    keys: _SourceKeys
+    final_datasets: list[QueryDatasource]
+    existence_final: list[QueryDatasource]
+    planned_pairs: dict[frozenset[str], frozenset[str]] | None
+    side_ranks: dict[str, int]
+
+
+@dataclass(frozen=True)
+class _JoinedRows:
+    """The settled joins and the grain, before outputs are mapped to sources."""
+
+    joins: list[SourceJoin | UnnestJoin]
+    zero_filled: frozenset[str]
+    null_status: dict[str, int]
+    full_join_concepts: list[BuildConcept]
+    joined: BuildGrain
+    grain: BuildGrain
+    grain_basis: Iterable[BuildConcept | str] | None
+    force_group: bool | None
+    grain_forced: bool
+
+
+@dataclass(frozen=True)
+class _SourceMaps:
+    source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]]
+    existence_map: dict[str, set[BuildDatasource | QueryDatasource]]
+    nullable_concepts: list[str]
+
+
 class MergeNode(StrategyNode):
     source_type = SourceType.MERGE
 
@@ -971,6 +1006,17 @@ class MergeNode(StrategyNode):
         )
 
     def _resolve(self) -> QueryDatasource:
+        sides = self._merge_sides()
+        if isinstance(sides, QueryDatasource):
+            return sides
+        rows = self._joined_rows(sides)
+        maps = self._source_maps(sides, rows)
+        force_group, grain, rollups = self._final_grain(sides, rows, maps)
+        return self._merged_datasource(sides, rows, maps, force_group, grain, rollups)
+
+    def _merge_sides(self) -> _MergeSides | QueryDatasource:
+        """The deduplicated sources and how they pair, or the parent that
+        already answers this merge."""
         parent_sources: list[QueryDatasource] = [p.resolve() for p in self.parents]
         final_joins: list[NodeJoin] | None = self.node_joins
         # a condition's row argument is read by the row stream like an output
@@ -1021,7 +1067,18 @@ class MergeNode(StrategyNode):
         )
         if dropped is not None:
             return dropped
+        return _MergeSides(
+            final_joins,
+            keys,
+            final_datasets,
+            existence_final,
+            planned_pairs,
+            side_ranks,
+        )
 
+    def _joined_rows(self, sides: _MergeSides) -> _JoinedRows:
+        """The joins, the grain they leave and whether that regroups."""
+        final_datasets = sides.final_datasets
         raw_pregrain_components = self._pregrain_components(final_datasets)
         raw_pregrain = BuildGrain.from_concepts(
             raw_pregrain_components, environment=self.environment
@@ -1035,26 +1092,11 @@ class MergeNode(StrategyNode):
         logger.info(
             f"{self.logging_prefix}{LOGGER_PREFIX} has pre grain {raw_pregrain} and final merge node grain {grain}"
         )
-        join_candidates = [x for x in final_datasets if x not in existence_final]
+        join_candidates = [x for x in final_datasets if x not in sides.existence_final]
         zero_filled = self._zero_filled_counts()
-        join_proofs = self._join_proofs(final_datasets, zero_filled)
-        joins: list[SourceJoin | UnnestJoin] = (
-            self.generate_joins(
-                join_candidates,
-                final_joins,
-                raw_pregrain,
-                grain,
-                self.environment,
-                planned_pairs,
-                side_ranks,
-            )
-            if len(join_candidates) > 1
-            else []
+        joins = self._settled_joins(
+            sides, join_candidates, zero_filled, raw_pregrain, grain
         )
-        logger.info(
-            f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
-        )
-        self._settle_join_types(joins, keys, join_proofs, final_datasets)
         # Per-datasource NULL-ability from the final join types: orders
         # ``final_datasets`` so the preserved side wins ``resolve_concept_map``'s
         # first pass, which reduces redundant ``coalesce``. Taken after every
@@ -1082,7 +1124,49 @@ class MergeNode(StrategyNode):
         force_group, grain_forced = self._group_decision(
             pregrain, grain, join_candidates, joins, final_datasets
         )
+        return _JoinedRows(
+            joins,
+            zero_filled,
+            null_status,
+            full_join_concepts,
+            joined,
+            grain,
+            grain_basis,
+            force_group,
+            grain_forced,
+        )
 
+    def _settled_joins(
+        self,
+        sides: _MergeSides,
+        join_candidates: list[QueryDatasource],
+        zero_filled: frozenset[str],
+        raw_pregrain: BuildGrain,
+        grain: BuildGrain,
+    ) -> list[SourceJoin | UnnestJoin]:
+        join_proofs = self._join_proofs(sides.final_datasets, zero_filled)
+        joins: list[SourceJoin | UnnestJoin] = (
+            self.generate_joins(
+                join_candidates,
+                sides.final_joins,
+                raw_pregrain,
+                grain,
+                self.environment,
+                sides.planned_pairs,
+                sides.side_ranks,
+            )
+            if len(join_candidates) > 1
+            else []
+        )
+        logger.info(
+            f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
+        )
+        self._settle_join_types(joins, sides.keys, join_proofs, sides.final_datasets)
+        return joins
+
+    def _source_maps(self, sides: _MergeSides, rows: _JoinedRows) -> _SourceMaps:
+        """Where each output reads from, and which outputs the joins pad."""
+        final_datasets, joins = sides.final_datasets, rows.joins
         # Preserved sides first: first-wins inside ``resolve_concept_map`` then
         # picks the non-NULL source for a shared concept. Existence-only sources
         # sort LAST: their columns are reachable only through a subselect, so a
@@ -1092,22 +1176,18 @@ class MergeNode(StrategyNode):
         ordered_datasets = sorted(
             final_datasets,
             key=lambda ds: (
-                ds in existence_final,
-                null_status.get(ds.identifier, 0),
+                ds in sides.existence_final,
+                rows.null_status.get(ds.identifier, 0),
                 ds.identifier,
             ),
         )
-        final_output_concepts = self.output_concepts
-
         source_map = resolve_concept_map(
             ordered_datasets,
-            targets=final_output_concepts,
+            targets=self.output_concepts,
             inherited_inputs=self.input_concepts + self.existence_concepts,
-            full_joins=full_join_concepts,
+            full_joins=rows.full_join_concepts,
         )
-        node_existence_source_map = resolve_existence_map(
-            final_datasets, self.existence_concepts
-        )
+        existence_map = resolve_existence_map(final_datasets, self.existence_concepts)
         self._coalesce_key_classes(source_map, joins)
         nullable_concepts = find_nullable_concepts(
             source_map=source_map, joins=joins, datasources=final_datasets
@@ -1117,29 +1197,40 @@ class MergeNode(StrategyNode):
         if self.conditions:
             proven = condition_proves_non_null(self.conditions)
             nullable_concepts = [a for a in nullable_concepts if a not in proven]
+        return _SourceMaps(source_map, existence_map, nullable_concepts)
+
+    def _final_grain(
+        self, sides: _MergeSides, rows: _JoinedRows, maps: _SourceMaps
+    ) -> tuple[bool | None, BuildGrain, list[BuildConcept]]:
+        """Whether the joined rows regroup, the grain they are claimed at and
+        the rollups they carry."""
+        force_group, grain, grain_basis = rows.force_group, rows.grain, rows.grain_basis
         # A grain the contributors pinned is the domains' spans alone on a
         # plain row merge (the fact's `id` is nobody's projection grain), and
         # the pregrain folds `user.id` under the `id` a FULL pads; the rows
         # themselves decide whether a group would collapse anything.
         if (
-            grain_forced
+            rows.grain_forced
             and force_group
             and rows_unique_at_outputs(
-                joined,
+                rows.joined,
                 self.output_concepts,
-                [self.environment.concepts[address] for address in nullable_concepts],
+                [
+                    self.environment.concepts[address]
+                    for address in maps.nullable_concepts
+                ],
                 self.environment,
             )
         ):
             logger.info(
-                f"{self.logging_prefix}{LOGGER_PREFIX} joined rows {joined} are unique at the outputs, no group required"
+                f"{self.logging_prefix}{LOGGER_PREFIX} joined rows {rows.joined} are unique at the outputs, no group required"
             )
             force_group = None
             grain = BuildGrain.from_concepts(
                 self.output_concepts, environment=self.environment
             )
             grain_basis = self.output_concepts
-        rollup_concepts = self._rollups(final_datasets)
+        rollup_concepts = self._rollups(sides.final_datasets)
         if force_group:
             grain = BuildGrain.from_concepts(
                 self.output_concepts, environment=self.environment
@@ -1150,11 +1241,24 @@ class MergeNode(StrategyNode):
             )
         # a key this merge NULL-pads determines nothing: after `lines FULL
         # returns`, `return_id` names a line only where a return is present
-        padded = _join_padded_addresses(source_map, joins)
+        padded = _join_padded_addresses(maps.source_map, rows.joins)
         if grain_basis is not None and grain.components & padded:
             grain = BuildGrain.from_concepts(
                 grain_basis, environment=self.environment, padded=padded
             )
+        return force_group, grain, rollup_concepts
+
+    def _merged_datasource(
+        self,
+        sides: _MergeSides,
+        rows: _JoinedRows,
+        maps: _SourceMaps,
+        force_group: bool | None,
+        grain: BuildGrain,
+        rollup_concepts: list[BuildConcept],
+    ) -> QueryDatasource:
+        final_datasets, joins = sides.final_datasets, rows.joins
+        final_output_concepts = self.output_concepts
         joined_partials = merge_partial_addresses(
             final_datasets,
             joins,
@@ -1163,13 +1267,13 @@ class MergeNode(StrategyNode):
         )
         if self.unfiltered_partials is not None:
             joined_partials &= self.unfiltered_partials
-        qds = QueryDatasource(
+        return QueryDatasource(
             input_concepts=self.input_concepts,
             output_concepts=final_output_concepts,
             datasources=[*final_datasets],
             source_type=self.source_type,
-            source_map=source_map,
-            existence_source_map=node_existence_source_map,
+            source_map=maps.source_map,
+            existence_source_map=maps.existence_map,
             joins=joins,
             grain=grain,
             # node-level nullables carry inferred nullability for concepts
@@ -1178,7 +1282,7 @@ class MergeNode(StrategyNode):
             nullable_concepts=[
                 x
                 for x in final_output_concepts
-                if x.address in nullable_concepts
+                if x.address in maps.nullable_concepts
                 or any(x.address == n.address for n in self.nullable_concepts)
             ],
             partial_concepts=unique(
@@ -1192,9 +1296,8 @@ class MergeNode(StrategyNode):
             condition=self.conditions,
             hidden_concepts=self.hidden_concepts,
             ordering=self.ordering,
-            region_zero_filled=zero_filled,
+            region_zero_filled=rows.zero_filled,
         )
-        return qds
 
     def _merged_sources(
         self, parent_sources: list[QueryDatasource], output_addresses: set[str]

@@ -1052,6 +1052,225 @@ def _peels_a_cluster(
     return 0 < determined < len(members - key)
 
 
+@dataclass(frozen=True)
+class _PeelFacts:
+    """What every ROW_STREAM bucket's peel reads: the query's grouping keys,
+    its d0 grouping buckets and their grains, and the filter facts that keep a
+    member on the fact rows."""
+
+    environment: BuildEnvironment
+    output_addresses: frozenset[str]
+    pre_aggregate_filter_args: frozenset[str]
+    pre_aggregate_atom_mates: dict[str, frozenset[str]]
+    post_aggregate_args: frozenset[str]
+    aggregate_grains: dict[str, frozenset[str]]
+    finer_filter_grains: frozenset[frozenset[str]]
+    select_sets: bool
+    grouping_keys: set[str]
+    d0_grouping_buckets: list[GroupBucket]
+    d0_grouping_grains: list[frozenset[str]]
+    filter_keys: set[str]
+
+
+def _entity_candidates(facts: _PeelFacts, member_addrs: set[str]) -> list[str]:
+    """Candidate entity keys: a member that is a downstream grouping key (so a
+    FINAL join column exists) and functionally determines another member,
+    but not every other member: that key is the bucket's own row key (the
+    fact's `id` determining its FK columns), and a peel keyed by it reads
+    the same table again beside nothing at a coarser grain.
+    Exclude a key a finer-grain filter needs at fact grain: peeling it to
+    a single-key dim scan strands that filter (unplaceable condition)."""
+    potential_candidates = [
+        addr
+        for addr in member_addrs
+        if addr in facts.grouping_keys
+        and _peels_a_cluster(frozenset({addr}), member_addrs, facts.environment)
+    ]
+    return [
+        addr
+        for addr in potential_candidates
+        if not any(
+            addr in grain
+            and not _finer_filter_allows_dimension_key(
+                addr, grain, facts.grouping_keys, facts.environment
+            )
+            for grain in facts.finer_filter_grains
+        )
+    ]
+
+
+def _composite_dim_grains(
+    facts: _PeelFacts, member_addrs: set[str]
+) -> list[frozenset[str]]:
+    """Composite dim keys: a downstream d0 grouping grain whose components all
+    live in this bucket. Members FD by the whole grain but by no single
+    entity peel onto it. The same bound as `_entity_candidates`: a grain that
+    determines every other member is the bucket's own row key. d0 only: keyed
+    by a condition-phase aggregate's composite grain, the peel reaches FINAL
+    beside the row stream the WHERE filters and both are built."""
+    return [
+        grain
+        for grain in facts.d0_grouping_grains
+        if len(grain) > 1
+        and grain <= member_addrs
+        and _peels_a_cluster(grain, member_addrs, facts.environment)
+    ]
+
+
+def _peel_key(
+    facts: _PeelFacts,
+    addr: str,
+    candidates: list[str],
+    composite_grains: list[frozenset[str]],
+    rolled_grains: list[frozenset[str]],
+) -> frozenset[str] | None:
+    """The dim key a non-candidate member peels onto, if any."""
+    environment = facts.environment
+    # Peel a SELECTED dimension column, OR a post-aggregate-only arg: a
+    # filter-only HAVING arg (peeled only beside an output of its
+    # cluster) or a dim attribute an output BASIC reads beside
+    # aggregate outputs. Both are consumed at post-aggregate grain, so
+    # sourcing them at the dim scan joined on the entity key is
+    # faithful. A filter-only PRE-aggregate arg is NOT
+    # peeled (`pre_aggregate_filter_args` gate below): its WHERE must
+    # narrow the fact rows feeding the aggregate, not a post-join dim.
+    if addr not in facts.output_addresses and addr not in facts.post_aggregate_args:
+        return None
+    # A peeled filter-only arg applies as a FINAL entity-key semijoin.
+    # That is faithful only when the filter drops WHOLE groups of every
+    # output-lineage (d0) grouping bucket, i.e. each grain FD-determines
+    # the column. A coarser-grain aggregate needs the filter on its fact
+    # input rows; peeling silently drops it from the d0 row stream
+    # (dual-scope: outputs recompute over admitted rows). d1 population
+    # buckets are exempt; the WHERE never narrows them.
+    if addr not in facts.output_addresses and not all(
+        grain and strict_fd_determines(environment, grain, addr)
+        for grain in facts.d0_grouping_grains
+    ):
+        return None
+    # Never peel a member that is itself a grouping key of some aggregate:
+    # it is a grouping DIMENSION the query re-aggregates over, not a
+    # passthrough. It must stay at fact grain for that GROUP BY; routing
+    # it to a standalone dim scan joined on the entity id breaks the
+    # regroup (cross-join fan-out).
+    if addr in facts.grouping_keys or addr in facts.filter_keys:
+        return None
+    # Never peel a pre-aggregate filter column: its WHERE must stay on the
+    # fact rows feeding the aggregate, but a peeled column carries its
+    # filter to a post-aggregate dim join.
+    finest = _entity_key(addr, frozenset(candidates), environment)
+    # a set the select reads is a subselect over the kept rows: no
+    # join on the peel's key reaches it (`Filters.peel_skips_a_set`)
+    if addr in facts.pre_aggregate_filter_args and facts.select_sets:
+        return None
+    if addr in facts.pre_aggregate_filter_args and not all(
+        _preaggregate_filter_allows_dimension_member(
+            mate,
+            finest,
+            facts.d0_grouping_buckets,
+            environment,
+            facts.aggregate_grains,
+            rolled_grains,
+        )
+        for mate in facts.pre_aggregate_atom_mates.get(addr, {addr})
+    ):
+        return None
+    if finest is not None:
+        if _peel_skips_row_filter(
+            finest,
+            facts.d0_grouping_grains,
+            facts.pre_aggregate_filter_args,
+            facts.aggregate_grains,
+            environment,
+        ):
+            return None
+        return frozenset({finest})
+    return _composite_determining_grain(composite_grains, addr, environment)
+
+
+def _peel_assignment(
+    facts: _PeelFacts,
+    bucket: GroupBucket,
+    member_addrs: set[str],
+    candidates: list[str],
+    composite_grains: list[frozenset[str]],
+    condition_roots: set[str],
+) -> dict[str, frozenset[str]]:
+    """Each member that peels, by the dim key it peels onto."""
+    rolled_grains = [
+        frozenset(c.grain.components)
+        for addr in member_addrs
+        if (c := facts.environment.concepts.get(addr)) is not None
+        and c.derivation == Derivation.AGGREGATE
+        and c.grain is not None
+    ]
+    # a condition stage's scan is sourced beside the row stream that
+    # keeps its roots: a host reading one reads it off the row stream
+    condition_held = {
+        addr
+        for addr, node in zip(bucket.primary_members, bucket.primary_node_ids)
+        if node in condition_roots
+    }
+    assignment: dict[str, frozenset[str]] = {}
+    for addr in member_addrs:
+        if addr in candidates or addr in condition_held:
+            continue
+        key = _peel_key(facts, addr, candidates, composite_grains, rolled_grains)
+        if key is not None:
+            assignment[addr] = key
+    return assignment
+
+
+def _move_clusters(
+    buckets: dict[str, GroupBucket],
+    primary_group: dict[str, str],
+    bucket: GroupBucket,
+    assignment: dict[str, frozenset[str]],
+    output_addresses: frozenset[str],
+    domains: list[RegionDomain],
+    concept_graph: nx.DiGraph,
+) -> None:
+    """Move each assigned cluster to the region domain holding it, or peel it
+    into its own entity bucket."""
+    clusters: dict[frozenset[str], list[int]] = defaultdict(list)
+    for idx, addr in enumerate(bucket.primary_members):
+        if addr in assignment:
+            clusters[assignment[addr]].append(idx)
+    moved: set[int] = set()
+    for key, indices in clusters.items():
+        node_ids = [bucket.primary_node_ids[idx] for idx in indices]
+        members = [bucket.primary_members[idx] for idx in indices]
+        # a filter's arguments alone: no output reads the scan, so
+        # nothing joins it back to the rows it filters
+        if not output_addresses & set(members):
+            continue
+        domain = _domain_holding(
+            key,
+            node_ids,
+            members,
+            bucket.label,
+            domains,
+            concept_graph,
+            primary_group,
+        )
+        if domain is not None:
+            for node_id in node_ids:
+                primary_group[node_id] = domain.group_id
+            moved.update(indices)
+            continue
+        for idx in indices:
+            _peel_into_entity_bucket(
+                buckets,
+                primary_group,
+                bucket,
+                key,
+                bucket.primary_members[idx],
+                bucket.primary_node_ids[idx],
+            )
+            moved.add(idx)
+    bucket.drop_members(moved)
+
+
 def _split_root_dimension_clusters(
     buckets: dict[str, GroupBucket],
     primary_group: dict[str, str],
@@ -1089,177 +1308,46 @@ def _split_root_dimension_clusters(
         if bucket.derivation in GROUPING_DERIVATIONS
         and bucket.depth_label == DepthLabel.D0
     ]
-    d0_grouping_grains = [bucket.grain_components for bucket in d0_grouping_buckets]
-    filter_keys = _filter_row_keys(buckets, environment, aggregate_grains.values())
+    facts = _PeelFacts(
+        environment,
+        output_addresses,
+        pre_aggregate_filter_args,
+        pre_aggregate_atom_mates,
+        post_aggregate_args,
+        aggregate_grains,
+        finer_filter_grains,
+        select_sets,
+        grouping_keys,
+        d0_grouping_buckets,
+        [bucket.grain_components for bucket in d0_grouping_buckets],
+        _filter_row_keys(buckets, environment, aggregate_grains.values()),
+    )
     for gid in list(buckets):
         bucket = buckets[gid]
         if bucket.reason is not RootReason.ROW_STREAM:
             continue
         member_addrs = set(bucket.primary_members)
-        # Candidate entity keys: a member that is a downstream grouping key (so a
-        # FINAL join column exists) and functionally determines another member,
-        # but not every other member: that key is the bucket's own row key (the
-        # fact's `id` determining its FK columns), and a peel keyed by it reads
-        # the same table again beside nothing at a coarser grain.
-        # Exclude a key a finer-grain filter needs at fact grain: peeling it to
-        # a single-key dim scan strands that filter (unplaceable condition).
-        potential_candidates = [
-            addr
-            for addr in member_addrs
-            if addr in grouping_keys
-            and _peels_a_cluster(frozenset({addr}), member_addrs, environment)
-        ]
-        candidates = [
-            addr
-            for addr in potential_candidates
-            if not any(
-                addr in grain
-                and not _finer_filter_allows_dimension_key(
-                    addr, grain, grouping_keys, environment
-                )
-                for grain in finer_filter_grains
-            )
-        ]
-        # Composite dim keys: a downstream d0 grouping grain whose components all
-        # live in this bucket. Members FD by the whole grain but by no single
-        # entity peel onto it. The same bound as above: a grain that determines
-        # every other member is the bucket's own row key. d0 only: keyed by a
-        # condition-phase aggregate's composite grain, the peel reaches FINAL
-        # beside the row stream the WHERE filters and both are built.
-        composite_grains = [
-            grain
-            for grain in d0_grouping_grains
-            if len(grain) > 1
-            and grain <= member_addrs
-            and _peels_a_cluster(grain, member_addrs, environment)
-        ]
+        candidates = _entity_candidates(facts, member_addrs)
+        composite_grains = _composite_dim_grains(facts, member_addrs)
         if not candidates and not composite_grains:
             continue
-        rolled_grains = [
-            frozenset(c.grain.components)
-            for addr in member_addrs
-            if (c := environment.concepts.get(addr)) is not None
-            and c.derivation == Derivation.AGGREGATE
-            and c.grain is not None
-        ]
-        # a condition stage's scan is sourced beside the row stream that
-        # keeps its roots: a host reading one reads it off the row stream
-        condition_held = {
-            addr
-            for addr, node in zip(bucket.primary_members, bucket.primary_node_ids)
-            if node in condition_roots
-        }
-        assignment: dict[str, frozenset[str]] = {}
-        for addr in member_addrs:
-            if addr in candidates or addr in condition_held:
-                continue
-            # Peel a SELECTED dimension column, OR a post-aggregate-only arg: a
-            # filter-only HAVING arg (peeled only beside an output of its
-            # cluster) or a dim attribute an output BASIC reads beside
-            # aggregate outputs. Both are consumed at post-aggregate grain, so
-            # sourcing them at the dim scan joined on the entity key is
-            # faithful. A filter-only PRE-aggregate arg is NOT
-            # peeled (`pre_aggregate_filter_args` gate below): its WHERE must
-            # narrow the fact rows feeding the aggregate, not a post-join dim.
-            if addr not in output_addresses and addr not in post_aggregate_args:
-                continue
-            # A peeled filter-only arg applies as a FINAL entity-key semijoin.
-            # That is faithful only when the filter drops WHOLE groups of every
-            # output-lineage (d0) grouping bucket, i.e. each grain FD-determines
-            # the column. A coarser-grain aggregate needs the filter on its fact
-            # input rows; peeling silently drops it from the d0 row stream
-            # (dual-scope: outputs recompute over admitted rows). d1 population
-            # buckets are exempt; the WHERE never narrows them.
-            if addr not in output_addresses and not all(
-                grain and strict_fd_determines(environment, grain, addr)
-                for grain in d0_grouping_grains
-            ):
-                continue
-            # Never peel a member that is itself a grouping key of some aggregate:
-            # it is a grouping DIMENSION the query re-aggregates over, not a
-            # passthrough. It must stay at fact grain for that GROUP BY; routing
-            # it to a standalone dim scan joined on the entity id breaks the
-            # regroup (cross-join fan-out).
-            if addr in grouping_keys or addr in filter_keys:
-                continue
-            # Never peel a pre-aggregate filter column: its WHERE must stay on the
-            # fact rows feeding the aggregate, but a peeled column carries its
-            # filter to a post-aggregate dim join.
-            finest = _entity_key(addr, frozenset(candidates), environment)
-            # a set the select reads is a subselect over the kept rows: no
-            # join on the peel's key reaches it (`Filters.peel_skips_a_set`)
-            if addr in pre_aggregate_filter_args and select_sets:
-                continue
-            if addr in pre_aggregate_filter_args and not all(
-                _preaggregate_filter_allows_dimension_member(
-                    mate,
-                    finest,
-                    d0_grouping_buckets,
-                    environment,
-                    aggregate_grains,
-                    rolled_grains,
-                )
-                for mate in pre_aggregate_atom_mates.get(addr, {addr})
-            ):
-                continue
-            if finest is not None:
-                if _peel_skips_row_filter(
-                    finest,
-                    d0_grouping_grains,
-                    pre_aggregate_filter_args,
-                    aggregate_grains,
-                    environment,
-                ):
-                    continue
-                assignment[addr] = frozenset({finest})
-                continue
-            composite = _composite_determining_grain(
-                composite_grains, addr, environment
-            )
-            if composite is not None:
-                assignment[addr] = composite
+        assignment = _peel_assignment(
+            facts, bucket, member_addrs, candidates, composite_grains, condition_roots
+        )
         if not assignment:
             continue
         _keep_extension_families_together(
             assignment, [d for d in domains if d.label == bucket.label]
         )
-        clusters: dict[frozenset[str], list[int]] = defaultdict(list)
-        for idx, addr in enumerate(bucket.primary_members):
-            if addr in assignment:
-                clusters[assignment[addr]].append(idx)
-        moved: set[int] = set()
-        for key, indices in clusters.items():
-            node_ids = [bucket.primary_node_ids[idx] for idx in indices]
-            members = [bucket.primary_members[idx] for idx in indices]
-            # a filter's arguments alone: no output reads the scan, so
-            # nothing joins it back to the rows it filters
-            if not output_addresses & set(members):
-                continue
-            domain = _domain_holding(
-                key,
-                node_ids,
-                members,
-                bucket.label,
-                domains,
-                concept_graph,
-                primary_group,
-            )
-            if domain is not None:
-                for node_id in node_ids:
-                    primary_group[node_id] = domain.group_id
-                moved.update(indices)
-                continue
-            for idx in indices:
-                _peel_into_entity_bucket(
-                    buckets,
-                    primary_group,
-                    bucket,
-                    key,
-                    bucket.primary_members[idx],
-                    bucket.primary_node_ids[idx],
-                )
-                moved.add(idx)
-        bucket.drop_members(moved)
+        _move_clusters(
+            buckets,
+            primary_group,
+            bucket,
+            assignment,
+            output_addresses,
+            domains,
+            concept_graph,
+        )
 
 
 @dataclass

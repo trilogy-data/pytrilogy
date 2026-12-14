@@ -1,9 +1,11 @@
 """ROOT generator: pick or join datasources for requested concepts."""
 
-from typing import cast
+from dataclasses import dataclass
+from typing import NamedTuple, cast
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
+from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
@@ -410,6 +412,192 @@ def _conjoin(
     )
 
 
+@dataclass(frozen=True)
+class _RootScan:
+    """What every source request of one ROOT build shares."""
+
+    environment: BuildEnvironment
+    graph: ReferenceGraph
+    history: V4History
+    complete_partials: bool
+    arm_local: bool
+    holders: list[StrategyNode]
+
+
+def _scan(
+    scan: _RootScan,
+    outputs: list[BuildConcept],
+    conditions: BuildWhereClause | None,
+    deferred: BuildWhereClause | None = None,
+) -> StrategyNode | None:
+    return plan_source(
+        SourceRequest(
+            outputs=outputs,
+            environment=scan.environment,
+            graph=scan.graph,
+            history=scan.history,
+            conditions=conditions,
+            deferred_conditions=deferred,
+            complete_partials=scan.complete_partials,
+            arm_local=scan.arm_local,
+            holders=scan.holders,
+        )
+    )
+
+
+class _FallbackScan(NamedTuple):
+    """A conditioned fallback's scan: its outputs (derived join keys
+    included), the conditions left to inject over it, and those it applied."""
+
+    node: StrategyNode
+    outputs: list[BuildConcept]
+    conditions: BuildWhereClause
+    scanned: BuildWhereClause | None
+
+
+def _gated_scan(
+    scan: _RootScan,
+    grain_outputs: list[BuildConcept],
+    row_conditions: BuildWhereClause | None,
+    existence_conditions: BuildWhereClause | None,
+) -> _FallbackScan | None:
+    """A cross-row gate (`sum(x) by k > 0`) is what sent the conditioned
+    request to this fallback; the plain row atoms beside it still belong
+    on the row scan, so only the gates go to the feeder merge. The scan
+    is then widened by the gates' keys alone: judged on the mixed clause,
+    the widening declines and the gate feeder, planned with no row
+    correlation, has nothing to join back on."""
+    row_atoms, gates = split_where(row_conditions, _aggregate_gate)
+    if row_atoms is None or gates is None:
+        return None
+    outputs, derived = _with_condition_source_join_keys(
+        grain_outputs, gates, scan.environment
+    )
+    node = _scan(scan, outputs, row_atoms, gates)
+    if node is None:
+        return None
+    conditions = _conjoin(gates, existence_conditions)
+    node = _derive_join_keys(node, derived, scan.environment)
+    return _FallbackScan(node, outputs + derived, conditions, row_atoms)
+
+
+def _deferred_scan(
+    scan: _RootScan,
+    grain_outputs: list[BuildConcept],
+    conditions: BuildWhereClause,
+) -> _FallbackScan | None:
+    outputs, derived = _with_condition_source_join_keys(
+        grain_outputs, conditions, scan.environment
+    )
+    node = _scan(scan, outputs, None, conditions)
+    if node is None:
+        return None
+    node = _derive_join_keys(node, derived, scan.environment)
+    return _FallbackScan(node, outputs + derived, conditions, None)
+
+
+def _conditioned_fallback(
+    scan: _RootScan,
+    outputs: list[BuildConcept],
+    membership_args: list[BuildConcept],
+    row_conditions: BuildWhereClause | None,
+    existence_conditions: BuildWhereClause | None,
+    conditions: BuildWhereClause,
+    preexisting_conditions: BuildWhereClause | None,
+    staged_conditions: list[BuildWhereClause] | None,
+) -> StrategyNode | None:
+    """The conditioned request planned to nothing: scan the outputs' grain and
+    inject the conditions over it."""
+    environment = scan.environment
+    # A cross-row membership arg (`sum(x) by g in v`) is no scan column:
+    # demanded here, the scan plans to nothing and the group (with its
+    # WHERE) drops; it is re-sourced as a feeder like any other gate arg.
+    grain_outputs = _outputs_with_grain_keys(
+        outputs + [c for c in membership_args if not concept_is_cross_row(c)],
+        environment,
+    )
+    fallback = _gated_scan(scan, grain_outputs, row_conditions, existence_conditions)
+    if fallback is None:
+        fallback = _deferred_scan(scan, grain_outputs, conditions)
+    if fallback is None or filters_above_a_resum(
+        fallback.conditions, fallback.node, environment
+    ):
+        return None
+    node = fallback.node
+    sources, planned = _resolve_root_condition_sources(
+        node,
+        fallback.conditions,
+        environment,
+        scan.graph,
+        scan.history,
+        preexisting_conditions,
+        staged_conditions=staged_conditions,
+    )
+    hidden = {concept.address for concept in fallback.outputs} - {
+        concept.address for concept in outputs
+    }
+    return inject_condition_at_node(
+        node,
+        fallback.conditions,
+        fallback.outputs,
+        environment=environment,
+        sources=sources,
+        input_concepts=list(node.output_concepts) + sources.row_concepts,
+        condition_on_merge=bool(sources.row_parents),
+        hidden_concepts=hidden or None,
+        combine_existing=False,
+        planned_pairs=planned,
+        applied=fallback.scanned.conditional if fallback.scanned else None,
+    )
+
+
+def _existence_host(
+    node: StrategyNode,
+    outputs: list[BuildConcept],
+    inner_outputs: list[BuildConcept],
+    existence_conditions: BuildWhereClause,
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """The host of an existence gate no row parent feeds: the sourced node
+    itself where it can carry it, else a wrapper over it."""
+    node_addresses = {c.address for c in node.output_concepts}
+    feeder_addresses = {
+        c.address for group in existence_conditions.existence_arguments for c in group
+    }
+    extra = {c.address for c in inner_outputs} - {c.address for c in outputs}
+    if not node.force_group and not (node_addresses & feeder_addresses) and not extra:
+        # Host the existence gate ON the sourced node rather than in a
+        # pass-through wrapper: the wrapper is what predicate pushdown
+        # would otherwise collapse, and the join-upgrade pass can only
+        # prove a preserved dim join INNER when the rejecting WHERE and
+        # the join render in the same select. Gated to sets fully disjoint
+        # from the row stream (a shared address makes node resolution
+        # treat the feeder as a row parent and fan the scan) and to
+        # memberships whose row args are all demanded outputs (a hidden
+        # extra breaks downstream input validation). The copy keeps a
+        # history-cached result intact for its other consumers.
+        gated = node.copy()
+        gated.conditions = and_optional(
+            gated.conditions, existence_conditions.conditional
+        )
+        gated.rebuild_cache()
+        return gated
+    # The wrapper is a merge side: a coalescing scoped-join member the
+    # sourced node carries (a membership row arg that is also the
+    # authored `union join` axis) must stay visible, or join inference
+    # above pairs nothing and cross-joins the sides.
+    return SelectNode(
+        input_concepts=list(node.output_concepts),
+        output_concepts=outputs_with_scoped_join_mates(
+            list(outputs), [node], environment
+        ),
+        environment=environment,
+        parents=[node],
+        partial_concepts=list(node.partial_concepts),
+        conditions=existence_conditions.conditional,
+    )
+
+
 def gen_root(
     outputs: list[BuildConcept],
     parents: list[StrategyNode],
@@ -437,111 +625,25 @@ def gen_root(
         if arg.address not in output_addresses
     ]
     inner_outputs = list(outputs) + membership_args
+    scan = _RootScan(environment, g, history, complete_partials, arm_local, parents)
 
     # a cross-row arg beside a membership (`count(x) by g != 3 or k in S`) is
     # no scan column: it is a gate, fed and joined back like one
     node = (
         None
         if any(concept_is_cross_row(arg) for arg in membership_args)
-        else plan_source(
-            SourceRequest(
-                outputs=inner_outputs,
-                environment=environment,
-                graph=g,
-                history=history,
-                conditions=row_conditions,
-                complete_partials=complete_partials,
-                arm_local=arm_local,
-                holders=parents,
-            )
-        )
+        else _scan(scan, inner_outputs, row_conditions)
     )
     if node is None and conditions is not None:
-        # A cross-row membership arg (`sum(x) by g in v`) is no scan column:
-        # demanded here, the scan plans to nothing and the group (with its
-        # WHERE) drops; it is re-sourced as a feeder like any other gate arg.
-        grain_outputs = _outputs_with_grain_keys(
-            outputs + [c for c in membership_args if not concept_is_cross_row(c)],
-            environment,
-        )
-        fallback_outputs = grain_outputs
-        # A cross-row gate (`sum(x) by k > 0`) is what sent the conditioned
-        # request to this fallback; the plain row atoms beside it still belong
-        # on the row scan, so only the gates go to the feeder merge. The scan
-        # is then widened by the gates' keys alone: judged on the mixed clause,
-        # the widening declines and the gate feeder, planned with no row
-        # correlation, has nothing to join back on.
-        row_atoms, gates = split_where(row_conditions, _aggregate_gate)
-        node = None
-        scanned: BuildWhereClause | None = None
-        if row_atoms is not None and gates is not None:
-            fallback_outputs, derived = _with_condition_source_join_keys(
-                grain_outputs, gates, environment
-            )
-            node = plan_source(
-                SourceRequest(
-                    outputs=fallback_outputs,
-                    environment=environment,
-                    graph=g,
-                    history=history,
-                    conditions=row_atoms,
-                    deferred_conditions=gates,
-                    complete_partials=complete_partials,
-                    arm_local=arm_local,
-                    holders=parents,
-                )
-            )
-            if node is not None:
-                scanned = row_atoms
-                conditions = _conjoin(gates, existence_conditions)
-                node = _derive_join_keys(node, derived, environment)
-                fallback_outputs = fallback_outputs + derived
-        if node is None:
-            fallback_outputs, derived = _with_condition_source_join_keys(
-                grain_outputs, conditions, environment
-            )
-            node = plan_source(
-                SourceRequest(
-                    outputs=fallback_outputs,
-                    environment=environment,
-                    graph=g,
-                    history=history,
-                    conditions=None,
-                    deferred_conditions=conditions,
-                    complete_partials=complete_partials,
-                    arm_local=arm_local,
-                    holders=parents,
-                )
-            )
-            if node is not None:
-                node = _derive_join_keys(node, derived, environment)
-                fallback_outputs = fallback_outputs + derived
-        if node is None or filters_above_a_resum(conditions, node, environment):
-            return None
-        sources, planned = _resolve_root_condition_sources(
-            node,
+        return _conditioned_fallback(
+            scan,
+            outputs,
+            membership_args,
+            row_conditions,
+            existence_conditions,
             conditions,
-            environment,
-            g,
-            history,
             preexisting_conditions,
-            staged_conditions=staged_conditions,
-        )
-        hidden = {concept.address for concept in fallback_outputs} - {
-            concept.address for concept in outputs
-        }
-        return inject_condition_at_node(
-            node,
-            conditions,
-            fallback_outputs,
-            environment=environment,
-            sources=sources,
-            input_concepts=list(node.output_concepts) + sources.row_concepts,
-            condition_on_merge=bool(sources.row_parents),
-            hidden_concepts=hidden or None,
-            combine_existing=False,
-            planned_pairs=planned,
-            applied=scanned.conditional if scanned else None,
+            staged_conditions,
         )
     if node is None or existence_conditions is None:
         return node
@@ -552,47 +654,8 @@ def gen_root(
         node, existence_conditions, environment, g, history
     )
     if not sources.row_parents:
-        node_addresses = {c.address for c in node.output_concepts}
-        feeder_addresses = {
-            c.address
-            for group in existence_conditions.existence_arguments
-            for c in group
-        }
-        extra = {c.address for c in inner_outputs} - {c.address for c in outputs}
-        if (
-            not node.force_group
-            and not (node_addresses & feeder_addresses)
-            and not extra
-        ):
-            # Host the existence gate ON the sourced node rather than in a
-            # pass-through wrapper: the wrapper is what predicate pushdown
-            # would otherwise collapse, and the join-upgrade pass can only
-            # prove a preserved dim join INNER when the rejecting WHERE and
-            # the join render in the same select. Gated to sets fully disjoint
-            # from the row stream (a shared address makes node resolution
-            # treat the feeder as a row parent and fan the scan) and to
-            # memberships whose row args are all demanded outputs (a hidden
-            # extra breaks downstream input validation). The copy keeps a
-            # history-cached result intact for its other consumers.
-            gated = node.copy()
-            gated.conditions = and_optional(
-                gated.conditions, existence_conditions.conditional
-            )
-            gated.rebuild_cache()
-            return gated
-        # The wrapper is a merge side: a coalescing scoped-join member the
-        # sourced node carries (a membership row arg that is also the
-        # authored `union join` axis) must stay visible, or join inference
-        # above pairs nothing and cross-joins the sides.
-        return SelectNode(
-            input_concepts=list(node.output_concepts),
-            output_concepts=outputs_with_scoped_join_mates(
-                list(outputs), [node], environment
-            ),
-            environment=environment,
-            parents=[node],
-            partial_concepts=list(node.partial_concepts),
-            conditions=existence_conditions.conditional,
+        return _existence_host(
+            node, outputs, inner_outputs, existence_conditions, environment
         )
     return inject_condition_at_node(
         node,
