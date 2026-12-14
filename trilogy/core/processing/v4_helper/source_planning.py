@@ -616,41 +616,38 @@ def _report_truncation(network: SourceNetwork, result: SearchResult) -> None:
     )
 
 
-def _network_source(
-    request: SourceRequest, defer_single_scan: bool = True
-) -> NetworkDecision | None:
-    """Stage D: let the network search PICK the sources, and hand the choice to
-    the bridge machinery as the emitter.
-
-    The solution is expressed as a `BridgePlan` (a graph holding exactly the
-    chosen datasources plus the concept nodes it binds) so that
-    `_datasource_nodes_for_bridge`, `_merge_component_sources` and
-    `_complete_partial_requested` render it without knowing who chose.
-    """
-    concepts = _search_concepts_for_bridge(request)
-    arm_local = request.arm_local
-    verdict_key = (
+def _verdict_key(
+    request: SourceRequest, concepts: list[BuildConcept], defer_single_scan: bool
+) -> tuple[str, str, bool, tuple[str, ...], bool]:
+    return (
         "-".join(sorted(c.address for c in concepts)),
         f"{request.conditions}|{request.deferred_conditions}",
         defer_single_scan,
         # the promoted `~` keys change which scans bind fully
         tuple(sorted(request.environment.span_scope.declined)),
-        arm_local,
+        request.arm_local,
     )
-    cached_verdict = request.history.network_verdicts.get(verdict_key)
-    if cached_verdict == "none":
+
+
+def _cached_decision(verdict: str) -> NetworkDecision | None:
+    """Replay a recorded verdict: `none`, `defer` or `defer_partial`."""
+    if verdict == "none":
         return None
-    if cached_verdict == "defer":
-        return NetworkDecision(bridge=None, searched=True)
-    if cached_verdict == "defer_partial":
-        return NetworkDecision(bridge=None, searched=True, partial_terminals=True)
+    return NetworkDecision(
+        bridge=None, searched=True, partial_terminals=verdict == "defer_partial"
+    )
+
+
+def _searched_network(
+    request: SourceRequest, concepts: list[BuildConcept]
+) -> tuple[SourceNetwork, SearchResult]:
     network = build_source_network(
         concepts,
         request.environment,
         request.graph,
         request.conditions,
         request.deferred_conditions,
-        arm_local,
+        request.arm_local,
     )
     result = _memoized_search(network, request.history)
     if plan_trace.active():
@@ -666,154 +663,228 @@ def _network_source(
             "with the rest of the request, no connected cover exists",
             ",".join(sorted(result.split)),
         )
-    if result.solution is None:
-        request.history.network_verdicts[verdict_key] = "none"
-        return None
-    if (
-        defer_single_scan
-        and len(result.solution.sources) == 1
-        and not (sole := network.candidates[result.solution.sources[0]]).is_union
+    return network, result
+
+
+def _defers_to_direct(
+    network: SourceNetwork, solution: SourceSolution, environment: BuildEnvironment
+) -> bool:
+    """A one-scan solution is `_direct_source`'s job: it is the renderer for
+    a single assignment and knows the grain-aware scoring and the
+    force-group the bridge emitter has no reason to apply. Routing it
+    through the bridge drops the GROUP BY that collapses a scan at finer
+    grain than the request. A union stays here; `_direct_source` cannot
+    render one. A solution leaning on an INJECTED binding (a pinned probe
+    the graph never offered) is the exception: `_direct_source`'s
+    graph-scored select cannot see it, only the bridge emitter's
+    `_datasource_renders_probe` path renders it. Likewise a scan that
+    computes a merged key through the key's derived origin instead of
+    reading a stored column: only the emitter's `renders_derived_key`
+    path renders that, and `_direct_source` would re-source the key
+    from a stored (possibly partial) column instead."""
+    return (
+        len(solution.sources) == 1
+        and not (sole := network.candidates[solution.sources[0]]).is_union
         and not any(binding.injected for binding in sole.bindings.values())
-        and not _renders_merged_key_inline(
-            network, result.solution, request.environment
-        )
-    ):
-        # A one-scan solution is `_direct_source`'s job: it is the renderer for
-        # a single assignment and knows the grain-aware scoring and the
-        # force-group the bridge emitter has no reason to apply. Routing it
-        # through the bridge drops the GROUP BY that collapses a scan at finer
-        # grain than the request. A union stays here; `_direct_source` cannot
-        # render one. A solution leaning on an INJECTED binding (a pinned probe
-        # the graph never offered) is the exception: `_direct_source`'s
-        # graph-scored select cannot see it, only the bridge emitter's
-        # `_datasource_renders_probe` path renders it. Likewise a scan that
-        # computes a merged key through the key's derived origin instead of
-        # reading a stored column: only the emitter's `renders_derived_key`
-        # path renders that, and `_direct_source` would re-source the key
-        # from a stored (possibly partial) column instead.
-        partial = bool(result.solution.partial_terminals)
-        request.history.network_verdicts[verdict_key] = (
-            "defer_partial" if partial else "defer"
-        )
-        return NetworkDecision(bridge=None, searched=True, partial_terminals=partial)
-    graph = request.graph.copy()
-    chosen = set(result.solution.sources)
-    rollup_nodes = _inject_rollup_edges(graph, concepts, request, chosen)
-    # A derived-connector choice (`connector~<alias>`) is not a scan: its alias
-    # concept rides in `plan.concepts` and `_derived_connector_nodes` plans the
-    # `alias_origin_lookup` origin as a parent. Only real scans face the
-    # datasource-registry checks.
+        and not _renders_merged_key_inline(network, solution, environment)
+    )
+
+
+def _split_connector_aliases(chosen: set[str]) -> list[str]:
+    """A derived-connector choice (`connector~<alias>`) is not a scan: its alias
+    concept rides in `plan.concepts` and `_derived_connector_nodes` plans the
+    `alias_origin_lookup` origin as a parent. Only real scans face the
+    datasource-registry checks, so the aliases leave `chosen`."""
     connector_aliases = sorted(
         node.removeprefix(CONNECTOR_NODE_PREFIX)
         for node in chosen
         if node.startswith(CONNECTOR_NODE_PREFIX)
     )
     chosen -= {f"{CONNECTOR_NODE_PREFIX}{alias}" for alias in connector_aliases}
-    if not chosen <= set(graph.datasources):
-        request.history.network_verdicts[verdict_key] = "none"
-        return None
-    for node in [n for n in graph.datasources if n not in chosen]:
-        del graph.datasources[node]
-    keep_addresses = (
+    return connector_aliases
+
+
+def _keep_addresses(network: SourceNetwork, solution: SourceSolution) -> set[str]:
+    return (
         set(network.terminals)
-        | result.solution.connectors
+        | solution.connectors
         | {
             column
-            for node in result.solution.sources
+            for node in solution.sources
             for owed in network.candidates[node].owes.values()
             for column in owed
         }
     )
+
+
+def _carry_class(
+    bridge_concepts: list[BuildConcept],
+    address: str,
+    request: SourceRequest,
+    network: SourceNetwork,
+    solution: SourceSolution,
+) -> None:
+    """Add the concepts one kept class address needs to `bridge_concepts`."""
+    named = any(concept.address == address for concept in bridge_concepts)
+    # An already-named address is revisited only when it is a DEMOTED merge
+    # key, which no scan can emit off its own columns.
+    if named and not _is_demoted_merge_key(
+        request.environment.concepts.get(address), request.environment
+    ):
+        return
+    # a requested aggregate is read as itself: another spelling of its
+    # value (a WHERE gate's twin) is no column of the rows it is read on
+    if any(
+        concept.is_aggregate
+        and network.equivalence.get(concept.address, concept.address) == address
+        for concept in bridge_concepts
+    ):
+        return
+    # A class address is only a label: the representative may spell any
+    # member (the `_virt_` canonical, the authored key, a merged key's raw
+    # origin), and which one follows from naming, not semantics. Carry, per
+    # CHOSEN source, the concept behind the binding that source actually
+    # reads (its own side's variant), so each scan materializes its side and
+    # the merge joins them on the pseudonym equivalence (the
+    # `renders_derived_key` contract downstream). Even for a requested
+    # name: a scan chosen beside the table storing the key still renders
+    # the key only through its own derived origin. Never the whole class,
+    # nor the representative's own concept: an unread member would hand a
+    # scan an output it cannot emit, or the join a column the authored FK
+    # already provides.
+    carried = _chosen_source_concepts(
+        request.environment, network, solution.sources, address
+    )
+    for resolved in carried:
+        if not any(concept.address == resolved.address for concept in bridge_concepts):
+            bridge_concepts.append(resolved)
+    if named or carried:
+        return
+    # No chosen scan binds the class (a derived connector's alias): carry
+    # the address itself, unless a bridge concept already stands for it.
+    connector = request.environment.concepts.get(address)
+    if connector is not None and not any(
+        network.equivalence.get(concept.address, concept.address) == address
+        for concept in bridge_concepts
+    ):
+        bridge_concepts.append(connector)
+
+
+def _bridge_concepts(
+    request: SourceRequest,
+    concepts: list[BuildConcept],
+    network: SourceNetwork,
+    solution: SourceSolution,
+    keep_addresses: set[str],
+    connector_aliases: list[str],
+) -> list[BuildConcept]:
     bridge_concepts = [
         concept
         for concept in concepts
         if network.equivalence.get(concept.address, concept.address) in keep_addresses
     ]
     for address in sorted(keep_addresses):
-        named = any(concept.address == address for concept in bridge_concepts)
-        # An already-named address is revisited only when it is a DEMOTED merge
-        # key, which no scan can emit off its own columns.
-        if named and not _is_demoted_merge_key(
-            request.environment.concepts.get(address), request.environment
-        ):
-            continue
-        # a requested aggregate is read as itself: another spelling of its
-        # value (a WHERE gate's twin) is no column of the rows it is read on
-        if any(
-            concept.is_aggregate
-            and network.equivalence.get(concept.address, concept.address) == address
-            for concept in bridge_concepts
-        ):
-            continue
-        # A class address is only a label: the representative may spell any
-        # member (the `_virt_` canonical, the authored key, a merged key's raw
-        # origin), and which one follows from naming, not semantics. Carry, per
-        # CHOSEN source, the concept behind the binding that source actually
-        # reads (its own side's variant), so each scan materializes its side and
-        # the merge joins them on the pseudonym equivalence (the
-        # `renders_derived_key` contract downstream). Even for a requested
-        # name: a scan chosen beside the table storing the key still renders
-        # the key only through its own derived origin. Never the whole class,
-        # nor the representative's own concept: an unread member would hand a
-        # scan an output it cannot emit, or the join a column the authored FK
-        # already provides.
-        carried = _chosen_source_concepts(
-            request.environment, network, result.solution.sources, address
-        )
-        for resolved in carried:
-            if not any(
-                concept.address == resolved.address for concept in bridge_concepts
-            ):
-                bridge_concepts.append(resolved)
-        if named or carried:
-            continue
-        # No chosen scan binds the class (a derived connector's alias): carry
-        # the address itself, unless a bridge concept already stands for it.
-        connector = request.environment.concepts.get(address)
-        if connector is not None and not any(
-            network.equivalence.get(concept.address, concept.address) == address
-            for concept in bridge_concepts
-        ):
-            bridge_concepts.append(connector)
+        _carry_class(bridge_concepts, address, request, network, solution)
     for alias in connector_aliases:
         concept = request.environment.concepts.get(alias)
         if concept is not None and not any(
             existing.address == alias for existing in bridge_concepts
         ):
             bridge_concepts.append(concept)
-    # A requested concept the bridge cannot carry means the bridge is not an
-    # answer to THIS request, however good its source pick is: a single-row `<*>`
-    # watermark (excluded from the search because it joins by cross product, and
-    # the bridge emitter has no cross join) or a rowset output with no backing
-    # scan both render as INVALID_REFERENCE. `_direct_source` handles them.
-    #
-    # No carve-out for the terminals the search drops as DECOMPOSABLE: "the
-    # emitter can compute this inline" is a claim about lineage, and it does not
-    # survive a parent that is itself only reachable through a rowset body.
+    return bridge_concepts
+
+
+def _bridge_answers(
+    request: SourceRequest, bridge_concepts: list[BuildConcept]
+) -> bool:
+    """A requested concept the bridge cannot carry means the bridge is not an
+    answer to THIS request, however good its source pick is: a single-row `<*>`
+    watermark (excluded from the search because it joins by cross product, and
+    the bridge emitter has no cross join) or a rowset output with no backing
+    scan both render as INVALID_REFERENCE. `_direct_source` handles them.
+
+    No carve-out for the terminals the search drops as DECOMPOSABLE: "the
+    emitter can compute this inline" is a claim about lineage, and it does not
+    survive a parent that is itself only reachable through a rowset body."""
     bridged_addresses = {concept.address for concept in bridge_concepts}
     # a constant is a literal in any projection: `_emit_bridge` carries it
     inline = {c.address for c in request.outputs if _is_constant(c)}
-    if not {c.address for c in _requested_concepts(request)} - inline <= (
+    return {c.address for c in _requested_concepts(request)} - inline <= (
         bridged_addresses
-    ):
+    )
+
+
+def _keeps_node(
+    node: str,
+    kept_nodes: set[str],
+    network: SourceNetwork,
+    keep_addresses: set[str],
+) -> bool:
+    """Keep concept nodes by ADDRESS, not by `concept_to_node`: a graph concept
+    node carries an `@grain` suffix that need not match the default-grain
+    spelling, and deleting the graph's own node severs the datasource edge
+    that binds it."""
+    if node in kept_nodes:
+        return True
+    if not is_concept_node(node):
+        return False
+    address = node_address(node)
+    # `keep_addresses` is in equivalence-class terms; a graph node may spell a
+    # non-canonical member of the same class.
+    return network.equivalence.get(address, address) in keep_addresses
+
+
+def _network_source(
+    request: SourceRequest, defer_single_scan: bool = True
+) -> NetworkDecision | None:
+    """Stage D: let the network search PICK the sources, and hand the choice to
+    the bridge machinery as the emitter.
+
+    The solution is expressed as a `BridgePlan` (a graph holding exactly the
+    chosen datasources plus the concept nodes it binds) so that
+    `_datasource_nodes_for_bridge`, `_merge_component_sources` and
+    `_complete_partial_requested` render it without knowing who chose.
+    """
+    concepts = _search_concepts_for_bridge(request)
+    verdict_key = _verdict_key(request, concepts, defer_single_scan)
+    verdicts = request.history.network_verdicts
+    cached_verdict = verdicts.get(verdict_key)
+    if cached_verdict is not None:
+        return _cached_decision(cached_verdict)
+    network, result = _searched_network(request, concepts)
+    solution = result.solution
+    if solution is None:
+        verdicts[verdict_key] = "none"
+        return None
+    if defer_single_scan and _defers_to_direct(network, solution, request.environment):
+        partial = bool(solution.partial_terminals)
+        verdicts[verdict_key] = "defer_partial" if partial else "defer"
+        return NetworkDecision(bridge=None, searched=True, partial_terminals=partial)
+    graph = request.graph.copy()
+    chosen = set(solution.sources)
+    rollup_nodes = _inject_rollup_edges(graph, concepts, request, chosen)
+    connector_aliases = _split_connector_aliases(chosen)
+    if not chosen <= set(graph.datasources):
+        verdicts[verdict_key] = "none"
+        return None
+    for node in [n for n in graph.datasources if n not in chosen]:
+        del graph.datasources[node]
+    keep_addresses = _keep_addresses(network, solution)
+    bridge_concepts = _bridge_concepts(
+        request, concepts, network, solution, keep_addresses, connector_aliases
+    )
+    if not _bridge_answers(request, bridge_concepts):
         return NetworkDecision(bridge=None)
-
-    # Keep concept nodes by ADDRESS, not by `concept_to_node`: a graph concept node
-    # carries an `@grain` suffix that need not match the default-grain spelling, and
-    # deleting the graph's own node severs the datasource edge that binds it.
-    def _keep(node: str) -> bool:
-        if node in chosen or node in rollup_nodes:
-            return True
-        if not is_concept_node(node):
-            return False
-        address = node_address(node)
-        # `keep_addresses` is in equivalence-class terms; a graph node may spell a
-        # non-canonical member of the same class.
-        return network.equivalence.get(address, address) in keep_addresses
-
     # Drop by node rather than taking a subgraph view: the emitter draws each
     # scan's original concept edges onto `plan.graph`, which a frozen view rejects.
-    graph.remove_reference_nodes([n for n in list(graph.nodes) if not _keep(n)])
+    kept_nodes = chosen | set(rollup_nodes)
+    graph.remove_reference_nodes(
+        [
+            n
+            for n in list(graph.nodes)
+            if not _keeps_node(n, kept_nodes, network, keep_addresses)
+        ]
+    )
     if not graph.datasources:
         return None
     return NetworkDecision(
@@ -824,7 +895,7 @@ def _network_source(
             assembles_axis=bool(network.axis_families),
             joined_scans=tuple(sorted(n for n in chosen if network.candidates[n].owes)),
             scans=frozenset(chosen),
-            join_keys=_solution_join_keys(network, result.solution),
+            join_keys=_solution_join_keys(network, solution),
         )
     )
 

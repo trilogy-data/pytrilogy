@@ -1953,206 +1953,271 @@ def _gate_args_filtered_here(gid: str, succ: str, ctx: _InputPass) -> set[str]:
 def _group_inputs(gid: str, ctx: _InputPass) -> None:
     """One step of the reverse topological pass: what `gid` reads from its
     parents, given what its consumers read from it."""
-    demand = ctx.demand
-    attrs = ctx.attrs
-    environment = demand.environment
-    facts = ctx.facts
-    group_edges = ctx.group_edges
-    group_graph = ctx.group_graph
-    io = ctx.io
-    lineage_parents = demand.lineage_parents
-    region_join_keys = ctx.region_join_keys
-    relation_edge_members = demand.relation_edge_members
-    rollup_padded = demand.rollup_padded
-    scoped_axis_mates = demand.scoped_axis_mates
-    solid = ctx.solid
     if gid == FINAL_NODE_ID:
         return
-    fact = facts[gid]
-    is_grouping = fact.derivation in GROUPING_DERIVATIONS
-    cap_gid = io.capability[gid]
+    fact = ctx.facts[gid]
+    outs = _group_outputs(gid, fact, ctx)
+    ctx.io.outputs[gid] = outs
+    ctx.io.inputs[gid] = _group_reads(gid, fact, outs, ctx)
+
+
+def _group_outputs(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
+    """What `gid` exposes, given what each of its consumers reads from it."""
+    attrs = ctx.attrs
+    cap_gid = ctx.io.capability[gid]
     outs: set[str] = ctx.existence_demand.get(gid, set()) & cap_gid
     outs |= _hosted_condition_outputs(
         attrs[gid].condition_atoms, fact.derivation, cap_gid
     )
-    solid_root = gid in solid
-    for succ in group_graph.successors(gid):
+    for succ in ctx.group_graph.successors(gid):
         if succ == FINAL_NODE_ID:
-            mand = _offered_to_final(
-                cap_gid & ctx.mandatory_alias_addresses, fact, environment
-            )
-            mand |= _held_off_joined_rows(gid, ctx)
-            for desc in nx.descendants(ctx.lineage_sub, gid):
-                if facts[desc].derivation in GROUPING_DERIVATIONS:
-                    mand -= io.outputs[desc]
-            if solid_root:
-                mand -= ctx.domain_carried.get(attrs[gid].label, set())
-            outs |= mand
-            final_args_here = _offered_to_final(
-                cap_gid & ctx.final_condition_args, fact, environment
-            )
-            outs |= final_args_here
-            outs |= cap_gid & region_join_keys
-            outs |= cap_gid & _final_pin_anchors(ctx)
-            # a row-level argument or a dimension peel beside a gate pairs on
-            # the gate's grain (`rqty > 1 or sum(amount) by cust_id > 8`)
-            if gid in ctx.domain_gids or (
-                (final_args_here or attrs[gid].dim_keys) and not is_grouping
-            ):
-                outs |= cap_gid & ctx.final_gate_grains
-            # a dim peel beside a region domain joins the region's rows
-            # back on its keys (the fact's FK cluster is the bridge)
-            # and a dim peel sending FINAL a value (a stored `min(height) by
-            # city, species` a HAVING reads) pairs on the keys its rows are
-            # identified by
-            if attrs[gid].dim_keys and (region_join_keys or outs):
-                outs |= cap_gid & attrs[gid].dim_keys
-            # A FINAL-deferred presence-probe filter joins its producer
-            # back on the probe's KEY (`ord_cust` ~ the anchor's key via
-            # the scoped-join pseudonym); expose the key alongside the
-            # probe or the side input degrades to a 1=1 cross join.
-            for addr in final_args_here:
-                if is_presence_probe(addr):
-                    outs |= lineage_parents.get(addr, set()) & cap_gid
-            # A relation carried on the concept graph's RELATION edges (an
-            # authored axis whose collapsed side is a first-class computed
-            # node) joins its sides at THIS merge: expose the group's own
-            # member whenever a FINAL sibling hosts one of its mates.
-            # Without the exposure neither side outputs the axis and the
-            # minimum-contributor cover drops the member's group entirely
-            # (`union join rank orders.oid order by orders.amt desc =
-            # customers.rnk` degrades to a 1=1 cross join).
-            if relation_edge_members and scoped_axis_mates:
-                for member in sorted(fact.primary & relation_edge_members):
-                    member_mates = scoped_axis_mates.get(member, frozenset())
-                    if not member_mates:
-                        continue
-                    if any(
-                        member_mates & facts[sibling].primary
-                        for sibling in _siblings(group_graph, gid, succ)
-                    ):
-                        outs.add(member)
-            if fact.grain:
-                for sibling in _siblings(group_graph, gid, succ):
-                    sibling_fact = facts[sibling]
-                    # Two ROW STREAMS at incomparable grains related by
-                    # FD, one solid and one reading a region domain: a
-                    # scalar keyed on what it reads (`cost * amount` at
-                    # (order, product), fed by the product domain) beside
-                    # `state_qty` at item grain over the solid rows, item
-                    # -> order and item -> product. Neither folds into the
-                    # other (the fold would put the solid derivation on
-                    # the padding, or the domain reader's rows on the
-                    # solid stream), so the coarser exposes its grain and
-                    # the finer the coarser's, or the two pair on the one
-                    # requested key and every item fans out by its
-                    # product's other orders. Two solid streams fold (a
-                    # customer rename beside the line values);
-                    # nested grains are the subset rule below; a grouping
-                    # sibling pairs on its own grain, which it emits.
-                    if (
-                        solid_root != (sibling in solid)
-                        and not is_grouping
-                        and sibling_fact.derivation not in GROUPING_DERIVATIONS
-                        and not fact.grain <= sibling_fact.grain
-                        and not sibling_fact.grain <= fact.grain
-                    ):
-                        if fact.grain <= io.capability[sibling] and _grain_determines(
-                            environment, sibling_fact.grain, fact.grain
-                        ):
-                            outs |= (fact.grain - rollup_padded) & cap_gid
-                        if _grain_determines(
-                            environment, fact.grain, sibling_fact.grain
-                        ):
-                            outs |= (sibling_fact.grain - rollup_padded) & cap_gid
-                    # A row stream beside a coarser row step over groups,
-                    # whose stored grain its own grain determines, pairs on
-                    # that grain: it carries it (a per-tree value beside a flag by city and
-                    # species, the trees holding both). A derived grain (a
-                    # class off a CASE) is computed where it is read, and a
-                    # sibling still on row-level rows is no lookup. A grouping
-                    # sibling emits its grain and pairs through the rules
-                    # above; so does one that can hold this stream's grain.
-                    if (
-                        not is_grouping
-                        and sibling_fact.grain
-                        and sibling_fact.grain <= _stored_columns(environment)
-                        and sibling_fact.derivation not in GROUPING_DERIVATIONS
-                        and _rows_at_grain(group_graph, group_edges, facts, sibling)
-                        and not fact.grain & io.capability[sibling]
-                        and not sibling_fact.grain <= fact.grain
-                        and sibling_fact.grain <= cap_gid
-                        and _grain_determines(
-                            environment, fact.grain, sibling_fact.grain
-                        )
-                    ):
-                        outs |= sibling_fact.grain - rollup_padded
-                    # Same-grain sibling: the grain IS the shared row
-                    # identity. A STRICTLY FINER sibling that can also
-                    # produce these components is the same story one level
-                    # down: this group is a dimension projection joining
-                    # back to the fact stream on its FD key (a rowset
-                    # body's `cid as s_cid` beside `sum(net)` grouped by
-                    # `csk, year`). Without the axis the merge cross-joins
-                    # every dimension row onto every fact row.
-                    if sibling_fact.grain == fact.grain or (
-                        fact.grain < sibling_fact.grain
-                        and fact.grain <= io.capability[sibling]
-                    ):
-                        outs |= fact.grain & cap_gid
-                        break
+            _final_outputs(gid, succ, fact, outs, ctx)
             continue
-        if edge_kind(group_edges, gid, succ) == EdgeKind.EXISTENCE:
+        if edge_kind(ctx.group_edges, gid, succ) == EdgeKind.EXISTENCE:
             continue
-        demanded = io.inputs.get(succ, set()) & cap_gid
-        demanded -= _gate_args_filtered_here(gid, succ, ctx)
-        if solid_root:
-            # only a domain feeding `succ` supplies it: another region's
-            # domain (the customers beside a bucket-fed aggregate) does not
-            for pred in group_graph.predecessors(succ):
-                demanded -= ctx.domain_members.get(pred, set())
-        if is_grouping:
-            # a set beside it feeds no rows: it supplies nothing
-            sibling_providable: set[str] = set()
-            for sib in row_parents(group_graph, group_edges, succ):
-                if (
-                    sib != gid
-                    and facts[sib].derivation not in GROUPING_DERIVATIONS
-                    # the host beside a group of its own rows: a column that
-                    # group's grain fixes is read through it, not paired back
-                    # onto it from the host (35056)
-                    and not (sib == ctx.joined_rows and _groups_joined_rows(gid, ctx))
-                ):
-                    sibling_providable |= io.capability.get(sib, set())
-            keep = fact.primary | fact.grain
-            demanded -= sibling_providable - keep
-        outs |= demanded
-        for sibling in row_parents(group_graph, group_edges, succ):
-            if sibling != gid:
-                outs |= facts[sibling].grain & cap_gid
-        # a dimension peel is read by its key: the reader pairs it with the
-        # rows it decorates on that axis, whatever else it demands
-        outs |= attrs[gid].anchor_keys & cap_gid
-    if is_grouping:
+        _consumer_outputs(gid, succ, fact, outs, ctx)
+    if fact.derivation in GROUPING_DERIVATIONS:
         outs |= fact.grain & cap_gid
-        # A grouping group whose grain component is a STATEMENT-scoped join
-        # axis it cannot produce still owns that axis through its OWN side's
-        # member of the relation (`subset join fut.period + 53 = agg.period`
-        # canonicalizes the axis to `agg.period`, but the fut side's column IS
-        # the derived key). Advertise the member it can produce, or the group
-        # renders as a grainless global aggregate the FINAL merge can only
-        # cross-join. A global-merge pseudonym twin licenses the same
-        # substitution (an unbound `merge` key whose only physical column is
-        # its rowset rename).
-        for missing in fact.grain - cap_gid:
-            mates = set(scoped_axis_mates.get(missing, frozenset()))
-            mates |= demand.pseudonym_mates.get(missing, frozenset())
-            for mate in sorted(mates):
-                if mate in cap_gid:
-                    outs.add(mate)
-                    break
-    io.outputs[gid] = outs
+        _grain_axis_mate_outputs(fact, cap_gid, outs, ctx.demand)
+    return outs
 
+
+def _final_outputs(
+    gid: str, succ: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """Grow `outs` with what FINAL reads off `gid`."""
+    attrs = ctx.attrs
+    facts = ctx.facts
+    environment = ctx.demand.environment
+    region_join_keys = ctx.region_join_keys
+    is_grouping = fact.derivation in GROUPING_DERIVATIONS
+    cap_gid = ctx.io.capability[gid]
+    mand = _offered_to_final(cap_gid & ctx.mandatory_alias_addresses, fact, environment)
+    mand |= _held_off_joined_rows(gid, ctx)
+    for desc in nx.descendants(ctx.lineage_sub, gid):
+        if facts[desc].derivation in GROUPING_DERIVATIONS:
+            mand -= ctx.io.outputs[desc]
+    if gid in ctx.solid:
+        mand -= ctx.domain_carried.get(attrs[gid].label, set())
+    outs |= mand
+    final_args_here = _offered_to_final(
+        cap_gid & ctx.final_condition_args, fact, environment
+    )
+    outs |= final_args_here
+    outs |= cap_gid & region_join_keys
+    outs |= cap_gid & _final_pin_anchors(ctx)
+    # a row-level argument or a dimension peel beside a gate pairs on
+    # the gate's grain (`rqty > 1 or sum(amount) by cust_id > 8`)
+    if gid in ctx.domain_gids or (
+        (final_args_here or attrs[gid].dim_keys) and not is_grouping
+    ):
+        outs |= cap_gid & ctx.final_gate_grains
+    # a dim peel beside a region domain joins the region's rows
+    # back on its keys (the fact's FK cluster is the bridge)
+    # and a dim peel sending FINAL a value (a stored `min(height) by
+    # city, species` a HAVING reads) pairs on the keys its rows are
+    # identified by
+    if attrs[gid].dim_keys and (region_join_keys or outs):
+        outs |= cap_gid & attrs[gid].dim_keys
+    # A FINAL-deferred presence-probe filter joins its producer
+    # back on the probe's KEY (`ord_cust` ~ the anchor's key via
+    # the scoped-join pseudonym); expose the key alongside the
+    # probe or the side input degrades to a 1=1 cross join.
+    for addr in final_args_here:
+        if is_presence_probe(addr):
+            outs |= ctx.demand.lineage_parents.get(addr, set()) & cap_gid
+    _relation_member_outputs(gid, succ, fact, outs, ctx)
+    if fact.grain:
+        _sibling_grain_outputs(gid, succ, fact, outs, ctx)
+
+
+def _relation_member_outputs(
+    gid: str, succ: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """A relation carried on the concept graph's RELATION edges (an
+    authored axis whose collapsed side is a first-class computed
+    node) joins its sides at THIS merge: expose the group's own
+    member whenever a FINAL sibling hosts one of its mates.
+    Without the exposure neither side outputs the axis and the
+    minimum-contributor cover drops the member's group entirely
+    (`union join rank orders.oid order by orders.amt desc =
+    customers.rnk` degrades to a 1=1 cross join)."""
+    relation_edge_members = ctx.demand.relation_edge_members
+    scoped_axis_mates = ctx.demand.scoped_axis_mates
+    if not (relation_edge_members and scoped_axis_mates):
+        return
+    for member in sorted(fact.primary & relation_edge_members):
+        member_mates = scoped_axis_mates.get(member, frozenset())
+        if not member_mates:
+            continue
+        if any(
+            member_mates & ctx.facts[sibling].primary
+            for sibling in _siblings(ctx.group_graph, gid, succ)
+        ):
+            outs.add(member)
+
+
+def _sibling_grain_outputs(
+    gid: str, succ: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """Grow `outs` with the axes `gid` pairs on with its FINAL siblings."""
+    for sibling in _siblings(ctx.group_graph, gid, succ):
+        _cross_stream_outputs(gid, sibling, fact, outs, ctx)
+        _coarser_row_step_outputs(gid, sibling, fact, outs, ctx)
+        # Same-grain sibling: the grain IS the shared row
+        # identity. A STRICTLY FINER sibling that can also
+        # produce these components is the same story one level
+        # down: this group is a dimension projection joining
+        # back to the fact stream on its FD key (a rowset
+        # body's `cid as s_cid` beside `sum(net)` grouped by
+        # `csk, year`). Without the axis the merge cross-joins
+        # every dimension row onto every fact row.
+        sibling_fact = ctx.facts[sibling]
+        if sibling_fact.grain == fact.grain or (
+            fact.grain < sibling_fact.grain and fact.grain <= ctx.io.capability[sibling]
+        ):
+            outs |= fact.grain & ctx.io.capability[gid]
+            break
+
+
+def _cross_stream_outputs(
+    gid: str, sibling: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """Two ROW STREAMS at incomparable grains related by
+    FD, one solid and one reading a region domain: a
+    scalar keyed on what it reads (`cost * amount` at
+    (order, product), fed by the product domain) beside
+    `state_qty` at item grain over the solid rows, item
+    -> order and item -> product. Neither folds into the
+    other (the fold would put the solid derivation on
+    the padding, or the domain reader's rows on the
+    solid stream), so the coarser exposes its grain and
+    the finer the coarser's, or the two pair on the one
+    requested key and every item fans out by its
+    product's other orders. Two solid streams fold (a
+    customer rename beside the line values);
+    nested grains are the subset rule below; a grouping
+    sibling pairs on its own grain, which it emits."""
+    environment = ctx.demand.environment
+    rollup_padded = ctx.demand.rollup_padded
+    sibling_fact = ctx.facts[sibling]
+    cap_gid = ctx.io.capability[gid]
+    if not (
+        (gid in ctx.solid) != (sibling in ctx.solid)
+        and fact.derivation not in GROUPING_DERIVATIONS
+        and sibling_fact.derivation not in GROUPING_DERIVATIONS
+        and not fact.grain <= sibling_fact.grain
+        and not sibling_fact.grain <= fact.grain
+    ):
+        return
+    if fact.grain <= ctx.io.capability[sibling] and _grain_determines(
+        environment, sibling_fact.grain, fact.grain
+    ):
+        outs |= (fact.grain - rollup_padded) & cap_gid
+    if _grain_determines(environment, fact.grain, sibling_fact.grain):
+        outs |= (sibling_fact.grain - rollup_padded) & cap_gid
+
+
+def _coarser_row_step_outputs(
+    gid: str, sibling: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """A row stream beside a coarser row step over groups,
+    whose stored grain its own grain determines, pairs on
+    that grain: it carries it (a per-tree value beside a flag by city and
+    species, the trees holding both). A derived grain (a
+    class off a CASE) is computed where it is read, and a
+    sibling still on row-level rows is no lookup. A grouping
+    sibling emits its grain and pairs through the rules
+    above; so does one that can hold this stream's grain."""
+    environment = ctx.demand.environment
+    sibling_fact = ctx.facts[sibling]
+    cap_gid = ctx.io.capability[gid]
+    if (
+        fact.derivation not in GROUPING_DERIVATIONS
+        and sibling_fact.grain
+        and sibling_fact.grain <= _stored_columns(environment)
+        and sibling_fact.derivation not in GROUPING_DERIVATIONS
+        and _rows_at_grain(ctx.group_graph, ctx.group_edges, ctx.facts, sibling)
+        and not fact.grain & ctx.io.capability[sibling]
+        and not sibling_fact.grain <= fact.grain
+        and sibling_fact.grain <= cap_gid
+        and _grain_determines(environment, fact.grain, sibling_fact.grain)
+    ):
+        outs |= sibling_fact.grain - ctx.demand.rollup_padded
+
+
+def _consumer_outputs(
+    gid: str, succ: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> None:
+    """Grow `outs` with what the non-FINAL consumer `succ` reads off `gid`."""
+    group_graph = ctx.group_graph
+    group_edges = ctx.group_edges
+    cap_gid = ctx.io.capability[gid]
+    demanded = ctx.io.inputs.get(succ, set()) & cap_gid
+    demanded -= _gate_args_filtered_here(gid, succ, ctx)
+    if gid in ctx.solid:
+        # only a domain feeding `succ` supplies it: another region's
+        # domain (the customers beside a bucket-fed aggregate) does not
+        for pred in group_graph.predecessors(succ):
+            demanded -= ctx.domain_members.get(pred, set())
+    if fact.derivation in GROUPING_DERIVATIONS:
+        keep = fact.primary | fact.grain
+        demanded -= _sibling_providable(gid, succ, ctx) - keep
+    outs |= demanded
+    for sibling in row_parents(group_graph, group_edges, succ):
+        if sibling != gid:
+            outs |= ctx.facts[sibling].grain & cap_gid
+    # a dimension peel is read by its key: the reader pairs it with the
+    # rows it decorates on that axis, whatever else it demands
+    outs |= ctx.attrs[gid].anchor_keys & cap_gid
+
+
+def _sibling_providable(gid: str, succ: str, ctx: _InputPass) -> set[str]:
+    """What the row siblings of grouping `gid` under `succ` can supply."""
+    # a set beside it feeds no rows: it supplies nothing
+    sibling_providable: set[str] = set()
+    for sib in row_parents(ctx.group_graph, ctx.group_edges, succ):
+        if (
+            sib != gid
+            and ctx.facts[sib].derivation not in GROUPING_DERIVATIONS
+            # the host beside a group of its own rows: a column that
+            # group's grain fixes is read through it, not paired back
+            # onto it from the host (35056)
+            and not (sib == ctx.joined_rows and _groups_joined_rows(gid, ctx))
+        ):
+            sibling_providable |= ctx.io.capability.get(sib, set())
+    return sibling_providable
+
+
+def _grain_axis_mate_outputs(
+    fact: GroupFacts, cap_gid: set[str], outs: set[str], demand: "Demand"
+) -> None:
+    """A grouping group whose grain component is a STATEMENT-scoped join
+    axis it cannot produce still owns that axis through its OWN side's
+    member of the relation (`subset join fut.period + 53 = agg.period`
+    canonicalizes the axis to `agg.period`, but the fut side's column IS
+    the derived key). Advertise the member it can produce, or the group
+    renders as a grainless global aggregate the FINAL merge can only
+    cross-join. A global-merge pseudonym twin licenses the same
+    substitution (an unbound `merge` key whose only physical column is
+    its rowset rename)."""
+    for missing in fact.grain - cap_gid:
+        mates = set(demand.scoped_axis_mates.get(missing, frozenset()))
+        mates |= demand.pseudonym_mates.get(missing, frozenset())
+        for mate in sorted(mates):
+            if mate in cap_gid:
+                outs.add(mate)
+                break
+
+
+def _group_reads(
+    gid: str, fact: GroupFacts, outs: set[str], ctx: _InputPass
+) -> set[str]:
+    """What `gid` reads from its parents to compute `outs` and its atoms."""
+    demand = ctx.demand
+    attrs = ctx.attrs
+    lineage_parents = demand.lineage_parents
+    is_grouping = fact.derivation in GROUPING_DERIVATIONS
     # A primary member a hosted atom references is computed here for the
     # WHERE even when nothing downstream demands it (`where all_amt > 0`
     # over a union that selects only `all_k`), so it demands its inputs of
@@ -2181,7 +2246,7 @@ def _group_inputs(gid: str, ctx: _InputPass) -> None:
         for arg in atom.row_arguments:
             if arg.address not in fact.primary:
                 ins.add(arg.address)
-    io.inputs[gid] = ins
+    return ins
 
 
 @dataclass(frozen=True)
@@ -2289,6 +2354,323 @@ def _write_concept_sets(attrs: dict[str, GroupAttrs], sets: ConceptSets) -> None
         attrs[gid].input_concepts = tuple(sorted(sets.inputs[gid]))
 
 
+def _all_primary_members(attrs: dict[str, GroupAttrs]) -> set[str]:
+    return {
+        member
+        for gid, a in attrs.items()
+        if gid != FINAL_NODE_ID
+        for member in a.primary_members
+    }
+
+
+def _mandatory_alias_addresses(
+    demand: Demand, all_primary_members: set[str]
+) -> set[str]:
+    """A struct field demanded as the canonical key (`local.a`) is produced
+    under its derivable pseudonym (`unnest_array.a`); the FINAL demand
+    intersect must match those aliases so the producing group keeps the field
+    as an output. Gate strictly on the canonical key having NO group of its
+    own, i.e. it is only reachable through the pseudonym. A plain alias
+    (`channel_out <- channel_label`) IS a group primary, so it keeps its own
+    projection and must not be matched against its alias's group."""
+    mandatory_alias_addresses = set(demand.output_addresses)
+    for c in demand.mandatory_list:
+        if c.address not in all_primary_members:
+            mandatory_alias_addresses.update(c.pseudonyms)
+    return mandatory_alias_addresses
+
+
+def _stated_facts(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    buckets: dict[str, GroupBucket],
+    demand: Demand,
+    stated: ConceptSets,
+) -> tuple[dict[str, GroupFacts], frozenset[str]]:
+    """The groups' facts with every grain correction applied, and the keys a
+    region domain's rows join back on at FINAL."""
+    environment = demand.environment
+    facts = _build_group_facts(
+        group_graph,
+        attrs,
+        demand.concept_graph,
+        demand.concept_edges,
+        demand.concept_attrs,
+        buckets,
+    )
+    _apply_grouping_parent_grain_overrides(
+        group_graph, group_edges, facts, demand.lineage_parents
+    )
+    _widen_window_grain_to_grouping_parent(group_graph, group_edges, facts, environment)
+    # what a region domain's rows join back on, at FINAL
+    region_join_keys: frozenset[str] = frozenset().union(
+        *(a.extent_spans for a in attrs.values())
+    )
+    _anchor_scalars_to_dim_peel_key(
+        group_graph, group_edges, facts, attrs, region_join_keys
+    )
+    _widen_mixed_scalar_basic_to_final_spine(
+        group_graph,
+        group_edges,
+        facts,
+        attrs,
+        demand.mandatory_list,
+        environment,
+        stated,
+        demand.relation_edge_members,
+    )
+    return facts, region_join_keys
+
+
+def _pin_anchors(
+    buckets: dict[str, GroupBucket], concept_attrs: dict[str, ConceptAttrs]
+) -> dict[str, frozenset[str]]:
+    return {
+        gid: frozenset().union(
+            *(
+                concept_attrs[nid].grain_pin_anchors
+                for nid in bucket.primary_node_ids
+                if nid in concept_attrs
+            )
+        )
+        for gid, bucket in buckets.items()
+    }
+
+
+@dataclass(frozen=True)
+class _RegionDomains:
+    gids: set[str]
+    readers: set[str]
+    solid: set[str]
+    members: dict[str, set[str]]
+    carried: dict[str, set[str]]
+
+
+def _region_domains(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    region_join_keys: frozenset[str],
+) -> _RegionDomains:
+    # what a region domain carries: a solid ROOT beside it does not emit those
+    # to a consumer that reads the domain (FINAL, an aggregate over the
+    # region), or the scan joins the dimension for a column it never uses
+    domain_gids = {gid for gid, a in attrs.items() if a.extent_spans}
+    # a group that reads no domain holds the solid rows only
+    domain_readers = domain_gids.union(
+        *(nx.descendants(group_graph, d) for d in domain_gids)
+    )
+    solid = {g for g in attrs if domain_gids and g not in domain_readers}
+    domain_members = {
+        gid: {m for m in attrs[gid].primary_members if m not in region_join_keys}
+        for gid in domain_gids
+    }
+    domain_carried: dict[str, set[str]] = {}
+    for gid, members in domain_members.items():
+        domain_carried.setdefault(attrs[gid].label, set()).update(members)
+    return _RegionDomains(
+        gids=domain_gids,
+        readers=domain_readers,
+        solid=solid,
+        members=domain_members,
+        carried=domain_carried,
+    )
+
+
+@dataclass(frozen=True)
+class _CapabilityPass:
+    """What the forward pass reads to state which columns each group can
+    preserve (`io.capability`)."""
+
+    demand: Demand
+    group_graph: nx.DiGraph
+    group_edges: EdgeMap
+    attrs: dict[str, GroupAttrs]
+    facts: dict[str, GroupFacts]
+    io: GroupIOPlan
+    pin_anchors: dict[str, frozenset[str]]
+    domain_readers: set[str]
+    region_join_keys: frozenset[str]
+    # Non-ROWSET members of authored statement relations that NO group hosts:
+    # the axis vocabulary a fresh scan may advertise (`_root_capability`).
+    scan_advertisable_members: list[str]
+
+
+def _forward_capability(topo: list[str], cp: _CapabilityPass) -> None:
+    for gid in topo:
+        if gid == FINAL_NODE_ID:
+            continue
+        cp.io.capability[gid] = _group_capability(gid, cp)
+
+
+def _group_capability(gid: str, cp: _CapabilityPass) -> set[str]:
+    fact = cp.facts[gid]
+    if fact.derivation == Derivation.ROOT:
+        return _root_capability(gid, fact, cp)
+    # a recursive walk emits its own value and the edge it walks, nothing
+    # it could pass through (`gen_recursive`)
+    if fact.derivation == Derivation.RECURSIVE:
+        lineage_parents = cp.demand.lineage_parents
+        return set(fact.primary).union(
+            *(lineage_parents.get(addr, set()) for addr in fact.primary)
+        )
+    return _preserved_capability(gid, fact, cp)
+
+
+def _root_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> set[str]:
+    environment = cp.demand.environment
+    source_grain_of = cp.demand.source_grain
+    cap: set[str] = set(fact.primary)
+    for addr in list(cap):
+        cap.update(source_grain_of.get(addr, frozenset()))
+    # A fresh scan can re-source an authored scoped-join axis member
+    # its columns FD-determine (`billing_customer.sk` determines the
+    # unique `billing_customer.id` a `subset join cust.cid = ...id`
+    # names). Advertise it so the demand rules can elect the axis for
+    # the merge; without it the address intersection fails and the
+    # FINAL merge loses the authored join key. Rowset handles are
+    # excluded: a scan that absorbs one would drop the rowset's
+    # internal filter.
+    for member in cp.scan_advertisable_members:
+        if member not in cap and strict_fd_determines(environment, cap, member):
+            cap.add(member)
+    # a dim peel's keys identify its rows, the axis it joins back on;
+    # a region's span rides the scan as the axis the region's rows do
+    cap |= cp.attrs[gid].dim_keys
+    cap |= set(cp.attrs[gid].carried_spans)
+    return cap
+
+
+def _grain_mates(fact: GroupFacts, demand: Demand) -> set[str]:
+    """A grouping group's grain component that is a STATEMENT-scoped join axis
+    is equally expressed by any other member of that relation; the members
+    ARE the same value, each rendered on its own side. So a mate a parent
+    supplies is preservable even though it isn't the group's own grain key.
+    A global-merge pseudonym twin is the same story without a statement
+    relation: `merge stages.stage into step` makes the two one value, so a
+    group at grain {step} preserves a parent-supplied `stages.stage`."""
+    grain_mates: set[str] = set()
+    if fact.derivation in GROUPING_DERIVATIONS:
+        for component in fact.grain:
+            grain_mates |= demand.scoped_axis_mates.get(component, frozenset())
+            grain_mates |= demand.pseudonym_mates.get(component, frozenset())
+    return grain_mates
+
+
+def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> set[str]:
+    demand = cp.demand
+    environment = demand.environment
+    cap: set[str] = set(fact.primary)
+    grain_mates = _grain_mates(fact, demand)
+    # a region's span riding HIDDEN on a solid fact scan (one of a ROOT's
+    # `carried_spans`, `region_join_keys`) has no concept attributes of
+    # its own, so the FD rule below cannot see that the fact binds it at
+    # its grain; a pointwise child of that scan carries it, as the axis
+    # every FINAL feeder pairs the region's rows on
+    pointwise = fact.derivation not in GROUPING_DERIVATIONS
+    for pgid in cp.group_graph.predecessors(gid):
+        # a set feeds no rows: nothing is preserved through it
+        if (
+            pgid == FINAL_NODE_ID
+            or edge_kind(cp.group_edges, pgid, gid) == EdgeKind.EXISTENCE
+        ):
+            continue
+        hidden_spans = (
+            set(cp.attrs[pgid].carried_spans)
+            if pointwise and cp.facts[pgid].derivation == Derivation.ROOT
+            else frozenset()
+        )
+        for addr in cp.io.capability.get(pgid, set()):
+            if _solid_aggregate_over_region_group(
+                gid, pgid, addr, fact, cp.domain_readers, environment
+            ):
+                continue
+            if (
+                addr in grain_mates
+                or addr in hidden_spans
+                # a pinned value is evaluated on its anchors' rows
+                or addr in cp.pin_anchors.get(gid, frozenset())
+                or fact.behavior.can_preserve(
+                    demand.concept_graph,
+                    demand.concept_edges,
+                    demand.concept_attrs,
+                    fact.native_grain,
+                    addr,
+                )
+                or _model_fd_preserves(
+                    fact,
+                    addr,
+                    demand.concept_attrs,
+                    cp.region_join_keys,
+                    environment,
+                )
+            ):
+                cap.add(addr)
+    return cap
+
+
+def _final_condition_args(
+    attrs: dict[str, GroupAttrs], mandatory_addresses: frozenset[str]
+) -> set[str]:
+    final_condition_args: set[str] = set()
+    for atom in attrs[FINAL_NODE_ID].condition_atoms:
+        final_condition_args |= {a.address for a in atom.row_arguments}
+    final_condition_args -= mandatory_addresses
+    return final_condition_args
+
+
+def _final_gate_grains(
+    group_graph: nx.DiGraph,
+    facts: dict[str, GroupFacts],
+    final_condition_args: set[str],
+) -> frozenset[str]:
+    """The grains of the aggregates a FINAL atom reads: a region domain pairs
+    with them there on what it carries (`count(order_id) by city`)."""
+    return frozenset().union(
+        *(
+            facts[p].grain
+            for p in group_graph.predecessors(FINAL_NODE_ID)
+            if facts[p].derivation in GROUPING_DERIVATIONS
+            and facts[p].primary & final_condition_args
+        )
+    )
+
+
+def _primary_to_gid(facts: dict[str, GroupFacts]) -> dict[str, str]:
+    primary_to_gid: dict[str, str] = {}
+    for gid, fact in facts.items():
+        if gid == FINAL_NODE_ID:
+            continue
+        for addr in fact.primary:
+            primary_to_gid.setdefault(addr, gid)
+    return primary_to_gid
+
+
+def _existence_demand(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    facts: dict[str, GroupFacts],
+) -> dict[str, set[str]]:
+    """What each group must expose for an existence check another group's
+    condition (or an EXISTENCE edge) reads off it."""
+    primary_to_gid = _primary_to_gid(facts)
+    existence_demand: dict[str, set[str]] = {gid: set() for gid in group_graph.nodes}
+    for gid in group_graph.nodes:
+        if gid == FINAL_NODE_ID:
+            continue
+        for atom in attrs[gid].condition_atoms:
+            for arg_group in atom.existence_arguments or ():
+                for arg in arg_group:
+                    source_gid = primary_to_gid.get(arg.address)
+                    if source_gid is None or source_gid == gid:
+                        continue
+                    existence_demand[source_gid].add(arg.address)
+    for src_gid, _ in edges_of_kind(group_edges, EdgeKind.EXISTENCE):
+        existence_demand[src_gid].update(attrs[src_gid].primary_members)
+    return existence_demand
+
+
 def _concept_sets(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -2307,241 +2689,61 @@ def _concept_sets(
     `stated` is the statement a previous pass made, read where a group's
     columns are asked for (the FINAL spine)."""
     stated = stated or ConceptSets()
-    concept_graph = demand.concept_graph
-    concept_edges = demand.concept_edges
-    concept_attrs = demand.concept_attrs
-    mandatory_list = demand.mandatory_list
-    environment = demand.environment
-    scoped_axis_mates = demand.scoped_axis_mates
-    relation_edge_members = demand.relation_edge_members
     mandatory_addresses = demand.output_addresses
-    # A struct field demanded as the canonical key (`local.a`) is produced under
-    # its derivable pseudonym (`unnest_array.a`); the FINAL demand intersect must
-    # match those aliases so the producing group keeps the field as an output.
-    # Gate strictly on the canonical key having NO group of its own, i.e. it is
-    # only reachable through the pseudonym. A plain alias (`channel_out <-
-    # channel_label`) IS a group primary, so it keeps its own projection and must
-    # not be matched against its alias's group.
-    all_primary_members = {
-        member
-        for gid, a in attrs.items()
-        if gid != FINAL_NODE_ID
-        for member in a.primary_members
-    }
-    mandatory_alias_addresses = set(mandatory_addresses)
-    for c in mandatory_list:
-        if c.address not in all_primary_members:
-            mandatory_alias_addresses.update(c.pseudonyms)
-    lineage_parents = demand.lineage_parents
-    source_grain_of = demand.source_grain
-    facts = _build_group_facts(
-        group_graph, attrs, concept_graph, concept_edges, concept_attrs, buckets
-    )
-    _apply_grouping_parent_grain_overrides(
-        group_graph, group_edges, facts, lineage_parents
-    )
-    _widen_window_grain_to_grouping_parent(group_graph, group_edges, facts, environment)
-    # what a region domain's rows join back on, at FINAL
-    region_join_keys: frozenset[str] = frozenset().union(
-        *(a.extent_spans for a in attrs.values())
-    )
-    _anchor_scalars_to_dim_peel_key(
-        group_graph, group_edges, facts, attrs, region_join_keys
-    )
-    _widen_mixed_scalar_basic_to_final_spine(
-        group_graph,
-        group_edges,
-        facts,
-        attrs,
-        mandatory_list,
-        environment,
-        stated,
-        relation_edge_members,
+    all_primary_members = _all_primary_members(attrs)
+    mandatory_alias_addresses = _mandatory_alias_addresses(demand, all_primary_members)
+    facts, region_join_keys = _stated_facts(
+        group_graph, group_edges, attrs, buckets, demand, stated
     )
     topo = _topological_dependency_order(group_graph, group_edges)
     if topo is None:
         return ConceptSets()
-    pin_anchors = {
-        gid: frozenset().union(
-            *(
-                concept_attrs[nid].grain_pin_anchors
-                for nid in bucket.primary_node_ids
-                if nid in concept_attrs
-            )
-        )
-        for gid, bucket in buckets.items()
-    }
-
-    pseudonym_mates = demand.pseudonym_mates
-
+    pin_anchors = _pin_anchors(buckets, demand.concept_attrs)
     io = GroupIOPlan.for_groups(group_graph)
-    # what a region domain carries: a solid ROOT beside it does not emit those
-    # to a consumer that reads the domain (FINAL, an aggregate over the
-    # region), or the scan joins the dimension for a column it never uses
-    domain_gids = {gid for gid, a in attrs.items() if a.extent_spans}
-    # a group that reads no domain holds the solid rows only
-    domain_readers = domain_gids.union(
-        *(nx.descendants(group_graph, d) for d in domain_gids)
-    )
-    solid = {g for g in attrs if domain_gids and g not in domain_readers}
-    domain_members = {
-        gid: {m for m in attrs[gid].primary_members if m not in region_join_keys}
-        for gid in domain_gids
-    }
-    domain_carried: dict[str, set[str]] = {}
-    for gid, members in domain_members.items():
-        domain_carried.setdefault(attrs[gid].label, set()).update(members)
-    # Non-ROWSET members of authored statement relations that NO group hosts:
-    # the axis vocabulary a fresh scan may advertise below. A member some group
-    # already carries as a primary needs no re-sourcing, and advertising it
-    # there only widens the scan and the merge keys with equalities the fact
-    # grain already determines.
+    domains = _region_domains(group_graph, attrs, region_join_keys)
+    # A member some group already carries as a primary needs no re-sourcing,
+    # and advertising it there only widens the scan and the merge keys with
+    # equalities the fact grain already determines.
     scan_advertisable_members = [
         m for m in demand.scan_relation_members if m not in all_primary_members
     ]
-    for gid in topo:
-        if gid == FINAL_NODE_ID:
-            continue
-        fact = facts[gid]
-        cap: set[str] = set(fact.primary)
-        if fact.derivation == Derivation.ROOT:
-            for addr in list(cap):
-                cap.update(source_grain_of.get(addr, frozenset()))
-            # A fresh scan can re-source an authored scoped-join axis member
-            # its columns FD-determine (`billing_customer.sk` determines the
-            # unique `billing_customer.id` a `subset join cust.cid = ...id`
-            # names). Advertise it so the demand rules can elect the axis for
-            # the merge; without it the address intersection fails and the
-            # FINAL merge loses the authored join key. Rowset handles are
-            # excluded: a scan that absorbs one would drop the rowset's
-            # internal filter.
-            for member in scan_advertisable_members:
-                if member not in cap and strict_fd_determines(environment, cap, member):
-                    cap.add(member)
-            # a dim peel's keys identify its rows, the axis it joins back on;
-            # a region's span rides the scan as the axis the region's rows do
-            cap |= attrs[gid].dim_keys
-            cap |= set(attrs[gid].carried_spans)
-            io.capability[gid] = cap
-            continue
-        # a recursive walk emits its own value and the edge it walks, nothing
-        # it could pass through (`gen_recursive`)
-        if fact.derivation == Derivation.RECURSIVE:
-            io.capability[gid] = cap.union(
-                *(lineage_parents.get(addr, set()) for addr in fact.primary)
-            )
-            continue
-        # A grouping group's grain component that is a STATEMENT-scoped join axis
-        # is equally expressed by any other member of that relation; the members
-        # ARE the same value, each rendered on its own side. So a mate a parent
-        # supplies is preservable even though it isn't the group's own grain key.
-        # A global-merge pseudonym twin is the same story without a statement
-        # relation: `merge stages.stage into step` makes the two one value, so a
-        # group at grain {step} preserves a parent-supplied `stages.stage`.
-        grain_mates: set[str] = set()
-        if fact.derivation in GROUPING_DERIVATIONS:
-            for component in fact.grain:
-                grain_mates |= scoped_axis_mates.get(component, frozenset())
-                grain_mates |= pseudonym_mates.get(component, frozenset())
-        # a region's span riding HIDDEN on a solid fact scan (one of a ROOT's
-        # `carried_spans`, `region_join_keys`) has no concept attributes of
-        # its own, so the FD rule below cannot see that the fact binds it at
-        # its grain; a pointwise child of that scan carries it, as the axis
-        # every FINAL feeder pairs the region's rows on
-        pointwise = fact.derivation not in GROUPING_DERIVATIONS
-        for pgid in group_graph.predecessors(gid):
-            # a set feeds no rows: nothing is preserved through it
-            if (
-                pgid == FINAL_NODE_ID
-                or edge_kind(group_edges, pgid, gid) == EdgeKind.EXISTENCE
-            ):
-                continue
-            hidden_spans = (
-                set(attrs[pgid].carried_spans)
-                if pointwise and facts[pgid].derivation == Derivation.ROOT
-                else frozenset()
-            )
-            for addr in io.capability.get(pgid, set()):
-                if _solid_aggregate_over_region_group(
-                    gid, pgid, addr, fact, domain_readers, environment
-                ):
-                    continue
-                if (
-                    addr in grain_mates
-                    or addr in hidden_spans
-                    # a pinned value is evaluated on its anchors' rows
-                    or addr in pin_anchors.get(gid, frozenset())
-                    or fact.behavior.can_preserve(
-                        concept_graph,
-                        concept_edges,
-                        concept_attrs,
-                        fact.native_grain,
-                        addr,
-                    )
-                    or _model_fd_preserves(
-                        fact, addr, concept_attrs, region_join_keys, environment
-                    )
-                ):
-                    cap.add(addr)
-        io.capability[gid] = cap
-
-    lineage_sub = lineage_subgraph(group_graph, group_edges)
-
-    final_condition_args: set[str] = set()
-    for atom in attrs[FINAL_NODE_ID].condition_atoms:
-        final_condition_args |= {a.address for a in atom.row_arguments}
-    final_condition_args -= mandatory_addresses
-    io.outputs[FINAL_NODE_ID] = set(mandatory_addresses)
-    io.inputs[FINAL_NODE_ID] = set(mandatory_addresses) | final_condition_args
-    # the grains of the aggregates a FINAL atom reads: a region domain pairs
-    # with them there on what it carries (`count(order_id) by city`)
-    final_gate_grains: frozenset[str] = frozenset().union(
-        *(
-            facts[p].grain
-            for p in group_graph.predecessors(FINAL_NODE_ID)
-            if facts[p].derivation in GROUPING_DERIVATIONS
-            and facts[p].primary & final_condition_args
-        )
+    _forward_capability(
+        topo,
+        _CapabilityPass(
+            demand=demand,
+            group_graph=group_graph,
+            group_edges=group_edges,
+            attrs=attrs,
+            facts=facts,
+            io=io,
+            pin_anchors=pin_anchors,
+            domain_readers=domains.readers,
+            region_join_keys=region_join_keys,
+            scan_advertisable_members=scan_advertisable_members,
+        ),
     )
 
-    primary_to_gid: dict[str, str] = {}
-    for gid, fact in facts.items():
-        if gid == FINAL_NODE_ID:
-            continue
-        for addr in fact.primary:
-            primary_to_gid.setdefault(addr, gid)
-
-    existence_demand: dict[str, set[str]] = {gid: set() for gid in group_graph.nodes}
-    for gid in group_graph.nodes:
-        if gid == FINAL_NODE_ID:
-            continue
-        for atom in attrs[gid].condition_atoms:
-            for arg_group in atom.existence_arguments or ():
-                for arg in arg_group:
-                    source_gid = primary_to_gid.get(arg.address)
-                    if source_gid is None or source_gid == gid:
-                        continue
-                    existence_demand[source_gid].add(arg.address)
-    for src_gid, _ in edges_of_kind(group_edges, EdgeKind.EXISTENCE):
-        existence_demand[src_gid].update(attrs[src_gid].primary_members)
-
+    lineage_sub = lineage_subgraph(group_graph, group_edges)
+    final_condition_args = _final_condition_args(attrs, mandatory_addresses)
+    io.outputs[FINAL_NODE_ID] = set(mandatory_addresses)
+    io.inputs[FINAL_NODE_ID] = set(mandatory_addresses) | final_condition_args
     ctx = _InputPass(
         demand=demand,
         attrs=attrs,
-        domain_carried=domain_carried,
-        domain_gids=domain_gids,
-        domain_members=domain_members,
-        existence_demand=existence_demand,
+        domain_carried=domains.carried,
+        domain_gids=domains.gids,
+        domain_members=domains.members,
+        existence_demand=_existence_demand(group_graph, group_edges, attrs, facts),
         facts=facts,
         final_condition_args=final_condition_args,
-        final_gate_grains=final_gate_grains,
+        final_gate_grains=_final_gate_grains(group_graph, facts, final_condition_args),
         group_edges=group_edges,
         group_graph=group_graph,
         io=io,
         lineage_sub=lineage_sub,
         mandatory_alias_addresses=mandatory_alias_addresses,
         region_join_keys=region_join_keys,
-        solid=solid,
+        solid=domains.solid,
         pin_anchors=pin_anchors,
         joined_rows=joined_rows_group(attrs),
     )

@@ -723,15 +723,15 @@ def _merge_condition_routing(
     return None, None, None
 
 
-def gen_select_merge_node(
-    all_concepts: list[BuildConcept],
-    g: ReferenceGraph,
-    environment: BuildEnvironment,
-    depth: int,
-    accept_partial: bool = False,
-    conditions: BuildWhereClause | None = None,
-    outputs: list[BuildConcept] | None = None,
-) -> StrategyNode | None:
+class _RequestSplit(NamedTuple):
+    normals: list[BuildConcept]
+    abstract_props: list[BuildConcept]
+    constants: list[BuildConcept]
+
+
+def _split_request(
+    all_concepts: list[BuildConcept], environment: BuildEnvironment
+) -> _RequestSplit:
     abstract_props = [
         c
         for c in all_concepts
@@ -743,96 +743,141 @@ def gen_select_merge_node(
     constants = [c for c in all_concepts if c.derivation == Derivation.CONSTANT]
     excluded = {c.address for c in abstract_props} | {c.address for c in constants}
     normals = [c for c in all_concepts if c.address not in excluded]
-    logger.info(
-        f"{padding(depth)}{LOGGER_PREFIX} generating select merge node for normals: {normals}, abstract_props: {abstract_props}, constants: {constants}, conditions: {conditions}"
-    )
+    return _RequestSplit(normals, abstract_props, constants)
+
+
+def _is_bare_coalescing_axis(
+    split: _RequestSplit, environment: BuildEnvironment
+) -> bool:
     # A request that is EXACTLY a coalescing (`full`/`union`) axis is a query
     # about the unified domain; datasource scoring here would project one
     # member's table as the axis. Decline it so the discovery loop's ROOT
     # dispatch assembles every member side (gen_coalescing_axis_node) and
     # applies conditions post-merge. Any other output in the request means
     # the author is querying a side; those stay on this path.
-    if (
-        len(normals) == 1
-        and not abstract_props
-        and not constants
-        and normals[0].derivation == Derivation.ROOT
-        and coalescing_axis_group(normals[0].address, environment) is not None
-    ):
+    return (
+        len(split.normals) == 1
+        and not split.abstract_props
+        and not split.constants
+        and split.normals[0].derivation == Derivation.ROOT
+        and coalescing_axis_group(split.normals[0].address, environment) is not None
+    )
+
+
+def _abstract_only_node(
+    abstract_props: list[BuildConcept],
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool,
+    conditions: BuildWhereClause | None,
+) -> StrategyNode | None:
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} only abstract-grain property inputs ({abstract_props}), sourcing each independently"
+    )
+    abstract_searches = [
+        _source_concepts_via_graph(
+            [p], g, environment, depth + 1, accept_partial, conditions
+        )
+        for p in abstract_props
+    ]
+    abstract_nodes = [n for search in abstract_searches for n in search.nodes]
+    if len(abstract_nodes) < len(abstract_props):
         logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} bare coalescing axis request;"
-            " declining direct select so the loop assembles all member sides"
+            f"{padding(depth)}{LOGGER_PREFIX} not all abstract properties could be sourced, cannot generate select node."
         )
         return None
-    only_abstract = not normals and not constants and abstract_props
-    only_constant = not normals and not abstract_props and constants
-    if only_abstract:
-        logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} only abstract-grain property inputs ({abstract_props}), sourcing each independently"
-        )
-        abstract_searches = [
-            _source_concepts_via_graph(
-                [p], g, environment, depth + 1, accept_partial, conditions
-            )
-            for p in abstract_props
-        ]
-        abstract_nodes = [n for search in abstract_searches for n in search.nodes]
-        if len(abstract_nodes) < len(abstract_props):
+    if not abstract_nodes:
+        return None
+    if len(abstract_nodes) == 1:
+        return abstract_nodes[0]
+    return MergeNode(
+        output_concepts=abstract_props,
+        input_concepts=abstract_props,
+        environment=environment,
+        depth=depth,
+        parents=abstract_nodes,
+        preexisting_conditions=None,
+        planned_pairs=_joint_plan(abstract_searches),
+    )
+
+
+def _constant_only_node(
+    constants: list[BuildConcept],
+    environment: BuildEnvironment,
+    depth: int,
+    conditions: BuildWhereClause | None,
+) -> StrategyNode | None:
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} only constant inputs to discovery ({constants}), returning constant node directly"
+    )
+    for x in constants:
+        logger.info(f"{padding(depth)}{LOGGER_PREFIX} {x} {x.lineage} {x.derivation}")
+    if conditions:
+        if not all(
+            x.derivation == Derivation.CONSTANT for x in conditions.row_arguments
+        ):
             logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} not all abstract properties could be sourced, cannot generate select node."
+                f"{padding(depth)}{LOGGER_PREFIX} conditions being passed in to constant node {conditions}, but not all concepts are constants, cannot generate select node."
             )
             return None
-        if not abstract_nodes:
-            return None
-        if len(abstract_nodes) == 1:
-            return abstract_nodes[0]
-        return MergeNode(
-            output_concepts=abstract_props,
-            input_concepts=abstract_props,
-            environment=environment,
-            depth=depth,
-            parents=abstract_nodes,
-            preexisting_conditions=None,
-            planned_pairs=_joint_plan(abstract_searches),
-        )
+        else:
+            constants += conditions.row_arguments
 
-    elif only_constant:
-        logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} only constant inputs to discovery ({constants}), returning constant node directly"
-        )
-        for x in constants:
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} {x} {x.lineage} {x.derivation}"
-            )
-        if conditions:
-            if not all(
-                x.derivation == Derivation.CONSTANT for x in conditions.row_arguments
-            ):
-                logger.info(
-                    f"{padding(depth)}{LOGGER_PREFIX} conditions being passed in to constant node {conditions}, but not all concepts are constants, cannot generate select node."
-                )
-                return None
-            else:
-                constants += conditions.row_arguments
+    return ConstantNode(
+        output_concepts=constants,
+        input_concepts=[],
+        environment=environment,
+        parents=[],
+        depth=depth,
+        partial_concepts=[],
+        force_group=False,
+        conditions=conditions.conditional if conditions else None,
+    )
 
-        return ConstantNode(
-            output_concepts=constants,
-            input_concepts=[],
-            environment=environment,
-            parents=[],
-            depth=depth,
-            partial_concepts=[],
-            force_group=False,
-            conditions=conditions.conditional if conditions else None,
+
+def _normal_scans(
+    all_concepts: list[BuildConcept],
+    split: _RequestSplit,
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool,
+    conditions: BuildWhereClause | None,
+) -> SourcedScans | None:
+    """The covering scans for the request's normal concepts, retrying with
+    condition inputs and then covered conditions; None when none covers."""
+    normals, abstract_props = split.normals, split.abstract_props
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} searching for root source graph for concepts {[c.address for c in all_concepts]} and conditions {conditions}"
+    )
+    found = _source_concepts_via_graph(
+        normals,
+        g,
+        environment,
+        depth,
+        accept_partial,
+        conditions,
+        scalars=abstract_props,
+    )
+    if (
+        not found.nodes
+        and conditions
+        and _conditions_can_be_sourced_by_components(conditions, g.scope.datasources)
+    ):
+        augmented = unique(
+            normals
+            + _condition_source_concepts(
+                decompose_condition(conditions.conditional), environment
+            ),
+            "address",
         )
-    searches: list[SourcedScans] = []
-    found = NO_SCANS
-    if normals:
         logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} searching for root source graph for concepts {[c.address for c in all_concepts]} and conditions {conditions}"
+            f"{padding(depth)}{LOGGER_PREFIX} retrying source graph with "
+            "condition inputs; WHERE atoms are covered by component sources."
         )
         found = _source_concepts_via_graph(
-            normals,
+            augmented,
             g,
             environment,
             depth,
@@ -840,59 +885,54 @@ def gen_select_merge_node(
             conditions,
             scalars=abstract_props,
         )
-        if (
-            not found.nodes
-            and conditions
-            and _conditions_can_be_sourced_by_components(
-                conditions, g.scope.datasources
-            )
-        ):
-            augmented = unique(
-                normals
-                + _condition_source_concepts(
-                    decompose_condition(conditions.conditional), environment
-                ),
-                "address",
-            )
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} retrying source graph with "
-                "condition inputs; WHERE atoms are covered by component sources."
-            )
+    if not found.nodes and conditions:
+        # Retry pruning with only the condition atoms implied by some
+        # datasource's non_partial_for; the owning partial datasource is
+        # guaranteed to apply them, so foreign datasources survive via the
+        # intersection check. The full conditions still go through as
+        # filter_conditions so per-datasource WHERE clauses are preserved.
+        covered = covered_conditions(conditions, g.scope.datasources)
+        if covered:
             found = _source_concepts_via_graph(
-                augmented,
+                normals,
                 g,
                 environment,
                 depth,
                 accept_partial,
-                conditions,
+                covered,
+                allow_intersection=True,
+                filter_conditions=conditions,
                 scalars=abstract_props,
             )
-        if not found.nodes and conditions:
-            # Retry pruning with only the condition atoms implied by some
-            # datasource's non_partial_for; the owning partial datasource is
-            # guaranteed to apply them, so foreign datasources survive via the
-            # intersection check. The full conditions still go through as
-            # filter_conditions so per-datasource WHERE clauses are preserved.
-            covered = covered_conditions(conditions, g.scope.datasources)
-            if covered:
-                found = _source_concepts_via_graph(
-                    normals,
-                    g,
-                    environment,
-                    depth,
-                    accept_partial,
-                    covered,
-                    allow_intersection=True,
-                    filter_conditions=conditions,
-                    scalars=abstract_props,
-                )
-        if not found.nodes:
-            logger.info(f"{padding(depth)}{LOGGER_PREFIX} no covering graph found.")
-            return None
-        searches.append(found)
+    if not found.nodes:
+        logger.info(f"{padding(depth)}{LOGGER_PREFIX} no covering graph found.")
+        return None
+    return found
 
+
+def _root_searches(
+    all_concepts: list[BuildConcept],
+    split: _RequestSplit,
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool,
+    conditions: BuildWhereClause | None,
+) -> list[SourcedScans] | None:
+    """The normals' scans, then one per abstract property they do not carry;
+    None when any of them cannot be sourced."""
+    searches: list[SourcedScans] = []
+    found = NO_SCANS
+    if split.normals:
+        normal = _normal_scans(
+            all_concepts, split, g, environment, depth, accept_partial, conditions
+        )
+        if normal is None:
+            return None
+        found = normal
+        searches.append(found)
     carried = {c.address for node in found.nodes for c in node.output_concepts}
-    for p in abstract_props:
+    for p in split.abstract_props:
         if p.address in carried:
             continue
         abstract = _source_concepts_via_graph(
@@ -904,15 +944,19 @@ def gen_select_merge_node(
             )
             return None
         searches.append(abstract)
-    parents = [node for search in searches for node in search.nodes]
+    return searches
 
+
+def _lone_scan_leaves_absence(
+    parents: list[StrategyNode], conditions: BuildWhereClause | None
+) -> bool:
     # a lone scan that routed an absence atom off its rows (`status is null`
     # on a scan bound `~`, a merge-level test: `absence_atoms`) was not
     # extended here, so nothing above re-applies it; the merge over it
     # carries the remainder as the multi-parent path does. A tautology the
     # scan dropped, or an atom over what it does not hold, is not that.
     scan = _lone_scan(parents[0]) if len(parents) == 1 else None
-    unapplied = (
+    return (
         conditions is not None
         and scan is not None
         and scan.datasource is not None
@@ -920,79 +964,163 @@ def gen_select_merge_node(
         is not None
         and bool(absence_atoms(scan.datasource, remaining))
     )
-    if len(parents) == 1 and not constants and not unapplied:
-        candidate: StrategyNode = parents[0]
-    else:
-        logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} Multiple parent DS nodes resolved - {[type(x) for x in parents]}, wrapping in merge"
-        )
 
-        preexisting_conditions, merge_conditions, force_join_type = (
-            _merge_condition_routing(parents, all_concepts, conditions)
-        )
 
-        # The joined rows sit at the parents' finer grain; roll up rollable
-        # aggregates up to the target (force_group + rollup_concepts make the
-        # renderer emit SUM and GROUP BY at the merge level).
-        # The WHERE applies before the regroup, so columns only it reads are
-        # no group keys.
-        rollup_targets = outputs or all_concepts
-        rollup_at_merge = merge_rollup_concepts(
+def _merge_grouping(
+    parents: list[StrategyNode],
+    normals: list[BuildConcept],
+    rollup_targets: list[BuildConcept],
+    environment: BuildEnvironment,
+) -> tuple[list[BuildConcept], bool | None, BuildGrain | None]:
+    """The aggregates the merge rolls up, whether it must regroup, and the
+    grain it regroups to."""
+    # The joined rows sit at the parents' finer grain; roll up rollable
+    # aggregates up to the target (force_group + rollup_concepts make the
+    # renderer emit SUM and GROUP BY at the merge level).
+    # The WHERE applies before the regroup, so columns only it reads are
+    # no group keys.
+    rollup_at_merge = merge_rollup_concepts(
+        (
             (
-                (
-                    parent_node.grain,
-                    frozenset(c.address for c in parent_node.output_concepts),
-                )
-                for parent_node in parents
-            ),
-            rollup_targets,
-            environment.concepts,
-        )
-        force_merge_group: bool | None = True if rollup_at_merge else None
-
-        # A parent whose group was deferred past this merge contributes its
-        # ungrouped, finer row grain. Left alone, the merge's grain defaults to
-        # that pregrain and the deferred normalization vanishes, so force the
-        # regroup back to the merge's own output grain.
-        merge_grain: BuildGrain | None = None
-        if any(p.group_deferred for p in parents):
-            merge_grain = BuildGrain.from_concepts(normals, environment=environment)
-            force_merge_group = True
-
-        candidate = MergeNode(
-            output_concepts=list(rollup_targets if rollup_at_merge else all_concepts),
-            input_concepts=normals
-            + abstract_props
-            + (list(merge_conditions.row_arguments) if merge_conditions else []),
-            environment=environment,
-            depth=depth,
-            parents=parents,
-            conditions=merge_conditions,
-            preexisting_conditions=preexisting_conditions,
-            force_join_type=force_join_type,
-            force_group=force_merge_group,
-            rollup_concepts=rollup_at_merge or None,
-            grain=merge_grain,
-            planned_pairs=_joint_plan(searches),
-        )
-
-    if conditions:
-        validate_targets = list(all_concepts)
-        completion_mandatory = unique(
-            validate_targets + list(conditions.row_arguments), "address"
-        )
-        complete, _, _, _ = validate_stack(
-            environment,
-            [candidate],
-            validate_targets,
-            completion_mandatory,
-            conditions=conditions,
-            accept_partial=accept_partial,
-        )
-        if complete != ValidationResult.COMPLETE:
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} candidate validation state was {complete}; returning None"
+                parent_node.grain,
+                frozenset(c.address for c in parent_node.output_concepts),
             )
-            return None
+            for parent_node in parents
+        ),
+        rollup_targets,
+        environment.concepts,
+    )
+    force_merge_group: bool | None = True if rollup_at_merge else None
 
+    # A parent whose group was deferred past this merge contributes its
+    # ungrouped, finer row grain. Left alone, the merge's grain defaults to
+    # that pregrain and the deferred normalization vanishes, so force the
+    # regroup back to the merge's own output grain.
+    merge_grain: BuildGrain | None = None
+    if any(p.group_deferred for p in parents):
+        merge_grain = BuildGrain.from_concepts(normals, environment=environment)
+        force_merge_group = True
+    return rollup_at_merge, force_merge_group, merge_grain
+
+
+def _merge_over_parents(
+    parents: list[StrategyNode],
+    searches: list[SourcedScans],
+    split: _RequestSplit,
+    all_concepts: list[BuildConcept],
+    outputs: list[BuildConcept] | None,
+    environment: BuildEnvironment,
+    depth: int,
+    conditions: BuildWhereClause | None,
+) -> MergeNode:
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} Multiple parent DS nodes resolved - {[type(x) for x in parents]}, wrapping in merge"
+    )
+    preexisting_conditions, merge_conditions, force_join_type = (
+        _merge_condition_routing(parents, all_concepts, conditions)
+    )
+    rollup_targets = outputs or all_concepts
+    rollup_at_merge, force_merge_group, merge_grain = _merge_grouping(
+        parents, split.normals, rollup_targets, environment
+    )
+    return MergeNode(
+        output_concepts=list(rollup_targets if rollup_at_merge else all_concepts),
+        input_concepts=split.normals
+        + split.abstract_props
+        + (list(merge_conditions.row_arguments) if merge_conditions else []),
+        environment=environment,
+        depth=depth,
+        parents=parents,
+        conditions=merge_conditions,
+        preexisting_conditions=preexisting_conditions,
+        force_join_type=force_join_type,
+        force_group=force_merge_group,
+        rollup_concepts=rollup_at_merge or None,
+        grain=merge_grain,
+        planned_pairs=_joint_plan(searches),
+    )
+
+
+def _candidate_validates(
+    candidate: StrategyNode,
+    all_concepts: list[BuildConcept],
+    conditions: BuildWhereClause,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool,
+) -> bool:
+    validate_targets = list(all_concepts)
+    completion_mandatory = unique(
+        validate_targets + list(conditions.row_arguments), "address"
+    )
+    complete, _, _, _ = validate_stack(
+        environment,
+        [candidate],
+        validate_targets,
+        completion_mandatory,
+        conditions=conditions,
+        accept_partial=accept_partial,
+    )
+    if complete != ValidationResult.COMPLETE:
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} candidate validation state was {complete}; returning None"
+        )
+        return False
+    return True
+
+
+def gen_select_merge_node(
+    all_concepts: list[BuildConcept],
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool = False,
+    conditions: BuildWhereClause | None = None,
+    outputs: list[BuildConcept] | None = None,
+) -> StrategyNode | None:
+    split = _split_request(all_concepts, environment)
+    normals, abstract_props, constants = split
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} generating select merge node for normals: {normals}, abstract_props: {abstract_props}, constants: {constants}, conditions: {conditions}"
+    )
+    if _is_bare_coalescing_axis(split, environment):
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} bare coalescing axis request;"
+            " declining direct select so the loop assembles all member sides"
+        )
+        return None
+    if not normals and not constants and abstract_props:
+        return _abstract_only_node(
+            abstract_props, g, environment, depth, accept_partial, conditions
+        )
+    if not normals and not abstract_props and constants:
+        return _constant_only_node(constants, environment, depth, conditions)
+    searches = _root_searches(
+        all_concepts, split, g, environment, depth, accept_partial, conditions
+    )
+    if searches is None:
+        return None
+    parents = [node for search in searches for node in search.nodes]
+    candidate: StrategyNode
+    if (
+        len(parents) == 1
+        and not constants
+        and not _lone_scan_leaves_absence(parents, conditions)
+    ):
+        candidate = parents[0]
+    else:
+        candidate = _merge_over_parents(
+            parents,
+            searches,
+            split,
+            all_concepts,
+            outputs,
+            environment,
+            depth,
+            conditions,
+        )
+    if conditions and not _candidate_validates(
+        candidate, all_concepts, conditions, environment, depth, accept_partial
+    ):
+        return None
     return candidate
