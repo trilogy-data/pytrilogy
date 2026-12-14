@@ -13,6 +13,7 @@ One registry per shape concern, lookup by derivation, fallback to a default.
 import hashlib
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass
 from functools import partial
 
 from trilogy.core import graph as nx
@@ -1230,91 +1231,22 @@ def partition_roots(
     always stay in their own buckets so the existence wiring picks them
     up as side-channel sources.
     """
+    reads = _RootReads(concept_graph, concept_edges, concept_attrs, output_addresses)
     buckets: list[GroupBucket] = []
     for label_value, sub_items in _split_by_label(items).items():
-        existence_only_nodes = [(n, d) for n, d in sub_items if d.existence_only]
-        main_items = [(n, d) for n, d in sub_items if not d.existence_only]
-        # Single-row roots (a grand-total precomputed value, a constant, a `<*>`
-        # watermark) join by cross product, never by a key. Co-bucketing one with
-        # keyed roots from a different scan yields an unsourceable group (no join
-        # key links a grand-total table to a dimension), and a zero-reach
-        # single-row output would otherwise force the
-        # conservative single-bucket bailout to swallow every keyed root. Pull
-        # them out: same-source single rows still share one scan (one bucket
-        # together), and the FINAL node cross-joins them onto the keyed plan.
-        # A scan-filtered root reads a finer table under the WHERE, so it is
-        # no single-row scan: it stays with the filter columns.
-        single_row_items = [
-            (n, d)
-            for n, d in main_items
-            if d.granularity == Granularity.SINGLE_ROW and not d.scan_filtered
-        ]
-        main_items = [
-            (n, d)
-            for n, d in main_items
-            if d.granularity != Granularity.SINGLE_ROW or d.scan_filtered
-        ]
-
-        coarse_items = [(n, d) for n, d in main_items if d.coarse_rolled]
-        main_items = [(n, d) for n, d in main_items if not d.coarse_rolled]
-        global_inputs = _global_aggregate_inputs(
-            main_items, concept_graph, concept_edges, concept_attrs, output_addresses
-        )
-        peeled_nodes = {n for n, _ in global_inputs}
-        main_items = [(n, d) for n, d in main_items if n not in peeled_nodes]
-
-        component_groups: list[list[NodeItem]] = []
-        for side_items in _relation_side_partitions(
-            main_items, concept_graph, concept_edges
-        ):
-            component_groups.extend(
-                _cosource_component_groups(
-                    side_items,
-                    concept_graph,
-                    concept_edges,
-                    concept_attrs,
-                    output_addresses,
-                )
-            )
-
-        component_groups = _filtered_scans_with_filter_columns(
-            component_groups, concept_attrs
-        )
-        kind = "split" if len(component_groups) > 1 else None
-        buckets += [
-            _component_bucket(label_value, members, kind)
-            for members in component_groups
-        ]
+        split = _split_root_items(sub_items, reads)
+        buckets += _keyed_root_buckets(label_value, split.main, reads)
         buckets += [
             _component_bucket(label_value, members, "global_input")
-            for members in _cosource_component_groups(
-                global_inputs,
-                concept_graph,
-                concept_edges,
-                concept_attrs,
-                output_addresses,
-            )
+            for members in _cosource_with(split.global_inputs, reads)
         ]
-        coarse_by_grain: dict[frozenset[str], list[NodeItem]] = defaultdict(list)
-        for node, data in coarse_items:
-            coarse_by_grain[data.grain_components].append((node, data))
-        for grain, members in coarse_by_grain.items():
-            bucket = _root_bucket(
-                label_value,
-                RootReason.ENTITY,
-                members,
-                # not `dim:`: an entity peel onto the same key reads the
-                # dimension's table, which stores no rolled value
-                f"rolled:{'|'.join(sorted(grain))}",
-            )
-            bucket.dim_keys = grain
-            buckets.append(bucket)
-        if single_row_items:
+        buckets += _coarse_root_buckets(label_value, split.coarse)
+        if split.single_row:
             # Distinct id from the keyed `grp:root:root:∅` bucket so they stay
             # separate scans the FINAL node cross-joins.
             buckets.append(
                 _root_bucket(
-                    label_value, RootReason.SINGLE_ROW, single_row_items, "single_row"
+                    label_value, RootReason.SINGLE_ROW, split.single_row, "single_row"
                 )
             )
         buckets += [
@@ -1324,8 +1256,113 @@ def partition_roots(
                 [(node, data)],
                 f"existence:{data.address}",
             )
-            for node, data in existence_only_nodes
+            for node, data in split.existence_only
         ]
+    return buckets
+
+
+@dataclass(frozen=True)
+class _RootReads:
+    """What every root-partition step reads of the concept graph."""
+
+    concept_graph: nx.DiGraph
+    concept_edges: EdgeMap
+    concept_attrs: dict[str, ConceptAttrs]
+    output_addresses: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _RootSplit:
+    """One label's roots by the kind of bucket they go to."""
+
+    existence_only: list[NodeItem]
+    single_row: list[NodeItem]
+    coarse: list[NodeItem]
+    global_inputs: list[NodeItem]
+    main: list[NodeItem]
+
+
+def _split_root_items(sub_items: list[NodeItem], reads: _RootReads) -> _RootSplit:
+    existence_only_nodes = [(n, d) for n, d in sub_items if d.existence_only]
+    main_items = [(n, d) for n, d in sub_items if not d.existence_only]
+    # Single-row roots (a grand-total precomputed value, a constant, a `<*>`
+    # watermark) join by cross product, never by a key. Co-bucketing one with
+    # keyed roots from a different scan yields an unsourceable group (no join
+    # key links a grand-total table to a dimension), and a zero-reach
+    # single-row output would otherwise force the
+    # conservative single-bucket bailout to swallow every keyed root. Pull
+    # them out: same-source single rows still share one scan (one bucket
+    # together), and the FINAL node cross-joins them onto the keyed plan.
+    # A scan-filtered root reads a finer table under the WHERE, so it is
+    # no single-row scan: it stays with the filter columns.
+    single_row_items = [
+        (n, d)
+        for n, d in main_items
+        if d.granularity == Granularity.SINGLE_ROW and not d.scan_filtered
+    ]
+    main_items = [
+        (n, d)
+        for n, d in main_items
+        if d.granularity != Granularity.SINGLE_ROW or d.scan_filtered
+    ]
+    coarse_items = [(n, d) for n, d in main_items if d.coarse_rolled]
+    main_items = [(n, d) for n, d in main_items if not d.coarse_rolled]
+    global_inputs = _global_aggregate_inputs(
+        main_items,
+        reads.concept_graph,
+        reads.concept_edges,
+        reads.concept_attrs,
+        reads.output_addresses,
+    )
+    peeled_nodes = {n for n, _ in global_inputs}
+    main_items = [(n, d) for n, d in main_items if n not in peeled_nodes]
+    return _RootSplit(
+        existence_only_nodes, single_row_items, coarse_items, global_inputs, main_items
+    )
+
+
+def _cosource_with(items: list[NodeItem], reads: _RootReads) -> list[list[NodeItem]]:
+    return _cosource_component_groups(
+        items,
+        reads.concept_graph,
+        reads.concept_edges,
+        reads.concept_attrs,
+        reads.output_addresses,
+    )
+
+
+def _keyed_root_buckets(
+    label: str, main_items: list[NodeItem], reads: _RootReads
+) -> list[GroupBucket]:
+    """The keyed roots' row streams: co-sourced per relation side."""
+    component_groups: list[list[NodeItem]] = []
+    for side_items in _relation_side_partitions(
+        main_items, reads.concept_graph, reads.concept_edges
+    ):
+        component_groups.extend(_cosource_with(side_items, reads))
+    component_groups = _filtered_scans_with_filter_columns(
+        component_groups, reads.concept_attrs
+    )
+    kind = "split" if len(component_groups) > 1 else None
+    return [_component_bucket(label, members, kind) for members in component_groups]
+
+
+def _coarse_root_buckets(label: str, coarse_items: list[NodeItem]) -> list[GroupBucket]:
+    coarse_by_grain: dict[frozenset[str], list[NodeItem]] = defaultdict(list)
+    for node, data in coarse_items:
+        coarse_by_grain[data.grain_components].append((node, data))
+    buckets: list[GroupBucket] = []
+    for grain, members in coarse_by_grain.items():
+        bucket = _root_bucket(
+            label,
+            RootReason.ENTITY,
+            members,
+            # not `dim:`: an entity peel onto the same key reads the
+            # dimension's table, which stores no rolled value
+            f"rolled:{'|'.join(sorted(grain))}",
+        )
+        bucket.dim_keys = grain
+        buckets.append(bucket)
     return buckets
 
 
@@ -1526,137 +1563,224 @@ def _partition_by_signature_and_grain(
     outputs: FINAL already relates those keys, so one projection at the union
     grain renders both without asking the upstream for a new key relation
     (a day key beside a warehouse key would force the fact that links them)."""
+    rules = _SignatureRules(
+        own_derivation,
+        concept_graph,
+        concept_edges,
+        concept_attrs,
+        primary_group,
+        ensure_assigned,
+        extra_signature,
+        allow_signature_subset,
+        signature_exempt,
+        merge_terminal_siblings,
+        output_addresses,
+    )
     buckets: list[GroupBucket] = []
     for label_value, sub_items in _split_by_label(items).items():
-        n = len(sub_items)
-        nodes = [node for node, _ in sub_items]
-        sigs = []
-        for node in nodes:
-            sig = _stop_signature(
-                node,
-                own_derivation,
-                concept_graph,
-                concept_edges,
-                concept_attrs,
-                primary_group,
-                ensure_assigned,
-            )
-            if extra_signature is not None:
-                sig |= extra_signature(node)
-            sigs.append(sig)
-        # after the signatures: reading a stop is what assigns its group
-        root_gids = (
-            {
-                gid
-                for node, gid in primary_group.items()
-                if concept_attrs[node].derivation == Derivation.ROOT
-            }
-            if allow_signature_subset
-            else set()
-        )
-        grains = [data.grain_components for _, data in sub_items]
-        unread = [
-            merge_terminal_siblings
-            and not lineage_successors(concept_graph, concept_edges, node)
-            for node, _ in sub_items
-        ]
-        terminal = [unread[i] and grains[i] <= output_addresses for i in range(n)]
-        # Siblings over one scan read its rows, so it already relates their
-        # keys. Merged only when FINAL has nothing else to pair them through:
-        # every output is a sibling or a column of that scan (an aggregate pairs
-        # them on its keys), and no such column is a sibling's grain key (the
-        # scan is then a contributor carrying the rest). WHERE-only columns are
-        # no outputs.
-        where_only = {
-            data.address for data in concept_attrs.values() if data.where_row_arg
-        }
-        one_scan = []
-        for sig in sigs:
-            members = [k for k in range(n) if unread[k] and sigs[k] == sig]
-            siblings = {sub_items[k][1].address for k in members}
-            scan = {
-                concept_attrs[node].address
-                for node, gid in primary_group.items()
-                if gid in sig
-            }
-            rest = output_addresses - where_only - siblings
-            one_scan.append(
-                len(sig) == 1
-                and sig <= root_gids
-                and rest <= scan
-                and not rest & frozenset().union(*(grains[k] for k in members))
-            )
-        pins = [data.grain_pin_anchors for _, data in sub_items]
-        merged: list[tuple[int, int]] = []
-        for i in range(n):
-            for j in range(i + 1, n):
-                # a pinned value evaluates on the select's rows, which a
-                # sibling at its reads' grain may be kept off (`solid_groups`)
-                if pins[i] != pins[j]:
-                    continue
-                signatures_match = sigs[i] == sigs[j] or (
-                    nodes[i] in signature_exempt and nodes[j] in signature_exempt
-                )
-                signatures_nest = (
-                    allow_signature_subset
-                    and _can_merge_nested_signatures(sigs[i], sigs[j], root_gids)
-                )
-                if not signatures_match and not signatures_nest:
-                    continue
-                if signatures_nest and not signatures_match:
-                    smaller_idx = i if sigs[i] <= sigs[j] else j
-                    extra = (sigs[i] | sigs[j]) - sigs[smaller_idx]
-                    if _feeds_extra_signature_group(
-                        nodes[smaller_idx],
-                        extra,
-                        concept_graph,
-                        concept_edges,
-                        primary_group,
-                    ):
-                        continue
-                if (
-                    grains[i] <= grains[j]
-                    or grains[j] <= grains[i]
-                    or (
-                        sigs[i] == sigs[j]
-                        and (
-                            (terminal[i] and terminal[j])
-                            or (unread[i] and unread[j] and one_scan[i])
-                        )
-                    )
-                ):
-                    merged.append((i, j))
-        merged = _drop_bypassed_nests(merged, nodes, sigs, concept_graph, concept_edges)
-
-        for member_indices in _components(n, merged):
-            merged_grain: frozenset[str] = frozenset().union(
-                *(grains[i] for i in member_indices)
-            )
-            depths = {sub_items[i][1].depth_label for i in member_indices}
-            group_depth = (
-                DepthLabel.D1 if DepthLabel.D1 in depths else next(iter(depths))
-            )
-            shared_sig: frozenset[str] = frozenset().union(
-                *(sigs[i] for i in member_indices)
-            )
-            # Stable signature representation: hash the sorted stop-set so
-            # two component-equal sigs produce the same discriminator and
-            # two disjoint sigs produce different ones. Group ids include
-            # the discriminator so colliding (label, depth, grain) buckets
-            # stay distinct.
-            discriminator = f"sig:{_sig_digest(shared_sig)}"
-            if pin := pins[member_indices[0]]:
-                discriminator += f":pin:{'|'.join(sorted(pin))}"
-            bucket = _bucket_for(
-                depth_label=group_depth,
-                derivation=own_derivation,
-                grain=merged_grain,
-                label=label_value,
-            )
-            bucket.discriminator = discriminator
-            _add_members(bucket, [sub_items[i] for i in member_indices])
-            buckets.append(bucket)
+        rows = _signature_rows(sub_items, rules)
+        for member_indices in _components(len(rows.nodes), _merged_pairs(rows, rules)):
+            buckets.append(_signature_bucket(label_value, member_indices, rows, rules))
     return buckets
+
+
+@dataclass(frozen=True)
+class _SignatureRules:
+    """The rule's switches and the graph every signature step reads."""
+
+    own_derivation: Derivation
+    concept_graph: nx.DiGraph
+    concept_edges: EdgeMap
+    concept_attrs: dict[str, ConceptAttrs]
+    primary_group: dict[str, str]
+    ensure_assigned: EnsureAssignedFn
+    extra_signature: Callable[[str], frozenset[str]] | None
+    allow_signature_subset: bool
+    signature_exempt: frozenset[str]
+    merge_terminal_siblings: bool
+    output_addresses: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _SignatureRows:
+    """One label's nodes, indexed alike: what a pair's merge test reads."""
+
+    items: list[NodeItem]
+    nodes: list[str]
+    sigs: list[frozenset[str]]
+    root_gids: set[str]
+    grains: list[frozenset[str]]
+    unread: list[bool]
+    terminal: list[bool]
+    one_scan: list[bool]
+    pins: list[frozenset[str]]
+
+
+def _signature_rows(
+    sub_items: list[NodeItem], rules: _SignatureRules
+) -> _SignatureRows:
+    nodes = [node for node, _ in sub_items]
+    sigs = [_node_signature(node, rules) for node in nodes]
+    # after the signatures: reading a stop is what assigns its group
+    root_gids = (
+        {
+            gid
+            for node, gid in rules.primary_group.items()
+            if rules.concept_attrs[node].derivation == Derivation.ROOT
+        }
+        if rules.allow_signature_subset
+        else set()
+    )
+    grains = [data.grain_components for _, data in sub_items]
+    unread = [
+        rules.merge_terminal_siblings
+        and not lineage_successors(rules.concept_graph, rules.concept_edges, node)
+        for node, _ in sub_items
+    ]
+    terminal = [
+        unread[i] and grains[i] <= rules.output_addresses for i in range(len(nodes))
+    ]
+    one_scan = _one_scan_siblings(sub_items, sigs, root_gids, grains, unread, rules)
+    pins = [data.grain_pin_anchors for _, data in sub_items]
+    return _SignatureRows(
+        sub_items, nodes, sigs, root_gids, grains, unread, terminal, one_scan, pins
+    )
+
+
+def _node_signature(node: str, rules: _SignatureRules) -> frozenset[str]:
+    sig = _stop_signature(
+        node,
+        rules.own_derivation,
+        rules.concept_graph,
+        rules.concept_edges,
+        rules.concept_attrs,
+        rules.primary_group,
+        rules.ensure_assigned,
+    )
+    if rules.extra_signature is not None:
+        sig |= rules.extra_signature(node)
+    return sig
+
+
+def _one_scan_siblings(
+    sub_items: list[NodeItem],
+    sigs: list[frozenset[str]],
+    root_gids: set[str],
+    grains: list[frozenset[str]],
+    unread: list[bool],
+    rules: _SignatureRules,
+) -> list[bool]:
+    """Siblings over one scan read its rows, so it already relates their
+    keys. Merged only when FINAL has nothing else to pair them through:
+    every output is a sibling or a column of that scan (an aggregate pairs
+    them on its keys), and no such column is a sibling's grain key (the
+    scan is then a contributor carrying the rest). WHERE-only columns are
+    no outputs."""
+    n = len(sub_items)
+    where_only = {
+        data.address for data in rules.concept_attrs.values() if data.where_row_arg
+    }
+    one_scan = []
+    for sig in sigs:
+        members = [k for k in range(n) if unread[k] and sigs[k] == sig]
+        siblings = {sub_items[k][1].address for k in members}
+        scan = {
+            rules.concept_attrs[node].address
+            for node, gid in rules.primary_group.items()
+            if gid in sig
+        }
+        rest = rules.output_addresses - where_only - siblings
+        one_scan.append(
+            len(sig) == 1
+            and sig <= root_gids
+            and rest <= scan
+            and not rest & frozenset().union(*(grains[k] for k in members))
+        )
+    return one_scan
+
+
+def _merged_pairs(
+    rows: _SignatureRows, rules: _SignatureRules
+) -> list[tuple[int, int]]:
+    n = len(rows.nodes)
+    merged = [
+        (i, j)
+        for i in range(n)
+        for j in range(i + 1, n)
+        if _pair_merges(i, j, rows, rules)
+    ]
+    return _drop_bypassed_nests(
+        merged, rows.nodes, rows.sigs, rules.concept_graph, rules.concept_edges
+    )
+
+
+def _pair_merges(i: int, j: int, rows: _SignatureRows, rules: _SignatureRules) -> bool:
+    sigs, grains = rows.sigs, rows.grains
+    # a pinned value evaluates on the select's rows, which a
+    # sibling at its reads' grain may be kept off (`solid_groups`)
+    if rows.pins[i] != rows.pins[j]:
+        return False
+    signatures_match = sigs[i] == sigs[j] or (
+        rows.nodes[i] in rules.signature_exempt
+        and rows.nodes[j] in rules.signature_exempt
+    )
+    signatures_nest = rules.allow_signature_subset and _can_merge_nested_signatures(
+        sigs[i], sigs[j], rows.root_gids
+    )
+    if not signatures_match and not signatures_nest:
+        return False
+    if signatures_nest and not signatures_match:
+        smaller_idx = i if sigs[i] <= sigs[j] else j
+        extra = (sigs[i] | sigs[j]) - sigs[smaller_idx]
+        if _feeds_extra_signature_group(
+            rows.nodes[smaller_idx],
+            extra,
+            rules.concept_graph,
+            rules.concept_edges,
+            rules.primary_group,
+        ):
+            return False
+    return (
+        grains[i] <= grains[j]
+        or grains[j] <= grains[i]
+        or (
+            sigs[i] == sigs[j]
+            and (
+                (rows.terminal[i] and rows.terminal[j])
+                or (rows.unread[i] and rows.unread[j] and rows.one_scan[i])
+            )
+        )
+    )
+
+
+def _signature_bucket(
+    label: str, member_indices: list[int], rows: _SignatureRows, rules: _SignatureRules
+) -> GroupBucket:
+    merged_grain: frozenset[str] = frozenset().union(
+        *(rows.grains[i] for i in member_indices)
+    )
+    depths = {rows.items[i][1].depth_label for i in member_indices}
+    group_depth = DepthLabel.D1 if DepthLabel.D1 in depths else next(iter(depths))
+    shared_sig: frozenset[str] = frozenset().union(
+        *(rows.sigs[i] for i in member_indices)
+    )
+    # Stable signature representation: hash the sorted stop-set so
+    # two component-equal sigs produce the same discriminator and
+    # two disjoint sigs produce different ones. Group ids include
+    # the discriminator so colliding (label, depth, grain) buckets
+    # stay distinct.
+    discriminator = f"sig:{_sig_digest(shared_sig)}"
+    if pin := rows.pins[member_indices[0]]:
+        discriminator += f":pin:{'|'.join(sorted(pin))}"
+    bucket = _bucket_for(
+        depth_label=group_depth,
+        derivation=rules.own_derivation,
+        grain=merged_grain,
+        label=label,
+    )
+    bucket.discriminator = discriminator
+    _add_members(bucket, [rows.items[i] for i in member_indices])
+    return bucket
 
 
 def partition_windows(

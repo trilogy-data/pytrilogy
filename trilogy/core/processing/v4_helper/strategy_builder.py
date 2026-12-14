@@ -4268,6 +4268,180 @@ def _reads_only_values_defined_everywhere(atom: BoolExpr, keyspace: Keyspace) ->
     )
 
 
+@dataclass(frozen=True)
+class _PreMerge:
+    """What a consumer's parents are merged against: the group plan they were
+    built in and the columns each side renders."""
+
+    environment: BuildEnvironment
+    needed: set[str] | None
+    carry_demands: Mapping[str, frozenset[str]]
+    group_graph: nx.DiGraph | None
+    built: dict[str, StrategyNode] | None
+    attrs: dict[str, GroupAttrs] | None
+    origin: dict[int, str] | None
+    candidates: Sequence[str]
+    bridges: Sequence[str]
+    joined: Sequence[str]
+    keying: frozenset[str]
+    rendered: Mapping[str, frozenset[str]] | None
+    narrowed: Mapping[int, frozenset[str]]
+
+
+def _pruned_merge_parents(
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    needed: set[str],
+    absorbed: dict[int, list[StrategyNode]],
+) -> list[StrategyNode]:
+    """`parents` less the constant, passthrough and ancestor parents another
+    covers; a passthrough's folds are recorded in `absorbed`."""
+    parents = _fold_constant_parents(parents, needed)
+    if len(parents) <= 1:
+        return parents
+    parents = _fold_passthrough_parents(parents, reads, absorbed)
+    if len(parents) <= 1:
+        return parents
+    return _drop_ancestor_parents(parents, reads)
+
+
+def _pre_merge_plan(
+    parents: list[StrategyNode],
+    ctx: _PreMerge,
+    rows_absorbed: dict[int, list[StrategyNode]],
+) -> JoinPlan | None:
+    return _merge_plan(
+        parents,
+        ctx.attrs,
+        ctx.origin,
+        ctx.group_graph,
+        ctx.bridges,
+        ctx.needed,
+        ctx.carry_demands,
+        ctx.environment,
+        rows_absorbed,
+    )
+
+
+def _keyed_parents(
+    parents: list[StrategyNode],
+    plan: JoinPlan,
+    origin: dict[int, str],
+    ctx: _PreMerge,
+    absorbed: dict[int, list[StrategyNode]],
+    rows_absorbed: dict[int, list[StrategyNode]],
+) -> tuple[list[StrategyNode], dict[int, list[StrategyNode]]]:
+    """The parents carrying, or projected to, the keys the plan joins them
+    on, with their lookup sides held; and what each absorbed, by position."""
+    environment = ctx.environment
+    _carry_planned_keys(
+        parents,
+        origin,
+        plan,
+        environment,
+        [_held_groups(parent, origin, rows_absorbed) for parent in parents],
+    )
+    before = parents
+    parents = _project_planned_keys(
+        parents,
+        origin,
+        plan,
+        environment,
+        [ctx.built[gid] for gid in ctx.candidates if ctx.built and gid in ctx.built],
+    )
+    rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
+    if ctx.attrs is None or ctx.rendered is None:
+        return parents, rows_absorbed
+    before = parents
+    parents = _hold_lookup_sides(
+        parents,
+        ctx.attrs,
+        origin,
+        plan,
+        ctx.needed,
+        environment,
+        [
+            _side_columns(parent, origin, plan, ctx.rendered, ctx.narrowed, absorbed)
+            for parent in parents
+        ],
+    )
+    return parents, _absorbed_by_position(before, parents, rows_absorbed)
+
+
+def _bridged_parents(
+    parents: list[StrategyNode],
+    plan: JoinPlan,
+    built: dict[str, StrategyNode],
+    ctx: _PreMerge,
+) -> list[StrategyNode]:
+    """`parents` joined to the bridges the plan elected."""
+    return _join_elected_bridges(
+        parents,
+        [
+            (_planned_side(built, gid), plan.keys_for(gid))
+            for gid in plan.extras
+            if gid in ctx.joined
+        ],
+        ctx.environment,
+        frozenset(
+            id(_planned_side(built, gid)) for gid in plan.extras if gid in ctx.keying
+        ),
+    )
+
+
+def _planned_merge_join(
+    parents: list[StrategyNode],
+    plan: JoinPlan | None,
+    origin: dict[int, str] | None,
+    rows_absorbed: dict[int, list[StrategyNode]],
+) -> dict[str, Any]:
+    """The plan's join across `parents`, as MergeNode arguments."""
+    if plan is None or origin is None:
+        return {}
+    return _planned_join(
+        plan.across(
+            [_held_groups(parent, origin, rows_absorbed) for parent in parents]
+        ),
+        {
+            id(parent): (
+                _held_groups(parent, origin, rows_absorbed)
+                if side_members(parent, origin) is not None
+                else None
+            )
+            for parent in parents
+        },
+    )
+
+
+def _pre_merge_node(
+    parents: list[StrategyNode],
+    plan: JoinPlan | None,
+    ctx: _PreMerge,
+    rows_absorbed: dict[int, list[StrategyNode]],
+    force_join_type: JoinType | None,
+    preexisting_conditions: BoolExpr | None,
+) -> MergeNode:
+    origin, attrs = ctx.origin, ctx.attrs
+    all_outputs = readable_outputs(parents)
+    return MergeNode(
+        input_concepts=all_outputs,
+        output_concepts=all_outputs,
+        environment=ctx.environment,
+        parents=parents,
+        force_join_type=force_join_type,
+        preexisting_conditions=preexisting_conditions,
+        gates=(
+            _gate_sides(parents, origin, attrs, rows_absorbed)
+            if origin is not None and attrs is not None
+            else frozenset()
+        ),
+        # a region domain hosts its spans' extension rows: preserve it, and
+        # the feeder only where it holds a value-NULL key
+        host_stitch=any(p.region_spans for p in parents),
+        **_planned_merge_join(parents, plan, origin, rows_absorbed),
+    )
+
+
 def _pre_merge_parents(
     parents: list[StrategyNode],
     environment: BuildEnvironment,
@@ -4305,116 +4479,43 @@ def _pre_merge_parents(
     superset resurrects the rows the WHERE rejected."""
     if len(parents) <= 1:
         return parents
-    parents = _fold_constant_parents(parents, needed or set())
-    if len(parents) <= 1:
-        return parents
     absorbed: dict[int, list[StrategyNode]] = {}
-    parents = _fold_passthrough_parents(parents, reads, absorbed)
+    parents = _pruned_merge_parents(parents, reads, needed or set(), absorbed)
     if len(parents) <= 1:
         return parents
-    parents = _drop_ancestor_parents(parents, reads)
-    if len(parents) <= 1:
-        return parents
+    ctx = _PreMerge(
+        environment,
+        needed,
+        carry_demands or {},
+        group_graph,
+        built,
+        attrs,
+        origin,
+        candidates,
+        bridges,
+        joined,
+        keying,
+        rendered,
+        narrowed or {},
+    )
     rows_absorbed = (
         _finer_absorbed(absorbed, parents, origin, attrs, environment)
         if origin is not None and attrs is not None
         else {}
     )
-    plan = _merge_plan(
-        parents,
-        attrs,
-        origin,
-        group_graph,
-        bridges,
-        needed,
-        carry_demands or {},
-        environment,
-        rows_absorbed,
-    )
+    plan = _pre_merge_plan(parents, ctx, rows_absorbed)
     if plan is not None and origin is not None:
-        _carry_planned_keys(
-            parents,
-            origin,
-            plan,
-            environment,
-            [_held_groups(parent, origin, rows_absorbed) for parent in parents],
+        parents, rows_absorbed = _keyed_parents(
+            parents, plan, origin, ctx, absorbed, rows_absorbed
         )
-        before = parents
-        parents = _project_planned_keys(
-            parents,
-            origin,
-            plan,
-            environment,
-            [built[gid] for gid in candidates if built and gid in built],
-        )
-        rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
-        if attrs is not None and rendered is not None:
-            before = parents
-            parents = _hold_lookup_sides(
-                parents,
-                attrs,
-                origin,
-                plan,
-                needed,
-                environment,
-                [
-                    _side_columns(
-                        parent, origin, plan, rendered, narrowed or {}, absorbed
-                    )
-                    for parent in parents
-                ],
-            )
-            rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
     # After widening, not before: a parent that has just been handed the join
     # key it was missing needs no bridge.
     if plan is not None and built is not None:
-        parents = _join_elected_bridges(
-            parents,
-            [
-                (_planned_side(built, gid), plan.keys_for(gid))
-                for gid in plan.extras
-                if gid in joined
-            ],
-            environment,
-            frozenset(
-                id(_planned_side(built, gid)) for gid in plan.extras if gid in keying
-            ),
-        )
-    all_outputs = readable_outputs(parents)
-    merged = MergeNode(
-        input_concepts=all_outputs,
-        output_concepts=all_outputs,
-        environment=environment,
-        parents=parents,
-        force_join_type=force_join_type,
-        preexisting_conditions=preexisting_conditions,
-        gates=(
-            _gate_sides(parents, origin, attrs, rows_absorbed)
-            if origin is not None and attrs is not None
-            else frozenset()
-        ),
-        # a region domain hosts its spans' extension rows: preserve it, and
-        # the feeder only where it holds a value-NULL key
-        host_stitch=any(p.region_spans for p in parents),
-        **(
-            _planned_join(
-                plan.across(
-                    [_held_groups(parent, origin, rows_absorbed) for parent in parents]
-                ),
-                {
-                    id(parent): (
-                        _held_groups(parent, origin, rows_absorbed)
-                        if side_members(parent, origin) is not None
-                        else None
-                    )
-                    for parent in parents
-                },
-            )
-            if plan is not None and origin is not None
-            else {}
-        ),
+        parents = _bridged_parents(parents, plan, built, ctx)
+    node = _pre_merge_node(
+        parents, plan, ctx, rows_absorbed, force_join_type, preexisting_conditions
     )
-    return [merged]
+    return [node]
 
 
 def _gate_sides(
@@ -6082,6 +6183,132 @@ def _distinct_projection(
     return _forced_dedup(node, outputs, environment)
 
 
+def _orthogonal_dedup(
+    parent_node: StrategyNode,
+    needed_concepts: list[BuildConcept],
+    merge_grain_components: frozenset[str],
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """`parent_node` collapsed to distinct rows of the needed projection and
+    the merge keys it carries; itself when it cannot supply them."""
+    parent_usable = {o.address for o in parent_node.usable_outputs}
+    distinct_by_addr: dict[str, BuildConcept] = {}
+    for needed in needed_concepts:
+        distinct_by_addr.setdefault(needed.address, needed)
+    for addr in sorted(merge_grain_components & parent_usable):
+        key_concept = _concept_at(environment, addr)
+        if key_concept is not None:
+            distinct_by_addr.setdefault(addr, key_concept)
+    distinct_outputs = list(distinct_by_addr.values())
+    if any(o.address not in parent_usable for o in distinct_outputs):
+        return parent_node
+    return _forced_dedup(parent_node, distinct_outputs, environment)
+
+
+def _determined_by_axis(
+    concept: BuildConcept,
+    grain_components: frozenset[str],
+    axis: frozenset[str],
+    environment: BuildEnvironment,
+) -> bool:
+    """Whether the rows' identity `axis` determines `concept`, so it rides
+    that identity rather than its own grain."""
+    return (
+        grain_components.isdisjoint(axis)
+        # The concept-map FD closure is the authority on "is this
+        # determined by that": it walks grain, keys and equivalence
+        # classes transitively (nation.id -> customer.id), which
+        # neither a raw `keys` subset test nor
+        # `BuildGrain.from_concepts` does on its own; `from_concepts`
+        # folds the property hierarchy only, so an enum declared `key
+        # city` that a source binds at grain(tree_id) never folds into
+        # it.
+        and strict_fd_determines(environment, axis, concept.address)
+    ) or (
+        # a value at a grain the rows determine (`sum(x) by city, species`
+        # beside `tree_id`): bucketed at its own grain it pairs with the
+        # rows on the keys both carry, short of `city`
+        concept.is_aggregate
+        and not grain_components <= axis
+        and all(strict_fd_determines(environment, axis, c) for c in grain_components)
+    )
+
+
+def _bucket_grain(
+    concept: BuildConcept,
+    merge_grain_components: frozenset[str],
+    parent_grain_components: frozenset[str],
+    parent_outputs: set[str],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """The grain `concept` is projected at off the parent."""
+    # Each concept's natural grain is the key it functionally depends on
+    # (e.g. text_id is a property of customer.id, so its grain is
+    # {customer.id}). `BuildGrain.from_concepts([c])` is the wrong helper
+    # here: that asks "what grain do these concepts collectively require",
+    # which can include the concept itself as a self-key.
+    grain_components = _grain_components(concept)
+    # A dimension reached *through* the merge grain key (its `keys` are the
+    # merge grain) is functionally determined by it and already lives in
+    # this parent at that grain, e.g. `order.customer.id` (keys={order.id})
+    # selected next to `sum(...) by order.id`. Deduping it to its own
+    # key-grain ({order.customer.id}) drops `order.id`, so the FINAL merge
+    # loses its join key and degrades to `ON 1=1` (fan-out). Project it at
+    # the merge grain instead, keeping the join key. Only the part of the
+    # merge grain this parent can SUPPLY participates: a parent that
+    # carries `customer_sk` but not the sibling aggregate's `state` still
+    # projects its FD dims at {customer_sk}; demanding the full axis would
+    # shatter the scan into self-grain buckets with no join key.
+    #
+    # With no merge grain to supply (a pure projection: no aggregate, no
+    # rowset, so the join plan pins nothing) fall back to
+    # the parent's own grain, then to the concept's own keys. A dimension
+    # this parent's rows determine must ride that identity rather than
+    # dedup to its own key-grain, or two properties of one key bound by a
+    # single key-grain source become two keyless GroupNodes and the merge
+    # pairs every key with every value.
+    axis = (merge_grain_components or parent_grain_components) & parent_outputs
+    if not axis:
+        axis = frozenset(concept.keys or ()) & parent_outputs
+    # A member of the identity the rows are unique on: bucketed alone,
+    # it shares no key with the axis's other members.
+    if concept.address in axis or (
+        axis and _determined_by_axis(concept, grain_components, axis, environment)
+    ):
+        return axis
+    return grain_components
+
+
+def _grain_wrap(
+    parent_node: StrategyNode,
+    grain_comps: frozenset[str],
+    concepts: list[BuildConcept],
+    parent_grain_components: frozenset[str],
+    parent_outputs: set[str],
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """`parent_node` aggregated to one bucket's grain; itself when already
+    there or when it cannot supply the bucket."""
+    if grain_comps == parent_grain_components or not grain_comps:
+        return parent_node
+    if not grain_comps <= parent_outputs:
+        return parent_node
+    grain_concepts = _concepts_at(environment, grain_comps)
+    # Dedup by address, keep concept order stable.
+    outputs_by_addr: dict[str, BuildConcept] = {}
+    for c in concepts + grain_concepts:
+        outputs_by_addr.setdefault(c.address, c)
+    outputs = list(outputs_by_addr.values())
+    if any(output.address not in parent_outputs for output in outputs):
+        return parent_node
+    return GroupNode(
+        output_concepts=outputs,
+        input_concepts=outputs,
+        environment=environment,
+        parents=[parent_node],
+    )
+
+
 def _wrap_for_grain(
     parent_node: StrategyNode,
     needed_concepts: list[BuildConcept],
@@ -6121,110 +6348,36 @@ def _wrap_for_grain(
     ):
         if not dedup_orthogonal:
             return [parent_node]
-        parent_usable = {o.address for o in parent_node.usable_outputs}
-        distinct_by_addr: dict[str, BuildConcept] = {}
-        for needed in needed_concepts:
-            distinct_by_addr.setdefault(needed.address, needed)
-        for addr in sorted(merge_grain_components & parent_usable):
-            key_concept = _concept_at(environment, addr)
-            if key_concept is not None:
-                distinct_by_addr.setdefault(addr, key_concept)
-        distinct_outputs = list(distinct_by_addr.values())
-        if any(o.address not in parent_usable for o in distinct_outputs):
-            return [parent_node]
-        return [_forced_dedup(parent_node, distinct_outputs, environment)]
+        return [
+            _orthogonal_dedup(
+                parent_node, needed_concepts, merge_grain_components, environment
+            )
+        ]
 
     parent_grain = parent_node.grain or parent_node.resolve().grain
     parent_grain_components = frozenset(parent_grain.components)
-
-    # Each concept's natural grain is the key it functionally depends on
-    # (e.g. text_id is a property of customer.id, so its grain is
-    # {customer.id}). `BuildGrain.from_concepts([c])` is the wrong helper
-    # here: that asks "what grain do these concepts collectively require",
-    # which can include the concept itself as a self-key.
     parent_outputs = {o.address for o in parent_node.usable_outputs}
     by_grain: dict[frozenset[str], list[BuildConcept]] = defaultdict(list)
     for concept in needed_concepts:
-        grain_components = _grain_components(concept)
-        # A dimension reached *through* the merge grain key (its `keys` are the
-        # merge grain) is functionally determined by it and already lives in
-        # this parent at that grain, e.g. `order.customer.id` (keys={order.id})
-        # selected next to `sum(...) by order.id`. Deduping it to its own
-        # key-grain ({order.customer.id}) drops `order.id`, so the FINAL merge
-        # loses its join key and degrades to `ON 1=1` (fan-out). Project it at
-        # the merge grain instead, keeping the join key. Only the part of the
-        # merge grain this parent can SUPPLY participates: a parent that
-        # carries `customer_sk` but not the sibling aggregate's `state` still
-        # projects its FD dims at {customer_sk}; demanding the full axis would
-        # shatter the scan into self-grain buckets with no join key.
-        #
-        # With no merge grain to supply (a pure projection: no aggregate, no
-        # rowset, so the join plan pins nothing) fall back to
-        # the parent's own grain, then to the concept's own keys. A dimension
-        # this parent's rows determine must ride that identity rather than
-        # dedup to its own key-grain, or two properties of one key bound by a
-        # single key-grain source become two keyless GroupNodes and the merge
-        # pairs every key with every value.
-        axis = (merge_grain_components or parent_grain_components) & parent_outputs
-        if not axis:
-            axis = frozenset(concept.keys or ()) & parent_outputs
-        if concept.address in axis:
-            # A member of the identity the rows are unique on: bucketed alone,
-            # it shares no key with the axis's other members.
-            grain_components = axis
-        elif axis and (
-            (
-                grain_components.isdisjoint(axis)
-                # The concept-map FD closure is the authority on "is this
-                # determined by that": it walks grain, keys and equivalence
-                # classes transitively (nation.id -> customer.id), which
-                # neither a raw `keys` subset test nor
-                # `BuildGrain.from_concepts` does on its own; `from_concepts`
-                # folds the property hierarchy only, so an enum declared `key
-                # city` that a source binds at grain(tree_id) never folds into
-                # it.
-                and strict_fd_determines(environment, axis, concept.address)
-            )
-            # a value at a grain the rows determine (`sum(x) by city, species`
-            # beside `tree_id`): bucketed at its own grain it pairs with the
-            # rows on the keys both carry, short of `city`
-            or (
-                concept.is_aggregate
-                and not grain_components <= axis
-                and all(
-                    strict_fd_determines(environment, axis, c) for c in grain_components
-                )
-            )
-        ):
-            grain_components = axis
-        by_grain[grain_components].append(concept)
-
-    wraps: list[StrategyNode] = []
-    for grain_comps, concepts in by_grain.items():
-        if grain_comps == parent_grain_components or not grain_comps:
-            wraps.append(parent_node)
-            continue
-        if not grain_comps <= parent_outputs:
-            wraps.append(parent_node)
-            continue
-        grain_concepts = _concepts_at(environment, grain_comps)
-        # Dedup by address, keep concept order stable.
-        outputs_by_addr: dict[str, BuildConcept] = {}
-        for c in concepts + grain_concepts:
-            outputs_by_addr.setdefault(c.address, c)
-        outputs = list(outputs_by_addr.values())
-        if any(output.address not in parent_outputs for output in outputs):
-            wraps.append(parent_node)
-            continue
-        wraps.append(
-            GroupNode(
-                output_concepts=outputs,
-                input_concepts=outputs,
-                environment=environment,
-                parents=[parent_node],
-            )
+        grain_components = _bucket_grain(
+            concept,
+            merge_grain_components,
+            parent_grain_components,
+            parent_outputs,
+            environment,
         )
-    return wraps
+        by_grain[grain_components].append(concept)
+    return [
+        _grain_wrap(
+            parent_node,
+            grain_comps,
+            concepts,
+            parent_grain_components,
+            parent_outputs,
+            environment,
+        )
+        for grain_comps, concepts in by_grain.items()
+    ]
 
 
 def _join_elected_bridges(
@@ -7322,6 +7475,193 @@ def _resourced_root_bridge(
     return wraps[0] if lookup and len(wraps) == 1 else node
 
 
+def _sole_conditions_applied(
+    gid: str,
+    sole_node: StrategyNode,
+    final_conditions: BuildWhereClause | None,
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+) -> bool:
+    """Whether the sole contributor already applies the WHERE deferred onto
+    FINAL, pushing a population-scope row condition before its aggregate."""
+    if final_conditions is None:
+        return False
+    if _group_applies_conditions(
+        group_graph, attrs, gid, final_conditions, environment
+    ):
+        return True
+    # A row condition available on the contributor's input is
+    # population-scope. Apply it there before aggregation rather than
+    # materializing the same input as a filter-only sibling. This also
+    # preserves ROLLUP subtotal rows whose grouping keys become NULL.
+    if not final_conditions.existence_arguments and _row_condition_before_aggregate(
+        group_graph, attrs, gid, final_conditions, environment
+    ):
+        return _push_row_condition_before_group(
+            sole_node, final_conditions, environment
+        )
+    return False
+
+
+def _gate_pairs_sole(
+    gid: str,
+    sole_node: StrategyNode,
+    sole_avail: frozenset[str],
+    filter_only_addrs: set[str],
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+) -> bool:
+    """Whether a WHERE gate's producer pairs with the sole contributor on its
+    grain, widening the contributor to the gate keys it can carry."""
+    # a gate's producer pairs on its grain, which the dedup would strip
+    missing = _concepts_at(environment, filter_only_addrs - sole_avail)
+    gate_keys = _gate_grain_keys(missing)
+    # a gate pairs on its whole grain: one key short, it keeps the rows
+    # it rejected on another (`SelectGrain.gate_paired_short_of_its_grain`)
+    # the all-rows marker of a `by *` gate is no key to carry
+    asked = _bridged_carryable(
+        group_graph, attrs, gid, pairing_keys(gate_keys - sole_avail), environment
+    )
+    _widen_to_gate_keys(sole_node, asked, environment)
+    return bool(gate_keys & (sole_avail | asked))
+
+
+def _feeders_pair_sole(
+    gid: str,
+    sole_node: StrategyNode,
+    filter_only_addrs: set[str],
+    mandatory_addresses: set[str],
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    cover: "_FinalCover",
+    environment: BuildEnvironment,
+    arg_candidates: Sequence[str],
+) -> bool:
+    """Whether a FINAL-deferred condition's feeder pairs with the sole
+    contributor on a column its dedup to the output grain would strip.
+
+    A feeder joining a region holder on its span (`select name where status
+    is null`: the condition scan carries `customer_id`, the domain hides it),
+    or on a column the holder carries beside its outputs (`count(order_id)
+    by city`), which the dedup to `name` would strip. A feeder pairs on what
+    its rows hold or can be widened to."""
+    sole_avail = cover.holds(gid)
+    gate_paired = _gate_pairs_sole(
+        gid, sole_node, sole_avail, filter_only_addrs, group_graph, attrs, environment
+    )
+    feeder_outs = [
+        carries(attrs[feeder], frozenset(), frozenset(), environment)
+        for feeder in _filter_arg_producers(
+            group_graph, attrs, arg_candidates, filter_only_addrs - sole_avail
+        ).values()
+    ]
+    scoped_addrs = environment.all_scoped_join_group_members()
+    relation_paired = any(outs & scoped_addrs for outs in feeder_outs)
+    spans = _group_region_reads(group_graph, attrs, gid)
+    region_paired = bool(spans) and any(
+        outs & (spans | sole_avail) - mandatory_addresses for outs in feeder_outs
+    )
+    return relation_paired or region_paired or gate_paired
+
+
+def _feeder_joined_sole(
+    gid: str,
+    sole_node: StrategyNode,
+    outputs: list[BuildConcept],
+    apply_final_conditions: Callable[[StrategyNode, str, frozenset[str]], StrategyNode],
+    cover: "_FinalCover",
+    mandatory_list: list[BuildConcept],
+    final_contract: FinalAssemblyContract,
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """The raw contributor under the condition its feeder joins back on, then
+    deduped to the output grain."""
+    # A FINAL-deferred presence-probe filter joins its feeder back on the
+    # probe's key group. The normal path hides non-mandatory grain keys and
+    # dedups to the output grain FIRST, which strips the join key and
+    # degrades the feeder join to 1=1; apply the condition over the raw
+    # contributor (keys intact), then dedup the filtered rows. Same path
+    # for a feeder that participates in a scoped relation with this
+    # contributor (`where return_demos.r_ticket is not null` over a
+    # `union join return_demos.demo_id = c_demo` selecting only c_name):
+    # its join back rides the relation axis, which only the raw
+    # contributor can still widen to.
+    conditioned = apply_final_conditions(sole_node, gid, cover.holds(gid))
+    # The feeder join reads the probe at ITS OWN row grain (the fact
+    # side of the relation), fanning the contributor out; the merge's
+    # claimed grain predates that join, so grain-satisfaction checks
+    # wave the dedup through. Collapse explicitly to the requested
+    # outputs after the filter.
+    if conditioned is not sole_node and final_contract.deduplicate_to_grain:
+        final_node: StrategyNode = _dedup_to_mandatory(
+            conditioned, {c.address for c in mandatory_list}, environment
+        )
+    else:
+        final_node = _group_to_grain_if_required(
+            conditioned, mandatory_list, final_contract, environment
+        )
+    _bridge_pseudonyms(final_node, outputs)
+    return final_node
+
+
+def _deduped_sole(
+    gid: str,
+    sole_node: StrategyNode,
+    outputs: list[BuildConcept],
+    applied: bool,
+    apply_final_conditions: Callable[[StrategyNode, str, frozenset[str]], StrategyNode],
+    cover: "_FinalCover",
+    mandatory_list: list[BuildConcept],
+    final_contract: FinalAssemblyContract,
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """The contributor deduped to the output grain, then under the WHERE
+    deferred onto FINAL unless it already applies it."""
+    # The contributing group's outputs include grain keys it exposed
+    # for sibling JOINs (see `_concept_sets`). At the user-
+    # facing FINAL projection those keys aren't part of mandatory and
+    # would otherwise leak into the SELECT. Mask them with
+    # hidden_concepts; only valid at the FINAL layer, since hiding
+    # them at an intermediate group blocks downstream consumers from
+    # using them as JOIN keys (MergeNode validates non-hidden parent
+    # outputs only).
+    # A basic riding a window-over-aggregate (dimensions over a
+    # ROLLUP-then-rank) passes the aggregate's grain keys through as
+    # row-identity / partition columns. Those aren't this basic's declared
+    # grain, so add every grouping ancestor's grain to the hide candidates;
+    # otherwise the carried keys leak into the FINAL projection alongside
+    # their mandatory rename.
+    _hide_final_only_grain_keys(
+        group_graph, attrs, gid, sole_node, {c.address for c in mandatory_list}
+    )
+    final_node, holds = _final_dedup(
+        sole_node, cover.holds(gid), mandatory_list, final_contract, environment
+    )
+    # The multi-contributor path projects `per_group` directly; the
+    # single-contributor path returns the node's raw output, which can name a
+    # merged key under a sibling alias the user didn't write. Bridge last, so
+    # the hidden bridge concepts can't perturb the grain decision above.
+    _bridge_pseudonyms(final_node, outputs)
+    conditioned = (
+        final_node if applied else apply_final_conditions(final_node, gid, holds)
+    )
+    if conditioned is final_node:
+        return conditioned
+    # Applying a FINAL-deferred condition can wrap the contributor in a node
+    # that reads it at a finer grain than the output: a membership
+    # (`cust_id in <set>`) filters a contributor that carries an extra grain
+    # key (`channel`) only so the IN-set subselect can read it, so the
+    # filtered rows still duplicate at the output grain. Re-dedup the
+    # conditioned result (no-op when it already sits at the output grain).
+    return _group_to_grain_if_required(
+        conditioned, mandatory_list, final_contract, environment
+    )
+
+
 def _assemble_sole_contributor(
     gid: str,
     per_group: dict[str, list[BuildConcept]],
@@ -7340,7 +7680,6 @@ def _assemble_sole_contributor(
 ) -> StrategyNode:
     """FINAL when one group covers every output: that group's node, deduped
     to the output grain, under the WHERE deferred onto FINAL."""
-    mandatory_addresses = {c.address for c in mandatory_list}
     sole_node = built[gid]
     _pass_window_columns(sole_node, per_group[gid])
     # A sole contributor can CONTAIN the completion merge (the ratio BASIC
@@ -7348,135 +7687,47 @@ def _assemble_sole_contributor(
     # the subset-side key it carries is complete here even though the
     # multi-contributor clearing at the FINAL merge never runs.
     _clear_groupmate_completed_partials(sole_node, environment)
-    # A FINAL-deferred presence-probe filter joins its feeder back on the
-    # probe's key group. The normal path hides non-mandatory grain keys and
-    # dedups to the output grain FIRST, which strips the join key and
-    # degrades the feeder join to 1=1; apply the condition over the raw
-    # contributor (keys intact), then dedup the filtered rows. Same path
-    # for a feeder that participates in a scoped relation with this
-    # contributor (`where return_demos.r_ticket is not null` over a
-    # `union join return_demos.demo_id = c_demo` selecting only c_name):
-    # its join back rides the relation axis, which only the raw
-    # contributor can still widen to.
-    final_already_applied = final_conditions is not None and (
-        _group_applies_conditions(
-            group_graph, attrs, gid, final_conditions, environment
+    applied = _sole_conditions_applied(
+        gid, sole_node, final_conditions, group_graph, attrs, environment
+    )
+    feeders_pair = (
+        final_conditions is not None
+        and not applied
+        and _feeders_pair_sole(
+            gid,
+            sole_node,
+            filter_only_addrs,
+            {c.address for c in mandatory_list},
+            group_graph,
+            attrs,
+            cover,
+            environment,
+            arg_candidates,
         )
     )
-    # A row condition available on the contributor's input is
-    # population-scope. Apply it there before aggregation rather than
-    # materializing the same input as a filter-only sibling. This also
-    # preserves ROLLUP subtotal rows whose grouping keys become NULL.
-    if (
-        final_conditions is not None
-        and not final_already_applied
-        and not final_conditions.existence_arguments
-        and _row_condition_before_aggregate(
-            group_graph, attrs, gid, final_conditions, environment
+    if final_probe_args or feeders_pair:
+        return _feeder_joined_sole(
+            gid,
+            sole_node,
+            per_group[gid],
+            apply_final_conditions,
+            cover,
+            mandatory_list,
+            final_contract,
+            environment,
         )
-    ):
-        final_already_applied = _push_row_condition_before_group(
-            sole_node, final_conditions, environment
-        )
-    # Same again for a feeder joining a region holder on its span (`select
-    # name where status is null`: the condition scan carries `customer_id`,
-    # the domain hides it), or on a column the holder carries beside its
-    # outputs (`count(order_id) by city`), which the dedup to `name` would
-    # strip. A feeder pairs on what its rows hold or can be widened to.
-    relation_paired_feeders = False
-    region_paired_feeders = False
-    gate_paired_feeders = False
-    if final_conditions is not None and not final_already_applied:
-        sole_avail = cover.holds(gid)
-        # a gate's producer pairs on its grain, which the dedup would strip
-        missing = _concepts_at(environment, filter_only_addrs - sole_avail)
-        gate_keys = _gate_grain_keys(missing)
-        # a gate pairs on its whole grain: one key short, it keeps the rows
-        # it rejected on another (`SelectGrain.gate_paired_short_of_its_grain`)
-        # the all-rows marker of a `by *` gate is no key to carry
-        asked = _bridged_carryable(
-            group_graph, attrs, gid, pairing_keys(gate_keys - sole_avail), environment
-        )
-        _widen_to_gate_keys(sole_node, asked, environment)
-        gate_paired_feeders = bool(gate_keys & (sole_avail | asked))
-        feeder_outs = [
-            carries(attrs[feeder], frozenset(), frozenset(), environment)
-            for feeder in _filter_arg_producers(
-                group_graph, attrs, arg_candidates, filter_only_addrs - sole_avail
-            ).values()
-        ]
-        scoped_addrs = environment.all_scoped_join_group_members()
-        relation_paired_feeders = any(outs & scoped_addrs for outs in feeder_outs)
-        spans = _group_region_reads(group_graph, attrs, gid)
-        region_paired_feeders = bool(spans) and any(
-            outs & (spans | sole_avail) - mandatory_addresses for outs in feeder_outs
-        )
-    if (
-        final_probe_args
-        or relation_paired_feeders
-        or region_paired_feeders
-        or gate_paired_feeders
-    ):
-        conditioned = apply_final_conditions(sole_node, gid, cover.holds(gid))
-        # The feeder join reads the probe at ITS OWN row grain (the fact
-        # side of the relation), fanning the contributor out; the merge's
-        # claimed grain predates that join, so grain-satisfaction checks
-        # wave the dedup through. Collapse explicitly to the requested
-        # outputs after the filter.
-        if conditioned is not sole_node and final_contract.deduplicate_to_grain:
-            final_node: StrategyNode = _dedup_to_mandatory(
-                conditioned, mandatory_addresses, environment
-            )
-        else:
-            final_node = _group_to_grain_if_required(
-                conditioned, mandatory_list, final_contract, environment
-            )
-        _bridge_pseudonyms(final_node, per_group[gid])
-        return final_node
-    # The contributing group's outputs include grain keys it exposed
-    # for sibling JOINs (see `_concept_sets`). At the user-
-    # facing FINAL projection those keys aren't part of mandatory and
-    # would otherwise leak into the SELECT. Mask them with
-    # hidden_concepts; only valid at the FINAL layer, since hiding
-    # them at an intermediate group blocks downstream consumers from
-    # using them as JOIN keys (MergeNode validates non-hidden parent
-    # outputs only).
-    # A basic riding a window-over-aggregate (dimensions over a
-    # ROLLUP-then-rank) passes the aggregate's grain keys through as
-    # row-identity / partition columns. Those aren't this basic's declared
-    # grain, so add every grouping ancestor's grain to the hide candidates;
-    # otherwise the carried keys leak into the FINAL projection alongside
-    # their mandatory rename.
-    _hide_final_only_grain_keys(
-        group_graph,
-        attrs,
+    return _deduped_sole(
         gid,
         sole_node,
-        mandatory_addresses,
-    )
-    final_node, holds = _final_dedup(
-        sole_node, cover.holds(gid), mandatory_list, final_contract, environment
-    )
-    # The multi-contributor path projects `per_group` directly; the
-    # single-contributor path returns the node's raw output, which can name a
-    # merged key under a sibling alias the user didn't write. Bridge last, so
-    # the hidden bridge concepts can't perturb the grain decision above.
-    _bridge_pseudonyms(final_node, per_group[gid])
-    conditioned = (
-        final_node
-        if final_already_applied
-        else apply_final_conditions(final_node, gid, holds)
-    )
-    if conditioned is final_node:
-        return conditioned
-    # Applying a FINAL-deferred condition can wrap the contributor in a node
-    # that reads it at a finer grain than the output: a membership
-    # (`cust_id in <set>`) filters a contributor that carries an extra grain
-    # key (`channel`) only so the IN-set subselect can read it, so the
-    # filtered rows still duplicate at the output grain. Re-dedup the
-    # conditioned result (no-op when it already sits at the output grain).
-    return _group_to_grain_if_required(
-        conditioned, mandatory_list, final_contract, environment
+        per_group[gid],
+        applied,
+        apply_final_conditions,
+        cover,
+        mandatory_list,
+        final_contract,
+        group_graph,
+        attrs,
+        environment,
     )
 
 
@@ -9740,97 +9991,103 @@ def _peeled_key_inputs(
     }
 
 
-def _group_needed(
-    group_graph: nx.DiGraph,
-    group_edges: EdgeMap,
-    attrs: dict[str, GroupAttrs],
-    gid: str,
-    outputs: list[BuildConcept],
-    injected: BuildWhereClause | None,
-    environment: BuildEnvironment,
+def _primary_args_needed(
+    args: Sequence[BuildConcept], primary_addrs: set[str]
 ) -> set[str]:
-    """What `gid` reads from its parents."""
-    a = attrs[gid]
-    derivation = a.derivation
+    """`args`, recursing through those that are themselves computed here."""
+    stack = list(args)
+    walked: set[str] = set()
+    while stack:
+        arg = stack.pop()
+        if arg.address in walked:
+            continue
+        walked.add(arg.address)
+        if arg.address in primary_addrs and arg.lineage is not None:
+            stack.extend(arg.lineage.concept_arguments)
+    return walked
+
+
+def _outputs_needed(
+    a: GroupAttrs, outputs: list[BuildConcept], environment: BuildEnvironment
+) -> set[str]:
+    """The output addresses and the lineage args of the primary outputs.
+
+    Passthroughs' lineage is intentionally NOT walked: a passthrough output
+    like `sum_sales` rides through this group from an aggregate parent; if we
+    walked its lineage we'd add `sales_price` to `needed`, which ROOT provides
+    but the aggregate doesn't, and ROOT would escape dedup. The aggregate
+    already owns that lineage upstream."""
     primary_addrs = set(a.primary_members)
-    # The "needed" set drives ancestor-dedup: a parent is kept only if
-    # it contributes something to it that no descendant parent also
-    # provides. Includes the output addresses themselves, the lineage
-    # args of *primary* outputs (the columns this group actually
-    # computes), and the inputs of any conditions applied at this
-    # group. Passthroughs' lineage is intentionally NOT walked: a
-    # passthrough output like `sum_sales` rides through this group
-    # from an aggregate parent; if we walked its lineage we'd add
-    # `sales_price` to `needed`, which ROOT provides but the aggregate
-    # doesn't, and ROOT would escape dedup. The aggregate already
-    # owns that lineage upstream.
+    aggregating = a.derivation in AGGREGATING_DERIVATIONS
     needed: set[str] = set()
     for c in outputs:
         needed.add(c.address)
-        if c.address in primary_addrs and c.lineage is not None:
-            if derivation in AGGREGATING_DERIVATIONS:
-                # A post-condition aggregate that REUSES a same-grain twin
-                # (its pre-condition d1 sibling already materialized this
-                # value) reads the value through rather than recomputing,
-                # so its raw recompute inputs (the input-grain keys, measure
-                # columns) don't belong in `needed`. Pulling them keeps a
-                # redundant fact-rescan ROOT parent alive that only
-                # re-supplies grouping keys the twin already carries. Treat
-                # it like a passthrough: skip its lineage.
-                if c.address not in a.twin_reused:
-                    _add_aggregate_needed_concepts(
-                        needed, c, environment.partial_sources
-                    )
-            else:
-                # Recurse through args that are THEMSELVES primary members
-                # of this group (intermediates computed here, e.g. a window
-                # output exposed through a wrapping BASIC): their inputs
-                # must come from parents, so they belong in `needed`; else
-                # a parent supplying only those deep inputs reads as
-                # redundant and dedup can drop every candidate (the
-                # lead-over-derived-partition-key shape). Non-primary args
-                # stay unwalked (the passthrough rule above).
-                stack = list(c.lineage.concept_arguments)
-                walked: set[str] = set()
-                while stack:
-                    arg = stack.pop()
-                    if arg.address in walked:
-                        continue
-                    walked.add(arg.address)
-                    needed.add(arg.address)
-                    if arg.address in primary_addrs and arg.lineage is not None:
-                        stack.extend(arg.lineage.concept_arguments)
-    if injected is not None:
-        for arg in condition_row_args(injected):
-            _add_needed_concept(needed, arg)
-    # Honor the group-planning contract's declared join keys: a bridge key
-    # (e.g. `order` linking a window-derived dimension to the fact scan) is
-    # not an aggregate input, so it isn't in `needed` and `_parent_nodes_for`
-    # would slice it off the root scan, leaving the merge with no shared
-    # key (ON 1=1). Pull in only the EXTRA bridge keys (those not already in
-    # the group's grain/outputs) so a grouping key (e.g. a `by rollup`
-    # dimension) is never re-added to `needed` and forced into the SELECT
-    # outside its GROUP BY.
+        if c.address not in primary_addrs or c.lineage is None:
+            continue
+        if not aggregating:
+            # Recurse through args that are THEMSELVES primary members
+            # of this group (intermediates computed here, e.g. a window
+            # output exposed through a wrapping BASIC): their inputs
+            # must come from parents, so they belong in `needed`; else
+            # a parent supplying only those deep inputs reads as
+            # redundant and dedup can drop every candidate (the
+            # lead-over-derived-partition-key shape). Non-primary args
+            # stay unwalked (the passthrough rule above).
+            needed |= _primary_args_needed(c.lineage.concept_arguments, primary_addrs)
+        elif c.address not in a.twin_reused:
+            # A post-condition aggregate that REUSES a same-grain twin
+            # (its pre-condition d1 sibling already materialized this
+            # value) reads the value through rather than recomputing,
+            # so its raw recompute inputs (the input-grain keys, measure
+            # columns) don't belong in `needed`. Pulling them keeps a
+            # redundant fact-rescan ROOT parent alive that only
+            # re-supplies grouping keys the twin already carries. Treat
+            # it like a passthrough: skip its lineage.
+            _add_aggregate_needed_concepts(needed, c, environment.partial_sources)
+    return needed
+
+
+def _contract_keys_needed(a: GroupAttrs, environment: BuildEnvironment) -> set[str]:
+    """The group-planning contract's declared join keys beyond its grain.
+
+    A bridge key (e.g. `order` linking a window-derived dimension to the fact
+    scan) is not an aggregate input, so it isn't in `needed` and
+    `_parent_nodes_for` would slice it off the root scan, leaving the merge
+    with no shared key (ON 1=1). Pull in only the EXTRA bridge keys (those
+    not already in the group's grain/outputs) so a grouping key (e.g. a `by
+    rollup` dimension) is never re-added to `needed` and forced into the
+    SELECT outside its GROUP BY."""
     # a row derivation sliced off paired facts joins back on its own grain
-    keeps_grain = derivation not in GROUPING_DERIVATIONS and (
+    keeps_grain = a.derivation not in GROUPING_DERIVATIONS and (
         _one_entity_beside_paired_facts(a.primary_members, environment)
     )
-    needed |= (
+    return (
         set(_input_contract_join_keys(a) | a.sourcing_keys)
         - (set() if keeps_grain else set(a.grain_components))
         - set(a.output_concepts)
     )
+
+
+def _shown_filter_needed(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    environment: BuildEnvironment,
+) -> set[str]:
+    """The keys a filter FINAL reads directly is paired on."""
+    a = attrs[gid]
+    if a.derivation != Derivation.FILTER or set(group_graph.successors(gid)) != {
+        FINAL_NODE_ID
+    }:
+        return set()
+    needed: set[str] = set()
     # a filtered column FINAL shows is a value of the select's rows: read off
     # an aggregate parent alone it holds none of the shown keys beside it
     # (`Filters.filter_over_aggregate_keeps_its_rows`). A set's filter shows
     # nothing, and its grain is only the select it was built in; a filtered
     # aggregate's rows are its aggregate's; a group reading the filter pairs
     # its rows as they are.
-    if (
-        derivation == Derivation.FILTER
-        and set(group_graph.successors(gid)) == {FINAL_NODE_ID}
-        and _shown_filtered_column(a, attrs, environment)
-    ):
+    if _shown_filtered_column(a, attrs, environment):
         shown = _required_final_contract(attrs).output_addresses
         grain_keys = {
             k
@@ -9848,10 +10105,19 @@ def _group_needed(
     # a shown filter's rows meet FINAL's WHERE gate on the gate's grain: one
     # key short, the gate keeps the rows it rejected on another
     # (`SelectGrain.gate_paired_short_of_its_grain`)
-    if derivation == Derivation.FILTER and set(group_graph.successors(gid)) == {
-        FINAL_NODE_ID
-    }:
-        needed |= pairing_keys(_final_gate_keys(attrs, environment))
+    needed |= pairing_keys(_final_gate_keys(attrs, environment))
+    return needed
+
+
+def _parent_axes_needed(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+) -> set[str]:
+    """The keys `gid`'s parents' rows are paired on."""
+    a = attrs[gid]
+    needed: set[str] = set()
     # a dimension peel is read with its key, the axis its rows are paired on,
     # unless the group projects it to a coarser grain (a value by genus off a
     # species peel): then that grain is the axis
@@ -9862,9 +10128,36 @@ def _group_needed(
             needed |= keys
     # an aggregate over a region pairs its solid rows with the domain on the
     # domain's spans
-    if derivation == Derivation.AGGREGATE:
+    if a.derivation == Derivation.AGGREGATE:
         for pgid in row_parents(group_graph, group_edges, gid):
             needed |= pairing_keys(attrs[pgid].extent_spans)
+    return needed
+
+
+def _group_needed(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    outputs: list[BuildConcept],
+    injected: BuildWhereClause | None,
+    environment: BuildEnvironment,
+) -> set[str]:
+    """What `gid` reads from its parents."""
+    # The "needed" set drives ancestor-dedup: a parent is kept only if
+    # it contributes something to it that no descendant parent also
+    # provides. Includes the output addresses themselves, the lineage
+    # args of *primary* outputs (the columns this group actually
+    # computes), and the inputs of any conditions applied at this
+    # group.
+    a = attrs[gid]
+    needed = _outputs_needed(a, outputs, environment)
+    if injected is not None:
+        for arg in condition_row_args(injected):
+            _add_needed_concept(needed, arg)
+    needed |= _contract_keys_needed(a, environment)
+    needed |= _shown_filter_needed(group_graph, attrs, gid, environment)
+    needed |= _parent_axes_needed(group_graph, group_edges, attrs, gid)
     return needed
 
 
