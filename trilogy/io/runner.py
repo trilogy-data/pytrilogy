@@ -336,8 +336,13 @@ def run(
                 invocation.output,
             )
         return 0
-    except SystemExit as e:  # argparse already reported the problem
-        return int(e.code or 0)
+    except SystemExit as e:
+        if e.code is None or isinstance(e.code, int):
+            # argparse already reported the problem
+            return e.code or 0
+        # A source's `raise SystemExit("message")` is its failure, not an exit code.
+        _report(e)
+        return SCRIPT_ERROR_EXIT_CODE
     except BaseException as e:
         _report(e)
         return SCRIPT_ERROR_EXIT_CODE
