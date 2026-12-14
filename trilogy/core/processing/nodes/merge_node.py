@@ -1,4 +1,5 @@
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
 from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING
 
@@ -427,6 +428,15 @@ def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
         return scope
     joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
+
+
+@dataclass
+class _SourceKeys:
+    """Merged source identifiers by the role their parents play."""
+
+    lookups: set[str] = field(default_factory=set)
+    rows: set[str] = field(default_factory=set)
+    gates: set[str] = field(default_factory=set)
 
 
 class MergeNode(StrategyNode):
@@ -962,10 +972,6 @@ class MergeNode(StrategyNode):
 
     def _resolve(self) -> QueryDatasource:
         parent_sources: list[QueryDatasource] = [p.resolve() for p in self.parents]
-        merged: dict[str, QueryDatasource] = {}
-        # the planned groups each merged source holds; None for a source
-        # holding rows no planned group's
-        held: dict[str, frozenset[str] | None] = {}
         final_joins: list[NodeJoin] | None = self.node_joins
         # a condition's row argument is read by the row stream like an output
         merge_output_addresses = {c.address for c in self.output_concepts} | (
@@ -973,28 +979,9 @@ class MergeNode(StrategyNode):
             if self.conditions
             else set()
         )
-        lookup_keys: set[str] = set()
-        row_keys: set[str] = set()
-        gate_keys: set[str] = set()
-        for parent, source in zip(self.parents, parent_sources):
-            elsewhere = _supplied_elsewhere(source, parent_sources)
-            key = source.identifier
-            (lookup_keys if id(parent) in self.lookups else row_keys).add(key)
-            if id(parent) in self.gates:
-                gate_keys.add(key)
-            held[key] = _held_groups(
-                held.get(key, frozenset()),
-                parent,
-                self.planned_pairs,
-                self._existence_only(source, merge_output_addresses, elsewhere),
-            )
-            if key in merged:
-                logger.info(
-                    f"{self.logging_prefix}{LOGGER_PREFIX} merging parent node with {source.identifier} into existing"
-                )
-                merged[key] = merged[key] + source
-            else:
-                merged[key] = source
+        merged, held, keys = self._merged_sources(
+            parent_sources, merge_output_addresses
+        )
 
         # drop redundant sources, unless every parent is a deliberate side of a
         # coalescing relation
@@ -1029,60 +1016,13 @@ class MergeNode(StrategyNode):
         # multi-side assembly where a covering parent is one side's domain,
         # never good enough for the unified axis. Both skip the short-circuits.
         can_drop_merge = self.force_group is not True and not self.preserve_parents
-        if can_drop_merge and len(merged.keys()) == 1:
-            final: QueryDatasource = next(iter(merged.values()))
-            if (
-                {c.address for c in final.output_concepts}
-                == {c.address for c in self.output_concepts}
-                and not self.conditions
-                and not self.force_group
-            ):
-                logger.info(
-                    f"{self.logging_prefix}{LOGGER_PREFIX} Merge node has only one parent with the same"
-                    " outputs as this merge node, dropping merge node "
-                )
-                final.ordering = self.ordering
-                return final
+        dropped = (
+            self._dropped_merge(merged, final_datasets) if can_drop_merge else None
+        )
+        if dropped is not None:
+            return dropped
 
-        for dataset in final_datasets if can_drop_merge else []:
-            if any(
-                other.identifier != dataset.identifier and _has_applied_condition(other)
-                for other in final_datasets
-            ):
-                continue
-            withheld = {x.address for x in dataset.partial_concepts}
-            output_set = {
-                c.address for c in dataset.output_concepts if c.address not in withheld
-            }
-            if (
-                all(c.address in output_set for c in self.all_concepts)
-                and not self.conditions
-                and not self.force_group
-            ):
-                logger.info(
-                    f"{self.logging_prefix}{LOGGER_PREFIX} Merge node not required as parent node {dataset.source_type}"
-                    f" has all required output properties with partial {[c.address for c in dataset.partial_concepts]}"
-                    f" and self has no conditions ({self.conditions})"
-                )
-                dataset.ordering = self.ordering
-                return dataset
-
-        # Grain components from non-existence sources; rebuilt via from_concepts
-        # below, which drops where_clauses anyway.
-        raw_pregrain_components: set[str] = set()
-        for source in final_datasets:
-            if all(
-                x.address in self.existence_concepts for x in source.output_concepts
-            ):
-                logger.debug(
-                    f"{self.logging_prefix}{LOGGER_PREFIX} skipping existence-only source {source.identifier}"
-                )
-                continue
-            raw_pregrain_components.update(source.grain.components)
-            logger.debug(
-                f"{self.logging_prefix}{LOGGER_PREFIX} added grain {source.grain} from {source.identifier}; pregrain components now {raw_pregrain_components}"
-            )
-
+        raw_pregrain_components = self._pregrain_components(final_datasets)
         raw_pregrain = BuildGrain.from_concepts(
             raw_pregrain_components, environment=self.environment
         )
@@ -1098,8 +1038,8 @@ class MergeNode(StrategyNode):
         join_candidates = [x for x in final_datasets if x not in existence_final]
         zero_filled = self._zero_filled_counts()
         join_proofs = self._join_proofs(final_datasets, zero_filled)
-        if len(join_candidates) > 1:
-            joins: list[SourceJoin | UnnestJoin] = self.generate_joins(
+        joins: list[SourceJoin | UnnestJoin] = (
+            self.generate_joins(
                 join_candidates,
                 final_joins,
                 raw_pregrain,
@@ -1108,30 +1048,13 @@ class MergeNode(StrategyNode):
                 planned_pairs,
                 side_ranks,
             )
-        else:
-            joins = []
-
+            if len(join_candidates) > 1
+            else []
+        )
         logger.info(
             f"{self.logging_prefix}{LOGGER_PREFIX} Final join count for CTE parent count {len(join_candidates)} is {len(joins)}"
         )
-        _cap_lookup_joins(joins, lookup_keys - row_keys)
-        _cap_gate_joins(
-            joins,
-            gate_keys,
-            self.environment.domain_graph.coalescing_relation_members(),
-        )
-        if self.planned_join_types is not None:
-            keep_planned_join_types(
-                joins,
-                [p.resolve().identifier for p in self.parents],
-                self.planned_join_types,
-            )
-        narrow_join_types(joins, join_proofs, final_datasets)
-        prune_outer_join_pairs(joins)
-        narrow_directional_join_types(joins, join_proofs, final_datasets)
-        restore_unpadded_joins(joins)
-        narrow_covered_joins(joins, final_datasets)
-        narrow_keyless_joins(joins, self._gate_sources(final_datasets))
+        self._settle_join_types(joins, keys, join_proofs, final_datasets)
         # Per-datasource NULL-ability from the final join types: orders
         # ``final_datasets`` so the preserved side wins ``resolve_concept_map``'s
         # first pass, which reduces redundant ``coalesce``. Taken after every
@@ -1185,43 +1108,7 @@ class MergeNode(StrategyNode):
         node_existence_source_map = resolve_existence_map(
             final_datasets, self.existence_concepts
         )
-        # Scoped OUTER joins can bind different physical key addresses for one
-        # merged key. A chain of joins (`a.k=b.k`, `c.k=b.k`) makes those
-        # addresses one equivalence class; the merged key on any row is the
-        # coalesce of every present member, so each member must render from the
-        # union of all class sources (a pairwise merge leaves a 3-way class only
-        # partly coalesced). Same-address keys are handled by normal
-        # shared-column resolution.
-        outer_pairs: list[tuple[str, str]] = [
-            (pair.left.address, pair.right.address)
-            for join in joins
-            if isinstance(join, Join) and join.join_type in OUTER_JOIN_TYPES
-            for pair in join.pairs or []
-            if pair.left.address != pair.right.address
-        ]
-        # A chained authored group (a=b=c) can reach this node with one pairing
-        # already fused a level down, so this node's joins name only (b,c) and
-        # (a) never learns c's source. Seed the classes with the authored
-        # groups' co-present members.
-        if outer_pairs:
-            present = set(source_map.keys())
-            for (
-                member,
-                group_mates,
-            ) in self.environment.distinct_scoped_join_group_mates().items():
-                if member not in present:
-                    continue
-                outer_pairs.extend(
-                    (member, mate) for mate in group_mates if mate in present
-                )
-        for key_class in _key_equivalence_classes(outer_pairs):
-            combined: set[BuildDatasource | QueryDatasource | UnnestJoin] = set()
-            for addr in key_class:
-                combined |= source_map.get(addr, set())
-            if len(combined) <= 1:
-                continue
-            for addr in key_class:
-                source_map[addr] = set(combined)
+        self._coalesce_key_classes(source_map, joins)
         nullable_concepts = find_nullable_concepts(
             source_map=source_map, joins=joins, datasources=final_datasets
         )
@@ -1252,18 +1139,8 @@ class MergeNode(StrategyNode):
                 self.output_concepts, environment=self.environment
             )
             grain_basis = self.output_concepts
-        rollup_concepts = unique(
-            self.rollup_concepts
-            + [
-                c
-                for source in final_datasets
-                for c in pending_rollups(source.rollup_concepts, source.grain)
-                if c.address in {out.address for out in final_output_concepts}
-            ],
-            "address",
-        )
+        rollup_concepts = self._rollups(final_datasets)
         if force_group:
-
             grain = BuildGrain.from_concepts(
                 self.output_concepts, environment=self.environment
             )
@@ -1318,6 +1195,182 @@ class MergeNode(StrategyNode):
             region_zero_filled=zero_filled,
         )
         return qds
+
+    def _merged_sources(
+        self, parent_sources: list[QueryDatasource], output_addresses: set[str]
+    ) -> tuple[
+        dict[str, QueryDatasource], dict[str, frozenset[str] | None], _SourceKeys
+    ]:
+        """Parents by source identifier, the planned groups each holds (None
+        for rows no planned group's) and which are lookups, rows or gates."""
+        merged: dict[str, QueryDatasource] = {}
+        held: dict[str, frozenset[str] | None] = {}
+        keys = _SourceKeys()
+        for parent, source in zip(self.parents, parent_sources):
+            elsewhere = _supplied_elsewhere(source, parent_sources)
+            key = source.identifier
+            (keys.lookups if id(parent) in self.lookups else keys.rows).add(key)
+            if id(parent) in self.gates:
+                keys.gates.add(key)
+            held[key] = _held_groups(
+                held.get(key, frozenset()),
+                parent,
+                self.planned_pairs,
+                self._existence_only(source, output_addresses, elsewhere),
+            )
+            if key in merged:
+                logger.info(
+                    f"{self.logging_prefix}{LOGGER_PREFIX} merging parent node with {source.identifier} into existing"
+                )
+                merged[key] = merged[key] + source
+            else:
+                merged[key] = source
+        return merged, held, keys
+
+    def _dropped_merge(
+        self,
+        merged: dict[str, QueryDatasource],
+        final_datasets: list[QueryDatasource],
+    ) -> QueryDatasource | None:
+        """A parent that already answers this merge, which then drops."""
+        if len(merged.keys()) == 1:
+            final: QueryDatasource = next(iter(merged.values()))
+            if (
+                {c.address for c in final.output_concepts}
+                == {c.address for c in self.output_concepts}
+                and not self.conditions
+                and not self.force_group
+            ):
+                logger.info(
+                    f"{self.logging_prefix}{LOGGER_PREFIX} Merge node has only one parent with the same"
+                    " outputs as this merge node, dropping merge node "
+                )
+                final.ordering = self.ordering
+                return final
+
+        for dataset in final_datasets:
+            if any(
+                other.identifier != dataset.identifier and _has_applied_condition(other)
+                for other in final_datasets
+            ):
+                continue
+            withheld = {x.address for x in dataset.partial_concepts}
+            output_set = {
+                c.address for c in dataset.output_concepts if c.address not in withheld
+            }
+            if (
+                all(c.address in output_set for c in self.all_concepts)
+                and not self.conditions
+                and not self.force_group
+            ):
+                logger.info(
+                    f"{self.logging_prefix}{LOGGER_PREFIX} Merge node not required as parent node {dataset.source_type}"
+                    f" has all required output properties with partial {[c.address for c in dataset.partial_concepts]}"
+                    f" and self has no conditions ({self.conditions})"
+                )
+                dataset.ordering = self.ordering
+                return dataset
+        return None
+
+    def _pregrain_components(self, final_datasets: list[QueryDatasource]) -> set[str]:
+        """Grain components of the non-existence sources; rebuilt via
+        from_concepts, which drops where_clauses anyway."""
+        raw_pregrain_components: set[str] = set()
+        for source in final_datasets:
+            if all(
+                x.address in self.existence_concepts for x in source.output_concepts
+            ):
+                logger.debug(
+                    f"{self.logging_prefix}{LOGGER_PREFIX} skipping existence-only source {source.identifier}"
+                )
+                continue
+            raw_pregrain_components.update(source.grain.components)
+            logger.debug(
+                f"{self.logging_prefix}{LOGGER_PREFIX} added grain {source.grain} from {source.identifier}; pregrain components now {raw_pregrain_components}"
+            )
+        return raw_pregrain_components
+
+    def _settle_join_types(
+        self,
+        joins: list[SourceJoin | UnnestJoin],
+        keys: _SourceKeys,
+        join_proofs: JoinProofs,
+        final_datasets: list[QueryDatasource],
+    ) -> None:
+        _cap_lookup_joins(joins, keys.lookups - keys.rows)
+        _cap_gate_joins(
+            joins,
+            keys.gates,
+            self.environment.domain_graph.coalescing_relation_members(),
+        )
+        if self.planned_join_types is not None:
+            keep_planned_join_types(
+                joins,
+                [p.resolve().identifier for p in self.parents],
+                self.planned_join_types,
+            )
+        narrow_join_types(joins, join_proofs, final_datasets)
+        prune_outer_join_pairs(joins)
+        narrow_directional_join_types(joins, join_proofs, final_datasets)
+        restore_unpadded_joins(joins)
+        narrow_covered_joins(joins, final_datasets)
+        narrow_keyless_joins(joins, self._gate_sources(final_datasets))
+
+    def _coalesce_key_classes(
+        self,
+        source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
+        joins: list[SourceJoin | UnnestJoin],
+    ) -> None:
+        # Scoped OUTER joins can bind different physical key addresses for one
+        # merged key. A chain of joins (`a.k=b.k`, `c.k=b.k`) makes those
+        # addresses one equivalence class; the merged key on any row is the
+        # coalesce of every present member, so each member must render from the
+        # union of all class sources (a pairwise merge leaves a 3-way class only
+        # partly coalesced). Same-address keys are handled by normal
+        # shared-column resolution.
+        outer_pairs: list[tuple[str, str]] = [
+            (pair.left.address, pair.right.address)
+            for join in joins
+            if isinstance(join, Join) and join.join_type in OUTER_JOIN_TYPES
+            for pair in join.pairs or []
+            if pair.left.address != pair.right.address
+        ]
+        # A chained authored group (a=b=c) can reach this node with one pairing
+        # already fused a level down, so this node's joins name only (b,c) and
+        # (a) never learns c's source. Seed the classes with the authored
+        # groups' co-present members.
+        if outer_pairs:
+            present = set(source_map.keys())
+            for (
+                member,
+                group_mates,
+            ) in self.environment.distinct_scoped_join_group_mates().items():
+                if member not in present:
+                    continue
+                outer_pairs.extend(
+                    (member, mate) for mate in group_mates if mate in present
+                )
+        for key_class in _key_equivalence_classes(outer_pairs):
+            combined: set[BuildDatasource | QueryDatasource | UnnestJoin] = set()
+            for addr in key_class:
+                combined |= source_map.get(addr, set())
+            if len(combined) <= 1:
+                continue
+            for addr in key_class:
+                source_map[addr] = set(combined)
+
+    def _rollups(self, final_datasets: list[QueryDatasource]) -> list[BuildConcept]:
+        outputs = {out.address for out in self.output_concepts}
+        return unique(
+            self.rollup_concepts
+            + [
+                c
+                for source in final_datasets
+                for c in pending_rollups(source.rollup_concepts, source.grain)
+                if c.address in outputs
+            ],
+            "address",
+        )
 
     def _declined_partials(
         self,

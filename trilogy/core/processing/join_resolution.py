@@ -5054,8 +5054,10 @@ def get_node_joins(
         sides=sides,
         full_join_keys=frozenset(full_join_keys),
         equal_keys=frozenset(equal_nodes),
-        scoped_keys=frozenset(canon_node(a) for a in environment.scoped_partial_derived)
-        | frozenset(canon_node(a) for a in environment.all_scoped_join_group_members()),
+        # scoped_partial_derived is a subset: every merge source is a group member
+        scoped_keys=frozenset(
+            canon_node(a) for a in environment.all_scoped_join_group_members()
+        ),
         statement_anchor_keys=frozenset(
             canon_node(a) for a in environment.domain_graph.statement_subset_anchors()
         ),
