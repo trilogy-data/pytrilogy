@@ -303,41 +303,29 @@ def _joint_plan(searches: Sequence[SourcedScans]) -> PlannedPairs:
     return PlannedPairs(sides, keys, order=order)
 
 
-def _source_concepts_via_graph(
-    concepts: list[BuildConcept],
-    g: ReferenceGraph,
-    environment: BuildEnvironment,
-    depth: int,
-    accept_partial: bool = False,
-    conditions: BuildWhereClause | None = None,
-    allow_intersection: bool = False,
-    filter_conditions: BuildWhereClause | None = None,
-    scalars: Sequence[BuildConcept] = (),
-) -> SourcedScans:
-    """Run the pruned-graph, subgraph, SelectNode pipeline for a list of concepts.
-
-    `conditions` drives graph pruning; `filter_conditions`, when set, is what
-    the SelectNodes apply as WHERE instead. `scalars` are single-row
-    properties a chosen scan reads off its own rows when it binds them
-    (`_carry_scalars`); they never steer which scans are chosen.
-    """
+def _search_attempts(accept_partial: bool) -> list[SearchCriteria]:
     search_attempts = [SearchCriteria.FULL_ONLY]
     if accept_partial:
         search_attempts.append(SearchCriteria.PARTIAL_UNSCOPED)
         search_attempts.append(SearchCriteria.PARTIAL_INCLUDING_SCOPED)
-    # Only defer when this is the primary pruning pass. The partial-datasource
-    # path uses filter_conditions and must still push per-source WHEREs.
-    defer_conditions_to_merge = (
-        filter_conditions is None
-        and conditions is not None
-        and _conditions_can_be_sourced_by_components(conditions, g.scope.datasources)
-    )
-    select_conditions = (
-        filter_conditions if filter_conditions is not None else conditions
-    )
+    return search_attempts
+
+
+def _pruned_subgraphs(
+    concepts: list[BuildConcept],
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool,
+    conditions: BuildWhereClause | None,
+    allow_intersection: bool,
+    select_conditions: BuildWhereClause | None,
+) -> tuple[ReferenceGraph | None, dict[str, list[str]]]:
+    """The first search criteria whose pruned graph exists, and the
+    datasource subgraphs resolved on it."""
     pruned: ReferenceGraph | None = None
     sub_nodes: dict[str, list[str]] = {}
-    for attempt in search_attempts:
+    for attempt in _search_attempts(accept_partial):
         pruned = create_pruned_concept_graph(
             g,
             concepts,
@@ -359,111 +347,138 @@ def _source_concepts_via_graph(
             excluding=environment.span_scope.declined,
         )
         break
-    if not pruned:
-        return NO_SCANS
-    scans = _carry_scalars(
-        {
-            k: subgraph_concepts(subgraph, environment, concepts)
-            for k, subgraph in sub_nodes.items()
-        },
-        pruned,
-        scalars,
-    )
-    candidates = [
+    return pruned, sub_nodes
+
+
+def _scan_candidates(
+    scans: dict[str, UniqueList[BuildConcept]],
+    pruned: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    conditions: BuildWhereClause | None,
+) -> list[SourceNodeCandidate]:
+    return [
         create_select_node_candidate(
             k,
             scan,
             g=pruned,
             environment=environment,
             depth=depth,
-            conditions=select_conditions,
+            conditions=conditions,
         )
         for k, scan in scans.items()
     ]
+
+
+def _covering_scan(
+    candidates: list[SourceNodeCandidate],
+    concepts: list[BuildConcept],
+    select_conditions: BuildWhereClause | None,
+    environment: BuildEnvironment,
+    depth: int,
+) -> SourcedScans | None:
+    """The cheapest one candidate that answers the whole request alone."""
     covering_candidates = [
         candidate
         for candidate in candidates
         if _candidate_satisfies_request(candidate, concepts, select_conditions)
     ]
-    if covering_candidates:
-        best = min(
-            covering_candidates,
-            key=lambda c: (
-                c.group_source_count,
-                len(c.node.usable_outputs),
-                str(c.node),
-            ),
+    if not covering_candidates:
+        return None
+    best = min(
+        covering_candidates,
+        key=lambda c: (
+            c.group_source_count,
+            len(c.node.usable_outputs),
+            str(c.node),
+        ),
+    )
+    node = finalize_select_node(
+        best,
+        environment=environment,
+        depth=depth,
+    )
+    return SourcedScans([node], PlannedPairs({id(node): frozenset({"scan"})}, {}))
+
+
+def _progressive_candidates(
+    candidates: list[SourceNodeCandidate],
+    trial: list[SourceNodeCandidate],
+    conditions: BuildWhereClause,
+    depth: int,
+) -> list[SourceNodeCandidate] | None:
+    """Grouped sources keep the atoms they apply, flat ones defer the rest to
+    the merge; None where that leaves nothing the merge can apply."""
+    grouped_candidates = [
+        filtered
+        for filtered, unfiltered in zip(candidates, trial, strict=True)
+        if unfiltered.group_source_count > 0 or unfiltered.force_group
+    ]
+    if not grouped_candidates:
+        return None
+    mixed = [
+        (
+            unfiltered
+            if unfiltered.group_source_count == 0 and not unfiltered.force_group
+            else filtered
         )
-        node = finalize_select_node(
-            best,
-            environment=environment,
-            depth=depth,
-        )
-        return SourcedScans([node], PlannedPairs({id(node): frozenset({"scan"})}, {}))
-    if conditions and len(sub_nodes) > 1:
-        trial = [
-            create_select_node_candidate(
-                k,
-                scan,
-                g=pruned,
-                environment=environment,
-                depth=depth,
-                conditions=None,
-            )
-            for k, scan in scans.items()
+        for filtered, unfiltered in zip(candidates, trial, strict=True)
+    ]
+    pushed = _condition_atoms_applied_by_candidates(grouped_candidates)
+    remaining = combine_condition_atoms(
+        [
+            atom
+            for atom in decompose_condition(conditions.conditional)
+            if atom not in pushed
         ]
-        # Only defer for a flat star: every source must be a single ungrouped
-        # scan, so the merge can apply the WHERE across the joined rowset.
-        safe = all(t.group_source_count == 0 and not t.force_group for t in trial)
-        if defer_conditions_to_merge and safe:
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} conditions sourceable by "
-                f"components; deferring WHERE to merge across {len(sub_nodes)} "
-                "sources rather than pushing into each subselect"
-            )
-            candidates = trial
-        else:
-            defer_conditions_to_merge = False
-            grouped_candidates = [
-                filtered
-                for filtered, unfiltered in zip(candidates, trial, strict=True)
-                if unfiltered.group_source_count > 0 or unfiltered.force_group
-            ]
-            if grouped_candidates:
-                mixed = [
-                    (
-                        unfiltered
-                        if unfiltered.group_source_count == 0
-                        and not unfiltered.force_group
-                        else filtered
-                    )
-                    for filtered, unfiltered in zip(candidates, trial, strict=True)
-                ]
-                pushed = _condition_atoms_applied_by_candidates(grouped_candidates)
-                remaining = combine_condition_atoms(
-                    [
-                        atom
-                        for atom in decompose_condition(conditions.conditional)
-                        if atom not in pushed
-                    ]
-                )
-                if remaining and _condition_can_apply_after_node_merge(
-                    [c.node for c in mixed], remaining
-                ):
-                    logger.info(
-                        f"{padding(depth)}{LOGGER_PREFIX} progressively routing WHERE; "
-                        "grouped sources keep applicable atoms and flat sources defer "
-                        "remaining atoms to the merge"
-                    )
-                    candidates = mixed
-    if select_conditions and not _candidates_route_conditions(
-        candidates, select_conditions
+    )
+    if remaining and _condition_can_apply_after_node_merge(
+        [c.node for c in mixed], remaining
     ):
         logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} candidates cannot route WHERE "
-            f"{select_conditions}; trying next concept set"
+            f"{padding(depth)}{LOGGER_PREFIX} progressively routing WHERE; "
+            "grouped sources keep applicable atoms and flat sources defer "
+            "remaining atoms to the merge"
         )
-        return NO_SCANS
+        return mixed
+    return None
+
+
+def _routed_candidates(
+    candidates: list[SourceNodeCandidate],
+    scans: dict[str, UniqueList[BuildConcept]],
+    pruned: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    conditions: BuildWhereClause,
+    defer_conditions_to_merge: bool,
+) -> list[SourceNodeCandidate]:
+    """Several scans under a WHERE: where it is applied, per scan or above
+    their merge."""
+    trial = _scan_candidates(scans, pruned, environment, depth, None)
+    # Only defer for a flat star: every source must be a single ungrouped
+    # scan, so the merge can apply the WHERE across the joined rowset.
+    safe = all(t.group_source_count == 0 and not t.force_group for t in trial)
+    if defer_conditions_to_merge and safe:
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} conditions sourceable by "
+            f"components; deferring WHERE to merge across {len(scans)} "
+            "sources rather than pushing into each subselect"
+        )
+        return trial
+    mixed = _progressive_candidates(candidates, trial, conditions, depth)
+    return candidates if mixed is None else mixed
+
+
+def _built_scans(
+    scans: dict[str, UniqueList[BuildConcept]],
+    candidates: list[SourceNodeCandidate],
+    pruned: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+) -> SourcedScans:
+    """Each candidate finalized, grouping deferred to the merge where one
+    grouped source holds back its condition."""
     group_source_count = sum(c.group_source_count for c in candidates)
     grouped_condition_deferred = any(
         c.force_group and c.conditions_deferred for c in candidates
@@ -488,6 +503,81 @@ def _source_concepts_via_graph(
     return SourcedScans(
         list(built.values()), _graph_join_plan(pruned, built, environment)
     )
+
+
+def _source_concepts_via_graph(
+    concepts: list[BuildConcept],
+    g: ReferenceGraph,
+    environment: BuildEnvironment,
+    depth: int,
+    accept_partial: bool = False,
+    conditions: BuildWhereClause | None = None,
+    allow_intersection: bool = False,
+    filter_conditions: BuildWhereClause | None = None,
+    scalars: Sequence[BuildConcept] = (),
+) -> SourcedScans:
+    """Run the pruned-graph, subgraph, SelectNode pipeline for a list of concepts.
+
+    `conditions` drives graph pruning; `filter_conditions`, when set, is what
+    the SelectNodes apply as WHERE instead. `scalars` are single-row
+    properties a chosen scan reads off its own rows when it binds them
+    (`_carry_scalars`); they never steer which scans are chosen.
+    """
+    # Only defer when this is the primary pruning pass. The partial-datasource
+    # path uses filter_conditions and must still push per-source WHEREs.
+    defer_conditions_to_merge = (
+        filter_conditions is None
+        and conditions is not None
+        and _conditions_can_be_sourced_by_components(conditions, g.scope.datasources)
+    )
+    select_conditions = (
+        filter_conditions if filter_conditions is not None else conditions
+    )
+    pruned, sub_nodes = _pruned_subgraphs(
+        concepts,
+        g,
+        environment,
+        depth,
+        accept_partial,
+        conditions,
+        allow_intersection,
+        select_conditions,
+    )
+    if not pruned:
+        return NO_SCANS
+    scans = _carry_scalars(
+        {
+            k: subgraph_concepts(subgraph, environment, concepts)
+            for k, subgraph in sub_nodes.items()
+        },
+        pruned,
+        scalars,
+    )
+    candidates = _scan_candidates(scans, pruned, environment, depth, select_conditions)
+    covering = _covering_scan(
+        candidates, concepts, select_conditions, environment, depth
+    )
+    if covering is not None:
+        return covering
+    if conditions and len(sub_nodes) > 1:
+        candidates = _routed_candidates(
+            candidates,
+            scans,
+            pruned,
+            environment,
+            depth,
+            conditions,
+            defer_conditions_to_merge,
+        )
+    if select_conditions and not _candidates_route_conditions(
+        candidates, select_conditions
+    ):
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} candidates cannot route WHERE "
+            f"{select_conditions}; trying next concept set"
+        )
+        return NO_SCANS
+    return _built_scans(scans, candidates, pruned, environment, depth)
 
 
 def _carry_scalars(
