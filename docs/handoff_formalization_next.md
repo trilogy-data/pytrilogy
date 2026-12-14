@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.576.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.584.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 56 failing queries of 360,000 in 0-180,000 (main 222; area 4c).
+still holds 18 failing queries of 360,000 in 0-180,000 (0.3.583 held 47; area 4c).
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1036,8 +1036,8 @@ question of whether the inner select alone is right: run it bare.
   already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
   `avg` over a rowset's `avg` column differs at the 6th decimal. Round only
   at the comparison; that changes every family's cached records, so re-sweep.
-  `joins` 31648, 69527, 106522 and 108648 are this too: 4 of the 7 joins
-  seeds left wrong at 0.3.584.
+  `joins` 31648, 69527, 106522, 108648, 141842 and 149219 are this too: 6 of
+  the 9 joins seeds left wrong at 0.3.584.
 - `filters` 96629 is still wrong on main's nightly records beside the leads
   in area 4b; reduce it first.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
@@ -1092,11 +1092,13 @@ question of whether the inner select alone is right: run it bare.
     readers to the host's columns were tried and dropped: the widening read
     a column across a padded join as if the key fixed it (10958) and mutated
     shared group nodes into keyless joins (25757).
-    0.3.583 fixed 137479, 83855 and 10735; 0.3.584 fixed 101681, 107665,
-    20054, 45002, 57714, 39794 and 75995 (`formal/README.md`). Of the 81
-    seeds wrong on the nightly's records (0-140,000, fe0b5e5), 7 are left:
-    the four harness-rounding seeds (29554 above), 73345 and 73510 (raises,
-    above), and 124972 and 74911 below.
+    0.3.583 fixed 137479, 83855 and 10735; 0.3.584 fixed 29 seeds of
+    0-180,000, among them 101681, 107665, 20054, 45002, 57714, 39794, 74911,
+    75995, 141693, 147230, 153323, 156990, 160927, 161608 and 178299
+    (`formal/README.md`), with 11,840 fewer joins and no seed broken or
+    costlier. 9 seeds are left: the six harness-rounding seeds (29554
+    above), 73345 and 73510 (raises, above), and 124972 and 160896 below
+    (summary model only).
   - 124972 raises in the summary model, in the select it wraps, on main too.
     Reduced: `select city, species, bool_and(tall) as v0, count(tree_id) by
     city + count_distinct(tag) by tree_form as v1, min(coalesce(height, 0))
@@ -1104,10 +1106,17 @@ question of whether the inner select alone is right: run it bare.
     summary-served aggregate and a base-only one: the `by tree_form` group is
     joined keyless onto `tree_summary` at `(city, species)`, which holds no
     `tree_form`. Split into two columns, it plans. A `Cover.lean` lead.
-  - 74911: `where r.city is null and r.city = 'B'` under `subset`. The oracle
-    reads the first atom as a presence probe and the second as the joined
-    key, so it keeps `t`'s row of `B`. Decide whether one column can read two
-    ways in one WHERE before changing either.
+  - 160896 raises in the summary model only ("keyless join between
+    row-bearing sources"): `with r as select city, species, tree_form,
+    min(height) by tree_form / count(tree_id) by city as v0, max(height) by
+    city, species as v1, avg(height + 1) as v2 where species != 'Tilia';
+    rowset t <- select city, max(height) as w0; select r.v0, t.city, t.w0
+    subset join r.city = t.city;`. Likely the 124972 shape (a scalar over
+    aggregates at two grains, one summary-served) inside `r`; not reduced.
+  - FINAL pairs a one-rowset group on another FINAL group's grain key only
+    when that rowset is never padded (`_final_keys_held_here`, 147230):
+    under a `union` the padded side's NULL key fixes nothing (joins cases 78
+    and 80), and widening it to every shown column cost joins (3532).
   - A `by` that names a column the select does not show:
     `select t.species, count(r.city) as p0, avg(t.w0) by r.city as p1 subset
     join r.species = t.species` gives the padded species a NULL `p1` (the
