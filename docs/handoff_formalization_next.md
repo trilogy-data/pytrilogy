@@ -341,6 +341,12 @@ or fix their planning beyond keeping existing tests green.
   beneath the WHERE (`_CleanFeederCache.get(kept=True)`). Written in both,
   one address names two sets: a rule that matches memberships by address
   (pushdown, a remover, a group fold) compares their feeders too (0.3.558).
+- An aggregate's rows are what its group key reads as well as what its
+  argument reads: `count(r.city) by t.species` groups the joined rows, so a
+  WHERE on `r` holding on NULL keeps `t`'s padded groups (0.3.584). A rule
+  that reads `populations` alone misses them.
+- A COUNT is 0 wherever a join pads it, whichever CTE renders it: a grouping
+  source that only passes it through (a dedup) is not the one that counted.
 - A one-row side restricts no key: its filter empties the merge or leaves
   it whole, so it never stands in for a keyed sibling's WHERE.
 - A window counts repeats, as an aggregate does: wherever a consumer is
@@ -1024,12 +1030,14 @@ question of whether the inner select alone is right: run it bare.
   column `count(max(height) by city, species, tree_form) - max(height)`, an OR
   of `min(height) by city, species <= 8` with a negated set, and a read
   `where tree_form in r.tree_form`. Drop any one and it plans.
-- 54171, 68226, 73510, 74039 and 75995 fail in the select they wrap (54171:
+- 54171, 68226, 73510 and 74039 fail in the select they wrap (54171:
   a keyless join under `filters`); run each bare and file it under its family.
 - 29554 is the harness, not the planner: the oracle averages inner rows
   already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
   `avg` over a rowset's `avg` column differs at the 6th decimal. Round only
   at the comparison; that changes every family's cached records, so re-sweep.
+  `joins` 31648, 69527, 106522 and 108648 are this too: 4 of the 7 joins
+  seeds left wrong at 0.3.584.
 - `filters` 96629 is still wrong on main's nightly records beside the leads
   in area 4b; reduce it first.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
@@ -1084,9 +1092,28 @@ question of whether the inner select alone is right: run it bare.
     readers to the host's columns were tried and dropped: the widening read
     a column across a padded join as if the key fixed it (10958) and mutated
     shared group nodes into keyless joins (25757).
-    Still wrong on both, open: 124972 (a summary raise in the inner select)
-    and about 20 more seeds in the sweep's `still_bad` list. 0.3.583 fixed
-    137479, 83855 and 10735 (`formal/README.md`).
+    0.3.583 fixed 137479, 83855 and 10735; 0.3.584 fixed 101681, 107665,
+    20054, 45002, 57714, 39794 and 75995 (`formal/README.md`). Of the 81
+    seeds wrong on the nightly's records (0-140,000, fe0b5e5), 7 are left:
+    the four harness-rounding seeds (29554 above), 73345 and 73510 (raises,
+    above), and 124972 and 74911 below.
+  - 124972 raises in the summary model, in the select it wraps, on main too.
+    Reduced: `select city, species, bool_and(tall) as v0, count(tree_id) by
+    city + count_distinct(tag) by tree_form as v1, min(coalesce(height, 0))
+    as v2` (summary). It needs a scalar over aggregates at two grains, a
+    summary-served aggregate and a base-only one: the `by tree_form` group is
+    joined keyless onto `tree_summary` at `(city, species)`, which holds no
+    `tree_form`. Split into two columns, it plans. A `Cover.lean` lead.
+  - 74911: `where r.city is null and r.city = 'B'` under `subset`. The oracle
+    reads the first atom as a presence probe and the second as the joined
+    key, so it keeps `t`'s row of `B`. Decide whether one column can read two
+    ways in one WHERE before changing either.
+  - A `by` that names a column the select does not show:
+    `select t.species, count(r.city) as p0, avg(t.w0) by r.city as p1 subset
+    join r.species = t.species` gives the padded species a NULL `p1` (the
+    `by r.city` group's value is looked up onto `r`'s own rows), where
+    `avg(t.w0) by r.city` alone gives 5. Not a generator shape (it always
+    shows the column); decide what rows the select holds first.
   - A padded side's NULL determinant: `joined_fd_closure` reduces a grain
     through `r.tree_form -> r.v2` on rows where `r` pads, which is unsound
     where `r` also has a real row with a NULL `r.tree_form` (that NULL group
@@ -1169,8 +1196,8 @@ question of whether the inner select alone is right: run it bare.
     - A presence probe is `coalesce(member)`, so it reads NULL for a present
       side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
       it that way, decide before changing it).
-    - 120,000-140,000 left: 122158 and 131414 raise, 124972 raises in the
-      summary model, 125997 (rank), 127655, 138254 (unreduced).
+    - 120,000-140,000 left at 0.3.576: 122158 and 131414 raise, 125997
+      (rank), 127655, 138254 (unreduced); none is wrong at 0.3.584.
     - Bare `rank t.w0 over r.v1 order by t.w0` beside `r.tree_id` fans out at
       FINAL: the window joins back on `r.v1` alone. Not a generator shape.
     - Cost: 0.3.574's joined closure costs +216 joins over 194 queries; each
