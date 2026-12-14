@@ -6688,7 +6688,10 @@ def _merged_past_outputs(
 def _reads_aggregate(concept: BuildConcept, seen: frozenset[str] = frozenset()) -> bool:
     """A window ordered by an aggregate that inherits the select's grain gives
     the select its keys, not itself (`_grain_contribution`), so its rows
-    already sit at the select's grain."""
+    already sit at the select's grain. A rowset column is a column of its
+    rows, whatever its body computed."""
+    if concept.derivation == Derivation.ROWSET:
+        return False
     for arg in concept.concept_arguments:
         if arg.address in seen:
             continue

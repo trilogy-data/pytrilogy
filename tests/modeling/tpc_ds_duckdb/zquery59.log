@@ -1,5 +1,5 @@
 query_id = "59"
-gen_length = 6013
+gen_length = 5200
 preql_size = 2263
 comp_size = 2234
 generated_sql = """
@@ -7,116 +7,88 @@ generated_sql = """
 WITH 
 wakeful as (
 SELECT
-    \"ss_sale_date_date\".\"D_DATE_SK\" as \"ss_sale_date_sk\",
-    \"ss_sale_date_date\".\"D_DAY_NAME\" as \"ss_sale_date_day_name\",
-    \"ss_sale_date_date\".\"D_MONTH_SEQ\" as \"ss_sale_date_month_seq\",
     \"ss_sale_date_date\".\"D_WEEK_SEQ\" as \"ss_sale_date_week_seq\",
-    \"ss_store_sales\".\"SS_SALES_PRICE\" as \"ss_sales_price\",
-    \"ss_store_sales\".\"SS_STORE_SK\" as \"ss_store_sk\"
+    \"ss_store_sales\".\"SS_STORE_SK\" as \"ss_store_sk\",
+    max(CASE
+	WHEN \"ss_sale_date_date\".\"D_MONTH_SEQ\" BETWEEN 1212 AND 1223 THEN 1
+	WHEN \"ss_sale_date_date\".\"D_MONTH_SEQ\" BETWEEN 1224 AND 1235 THEN 2
+	ELSE 0
+	END) as \"year_flag\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Friday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"fri_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Monday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"mon_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Saturday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"sat_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Sunday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"sun_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Thursday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"thu_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Tuesday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"tue_sales\",
+    sum(CASE WHEN \"ss_sale_date_date\".\"D_DAY_NAME\" = 'Wednesday' THEN \"ss_store_sales\".\"SS_SALES_PRICE\" ELSE NULL END) as \"wed_sales\"
 FROM
     \"memory\".\"store_sales\" as \"ss_store_sales\"
     INNER JOIN \"memory\".\"date_dim\" as \"ss_sale_date_date\" on \"ss_store_sales\".\"SS_SOLD_DATE_SK\" = \"ss_sale_date_date\".\"D_DATE_SK\"
 WHERE
     \"ss_sale_date_date\".\"D_MONTH_SEQ\" BETWEEN 1212 AND 1235 and \"ss_store_sales\".\"SS_STORE_SK\" is not null
-),
-questionable as (
-SELECT
-    \"wakeful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
-    \"wakeful\".\"ss_store_sk\" as \"ss_store_sk\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Friday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"fri_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Monday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"mon_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Saturday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"sat_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Sunday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"sun_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Thursday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"thu_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Tuesday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"tue_sales\",
-    sum(CASE WHEN \"wakeful\".\"ss_sale_date_day_name\" = 'Wednesday' THEN \"wakeful\".\"ss_sales_price\" ELSE NULL END) as \"wed_sales\"
-FROM
-    \"wakeful\"
+
 GROUP BY
     1,
     2),
-cheerful as (
-SELECT
-    \"wakeful\".\"ss_sale_date_month_seq\" as \"ss_sale_date_month_seq\",
-    \"wakeful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
-    \"wakeful\".\"ss_store_sk\" as \"ss_store_sk\"
-FROM
-    \"wakeful\"
-GROUP BY
-    1,
-    2,
-    3,
-    \"wakeful\".\"ss_sale_date_sk\"),
 thoughtful as (
 SELECT
-    \"cheerful\".\"ss_sale_date_week_seq\" - (CASE
-	WHEN max(CASE
-	WHEN \"cheerful\".\"ss_sale_date_month_seq\" BETWEEN 1212 AND 1223 THEN 1
-	WHEN \"cheerful\".\"ss_sale_date_month_seq\" BETWEEN 1224 AND 1235 THEN 2
-	ELSE 0
-	END) = 2 THEN 52
+    \"wakeful\".\"ss_sale_date_week_seq\" - (CASE
+	WHEN \"wakeful\".\"year_flag\" = 2 THEN 52
 	ELSE 0
 	END) as \"normalized_week\",
-    \"cheerful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
-    \"cheerful\".\"ss_store_sk\" as \"ss_store_sk\",
-    max(CASE
-	WHEN \"cheerful\".\"ss_sale_date_month_seq\" BETWEEN 1212 AND 1223 THEN 1
-	WHEN \"cheerful\".\"ss_sale_date_month_seq\" BETWEEN 1224 AND 1235 THEN 2
-	ELSE 0
-	END) as \"year_flag\"
+    \"wakeful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
+    \"wakeful\".\"ss_store_sk\" as \"ss_store_sk\",
+    \"wakeful\".\"year_flag\" as \"year_flag\"
 FROM
-    \"cheerful\"
-GROUP BY
-    2,
-    3),
+    \"wakeful\"),
+cooperative as (
+SELECT
+    \"thoughtful\".\"year_flag\" as \"year_flag\",
+    \"wakeful\".\"fri_sales\" / nullif(lead(\"wakeful\".\"fri_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"fri_sales_ratio\",
+    \"wakeful\".\"mon_sales\" / nullif(lead(\"wakeful\".\"mon_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"mon_sales_ratio\",
+    \"wakeful\".\"sat_sales\" / nullif(lead(\"wakeful\".\"sat_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"sat_sales_ratio\",
+    \"wakeful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
+    \"wakeful\".\"ss_store_sk\" as \"ss_store_sk\",
+    \"wakeful\".\"sun_sales\" / nullif(lead(\"wakeful\".\"sun_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"sun_sales_ratio\",
+    \"wakeful\".\"thu_sales\" / nullif(lead(\"wakeful\".\"thu_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"thu_sales_ratio\",
+    \"wakeful\".\"tue_sales\" / nullif(lead(\"wakeful\".\"tue_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"tue_sales_ratio\",
+    \"wakeful\".\"wed_sales\" / nullif(lead(\"wakeful\".\"wed_sales\", 1) over (partition by \"wakeful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"wed_sales_ratio\"
+FROM
+    \"wakeful\"
+    INNER JOIN \"thoughtful\" on \"wakeful\".\"ss_sale_date_week_seq\" = \"thoughtful\".\"ss_sale_date_week_seq\" AND \"wakeful\".\"ss_store_sk\" = \"thoughtful\".\"ss_store_sk\"),
 abundant as (
 SELECT
-    \"questionable\".\"fri_sales\" / nullif(lead(\"questionable\".\"fri_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"fri_sales_ratio\",
-    \"questionable\".\"mon_sales\" / nullif(lead(\"questionable\".\"mon_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"mon_sales_ratio\",
-    \"questionable\".\"sat_sales\" / nullif(lead(\"questionable\".\"sat_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"sat_sales_ratio\",
-    \"questionable\".\"sun_sales\" / nullif(lead(\"questionable\".\"sun_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"sun_sales_ratio\",
-    \"questionable\".\"thu_sales\" / nullif(lead(\"questionable\".\"thu_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"thu_sales_ratio\",
-    \"questionable\".\"tue_sales\" / nullif(lead(\"questionable\".\"tue_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"tue_sales_ratio\",
-    \"questionable\".\"wed_sales\" / nullif(lead(\"questionable\".\"wed_sales\", 1) over (partition by \"thoughtful\".\"ss_store_sk\",\"thoughtful\".\"normalized_week\" order by \"thoughtful\".\"year_flag\" asc ), 0) as \"wed_sales_ratio\",
-    \"thoughtful\".\"ss_sale_date_week_seq\" as \"ss_sale_date_week_seq\",
-    \"thoughtful\".\"ss_store_sk\" as \"ss_store_sk\",
-    \"thoughtful\".\"year_flag\" as \"year_flag\"
+    \"cooperative\".\"fri_sales_ratio\" as \"fri_sales_ratio\",
+    \"cooperative\".\"mon_sales_ratio\" as \"mon_sales_ratio\",
+    \"cooperative\".\"sat_sales_ratio\" as \"sat_sales_ratio\",
+    \"cooperative\".\"ss_sale_date_week_seq\" as \"d_week_seq1\",
+    \"cooperative\".\"ss_store_sk\" as \"ss_store_sk\",
+    \"cooperative\".\"sun_sales_ratio\" as \"sun_sales_ratio\",
+    \"cooperative\".\"thu_sales_ratio\" as \"thu_sales_ratio\",
+    \"cooperative\".\"tue_sales_ratio\" as \"tue_sales_ratio\",
+    \"cooperative\".\"wed_sales_ratio\" as \"wed_sales_ratio\",
+    \"cooperative\".\"year_flag\" as \"year_flag\"
 FROM
-    \"questionable\"
-    INNER JOIN \"thoughtful\" on \"questionable\".\"ss_sale_date_week_seq\" = \"thoughtful\".\"ss_sale_date_week_seq\" AND \"questionable\".\"ss_store_sk\" = \"thoughtful\".\"ss_store_sk\"),
-yummy as (
-SELECT
-    \"abundant\".\"fri_sales_ratio\" as \"fri_sales_ratio\",
-    \"abundant\".\"mon_sales_ratio\" as \"mon_sales_ratio\",
-    \"abundant\".\"sat_sales_ratio\" as \"sat_sales_ratio\",
-    \"abundant\".\"ss_sale_date_week_seq\" as \"d_week_seq1\",
-    \"abundant\".\"ss_store_sk\" as \"ss_store_sk\",
-    \"abundant\".\"sun_sales_ratio\" as \"sun_sales_ratio\",
-    \"abundant\".\"thu_sales_ratio\" as \"thu_sales_ratio\",
-    \"abundant\".\"tue_sales_ratio\" as \"tue_sales_ratio\",
-    \"abundant\".\"wed_sales_ratio\" as \"wed_sales_ratio\",
-    \"abundant\".\"year_flag\" as \"year_flag\"
-FROM
-    \"abundant\")
+    \"cooperative\")
 SELECT
     \"ss_store_store\".\"S_STORE_NAME\" as \"s_store_name1\",
     \"ss_store_store\".\"S_STORE_ID\" as \"s_store_id1\",
-    \"yummy\".\"d_week_seq1\" as \"d_week_seq1\",
-    \"yummy\".\"sun_sales_ratio\" as \"sun_sales_ratio\",
-    \"yummy\".\"mon_sales_ratio\" as \"mon_sales_ratio\",
-    \"yummy\".\"tue_sales_ratio\" as \"tue_sales_ratio\",
-    \"yummy\".\"wed_sales_ratio\" as \"wed_sales_ratio\",
-    \"yummy\".\"thu_sales_ratio\" as \"thu_sales_ratio\",
-    \"yummy\".\"fri_sales_ratio\" as \"fri_sales_ratio\",
-    \"yummy\".\"sat_sales_ratio\" as \"sat_sales_ratio\"
+    \"abundant\".\"d_week_seq1\" as \"d_week_seq1\",
+    \"abundant\".\"sun_sales_ratio\" as \"sun_sales_ratio\",
+    \"abundant\".\"mon_sales_ratio\" as \"mon_sales_ratio\",
+    \"abundant\".\"tue_sales_ratio\" as \"tue_sales_ratio\",
+    \"abundant\".\"wed_sales_ratio\" as \"wed_sales_ratio\",
+    \"abundant\".\"thu_sales_ratio\" as \"thu_sales_ratio\",
+    \"abundant\".\"fri_sales_ratio\" as \"fri_sales_ratio\",
+    \"abundant\".\"sat_sales_ratio\" as \"sat_sales_ratio\"
 FROM
-    \"yummy\"
-    INNER JOIN \"memory\".\"store\" as \"ss_store_store\" on \"yummy\".\"ss_store_sk\" = \"ss_store_store\".\"S_STORE_SK\"
+    \"abundant\"
+    INNER JOIN \"memory\".\"store\" as \"ss_store_store\" on \"abundant\".\"ss_store_sk\" = \"ss_store_store\".\"S_STORE_SK\"
 WHERE
-    \"yummy\".\"year_flag\" = 1 and \"yummy\".\"sun_sales_ratio\" is not null
+    \"abundant\".\"year_flag\" = 1 and \"abundant\".\"sun_sales_ratio\" is not null
 
 ORDER BY 
     \"s_store_name1\" asc nulls first,
     \"s_store_id1\" asc nulls first,
-    \"yummy\".\"d_week_seq1\" asc nulls first
+    \"abundant\".\"d_week_seq1\" asc nulls first
 LIMIT (100)"""

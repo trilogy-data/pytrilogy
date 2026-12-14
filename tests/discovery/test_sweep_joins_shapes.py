@@ -112,6 +112,17 @@ kept ones under a padded join unless FINAL reapplies it
 brings rowset rows around hold no WHERE for it
 (`filtered_groups_rejoined_hold_no_where`).
 
+0.3.583: groups of the joined rows whose NULL key group holds the rows a
+rowset was padded on are the rows, and a rowset's own rows are looked up onto
+them (`own_rows_hold_no_padding`): kept as the preserved side, every group
+of the other rowset alone was lost. A HAVING over such groups keeps the rows
+of the groups it kept, padded ones included (`having_keeps_padded_groups`):
+preserved as the walk's first side, the group met `t`'s rows only through
+`r`'s own and lost those of `t` alone. A window over the joined rows shows
+their distinct tuples when it reads only rowset columns
+(`window_rows_dedup_to_shown`): a rowset column read as the select's
+aggregate through its body skipped the dedup.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1221,6 +1232,83 @@ CASES += [
         "select t.city, r.v0, t.w0, max(t.w0) by t.city as p0 union join "
         "r.city = t.city where min(t.w0) by t.city != 10;",
         [("A", 5, 5, 5), ("B", 7, 7, 7)],
+    ),
+    # 137479: groups of the joined rows looked up off `r`'s own rows
+    (
+        "with r as select species, tree_form, min(height) by tree_form as v2 "
+        "where species = 'Acer';\n"
+        "with t as select species, tree_form;\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c union join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 3, "broadleaf", 1),
+            (None, None, "broadleaf", 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
+    ),
+    (
+        "with r as select species, tree_form, min(height) by tree_form as v2 "
+        "where species = 'Acer';\n"
+        "with t as select species, tree_form;\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c subset join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 3, "broadleaf", 1),
+            (None, None, "broadleaf", 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
+    ),
+    (
+        "with r as select species, tree_form, max(height) by tree_form as v2 "
+        "where species != 'Tilia';\n"
+        "with t as select species, tree_form where species != 'Quercus';\n"
+        "select r.tree_form, r.v2, t.tree_form, count(t.species) as c union join "
+        "r.species = t.species;",
+        [
+            ("broadleaf", 7, "broadleaf", 1),
+            ("broadleaf", 7, None, 1),
+            (None, None, "linden", 1),
+            (None, None, None, 1),
+        ],
+    ),
+    # 83855: a HAVING keeps the padded group's rows of `t` alone
+    (
+        "with r as select tree_form, species ? species = 'Quercus' as v0 "
+        "where tree_form = 'broadleaf';\n"
+        "with t as select tree_form, max(height) as w0;\n"
+        "select r.v0, t.w0, min(t.w0) by t.w0 as p0, min(t.w0) by r.v0 as p1 "
+        "subset join r.tree_form = t.tree_form having p1 != 10;",
+        [
+            ("Quercus", 7, 7, 7),
+            (None, 7, 7, 2),
+            (None, 2, 2, 2),
+            (None, None, None, 2),
+        ],
+    ),
+    (
+        "with r as select tree_form, species ? species = 'Quercus' as v0 "
+        "where tree_form = 'broadleaf';\n"
+        "with t as select tree_form, max(height) as w0;\n"
+        "select r.v0, t.w0, min(t.w0) by r.v0 as p1 "
+        "subset join r.tree_form = t.tree_form having p1 > 2;",
+        [("Quercus", 7, 7)],
+    ),
+    # 10735: a window ordered by a rowset column is deduped to the shown tuples
+    (
+        "rowset r <- select city, tree_id ? height > 2 as v0, species ? "
+        "max(height) by tree_form > 0 as v1;\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select r.city, r.v1, t.w0, rank t.w0 over r.city order by t.w0 desc as p0 "
+        "equal join r.city = t.city;",
+        [
+            ("A", "Acer", 5, 1),
+            ("A", "Quercus", 5, 1),
+            ("A", None, 5, 1),
+            ("B", "Acer", 7, 1),
+            ("B", "Tilia", 7, 1),
+        ],
     ),
 ]
 

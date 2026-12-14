@@ -1,5 +1,5 @@
 query_id = "51"
-gen_length = 4167
+gen_length = 3513
 preql_size = 1397
 comp_size = 1999
 generated_sql = """
@@ -31,88 +31,60 @@ WHERE
 ),
 thoughtful as (
 SELECT
-    \"cheerful\".\"sales_channel\" as \"sales_channel\",
     \"cheerful\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"cheerful\".\"sales_sales_price\" as \"sales_sales_price\",
-    \"sales_sale_date_date\".\"D_DATE\" as \"sales_sale_date_date\"
-FROM
-    \"cheerful\"
-    INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"cheerful\".\"sales_sale_date_sk\" = \"sales_sale_date_date\".\"D_DATE_SK\"),
-abundant as (
-SELECT
-    \"thoughtful\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"thoughtful\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
-    sum(CASE WHEN \"thoughtful\".\"sales_channel\" = 'STORE' THEN \"thoughtful\".\"sales_sales_price\" ELSE NULL END) as \"store_daily\",
-    sum(CASE WHEN \"thoughtful\".\"sales_channel\" = 'WEB' THEN \"thoughtful\".\"sales_sales_price\" ELSE NULL END) as \"web_daily\"
-FROM
-    \"thoughtful\"
-GROUP BY
-    1,
-    2),
-uneven as (
-SELECT
-    \"abundant\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"abundant\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
-    sum(\"abundant\".\"store_daily\") over (partition by \"abundant\".\"sales_item_sk\" order by \"abundant\".\"sales_sale_date_date\" asc ) as \"store_cume\",
-    sum(\"abundant\".\"web_daily\") over (partition by \"abundant\".\"sales_item_sk\" order by \"abundant\".\"sales_sale_date_date\" asc ) as \"web_cume\"
-FROM
-    \"abundant\"),
-cooperative as (
-SELECT
-    \"thoughtful\".\"sales_channel\" as \"sales_channel\",
-    \"thoughtful\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"thoughtful\".\"sales_sale_date_date\" as \"sales_sale_date_date\"
-FROM
-    \"thoughtful\"
-GROUP BY
-    1,
-    2,
-    3),
-questionable as (
-SELECT
-    \"cooperative\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"cooperative\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
+    \"sales_sale_date_date\".\"D_DATE\" as \"sales_sale_date_date\",
     max(CASE
-	WHEN \"cooperative\".\"sales_channel\" = 'STORE' THEN 1
+	WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN 1
 	ELSE 0
 	END) as \"store_has_row\",
     max(CASE
-	WHEN \"cooperative\".\"sales_channel\" = 'WEB' THEN 1
+	WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN 1
 	ELSE 0
-	END) as \"web_has_row\"
+	END) as \"web_has_row\",
+    sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'STORE' THEN \"cheerful\".\"sales_sales_price\" ELSE NULL END) as \"store_daily\",
+    sum(CASE WHEN \"cheerful\".\"sales_channel\" = 'WEB' THEN \"cheerful\".\"sales_sales_price\" ELSE NULL END) as \"web_daily\"
 FROM
-    \"cooperative\"
+    \"cheerful\"
+    INNER JOIN \"memory\".\"date_dim\" as \"sales_sale_date_date\" on \"cheerful\".\"sales_sale_date_sk\" = \"sales_sale_date_date\".\"D_DATE_SK\"
 GROUP BY
     1,
     2),
-yummy as (
+questionable as (
 SELECT
-    \"questionable\".\"sales_item_sk\" as \"sales_item_sk\",
-    \"questionable\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
-    \"questionable\".\"store_has_row\" as \"store_has_row\",
-    \"questionable\".\"web_has_row\" as \"web_has_row\",
-    \"uneven\".\"store_cume\" as \"store_cume\",
-    \"uneven\".\"web_cume\" as \"web_cume\"
+    \"thoughtful\".\"sales_item_sk\" as \"sales_item_sk\",
+    \"thoughtful\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
+    sum(\"thoughtful\".\"store_daily\") over (partition by \"thoughtful\".\"sales_item_sk\" order by \"thoughtful\".\"sales_sale_date_date\" asc ) as \"store_cume\",
+    sum(\"thoughtful\".\"web_daily\") over (partition by \"thoughtful\".\"sales_item_sk\" order by \"thoughtful\".\"sales_sale_date_date\" asc ) as \"web_cume\"
 FROM
-    \"questionable\"
-    INNER JOIN \"uneven\" on \"questionable\".\"sales_item_sk\" = \"uneven\".\"sales_item_sk\" AND \"questionable\".\"sales_sale_date_date\" = \"uneven\".\"sales_sale_date_date\")
+    \"thoughtful\"),
+abundant as (
 SELECT
-    \"yummy\".\"sales_item_sk\" as \"item_sk\",
-    \"yummy\".\"sales_sale_date_date\" as \"d_date\",
+    \"questionable\".\"store_cume\" as \"store_cume\",
+    \"questionable\".\"web_cume\" as \"web_cume\",
+    \"thoughtful\".\"sales_item_sk\" as \"sales_item_sk\",
+    \"thoughtful\".\"sales_sale_date_date\" as \"sales_sale_date_date\",
+    \"thoughtful\".\"store_has_row\" as \"store_has_row\",
+    \"thoughtful\".\"web_has_row\" as \"web_has_row\"
+FROM
+    \"thoughtful\"
+    INNER JOIN \"questionable\" on \"thoughtful\".\"sales_item_sk\" = \"questionable\".\"sales_item_sk\" AND \"thoughtful\".\"sales_sale_date_date\" = \"questionable\".\"sales_sale_date_date\")
+SELECT
+    \"abundant\".\"sales_item_sk\" as \"item_sk\",
+    \"abundant\".\"sales_sale_date_date\" as \"d_date\",
     CASE
-	WHEN \"yummy\".\"web_has_row\" = 1 THEN \"yummy\".\"web_cume\"
+	WHEN \"abundant\".\"web_has_row\" = 1 THEN \"abundant\".\"web_cume\"
 	ELSE null
 	END as \"web_sales\",
     CASE
-	WHEN \"yummy\".\"store_has_row\" = 1 THEN \"yummy\".\"store_cume\"
+	WHEN \"abundant\".\"store_has_row\" = 1 THEN \"abundant\".\"store_cume\"
 	ELSE null
 	END as \"store_sales\",
-    \"yummy\".\"web_cume\" as \"web_cumulative\",
-    \"yummy\".\"store_cume\" as \"store_cumulative\"
+    \"abundant\".\"web_cume\" as \"web_cumulative\",
+    \"abundant\".\"store_cume\" as \"store_cumulative\"
 FROM
-    \"yummy\"
+    \"abundant\"
 WHERE
-    \"yummy\".\"web_cume\" > \"yummy\".\"store_cume\"
+    \"abundant\".\"web_cume\" > \"abundant\".\"store_cume\"
 
 ORDER BY 
     \"item_sk\" asc nulls first,

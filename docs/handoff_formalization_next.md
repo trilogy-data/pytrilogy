@@ -1084,21 +1084,14 @@ question of whether the inner select alone is right: run it bare.
     readers to the host's columns were tried and dropped: the widening read
     a column across a padded join as if the key fixed it (10958) and mutated
     shared group nodes into keyless joins (25757).
-    Still wrong on both, open: 10735 (a hidden column splitting a window's
-    projection), 83855, 124972 (a summary raise in the inner select)
-    and about 25 more seeds in the sweep's `still_bad` list.
-  - 137479, reduced (0.3.582): `with r as select species, tree_form,
-    min(height) by tree_form as v2 where species = 'Acer'; with t as select
-    species, tree_form; select r.tree_form, r.v2, t.tree_form,
-    count(t.species) as c union join r.species = t.species;` returns 1 row of
-    4 (`subset join` too). The aggregate groups by `r.tree_form, t.tree_form`
-    and FINAL reads `r.v2` off `r`'s rows, joined as the preserved side
-    (`r LEFT JOIN agg`): every group `r` pads is lost, all of them where `r`
-    is empty. The lookup's side should be the optional one
-    (`join_resolution._nullable_join`). Keeping `r.v2` in the author-time
-    grain does not help: the build re-reduces it through `joined_fd_closure`,
-    which is itself unsound where a padded side has a real row with a NULL
-    determinant (`r.tree_form` NULL for Ulmus beside padded rows).
+    Still wrong on both, open: 124972 (a summary raise in the inner select)
+    and about 20 more seeds in the sweep's `still_bad` list. 0.3.583 fixed
+    137479, 83855 and 10735 (`formal/README.md`).
+  - A padded side's NULL determinant: `joined_fd_closure` reduces a grain
+    through `r.tree_form -> r.v2` on rows where `r` pads, which is unsound
+    where `r` also has a real row with a NULL `r.tree_form` (that NULL group
+    pairs null-safe with the padded one). No shape in the model's data shows
+    it (Ulmus, the only NULL form, has no height).
   - Accepted extra joins (0.3.578): 1 seed in `accepted_regressions.json`
     (162979, one join, no extra scan). The 9 listed at 0.3.576 were not one
     cause and none needed its join:
@@ -1167,17 +1160,12 @@ question of whether the inner select alone is right: run it bare.
       and the FINAL walk then FULL-joins the other side back. 91908's filter
       is an INNER join to a HAVING-gated CTE, which the merge does not mark
       as a gate, so the rule reads it as a drop.
-    - A padded NULL group read as a lookup (`_guest_padding_only`) only where
-      no atom filters the joined rows: 83855 (a HAVING) wants it, 131051 (a
-      WHERE aggregate keyed by the padded column) broke with it. Gate on the
-      atoms that read the padded key instead.
     - A WHERE aggregate keyed by the other side's non-key column, not NULL-
       absorbing (135371: `sum(r.v0) by t.tag <= 8`): its input is an INNER
       join of the sides, so the NULL `t.tag` group of `r`'s padded rows is
       lost, and FINAL reads `r` unfiltered. 0.3.575 fixed the NULL-absorbing
       shape (5000) in the grain pin.
-    - Window ranks: a rowset's hidden column splitting the projection under a
-      window (10735); a WHERE reading a join key under `union` (2553).
+    - Window ranks: a WHERE reading a join key under `union` (2553).
     - A presence probe is `coalesce(member)`, so it reads NULL for a present
       side's NULL key (69996 is fixed by 0.3.574's ordering; TPC-DS q97 reads
       it that way, decide before changing it).
