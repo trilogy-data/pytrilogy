@@ -425,9 +425,7 @@ class JoinProofs:
     atom of the request WHERE this merge does not re-render, so each final
     row must have a match there; ``coalescing_keys`` are authored union/full
     relation keys whose preserving typing is row intent and stands, except
-    beside a side whose ``padding_proofs`` reject its padding.
-    ``accepts_null`` is set when some atom of the request WHERE passes a NULL
-    (`t.k is null`)."""
+    beside a side whose ``padding_proofs`` reject its padding."""
 
     proofs: set[str] = field(default_factory=set)
     branch_proofs: set[str] = field(default_factory=set)
@@ -444,7 +442,6 @@ class JoinProofs:
     # key too, so a WHERE on it proves no endpoint present
     relation_keys: set[str] = field(default_factory=set)
     domain_keys: set[str] = field(default_factory=set)
-    accepts_null: bool = False
 
 
 @dataclass(frozen=True)
@@ -1145,15 +1142,11 @@ def _relation_proofs(join: SourceJoin | UnnestJoin, proofs: JoinProofs) -> JoinP
     """The proofs that may narrow `join`. An authored union/full relation's own
     pairing reads its key as the coalesce of the two endpoints, so a WHERE on
     that key (`r.k = 'y'`) proves neither endpoint present there; it still
-    rejects a row a later join pads with no key at all. Beside a WHERE atom
-    that passes a NULL the merge re-joins its sides FULL above the aggregate
-    and leaves that atom below it, so the key proof still narrows."""
+    rejects a row a later join pads with no key at all. So it does beside an
+    atom that passes a NULL (`r.v0 is null and r.k = 'y'`): a row of `t`
+    alone holds the key and passes that atom."""
     relation = proofs.coalescing_keys | proofs.relation_keys
-    if (
-        proofs.accepts_null
-        or not isinstance(join, Join)
-        or not _joins_a_coalescing_relation(join, relation)
-    ):
+    if not isinstance(join, Join) or not _joins_a_coalescing_relation(join, relation):
         return proofs
     keys = {
         address

@@ -123,6 +123,13 @@ their distinct tuples when it reads only rowset columns
 (`window_rows_dedup_to_shown`): a rowset column read as the select's
 aggregate through its body skipped the dedup.
 
+0.3.584: an aggregate of one side grouped by the joined key reads the joined
+rows (`where_on_padding_reads_joined_rows`): its groups hold the other
+side's rows too, so a WHERE on its own side's columns that holds on NULL keeps
+the padded groups (a COUNT reads 0 there) and rejects the groups whose own
+rows it rejected. Filtered on its own rows first, the padded groups came
+back for every key, or none at all once the merge narrowed INNER.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1309,6 +1316,58 @@ CASES += [
             ("B", "Acer", 7, 1),
             ("B", "Tilia", 7, 1),
         ],
+    ),
+    # 101681: an aggregate of one side keyed by the joined key reads the
+    # joined rows under a WHERE holding on that side's padding
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 "
+        "subset join r.species = t.species where r.city is null;",
+        [("Quercus", 0), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) + 0 as p0 "
+        "subset join r.species = t.species where r.city is null;",
+        [("Quercus", 0), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 subset join r.species = t.species "
+        "where r.city is null or r.city = 'B';",
+        [("Acer", 1), ("Quercus", 0), ("Tilia", 1), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 "
+        "union join r.species = t.species where not (r.city = 'A');",
+        [("Acer", 1), ("Quercus", 0), ("Tilia", 1), ("Ulmus", 0)],
+    ),
+    # 107665: a key test beside an atom holding on NULL forces no side present
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city union join r.species = t.species "
+        "where r.v0 is null and r.species = 'Quercus';",
+        [("Quercus", "A")],
+    ),
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city subset join r.species = t.species "
+        "where r.v0 is null and r.species = 'Quercus';",
+        [("Quercus", "A")],
+    ),
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city union join r.species = t.species "
+        "where r.v0 is null and r.species = 'Acer';",
+        [],
     ),
 ]
 

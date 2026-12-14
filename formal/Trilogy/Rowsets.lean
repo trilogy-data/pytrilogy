@@ -1149,5 +1149,20 @@ theorem window_rows_dedup_to_shown :
     ranked.length = 2 ∧ ranked.eraseDups.length = 1 := by
   decide
 
+/-- `subset join r.species = t.species`, `r` at `(species, city)` holding two
+species in one city, `t` four species. `count(r.city) by t.species where
+r.city is null` reads the joined rows: the WHERE keeps the two rows of `t`
+alone, each a group counting 0. Filtered on `r`'s own rows first, the WHERE
+keeps none of them, and padding `t` back afterwards shows all four species,
+the two it rejected included (101681). -/
+def rSpeciesCity : List Row := [[some 1, some 2], [some 3, some 2]]
+def tFourSpecies : List Row := [[some 1], [some 2], [some 3], [some 4]]
+
+theorem where_on_padding_reads_joined_rows :
+    let kept := (fullJoin 0 0 rSpeciesCity tFourSpecies).filter (rCol 1 · == none)
+    kept.length = 2 ∧ kept.all (fun x => (rCol 1 x).isNone) ∧
+      (fullJoin 0 0 (rSpeciesCity.filter (col 1 · == none)) tFourSpecies).length = 4 := by
+  decide
+
 end Rowsets
 end Trilogy

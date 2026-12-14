@@ -33,7 +33,6 @@ from trilogy.core.processing.condition_utility import (
     gather_or_groups,
     holds_on_absent_group,
     non_null_proofs,
-    padding_disjuncts,
     side_padding_proofs,
 )
 from trilogy.core.processing.functional_dependency import (
@@ -861,11 +860,6 @@ class MergeNode(StrategyNode):
             padding_proofs=padding_proofs,
             coalescing_keys=coalescing,
             relation_keys=set(self.environment.all_scoped_join_group_members()),
-            accepts_null=self.preexisting_conditions is not None
-            and not all(
-                padding_disjuncts(atom)
-                for atom in decompose_condition(self.preexisting_conditions)
-            ),
             domain_keys=domain_keys,
         )
 
