@@ -71,10 +71,10 @@ datasource people (id:id, name:name) grain(id) address people;
 """)
     build = env.materialize_for_select()
     build.concepts["local.label"].pseudonyms.add("local.name")
-    assert build.address_roots()["local.name"] == "local.label"
-    assert build.address_roots({"local.name"}) == {
-        "local.label": "local.name",
-        "local.name": "local.name",
+    assert build.address_roots()["local.label"] == "local.name"
+    assert build.address_roots({"local.label"}) == {
+        "local.label": "local.label",
+        "local.name": "local.label",
     }
 
 

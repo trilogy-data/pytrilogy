@@ -220,8 +220,12 @@ def build_fd_closure(
     padding = facts.padded_keys if split_padded else {}
     closure: set[str] = set()
     pending = list(seed)
+    # a grainless concept is a constant unless it declares keys: an alias of a
+    # key bound only on its own table (`auto zz <- order_id`) is that key
     if include_empty_grain:
-        pending.extend(address for address, grain, _ in facts.rows if not grain)
+        pending.extend(
+            address for address, grain, keys in facts.rows if not grain and not keys
+        )
     while pending:
         address = pending.pop()
         if address in closure:
