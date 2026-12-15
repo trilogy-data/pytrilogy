@@ -128,7 +128,11 @@ built: 2 assertion(s) failed; the asset was not replaced.
   A NULL previous value passes with a warning, like a missing one.
 - **Partial targets** are checked inside their `complete where`: both side
   queries carry it, so the pinned asset is the complete source of exactly the
-  rows it claims. A `partial datasource` with an `assert` but no
+  rows it claims. Only the conjuncts the asset's own columns store or derive
+  row by row are carried (`Datasource.self_scope`); one that reads through
+  another datasource (`in_bounds` over a joined bound) cannot be asked of the
+  asset alone, and the build already held its rows to it, so it is taken as
+  held. The same scope pins the read that sorts a build for its `order by`. A `partial datasource` with an `assert` but no
   `complete where` is a parse error, since it names no population to check.
   A `~key` binding without `complete where` holds part of the key's domain but
   all of its own rows, so its checks run over every row of the asset. Refresh staleness asks the same question the same way

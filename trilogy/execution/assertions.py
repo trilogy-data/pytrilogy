@@ -93,9 +93,12 @@ def pinned_datasource(
     pinned = datasource.duplicate()
     pinned.address = address
     pinned.status = DatasourceState.PUBLISHED
+    # Alone, the asset can only check the part of its `complete where` its
+    # own columns answer; `scope_where(pinned)` is then that part.
+    pinned.non_partial_for = datasource.self_scope(environment.concepts.get)
     if pinned.non_partial_for is None:
-        # A `~key` with no `complete where` holds part of the key's domain but
-        # every row of its own; those rows are the population being checked.
+        # A `~key` with no checkable `complete where` holds part of the key's
+        # domain but every row of its own; those rows are the population.
         for column in pinned.columns:
             column.modifiers = [m for m in column.modifiers if m != Modifier.PARTIAL]
     key = datasource.identifier
@@ -139,9 +142,8 @@ def _fetch_sides(
     keys = _side_keys(requests)
     position = {k.address: i for i, k in enumerate(keys)}
     columns = _side_columns(requests)
-    text = _side_select(datasource, requests)
-    with pinned_datasource(executor.environment, datasource, address):
-        result = executor.execute_ephemeral(text)
+    with pinned_datasource(executor.environment, datasource, address) as pinned:
+        result = executor.execute_ephemeral(_side_select(pinned, requests))
     rows = result.fetchall() if result is not None else []
     width = len(keys)
     sides: dict[int, SideValues] = {index: {} for index in requests}
@@ -182,10 +184,12 @@ def check_answerable(
     """Plan the assertion's reads against the asset alone, with no I/O: a term
     its columns cannot answer fails every build, previous asset or not."""
     plan = plan_assertion(assertion.condition)
-    text = _side_select(datasource, {0: (plan.group_keys, plan.terms)})
+    address = _address(datasource)
     try:
-        with pinned_datasource(executor.environment, datasource, _address(datasource)):
-            executor.plan_ephemeral(text)
+        with pinned_datasource(executor.environment, datasource, address) as pinned:
+            executor.plan_ephemeral(
+                _side_select(pinned, {0: (plan.group_keys, plan.terms)})
+            )
     except (UnresolvableQueryException, DisconnectedConceptsException) as exc:
         raise UnanswerableAssertionError(
             f"{datasource.identifier}: `{_render(assertion.condition)}` cannot be"

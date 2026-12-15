@@ -41,9 +41,9 @@ def sorted_rows_sql(executor: Executor, datasource: Datasource, sql: str) -> str
         f"{renderer.to_string(item.expr)} -> {name}"
         for item, (name, _) in zip(datasource.order_by.items, keys)
     ] + [renderer.to_string(c.concept) for c in datasource.columns if c.is_concrete]
-    text = "select " + ", ".join(items) + scope_where(datasource) + ";"
     address = Address(location=sql, type=AddressType.QUERY)
-    with pinned_datasource(executor.environment, datasource, address):
+    with pinned_datasource(executor.environment, datasource, address) as pinned:
+        text = "select " + ", ".join(items) + scope_where(pinned) + ";"
         planned = executor.plan_ephemeral(text)
         inner = executor.compile_for_execution(planned)
     named = {col.name: col.safe_address for col in planned.output_columns}
