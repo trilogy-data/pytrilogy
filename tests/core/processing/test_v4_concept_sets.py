@@ -21,14 +21,16 @@ from trilogy.core.processing.v4_helper.constants import (
     EdgeKind,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
-from trilogy.core.processing.v4_helper.group_graph import (
-    ConceptSets,
-    Demand,
-    _concept_sets,
+from trilogy.core.processing.v4_helper.group_graph_base import Demand
+from trilogy.core.processing.v4_helper.group_graph_contracts import (
     _write_concept_sets,
+)
+from trilogy.core.processing.v4_helper.group_graph_sets import (
+    _concept_sets,
 )
 from trilogy.core.processing.v4_helper.models import (
     ConceptAttrs,
+    ConceptSets,
     GroupAttrs,
     GroupBucket,
 )

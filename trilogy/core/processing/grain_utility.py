@@ -46,13 +46,13 @@ from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     strict_fd_determines,
 )
-from trilogy.core.processing.join_resolution import (
-    OUTER_JOIN_TYPES,
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
+from trilogy.core.processing.join_resolution import single_row_source
+from trilogy.core.processing.join_rows import (
     complete_key_domain,
-    held_region_spans,
     preserved_sources,
-    single_row_source,
 )
+from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.utility import (
     applied_atoms,
     collect_applied_conditions,

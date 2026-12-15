@@ -10,7 +10,7 @@ from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.concept_strategies_v4 import (
     search_concepts as search_concepts_v4,
 )
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import group_build
 from trilogy.core.processing.v4_helper.models import BuildInfo, ExtentOwnership
 from trilogy.executor import Executor
 from trilogy.parser import parse_text
@@ -92,12 +92,12 @@ class Spy:
 
 class GroupScopes(Spy):
     """The scope each group of a plan is built under, read off the planner
-    (`strategy_builder._group_span_scope`): what it holds is what no parent
+    (`group_build._group_span_scope`): what it holds is what no parent
     it is built from reads the holder of."""
 
     def __init__(self) -> None:
         super().__init__(
-            strategy_builder._group_span_scope,
+            group_build._group_span_scope,
             lambda scope, _, ownership, gid, *args: (ownership, gid, scope),
         )
 
@@ -123,5 +123,5 @@ class GroupScopes(Spy):
 
 def group_scopes(monkeypatch: Any) -> GroupScopes:
     spy = GroupScopes()
-    monkeypatch.setattr(strategy_builder, "_group_span_scope", spy)
+    monkeypatch.setattr(group_build, "_group_span_scope", spy)
     return spy

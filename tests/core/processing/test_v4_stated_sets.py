@@ -9,8 +9,15 @@ from tests.core.processing.test_v4_window_input_carry import _MODEL
 from tests.test_partition_family_strict_grain_dedup import MODEL, build
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import group_graph as gg
-from trilogy.core.processing.v4_helper.constants import DepthLabel
+from trilogy.core.processing.v4_helper import (
+    group_graph,
+    group_graph_base,
+    group_graph_conditions,
+    group_graph_contracts,
+    group_graph_reads,
+    group_graph_sets,
+)
+from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID, DepthLabel
 from trilogy.core.processing.v4_helper.models import ConceptSets, GroupBucket
 
 _QUERY = "select vehicle, gap_class where gap_class is not null;"
@@ -20,7 +27,7 @@ def _held(attrs) -> set[str]:
     return {
         gid
         for gid, a in attrs.items()
-        if gid != gg.FINAL_NODE_ID and (a.output_concepts or a.input_concepts)
+        if gid != FINAL_NODE_ID and (a.output_concepts or a.input_concepts)
     }
 
 
@@ -58,19 +65,19 @@ class _SetsLog:
         _WRITE(attrs, sets)
 
 
-_FOLDS = gg._elect_folds
-_READS = gg._elect_reads
-_PLACE = gg.plan_condition_placements
-_WRITE = gg._write_concept_sets
+_FOLDS = group_graph_reads._elect_folds
+_READS = group_graph_reads._elect_reads
+_PLACE = group_graph_conditions.plan_condition_placements
+_WRITE = group_graph_contracts._write_concept_sets
 
 
 @pytest.fixture
 def log(monkeypatch) -> _SetsLog:
     log = _SetsLog()
-    monkeypatch.setattr(gg, "_elect_folds", log.watch("folds", _FOLDS))
-    monkeypatch.setattr(gg, "_elect_reads", log.watch("reads", _READS))
-    monkeypatch.setattr(gg, "plan_condition_placements", log.place)
-    monkeypatch.setattr(gg, "_write_concept_sets", log.write)
+    monkeypatch.setattr(group_graph_reads, "_elect_folds", log.watch("folds", _FOLDS))
+    monkeypatch.setattr(group_graph_reads, "_elect_reads", log.watch("reads", _READS))
+    monkeypatch.setattr(group_graph_conditions, "plan_condition_placements", log.place)
+    monkeypatch.setattr(group_graph_contracts, "_write_concept_sets", log.write)
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)
@@ -112,7 +119,7 @@ def test_a_folded_group_takes_no_sets():
         inputs={"g": frozenset({"x"}), "w": frozenset({"k"})},
         pin_anchors={"g": frozenset({"k"})},
     )
-    gg._write_concept_sets({"w": window}, sets)
+    group_graph_contracts._write_concept_sets({"w": window}, sets)
     assert window.output_concepts == ("k", "x")
     assert window.input_concepts == ("k",)
 
@@ -120,7 +127,10 @@ def test_a_folded_group_takes_no_sets():
 def test_the_final_spine_reads_the_previous_statement(monkeypatch):
     stated: list[ConceptSets] = []
     spines: list[tuple[ConceptSets, ConceptSets | None]] = []
-    concept_sets, merge_axes = gg._concept_sets, gg.merge_axes
+    concept_sets, merge_axes = (
+        group_graph_sets._concept_sets,
+        group_graph_sets.merge_axes,
+    )
 
     def record_sets(*args, **kwargs):
         stated.append(concept_sets(*args, **kwargs))
@@ -131,8 +141,10 @@ def test_the_final_spine_reads_the_previous_statement(monkeypatch):
             spines.append((row_columns.__self__, stated[-1] if stated else None))
         return merge_axes(cover, attrs, mandatory, authored, row_columns)
 
-    monkeypatch.setattr(gg, "_concept_sets", record_sets)
-    monkeypatch.setattr(gg, "merge_axes", record_spine)
+    for module in (group_graph_contracts, group_graph_reads):
+        monkeypatch.setattr(module, "_concept_sets", record_sets)
+    for module in (group_graph_contracts, group_graph_sets):
+        monkeypatch.setattr(module, "merge_axes", record_spine)
     model = MODEL.replace(
         "key src enum<string>['MUNI_A', 'OSM_A'];",
         "property tree_id.src enum<string>['MUNI_A', 'OSM_A'];",
@@ -143,14 +155,15 @@ def test_the_final_spine_reads_the_previous_statement(monkeypatch):
 
 
 def test_both_passes_read_one_demand(monkeypatch):
-    demands: list[gg.Demand] = []
-    concept_sets = gg._concept_sets
+    demands: list[group_graph_base.Demand] = []
+    concept_sets = group_graph_sets._concept_sets
 
     def record(group_graph, group_edges, attrs, buckets, demand, stated=None):
         demands.append(demand)
         return concept_sets(group_graph, group_edges, attrs, buckets, demand, stated)
 
-    monkeypatch.setattr(gg, "_concept_sets", record)
+    for module in (group_graph_contracts, group_graph_reads):
+        monkeypatch.setattr(module, "_concept_sets", record)
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)
@@ -168,13 +181,13 @@ def test_every_step_reads_the_statement_once(monkeypatch):
 
         return wrapped
 
-    for name in (
-        "_lineage_parents_by_address",
-        "_source_grain_by_address",
-        "_statement_relation_addresses",
-        "statement_demand",
+    for module, name in (
+        (group_graph_base, "_lineage_parents_by_address"),
+        (group_graph_base, "_source_grain_by_address"),
+        (group_graph_base, "_statement_relation_addresses"),
+        (group_graph, "statement_demand"),
     ):
-        monkeypatch.setattr(gg, name, counted(name, vars(gg)[name]))
+        monkeypatch.setattr(module, name, counted(name, vars(module)[name]))
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)

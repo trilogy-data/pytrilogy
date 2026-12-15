@@ -18,15 +18,16 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from trilogy.core.processing import join_resolution as jr
+from trilogy.core.processing import join_facts, join_order, join_sides
 
-_stated = jr._stated_order
-_keys = jr._key_terms
-_shape = jr._shape_terms
+_stated = join_sides._stated_order
+_keys = join_sides._key_terms
+_shape = join_sides._shape_terms
 _counts: dict[str, int] = {}
 _hits: list[dict[str, Any]] = []
 _nodeid: list[str | None] = [None]
@@ -37,7 +38,7 @@ KEY_TERMS = {"authored": 0, "solid": 1, "held": 2, "max_held": 3, "holders": 4}
 SHAPE_TERMS = {"binding_tiers": 0, "plan_order": 1, "hosts": 2}
 
 
-def _signature(joins: list[jr.JoinOrderOutput]) -> list[tuple]:
+def _signature(joins: list[join_facts.JoinOrderOutput]) -> list[tuple]:
     return [
         (
             j.left,
@@ -83,25 +84,29 @@ def _no_holder_shape(ranks, sides, pair_keys, declared):
     return dict.fromkeys(sides, 0)
 
 
-def _walked(facts: jr.JoinFacts, ranks: dict[str, int]) -> list[tuple]:
-    return _signature(jr.resolve_join_order_v2(jr.replace(facts, side_ranks=ranks)))
+def _walked(facts: join_facts.JoinFacts, ranks: dict[str, int]) -> list[tuple]:
+    return _signature(
+        join_order.resolve_join_order_v2(replace(facts, side_ranks=ranks))
+    )
 
 
 def _variant(name: str, replacement: Callable, args: tuple) -> dict[str, int]:
-    setattr(jr, name, replacement)
+    setattr(join_sides, name, replacement)
     try:
         return _stated(*args)
     finally:
-        jr._key_terms = _keys
-        jr._shape_terms = _shape
+        join_sides._key_terms = _keys
+        join_sides._shape_terms = _shape
 
 
 def _holder_shape_off(ranks, facts, declared) -> dict[str, int]:
     """The order with keys placed by their row terms alone, each side then
     in the shape's order."""
-    shape = jr._places(_shape(ranks, facts.sides, facts.pair_keys, declared))
+    shape = join_sides._places(_shape(ranks, facts.sides, facts.pair_keys, declared))
     keyed = _variant("_shape_terms", _no_holder_shape, (ranks, facts, declared))
-    return jr._places({node: (keyed[node], shape[node]) for node in facts.sides})
+    return join_sides._places(
+        {node: (keyed[node], shape[node]) for node in facts.sides}
+    )
 
 
 def _hit(name: str) -> None:
@@ -129,7 +134,7 @@ def _census(ranks, facts, declared) -> dict[str, int]:
 
 def pytest_configure(config) -> None:
     if os.environ.get("RANK_OUT"):
-        jr._stated_order = _census
+        join_sides._stated_order = _census
 
 
 @pytest.hookimpl(hookwrapper=True)

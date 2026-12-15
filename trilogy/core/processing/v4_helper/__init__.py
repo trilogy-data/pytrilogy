@@ -6,9 +6,21 @@ Each stage of discovery lives in its own module:
     history           : V4History, the per-request cache bundle
     models            : BuildInfo result bundle + internal GroupBucket
     concept_graph     : stage 1: build the concept-lineage DAG
+                        (steps: concept_graph_walk, _grains, _backfill,
+                        _alternatives, over concept_graph_base)
     group_graph       : stage 2: collapse concepts into co-projectable groups
+                        (steps: group_graph_sets, _reads, _contracts,
+                        _buckets, _conditions, over group_graph_base)
+    condition_placement : stage 2: place the WHERE's atoms on groups
+                        (steps: placement_atom, placement_relation_hosts,
+                        placement_exposing, placement_scope, placement_base)
     root_partition    : stage 2: split the root demand by reader
-    strategy_builder  : stage 3: walk groups and emit a StrategyNode tree
+    strategy_builder  : stage 3/4: walk groups and emit a StrategyNode tree
+                        (plan_folds, build_cover, group_build and
+                        final_assembly, over the shared reads in
+                        planned_keys, grain_contract, existence_wiring,
+                        parent_folds, group_demand, group_parts and
+                        strategy_common)
 
 Source selection for one group is its own stack, layered so that only the
 bottom of it reads build models:
@@ -22,7 +34,8 @@ bottom of it reads build models:
     source_planning     : turns the chosen sources into StrategyNodes
 """
 
-from .concept_graph import build_concept_graph, classify_depth
+from .concept_graph import build_concept_graph
+from .concept_graph_walk import classify_depth
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,

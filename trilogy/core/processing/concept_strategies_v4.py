@@ -96,16 +96,20 @@ from trilogy.core.processing.v4_helper import (
     build_group_graph,
     build_strategy_node,
 )
-from trilogy.core.processing.v4_helper.concept_graph import (
+from trilogy.core.processing.v4_helper.concept_graph_grains import (
     derived_key,
+)
+from trilogy.core.processing.v4_helper.concept_graph_walk import (
     upstream_concepts,
 )
-from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
 from trilogy.core.processing.v4_helper.edges import EdgeMap
 from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront, PlanFrontKey
+from trilogy.core.processing.v4_helper.placement_base import (
+    planning_a_set,
+)
 from trilogy.core.processing.v4_helper.projection import lineage_existence_parts
 from trilogy.core.processing.v4_helper.region_domains import undemanded_spans
-from trilogy.core.processing.v4_helper.strategy_builder import under_span_scope
+from trilogy.core.processing.v4_helper.strategy_common import under_span_scope
 from trilogy.core.processing.v4_node_generators.multiselect import gen_multiselect
 from trilogy.core.processing.v4_node_generators.rollup_select import (
     gen_rollup_select,

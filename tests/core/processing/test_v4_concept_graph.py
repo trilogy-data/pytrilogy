@@ -22,9 +22,13 @@ from trilogy.core.processing.concept_strategies_v4 import V4History, search_conc
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode
 from trilogy.core.processing.statement_scope import authored_datasources
 from trilogy.core.processing.v4_helper.concept_graph import (
-    _aggregate_input_grain,
-    _upstream_window,
     build_concept_graph,
+)
+from trilogy.core.processing.v4_helper.concept_graph_grains import (
+    _aggregate_input_grain,
+)
+from trilogy.core.processing.v4_helper.concept_graph_walk import (
+    _upstream_window,
 )
 from trilogy.core.processing.v4_helper.constants import EdgeKind
 from trilogy.core.processing.v4_helper.edges import edges_of_kind

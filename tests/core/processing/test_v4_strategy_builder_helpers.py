@@ -5,7 +5,7 @@ agrees, otherwise the `alias_origin_lookup` origin, otherwise whatever
 
 from types import SimpleNamespace
 
-from trilogy.core.processing.v4_helper.strategy_builder import _concept_at
+from trilogy.core.processing.v4_helper.strategy_common import _concept_at
 
 
 def _env(concepts=None, origins=None) -> SimpleNamespace:

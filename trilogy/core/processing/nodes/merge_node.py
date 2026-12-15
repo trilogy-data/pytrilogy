@@ -50,19 +50,21 @@ from trilogy.core.processing.grain_utility import (
     narrow_join_types,
     rows_unique_at_outputs,
 )
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.core.processing.join_resolution import (
-    OUTER_JOIN_TYPES,
     PlannedPairs,
-    compute_outer_null_status,
     get_node_joins,
-    held_region_spans,
+    narrow_keyless_joins,
+)
+from trilogy.core.processing.join_rows import (
+    compute_outer_null_status,
     merge_partial_addresses,
     narrow_covered_joins,
-    narrow_keyless_joins,
     preserved_sources,
     prune_outer_join_pairs,
     restore_unpadded_joins,
 )
+from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
     StrategyNode,

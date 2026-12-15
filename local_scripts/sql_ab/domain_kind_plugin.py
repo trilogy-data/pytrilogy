@@ -53,7 +53,10 @@ def pytest_runtest_setup(item) -> None:
 
 
 def _install_election(path: str) -> None:
-    from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+    from trilogy.core.processing.v4_helper import (
+        extent_ownership,
+        group_graph_contracts,
+    )
 
     original = extent_ownership.elect_extent_owners
 
@@ -83,4 +86,4 @@ def _install_election(path: str) -> None:
         return result
 
     extent_ownership.elect_extent_owners = recording
-    group_graph.elect_extent_owners = recording
+    group_graph_contracts.elect_extent_owners = recording

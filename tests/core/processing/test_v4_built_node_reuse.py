@@ -3,10 +3,8 @@ from trilogy.core.enums import ComparisonOperator
 from trilogy.core.models.build import BuildComparison, BuildWhereClause
 from trilogy.core.models.build_environment import SpanScope
 from trilogy.core.processing.nodes import StrategyNode
-from trilogy.core.processing.v4_helper.strategy_builder import (
-    RootRequest,
-    _existence_parents_for,
-)
+from trilogy.core.processing.v4_helper.existence_wiring import _existence_parents_for
+from trilogy.core.processing.v4_helper.group_parts import RootRequest
 
 
 def test_two_sets_off_one_built_group_each_get_a_slice():

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from trilogy import Dialects, Environment
 from trilogy.core.models.execute import CTE
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import existence_wiring
 from trilogy.executor import Executor
 
 _WORKING = Path(__file__).resolve().parents[3] / "tests" / "modeling" / "tpc_ds_duckdb"
@@ -66,10 +66,10 @@ def test_a_membership_inside_a_rowset_body_is_planned_once():
     """The inner plan wires the provider; the outer loop must leave it alone
     rather than reach the standalone fallback for a set it holds no group for."""
     with patch.object(
-        strategy_builder._CleanFeederCache,
+        existence_wiring._CleanFeederCache,
         "_build",
         autospec=True,
-        side_effect=strategy_builder._CleanFeederCache._build,
+        side_effect=existence_wiring._CleanFeederCache._build,
     ) as build:
         _executor().generate_sql(_NESTED_HOST)
     build.assert_not_called()

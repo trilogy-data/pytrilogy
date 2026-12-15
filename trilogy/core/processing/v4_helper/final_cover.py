@@ -22,7 +22,7 @@ from trilogy.core.processing.functional_dependency import (
 
 from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
-from .group_graph import read_row_parents
+from .group_graph_base import read_row_parents
 from .joined_rows import joined_rows_group
 from .models import ExtentOwnership, GroupAttrs
 

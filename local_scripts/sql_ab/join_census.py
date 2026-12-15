@@ -29,8 +29,32 @@ sys.path.insert(0, os.getcwd())
 from trilogy import Environment
 from trilogy.core.processing import join_resolution as jr
 from trilogy.core.processing.nodes import merge_node as mn
+from trilogy.core.processing.v4_helper import (
+    build_cover,
+    final_assembly,
+    final_merge,
+    final_parts,
+    grain_contract,
+    group_build,
+    group_merge,
+    group_parents,
+    planned_keys,
+)
 from trilogy.core.processing.v4_helper import group_graph as gg
-from trilogy.core.processing.v4_helper import strategy_builder as sb
+
+# The stage-3/4 modules split out of `strategy_builder`; a wrapped name is
+# rebound in each that defines or imports it.
+STRATEGY_MODULES = (
+    build_cover,
+    final_assembly,
+    final_merge,
+    final_parts,
+    grain_contract,
+    group_build,
+    group_merge,
+    group_parents,
+    planned_keys,
+)
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import (
     MultiSelectStatement,
@@ -72,6 +96,20 @@ def wrap(mod, name: str, fn) -> None:
 
     inner.__name__ = name
     setattr(mod, name, inner)
+
+
+def wrap_strategy(name: str, fn) -> None:
+    held = [mod for mod in STRATEGY_MODULES if name in vars(mod)]
+    if not held:
+        return
+    orig = vars(held[0])[name]
+
+    def inner(*a, **k):
+        return fn(orig, *a, **k)
+
+    inner.__name__ = name
+    for mod in held:
+        setattr(mod, name, inner)
 
 
 def nonempty(key: str):
@@ -270,17 +308,17 @@ def install() -> None:
         nonempty("s2.terminal_basic_grouping_provider"),
     )
     wrap(gg, "_shared_row_parent_join_keys", nonempty("s2.shared_row_parent_join_keys"))
-    wrap(sb, "_assemble_final_node", p_assemble_final)
-    wrap(sb, "elect_cover", p_cover)
-    wrap(sb, "plan_final_join", p_plan)
-    wrap(sb, "_fresh_final_root_projection", p_fresh_root)
-    wrap(sb, "_wrap_for_grain", p_wrap_for_grain)
-    wrap(sb, "_satisfy_parent_projection_contract", p_satisfy)
-    wrap(sb, "_join_elected_bridges", p_bridge)
-    wrap(sb, "_fold_covered_contributors", p_fold_covered)
-    wrap(sb, "_carry_join_keys", p_carry)
-    wrap(sb, "widen_projection", p_widen)
-    wrap(sb, "_pairing_islands", p_pairing_islands)
+    wrap_strategy("_assemble_final_node", p_assemble_final)
+    wrap_strategy("elect_cover", p_cover)
+    wrap_strategy("plan_final_join", p_plan)
+    wrap_strategy("_fresh_final_root_projection", p_fresh_root)
+    wrap_strategy("_wrap_for_grain", p_wrap_for_grain)
+    wrap_strategy("_satisfy_parent_projection_contract", p_satisfy)
+    wrap_strategy("_join_elected_bridges", p_bridge)
+    wrap_strategy("_fold_covered_contributors", p_fold_covered)
+    wrap_strategy("_carry_join_keys", p_carry)
+    wrap_strategy("widen_projection", p_widen)
+    wrap_strategy("_pairing_islands", p_pairing_islands)
     wrap(mn, "get_node_joins", p_get_node_joins)
     wrap(jr, "_raise_if_keyless_row_bearing_join", p_keyless_guard)
 

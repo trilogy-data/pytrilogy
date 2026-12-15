@@ -22,7 +22,7 @@ VIRTUAL_CONCEPT_PREFIX = "_virt"
 PRESENCE_PROBE_PREFIX = f"{VIRTUAL_CONCEPT_PREFIX}_presence_"
 # A constant a join side with no solid key projects so a later join's padding
 # guard can tell its rows from the rows an earlier join padded it on
-# (`join_resolution._presence_marker`).
+# (`join_padding._presence_marker`).
 PRESENCE_MARKER_PREFIX = f"{VIRTUAL_CONCEPT_PREFIX}_row_present_"
 
 # Magic rowset name for an inline `from union(...) -> (...)` TVF; its outputs are

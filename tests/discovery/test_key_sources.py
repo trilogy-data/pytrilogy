@@ -11,7 +11,7 @@ import pytest
 
 from tests.discovery.test_oracle_sweep_laws import executor, normalize
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import build_cover
 
 KEPT_PAIRS = [("A", "Acer"), ("A", "Quercus"), ("B", "Acer"), ("B", "Tilia")]
 
@@ -104,13 +104,13 @@ def test_key_sources(query: str, expected: list[tuple], model: str):
 
 def test_an_aggregate_merge_never_joins_a_bridge_elected_to_key_a_blend(monkeypatch):
     recorded: list = []
-    plan_bridges = strategy_builder._plan_group_bridges
+    plan_bridges = build_cover._plan_group_bridges
 
     def record(group_graph, group_edges, attrs, order, aggregate_inputs, env):
         plan_bridges(group_graph, group_edges, attrs, order, aggregate_inputs, env)
         recorded.extend(attrs[gid] for gid in order if attrs[gid].bridges)
 
-    monkeypatch.setattr(strategy_builder, "_plan_group_bridges", record)
+    monkeypatch.setattr(build_cover, "_plan_group_bridges", record)
     query, expected = CASES[0]
     rows = executor("base").execute_text(query)[-1].fetchall()
     assert normalize(rows) == normalize(expected)

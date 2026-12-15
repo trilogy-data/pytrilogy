@@ -26,7 +26,9 @@ from trilogy.core.processing.concept_strategies_v4 import (
 )
 from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.statement_scope import authored_datasources
-from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
+from trilogy.core.processing.v4_helper.concept_graph import (
+    build_concept_graph,
+)
 from trilogy.parser import parse
 
 # Base orders fact + a per-customer summary (exact customer grain) + a

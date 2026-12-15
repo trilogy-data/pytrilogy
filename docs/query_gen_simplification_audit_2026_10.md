@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -9055,6 +9055,135 @@ election, not the padded fallback.
        models. 0 broken, 0 still bad, 0 SQL changed; scans, joins and CTEs
        are identical.
      - **Fuzzer:** 540/540.
+
+156. **Stage 3 and 4 in owned modules (landed).** `strategy_builder.py`
+     was 11,122 lines, five times the next planner module. Its call graph
+     under `build_strategy_node` is a DAG; the only cycles are two local
+     recursions, each kept within one module. Each stage's dominated
+     subtree is now its own module:
+     - **The stages:** `plan_folds` (the inline fold), `build_cover` (the
+       FINAL election), `group_build` (stage 3), `group_parents` and
+       `group_merge` (a group's inputs and its parent merge),
+       `final_assembly` (stage 4) and `final_merge` (FINAL over several
+       contributors).
+     - **The records and reads several stages share,** each below every
+       module that reads it: `final_parts`, `group_parts`, `group_demand`,
+       `planned_keys` (a side's planned keys and region reads),
+       `grain_contract`, `existence_wiring`, `parent_folds` and
+       `strategy_common`.
+     - **`strategy_builder` keeps only `build_strategy_node`** (134
+       lines with its docstring). The largest module is `final_merge`
+       (1,614).
+     - **No module imports one above it.** Siblings in the dominator tree
+       never call into each other's subtrees: a call into one would make
+       that subtree's root dominate the caller. So the only edges to place
+       were the shared reads, and every one points down.
+     - **What moved, and how it was checked.** Each definition moved
+       byte-for-byte: the 416 top-level definitions are AST-identical
+       before and after. No name was renamed and none is re-exported.
+       Importers and patches name the module that defines or calls each
+       name:
+       - a test patching `_merge_plan` patches `group_merge`;
+       - `plan_final_join` is patched in each of its three callers
+         (`final_assembly`, `final_parts`, `group_merge`).
+       `join_census` wraps a name in every stage module that holds it.
+
+157. **A merge's joins in owned modules (landed).** `join_resolution.py`
+     was 5,587 lines. Its subsystems are each a subtree under
+     `get_node_joins`:
+     - `join_sides`: a side's facts, the stated walk order and the
+       keyless guard;
+     - `join_key_cover`: the keys that cover each pair;
+     - `join_order`: the walk and join typing;
+     - `join_padding`: a source's padding joins and guards.
+
+     They sit over the records they pass (`join_facts`: `JoinFacts`,
+     `SideFacts`, `JoinOrderOutput`, the merge's padding) and the row reads
+     under them (`join_rows`: preserved sources, a key's complete domain,
+     partial bindings, the covered and unpadded narrowings).
+     `join_resolution` keeps `get_node_joins`, `PlannedPairs` and the
+     keyless narrowing. The 238 definitions are AST-identical. The walk
+     flips in `tests/helpers/walk_order.py` patch `join_sides`, which
+     calls `_shape_terms` and `_key_terms`.
+
+158. **Stage 2's steps in owned modules (landed).** `group_graph.py` was
+     3,995 lines. `build_group_graph`'s steps are each a module:
+     - `group_graph_sets`: the concept sets;
+     - `group_graph_reads`: the elected and applied reads;
+     - `group_graph_contracts`: the settled input contracts and extent
+       ownership;
+     - `group_graph_buckets`: the materialized buckets;
+     - `group_graph_conditions`: the placed conditions.
+
+     They sit over `group_graph_base`: row parents, grouped rows, the
+     statement's demand and the build's records. `group_graph` keeps
+     `build_group_graph` and `statement_demand`. The 155 definitions are
+     AST-identical. A patch of a name with two callers (`_concept_sets`,
+     `merge_axes`) patches both.
+
+159. **Condition placement in owned modules (landed).**
+     `condition_placement.py` was 3,729 lines:
+     - `placement_atom`: one atom's placement;
+     - `placement_relation_hosts`: a relation's hosts;
+     - `placement_exposing`: the contributor exposing an output FINAL
+       cannot cover;
+     - `placement_scope`: the scope a placement reads;
+     - `placement_base`: the records and reads they share.
+
+     `condition_placement` keeps `plan_condition_placements` and the
+     clause-level passes. A read several steps share sits at the lowest
+     module that reads it, and a read only one step makes stays with that
+     step. The 145 definitions are AST-identical.
+
+160. **Stage 1's steps in owned modules (landed).** `concept_graph.py` was
+     3,461 lines:
+     - `concept_graph_walk`: a concept's add, with the hub alternatives
+       it recurses through;
+     - `concept_graph_grains`: a node's grains;
+     - `concept_graph_backfill`: condition-edge backfill;
+     - `concept_graph_alternatives`: a hub's resolution;
+     - `concept_graph_base`: the walk state and node names they share.
+
+     `concept_graph` keeps the build's passes. The 124 definitions are
+     AST-identical.
+
+     **Status.** The planner's longest module is now `source_planning`
+     (3,132 lines), whose 10-definition recursion needs untangling first.
+     After it come `concept_strategies_v4` (2,126) and `group_rules`
+     (2,073). No module from seams 156 to 160 is over 1,614 lines. Seam 1
+     stays a redesign, and the module split leaves its pieces in fewer,
+     named places: the extent election and holders are
+     `group_graph_contracts`, `group_build` and `planned_keys`, and the
+     joins they type are `join_sides` and `join_order`.
+
+     **Gate** (seams 156 to 160, on `a15b8ae`).
+     - **Corpus** (208 statements): 0 moved, on each seam.
+     - **Definitions:** every top-level definition of the five modules
+       (1,078) is AST-identical before and after.
+     - **Suite** (`-n 4`): 62,370 passed on the branch and 62,369 on
+       `a15b8ae` (one test skipped on the base ran on the branch). The 17
+       failures are the same credential-bound BigQuery, Snowflake and GCS
+       tests on each side.
+     - **SQL capture against `a15b8ae`:** 162 moved keys. No plan changes
+       its CTE or join count, and no test changes outcome. All are noise:
+       - the README's known list: the dashboard statement count,
+         `test_grain_check_exact`, `test_cli_consistency` (both "larger"
+         keys are its unpaired statements), `test_config`, `test_gcat`,
+         `test_mocking`;
+       - random ports (`test_unbuilt_sources`) and a hashed GCS name;
+       - `test_input_narrowing`'s arm order;
+       - `test_persisted_value_reads_back`'s grain-check column order (30
+         keys, the same set-ordering as `test_grain_check_exact`).
+     - **Oracle A/B** against `a15b8ae`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models. 0 broken, 0 still bad, 0 SQL changed; summary reads, scans,
+       joins and CTEs are identical. `ab --base` runs the base's `trilogy`
+       against this tree's `tests/helpers`, which now import the new
+       modules, so the last four families were run with `run` in each tree
+       and compared with `diff`.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean; `ruff check` reports the same
+       findings as on `a15b8ae` (pre-existing `EXE001` and `ISC004`).
 
 ## Gate used
 

@@ -77,11 +77,11 @@ columns, and every query returns the same rows on both.
 - A pinned value planned in a group of its own (its reads reach the anchor only
   through a many-valued path, such as an `unnest` element merged into a key)
   preserves its anchors, and every group feeding FINAL exposes the anchors it
-  can (`group_graph._final_pin_anchors`), so FINAL pairs the value with the row
+  can (`group_graph_sets._final_pin_anchors`), so FINAL pairs the value with the row
   stream on them rather than on nothing.
 - That group, and the scans feeding only it, complete their relations inside
   the pin, so a WHERE atom over the row stream alone does not treat the stream
-  as one side of them (`condition_placement._pin_sealed_relatable`): it stays
+  as one side of them (`placement_scope._pin_sealed_relatable`): it stays
   on the row scan, which can then read the `complete where` binding it implies.
   An atom keyed within the anchors is copied onto the scans the pin is
   evaluated over (`PlacementReason.PIN_INPUT`): it keeps or drops an anchor's
@@ -102,7 +102,7 @@ columns, and every query returns the same rows on both.
   meet a stream whose key is NULL both as a value and as padding. A key NULL by
   absence never pairs with a value-NULL group: the join keeps its null-safe
   pairing and excludes the padded rows by a key NULL exactly there
-  (`join_resolution._padding_guard`, carried as `BaseJoin.condition`).
+  (`join_padding._padding_guard`, carried as `BaseJoin.condition`).
 - A rowset body's keyspace is keyed by the addresses the body declared; its
   witness reads it by the handle content's declared address, never by the
   canonical spelling, which another rowset's hidden alias can take.

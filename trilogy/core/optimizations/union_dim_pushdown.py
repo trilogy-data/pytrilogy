@@ -65,7 +65,7 @@ from trilogy.core.processing.condition_utility import (
     gather_or_groups,
     is_scalar_condition,
 )
-from trilogy.core.processing.join_resolution import OUTER_JOIN_TYPES
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.utility import append_new, assume_unique, unique
 
 

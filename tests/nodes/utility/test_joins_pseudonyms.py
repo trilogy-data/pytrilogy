@@ -13,10 +13,8 @@ from trilogy.core.models.build_environment import (
     BuildEnvironment,
     BuildEnvironmentConceptDict,
 )
-from trilogy.core.processing.join_resolution import (
-    get_modifiers,
-    get_node_joins,
-)
+from trilogy.core.processing.join_resolution import get_node_joins
+from trilogy.core.processing.join_rows import get_modifiers
 
 
 def _merged_env():
