@@ -573,11 +573,16 @@ failing on main too). 12,000-60,000 held 123 failing queries on main and
 holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
 `filters` family (4b) in place of sweeping on.
 
-- **Left after 0.3.558** (each raises on main too): 134516 (`Could not
-  resolve connections`), 150491 (a `by *` total rendered at a keyed grain),
-  168674 (keyless join beside a `row_number` over a derived key); older,
-  1210 (`Ambiguous reference`, needs the whole WHERE), 68226, 73510 (keyless
-  join), 28981; wrong rows 34305 and, on the summary only, 40037.
+- **Left after 0.3.585** (each raises on main too; 0.3.585 fixed 134516,
+  68226, 73510 and 28981, and 1210 answers on main): 150491 (a `by *` total
+  rendered at a keyed grain; needs the window `sum(max(height)) over (order
+  by tree_id)` and the HAVING), 168674 (keyless join beside a `row_number`
+  over a derived key; reduced: `select case when tree_form = 'broadleaf'
+  then 'b' else 'o' end as fc, row_number fc as v0 where min(height) by city
+  > count(tree_id) by tree_form`, expected `('o', 1)`: the window's merge
+  joins the condition aggregate by `city` onto a basic at `species` grain
+  holding no `city`, though the elected tree-rows bridge holds it); wrong
+  rows 34305 and, on the summary only, 40037.
 
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
@@ -1095,6 +1100,23 @@ question of whether the inner select alone is right: run it bare.
     costlier. 0.3.585 fixed the raises 73345, 73510, 124972 and 160896
     (`formal/README.md`). The six harness-rounding seeds (29554 above) are
     what is left of 0-180,000.
+  - 180,000-240,000 on main (79e31e2): 27 failing queries of 120,000. Six
+    seeds are the 29554 harness rounding (187310, 191023, 191982, 211562,
+    216440, 232976). Left: wrong 182774, 195572, 206983, 208609, 236662,
+    238518; raises 210839 and 229886 (`renders no column` for a rowset
+    column under a `union`/`subset` join).
+  - 238518, reduced: `rowset r <- select species, tree_id, sum(height) as
+    v0; rowset t <- select species, tag, count(tree_id) as w0; select
+    t.species, r.tree_id, t.w0, rank t.w0 order by max(t.w0) by t.species,
+    r.tree_id, t.w0 asc as p0 equal join r.species = t.species` pairs every
+    tree with every species. The `by` reduction (`_fd_minimal_lineage`,
+    the domain graph) drops `t.species` through `r.tree_id -> r.species =
+    t.species`, lifting the base `tree_id -> species` into `r`; the
+    planner's `build_fd_closure` holds no such rowset FD (`r.species` is
+    keyed by its own grain), so no group can carry `t.species` and the
+    window's merge reads it off `t`'s rows paired on `t.w0` alone. The two
+    FD sources must agree: lift a base FD into a rowset whose rows hold
+    both columns in `build_fd_closure`, or keep the column in the `by`.
   - FINAL pairs a one-rowset group on another FINAL group's grain key only
     when that rowset is never padded (`_final_keys_held_here`, 147230):
     under a `union` the padded side's NULL key fixes nothing (joins cases 78
