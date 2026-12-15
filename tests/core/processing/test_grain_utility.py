@@ -32,16 +32,15 @@ from trilogy.core.models.execute import (
     UnnestJoin,
 )
 from trilogy.core.processing.grain_utility import (
-    JoinProofs,
     _join_left_keys_covered_by_grain,
     _join_right_preserves_cardinality,
     _left_join_addresses,
     anti_join_preserved_grain,
-    downgrade_join_for_proofs,
     is_identity_group,
-    narrow_join_types,
     unique_at_declared_grain,
 )
+from trilogy.core.processing.join_proofs import JoinProofs, downgrade_join_for_proofs
+from trilogy.core.processing.join_type_narrowing import narrow_join_types
 from trilogy.core.processing.utility import join_sequence, keep_planned_join_types
 
 
