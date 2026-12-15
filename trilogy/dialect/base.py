@@ -61,8 +61,14 @@ from trilogy.core.enums import (
 from trilogy.core.exceptions import InvalidSyntaxException, UnsupportedDialectFeature
 from trilogy.core.internal import DEFAULT_CONCEPTS
 from trilogy.core.like_patterns import ESCAPE, canonical
-from trilogy.core.models.author import ArgBinding, arg_to_datatype, get_basic_type
+from trilogy.core.models.author import (
+    ArgBinding,
+    ConceptRef,
+    arg_to_datatype,
+    get_basic_type,
+)
 from trilogy.core.models.build import (
+    BoolExpr,
     BuildAggregateWrapper,
     BuildBetween,
     BuildCaseElse,
@@ -265,6 +271,121 @@ def _aggregates_rows(cte: Any) -> bool:
         or any(a.address in rolled for a in c.concept_arguments)
         for c in cte.output_columns
     )
+
+
+def _chart_selects(chart: ChartStatement) -> list[SelectStatement]:
+    return [layer.select for layer in chart.layers if layer.select is not None]
+
+
+def _announce_statement(statement: Any, hooks: list[BaseHook]) -> None:
+    """Hand each hook the statement (or the selects in it) before it is
+    planned."""
+    if isinstance(statement, PersistStatement):
+        for hook in hooks:
+            hook.process_persist_info(statement)
+        return
+    selects: list[SelectStatement] = []
+    if isinstance(statement, ChartStatement):
+        selects = _chart_selects(statement)
+    elif isinstance(statement, CopyStatement):
+        selects = (
+            _chart_selects(statement.select)
+            if isinstance(statement.select, ChartStatement)
+            else [statement.select]
+        )
+    elif isinstance(statement, CallStatement) and statement.select is not None:
+        selects = [statement.select]
+    elif isinstance(statement, SelectStatement):
+        selects = [statement]
+    elif isinstance(statement, ValidateNaturalStatement):
+        selects = [statement.expected]
+    for hook in hooks:
+        for select in selects:
+            hook.process_select_info(select)
+        if isinstance(statement, MultiSelectStatement):
+            hook.process_multiselect_info(statement)
+        elif isinstance(statement, RowsetDerivationStatement):
+            hook.process_rowset_info(statement)
+
+
+def _unplanned_output(statement: Any) -> PROCESSED_STATEMENT_TYPES:
+    """A statement compiled as written, with nothing to plan."""
+    if isinstance(statement, RawSQLStatement):
+        return ProcessedRawSQLStatement(text=statement.text)
+    elif isinstance(statement, ValidateStatement):
+        return ProcessedValidateStatement(
+            scope=statement.scope, targets=statement.targets
+        )
+    elif isinstance(statement, NaturalSelectStatement):
+        return ProcessedNaturalSelectStatement(question=statement.question)
+    elif isinstance(statement, MockStatement):
+        return ProcessedMockStatement(
+            scope=statement.scope,
+            targets=statement.targets,
+            scale_factor=statement.scale_factor,
+        )
+    assert isinstance(statement, PublishStatement)
+    return ProcessedPublishStatement(
+        scope=statement.scope, targets=statement.targets, action=statement.action
+    )
+
+
+def _show_columns(environment: Environment, *names: str) -> list[ConceptRef]:
+    return [
+        environment.concepts[DEFAULT_CONCEPTS[name].address].reference for name in names
+    ]
+
+
+def _show_values(
+    environment: Environment, values: dict[str, str]
+) -> ProcessedShowStatement:
+    return ProcessedShowStatement(
+        output_columns=_show_columns(environment, *values),
+        output_values=[
+            ProcessedStaticValueOutput(
+                values=[
+                    {DEFAULT_CONCEPTS[name].address: v for name, v in values.items()}
+                ]
+            )
+        ],
+    )
+
+
+_UNPLANNED_STATEMENTS = (
+    RawSQLStatement,
+    ValidateStatement,
+    NaturalSelectStatement,
+    MockStatement,
+    PublishStatement,
+)
+_DECLARATION_STATEMENTS = (
+    ConceptDeclarationStatement,
+    MergeStatementV2,
+    ImportStatement,
+    RowsetDerivationStatement,
+    Datasource,
+    FunctionDeclaration,
+)
+
+
+def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
+    """A group formed from no rows (a grand total, or the `()` set of a
+    rollup/cube) is no row, not one NULL (or 0) row."""
+    spec = cte.grouping_sets
+    return _aggregates_rows(cte) and (
+        not group_by or (spec is not None and spec.has_empty_set)
+    )
+
+
+def _align_union_arms(cte: UnionCTE) -> None:
+    position = {c.address: i for i, c in enumerate(cte.output_columns)}
+    for child in cte.internal_ctes:
+        child.output_columns = assume_unique(
+            sorted(
+                child.output_columns,
+                key=lambda c: position.get(c.address, len(position)),
+            )
+        )
 
 
 def _having_aliases(cte: "CTE | UnionCTE", select_columns: dict[str, str]) -> set[str]:
@@ -3213,166 +3334,31 @@ class BaseDialect:
 
     def render_cte(self, cte: CTE | UnionCTE, auto_sort: bool = True) -> CompiledCTE:
         if isinstance(cte, UnionCTE):
-            operator = self.SET_OPERATOR_MAP.get(cte.operator, cte.operator)
-            # A set operation pairs columns by position: as the final select,
-            # every arm projects in the union's (output) order.
-            if not auto_sort:
-                position = {c.address: i for i, c in enumerate(cte.output_columns)}
-                for child in cte.internal_ctes:
-                    child.output_columns = assume_unique(
-                        sorted(
-                            child.output_columns,
-                            key=lambda c: position.get(c.address, len(position)),
-                        )
-                    )
-            base_statement = f"\n{operator}\n".join(
-                [
-                    self.render_cte(child, auto_sort=False).statement
-                    for child in cte.internal_ctes
-                ]
-            )
-            if ordering := self.render_order_by(cte):
-                base_statement += "\nORDER BY " + ",".join(ordering)
-            return CompiledCTE(name=cte.name, statement=base_statement)
+            return self._render_union_cte(cte, auto_sort)
         elif isinstance(cte, RecursiveCTE):
             base_statement = "\nUNION ALL\n".join(
                 [self.render_cte(child, False).statement for child in cte.internal_ctes]
             )
             return CompiledCTE(name=cte.name, statement=base_statement)
-        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
-        if self.UNNEST_MODE in (
-            UnnestMode.CROSS_APPLY,
-            UnnestMode.SNOWFLAKE,
-            UnnestMode.CROSS_JOIN_UNNEST,
-            UnnestMode.PRESTO,
-        ):
-            # for a cross apply, derivation happens in the join
-            # so we only use the alias to select
-            select_columns = {
-                c.address: self.render_concept_sql(c, cte)
-                for c in cte.output_columns
-                if c.address not in join_derived_addresses
-                and c.address not in cte.hidden_concepts
-            }
-            derived_prefix = (
-                ""
-                if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
-                else f"{UNNEST_NAME} as "
-            )
-            select_columns.update(
-                {
-                    c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
-                    for c in cte.join_derived_concepts
-                    if c.address not in cte.hidden_concepts
-                }
-            )
-        else:
-            # otherwse, assume we are unnesting directly in the select
-            select_columns = {
-                c.address: self.render_concept_sql(c, cte)
-                for c in cte.output_columns
-                if c.address not in cte.hidden_concepts
-            }
-        if auto_sort:
-            render_columns = sorted(select_columns.values(), key=self.stable_key)
-        else:
-            render_columns = list(select_columns.values())
-        if not render_columns:
-            # a sourceless constant grouping node (e.g. `count(1) by *`) has no
-            # output columns; emit a placeholder so the CTE is valid SQL.
-            render_columns = ["1 as __constant"]
+        select_columns = self._cte_select_columns(cte)
+        render_columns = self._cte_render_columns(select_columns, auto_sort)
         lookups = {v: i for i, v in enumerate(render_columns)}
         select_concept_index = {k: lookups[v] + 1 for k, v in select_columns.items()}
-        source: str | None = cte.base_name
-        if not cte.render_from_clause:
-            if len(cte.joins) > 0:
-                if cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.CROSS_APPLY,
-                    UnnestMode.SNOWFLAKE,
-                ):
-                    source = f"{render_unnest(self.UNNEST_MODE, self.QUOTE_CHARACTER, cte.join_derived_concepts[0], self.render_expr, cte)}"
-                elif cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.CROSS_JOIN_UNNEST,
-                ):
-                    source = f"{self.render_expr(cte.join_derived_concepts[0], cte)} as {self.QUOTE_CHARACTER}{UNNEST_NAME}{self.QUOTE_CHARACTER}"
-                elif cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.PRESTO,
-                ):
-                    source = f"{self.render_expr(cte.join_derived_concepts[0], cte)} as t({self.QUOTE_CHARACTER}{UNNEST_NAME}{self.QUOTE_CHARACTER})"
-                # direct - eg DUCK DB - can be directly selected inline
-                elif (
-                    cte.join_derived_concepts and self.UNNEST_MODE == UnnestMode.DIRECT
-                ):
-                    source = None
-                else:
-                    raise SyntaxError("CTE has joins but no from clause")
-            else:
-                source = None
-        else:
-            # Inlined-datasource base is rendered via the consistent
-            # source_address / base_*_override path (set by inline), the same
-            # path a non-inlined leaf datasource uses for its own FROM.
-            addr = cte.source_address
-            if isinstance(addr, Address):
-                source = self.render_address(addr, cte)
-            elif cte.quote_address:
-                source = safe_quote(addr, self.QUOTE_CHARACTER)
-            else:
-                source = addr
-            if cte.base_name != cte.base_alias:
-                source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
-        if not cte.render_from_clause:
-            final_joins = []
-        else:
-            final_joins = cte.joins or []
+        source = self._cte_source(cte)
+        final_joins = (cte.joins or []) if cte.render_from_clause else []
         placement = cte.condition_placement
-        where = placement.where
-        having = placement.having
-        qualify = placement.qualify
-        if qualify is not None and not self.SUPPORTS_QUALIFY:
+        if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
             raise InvalidSyntaxException(
                 "Window functions are not allowed in a `having` clause for this "
                 "dialect. Project the window as a column "
                 "(`--rank() over (...) as r`) and filter on it instead."
             )
-
-        rendered_where = self.render_expr(where, cte) if where else None
-        # Generated semi-join restrictions always belong in WHERE: they probe
-        # group keys, which are available before aggregation.
-        if isinstance(cte, CTE) and cte.semi_join_filters:
-            rendered_semi = [
-                self.render_semi_join_filter(cte, semi)
-                for semi in cte.semi_join_filters
-            ]
-            rendered_where = " and ".join(
-                ([rendered_where] if rendered_where else []) + rendered_semi
-            )
+        rendered_where = self._cte_where(cte, placement.where)
+        qualify = placement.qualify
         rendered_qualify = self.render_expr(qualify, cte) if qualify else None
-        if having is not None and self.SUPPORTS_ALIAS_IN_HAVING:
-            # reference the SELECT alias rather than re-inlining the aggregate.
-            # Only valid at the top of the HAVING tree: dialects resolve
-            # aliases against the projection only at the outermost comparison
-            # operands, not inside nested functions/aggregates/case/etc. A
-            # column passed through from a parent keeps its qualified source:
-            # its bare alias is also that parent's column name, and ambiguous
-            # beside a second parent holding it. A source column of the alias's
-            # name binds before the alias, so it is used only where every
-            # column in scope is known (`_having_aliases`).
-            rendered_having: str | None = self.render_expr(
-                having,
-                cte,
-                materialized_addresses=_having_aliases(cte, select_columns),
-            )
-        else:
-            rendered_having = self.render_expr(having, cte) if having else None
-
+        rendered_having = self._cte_having(cte, placement.having, select_columns)
         group_by = self.render_cte_group_by(cte, select_concept_index)
-        spec = cte.grouping_sets if isinstance(cte, CTE) else None
-        # A group formed from no rows (a grand total, or the `()` set of a
-        # rollup/cube) is no row, not one NULL (or 0) row.
-        if _aggregates_rows(cte) and (
-            not group_by or (spec is not None and spec.has_empty_set)
-        ):
+        if _drops_empty_groups(cte, group_by):
             rendered_having = " and ".join(
                 ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
             )
@@ -3396,6 +3382,138 @@ class BaseDialect:
                 order_by=self.render_order_by(cte),
                 group_by=group_by,
             ),
+        )
+
+    def _render_union_cte(self, cte: UnionCTE, auto_sort: bool) -> CompiledCTE:
+        operator = self.SET_OPERATOR_MAP.get(cte.operator, cte.operator)
+        # A set operation pairs columns by position: as the final select,
+        # every arm projects in the union's (output) order.
+        if not auto_sort:
+            _align_union_arms(cte)
+        base_statement = f"\n{operator}\n".join(
+            [
+                self.render_cte(child, auto_sort=False).statement
+                for child in cte.internal_ctes
+            ]
+        )
+        if ordering := self.render_order_by(cte):
+            base_statement += "\nORDER BY " + ",".join(ordering)
+        return CompiledCTE(name=cte.name, statement=base_statement)
+
+    def _cte_select_columns(self, cte: CTE) -> dict[str, str]:
+        if self.UNNEST_MODE not in (
+            UnnestMode.CROSS_APPLY,
+            UnnestMode.SNOWFLAKE,
+            UnnestMode.CROSS_JOIN_UNNEST,
+            UnnestMode.PRESTO,
+        ):
+            # otherwise, assume we are unnesting directly in the select
+            return {
+                c.address: self.render_concept_sql(c, cte)
+                for c in cte.output_columns
+                if c.address not in cte.hidden_concepts
+            }
+        # for a cross apply, derivation happens in the join
+        # so we only use the alias to select
+        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
+        select_columns = {
+            c.address: self.render_concept_sql(c, cte)
+            for c in cte.output_columns
+            if c.address not in join_derived_addresses
+            and c.address not in cte.hidden_concepts
+        }
+        derived_prefix = (
+            ""
+            if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
+            else f"{UNNEST_NAME} as "
+        )
+        select_columns.update(
+            {
+                c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
+                for c in cte.join_derived_concepts
+                if c.address not in cte.hidden_concepts
+            }
+        )
+        return select_columns
+
+    def _cte_render_columns(
+        self, select_columns: dict[str, str], auto_sort: bool
+    ) -> list[str]:
+        if auto_sort:
+            render_columns = sorted(select_columns.values(), key=self.stable_key)
+        else:
+            render_columns = list(select_columns.values())
+        # a sourceless constant grouping node (e.g. `count(1) by *`) has no
+        # output columns; emit a placeholder so the CTE is valid SQL.
+        return render_columns or ["1 as __constant"]
+
+    def _cte_source(self, cte: CTE) -> str | None:
+        if not cte.render_from_clause:
+            return self._unnest_source(cte) if cte.joins else None
+        # Inlined-datasource base is rendered via the consistent
+        # source_address / base_*_override path (set by inline), the same
+        # path a non-inlined leaf datasource uses for its own FROM.
+        addr = cte.source_address
+        if isinstance(addr, Address):
+            source = self.render_address(addr, cte)
+        elif cte.quote_address:
+            source = safe_quote(addr, self.QUOTE_CHARACTER)
+        else:
+            source = addr
+        if cte.base_name != cte.base_alias:
+            source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
+        return source
+
+    def _unnest_source(self, cte: CTE) -> str | None:
+        """The FROM of a CTE with joins but no FROM clause: its unnest."""
+        if not cte.join_derived_concepts:
+            raise SyntaxError("CTE has joins but no from clause")
+        derived = cte.join_derived_concepts[0]
+        q = self.QUOTE_CHARACTER
+        if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE):
+            return (
+                f"{render_unnest(self.UNNEST_MODE, q, derived, self.render_expr, cte)}"
+            )
+        elif self.UNNEST_MODE == UnnestMode.CROSS_JOIN_UNNEST:
+            return f"{self.render_expr(derived, cte)} as {q}{UNNEST_NAME}{q}"
+        elif self.UNNEST_MODE == UnnestMode.PRESTO:
+            return f"{self.render_expr(derived, cte)} as t({q}{UNNEST_NAME}{q})"
+        # direct - eg DUCK DB - can be directly selected inline
+        elif self.UNNEST_MODE == UnnestMode.DIRECT:
+            return None
+        raise SyntaxError("CTE has joins but no from clause")
+
+    def _cte_where(self, cte: CTE, where: BoolExpr | None) -> str | None:
+        rendered_where = self.render_expr(where, cte) if where else None
+        # Generated semi-join restrictions always belong in WHERE: they probe
+        # group keys, which are available before aggregation.
+        if not cte.semi_join_filters:
+            return rendered_where
+        rendered_semi = [
+            self.render_semi_join_filter(cte, semi) for semi in cte.semi_join_filters
+        ]
+        return " and ".join(
+            ([rendered_where] if rendered_where else []) + rendered_semi
+        )
+
+    def _cte_having(
+        self, cte: CTE, having: BoolExpr | None, select_columns: dict[str, str]
+    ) -> str | None:
+        if having is None or not self.SUPPORTS_ALIAS_IN_HAVING:
+            return self.render_expr(having, cte) if having else None
+        # reference the SELECT alias rather than re-inlining the aggregate.
+        # Only valid at the top of the HAVING tree: dialects resolve
+        # aliases against the projection only at the outermost comparison
+        # operands, not inside nested functions/aggregates/case/etc. A
+        # column passed through from a parent keeps its qualified source:
+        # its bare alias is also that parent's column name, and ambiguous
+        # beside a second parent holding it. A source column of the alias's
+        # name binds before the alias, so it is used only where every
+        # column in scope is known (`_having_aliases`).
+        return self.render_expr(
+            having,
+            cte,
+            materialized_addresses=_having_aliases(cte, select_columns),
         )
 
     def render_sql_template(self, **kwargs: Any) -> str:
@@ -3562,249 +3680,113 @@ class BaseDialect:
     ) -> list[PROCESSED_STATEMENT_TYPES]:
         output: list[PROCESSED_STATEMENT_TYPES] = []
         for statement in statements:
-            if isinstance(statement, PersistStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_persist_info(statement)
-                persist = process_persist(environment, statement, hooks=hooks)
-                self.validate_partition_keys(persist)
-                output.append(persist)
-            elif isinstance(statement, ChartStatement):
-                if hooks:
-                    for hook in hooks:
-                        for layer in statement.layers:
-                            if layer.select is not None:
-                                hook.process_select_info(layer.select)
-                chart = process_chart(environment, statement, hooks=hooks)
-                output.append(chart)
-            elif isinstance(statement, CopyStatement):
-                if hooks:
-                    for hook in hooks:
-                        if isinstance(statement.select, ChartStatement):
-                            for layer in statement.select.layers:
-                                if layer.select is not None:
-                                    hook.process_select_info(layer.select)
-                        else:
-                            hook.process_select_info(statement.select)
-                copy = process_copy(environment, statement, hooks=hooks)
-                output.append(copy)
-            elif isinstance(statement, CallStatement):
-                if hooks and statement.select is not None:
-                    for hook in hooks:
-                        hook.process_select_info(statement.select)
-                output.append(process_call(environment, statement, hooks=hooks))
-            elif isinstance(statement, SelectStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_select_info(statement)
-                output.append(
-                    process_query(
-                        environment,
-                        statement,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                )
-            elif isinstance(statement, MultiSelectStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_multiselect_info(statement)
-                output.append(
-                    process_query(
-                        environment,
-                        statement,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                )
-            elif isinstance(statement, RowsetDerivationStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_rowset_info(statement)
-            elif isinstance(statement, ShowStatement):
-
-                if isinstance(
-                    statement.content,
-                    (SelectStatement, MultiSelectStatement, PersistStatement),
-                ):
-                    target = statement.content
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference
-                            ],
-                            output_values=[
-                                self.generate_queries(  # type: ignore
-                                    environment, [target], hooks=hooks
-                                )[-1]
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, ShowCategory):
-                    output.append(
-                        self.create_show_output(environment, statement.content)
-                    )
-                elif isinstance(statement.content, ValidateStatement):
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["label"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["expected"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedValidateStatement(
-                                    scope=statement.content.scope,
-                                    targets=statement.content.targets,
-                                )
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, ValidateNaturalStatement):
-                    processed_expected = process_query(
-                        environment,
-                        statement.content.expected,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["label"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["expected"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedStaticValueOutput(
-                                    values=[
-                                        {
-                                            DEFAULT_CONCEPTS["label"].address: (
-                                                statement.content.name or ""
-                                            ),
-                                            DEFAULT_CONCEPTS["query_text"].address: (
-                                                statement.content.query.question
-                                            ),
-                                            DEFAULT_CONCEPTS["expected"].address: (
-                                                self.compile_statement(
-                                                    processed_expected
-                                                )
-                                            ),
-                                        }
-                                    ]
-                                )
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, NaturalSelectStatement):
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedStaticValueOutput(
-                                    values=[
-                                        {
-                                            DEFAULT_CONCEPTS["query_text"].address: (
-                                                statement.content.question
-                                            )
-                                        }
-                                    ]
-                                )
-                            ],
-                        )
-                    )
-                else:
-                    raise NotImplementedError(type(statement.content))
-            elif isinstance(statement, RawSQLStatement):
-                output.append(ProcessedRawSQLStatement(text=statement.text))
-            elif isinstance(statement, ValidateStatement):
-                output.append(
-                    ProcessedValidateStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                    )
-                )
-            elif isinstance(statement, ValidateNaturalStatement):
-                # Compiling the expected select here IS the free tier: authored
-                # answers that fail to build error out at parse/generate time.
-                if hooks:
-                    for hook in hooks:
-                        hook.process_select_info(statement.expected)
-                output.append(
-                    ProcessedValidateNaturalStatement(
-                        question=statement.query.question,
-                        expected=process_query(
-                            environment,
-                            statement.expected,
-                            hooks=hooks,
-                            having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                            supports_full_join=self.SUPPORTS_FULL_JOIN,
-                        ),
-                        name=statement.name,
-                        repetitions=statement.repetitions,
-                        target=statement.target,
-                        comparison=statement.comparison,
-                        tags=statement.tags,
-                        timeout=statement.timeout,
-                    )
-                )
-            elif isinstance(statement, NaturalSelectStatement):
-                output.append(
-                    ProcessedNaturalSelectStatement(question=statement.question)
-                )
-            elif isinstance(statement, MockStatement):
-                output.append(
-                    ProcessedMockStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                        scale_factor=statement.scale_factor,
-                    )
-                )
-            elif isinstance(statement, CreateStatement):
-                output.extend(self._process_create(statement, environment, hooks=hooks))
-            elif isinstance(statement, PublishStatement):
-                output.append(
-                    ProcessedPublishStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                        action=statement.action,
-                    )
-                )
-            elif isinstance(
-                statement,
-                (
-                    ConceptDeclarationStatement,
-                    MergeStatementV2,
-                    ImportStatement,
-                    RowsetDerivationStatement,
-                    Datasource,
-                    FunctionDeclaration,
-                ),
-            ):
-                continue
-            else:
-                raise NotImplementedError(type(statement))
+            if hooks:
+                _announce_statement(statement, hooks)
+            output.extend(self._generate_statement(environment, statement, hooks))
         return output
+
+    def _planned_query(
+        self,
+        environment: Environment,
+        statement: SelectStatement | MultiSelectStatement,
+        hooks: list[BaseHook] | None,
+    ) -> ProcessedQuery:
+        return process_query(
+            environment,
+            statement,
+            hooks=hooks,
+            having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
+            supports_full_join=self.SUPPORTS_FULL_JOIN,
+        )
+
+    def _generate_statement(
+        self,
+        environment: Environment,
+        statement: Any,
+        hooks: list[BaseHook] | None,
+    ) -> list[PROCESSED_STATEMENT_TYPES]:
+        if isinstance(statement, PersistStatement):
+            persist = process_persist(environment, statement, hooks=hooks)
+            self.validate_partition_keys(persist)
+            return [persist]
+        elif isinstance(statement, ChartStatement):
+            return [process_chart(environment, statement, hooks=hooks)]
+        elif isinstance(statement, CopyStatement):
+            return [process_copy(environment, statement, hooks=hooks)]
+        elif isinstance(statement, CallStatement):
+            return [process_call(environment, statement, hooks=hooks)]
+        elif isinstance(statement, (SelectStatement, MultiSelectStatement)):
+            return [self._planned_query(environment, statement, hooks)]
+        elif isinstance(statement, ShowStatement):
+            return [self._show_output(environment, statement.content, hooks)]
+        elif isinstance(statement, CreateStatement):
+            return self._process_create(statement, environment, hooks=hooks)
+        elif isinstance(statement, ValidateNaturalStatement):
+            # Compiling the expected select here IS the free tier: authored
+            # answers that fail to build error out at parse/generate time.
+            return [
+                ProcessedValidateNaturalStatement(
+                    question=statement.query.question,
+                    expected=self._planned_query(
+                        environment, statement.expected, hooks
+                    ),
+                    name=statement.name,
+                    repetitions=statement.repetitions,
+                    target=statement.target,
+                    comparison=statement.comparison,
+                    tags=statement.tags,
+                    timeout=statement.timeout,
+                )
+            ]
+        elif isinstance(statement, _UNPLANNED_STATEMENTS):
+            return [_unplanned_output(statement)]
+        elif isinstance(statement, _DECLARATION_STATEMENTS):
+            return []
+        raise NotImplementedError(type(statement))
+
+    def _show_output(
+        self,
+        environment: Environment,
+        content: Any,
+        hooks: list[BaseHook] | None,
+    ) -> ProcessedShowStatement:
+        if isinstance(
+            content, (SelectStatement, MultiSelectStatement, PersistStatement)
+        ):
+            return ProcessedShowStatement(
+                output_columns=_show_columns(environment, "query_text"),
+                output_values=[
+                    self.generate_queries(  # type: ignore
+                        environment, [content], hooks=hooks
+                    )[-1]
+                ],
+            )
+        elif isinstance(content, ShowCategory):
+            return self.create_show_output(environment, content)
+        elif isinstance(content, ValidateStatement):
+            return ProcessedShowStatement(
+                output_columns=_show_columns(
+                    environment, "label", "query_text", "expected"
+                ),
+                output_values=[
+                    ProcessedValidateStatement(
+                        scope=content.scope, targets=content.targets
+                    )
+                ],
+            )
+        elif isinstance(content, ValidateNaturalStatement):
+            expected = self._planned_query(environment, content.expected, hooks)
+            return _show_values(
+                environment,
+                {
+                    "label": content.name or "",
+                    "query_text": content.query.question,
+                    "expected": self.compile_statement(expected),
+                },
+            )
+        elif isinstance(content, NaturalSelectStatement):
+            return _show_values(environment, {"query_text": content.question})
+        raise NotImplementedError(type(content))
 
     def validate_partition_keys(self, query: ProcessedQueryPersist) -> None:
         """Reject an append whose partition keys this engine cannot partition on."""
