@@ -378,7 +378,9 @@
 
     //  count(post_id) -> post_count
     _assignment: ("->") | "as"i
-    select_transform : expr (_assignment IDENTIFIER metadata?)?
+    // `conditional`, as a derivation's body, so a select item can name a full
+    // boolean predicate (`a and b as ok`) and every rendered expression reads back.
+    select_transform : conditional (_assignment IDENTIFIER metadata?)?
     
     metadata: "metadata" "(" IDENTIFIER "=" string_lit ")"
     

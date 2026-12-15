@@ -320,3 +320,41 @@ def test_distinct_is_canonical_spelling(text: str, expected: str):
     assert expected in rendered, rendered
     _, again = env.parse(rendered)
     assert Renderer().render_statement_string(again) == rendered
+
+
+BOOLEAN_ITEMS_SCRIPT = """key id int;
+property id.x int;
+datasource t (id: id, x: x) grain (id)
+query '''select * from (values (1, 3), (2, 9), (3, 4)) t(id, x)''';
+auto in_range <- (x between 1 and 5) and not (id = 3);
+with r as select id, x > 1 and x < 5 as ok;
+select
+    id,
+    (x = 3 or x = 9) and id = 1 as grouped,
+    x = 3 or x = 9 and id = 1 as ungrouped,
+    in_range,
+order by id asc;
+select r.id, r.ok order by r.id asc;
+"""
+
+
+def _format(text: str) -> str:
+    env = Environment()
+    _, statements = env.parse(text)
+    return Renderer(environment=env).render_statement_string(statements) + "\n"
+
+
+def _results(text: str) -> list[list[tuple]]:
+    from trilogy import Dialects
+
+    executor = Dialects.DUCK_DB.default_executor()
+    return [r.fetchall() for r in executor.execute_text(text) if r is not None]
+
+
+def test_boolean_select_items_format_round_trip():
+    formatted = _format(BOOLEAN_ITEMS_SCRIPT)
+    assert _format(formatted) == formatted
+    assert "((x = 3 or x = 9) and id = 1) as grouped" in formatted
+    assert "(x = 3 or x = 9 and id = 1) as ungrouped" in formatted
+    assert "(x > 1 and x < 5) as ok" in formatted
+    assert _results(formatted) == _results(BOOLEAN_ITEMS_SCRIPT)

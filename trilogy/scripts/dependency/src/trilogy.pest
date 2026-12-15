@@ -344,7 +344,15 @@ select_partial_modifier = { "~" }
 // first — or commit early and break `a + 1`; mirrors trilogy.lark).
 select_item   = { (select_hide_modifier | select_partial_modifier)? ~ select_transform }
 select_list   = { select_item ~ ("," ~ !SELECT_LIST_STOP ~ select_item)* ~ ","? }
-select_transform = { expr ~ (("->" | ^"as") ~ IDENTIFIER ~ metadata?)? }
+// A select item can name a full boolean predicate (`a and b as ok`), as a
+// derivation's body can, so every rendered condition reads back. Read as an
+// `expr` first and as a `conditional` only when `and`/`or` or a parenthesized
+// condition makes it one: a `conditional` reads each `(` as a condition
+// first, which costs nested parentheses quadratically (test_parse_cost), and
+// an expression position keeps them linear.
+select_transform = {
+    (expr ~ !(LOGICAL_AND | LOGICAL_OR) | conditional) ~ (("->" | ^"as") ~ IDENTIFIER ~ metadata?)?
+}
 
 metadata = { ^"metadata" ~ "(" ~ IDENTIFIER ~ "=" ~ string_lit ~ ")" }
 

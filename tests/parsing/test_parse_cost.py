@@ -90,7 +90,7 @@ def test_nesting_cost_is_linear(shape: str, context: str) -> None:
         for shape in QUADRATIC_SHAPES
         for context in ("derivation", "where")
     ]
-    + [("not_paren", "derivation")],
+    + [("not_paren", "derivation"), ("not_paren", "select")],
 )
 def test_paren_in_condition_cost_is_at_most_quadratic(shape: str, context: str) -> None:
     wrap = QUADRATIC_SHAPES.get(shape, NOT_PAREN)
