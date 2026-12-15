@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137 and 138 to 143 split the planner's and the optimizer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143 and 144 to 149 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -8689,6 +8689,193 @@ election, not the padded fallback.
        name. `test_script_source` moved its UNION arm order; three runs of
        the branch alone gave two orders.
      - **Oracle A/B** against `7152691`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models. 0 broken, 0 still bad, 0 SQL changed; scans, joins and CTEs
+       are identical.
+     - **Fuzzer:** 540/540.
+
+144. **Expression and concept rendering in owned steps (landed).** The first
+     seam in `dialect/base.py`. Every step that renders through the dialect
+     is a method; no dialect subclass overrides or calls any of them, and no
+     public signature changed.
+     - `render_expr` was 389 lines; it is 89, about 45 of them its parameter
+       union. The steps are `_render_membership` (with
+       `_render_concept_membership` and `_render_parameter_membership`),
+       `_render_zero_tested_comparison`, `_render_predicate`,
+       `_render_case_part`, `_render_window`, `_render_function`,
+       `_render_concept_reference`, `_render_parameter_reference`,
+       `_render_datatype` (over a new `_DATATYPE_ITEMS`) and
+       `_render_literal`, which raises the old `TypeError` for anything else.
+     - `_render_concept_sql` was 252 lines; it is 37: `_planned_rollup` and
+       `_render_planned_rollup`, `_render_from_lineage`,
+       `_render_multiselect_column`, `_render_aggregate_column`,
+       `_render_union_arm` and `_render_sourced_concept`.
+     - `render_composite_membership` was 113 lines; it is 46:
+       `_composite_set_concepts`, `_resolve_composite_operand`,
+       `_composite_from_clause` and `_composite_exists_prefix`.
+     - Three twins are one step each. The window branch of `render_expr` and
+       the window lineage of `_render_concept_sql` differed only in how OVER
+       renders, so both call `_render_window` with it rendered (it now
+       renders before ORDER BY; the only effects of that order are `used_map`
+       set adds and debug lines). The function branch and
+       `_render_concept_sql`'s last branch are `_render_function`, and an
+       inline parenthesis loop is the existing `_unwrap_parenthetical`. The
+       final `assert rval is not None` is gone: every step returns `str`.
+
+145. **A CTE's render and a statement's generation in owned steps
+     (landed).** Both in `dialect/base.py`.
+     - `render_cte` was 186 lines; it is 51. A union is
+       `_render_union_cte` (its arm alignment `_align_union_arms`). The steps
+       are `_cte_select_columns`, `_cte_render_columns` (with the constant
+       placeholder), `_cte_source` (an unnest FROM is `_unnest_source`),
+       `_cte_where` (with the semi-join filters), `_cte_having` and
+       `_drops_empty_groups`. The source, WHERE, QUALIFY, HAVING and GROUP BY
+       still render in that order.
+     - `generate_queries` was 270 lines; it is 31. Every hook call is
+       `_announce_statement` (a chart's selects are `_chart_selects`), still
+       made before its statement is planned and in the same order. One
+       statement is `_generate_statement`; the four copies of a
+       `process_query` call with the dialect's switches are
+       `_planned_query`; a statement with nothing to plan is
+       `_unplanned_output`; a SHOW is `_show_output`, its columns
+       `_show_columns` and a static row `_show_values`.
+       `RowsetDerivationStatement` was both a hooks branch and a dead member
+       of the skipped tuple; it is the latter only, with its hook in
+       `_announce_statement`.
+
+146. **The optimizer's next rules in owned steps (landed).** Seam 143's
+     convention: a step that logs or reads the rule's state is a method on
+     it, and every CTE mutation is made in the same order.
+     - `InlineDatasource.optimize` was 142 lines; it is 36. Why a parent's
+       own shape keeps it out is `_shape_blocker`, in the old order; the
+       rule's methods are `_inlineable`, `_register` (every candidate before
+       any inline) and `_inline`; a fold's mutations are `_apply_fold_plan`.
+     - `MergeIrrelevantGroupBy.optimize` was 134 lines; it is 22:
+       `_groups_alone`, `_grouped_parent` (it still sets `parent_ctes` where
+       it did), `_link_blocked`, `_child_columns_fold`,
+       `_parent_has_aggregate`, `_columns_blocked`, `_keeps_parent_grain` and
+       `_fuse_into_parent`.
+     - `UnionDimPushdown._consumer_dim_map` was 108 lines; it is 28. A
+       `_JoinedDim` is the dimension a consumer join reads, in both forms.
+       The steps are `_dim_datasource`, `_pushable_dim`, `_consumer_uses`,
+       `_strip_safe`, `_pushed_dim_concepts` and `_dim_descriptor`.
+     - `PredicatePushdown.optimize` was 94 lines; it is 39:
+       `_existence_feeders`, `_has_existence`, `_push_candidate` and
+       `_route_to_parent`. A duplicated `optimized = False` is gone.
+
+147. **The planner's 120-line tier in owned steps, part one (landed).**
+     - `region_domains._region_domain` was 127 lines; it is 50. A
+       `_RegionScope` (`_region_scope`) is one region of one label, its split
+       buckets and what it carries, and builds its `RegionDomain`. The steps
+       are `_shared_rows_domain`, `_domain_members`, `_undelivered_filters`
+       and `_null_members`.
+     - `filter.gen_filter` was 126 lines; it is 73, 33 of them its
+       docstring: `_pass_through`, a `_Collapse` (`_collapse`, over
+       `_scalar_collapse` and `_entity_collapse`, with `_entity_grain` and
+       `_reads_finer`) and `_set_grain`.
+     - `condition_injection.inject_condition_at_node` was 126 lines; it is
+       38. An `_Injection` is what one injection writes onto the node it
+       wraps. The steps are `_merge_join_type`, `_condition_merge`,
+       `_with_row_parents` and `_condition_over`.
+     - `join_resolution.reduce_concept_pairs` was 126 lines; it is 16. A
+       `_PairReduction` holds the facts a reduction reads; the passes are
+       `_fd_pruned`, `_distinct_pairs` and `_grain_restricted`.
+     - `join_resolution._raise_if_keyless_row_bearing_join` was 123 lines;
+       it is 40. Its three closures and three caches are `_JoinAxes`, a
+       memoized view over `_key_closure`; the offenders are
+       `_keyless_offenders`.
+
+148. **The planner's 120-line tier in owned steps, part two (landed).**
+     - `source_planning._local_concept_nodes_for_datasource` was 123 lines;
+       it is 32. A `_BridgeScan` is one scan and what the bridge asks of it.
+       The steps are `_passes_merge_origin`, `_renders_derived_key`,
+       `_renders_materialized_canonical` and `_scan_attaches`.
+     - `discovery_utility.check_if_group_required` was 123 lines; it is 22.
+       A `_GroupCheck` is the two grains one check compares, with its log
+       line. The tests are `_decided_by_grain`, `_decided_by_coverage` (over
+       `_target_coverage`), `_decided_by_unique_properties` and
+       `_decided_by_source_grain`, in the old order.
+     - `MergeNode._join_proofs` was 120 lines; it is 59: `_OwnProofs`
+       (`_own_proofs`), `_BranchProofs` (`_branch_proofs`) and
+       `_request_filtered`.
+     - `grain_utility.downgrade_join_for_proofs` was 120 lines; it is 64. A
+       `_ProofHarvest` is what the merge proves of the rows its FULL keeps,
+       and an `_OuterSide` (`_outer_side`) one side of the FULL. The left and
+       right forced tests were five clauses each, spelled twice; they are
+       one `_side_present`, called both ways.
+     - `group_graph._regraft_candidate` was 119 lines; it is 61, 33 of them
+       its docstring: a `_Regraft` (`_regraft`), `_sibling_kind`,
+       `_drops_paired_keys`, `_partial_spine` and `_regraft_score`.
+
+149. **The strategy builder's 100-line tier and the search entry in owned
+     steps (landed).** Side effects (node mutation, `origin` growth, the key
+     lookup's widening, history and logging) run in their old order.
+     - `_merge_parents` was 120 lines; it is 61. A `_ParentMerge` is what
+       merging one group's parents reads. The steps are `_feeds_filter_scan`,
+       `_contracted_parents` and `_merge_applied_atoms`. Its 17-argument
+       `_pre_merge_parents` call and `_region_aggregate_parents`' copy of it
+       are one `_pre_merge_group_parents`; `_region_aggregate_parents` falls
+       from 13 arguments to 6 and from 85 lines to 59.
+     - `_final_merge` was 111 lines; it is 51: `_final_merge_sides`,
+       `_final_merge_hidden`, `_final_merge_grain_of` and
+       `_final_merge_dedup`.
+     - `_fold_covered_contributors` was 108 lines; it is 69, 42 of them its
+       docstring: a `_FoldSides` (with `renders_in_full`) and
+       `_fold_stand_in`.
+     - `_resourced_root_contributor` was 107 lines; it is 51:
+       `_filter_only_root_concepts`, `_fresh_root_resource` and
+       `_wrap_root_for_merge`.
+     - `_projection_for` was 105 lines; it is 61, mostly comments. Its two
+       FD-at-grain comprehensions are `_fd_at_grain_addresses`; the bridge
+       regroup is `_bridge_projection`.
+     - `_project_planned_keys` was 105 lines; it is 28. A `_KeySources` is
+       where a parent's planned keys come from. The steps are
+       `_rendered_planned_keys`, `_planned_key_lookups`, `_lookup_merge` and
+       `_with_planned_keys`.
+     - `_apply_final_conditions` was 105 lines; it is 75, most of them its
+       12-argument signature and the `inject_condition_at_node` call. A
+       `_FinalArgs` (`_final_args`) is a FINAL contributor's filter-only
+       arguments. The steps are `_unhide_condition_reads`,
+       `_final_existence_sources`, `_final_arg_join` and
+       `_final_condition_gates`.
+     - `_carry_join_keys` was 102 lines; it is 56: `_carries_join_key` and
+       `_widen_with_carried_keys`.
+     - `_promote_final_aliases_to_grouping_contributors` was 98 lines; it is
+       23: `_promote_rename`, `_renames_only`, `_hosts_renames_of` and
+       `_promote_rename_contributor`.
+     - `concept_strategies_v4._build_from_graph_traced` was 118 lines; it is
+       67, and `_search_concepts` was 104; it is 55. The steps are
+       `_trace_request`, `_trace_front`, `_trace_strategy`,
+       `_statement_scope`, `_graph_build_info`, `_own_construct_build`,
+       `_summary_fallbacks` and `_trace_fallback`. The plan trace names a
+       record's origin by walking the stack past `_trace*` frames, so the
+       trace helpers take that prefix and the planning calls stay in
+       `_build_from_graph_traced`; the one origin path that moves is the
+       "arms stitched" record's, which gains `_own_construct_build`.
+
+     **Status.** Every design seam but seam 1 is landed or closed, and seam
+     1 stays a redesign. Across the audit's scope, functions over 100 lines
+     fall from 41 to 13; the longest is `_assemble_final_node` (121), whose
+     body is already the sequence of its steps. `dialect/base.py`'s longest
+     is `render_expr` (89, half of it its parameter union) and the
+     optimizer's `_push_having_into_group_parent` (86). The rest over 100
+     are in the planner: `create_pruned_concept_graph` and `_nullable_join`
+     (116), `_side_facts` (115), `_finer_filter_rollup_source` (110),
+     `_propagate_raw_filters_to_d1_roots` (109) and `resolve_rowset` (108).
+
+     **Gate** (seams 144 to 149, on `6f232dc`).
+     - **Corpus** (208 statements): 0 moved, on each seam and merged.
+     - **Suite** (`-n 4`): 62,316 passed on the branch and on `6f232dc`, test
+       for test. The 17 failures on each side are the same credential-bound
+       BigQuery, Snowflake and GCS tests.
+     - **SQL capture against `6f232dc`:** 225 moved keys, all noise. The
+       script-source tests embed the tree's absolute path (base and branch
+       ran from two worktrees); tpc_ds `test_queries` and the dashboard keys
+       compile the same distinct statements, a different number of times per
+       worker; the rest are the README's list. The one new name,
+       `test_fixed_value_lifecycle_laws`, orders a grain check's columns
+       unstably: `6f232dc` run twice moves 21 of its keys against itself.
+     - **Oracle A/B** against `6f232dc`: 6 families (`first`, `spellings`,
        `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
        models. 0 broken, 0 still bad, 0 SQL changed; scans, joins and CTEs
        are identical.

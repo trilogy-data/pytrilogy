@@ -1,4 +1,5 @@
 from collections import Counter
+from typing import TypeGuard
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
@@ -152,6 +153,75 @@ def _active_parent_ctes(cte: CTE) -> list[CTE | UnionCTE]:
     return active or parents
 
 
+def _groups_alone(cte: CTE | UnionCTE) -> TypeGuard[CTE]:
+    """A plain CTE that only groups: no join, no WHERE to carry."""
+    if isinstance(cte, (UnionCTE, RecursiveCTE)):
+        return False
+    return not cte.joins and not cte.condition and is_grouped_cte(cte)
+
+
+def _child_columns_fold(cte: CTE, parent: CTE) -> bool:
+    identity_aggregate_fold = _identity_group_single_use_aggregate(cte, parent)
+    return not any(
+        _is_child_ineligible(concept, cte, parent)
+        and not (identity_aggregate_fold and concept.derivation == Derivation.AGGREGATE)
+        for concept in cte.output_columns
+    )
+
+
+def _parent_has_aggregate(parent: CTE) -> bool:
+    """Whether the parent computes an aggregate, so its GROUP BY holds. A value
+    over an aggregate the parent computes (`sum(a) * sum(b)`) holds it as much
+    as the aggregate does."""
+    rollups = {c.address for c in parent.rollup_concepts}
+    return any(
+        concept.derivation == Derivation.AGGREGATE
+        or (
+            concept.derivation == Derivation.BASIC
+            and parent._has_local_aggregate(concept, rollups)
+        )
+        for concept in parent.output_columns
+    )
+
+
+def _keeps_parent_grain(cte: CTE, parent: CTE) -> bool:
+    """Whether the child's grain covers the parent's, compared via
+    equivalent_addresses so aliased keys count as equal."""
+    child_grain_addresses: set[str] = set()
+    for column in cte.output_columns:
+        if column.address in cte.grain.components:
+            child_grain_addresses.update(column.equivalent_addresses)
+    return all(
+        component in child_grain_addresses for component in parent.grain.components
+    )
+
+
+def _fuse_into_parent(
+    cte: CTE, parent: CTE, inverse_map: dict[str, list[CTE | UnionCTE]]
+) -> None:
+    # An empty source_map entry makes the renderer compute the expression
+    # from concept lineage.
+    for x in cte.output_columns:
+        append_new(parent.output_columns, x)
+        if x.address not in parent.source_map:
+            parent.source_map[x.address] = []
+
+    collapsed = _restamped_collapses(cte, parent)
+    carry_child_state(parent, cte)
+    parent.collapsed_filters = collapsed
+
+    # The child's output_columns already carry the hidden group-by keys,
+    # so the GROUP BY survives the swap.
+    cte_output_addresses = output_addresses(cte)
+    parent.output_columns = assume_unique(
+        [x for x in parent.output_columns if x.address in cte_output_addresses]
+    )
+    parent.grain = cte.grain
+    parent.hidden_concepts = parent.hidden_concepts.union(cte.hidden_concepts)
+
+    repoint_consumers(cte, parent, inverse_map)
+
+
 class MergeIrrelevantGroupBy(OptimizationRule):
     """Merge a GROUP BY CTE into its parent GROUP BY CTE when the grouping is redundant.
 
@@ -168,41 +238,55 @@ class MergeIrrelevantGroupBy(OptimizationRule):
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
     ) -> tuple[bool, MergedCTEMap | None]:
-        if isinstance(cte, (UnionCTE, RecursiveCTE)):
+        if not _groups_alone(cte) or cte.name in self.completed:
             return False, None
-        if cte.name in self.completed:
+        parent = self._grouped_parent(cte)
+        if parent is None:
             return False, None
-        if cte.joins:
+        if self._link_blocked(cte, parent, inverse_map):
             return False, None
-        if cte.condition:
+        if not _child_columns_fold(cte, parent):
             return False, None
-        if not is_grouped_cte(cte):
+        if any(c.derivation in SENSITIVE_DERIVATIONS for c in parent.output_columns):
             return False, None
-        active_parents = _active_parent_ctes(cte)
-        if len(active_parents) != 1:
+        if self._columns_blocked(cte, parent):
             return False, None
 
+        self.log(f"Merging  group-by {cte.name} into irrelevant parent {parent.name}")
+        _fuse_into_parent(cte, parent, inverse_map)
+        self.completed.add(cte.name)
+        self.completed.add(parent.name)
+        return True, {cte.name: parent.name}
+
+    def _grouped_parent(self, cte: CTE) -> CTE | None:
+        """The one grouped parent `cte` reads, narrowing its parents to it."""
+        active_parents = _active_parent_ctes(cte)
+        if len(active_parents) != 1:
+            return None
         cte.parent_ctes = assume_unique(active_parents)
         parent = active_parents[0]
         if cte.base_alias != parent.safe_identifier:
             self.debug(
                 f"CTE {cte.name} base alias {cte.base_alias} != parent {parent.safe_identifier}, skipping"
             )
-            return False, None
+            return None
         if isinstance(parent, (UnionCTE, RecursiveCTE)):
-            return False, None
+            return None
         # A limited parent is an opaque boundary (fusing the child's group into
         # it would re-aggregate below the limit); a limited child is fine, its
         # limit transfers to the merged CTE below.
         if parent.limit is not None:
-            return False, None
+            return None
         if not is_grouped_cte(parent):
-            return False, None
+            return None
+        return parent
 
+    def _link_blocked(
+        self, cte: CTE, parent: CTE, inverse_map: dict[str, list[CTE | UnionCTE]]
+    ) -> bool:
         if not is_sole_consumer(cte, parent, inverse_map):
             self.debug(f"Parent {parent.name} has multiple children, skipping")
-            return False, None
-
+            return True
         # An existence subselect must read from a CTE other than its host;
         # merging either side of an existence link makes the exists()
         # reference the CTE it renders in (or a dropped name).
@@ -211,8 +295,7 @@ class MergeIrrelevantGroupBy(OptimizationRule):
                 f"CTE {cte.name} and parent {parent.name} are linked by an "
                 "existence reference; merging would self-reference, skipping"
             )
-            return False, None
-
+            return True
         # a set column the parent also reads as a set (`x in S` beside the
         # HAVING's `S` over the kept rows) would render off that set's feeder
         if output_addresses(cte) & membership_set_addresses(parent.condition):
@@ -220,82 +303,27 @@ class MergeIrrelevantGroupBy(OptimizationRule):
                 f"CTE {cte.name} outputs a set {parent.name} reads as a membership, "
                 "skipping"
             )
-            return False, None
+            return True
+        return False
 
-        identity_aggregate_fold = _identity_group_single_use_aggregate(cte, parent)
-        for concept in cte.output_columns:
-            if _is_child_ineligible(concept, cte, parent) and not (
-                identity_aggregate_fold and concept.derivation == Derivation.AGGREGATE
-            ):
-                return False, None
-
-        parent_has_aggregate = False
-        rollups = {c.address for c in parent.rollup_concepts}
-        for concept in parent.output_columns:
-            if concept.derivation in SENSITIVE_DERIVATIONS:
-                return False, None
-            # a value over an aggregate the parent computes (`sum(a) * sum(b)`)
-            # holds its GROUP BY as much as the aggregate does
-            if concept.derivation == Derivation.AGGREGATE or (
-                concept.derivation == Derivation.BASIC
-                and parent._has_local_aggregate(concept, rollups)
-            ):
-                parent_has_aggregate = True
-
+    def _columns_blocked(self, cte: CTE, parent: CTE) -> bool:
+        parent_has_aggregate = _parent_has_aggregate(parent)
         if prune_strands_pseudonym_twin(parent, cte.output_columns):
             self.debug(
                 f"Merging {cte.name} would prune a pseudonym twin {parent.name} "
                 "renders a kept column through, skipping"
             )
-            return False, None
-
+            return True
         if _drops_planned_collapse(cte, parent):
             self.debug(
                 f"CTE {cte.name}'s grain drops a filter {parent.name} collapses, skipping"
             )
-            return False, None
-
+            return True
         if not parent_has_aggregate and _drops_dedup_measure(cte, parent):
             self.debug(
                 f"CTE {cte.name} aggregates a measure {parent.name} deduplicates on, skipping"
             )
-            return False, None
-
+            return True
         # When the parent computes aggregates its GROUP BY grain matters: the
-        # child must preserve it. Compare via equivalent_addresses so aliased
-        # keys count as equal.
-        if parent_has_aggregate:
-            child_grain_addresses: set[str] = set()
-            for column in cte.output_columns:
-                if column.address in cte.grain.components:
-                    child_grain_addresses.update(column.equivalent_addresses)
-            for component in parent.grain.components:
-                if component not in child_grain_addresses:
-                    return False, None
-
-        self.log(f"Merging  group-by {cte.name} into irrelevant parent {parent.name}")
-        # An empty source_map entry makes the renderer compute the expression
-        # from concept lineage.
-        for x in cte.output_columns:
-            append_new(parent.output_columns, x)
-            if x.address not in parent.source_map:
-                parent.source_map[x.address] = []
-
-        collapsed = _restamped_collapses(cte, parent)
-        carry_child_state(parent, cte)
-        parent.collapsed_filters = collapsed
-
-        # The child's output_columns already carry the hidden group-by keys,
-        # so the GROUP BY survives the swap.
-        cte_output_addresses = output_addresses(cte)
-        parent.output_columns = assume_unique(
-            [x for x in parent.output_columns if x.address in cte_output_addresses]
-        )
-        parent.grain = cte.grain
-        parent.hidden_concepts = parent.hidden_concepts.union(cte.hidden_concepts)
-
-        repoint_consumers(cte, parent, inverse_map)
-
-        self.completed.add(cte.name)
-        self.completed.add(parent.name)
-        return True, {cte.name: parent.name}
+        # child must preserve it.
+        return parent_has_aggregate and not _keeps_parent_grain(cte, parent)

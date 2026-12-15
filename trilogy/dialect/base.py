@@ -61,8 +61,14 @@ from trilogy.core.enums import (
 from trilogy.core.exceptions import InvalidSyntaxException, UnsupportedDialectFeature
 from trilogy.core.internal import DEFAULT_CONCEPTS
 from trilogy.core.like_patterns import ESCAPE, canonical
-from trilogy.core.models.author import ArgBinding, arg_to_datatype, get_basic_type
+from trilogy.core.models.author import (
+    ArgBinding,
+    ConceptRef,
+    arg_to_datatype,
+    get_basic_type,
+)
 from trilogy.core.models.build import (
+    BoolExpr,
     BuildAggregateWrapper,
     BuildBetween,
     BuildCaseElse,
@@ -267,6 +273,121 @@ def _aggregates_rows(cte: Any) -> bool:
     )
 
 
+def _chart_selects(chart: ChartStatement) -> list[SelectStatement]:
+    return [layer.select for layer in chart.layers if layer.select is not None]
+
+
+def _announce_statement(statement: Any, hooks: list[BaseHook]) -> None:
+    """Hand each hook the statement (or the selects in it) before it is
+    planned."""
+    if isinstance(statement, PersistStatement):
+        for hook in hooks:
+            hook.process_persist_info(statement)
+        return
+    selects: list[SelectStatement] = []
+    if isinstance(statement, ChartStatement):
+        selects = _chart_selects(statement)
+    elif isinstance(statement, CopyStatement):
+        selects = (
+            _chart_selects(statement.select)
+            if isinstance(statement.select, ChartStatement)
+            else [statement.select]
+        )
+    elif isinstance(statement, CallStatement) and statement.select is not None:
+        selects = [statement.select]
+    elif isinstance(statement, SelectStatement):
+        selects = [statement]
+    elif isinstance(statement, ValidateNaturalStatement):
+        selects = [statement.expected]
+    for hook in hooks:
+        for select in selects:
+            hook.process_select_info(select)
+        if isinstance(statement, MultiSelectStatement):
+            hook.process_multiselect_info(statement)
+        elif isinstance(statement, RowsetDerivationStatement):
+            hook.process_rowset_info(statement)
+
+
+def _unplanned_output(statement: Any) -> PROCESSED_STATEMENT_TYPES:
+    """A statement compiled as written, with nothing to plan."""
+    if isinstance(statement, RawSQLStatement):
+        return ProcessedRawSQLStatement(text=statement.text)
+    elif isinstance(statement, ValidateStatement):
+        return ProcessedValidateStatement(
+            scope=statement.scope, targets=statement.targets
+        )
+    elif isinstance(statement, NaturalSelectStatement):
+        return ProcessedNaturalSelectStatement(question=statement.question)
+    elif isinstance(statement, MockStatement):
+        return ProcessedMockStatement(
+            scope=statement.scope,
+            targets=statement.targets,
+            scale_factor=statement.scale_factor,
+        )
+    assert isinstance(statement, PublishStatement)
+    return ProcessedPublishStatement(
+        scope=statement.scope, targets=statement.targets, action=statement.action
+    )
+
+
+def _show_columns(environment: Environment, *names: str) -> list[ConceptRef]:
+    return [
+        environment.concepts[DEFAULT_CONCEPTS[name].address].reference for name in names
+    ]
+
+
+def _show_values(
+    environment: Environment, values: dict[str, str]
+) -> ProcessedShowStatement:
+    return ProcessedShowStatement(
+        output_columns=_show_columns(environment, *values),
+        output_values=[
+            ProcessedStaticValueOutput(
+                values=[
+                    {DEFAULT_CONCEPTS[name].address: v for name, v in values.items()}
+                ]
+            )
+        ],
+    )
+
+
+_UNPLANNED_STATEMENTS = (
+    RawSQLStatement,
+    ValidateStatement,
+    NaturalSelectStatement,
+    MockStatement,
+    PublishStatement,
+)
+_DECLARATION_STATEMENTS = (
+    ConceptDeclarationStatement,
+    MergeStatementV2,
+    ImportStatement,
+    RowsetDerivationStatement,
+    Datasource,
+    FunctionDeclaration,
+)
+
+
+def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
+    """A group formed from no rows (a grand total, or the `()` set of a
+    rollup/cube) is no row, not one NULL (or 0) row."""
+    spec = cte.grouping_sets
+    return _aggregates_rows(cte) and (
+        not group_by or (spec is not None and spec.has_empty_set)
+    )
+
+
+def _align_union_arms(cte: UnionCTE) -> None:
+    position = {c.address: i for i, c in enumerate(cte.output_columns)}
+    for child in cte.internal_ctes:
+        child.output_columns = assume_unique(
+            sorted(
+                child.output_columns,
+                key=lambda c: position.get(c.address, len(position)),
+            )
+        )
+
+
 def _having_aliases(cte: "CTE | UnionCTE", select_columns: dict[str, str]) -> set[str]:
     """Outputs a HAVING may reference by their SELECT alias. The dialect binds a
     FROM column of the same name first, so `having c > 3` beside a table column
@@ -445,6 +566,54 @@ def _is_build_row_tuple(x: Any) -> bool:
     return isinstance(x, BuildFunction) and x.operator == FunctionType.ROW_TUPLE
 
 
+def _composite_set_concepts(right: BuildFunction) -> list[BuildConcept]:
+    """The concepts a composite membership's set side reads, in order."""
+    resolved: list[BuildConcept] = []
+    for rc in right.arguments:
+        if isinstance(rc, BuildConcept):
+            resolved.append(rc)
+        elif isinstance(rc, BuildFunction):
+            resolved.extend(rc.concept_arguments)
+    return resolved
+
+
+def _composite_from_clause(
+    from_clauses: set[str], right: BuildFunction, resolved: list[BuildConcept]
+) -> str:
+    """The one existence source every set component resolved to."""
+    if len(from_clauses) != 1 or any(BASE_INVALID in f for f in from_clauses):
+        # name logical concepts, never source names: the raw from_clauses
+        # hold physical aliases and INVALID_REFERENCE_BUG placeholders
+        addresses = sorted({rc.address for rc in resolved})
+        raise ValueError(
+            "the right side of a tuple membership `(a, b) in (m.a, m.b)` "
+            f"must come from ONE model or rowset, but {addresses} did not "
+            "resolve to a single source in this scope. Stage the pair "
+            "through a rowset anchored on its fact first - e.g. `with "
+            "pairs as select m.a as a, m.b as b, count(m.key) as _anchor;`"
+            " then `(x, y) in (pairs.a, pairs.b)`."
+        )
+    from_clause = next(iter(from_clauses))
+    if " as " in from_clause and any(
+        not isinstance(rc, BuildConcept) for rc in right.arguments
+    ):
+        # expression operands render logical column refs, which can't be
+        # redirected onto an inlined raw-table parent's physical columns
+        raise ValueError(
+            "composite membership expression operands are not supported "
+            "against an inlined datasource; materialize the source as a CTE"
+        )
+    return from_clause
+
+
+def _composite_exists_prefix(operator: ComparisonOperator) -> str:
+    if operator == ComparisonOperator.IN:
+        return ""
+    elif operator == ComparisonOperator.NOT_IN:
+        return "not "
+    raise ValueError(f"composite membership only supports IN/NOT IN, got {operator}")
+
+
 def _constant_column(c: BuildConcept) -> bool:
     """A constant, a rowset's column of one, or a scalar over constants."""
     c = body_column(c)
@@ -488,6 +657,14 @@ SUBSELECT_ITEMS = (BuildSubselectItem,)
 COMPARISON_ITEMS = (BuildComparison,)
 CONDITIONAL_ITEMS = (BuildConditional,)
 BETWEEN_ITEMS = (BuildBetween,)
+_DATATYPE_ITEMS = (
+    DataType,
+    NumericType,
+    EnumType,
+    ValidatedType,
+    TraitDataType,
+    ArrayType,
+)
 # Membership is a property of the operator, not of the node class: any
 # comparison carrying one renders through the membership path.
 MEMBERSHIP_OPERATORS = (ComparisonOperator.IN, ComparisonOperator.NOT_IN)
@@ -1119,6 +1296,13 @@ CREATE {% if create_mode == "create_or_replace" %}OR REPLACE TABLE{% elif create
 {{ partition_clause }}
 {%- endif %};
 """.strip())
+
+
+def _planned_rollup(cte: CTE | UnionCTE, c: BuildConcept) -> BuildConcept | None:
+    """The copy of `c` this CTE planned the rollup of, when it rolls one up."""
+    if not cte.group_to_grain:
+        return None
+    return next((r for r in cte.rollup_concepts if r.address == c.address), None)
 
 
 def _reads_unfiltered_partial(cte: CTE | UnionCTE, concept: BuildConcept) -> bool:
@@ -1854,41 +2038,9 @@ class BaseDialect:
         logger.debug(
             f"{LOGGER_PREFIX} [{c.address}] Starting rendering loop on cte: {cte.name}"
         )
-        planned = (
-            next((r for r in cte.rollup_concepts if r.address == c.address), None)
-            if cte.group_to_grain
-            else None
-        )
+        planned = _planned_rollup(cte, c)
         if planned is not None:
-            # the copy this CTE planned the rollup of
-            c = planned
-            partial = (
-                cte.partial_sources.get(c.address) if isinstance(cte, CTE) else None
-            )
-            rolled = self.safe_get_cte_value(cte, partial or c, raise_invalid)
-            if not rolled:
-                rolled = INVALID_REFERENCE_STRING(
-                    f"Missing rollup source reference to {c.address}"
-                )
-            filtered = c.filtered_rollup
-            if filtered is not None and _reads_unfiltered_partial(cte, c):
-                # `agg(x ? c)` from a stored `agg(x)`: each partial counts where
-                # `c` holds on its row (`Cover.filtered_sum_exact`)
-                condition = self.render_expr(
-                    filtered[1].conditional, cte, raise_invalid=raise_invalid
-                )
-                rolled = f"CASE WHEN {condition} THEN {rolled} ELSE NULL END"
-                summed = self.FUNCTION_MAP[rollup_reaggregate(c)]([rolled], [])
-                if filtered[0][0] == FunctionType.COUNT:
-                    return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
-                return summed
-            summed = self.FUNCTION_MAP[rollup_reaggregate(c)]([rolled], [])
-            # a pre-aggregated COUNT rolled up through a join that padded it
-            # (a sparse summary table beside its dimension): the group of one
-            # padded row counts nothing, 0, as the granular path says
-            if isinstance(cte, CTE) and cte.zero_fills_count(c):
-                return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
-            return summed
+            return self._render_planned_rollup(planned, cte, raise_invalid)
         unrolled = self._ungrouped_rollup_read(c, cte, raise_invalid)
         if unrolled is not None:
             return unrolled
@@ -1900,191 +2052,9 @@ class BaseDialect:
             logger.debug(
                 f"{LOGGER_PREFIX} [{c.address}] rendering concept with lineage that is not already existing"
             )
-            if isinstance(c.lineage, WINDOW_ITEMS):
-                rendered_order_components = [
-                    self.render_ordering(
-                        self.render_expr(x.expr, cte, raise_invalid=raise_invalid),
-                        x.order,
-                    )
-                    for x in c.lineage.order_by
-                ]
-                rendered_over_components = [
-                    self.render_concept_sql(
-                        x, cte, alias=False, raise_invalid=raise_invalid
-                    )
-                    for x in c.lineage.over
-                ]
-                window_str = ",".join(rendered_over_components)
-                sort_str = ",".join(rendered_order_components)
-                rval: str | None
-                if isinstance(c.lineage, BuildNumberingWindowItem):
-                    rval = self.NUMBERING_WINDOW_FUNCTION_MAP[c.lineage.type](
-                        window_str, sort_str
-                    )
-                else:
-                    rval = self.NAVIGATION_WINDOW_FUNCTION_MAP[c.lineage.type](
-                        self.render_expr(
-                            c.lineage.content,
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                        ),
-                        window_str,
-                        sort_str,
-                        c.lineage.offset,
-                    )
-            elif isinstance(c.lineage, FILTER_ITEMS):
-                if filter_case_elided(cte, c.lineage):
-                    rval = self.render_expr(
-                        c.lineage.content, cte=cte, raise_invalid=raise_invalid
-                    )
-                else:
-                    rval = f"CASE WHEN {self.render_expr(c.lineage.where.conditional, cte=cte)} THEN {self.render_expr(c.lineage.content, cte=cte, raise_invalid=raise_invalid)} ELSE NULL END"
-            elif isinstance(c.lineage, BuildRowsetItem):
-                rval = f"{self.render_concept_sql(c.lineage.content, cte=cte, alias=False, raise_invalid=raise_invalid)}"
-            elif isinstance(c.lineage, SUBSELECT_ITEMS):
-                rval = self._render_subselect(c, cte, raise_invalid=raise_invalid)
-            elif isinstance(c.lineage, BuildMultiSelectLineage):
-                if c.address in c.lineage.calculated_derivations:
-                    assert c.lineage.derive is not None
-                    for x in c.lineage.derive.items:
-                        if x.address == c.address:
-                            rval = self.render_expr(
-                                x.expr,
-                                cte=cte,
-                                raise_invalid=raise_invalid,
-                            )
-                            break
-                else:
-                    rval = f"{self.render_concept_sql(c.lineage.find_source(c, cte), cte=cte, alias=False, raise_invalid=raise_invalid)}"
-            elif isinstance(c.lineage, SUBSELECT_COMPARISON_ITEMS):
-                # A named/projected membership (`auto flag <- a in b`) renders
-                # via render_expr so its RHS becomes an existence subquery
-                # rather than a bare (unjoinable) column reference. Parenthesize
-                # for the same precedence reason as BuildComparison below.
-                rval = f"({self.render_expr(c.lineage, cte=cte, raise_invalid=raise_invalid)})"
-            elif isinstance(c.lineage, BuildComparison):
-                # Route through render_comparison so dialect operator overrides
-                # apply (e.g. SQLite has no native ILIKE). Parenthesize: an
-                # inlined boolean comparison may itself become the operand of
-                # another comparison (e.g. `flag = true` over `flag <- x > 5`),
-                # and `x > 5 = true` is a SQL precedence error.
-                rval = f"({self.render_comparison(c.lineage.left, c.lineage.right, c.lineage.operator, cte=cte, raise_invalid=raise_invalid)})"
-            elif isinstance(c.lineage, (*CONDITIONAL_ITEMS, *BETWEEN_ITEMS)):
-                # A named boolean predicate (`auto x <- a and b`, `... between ...`)
-                # renders as its full expression; parenthesize for the same
-                # precedence reason as BuildComparison above.
-                rval = f"({self.render_expr(c.lineage, cte=cte, raise_invalid=raise_invalid)})"
-            elif isinstance(c.lineage, AGGREGATE_ITEMS):
-                c = _own_aggregate_definition(cte, c)
-                assert isinstance(c.lineage, BuildAggregateWrapper)
-                args = [self.render_expr(v, cte) for v in c.lineage.function.arguments]
-                # collapsed, the argument stands bare in its reader's expression
-                bare = [
-                    f"({arg})" if _needs_arithmetic_parentheses(v) else arg
-                    for arg, v in zip(args, c.lineage.function.arguments)
-                ]
-                operator = _aggregate_operator(cte, c, self._zero_tested_counts)
-                if cte.group_to_grain:
-                    if (
-                        _aggregate_over_collapsed_filter(cte, c.lineage)
-                        or _aggregate_over_rollup(cte, c.lineage)
-                        or _aggregates_a_constant(c.lineage.function)
-                    ):
-                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
-                    elif (
-                        isinstance(cte, CTE)
-                        and c.address in cte.at_grain_aggregates
-                        and args
-                    ):
-                        # one input row per group: that row's value
-                        values = [
-                            self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args
-                        ]
-                        rval = self.FUNCTION_GRAIN_MATCH_MAP[operator](values, [])
-                    else:
-                        rval = self.FUNCTION_MAP[operator](args, [])
-                elif _aggregate_collapse_safe(cte, c.lineage):
-                    # at (or beyond) the aggregate's grain: agg(x) == x (the
-                    # single-row collapse formula per operator).
-                    rval = f"{self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])}"
-                else:
-                    # A global (`by *`) aggregate in a keyed, non-grouping CTE:
-                    # the collapse would silently turn it into each row's own
-                    # value. Fail loudly instead.
-                    rval = INVALID_REFERENCE_STRING(
-                        f"global (by *) aggregate {c.address} rendered in CTE "
-                        f"{cte.name} at keyed grain {cte.grain}",
-                        "AGG_GRAIN_MISMATCH",
-                    )
-            elif (
-                isinstance(c.lineage, FUNCTION_ITEMS)
-                and c.lineage.operator == FunctionType.UNION
-            ):
-                local_matched = [
-                    x
-                    for x in c.lineage.arguments
-                    if isinstance(x, BuildConcept) and x.address in cte.output_columns
-                ]
-                # no arm is local here (e.g. ordering by the union output):
-                # reference the union column by name
-                if not local_matched:
-                    rval = c.safe_address
-                else:
-                    rval = self.render_expr(local_matched[0], cte)
-                    # coerce the arm to the union's derived type so the engine
-                    # cannot downgrade the column to the narrowest arm (e.g. a
-                    # float placeholder beside a numeric measure)
-                    cast_target = union_arm_cast_target(
-                        local_matched[0].datatype, c.datatype
-                    )
-                    if cast_target is not None:
-                        rval = self.FUNCTION_MAP[FunctionType.CAST](
-                            [rval, self.render_expr(cast_target, cte=cte)],
-                            [local_matched[0].datatype, cast_target],
-                        )
-            elif self._constant_binds_as_parameter(c):
-                rval = f":{c.safe_address}"
-            else:
-                args = []
-                types = []
-                for arg in c.lineage.arguments:
-                    if _needs_arithmetic_parentheses(arg, c.lineage.operator):
-                        args.append(
-                            self.render_expr(
-                                BuildParenthetical(content=cast(BuildExpr, arg)),
-                                cte=cte,
-                                raise_invalid=raise_invalid,
-                            )
-                        )
-                    else:
-                        args.append(
-                            self.render_expr(arg, cte=cte, raise_invalid=raise_invalid)
-                        )
-                    types.append(arg_to_datatype(arg))
-
-                if cte.group_to_grain and not _aggregates_a_constant(c.lineage):
-                    rval = f"{self.FUNCTION_MAP[c.lineage.operator](args, types)}"
-                else:
-
-                    rval = f"{self.FUNCTION_GRAIN_MATCH_MAP[c.lineage.operator](args, types)}"
+            rval = self._render_from_lineage(c, c.lineage, cte, raise_invalid)
         else:
-            logger.debug(
-                f"{LOGGER_PREFIX} [{c.address}] Rendering basic lookup from {cte.source_map.get(c.address,None)}"
-            )
-
-            rval = self.safe_get_cte_value(cte, c, raise_invalid)
-            if not rval:
-                # a UnionCTE has no per-source map; reference the column by name
-                if isinstance(cte, UnionCTE):
-                    rval = c.safe_address
-                else:
-                    if raise_invalid:
-                        raise ValueError(
-                            f"Invalid reference string found in query: {rval}, this should never occur. Please report this issue."
-                        )
-                    rval = INVALID_REFERENCE_STRING(
-                        f"Missing source reference to {c.address}"
-                    )
+            rval = self._render_sourced_concept(c, cte, raise_invalid)
         # A COUNT padded onto a region's rows by this merge (`cte.zero_filled`)
         # counts an empty group: 0. Otherwise, a pre-aggregated COUNT sourced
         # from a sparse materialization leaks NULL through a LEFT/FULL JOIN
@@ -2095,8 +2065,204 @@ class BaseDialect:
         # stamps the padding.
         if isinstance(cte, CTE) and cte.zero_fills_count(c):
             rval = self.FUNCTION_MAP[FunctionType.COALESCE]([rval, "0"], [])
-        assert rval is not None
         return rval
+
+    def _render_planned_rollup(
+        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
+    ) -> str:
+        """Re-aggregate the copy of `c` this CTE planned the rollup of."""
+        partial = cte.partial_sources.get(c.address) if isinstance(cte, CTE) else None
+        rolled = self.safe_get_cte_value(cte, partial or c, raise_invalid)
+        if not rolled:
+            rolled = INVALID_REFERENCE_STRING(
+                f"Missing rollup source reference to {c.address}"
+            )
+        filtered = c.filtered_rollup
+        if filtered is not None and _reads_unfiltered_partial(cte, c):
+            # `agg(x ? c)` from a stored `agg(x)`: each partial counts where
+            # `c` holds on its row (`Cover.filtered_sum_exact`)
+            condition = self.render_expr(
+                filtered[1].conditional, cte, raise_invalid=raise_invalid
+            )
+            rolled = f"CASE WHEN {condition} THEN {rolled} ELSE NULL END"
+            summed = self.FUNCTION_MAP[rollup_reaggregate(c)]([rolled], [])
+            if filtered[0][0] == FunctionType.COUNT:
+                return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
+            return summed
+        summed = self.FUNCTION_MAP[rollup_reaggregate(c)]([rolled], [])
+        # a pre-aggregated COUNT rolled up through a join that padded it
+        # (a sparse summary table beside its dimension): the group of one
+        # padded row counts nothing, 0, as the granular path says
+        if isinstance(cte, CTE) and cte.zero_fills_count(c):
+            return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
+        return summed
+
+    def _render_from_lineage(
+        self,
+        c: BuildConcept,
+        lineage: (
+            BuildFunction
+            | BuildWindowItem
+            | BuildFilterItem
+            | BuildAggregateWrapper
+            | BuildRowsetItem
+            | BuildSubselectItem
+            | BuildMultiSelectLineage
+        ),
+        cte: CTE | UnionCTE,
+        raise_invalid: bool,
+    ) -> str:
+        """`c` rendered from its lineage, in a CTE that does not source it."""
+        if isinstance(lineage, WINDOW_ITEMS):
+            over = [
+                self.render_concept_sql(
+                    x, cte, alias=False, raise_invalid=raise_invalid
+                )
+                for x in lineage.over
+            ]
+            return self._render_window(lineage, over, cte, raise_invalid, None)
+        elif isinstance(lineage, FILTER_ITEMS):
+            if filter_case_elided(cte, lineage):
+                return self.render_expr(
+                    lineage.content, cte=cte, raise_invalid=raise_invalid
+                )
+            return f"CASE WHEN {self.render_expr(lineage.where.conditional, cte=cte)} THEN {self.render_expr(lineage.content, cte=cte, raise_invalid=raise_invalid)} ELSE NULL END"
+        elif isinstance(lineage, BuildRowsetItem):
+            return self.render_concept_sql(
+                lineage.content, cte=cte, alias=False, raise_invalid=raise_invalid
+            )
+        elif isinstance(lineage, SUBSELECT_ITEMS):
+            return self._render_subselect(c, cte, raise_invalid=raise_invalid)
+        elif isinstance(lineage, BuildMultiSelectLineage):
+            return self._render_multiselect_column(c, lineage, cte, raise_invalid)
+        elif isinstance(lineage, SUBSELECT_COMPARISON_ITEMS):
+            # A named/projected membership (`auto flag <- a in b`) renders
+            # via render_expr so its RHS becomes an existence subquery
+            # rather than a bare (unjoinable) column reference. Parenthesize
+            # for the same precedence reason as BuildComparison below.
+            return (
+                f"({self.render_expr(lineage, cte=cte, raise_invalid=raise_invalid)})"
+            )
+        elif isinstance(lineage, BuildComparison):
+            # Route through render_comparison so dialect operator overrides
+            # apply (e.g. SQLite has no native ILIKE). Parenthesize: an
+            # inlined boolean comparison may itself become the operand of
+            # another comparison (e.g. `flag = true` over `flag <- x > 5`),
+            # and `x > 5 = true` is a SQL precedence error.
+            return f"({self.render_comparison(lineage.left, lineage.right, lineage.operator, cte=cte, raise_invalid=raise_invalid)})"
+        elif isinstance(lineage, (*CONDITIONAL_ITEMS, *BETWEEN_ITEMS)):
+            # A named boolean predicate (`auto x <- a and b`, `... between ...`)
+            # renders as its full expression; parenthesize for the same
+            # precedence reason as BuildComparison above.
+            return (
+                f"({self.render_expr(lineage, cte=cte, raise_invalid=raise_invalid)})"
+            )
+        elif isinstance(lineage, AGGREGATE_ITEMS):
+            return self._render_aggregate_column(_own_aggregate_definition(cte, c), cte)
+        elif (
+            isinstance(lineage, FUNCTION_ITEMS)
+            and lineage.operator == FunctionType.UNION
+        ):
+            return self._render_union_arm(c, lineage, cte)
+        elif self._constant_binds_as_parameter(c):
+            return f":{c.safe_address}"
+        return self._render_function(lineage, cte, raise_invalid, None)
+
+    def _render_multiselect_column(
+        self,
+        c: BuildConcept,
+        lineage: BuildMultiSelectLineage,
+        cte: CTE | UnionCTE,
+        raise_invalid: bool,
+    ) -> str:
+        if c.address in lineage.calculated_derivations:
+            assert lineage.derive is not None
+            derived = next(x for x in lineage.derive.items if x.address == c.address)
+            return self.render_expr(derived.expr, cte=cte, raise_invalid=raise_invalid)
+        return self.render_concept_sql(
+            lineage.find_source(c, cte),
+            cte=cte,
+            alias=False,
+            raise_invalid=raise_invalid,
+        )
+
+    def _render_aggregate_column(self, c: BuildConcept, cte: CTE | UnionCTE) -> str:
+        """An aggregate this CTE computes, from its own definition `c`."""
+        assert isinstance(c.lineage, BuildAggregateWrapper)
+        args = [self.render_expr(v, cte) for v in c.lineage.function.arguments]
+        # collapsed, the argument stands bare in its reader's expression
+        bare = [
+            f"({arg})" if _needs_arithmetic_parentheses(v) else arg
+            for arg, v in zip(args, c.lineage.function.arguments)
+        ]
+        operator = _aggregate_operator(cte, c, self._zero_tested_counts)
+        if not cte.group_to_grain:
+            if _aggregate_collapse_safe(cte, c.lineage):
+                # at (or beyond) the aggregate's grain: agg(x) == x (the
+                # single-row collapse formula per operator).
+                return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
+            # A global (`by *`) aggregate in a keyed, non-grouping CTE:
+            # the collapse would silently turn it into each row's own
+            # value. Fail loudly instead.
+            return INVALID_REFERENCE_STRING(
+                f"global (by *) aggregate {c.address} rendered in CTE "
+                f"{cte.name} at keyed grain {cte.grain}",
+                "AGG_GRAIN_MISMATCH",
+            )
+        if (
+            _aggregate_over_collapsed_filter(cte, c.lineage)
+            or _aggregate_over_rollup(cte, c.lineage)
+            or _aggregates_a_constant(c.lineage.function)
+        ):
+            return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
+        if isinstance(cte, CTE) and c.address in cte.at_grain_aggregates and args:
+            # one input row per group: that row's value
+            values = [self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args]
+            return self.FUNCTION_GRAIN_MATCH_MAP[operator](values, [])
+        return self.FUNCTION_MAP[operator](args, [])
+
+    def _render_union_arm(
+        self, c: BuildConcept, lineage: BuildFunction, cte: CTE | UnionCTE
+    ) -> str:
+        local_matched = [
+            x
+            for x in lineage.arguments
+            if isinstance(x, BuildConcept) and x.address in cte.output_columns
+        ]
+        # no arm is local here (e.g. ordering by the union output):
+        # reference the union column by name
+        if not local_matched:
+            return c.safe_address
+        arm = local_matched[0]
+        rval = self.render_expr(arm, cte)
+        # coerce the arm to the union's derived type so the engine
+        # cannot downgrade the column to the narrowest arm (e.g. a
+        # float placeholder beside a numeric measure)
+        cast_target = union_arm_cast_target(arm.datatype, c.datatype)
+        if cast_target is None:
+            return rval
+        return self.FUNCTION_MAP[FunctionType.CAST](
+            [rval, self.render_expr(cast_target, cte=cte)],
+            [arm.datatype, cast_target],
+        )
+
+    def _render_sourced_concept(
+        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
+    ) -> str:
+        logger.debug(
+            f"{LOGGER_PREFIX} [{c.address}] Rendering basic lookup from {cte.source_map.get(c.address,None)}"
+        )
+        rval = self.safe_get_cte_value(cte, c, raise_invalid)
+        if rval:
+            return rval
+        # a UnionCTE has no per-source map; reference the column by name
+        if isinstance(cte, UnionCTE):
+            return c.safe_address
+        if raise_invalid:
+            raise ValueError(
+                f"Invalid reference string found in query: {rval}, this should never occur. Please report this issue."
+            )
+        return INVALID_REFERENCE_STRING(f"Missing source reference to {c.address}")
 
     def _render_subselect(
         self,
@@ -2407,98 +2573,66 @@ class BaseDialect:
         filters NULL components out of the set explicitly. All right
         components share one existence CTE."""
         left_sql = [
-            self.render_expr(
-                a,
-                cte=cte,
-                raise_invalid=raise_invalid,
-                materialized_addresses=materialized_addresses,
-            )
+            self.render_expr(a, cte, raise_invalid, materialized_addresses)
             for a in left.arguments
         ]
-        resolved_concepts: list[BuildConcept] = []
-        for rc in right.arguments:
-            if isinstance(rc, BuildConcept):
-                resolved_concepts.append(rc)
-            elif isinstance(rc, BuildFunction):
-                resolved_concepts.extend(rc.concept_arguments)
+        resolved_concepts = _composite_set_concepts(right)
         preferred = self._common_existence_source(resolved_concepts, cte)
         from_clauses: set[str] = set()
         cols: list[str] = []
         for rc in right.arguments:
-            if isinstance(rc, BuildConcept):
-                from_clause, col_ref = self._resolve_existence_column(
-                    rc, cte, raise_invalid, preferred=preferred
-                )
-                from_clauses.add(from_clause)
-                cols.append(col_ref)
-                continue
-            # expression operand (cast/concat over sourced columns): resolve
-            # each referenced concept to pin the existence FROM, then render
-            # the expression with its column refs substituted by those
-            # resolutions (the host CTE's own source map can't see them)
-            concepts = (
-                list(rc.concept_arguments) if isinstance(rc, BuildFunction) else []
+            sources, col = self._resolve_composite_operand(
+                rc, cte, raise_invalid, preferred, materialized_addresses
             )
-            overrides: dict[str, str] = {}
-            for inner in concepts:
-                from_clause, col_ref = self._resolve_existence_column(
-                    inner, cte, raise_invalid, preferred=preferred
-                )
-                from_clauses.add(from_clause)
-                overrides[inner.address] = col_ref
-            prior = self._existence_ref_overrides
-            self._existence_ref_overrides = {**prior, **overrides}
-            try:
-                cols.append(
-                    self.render_expr(
-                        rc,
-                        cte=cte,
-                        raise_invalid=raise_invalid,
-                        materialized_addresses=materialized_addresses,
-                    )
-                )
-            finally:
-                self._existence_ref_overrides = prior
-        if len(from_clauses) != 1 or any(BASE_INVALID in f for f in from_clauses):
-            # name logical concepts, never source names: the raw from_clauses
-            # hold physical aliases and INVALID_REFERENCE_BUG placeholders
-            addresses = sorted({rc.address for rc in resolved_concepts})
-            raise ValueError(
-                "the right side of a tuple membership `(a, b) in (m.a, m.b)` "
-                f"must come from ONE model or rowset, but {addresses} did not "
-                "resolve to a single source in this scope. Stage the pair "
-                "through a rowset anchored on its fact first - e.g. `with "
-                "pairs as select m.a as a, m.b as b, count(m.key) as _anchor;`"
-                " then `(x, y) in (pairs.a, pairs.b)`."
-            )
-        from_clause = next(iter(from_clauses))
-        if " as " in from_clause and any(
-            not isinstance(rc, BuildConcept) for rc in right.arguments
-        ):
-            # expression operands render logical column refs, which can't be
-            # redirected onto an inlined raw-table parent's physical columns
-            raise ValueError(
-                "composite membership expression operands are not supported "
-                "against an inlined datasource; materialize the source as a CTE"
-            )
+            from_clauses |= sources
+            cols.append(col)
+        from_clause = _composite_from_clause(from_clauses, right, resolved_concepts)
         if len(cols) != len(left_sql):
             raise ValueError(
                 f"composite membership arity mismatch: {len(left_sql)} row "
                 f"components vs {len(cols)} set components"
             )
-        if operator == ComparisonOperator.IN:
-            prefix = ""
-        elif operator == ComparisonOperator.NOT_IN:
-            prefix = "not "
-        else:
-            raise ValueError(
-                f"composite membership only supports IN/NOT IN, got {operator}"
-            )
+        prefix = _composite_exists_prefix(operator)
         pairs = " and ".join(
             self.NULL_WRAPPER(col, lval, [Modifier.NULLABLE])
             for col, lval in zip(cols, left_sql)
         )
         return f"{prefix}exists (select 1 from {from_clause} where {pairs})"
+
+    def _resolve_composite_operand(
+        self,
+        rc: Any,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        preferred: str | None,
+        materialized_addresses: set[str] | None,
+    ) -> tuple[set[str], str]:
+        """One set component as (its existence FROM clauses, its column)."""
+        if isinstance(rc, BuildConcept):
+            from_clause, col_ref = self._resolve_existence_column(
+                rc, cte, raise_invalid, preferred=preferred
+            )
+            return {from_clause}, col_ref
+        # expression operand (cast/concat over sourced columns): resolve
+        # each referenced concept to pin the existence FROM, then render
+        # the expression with its column refs substituted by those
+        # resolutions (the host CTE's own source map can't see them)
+        concepts = list(rc.concept_arguments) if isinstance(rc, BuildFunction) else []
+        from_clauses: set[str] = set()
+        overrides: dict[str, str] = {}
+        for inner in concepts:
+            from_clause, col_ref = self._resolve_existence_column(
+                inner, cte, raise_invalid, preferred=preferred
+            )
+            from_clauses.add(from_clause)
+            overrides[inner.address] = col_ref
+        prior = self._existence_ref_overrides
+        self._existence_ref_overrides = {**prior, **overrides}
+        try:
+            col = self.render_expr(rc, cte, raise_invalid, materialized_addresses)
+        finally:
+            self._existence_ref_overrides = prior
+        return from_clauses, col
 
     def render_semi_join_filter(self, cte: CTE, semi: SemiJoinFilter) -> str:
         """A generated semi-join restriction as ``probe IN (SELECT member FROM
@@ -2704,290 +2838,353 @@ class BaseDialect:
         # inside CASE/arithmetic/non-aggregate functions, but not from inside
         # an aggregate (DuckDB resolves aggregate inputs against FROM, not the
         # projection).
+        aliases = materialized_addresses
         if isinstance(e, SUBSELECT_COMPARISON_ITEMS) or (
             isinstance(e, COMPARISON_ITEMS) and e.operator in MEMBERSHIP_OPERATORS
         ):
-            right: Any = e.right
-            while isinstance(right, BuildParenthetical):
-                right = right.content
-            if (
-                isinstance(e.left, BuildFunction)
-                and _is_build_row_tuple(e.left)
-                and _is_build_row_tuple(right)
-            ):
-                return self.render_composite_membership(
-                    e.left,
-                    right,
-                    e.operator,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                )
-            if isinstance(right, BuildConcept):
-                # An array-valued RHS (e.g. `x in split(s, ',')`) holds a list per
-                # row; comparing a scalar to an array directly is rejected by the
-                # DB. Unnest into a derived table so the identity predicate
-                # compares one scalar per element.
-                rhs_is_array = isinstance(right.datatype, ArrayType)
-                if rhs_is_array and not isinstance(e, BuildSubselectComparison):
-                    # row-scoped: the list is a column of this row
-                    return self.render_array_membership(
-                        self.render_expr(
-                            e.left,
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                            materialized_addresses=materialized_addresses,
-                        ),
-                        self.render_expr(
-                            right,
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                            materialized_addresses=materialized_addresses,
-                        ),
-                        e.operator,
-                        arg_to_datatype(e.left),
-                    )
-                from_clause, col_ref = self._resolve_existence_column(
-                    right, cte, raise_invalid
-                )
-                left_sql = self.render_expr(
-                    e.left,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                )
-                if rhs_is_array:
-                    return self.render_array_membership(
-                        left_sql,
-                        col_ref,
-                        e.operator,
-                        arg_to_datatype(e.left),
-                        from_clause=from_clause,
-                    )
-                return self._render_membership_exists(
-                    left_sql,
-                    col_ref,
-                    from_clause,
-                    e.operator,
-                    null_free=isinstance(e, BuildSubselectComparison)
-                    and e.null_free_members,
-                )
-            elif isinstance(right, BuildParamaterizedConceptReference):
-                literal = _parameterized_list_value(right)
-                if literal is not None and not self._renders_as_parameter(right):
-                    # inlined rather than bound: it is a plain value list, and the
-                    # portable `in (a, b, c)` beats unnesting an array literal
-                    return self._render_value_list_membership(
-                        e.left,
-                        literal,
-                        e.operator,
-                        cte=cte,
-                        raise_invalid=raise_invalid,
-                        materialized_addresses=materialized_addresses,
-                    )
-                if literal is not None:
-                    return self.render_array_membership(
-                        self.render_expr(
-                            e.left,
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                            materialized_addresses=materialized_addresses,
-                        ),
-                        self.render_expr(right, cte=cte, raise_invalid=raise_invalid),
-                        e.operator,
-                        arg_to_datatype(e.left),
-                    )
-                return f"{self.render_expr(e.left, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} {e.operator.value} {self.render_expr(right, cte=cte, raise_invalid=raise_invalid)}"
-            elif isinstance(right, (ListWrapper, TupleWrapper)):
-                return self._render_value_list_membership(
-                    e.left,
-                    right,
-                    e.operator,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                )
-
-            # An expression RHS over existence-sourced rowset columns
-            # (`x::string in (rs.col::string)`, or a concat of several rs cols).
-            # The bare-BuildConcept path above wraps the referenced CTE in an
-            # existence subquery; an expression RHS must do the same, else its
-            # inner column refs dangle (Binder: table not found).
-            if isinstance(right, BuildFunction):
-                exists_sql = self._render_expression_membership_exists(
-                    self.render_expr(
-                        e.left,
-                        cte=cte,
-                        raise_invalid=raise_invalid,
-                        materialized_addresses=materialized_addresses,
-                    ),
-                    right,
-                    e.operator,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                )
-                if exists_sql is not None:
-                    return exists_sql
-
-            return f"{self.render_expr(e.left, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} {e.operator.value} ({self.render_expr(right, cte=cte, raise_invalid=raise_invalid)})"
+            return self._render_membership(e, cte, raise_invalid, aliases)
         elif isinstance(e, COMPARISON_ITEMS):
-            zero_tested = zero_tested_count(e)
-            prior_tested = self._zero_tested_counts
-            if zero_tested:
-                self._zero_tested_counts = prior_tested | {zero_tested}
-            try:
-                return self.render_comparison(
-                    e.left,
-                    e.right,
-                    e.operator,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                )
-            finally:
-                self._zero_tested_counts = prior_tested
-        elif isinstance(e, CONDITIONAL_ITEMS):
-            left_rendered = self.render_expr(
-                e.left,
-                cte=cte,
-                raise_invalid=raise_invalid,
-                materialized_addresses=materialized_addresses,
-            )
-            right_rendered = self.render_expr(
-                e.right,
-                cte=cte,
-                raise_invalid=raise_invalid,
-                materialized_addresses=materialized_addresses,
-            )
-            return (
-                f"{_protect_conditional_child(e.left, e.operator, left_rendered)}"
-                f" {e.operator.value} "
-                f"{_protect_conditional_child(e.right, e.operator, right_rendered)}"
-            )
-        elif isinstance(e, BETWEEN_ITEMS):
-            return (
-                f"{self.render_expr(e.left, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} "
-                f"BETWEEN {self.render_expr(e.low, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} "
-                f"AND {self.render_expr(e.high, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)}"
-            )
+            return self._render_zero_tested_comparison(e, cte, raise_invalid, aliases)
+        elif isinstance(e, (*CONDITIONAL_ITEMS, *BETWEEN_ITEMS)):
+            return self._render_predicate(e, cte, raise_invalid, aliases)
         elif isinstance(e, WINDOW_ITEMS):
-            rendered_order_components = [
-                self.render_ordering(
-                    self.render_expr(
-                        x.expr,
-                        cte,
-                        raise_invalid=raise_invalid,
-                        materialized_addresses=materialized_addresses,
-                    ),
-                    x.order,
-                )
-                for x in e.order_by
-            ]
-            rendered_over_components = [
-                self.render_expr(
-                    x,
-                    cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                )
-                for x in e.over
-            ]
-            window_str = ",".join(rendered_over_components)
-            sort_str = ",".join(rendered_order_components)
-            if isinstance(e, BuildNumberingWindowItem):
-                return self.NUMBERING_WINDOW_FUNCTION_MAP[e.type](window_str, sort_str)
-            return self.NAVIGATION_WINDOW_FUNCTION_MAP[e.type](
-                self.render_expr(
-                    e.content,
-                    cte=cte,
-                    raise_invalid=raise_invalid,
-                    materialized_addresses=materialized_addresses,
-                ),
-                window_str,
-                sort_str,
-                e.offset,
-            )
-        elif isinstance(e, PARENTHETICAL_ITEMS):
-            # conditions need to be nested in parentheses
-            if isinstance(e.content, list):
-                return f"( {','.join([self.render_expr(x, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses) for x in e.content])} )"
-            return f"( {self.render_expr(e.content, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} )"
-        elif isinstance(e, CASE_WHEN_ITEMS):
-            return f"WHEN {self.render_expr(e.comparison, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses) } THEN {self.render_expr(e.expr, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses) }"
-        elif isinstance(e, BuildCaseSimpleWhen):
-            return f"{self.render_expr(e.value_expr, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} THEN {self.render_expr(e.expr, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)}"
-        elif isinstance(e, CASE_ELSE_ITEMS):
-            return f"ELSE {self.render_expr(e.expr, cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses) }"
+            over = [self.render_expr(x, cte, raise_invalid, aliases) for x in e.over]
+            return self._render_window(e, over, cte, raise_invalid, aliases)
+        elif isinstance(
+            e,
+            (
+                *PARENTHETICAL_ITEMS,
+                *CASE_WHEN_ITEMS,
+                BuildCaseSimpleWhen,
+                *CASE_ELSE_ITEMS,
+            ),
+        ):
+            return self._render_case_part(e, cte, raise_invalid, aliases)
         elif isinstance(e, FUNCTION_ITEMS):
-            # propagate aliases for scalar functions, drop for aggregates
-            # (DuckDB resolves aggregate inputs against FROM, not projection)
-            arg_aliases = (
-                None
-                if e.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-                else materialized_addresses
-            )
-            arguments = []
-            for arg in e.arguments:
-                if _needs_arithmetic_parentheses(arg, e.operator):
-                    arguments.append(
-                        self.render_expr(
-                            BuildParenthetical(content=cast(BuildExpr, arg)),
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                            materialized_addresses=arg_aliases,
-                        )
-                    )
-                else:
-                    arguments.append(
-                        self.render_expr(
-                            arg,
-                            cte=cte,
-                            raise_invalid=raise_invalid,
-                            materialized_addresses=arg_aliases,
-                        )
-                    )
-            # types come from the unrendered arguments; `arguments` at this
-            # point are SQL strings, which would type every argument as STRING
-            arg_types = [arg_to_datatype(x) for x in e.arguments]
-            if cte and cte.group_to_grain and not _aggregates_a_constant(e):
-                return self.FUNCTION_MAP[e.operator](arguments, arg_types)
-
-            return self.FUNCTION_GRAIN_MATCH_MAP[e.operator](arguments, arg_types)
+            return self._render_function(e, cte, raise_invalid, aliases)
         elif isinstance(e, AGGREGATE_ITEMS):
             # aggregate input columns must resolve from FROM, not the
             # projection: don't propagate alias addresses into the function
             return self.render_expr(e.function, cte, raise_invalid=raise_invalid)
         elif isinstance(e, FILTER_ITEMS):
-            return f"CASE WHEN {self.render_expr(e.where.conditional,cte=cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} THEN {self.render_expr(e.content, cte, raise_invalid=raise_invalid, materialized_addresses=materialized_addresses)} ELSE NULL END"
+            return f"CASE WHEN {self.render_expr(e.where.conditional, cte, raise_invalid, aliases)} THEN {self.render_expr(e.content, cte, raise_invalid, aliases)} ELSE NULL END"
         elif isinstance(e, BuildConcept):
-            if e.address in self._existence_ref_overrides:
-                return self._existence_ref_overrides[e.address]
-            if (
-                self._constant_binds_as_parameter(e)
-                # only bind the literal where it's first materialized; if it's
-                # already a column in a source CTE (e.g. an ORDER BY term sourced
-                # from a join), reference that column instead of re-emitting the
-                # bind param, a bare param is illegal in ORDER BY.
-                and not (cte and cte.source_map.get(e.address))
-            ):
-                return f":{e.safe_address}"
-            if (
-                materialized_addresses is not None
-                and e.address in materialized_addresses
-            ):
-                # we're at a top-level position in a HAVING on an alias-capable
-                # dialect and the SELECT already computes this expression
-                # under e.safe_address
-                return f"{self.QUOTE_CHARACTER}{e.safe_address}{self.QUOTE_CHARACTER}"
-            if cte:
-                return self.render_concept_sql(
-                    e,
-                    cte,
-                    alias=False,
-                    raise_invalid=raise_invalid,
-                )
+            return self._render_concept_reference(e, cte, raise_invalid, aliases)
+        elif isinstance(e, BuildParamaterizedConceptReference):
+            return self._render_parameter_reference(e, cte)
+        elif isinstance(e, _DATATYPE_ITEMS):
+            return self._render_datatype(e, cte)
+        return self._render_literal(e, cte, raise_invalid)
+
+    def _render_predicate(
+        self,
+        e: BuildConditional | BuildBetween,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        if isinstance(e, CONDITIONAL_ITEMS):
+            left = self.render_expr(e.left, cte, raise_invalid, aliases)
+            right = self.render_expr(e.right, cte, raise_invalid, aliases)
+            return (
+                f"{_protect_conditional_child(e.left, e.operator, left)}"
+                f" {e.operator.value} "
+                f"{_protect_conditional_child(e.right, e.operator, right)}"
+            )
+        return (
+            f"{self.render_expr(e.left, cte, raise_invalid, aliases)} "
+            f"BETWEEN {self.render_expr(e.low, cte, raise_invalid, aliases)} "
+            f"AND {self.render_expr(e.high, cte, raise_invalid, aliases)}"
+        )
+
+    def _render_case_part(
+        self,
+        e: BuildParenthetical | BuildCaseWhen | BuildCaseSimpleWhen | BuildCaseElse,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        if isinstance(e, PARENTHETICAL_ITEMS):
+            # conditions need to be nested in parentheses
+            if isinstance(e.content, list):
+                return f"( {','.join([self.render_expr(x, cte, raise_invalid, aliases) for x in e.content])} )"
+            return f"( {self.render_expr(e.content, cte, raise_invalid, aliases)} )"
+        elif isinstance(e, CASE_WHEN_ITEMS):
+            return f"WHEN {self.render_expr(e.comparison, cte, raise_invalid, aliases)} THEN {self.render_expr(e.expr, cte, raise_invalid, aliases)}"
+        elif isinstance(e, BuildCaseSimpleWhen):
+            return f"{self.render_expr(e.value_expr, cte, raise_invalid, aliases)} THEN {self.render_expr(e.expr, cte, raise_invalid, aliases)}"
+        return f"ELSE {self.render_expr(e.expr, cte, raise_invalid, aliases)}"
+
+    def _render_membership(
+        self,
+        e: BuildComparison,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        right: Any = _unwrap_parenthetical(e.right)
+        if (
+            isinstance(e.left, BuildFunction)
+            and _is_build_row_tuple(e.left)
+            and _is_build_row_tuple(right)
+        ):
+            return self.render_composite_membership(
+                e.left,
+                right,
+                e.operator,
+                cte=cte,
+                raise_invalid=raise_invalid,
+                materialized_addresses=aliases,
+            )
+        if isinstance(right, BuildConcept):
+            return self._render_concept_membership(
+                e, right, cte, raise_invalid, aliases
+            )
+        elif isinstance(right, BuildParamaterizedConceptReference):
+            return self._render_parameter_membership(
+                e, right, cte, raise_invalid, aliases
+            )
+        elif isinstance(right, (ListWrapper, TupleWrapper)):
+            return self._render_value_list_membership(
+                e.left,
+                right,
+                e.operator,
+                cte=cte,
+                raise_invalid=raise_invalid,
+                materialized_addresses=aliases,
+            )
+        # An expression RHS over existence-sourced rowset columns
+        # (`x::string in (rs.col::string)`, or a concat of several rs cols).
+        # The bare-BuildConcept path above wraps the referenced CTE in an
+        # existence subquery; an expression RHS must do the same, else its
+        # inner column refs dangle (Binder: table not found).
+        if isinstance(right, BuildFunction):
+            exists_sql = self._render_expression_membership_exists(
+                self.render_expr(e.left, cte, raise_invalid, aliases),
+                right,
+                e.operator,
+                cte=cte,
+                raise_invalid=raise_invalid,
+            )
+            if exists_sql is not None:
+                return exists_sql
+        return f"{self.render_expr(e.left, cte, raise_invalid, aliases)} {e.operator.value} ({self.render_expr(right, cte, raise_invalid)})"
+
+    def _render_concept_membership(
+        self,
+        e: BuildComparison,
+        right: BuildConcept,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        # An array-valued RHS (e.g. `x in split(s, ',')`) holds a list per
+        # row; comparing a scalar to an array directly is rejected by the
+        # DB. Unnest into a derived table so the identity predicate
+        # compares one scalar per element.
+        rhs_is_array = isinstance(right.datatype, ArrayType)
+        if rhs_is_array and not isinstance(e, BuildSubselectComparison):
+            # row-scoped: the list is a column of this row
+            return self.render_array_membership(
+                self.render_expr(e.left, cte, raise_invalid, aliases),
+                self.render_expr(right, cte, raise_invalid, aliases),
+                e.operator,
+                arg_to_datatype(e.left),
+            )
+        from_clause, col_ref = self._resolve_existence_column(right, cte, raise_invalid)
+        left_sql = self.render_expr(e.left, cte, raise_invalid, aliases)
+        if rhs_is_array:
+            return self.render_array_membership(
+                left_sql,
+                col_ref,
+                e.operator,
+                arg_to_datatype(e.left),
+                from_clause=from_clause,
+            )
+        return self._render_membership_exists(
+            left_sql,
+            col_ref,
+            from_clause,
+            e.operator,
+            null_free=isinstance(e, BuildSubselectComparison) and e.null_free_members,
+        )
+
+    def _render_parameter_membership(
+        self,
+        e: BuildComparison,
+        right: BuildParamaterizedConceptReference,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        literal = _parameterized_list_value(right)
+        if literal is not None and not self._renders_as_parameter(right):
+            # inlined rather than bound: it is a plain value list, and the
+            # portable `in (a, b, c)` beats unnesting an array literal
+            return self._render_value_list_membership(
+                e.left,
+                literal,
+                e.operator,
+                cte=cte,
+                raise_invalid=raise_invalid,
+                materialized_addresses=aliases,
+            )
+        left_sql = self.render_expr(e.left, cte, raise_invalid, aliases)
+        right_sql = self.render_expr(right, cte, raise_invalid)
+        if literal is not None:
+            return self.render_array_membership(
+                left_sql, right_sql, e.operator, arg_to_datatype(e.left)
+            )
+        return f"{left_sql} {e.operator.value} {right_sql}"
+
+    def _render_zero_tested_comparison(
+        self,
+        e: BuildComparison,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        zero_tested = zero_tested_count(e)
+        prior_tested = self._zero_tested_counts
+        if zero_tested:
+            self._zero_tested_counts = prior_tested | {zero_tested}
+        try:
+            return self.render_comparison(
+                e.left,
+                e.right,
+                e.operator,
+                cte=cte,
+                raise_invalid=raise_invalid,
+                materialized_addresses=aliases,
+            )
+        finally:
+            self._zero_tested_counts = prior_tested
+
+    def _render_window(
+        self,
+        e: BuildNumberingWindowItem | BuildNavigationWindowItem,
+        over: list[str],
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        """A window over its rendered OVER terms; a concept's lineage and an
+        inline window differ only in how those are rendered."""
+        sort_str = ",".join(
+            self.render_ordering(
+                self.render_expr(x.expr, cte, raise_invalid, aliases), x.order
+            )
+            for x in e.order_by
+        )
+        window_str = ",".join(over)
+        if isinstance(e, BuildNumberingWindowItem):
+            return self.NUMBERING_WINDOW_FUNCTION_MAP[e.type](window_str, sort_str)
+        return self.NAVIGATION_WINDOW_FUNCTION_MAP[e.type](
+            self.render_expr(e.content, cte, raise_invalid, aliases),
+            window_str,
+            sort_str,
+            e.offset,
+        )
+
+    def _render_function(
+        self,
+        e: BuildFunction,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        # propagate aliases for scalar functions, drop for aggregates
+        # (DuckDB resolves aggregate inputs against FROM, not projection)
+        arg_aliases = (
+            None if e.operator in FunctionClass.AGGREGATE_FUNCTIONS.value else aliases
+        )
+        arguments = [
+            self.render_expr(
+                (
+                    BuildParenthetical(content=cast(BuildExpr, arg))
+                    if _needs_arithmetic_parentheses(arg, e.operator)
+                    else arg
+                ),
+                cte,
+                raise_invalid,
+                arg_aliases,
+            )
+            for arg in e.arguments
+        ]
+        # types come from the unrendered arguments; `arguments` at this
+        # point are SQL strings, which would type every argument as STRING
+        arg_types = [arg_to_datatype(x) for x in e.arguments]
+        if cte and cte.group_to_grain and not _aggregates_a_constant(e):
+            return self.FUNCTION_MAP[e.operator](arguments, arg_types)
+        return self.FUNCTION_GRAIN_MATCH_MAP[e.operator](arguments, arg_types)
+
+    def _render_concept_reference(
+        self,
+        e: BuildConcept,
+        cte: CTE | UnionCTE | None,
+        raise_invalid: bool,
+        aliases: set[str] | None,
+    ) -> str:
+        if e.address in self._existence_ref_overrides:
+            return self._existence_ref_overrides[e.address]
+        if (
+            self._constant_binds_as_parameter(e)
+            # only bind the literal where it's first materialized; if it's
+            # already a column in a source CTE (e.g. an ORDER BY term sourced
+            # from a join), reference that column instead of re-emitting the
+            # bind param, a bare param is illegal in ORDER BY.
+            and not (cte and cte.source_map.get(e.address))
+        ):
+            return f":{e.safe_address}"
+        if aliases is not None and e.address in aliases:
+            # we're at a top-level position in a HAVING on an alias-capable
+            # dialect and the SELECT already computes this expression
+            # under e.safe_address
             return f"{self.QUOTE_CHARACTER}{e.safe_address}{self.QUOTE_CHARACTER}"
-        elif isinstance(e, bool):
+        if cte:
+            return self.render_concept_sql(
+                e, cte, alias=False, raise_invalid=raise_invalid
+            )
+        return f"{self.QUOTE_CHARACTER}{e.safe_address}{self.QUOTE_CHARACTER}"
+
+    def _render_parameter_reference(
+        self, e: BuildParamaterizedConceptReference, cte: CTE | UnionCTE | None
+    ) -> str:
+        if self._renders_as_parameter(e):
+            if e.concept.namespace == DEFAULT_NAMESPACE:
+                return f":{e.concept.name}"
+            return f":{e.concept.address.replace('.', '_')}"
+        elif e.concept.lineage:
+            return self.render_expr(e.concept.lineage, cte=cte)
+        return f"{self.QUOTE_CHARACTER}{e.concept.address}{self.QUOTE_CHARACTER}"
+
+    def _render_datatype(
+        self,
+        e: (
+            DataType
+            | NumericType
+            | EnumType
+            | ValidatedType
+            | TraitDataType
+            | ArrayType
+        ),
+        cte: CTE | UnionCTE | None,
+    ) -> str:
+        if isinstance(e, DataType):
+            return self.DATATYPE_MAP.get(e, e.value)
+        elif isinstance(e, NumericType):
+            name = self.NUMERIC_TYPE_NAME or self.DATATYPE_MAP[DataType.NUMERIC]
+            return f"{name}({e.precision},{e.scale})"
+        elif isinstance(e, EnumType):
+            return self.render_expr(e.data_type, cte=cte)  # type: ignore[arg-type]
+        elif isinstance(e, (ValidatedType, TraitDataType)):
+            return self.render_expr(e.type, cte=cte)  # type: ignore[arg-type]
+        return f"{self.COMPLEX_DATATYPE_MAP[DataType.ARRAY](self.render_expr(e.value_data_type, cte=cte))}"  # type: ignore[arg-type]
+
+    def _render_literal(
+        self, e: Any, cte: CTE | UnionCTE | None, raise_invalid: bool
+    ) -> str:
+        if isinstance(e, bool):
             return f"{e}"
         elif isinstance(e, str):
             return self.render_string_literal(e)
@@ -3003,13 +3200,8 @@ class BaseDialect:
             return self.render_map_literal(e, cte=cte, raise_invalid=raise_invalid)
         elif isinstance(e, ListWrapper):
             return f"{self.FUNCTION_MAP[FunctionType.ARRAY]([self.render_expr(x, cte=cte, raise_invalid=raise_invalid) for x in e], [])}"
-        elif isinstance(e, DataType):
-            return self.DATATYPE_MAP.get(e, e.value)
-        elif isinstance(e, DatePart):
+        elif isinstance(e, (DatePart, Ordering)):
             return str(e.value)
-        elif isinstance(e, NumericType):
-            name = self.NUMERIC_TYPE_NAME or self.DATATYPE_MAP[DataType.NUMERIC]
-            return f"{name}({e.precision},{e.scale})"
         elif isinstance(e, MagicConstants):
             if e == MagicConstants.NULL:
                 return "null"
@@ -3018,29 +3210,11 @@ class BaseDialect:
             return self.FUNCTION_MAP[FunctionType.DATETIME_LITERAL](e, [])
         elif isinstance(e, date):
             return self.FUNCTION_MAP[FunctionType.DATE_LITERAL](e, [])
-        elif isinstance(e, EnumType):
-            return self.render_expr(e.data_type, cte=cte)  # type: ignore[arg-type]
-        elif isinstance(e, (ValidatedType, TraitDataType)):
-            return self.render_expr(e.type, cte=cte)  # type: ignore[arg-type]
         elif isinstance(e, ArgBinding):
             return e.name
-        elif isinstance(e, Ordering):
-            return str(e.value)
-        elif isinstance(e, ArrayType):
-            return f"{self.COMPLEX_DATATYPE_MAP[DataType.ARRAY](self.render_expr(e.value_data_type, cte=cte))}"  # type: ignore[arg-type]
         elif isinstance(e, list):
             return f"{self.FUNCTION_MAP[FunctionType.ARRAY]([self.render_expr(x, cte=cte) for x in e], [])}"
-        elif isinstance(e, BuildParamaterizedConceptReference):
-            if self._renders_as_parameter(e):
-                if e.concept.namespace == DEFAULT_NAMESPACE:
-                    return f":{e.concept.name}"
-                return f":{e.concept.address.replace('.', '_')}"
-            elif e.concept.lineage:
-                return self.render_expr(e.concept.lineage, cte=cte)
-            return f"{self.QUOTE_CHARACTER}{e.concept.address}{self.QUOTE_CHARACTER}"
-
-        else:
-            raise TypeError(f"Unable to render type {type(e)} {e}")
+        raise TypeError(f"Unable to render type {type(e)} {e}")
 
     def _render_grouping_concept(
         self,
@@ -3213,166 +3387,31 @@ class BaseDialect:
 
     def render_cte(self, cte: CTE | UnionCTE, auto_sort: bool = True) -> CompiledCTE:
         if isinstance(cte, UnionCTE):
-            operator = self.SET_OPERATOR_MAP.get(cte.operator, cte.operator)
-            # A set operation pairs columns by position: as the final select,
-            # every arm projects in the union's (output) order.
-            if not auto_sort:
-                position = {c.address: i for i, c in enumerate(cte.output_columns)}
-                for child in cte.internal_ctes:
-                    child.output_columns = assume_unique(
-                        sorted(
-                            child.output_columns,
-                            key=lambda c: position.get(c.address, len(position)),
-                        )
-                    )
-            base_statement = f"\n{operator}\n".join(
-                [
-                    self.render_cte(child, auto_sort=False).statement
-                    for child in cte.internal_ctes
-                ]
-            )
-            if ordering := self.render_order_by(cte):
-                base_statement += "\nORDER BY " + ",".join(ordering)
-            return CompiledCTE(name=cte.name, statement=base_statement)
+            return self._render_union_cte(cte, auto_sort)
         elif isinstance(cte, RecursiveCTE):
             base_statement = "\nUNION ALL\n".join(
                 [self.render_cte(child, False).statement for child in cte.internal_ctes]
             )
             return CompiledCTE(name=cte.name, statement=base_statement)
-        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
-        if self.UNNEST_MODE in (
-            UnnestMode.CROSS_APPLY,
-            UnnestMode.SNOWFLAKE,
-            UnnestMode.CROSS_JOIN_UNNEST,
-            UnnestMode.PRESTO,
-        ):
-            # for a cross apply, derivation happens in the join
-            # so we only use the alias to select
-            select_columns = {
-                c.address: self.render_concept_sql(c, cte)
-                for c in cte.output_columns
-                if c.address not in join_derived_addresses
-                and c.address not in cte.hidden_concepts
-            }
-            derived_prefix = (
-                ""
-                if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
-                else f"{UNNEST_NAME} as "
-            )
-            select_columns.update(
-                {
-                    c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
-                    for c in cte.join_derived_concepts
-                    if c.address not in cte.hidden_concepts
-                }
-            )
-        else:
-            # otherwse, assume we are unnesting directly in the select
-            select_columns = {
-                c.address: self.render_concept_sql(c, cte)
-                for c in cte.output_columns
-                if c.address not in cte.hidden_concepts
-            }
-        if auto_sort:
-            render_columns = sorted(select_columns.values(), key=self.stable_key)
-        else:
-            render_columns = list(select_columns.values())
-        if not render_columns:
-            # a sourceless constant grouping node (e.g. `count(1) by *`) has no
-            # output columns; emit a placeholder so the CTE is valid SQL.
-            render_columns = ["1 as __constant"]
+        select_columns = self._cte_select_columns(cte)
+        render_columns = self._cte_render_columns(select_columns, auto_sort)
         lookups = {v: i for i, v in enumerate(render_columns)}
         select_concept_index = {k: lookups[v] + 1 for k, v in select_columns.items()}
-        source: str | None = cte.base_name
-        if not cte.render_from_clause:
-            if len(cte.joins) > 0:
-                if cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.CROSS_APPLY,
-                    UnnestMode.SNOWFLAKE,
-                ):
-                    source = f"{render_unnest(self.UNNEST_MODE, self.QUOTE_CHARACTER, cte.join_derived_concepts[0], self.render_expr, cte)}"
-                elif cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.CROSS_JOIN_UNNEST,
-                ):
-                    source = f"{self.render_expr(cte.join_derived_concepts[0], cte)} as {self.QUOTE_CHARACTER}{UNNEST_NAME}{self.QUOTE_CHARACTER}"
-                elif cte.join_derived_concepts and self.UNNEST_MODE in (
-                    UnnestMode.PRESTO,
-                ):
-                    source = f"{self.render_expr(cte.join_derived_concepts[0], cte)} as t({self.QUOTE_CHARACTER}{UNNEST_NAME}{self.QUOTE_CHARACTER})"
-                # direct - eg DUCK DB - can be directly selected inline
-                elif (
-                    cte.join_derived_concepts and self.UNNEST_MODE == UnnestMode.DIRECT
-                ):
-                    source = None
-                else:
-                    raise SyntaxError("CTE has joins but no from clause")
-            else:
-                source = None
-        else:
-            # Inlined-datasource base is rendered via the consistent
-            # source_address / base_*_override path (set by inline), the same
-            # path a non-inlined leaf datasource uses for its own FROM.
-            addr = cte.source_address
-            if isinstance(addr, Address):
-                source = self.render_address(addr, cte)
-            elif cte.quote_address:
-                source = safe_quote(addr, self.QUOTE_CHARACTER)
-            else:
-                source = addr
-            if cte.base_name != cte.base_alias:
-                source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
-        if not cte.render_from_clause:
-            final_joins = []
-        else:
-            final_joins = cte.joins or []
+        source = self._cte_source(cte)
+        final_joins = (cte.joins or []) if cte.render_from_clause else []
         placement = cte.condition_placement
-        where = placement.where
-        having = placement.having
-        qualify = placement.qualify
-        if qualify is not None and not self.SUPPORTS_QUALIFY:
+        if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
             raise InvalidSyntaxException(
                 "Window functions are not allowed in a `having` clause for this "
                 "dialect. Project the window as a column "
                 "(`--rank() over (...) as r`) and filter on it instead."
             )
-
-        rendered_where = self.render_expr(where, cte) if where else None
-        # Generated semi-join restrictions always belong in WHERE: they probe
-        # group keys, which are available before aggregation.
-        if isinstance(cte, CTE) and cte.semi_join_filters:
-            rendered_semi = [
-                self.render_semi_join_filter(cte, semi)
-                for semi in cte.semi_join_filters
-            ]
-            rendered_where = " and ".join(
-                ([rendered_where] if rendered_where else []) + rendered_semi
-            )
+        rendered_where = self._cte_where(cte, placement.where)
+        qualify = placement.qualify
         rendered_qualify = self.render_expr(qualify, cte) if qualify else None
-        if having is not None and self.SUPPORTS_ALIAS_IN_HAVING:
-            # reference the SELECT alias rather than re-inlining the aggregate.
-            # Only valid at the top of the HAVING tree: dialects resolve
-            # aliases against the projection only at the outermost comparison
-            # operands, not inside nested functions/aggregates/case/etc. A
-            # column passed through from a parent keeps its qualified source:
-            # its bare alias is also that parent's column name, and ambiguous
-            # beside a second parent holding it. A source column of the alias's
-            # name binds before the alias, so it is used only where every
-            # column in scope is known (`_having_aliases`).
-            rendered_having: str | None = self.render_expr(
-                having,
-                cte,
-                materialized_addresses=_having_aliases(cte, select_columns),
-            )
-        else:
-            rendered_having = self.render_expr(having, cte) if having else None
-
+        rendered_having = self._cte_having(cte, placement.having, select_columns)
         group_by = self.render_cte_group_by(cte, select_concept_index)
-        spec = cte.grouping_sets if isinstance(cte, CTE) else None
-        # A group formed from no rows (a grand total, or the `()` set of a
-        # rollup/cube) is no row, not one NULL (or 0) row.
-        if _aggregates_rows(cte) and (
-            not group_by or (spec is not None and spec.has_empty_set)
-        ):
+        if _drops_empty_groups(cte, group_by):
             rendered_having = " and ".join(
                 ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
             )
@@ -3396,6 +3435,138 @@ class BaseDialect:
                 order_by=self.render_order_by(cte),
                 group_by=group_by,
             ),
+        )
+
+    def _render_union_cte(self, cte: UnionCTE, auto_sort: bool) -> CompiledCTE:
+        operator = self.SET_OPERATOR_MAP.get(cte.operator, cte.operator)
+        # A set operation pairs columns by position: as the final select,
+        # every arm projects in the union's (output) order.
+        if not auto_sort:
+            _align_union_arms(cte)
+        base_statement = f"\n{operator}\n".join(
+            [
+                self.render_cte(child, auto_sort=False).statement
+                for child in cte.internal_ctes
+            ]
+        )
+        if ordering := self.render_order_by(cte):
+            base_statement += "\nORDER BY " + ",".join(ordering)
+        return CompiledCTE(name=cte.name, statement=base_statement)
+
+    def _cte_select_columns(self, cte: CTE) -> dict[str, str]:
+        if self.UNNEST_MODE not in (
+            UnnestMode.CROSS_APPLY,
+            UnnestMode.SNOWFLAKE,
+            UnnestMode.CROSS_JOIN_UNNEST,
+            UnnestMode.PRESTO,
+        ):
+            # otherwise, assume we are unnesting directly in the select
+            return {
+                c.address: self.render_concept_sql(c, cte)
+                for c in cte.output_columns
+                if c.address not in cte.hidden_concepts
+            }
+        # for a cross apply, derivation happens in the join
+        # so we only use the alias to select
+        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
+        select_columns = {
+            c.address: self.render_concept_sql(c, cte)
+            for c in cte.output_columns
+            if c.address not in join_derived_addresses
+            and c.address not in cte.hidden_concepts
+        }
+        derived_prefix = (
+            ""
+            if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
+            else f"{UNNEST_NAME} as "
+        )
+        select_columns.update(
+            {
+                c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
+                for c in cte.join_derived_concepts
+                if c.address not in cte.hidden_concepts
+            }
+        )
+        return select_columns
+
+    def _cte_render_columns(
+        self, select_columns: dict[str, str], auto_sort: bool
+    ) -> list[str]:
+        if auto_sort:
+            render_columns = sorted(select_columns.values(), key=self.stable_key)
+        else:
+            render_columns = list(select_columns.values())
+        # a sourceless constant grouping node (e.g. `count(1) by *`) has no
+        # output columns; emit a placeholder so the CTE is valid SQL.
+        return render_columns or ["1 as __constant"]
+
+    def _cte_source(self, cte: CTE) -> str | None:
+        if not cte.render_from_clause:
+            return self._unnest_source(cte) if cte.joins else None
+        # Inlined-datasource base is rendered via the consistent
+        # source_address / base_*_override path (set by inline), the same
+        # path a non-inlined leaf datasource uses for its own FROM.
+        addr = cte.source_address
+        if isinstance(addr, Address):
+            source = self.render_address(addr, cte)
+        elif cte.quote_address:
+            source = safe_quote(addr, self.QUOTE_CHARACTER)
+        else:
+            source = addr
+        if cte.base_name != cte.base_alias:
+            source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
+        return source
+
+    def _unnest_source(self, cte: CTE) -> str | None:
+        """The FROM of a CTE with joins but no FROM clause: its unnest."""
+        if not cte.join_derived_concepts:
+            raise SyntaxError("CTE has joins but no from clause")
+        derived = cte.join_derived_concepts[0]
+        q = self.QUOTE_CHARACTER
+        if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE):
+            return (
+                f"{render_unnest(self.UNNEST_MODE, q, derived, self.render_expr, cte)}"
+            )
+        elif self.UNNEST_MODE == UnnestMode.CROSS_JOIN_UNNEST:
+            return f"{self.render_expr(derived, cte)} as {q}{UNNEST_NAME}{q}"
+        elif self.UNNEST_MODE == UnnestMode.PRESTO:
+            return f"{self.render_expr(derived, cte)} as t({q}{UNNEST_NAME}{q})"
+        # direct - eg DUCK DB - can be directly selected inline
+        elif self.UNNEST_MODE == UnnestMode.DIRECT:
+            return None
+        raise SyntaxError("CTE has joins but no from clause")
+
+    def _cte_where(self, cte: CTE, where: BoolExpr | None) -> str | None:
+        rendered_where = self.render_expr(where, cte) if where else None
+        # Generated semi-join restrictions always belong in WHERE: they probe
+        # group keys, which are available before aggregation.
+        if not cte.semi_join_filters:
+            return rendered_where
+        rendered_semi = [
+            self.render_semi_join_filter(cte, semi) for semi in cte.semi_join_filters
+        ]
+        return " and ".join(
+            ([rendered_where] if rendered_where else []) + rendered_semi
+        )
+
+    def _cte_having(
+        self, cte: CTE, having: BoolExpr | None, select_columns: dict[str, str]
+    ) -> str | None:
+        if having is None or not self.SUPPORTS_ALIAS_IN_HAVING:
+            return self.render_expr(having, cte) if having else None
+        # reference the SELECT alias rather than re-inlining the aggregate.
+        # Only valid at the top of the HAVING tree: dialects resolve
+        # aliases against the projection only at the outermost comparison
+        # operands, not inside nested functions/aggregates/case/etc. A
+        # column passed through from a parent keeps its qualified source:
+        # its bare alias is also that parent's column name, and ambiguous
+        # beside a second parent holding it. A source column of the alias's
+        # name binds before the alias, so it is used only where every
+        # column in scope is known (`_having_aliases`).
+        return self.render_expr(
+            having,
+            cte,
+            materialized_addresses=_having_aliases(cte, select_columns),
         )
 
     def render_sql_template(self, **kwargs: Any) -> str:
@@ -3562,249 +3733,113 @@ class BaseDialect:
     ) -> list[PROCESSED_STATEMENT_TYPES]:
         output: list[PROCESSED_STATEMENT_TYPES] = []
         for statement in statements:
-            if isinstance(statement, PersistStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_persist_info(statement)
-                persist = process_persist(environment, statement, hooks=hooks)
-                self.validate_partition_keys(persist)
-                output.append(persist)
-            elif isinstance(statement, ChartStatement):
-                if hooks:
-                    for hook in hooks:
-                        for layer in statement.layers:
-                            if layer.select is not None:
-                                hook.process_select_info(layer.select)
-                chart = process_chart(environment, statement, hooks=hooks)
-                output.append(chart)
-            elif isinstance(statement, CopyStatement):
-                if hooks:
-                    for hook in hooks:
-                        if isinstance(statement.select, ChartStatement):
-                            for layer in statement.select.layers:
-                                if layer.select is not None:
-                                    hook.process_select_info(layer.select)
-                        else:
-                            hook.process_select_info(statement.select)
-                copy = process_copy(environment, statement, hooks=hooks)
-                output.append(copy)
-            elif isinstance(statement, CallStatement):
-                if hooks and statement.select is not None:
-                    for hook in hooks:
-                        hook.process_select_info(statement.select)
-                output.append(process_call(environment, statement, hooks=hooks))
-            elif isinstance(statement, SelectStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_select_info(statement)
-                output.append(
-                    process_query(
-                        environment,
-                        statement,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                )
-            elif isinstance(statement, MultiSelectStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_multiselect_info(statement)
-                output.append(
-                    process_query(
-                        environment,
-                        statement,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                )
-            elif isinstance(statement, RowsetDerivationStatement):
-                if hooks:
-                    for hook in hooks:
-                        hook.process_rowset_info(statement)
-            elif isinstance(statement, ShowStatement):
-
-                if isinstance(
-                    statement.content,
-                    (SelectStatement, MultiSelectStatement, PersistStatement),
-                ):
-                    target = statement.content
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference
-                            ],
-                            output_values=[
-                                self.generate_queries(  # type: ignore
-                                    environment, [target], hooks=hooks
-                                )[-1]
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, ShowCategory):
-                    output.append(
-                        self.create_show_output(environment, statement.content)
-                    )
-                elif isinstance(statement.content, ValidateStatement):
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["label"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["expected"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedValidateStatement(
-                                    scope=statement.content.scope,
-                                    targets=statement.content.targets,
-                                )
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, ValidateNaturalStatement):
-                    processed_expected = process_query(
-                        environment,
-                        statement.content.expected,
-                        hooks=hooks,
-                        having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                        supports_full_join=self.SUPPORTS_FULL_JOIN,
-                    )
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["label"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["expected"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedStaticValueOutput(
-                                    values=[
-                                        {
-                                            DEFAULT_CONCEPTS["label"].address: (
-                                                statement.content.name or ""
-                                            ),
-                                            DEFAULT_CONCEPTS["query_text"].address: (
-                                                statement.content.query.question
-                                            ),
-                                            DEFAULT_CONCEPTS["expected"].address: (
-                                                self.compile_statement(
-                                                    processed_expected
-                                                )
-                                            ),
-                                        }
-                                    ]
-                                )
-                            ],
-                        )
-                    )
-                elif isinstance(statement.content, NaturalSelectStatement):
-                    output.append(
-                        ProcessedShowStatement(
-                            output_columns=[
-                                environment.concepts[
-                                    DEFAULT_CONCEPTS["query_text"].address
-                                ].reference,
-                            ],
-                            output_values=[
-                                ProcessedStaticValueOutput(
-                                    values=[
-                                        {
-                                            DEFAULT_CONCEPTS["query_text"].address: (
-                                                statement.content.question
-                                            )
-                                        }
-                                    ]
-                                )
-                            ],
-                        )
-                    )
-                else:
-                    raise NotImplementedError(type(statement.content))
-            elif isinstance(statement, RawSQLStatement):
-                output.append(ProcessedRawSQLStatement(text=statement.text))
-            elif isinstance(statement, ValidateStatement):
-                output.append(
-                    ProcessedValidateStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                    )
-                )
-            elif isinstance(statement, ValidateNaturalStatement):
-                # Compiling the expected select here IS the free tier: authored
-                # answers that fail to build error out at parse/generate time.
-                if hooks:
-                    for hook in hooks:
-                        hook.process_select_info(statement.expected)
-                output.append(
-                    ProcessedValidateNaturalStatement(
-                        question=statement.query.question,
-                        expected=process_query(
-                            environment,
-                            statement.expected,
-                            hooks=hooks,
-                            having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
-                            supports_full_join=self.SUPPORTS_FULL_JOIN,
-                        ),
-                        name=statement.name,
-                        repetitions=statement.repetitions,
-                        target=statement.target,
-                        comparison=statement.comparison,
-                        tags=statement.tags,
-                        timeout=statement.timeout,
-                    )
-                )
-            elif isinstance(statement, NaturalSelectStatement):
-                output.append(
-                    ProcessedNaturalSelectStatement(question=statement.question)
-                )
-            elif isinstance(statement, MockStatement):
-                output.append(
-                    ProcessedMockStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                        scale_factor=statement.scale_factor,
-                    )
-                )
-            elif isinstance(statement, CreateStatement):
-                output.extend(self._process_create(statement, environment, hooks=hooks))
-            elif isinstance(statement, PublishStatement):
-                output.append(
-                    ProcessedPublishStatement(
-                        scope=statement.scope,
-                        targets=statement.targets,
-                        action=statement.action,
-                    )
-                )
-            elif isinstance(
-                statement,
-                (
-                    ConceptDeclarationStatement,
-                    MergeStatementV2,
-                    ImportStatement,
-                    RowsetDerivationStatement,
-                    Datasource,
-                    FunctionDeclaration,
-                ),
-            ):
-                continue
-            else:
-                raise NotImplementedError(type(statement))
+            if hooks:
+                _announce_statement(statement, hooks)
+            output.extend(self._generate_statement(environment, statement, hooks))
         return output
+
+    def _planned_query(
+        self,
+        environment: Environment,
+        statement: SelectStatement | MultiSelectStatement,
+        hooks: list[BaseHook] | None,
+    ) -> ProcessedQuery:
+        return process_query(
+            environment,
+            statement,
+            hooks=hooks,
+            having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
+            supports_full_join=self.SUPPORTS_FULL_JOIN,
+        )
+
+    def _generate_statement(
+        self,
+        environment: Environment,
+        statement: Any,
+        hooks: list[BaseHook] | None,
+    ) -> list[PROCESSED_STATEMENT_TYPES]:
+        if isinstance(statement, PersistStatement):
+            persist = process_persist(environment, statement, hooks=hooks)
+            self.validate_partition_keys(persist)
+            return [persist]
+        elif isinstance(statement, ChartStatement):
+            return [process_chart(environment, statement, hooks=hooks)]
+        elif isinstance(statement, CopyStatement):
+            return [process_copy(environment, statement, hooks=hooks)]
+        elif isinstance(statement, CallStatement):
+            return [process_call(environment, statement, hooks=hooks)]
+        elif isinstance(statement, (SelectStatement, MultiSelectStatement)):
+            return [self._planned_query(environment, statement, hooks)]
+        elif isinstance(statement, ShowStatement):
+            return [self._show_output(environment, statement.content, hooks)]
+        elif isinstance(statement, CreateStatement):
+            return self._process_create(statement, environment, hooks=hooks)
+        elif isinstance(statement, ValidateNaturalStatement):
+            # Compiling the expected select here IS the free tier: authored
+            # answers that fail to build error out at parse/generate time.
+            return [
+                ProcessedValidateNaturalStatement(
+                    question=statement.query.question,
+                    expected=self._planned_query(
+                        environment, statement.expected, hooks
+                    ),
+                    name=statement.name,
+                    repetitions=statement.repetitions,
+                    target=statement.target,
+                    comparison=statement.comparison,
+                    tags=statement.tags,
+                    timeout=statement.timeout,
+                )
+            ]
+        elif isinstance(statement, _UNPLANNED_STATEMENTS):
+            return [_unplanned_output(statement)]
+        elif isinstance(statement, _DECLARATION_STATEMENTS):
+            return []
+        raise NotImplementedError(type(statement))
+
+    def _show_output(
+        self,
+        environment: Environment,
+        content: Any,
+        hooks: list[BaseHook] | None,
+    ) -> ProcessedShowStatement:
+        if isinstance(
+            content, (SelectStatement, MultiSelectStatement, PersistStatement)
+        ):
+            return ProcessedShowStatement(
+                output_columns=_show_columns(environment, "query_text"),
+                output_values=[
+                    self.generate_queries(  # type: ignore
+                        environment, [content], hooks=hooks
+                    )[-1]
+                ],
+            )
+        elif isinstance(content, ShowCategory):
+            return self.create_show_output(environment, content)
+        elif isinstance(content, ValidateStatement):
+            return ProcessedShowStatement(
+                output_columns=_show_columns(
+                    environment, "label", "query_text", "expected"
+                ),
+                output_values=[
+                    ProcessedValidateStatement(
+                        scope=content.scope, targets=content.targets
+                    )
+                ],
+            )
+        elif isinstance(content, ValidateNaturalStatement):
+            expected = self._planned_query(environment, content.expected, hooks)
+            return _show_values(
+                environment,
+                {
+                    "label": content.name or "",
+                    "query_text": content.query.question,
+                    "expected": self.compile_statement(expected),
+                },
+            )
+        elif isinstance(content, NaturalSelectStatement):
+            return _show_values(environment, {"query_text": content.question})
+        raise NotImplementedError(type(content))
 
     def validate_partition_keys(self, query: ProcessedQueryPersist) -> None:
         """Reject an append whose partition keys this engine cannot partition on."""
