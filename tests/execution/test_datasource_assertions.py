@@ -708,3 +708,24 @@ def test_self_scope_keeps_the_conjuncts_the_columns_answer(
     )
     found = env.datasources["published"].self_scope(env.concepts.get)
     assert (Renderer().to_string(found) if found else None) == kept
+
+
+def test_a_conjunction_with_prior_is_checked_as_one_condition(tmp_path: Path) -> None:
+    executor = Dialects.DUCK_DB.default_executor(environment=Environment())
+    executor.execute_raw_sql(
+        "CREATE TABLE raw AS SELECT i AS id, 'A' AS source FROM range(10) t(i)"
+    )
+    executor.parse_text(
+        HEADER
+        + "root datasource raw (id: id, source: source) grain (id) address raw;\n"
+        + "datasource built (id: id, source: source) grain (id) address built\n"
+        + "assert count(id) >= prior(count(id)) and count(id) < 15;"
+    )
+    built = executor.environment.datasources["built"]
+    executor.update_datasource(built)
+    executor.update_datasource(built)
+
+    executor.execute_raw_sql("INSERT INTO raw SELECT i, 'A' FROM range(10, 20) t(i)")
+    with pytest.raises(DatasourceAssertionError) as info:
+        executor.update_datasource(built)
+    assert "count(id) = 20, prior(count(id)) = 10" in str(info.value)

@@ -90,6 +90,8 @@ ARBITRARY_INPUTS = (
     | ListWrapper
     | MapWrapper
     | Comparison
+    | Conditional
+    | Between
     | int
     | float
     | str
