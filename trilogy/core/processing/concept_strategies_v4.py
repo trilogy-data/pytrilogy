@@ -96,8 +96,10 @@ from trilogy.core.processing.v4_helper import (
     build_group_graph,
     build_strategy_node,
 )
-from trilogy.core.processing.v4_helper.concept_graph import (
+from trilogy.core.processing.v4_helper.concept_graph_grains import (
     derived_key,
+)
+from trilogy.core.processing.v4_helper.concept_graph_walk import (
     upstream_concepts,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap

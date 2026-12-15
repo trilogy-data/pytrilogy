@@ -69,10 +69,10 @@ from trilogy.core.processing.nodes.base_node import (
 )
 from trilogy.utility import unique
 
-from .concept_graph import (
+from .concept_graph_base import _statement_scoped_relation_members
+from .concept_graph_grains import (
     _function_of,
     _relation_mates,
-    _statement_scoped_relation_members,
 )
 from .constants import (
     AGGREGATING_DERIVATIONS,

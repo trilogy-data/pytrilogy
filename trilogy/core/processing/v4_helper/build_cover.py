@@ -28,10 +28,8 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines_all,
 )
 
-from .concept_graph import (
-    renamed_coalescing_relation,
-    through_renames,
-)
+from .concept_graph_base import through_renames
+from .concept_graph_walk import renamed_coalescing_relation
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,

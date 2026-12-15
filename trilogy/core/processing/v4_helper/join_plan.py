@@ -30,10 +30,8 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 
-from .concept_graph import (
-    _memberships,
-    _statement_scoped_relation_members,
-)
+from .concept_graph import _memberships
+from .concept_graph_base import _statement_scoped_relation_members
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .models import GroupAttrs, InputChannel, pairing_keys
 

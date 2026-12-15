@@ -49,7 +49,9 @@ from trilogy.core.processing.v4_helper import (
     group_merge,
 )
 from trilogy.core.processing.v4_helper.build_cover import _merge_sides
-from trilogy.core.processing.v4_helper.concept_graph import node_id
+from trilogy.core.processing.v4_helper.concept_graph_base import (
+    node_id,
+)
 from trilogy.core.processing.v4_helper.constants import (
     FINAL_NODE_ID,
     DepthLabel,

@@ -22,7 +22,8 @@ bottom of it reads build models:
     source_planning     : turns the chosen sources into StrategyNodes
 """
 
-from .concept_graph import build_concept_graph, classify_depth
+from .concept_graph import build_concept_graph
+from .concept_graph_walk import classify_depth
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,

@@ -23,9 +23,7 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
 )
 
-from .concept_graph import (
-    _statement_scoped_relation_members,
-)
+from .concept_graph_base import _statement_scoped_relation_members
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
