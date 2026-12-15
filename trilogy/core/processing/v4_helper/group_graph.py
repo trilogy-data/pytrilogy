@@ -27,7 +27,6 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.author import UnionSelectLineage
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
     BuildGrain,
@@ -46,6 +45,7 @@ from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_utility import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
+    reads_select_grain,
     strict_fd_closure,
     strict_fd_determines,
     strict_fd_determines_all,
@@ -714,28 +714,10 @@ def _declared_at(
     """A member whose own grain sits in `determined` (a select-grain value has
     none)."""
     concept = environment.concepts.get(addr)
-    if concept is None or _reads_select_grain(concept):
+    if concept is None or reads_select_grain(concept):
         return False
     keys = concept.grain.components if concept.grain else set()
     return bool(keys) and keys <= determined
-
-
-def _reads_select_grain(concept: BuildConcept) -> bool:
-    """Whether `concept` reads an aggregate at the select's grain, whose grain
-    its own claims nothing of."""
-    stack, seen = list(concept.concept_arguments), set()
-    while stack:
-        arg = stack.pop()
-        if arg.address in seen:
-            continue
-        seen.add(arg.address)
-        if (
-            isinstance(arg.lineage, BuildAggregateWrapper)
-            and arg.lineage.grain_inherited
-        ):
-            return True
-        stack.extend(arg.concept_arguments)
-    return False
 
 
 def _rows_at_grain(

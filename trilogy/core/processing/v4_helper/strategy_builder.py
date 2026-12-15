@@ -6216,7 +6216,6 @@ def _wrap_for_grain(
             grain_components = axis
         elif axis and (
             (
-                grain_components.isdisjoint(axis)
                 # The concept-map FD closure is the authority on "is this
                 # determined by that": it walks grain, keys and equivalence
                 # classes transitively (nation.id -> customer.id), which
@@ -6225,7 +6224,7 @@ def _wrap_for_grain(
                 # folds the property hierarchy only, so an enum declared `key
                 # city` that a source binds at grain(tree_id) never folds into
                 # it.
-                and strict_fd_determines(environment, axis, concept.address)
+                strict_fd_determines(environment, axis, concept.address)
             )
             # a value at a grain the rows determine (`sum(x) by city, species`
             # beside `tree_id`): bucketed at its own grain it pairs with the

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
+    BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
     BuildRowsetItem,
@@ -27,7 +28,9 @@ def _fd_rows(
     identifies no row, so it determines nothing; its columns carry an empty
     grain, which would read as constants (`Binding.grainless_determines_nothing`)."""
     for concept in environment.concepts.values():
-        yield _row(concept, _concept_grain(concept))
+        # `sum(h) / (sum(h) by city)` is not one per city (213062)
+        if concept.derivation != Derivation.BASIC or not reads_select_grain(concept):
+            yield _row(concept, _concept_grain(concept))
     for datasource in environment.datasources.values():
         grain = frozenset(datasource.grain.components)
         determinants = datasource.row_determinants
@@ -36,6 +39,24 @@ def _fd_rows(
         for concept in datasource.output_concepts:
             components = _grain_of(concept)
             yield _row(concept, determinants if components == grain else components)
+
+
+def reads_select_grain(concept: BuildConcept) -> bool:
+    """Whether `concept` reads an aggregate at the select's grain, whose grain
+    its own claims nothing of."""
+    stack, seen = list(concept.concept_arguments), set()
+    while stack:
+        arg = stack.pop()
+        if arg.address in seen:
+            continue
+        seen.add(arg.address)
+        if (
+            isinstance(arg.lineage, BuildAggregateWrapper)
+            and arg.lineage.grain_inherited
+        ):
+            return True
+        stack.extend(arg.concept_arguments)
+    return False
 
 
 def _concept_grain(concept: BuildConcept) -> frozenset[str]:
@@ -92,6 +113,9 @@ class _FDFacts:
     row_triggers: dict[str, list[int]]
     # each member of a statement join's key a side's padding reaches
     padded_keys: dict[str, _PaddedKey]
+    # rowset column -> the columns of its rowset that determine it
+    # (`_rowset_rows`)
+    lifted: dict[str, tuple[frozenset[str], ...]]
 
     def equivalents_for(
         self, environment: BuildEnvironment, address: str
@@ -123,7 +147,7 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
     lifted = [row for row in _rowset_rows(environment) if row not in rows]
     if not lifted:
         return facts
-    return _FACTS_CACHE.store(environment, _facts_of(environment, rows + lifted))
+    return _FACTS_CACHE.store(environment, _facts_of(environment, rows, lifted))
 
 
 def _rowset_rows(
@@ -150,7 +174,13 @@ def _rowset_rows(
 def _facts_of(
     environment: BuildEnvironment,
     rows: list[tuple[str, frozenset[str], frozenset[str]]],
+    lifted: list[tuple[str, frozenset[str], frozenset[str]]] | None = None,
 ) -> _FDFacts:
+    lifted = lifted or []
+    rows = rows + lifted
+    by_address: dict[str, tuple[frozenset[str], ...]] = {}
+    for address, determinants, _ in lifted:
+        by_address[address] = (*by_address.get(address, ()), determinants)
     entries: list[tuple[str, str, frozenset[str]]] = []
     equivalents: dict[str, frozenset[str]] = {}
     for key, concept in environment.concepts.items():
@@ -175,6 +205,7 @@ def _facts_of(
         row_triggers=row_triggers,
         padded_keys=_padded_keys(environment),
         joined={},
+        lifted=by_address,
     )
 
 
@@ -378,6 +409,13 @@ def origin_relation_stored(
         for datasource in environment.datasources.values()
         if isinstance(datasource, BuildDatasource)
     )
+
+
+def rowset_determinants(
+    environment: BuildEnvironment, address: str
+) -> tuple[frozenset[str], ...]:
+    """The columns of `address`'s rowset that determine it."""
+    return _fd_facts(environment).lifted.get(address, ())
 
 
 def strict_fd_closure(

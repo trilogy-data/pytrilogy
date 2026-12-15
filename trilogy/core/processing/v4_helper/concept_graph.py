@@ -61,6 +61,7 @@ from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     minimize_build_grain,
     origin_relation_stored,
+    rowset_determinants,
     strict_fd_determines,
 )
 from trilogy.core.processing.join_key_groups import (
@@ -1453,7 +1454,11 @@ def _aggregate_input_grain(
         input_grain |= _composite_relation_sibling_axes(
             frozenset(input_grain), environment
         )
-    return minimize_build_grain(environment, input_grain)
+    minimal = minimize_build_grain(environment, input_grain)
+    # rows at the output grain, however the FDs spell it (217965)
+    if minimal == minimize_build_grain(environment, out_grain):
+        return out_grain
+    return minimal
 
 
 def _inner_aggregate_grain(arg: BuildConceptArgs) -> set[str]:
@@ -2153,7 +2158,8 @@ def _concept_attrs(
         and not lineage.grain_inherited,
         grain_pin_anchors=_grain_pin_anchors(concept),
         keys=frozenset(concept.keys or set()),
-        binding_determinants=_binding_determinants(concept.address, datasources),
+        binding_determinants=_binding_determinants(concept.address, datasources)
+        + rowset_determinants(walk.environment, concept.address),
         pseudonyms=frozenset(concept.pseudonyms),
         is_rename=isinstance(lineage, BuildFunction)
         and lineage.operator == FunctionType.ALIAS,
