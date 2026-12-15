@@ -2062,6 +2062,73 @@ def _crosses_unsourced_barrier(
     )
 
 
+def _hosts_folds(b: StrategyNode) -> bool:
+    return isinstance(b, SelectNode) and not b.force_group and b.limit is None
+
+
+@dataclass(frozen=True)
+class _FoldHost:
+    """A plain projection other parents may fold into: what its parents make
+    available, the `union join` members and the regions it reads."""
+
+    node: StrategyNode
+    available: set[str]
+    coalescing: set[str]
+    regions: frozenset[str]
+
+
+def _fold_host(b: StrategyNode, reads: Mapping[int, frozenset[str]]) -> _FoldHost:
+    available = parent_output_addresses(b)
+    coalescing = b.environment.domain_graph.coalescing_relation_members()
+    return _FoldHost(b, available, coalescing, reads[id(b)])
+
+
+def _is_row_shape_barrier(a: StrategyNode, b: StrategyNode) -> bool:
+    """Never dissolve a row-shape barrier into a row sibling. Foldable: a
+    SelectNode or non-grouping MergeNode whose WHERE, if any, `b`'s rows
+    already passed, or a row-preserving FilterNode (a CASE-WHEN virt-filter
+    with no row-reducing WHERE or semijoin)."""
+    return (
+        a.force_group
+        or a.limit is not None
+        or not _rows_passed(b, a.conditions, _relation_atoms(a))
+        or not (isinstance(a, (SelectNode, MergeNode)) or _is_row_preserving_filter(a))
+    )
+
+
+def _host_renders(host: _FoldHost, a: StrategyNode) -> bool:
+    # A `union join` mate answers for the member only on its own side's rows:
+    # the other side's keys are what `a` contributes.
+    if any(
+        o.address in host.coalescing and o.address not in host.available
+        for o in a.output_concepts
+    ):
+        return False
+    if any(_crosses_unsourced_barrier(o, host.available) for o in a.output_concepts):
+        return False
+    if not all(renders_at(host.node, o, host.available) for o in a.output_concepts):
+        return False
+    return _renders_no_less_completely(host.node, a)
+
+
+def _folds_into(
+    a: StrategyNode,
+    host: _FoldHost,
+    reads: Mapping[int, frozenset[str]],
+    coalesced_merges: set[int],
+    dropped: set[int],
+) -> bool:
+    if a is host.node or id(a) in dropped or not a.output_concepts:
+        return False
+    if reads[id(a)] != host.regions or _is_row_shape_barrier(a, host.node):
+        return False
+    if any(
+        o.derivation == Derivation.ROWSET for o in host.node.output_concepts
+    ) and any(o.derivation != Derivation.ROWSET for o in a.output_concepts):
+        return False
+    return id(a) not in coalesced_merges and _host_renders(host, a)
+
+
 def _fold_passthrough_parents(
     parents: list[StrategyNode],
     reads: Mapping[int, frozenset[str]],
@@ -2095,59 +2162,17 @@ def _fold_passthrough_parents(
     dropped: set[int] = set()
     coalesced_merges = {id(a) for a in parents if _merges_coalesced_sides(a)}
     for b in parents:
-        if (
-            id(b) in dropped
-            or not isinstance(b, SelectNode)
-            or b.force_group
-            or b.limit is not None
-        ):
+        if id(b) in dropped or not _hosts_folds(b):
             continue
-        available = parent_output_addresses(b)
-        coalescing = b.environment.domain_graph.coalescing_relation_members()
-        b_regions = reads[id(b)]
+        host = _fold_host(b, reads)
         for a in parents:
-            if a is b or id(a) in dropped or not a.output_concepts:
-                continue
-            if reads[id(a)] != b_regions:
-                continue
-            # Never dissolve a row-shape barrier into a row sibling. Foldable:
-            # a SelectNode or non-grouping MergeNode whose WHERE, if any, `b`'s
-            # rows already passed, or a row-preserving FilterNode (a
-            # CASE-WHEN virt-filter with no row-reducing WHERE or semijoin).
-            if (
-                a.force_group
-                or a.limit is not None
-                or not _rows_passed(b, a.conditions, _relation_atoms(a))
-                or not (
-                    isinstance(a, (SelectNode, MergeNode))
-                    or _is_row_preserving_filter(a)
-                )
-            ):
-                continue
-            if any(
-                o.derivation == Derivation.ROWSET for o in b.output_concepts
-            ) and any(o.derivation != Derivation.ROWSET for o in a.output_concepts):
-                continue
-            if id(a) in coalesced_merges:
-                continue
-            # A `union join` mate answers for the member only on its own
-            # side's rows: the other side's keys are what `a` contributes.
-            if any(
-                o.address in coalescing and o.address not in available
-                for o in a.output_concepts
-            ):
-                continue
-            if any(_crosses_unsourced_barrier(o, available) for o in a.output_concepts):
-                continue
-            if not all(renders_at(b, o, available) for o in a.output_concepts):
-                continue
-            if not _renders_no_less_completely(b, a):
+            if not _folds_into(a, host, reads, coalesced_merges, dropped):
                 continue
             widen_projection(
                 b,
                 a.output_concepts,
                 input_candidates=[*a.input_concepts, *a.output_concepts],
-                available_addresses=available,
+                available_addresses=host.available,
             )
             dropped.add(id(a))
             if absorbed is not None:
@@ -2506,6 +2531,71 @@ def _aggregate_input_keep(
     return keep
 
 
+def _projects_aggregate_inputs(
+    parents: list[StrategyNode], region_spans: frozenset[str]
+) -> bool:
+    """A sole merge parent, or beside a region domain a sole plain scan."""
+    return len(parents) == 1 and (
+        isinstance(parents[0], MergeNode)
+        or bool(
+            region_spans
+            and isinstance(parents[0], (SelectNode, UnionNode))
+            and not parents[0].force_group
+        )
+    )
+
+
+def _aggregate_parent_available(parent: StrategyNode) -> set[str]:
+    available = {output.address for output in parent.output_concepts}
+    if isinstance(parent, SelectNode):
+        available |= renderable_addresses(parent)
+    elif isinstance(parent, UnionNode):
+        # each arm computes the input from its own scan (`widen_projection`)
+        available |= set.intersection(
+            *(renderable_addresses(arm) for arm in parent.parents)
+        )
+    return available
+
+
+def _named_basics_between(
+    to_widen: list[BuildConcept], named: frozenset[str], available: set[str]
+) -> list[BuildConcept]:
+    """A BASIC between a named argument and the parent's columns
+    (`amount_or_zero` under `amount_or_zero + 1`) is no node of the plan
+    either: it renders in the same projection."""
+    return unique(
+        [
+            lineage
+            for concept in to_widen
+            if concept.address in named
+            for lineage in _row_lineage_closure(concept)
+            if lineage.derivation == Derivation.BASIC
+            and lineage.address not in available
+            and lineage.address != concept.address
+        ],
+        "address",
+    )
+
+
+def _widen_aggregate_inputs(
+    parent: StrategyNode,
+    to_widen: list[BuildConcept],
+    available: set[str],
+    parent_outputs: set[str],
+) -> None:
+    # what the parent computes itself is read off its own projection, never
+    # handed to it as an input
+    computed = parent_outputs - {c.address for c in parent.input_concepts}
+    widen_projection(
+        parent,
+        to_widen,
+        input_candidates=(
+            lineage for concept in to_widen for lineage in _row_lineage_closure(concept)
+        ),
+        available_addresses=available - computed,
+    )
+
+
 def _project_basic_aggregate_inputs(
     outputs: list[BuildConcept],
     primary_addrs: set[str],
@@ -2524,30 +2614,15 @@ def _project_basic_aggregate_inputs(
     are kept). Its BASIC arguments are computed on the solid rows and the
     domain's rows pad them NULL, instead of being re-derived over the padded
     rows (`count(status)` must not count the customer with no order)."""
-    if len(parents) != 1 or not (
-        isinstance(parents[0], MergeNode)
-        or (
-            region_spans
-            and isinstance(parents[0], (SelectNode, UnionNode))
-            and not parents[0].force_group
-        )
-    ):
+    if not _projects_aggregate_inputs(parents, region_spans):
         return parents
     scalar_inputs = _aggregate_scalar_inputs(
         outputs, primary_addrs, region_spans, named, environment
     )
     if not scalar_inputs:
         return parents
-
     parent = parents[0].copy()
-    available = {output.address for output in parent.output_concepts}
-    if isinstance(parent, SelectNode):
-        available |= renderable_addresses(parent)
-    elif isinstance(parent, UnionNode):
-        # each arm computes the input from its own scan (`widen_projection`)
-        available |= set.intersection(
-            *(renderable_addresses(arm) for arm in parent.parents)
-        )
+    available = _aggregate_parent_available(parent)
     if not all(concept_satisfiable(concept, planned) for concept in scalar_inputs):
         return parents
     # one the parent already computes is not an input to hand it
@@ -2555,37 +2630,10 @@ def _project_basic_aggregate_inputs(
     to_widen = [
         concept for concept in scalar_inputs if concept.address not in parent_outputs
     ]
-    # a BASIC between a named argument and the parent's columns (`amount_or_zero`
-    # under `amount_or_zero + 1`) is no node of the plan either: it renders in
-    # the same projection
-    between = unique(
-        [
-            lineage
-            for concept in to_widen
-            if concept.address in named
-            for lineage in _row_lineage_closure(concept)
-            if lineage.derivation == Derivation.BASIC
-            and lineage.address not in available
-            and lineage.address != concept.address
-        ],
-        "address",
-    )
+    between = _named_basics_between(to_widen, named, available)
     to_widen = between + to_widen
     if to_widen:
-        # what the parent computes itself is read off its own projection,
-        # never handed to it as an input
-        computed = parent_outputs - {c.address for c in parent.input_concepts}
-        widen_projection(
-            parent,
-            to_widen,
-            input_candidates=(
-                lineage
-                for concept in to_widen
-                for lineage in _row_lineage_closure(concept)
-            ),
-            available_addresses=available - computed,
-        )
-
+        _widen_aggregate_inputs(parent, to_widen, available, parent_outputs)
     keep = _aggregate_input_keep(outputs, primary_addrs, scalar_inputs)
     keep |= set(region_spans) | {concept.address for concept in between}
     projected = assume_unique(
@@ -5618,6 +5666,90 @@ def _exposed_outputs(
     return outputs
 
 
+def _covered_members(
+    per_group: dict[str, list[BuildConcept]],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+) -> tuple[set[str], set[str]]:
+    """What the chosen contributors cover, and the part they cover PARTIAL."""
+    covered: set[str] = set()
+    covered_partial: set[str] = set()
+    for gid, concepts in per_group.items():
+        partial = declared_partial(attrs[gid], environment)
+        # a rename projects its member: `a.k as k` covers `a.k`
+        for concept in through_renames(concepts):
+            covered.add(concept.address)
+            if concept.address in partial:
+                covered_partial.add(concept.address)
+    return covered, covered_partial
+
+
+def _completion_triggers(
+    relation: frozenset[str],
+    covered: set[str],
+    covered_partial: set[str],
+    coalescing: set[str],
+) -> tuple[bool, frozenset[str]] | None:
+    """Whether a mate must expose the member COMPLETE, and the members of
+    `relation` that ask for it; None when nothing does.
+
+    Coalescing sides are BOTH partial by declaration (neither domain contains
+    the other; the coalesce of the sides is what's complete), so the mate
+    boundary qualifies by exposing the member at all. A subset anchor must
+    expose it COMPLETE: a partial carrier can't clear the demanded member's
+    own partial."""
+    if relation & covered & coalescing:
+        return False, relation & covered
+    if relation & covered_partial:
+        return True, relation & covered_partial
+    return None
+
+
+def _scoped_mates(
+    relation: frozenset[str], triggers: frozenset[str], environment: BuildEnvironment
+) -> set[str]:
+    return {
+        addr
+        for addr in relation - triggers
+        if (c := environment.concepts.get(addr)) is not None and c.address == addr
+    }
+
+
+def _mate_provider(
+    addr: str,
+    groups: Sequence[str],
+    chosen: set[str],
+    rendered: dict[str, frozenset[str]],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    complete_only: bool,
+) -> str | None:
+    """The first unchosen group exposing mate `addr`."""
+    return next(
+        (
+            gid
+            for gid in sorted(groups)
+            if gid not in chosen
+            and addr
+            in _exposed_outputs(gid, rendered, attrs, environment, complete_only)
+        ),
+        None,
+    )
+
+
+def _boundary_read_by_chosen(
+    provider: str,
+    triggers: frozenset[str],
+    chosen: set[str],
+    rendered: dict[str, frozenset[str]],
+    group_graph: nx.DiGraph,
+) -> bool:
+    return any(
+        triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
+        for gid in chosen
+    )
+
+
 def _add_partial_completion_contributors(
     groups: Sequence[str],
     per_group: dict[str, list[BuildConcept]],
@@ -5651,59 +5783,27 @@ def _add_partial_completion_contributors(
     if not environment.scoped_join_key_groups:
         return
     chosen = set(per_group)
-    covered: set[str] = set()
-    covered_partial: set[str] = set()
-    for gid, concepts in per_group.items():
-        partial = declared_partial(attrs[gid], environment)
-        # a rename projects its member: `a.k as k` covers `a.k`
-        for concept in through_renames(concepts):
-            covered.add(concept.address)
-            if concept.address in partial:
-                covered_partial.add(concept.address)
-
+    covered, covered_partial = _covered_members(per_group, attrs, environment)
     coalescing = environment.domain_graph.coalescing_relation_members()
     for relation in environment.scoped_join_relations():
-        # Coalescing sides are BOTH partial by declaration (neither domain
-        # contains the other; the coalesce of the sides is what's complete),
-        # so the mate boundary qualifies by exposing the member at all. A
-        # subset anchor must expose it COMPLETE: a partial carrier can't clear
-        # the demanded member's own partial.
-        if relation & covered & coalescing:
-            complete_only = False
-            triggers = relation & covered
-        elif relation & covered_partial:
-            complete_only = True
-            triggers = relation & covered_partial
-        else:
+        found = _completion_triggers(relation, covered, covered_partial, coalescing)
+        if found is None:
             continue
-        mates = {
-            addr
-            for addr in relation - triggers
-            if (c := environment.concepts.get(addr)) is not None and c.address == addr
-        }
+        complete_only, triggers = found
+        mates = _scoped_mates(relation, triggers, environment)
         exposed: set[str] = set()
         for gid in chosen:
             exposed |= _exposed_outputs(
                 gid, rendered, attrs, environment, complete_only
             )
         for addr in sorted(mates - exposed):
-            provider = next(
-                (
-                    gid
-                    for gid in sorted(groups)
-                    if gid not in chosen
-                    and addr
-                    in _exposed_outputs(
-                        gid, rendered, attrs, environment, complete_only
-                    )
-                ),
-                None,
+            provider = _mate_provider(
+                addr, groups, chosen, rendered, attrs, environment, complete_only
             )
             if provider is None:
                 continue
-            if not complete_only and any(
-                triggers & rendered[gid] and provider in nx.ancestors(group_graph, gid)
-                for gid in chosen
+            if not complete_only and _boundary_read_by_chosen(
+                provider, triggers, chosen, rendered, group_graph
             ):
                 continue
             per_group.setdefault(provider, [])
@@ -7908,71 +8008,63 @@ def _deduped_sole(
 
 
 def _assemble_sole_contributor(
-    gid: str,
-    per_group: dict[str, list[BuildConcept]],
-    final_conditions: BuildWhereClause | None,
-    final_probe_args: list[BuildConcept],
-    filter_only_addrs: set[str],
-    apply_final_conditions: Callable[[StrategyNode, str, frozenset[str]], StrategyNode],
-    mandatory_list: list[BuildConcept],
-    final_contract: FinalAssemblyContract,
-    group_graph: nx.DiGraph,
-    attrs: dict[str, GroupAttrs],
-    built: dict[str, StrategyNode],
-    cover: "_FinalCover",
-    environment: BuildEnvironment,
-    arg_candidates: Sequence[str],
+    gid: str, cover: "_FinalCover", facts: "_FinalFacts"
 ) -> StrategyNode:
     """FINAL when one group covers every output: that group's node, deduped
     to the output grain, under the WHERE deferred onto FINAL."""
-    sole_node = built[gid]
-    _pass_window_columns(sole_node, per_group[gid])
+    sole_node = facts.built[gid]
+    _pass_window_columns(sole_node, cover.per_group[gid])
     # A sole contributor can CONTAIN the completion merge (the ratio BASIC
     # over `subset join a.wk = b.wk` pairs both boundaries internally), so
     # the subset-side key it carries is complete here even though the
     # multi-contributor clearing at the FINAL merge never runs.
-    _clear_groupmate_completed_partials(sole_node, environment)
+    _clear_groupmate_completed_partials(sole_node, facts.environment)
     applied = _sole_conditions_applied(
-        gid, sole_node, final_conditions, group_graph, attrs, environment
+        gid,
+        sole_node,
+        facts.conditions,
+        facts.group_graph,
+        facts.attrs,
+        facts.environment,
     )
     feeders_pair = (
-        final_conditions is not None
+        facts.conditions is not None
         and not applied
         and _feeders_pair_sole(
             gid,
             sole_node,
-            filter_only_addrs,
-            {c.address for c in mandatory_list},
-            group_graph,
-            attrs,
+            facts.filter_only_addrs,
+            {c.address for c in facts.mandatory_list},
+            facts.group_graph,
+            facts.attrs,
             cover,
-            environment,
-            arg_candidates,
+            facts.environment,
+            facts.arg_candidates,
         )
     )
-    if final_probe_args or feeders_pair:
+    if facts.probe_args or feeders_pair:
         return _feeder_joined_sole(
             gid,
             sole_node,
-            per_group[gid],
-            apply_final_conditions,
+            cover.per_group[gid],
+            facts.apply,
             cover,
-            mandatory_list,
-            final_contract,
-            environment,
+            facts.mandatory_list,
+            facts.contract,
+            facts.environment,
         )
     return _deduped_sole(
         gid,
         sole_node,
-        per_group[gid],
+        cover.per_group[gid],
         applied,
-        apply_final_conditions,
+        facts.apply,
         cover,
-        mandatory_list,
-        final_contract,
-        group_graph,
-        attrs,
-        environment,
+        facts.mandatory_list,
+        facts.contract,
+        facts.group_graph,
+        facts.attrs,
+        facts.environment,
     )
 
 
@@ -8357,6 +8449,117 @@ def _undetermined_output_keys(
     )
 
 
+_ApplyFinalConditions = Callable[[StrategyNode, str, frozenset[str]], StrategyNode]
+
+
+@dataclass(frozen=True)
+class _FinalFacts:
+    """What every FINAL path reads: the plan's inputs, the WHERE deferred onto
+    FINAL, the output contract, the filter-only args that WHERE reads, the
+    groups that may produce them, and `apply`, which puts a contributor under
+    that WHERE."""
+
+    group_graph: nx.DiGraph
+    attrs: dict[str, GroupAttrs]
+    built: dict[str, StrategyNode]
+    mandatory_list: list[BuildConcept]
+    environment: BuildEnvironment
+    conditions: BuildWhereClause | None
+    contract: FinalAssemblyContract
+    filter_only_addrs: set[str]
+    arg_candidates: list[str]
+    apply: _ApplyFinalConditions
+
+    @property
+    def probe_args(self) -> list[BuildConcept]:
+        if self.conditions is None:
+            return []
+        return [
+            arg
+            for arg in condition_row_args(self.conditions)
+            if is_presence_probe(arg.address)
+        ]
+
+
+def _final_facts(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    built: dict[str, StrategyNode],
+    mandatory_list: list[BuildConcept],
+    cover: "_FinalCover",
+    environment: BuildEnvironment,
+    feeder_cache: "_CleanFeederCache | None",
+) -> _FinalFacts:
+    # A cross-arm post-merge filter (e.g. `cnt_00 <= cnt_99`) that no pre-final
+    # group could host was deferred onto FINAL by `_inject_conditions`; apply it
+    # as a WHERE over the assembled merge, where both columns coexist.
+    atoms = attrs[FINAL_NODE_ID].condition_atoms
+    conditions = where_of(atoms)
+    contract = _required_final_contract(attrs)
+    # Row-args a FINAL-deferred filter needs that aren't user outputs (a global
+    # aggregate compared against a per-key one). Their producing groups get
+    # cross-joined in as hidden inputs, else the WHERE dangles.
+    filter_only_addrs = _row_argument_addresses(atoms) - {
+        c.address for c in mandatory_list
+    }
+    # a set produces no argument: it holds only the rows its own condition kept
+    candidates = [
+        g for g in cover.groups if not only_a_set(group_graph, group_edges, g)
+    ]
+    apply = partial(
+        _apply_final_conditions,
+        final_conditions=conditions,
+        filter_only_addrs=filter_only_addrs,
+        mandatory_list=mandatory_list,
+        group_graph=group_graph,
+        attrs=attrs,
+        built=built,
+        candidates=candidates,
+        environment=environment,
+        feeder_cache=feeder_cache,
+    )
+    return _FinalFacts(
+        group_graph,
+        attrs,
+        built,
+        mandatory_list,
+        environment,
+        conditions,
+        contract,
+        filter_only_addrs,
+        candidates,
+        apply,
+    )
+
+
+def _uncovered_final(cover: "_FinalCover", facts: _FinalFacts) -> StrategyNode:
+    """FINAL when the cover elected no contributor: its first group, deduped."""
+    first = cover.groups[0]
+    node, holds = _final_dedup(
+        _uncovered_final_side(facts.built, cover.groups),
+        cover.holds(first),
+        facts.mandatory_list,
+        facts.contract,
+        facts.environment,
+    )
+    return facts.apply(node, first, holds)
+
+
+def _merged_final(
+    fa: "_FinalAssembly", mandatory_list: list[BuildConcept], graph: ReferenceGraph
+) -> StrategyNode | None:
+    """FINAL over several contributors: its sides shaped, bridged and gated,
+    under one merge."""
+    parents = _resourced_final_roots(fa)
+    parents = _shaped_final_sides(fa, parents)
+    parents = _joined_final_bridges(fa, parents)
+    _raise_if_rowset_islanded(parents, mandatory_list, fa.environment, graph)
+    shown = _final_outputs(fa, parents)
+    parents = _joined_final_gates(fa, parents, shown)
+    return _final_merge(fa, parents, shown)
+
+
 def _assemble_final_node(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -8383,78 +8586,23 @@ def _assemble_final_node(
     line)."""
     if not built:
         return None
-    # A cross-arm post-merge filter (e.g. `cnt_00 <= cnt_99`) that no pre-final
-    # group could host was deferred onto FINAL by `_inject_conditions`; apply it
-    # as a WHERE over the assembled merge, where both columns coexist.
-    final_conditions = where_of(attrs[FINAL_NODE_ID].condition_atoms)
-    final_contract = _required_final_contract(attrs)
-    mandatory_addresses = {c.address for c in mandatory_list}
-    # Row-args a FINAL-deferred filter needs that aren't user outputs (a global
-    # aggregate compared against a per-key one). Their producing groups get
-    # cross-joined in as hidden inputs below, else the WHERE dangles.
-    filter_only_addrs = (
-        _row_argument_addresses(attrs[FINAL_NODE_ID].condition_atoms)
-        - mandatory_addresses
+    facts = _final_facts(
+        group_graph,
+        group_edges,
+        attrs,
+        built,
+        mandatory_list,
+        cover,
+        environment,
+        feeder_cache,
     )
-
-    # a set produces no argument: it holds only the rows its own condition kept
-    arg_candidates = [
-        g for g in cover.groups if not only_a_set(group_graph, group_edges, g)
-    ]
-    apply_final_conditions = partial(
-        _apply_final_conditions,
-        final_conditions=final_conditions,
-        filter_only_addrs=filter_only_addrs,
-        mandatory_list=mandatory_list,
-        group_graph=group_graph,
-        attrs=attrs,
-        built=built,
-        candidates=arg_candidates,
-        environment=environment,
-        feeder_cache=feeder_cache,
-    )
-
     per_group = cover.per_group
     if not per_group:
-        first = cover.groups[0]
-        node, holds = _final_dedup(
-            _uncovered_final_side(built, cover.groups),
-            cover.holds(first),
-            mandatory_list,
-            final_contract,
-            environment,
-        )
-        return apply_final_conditions(node, first, holds)
+        return _uncovered_final(cover, facts)
     _pass_through_final_contributors(built, cover.passthroughs)
     _project_final_contributors(built, cover.projections, environment)
-    contributing = list(per_group.keys())
-    final_probe_args = (
-        [
-            arg
-            for arg in condition_row_args(final_conditions)
-            if is_presence_probe(arg.address)
-        ]
-        if final_conditions is not None
-        else []
-    )
-    if len(contributing) == 1:
-        return _assemble_sole_contributor(
-            contributing[0],
-            per_group,
-            final_conditions,
-            final_probe_args,
-            filter_only_addrs,
-            apply_final_conditions,
-            mandatory_list,
-            final_contract,
-            group_graph,
-            attrs,
-            built,
-            cover,
-            environment,
-            arg_candidates,
-        )
-
+    if len(per_group) == 1:
+        return _assemble_sole_contributor(next(iter(per_group)), cover, facts)
     fa = _final_assembly(
         group_graph,
         group_edges,
@@ -8467,17 +8615,9 @@ def _assemble_final_node(
         root_requests,
         cover,
         arms_delivered,
-        final_conditions,
-        final_contract,
-        filter_only_addrs,
+        facts,
     )
-    parents = _resourced_final_roots(fa)
-    parents = _shaped_final_sides(fa, parents)
-    parents = _joined_final_bridges(fa, parents)
-    _raise_if_rowset_islanded(parents, mandatory_list, environment, graph)
-    shown = _final_outputs(fa, parents)
-    parents = _joined_final_gates(fa, parents, shown)
-    return _final_merge(fa, parents, shown)
+    return _merged_final(fa, mandatory_list, graph)
 
 
 @dataclass
@@ -8600,9 +8740,7 @@ def _final_assembly(
     root_requests: dict[str, RootRequest],
     cover: _FinalCover,
     arms_delivered: bool,
-    final_conditions: BuildWhereClause | None,
-    final_contract: FinalAssemblyContract,
-    filter_only_addrs: set[str],
+    facts: _FinalFacts,
 ) -> _FinalAssembly:
     """The join plan over the cover. It states, from stage-2 facts, what
     identifies each contributor's rows and which keys each ROOT must carry to
@@ -8623,8 +8761,8 @@ def _final_assembly(
         _bridge_candidates(group_graph, group_edges, attrs, cover.groups),
         mandatory_list,
         environment,
-        final_contract.authored_axes,
-        reader_grain=pairing_keys(final_contract.required_grain),
+        facts.contract.authored_axes,
+        reader_grain=pairing_keys(facts.contract.required_grain),
         built=built_filters,
     )
     extras = _final_extra_sides(
@@ -8634,7 +8772,7 @@ def _final_assembly(
         cover.groups,
         per_group,
         bridged.extras,
-        filter_only_addrs,
+        facts.filter_only_addrs,
         environment,
     )
     plan = plan_final_join(
@@ -8643,7 +8781,7 @@ def _final_assembly(
         per_group,
         mandatory_list,
         environment,
-        final_contract.authored_axes,
+        facts.contract.authored_axes,
         extras=bridged.extras + extras.groups,
         built=built_filters,
     )
@@ -8659,9 +8797,9 @@ def _final_assembly(
         root_requests=root_requests,
         cover=cover,
         arms_delivered=arms_delivered,
-        final_conditions=final_conditions,
-        final_contract=final_contract,
-        filter_only_addrs=filter_only_addrs,
+        final_conditions=facts.conditions,
+        final_contract=facts.contract,
+        filter_only_addrs=facts.filter_only_addrs,
         built_filters=built_filters,
         bridged=bridged,
         extras=extras,
