@@ -3,6 +3,7 @@ explicit parent StrategyNodes (decided by stage 2, the group graph) instead of
 a `source_concepts` callback."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
@@ -88,67 +89,88 @@ def build_node(
             f"No v4 node generator for derivation {derivation!r}; "
             f"known: {sorted(d.value for d in _GENERATORS)}"
         )
-    if derivation == Derivation.ROOT:
-        # ROOT re-sources from datasources rather than from `parents`, so any
-        # atom an ancestor group applied is absent from the rows it plans;
-        # `gen_root` needs to know about it, not just record it.
-        return fn(
-            outputs,
-            parents,
-            environment,
-            conditions,
-            preexisting_conditions=preexisting_conditions,
-            complete_partials=complete_partials,
-            history=history,
-            g=g,
-            staged_conditions=staged_conditions,
-            arm_local=arm_local,
-        )
-    if derivation == Derivation.ROWSET:
-        return fn(
-            outputs,
-            parents,
-            environment,
-            conditions,
-            history=history,
-            depth=depth,
-        )
-    if derivation == Derivation.SUBSELECT:
-        return fn(
-            outputs,
-            parents,
-            environment,
-            conditions,
-            preexisting_conditions=preexisting_conditions,
-            history=history,
-            g=g,
-        )
-    if derivation == Derivation.UNION:
-        return fn(
-            outputs,
-            parents,
-            environment,
-            conditions,
-            preexisting_conditions=preexisting_conditions,
-        )
-    if derivation == Derivation.FILTER:
-        return fn(
-            outputs,
-            parents,
-            environment,
-            conditions,
-            preexisting_conditions=preexisting_conditions,
-            intrinsic_filter_pushdown=intrinsic_filter_pushdown,
-            existence_source=existence_source,
-            collapse_to_grain=collapse_to_grain,
-            set_filter_pushdown=set_filter_pushdown,
-            grain_keys=grain_keys,
-            g=g,
-        )
-    return fn(
-        outputs,
-        parents,
-        environment,
-        conditions,
-        preexisting_conditions=preexisting_conditions,
+    options = _NodeOptions(
+        preexisting_conditions,
+        intrinsic_filter_pushdown,
+        existence_source,
+        collapse_to_grain,
+        set_filter_pushdown,
+        grain_keys,
+        complete_partials,
+        history,
+        g,
+        staged_conditions,
+        depth,
+        arm_local,
     )
+    keywords = _KEYWORDS.get(derivation, _preexisting_keywords)(options)
+    return fn(outputs, parents, environment, conditions, **keywords)
+
+
+@dataclass(frozen=True)
+class _NodeOptions:
+    """Every option `build_node` takes; each derivation's generator reads its
+    own share."""
+
+    preexisting_conditions: BuildWhereClause | None
+    intrinsic_filter_pushdown: bool
+    existence_source: bool
+    collapse_to_grain: bool
+    set_filter_pushdown: bool
+    grain_keys: frozenset[str]
+    complete_partials: bool
+    history: V4History
+    g: ReferenceGraph
+    staged_conditions: list[BuildWhereClause] | None
+    depth: int
+    arm_local: bool
+
+
+def _root_keywords(o: _NodeOptions) -> dict[str, object]:
+    # ROOT re-sources from datasources rather than from `parents`, so any
+    # atom an ancestor group applied is absent from the rows it plans;
+    # `gen_root` needs to know about it, not just record it.
+    return {
+        "preexisting_conditions": o.preexisting_conditions,
+        "complete_partials": o.complete_partials,
+        "history": o.history,
+        "g": o.g,
+        "staged_conditions": o.staged_conditions,
+        "arm_local": o.arm_local,
+    }
+
+
+def _rowset_keywords(o: _NodeOptions) -> dict[str, object]:
+    return {"history": o.history, "depth": o.depth}
+
+
+def _subselect_keywords(o: _NodeOptions) -> dict[str, object]:
+    return {
+        "preexisting_conditions": o.preexisting_conditions,
+        "history": o.history,
+        "g": o.g,
+    }
+
+
+def _filter_keywords(o: _NodeOptions) -> dict[str, object]:
+    return {
+        "preexisting_conditions": o.preexisting_conditions,
+        "intrinsic_filter_pushdown": o.intrinsic_filter_pushdown,
+        "existence_source": o.existence_source,
+        "collapse_to_grain": o.collapse_to_grain,
+        "set_filter_pushdown": o.set_filter_pushdown,
+        "grain_keys": o.grain_keys,
+        "g": o.g,
+    }
+
+
+def _preexisting_keywords(o: _NodeOptions) -> dict[str, object]:
+    return {"preexisting_conditions": o.preexisting_conditions}
+
+
+_KEYWORDS: dict[Derivation, Callable[[_NodeOptions], dict[str, object]]] = {
+    Derivation.ROOT: _root_keywords,
+    Derivation.ROWSET: _rowset_keywords,
+    Derivation.SUBSELECT: _subselect_keywords,
+    Derivation.FILTER: _filter_keywords,
+}

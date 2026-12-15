@@ -1390,6 +1390,24 @@ def trace_buckets(
         )
 
 
+@dataclass(frozen=True)
+class _RootDemand:
+    """The scope facts each root partition step reads; `buckets` and
+    `primary_group` are the maps they grow."""
+
+    buckets: dict[str, GroupBucket]
+    primary_group: dict[str, str]
+    concept_graph: nx.DiGraph
+    concept_edges: EdgeMap
+    concept_attrs: dict[str, ConceptAttrs]
+    conditions: list[BuildWhereClause]
+    mandatory_list: list[BuildConcept]
+    environment: BuildEnvironment
+    keyspace: Keyspace
+    condition_arg_addresses: frozenset[str]
+    output_addresses: frozenset[str]
+
+
 def partition_root_demand(
     buckets: dict[str, GroupBucket],
     primary_group: dict[str, str],
@@ -1404,39 +1422,26 @@ def partition_root_demand(
     rollup_padded: frozenset[str],
 ) -> RootPartition:
     """Split each scope's root demand by reader; see the module docstring."""
-    condition_arg_addresses = frozenset(
-        arg.address for clause in conditions for arg in clause.row_arguments
-    )
-    output_addresses = frozenset(c.address for c in mandatory_list)
-    roots_by_stage, condition_nodes = _d1_calc_subgraph(
-        concept_graph, concept_edges, concept_attrs, datasources
-    )
-    condition_roots: set[str] = set().union(
-        *(roots for sets in roots_by_stage.values() for roots in sets)
-    )
-    _prune_existence_exclusive_roots(
+    d = _RootDemand(
+        buckets,
+        primary_group,
         concept_graph,
         concept_edges,
         concept_attrs,
-        buckets,
-        condition_roots,
-        condition_nodes,
-        protected_addresses=output_addresses | condition_arg_addresses,
+        conditions,
+        mandatory_list,
+        environment,
+        keyspace,
+        frozenset(arg.address for clause in conditions for arg in clause.row_arguments),
+        frozenset(c.address for c in mandatory_list),
+    )
+    roots_by_stage, condition_nodes, condition_roots = _condition_calc_roots(
+        d, datasources
     )
     trace_buckets(
         "existence-only roots taken off the row stream", buckets, primary_group
     )
-    domains = decide_region_domains(
-        buckets,
-        concept_attrs,
-        environment,
-        keyspace,
-        condition_arg_addresses,
-        mandatory_list,
-        rollup_padded,
-    )
-    own = [d.bucket for d in domains if d.bucket is not None]
-    buckets.update({bucket.group_id: bucket for bucket in own})
+    domains, own = _add_region_domains(d, rollup_padded)
     trace_buckets("region domains added", buckets, primary_group, domains)
     _split_padded_row_streams(
         buckets,
@@ -1444,51 +1449,115 @@ def partition_root_demand(
         _padded_key_sets(buckets, conditions, environment),
         domains,
         concept_graph,
-        condition_arg_addresses,
+        d.condition_arg_addresses,
         environment,
     )
     trace_buckets("padded row streams split by entity", buckets, primary_group)
-    projected_scalar_root_args = _projected_scalar_root_args(
-        mandatory_list, _grouping_keys(buckets)
-    )
-    pre_aggregate_args, post_aggregate_args = _filter_args(conditions)
-    _split_root_dimension_clusters(
-        buckets,
-        primary_group,
-        environment,
-        output_addresses | projected_scalar_root_args,
-        pre_aggregate_args,
-        _pre_aggregate_atom_mates(conditions),
-        post_aggregate_args | _post_aggregate_basic_args(mandatory_list),
-        _condition_aggregate_grains(conditions),
-        _finer_filter_grains(conditions),
-        domains,
-        concept_graph,
-        # a scan-filtered root reads the WHERE on its own scan, as a
-        # condition stage's roots do
-        condition_roots | {n for n, a in concept_attrs.items() if a.scan_filtered},
-        _select_sets(concept_graph, concept_edges, concept_attrs),
-    )
+    _peel_entity_clusters(d, domains, condition_roots)
     trace_buckets("entity clusters peeled", buckets, primary_group)
     roots_by_stage = {
         stage: _single_rows_apart(root_sets, concept_attrs)
         for stage, root_sets in roots_by_stage.items()
     }
+    scans = _add_condition_scans(buckets, concept_attrs, roots_by_stage)
+    carry_region_spans(buckets, own, keyspace, environment)
+    trace_buckets("condition scans added, spans carried", buckets, primary_group)
+    return RootPartition(
+        _condition_feeders(scans, roots_by_stage), condition_nodes, domains
+    )
+
+
+def _condition_calc_roots(
+    d: _RootDemand, datasources: Sequence[BuildDatasource]
+) -> tuple[dict[int | None, list[set[str]]], set[str], set[str]]:
+    """The d1 calc subgraph's roots by stage, its nodes, and every root it
+    reads; existence-only roots come off the row stream."""
+    roots_by_stage, condition_nodes = _d1_calc_subgraph(
+        d.concept_graph, d.concept_edges, d.concept_attrs, datasources
+    )
+    condition_roots: set[str] = set().union(
+        *(roots for sets in roots_by_stage.values() for roots in sets)
+    )
+    _prune_existence_exclusive_roots(
+        d.concept_graph,
+        d.concept_edges,
+        d.concept_attrs,
+        d.buckets,
+        condition_roots,
+        condition_nodes,
+        protected_addresses=d.output_addresses | d.condition_arg_addresses,
+    )
+    return roots_by_stage, condition_nodes, condition_roots
+
+
+def _add_region_domains(
+    d: _RootDemand, rollup_padded: frozenset[str]
+) -> tuple[list[RegionDomain], list[GroupBucket]]:
+    """Decide the region domains and add the buckets they own."""
+    domains = decide_region_domains(
+        d.buckets,
+        d.concept_attrs,
+        d.environment,
+        d.keyspace,
+        d.condition_arg_addresses,
+        d.mandatory_list,
+        rollup_padded,
+    )
+    own = [r.bucket for r in domains if r.bucket is not None]
+    d.buckets.update({bucket.group_id: bucket for bucket in own})
+    return domains, own
+
+
+def _peel_entity_clusters(
+    d: _RootDemand, domains: list[RegionDomain], condition_roots: set[str]
+) -> None:
+    """Read the filter and output facts `_split_root_dimension_clusters`
+    peels entity clusters by, and peel them."""
+    projected_scalar_root_args = _projected_scalar_root_args(
+        d.mandatory_list, _grouping_keys(d.buckets)
+    )
+    pre_aggregate_args, post_aggregate_args = _filter_args(d.conditions)
+    _split_root_dimension_clusters(
+        d.buckets,
+        d.primary_group,
+        d.environment,
+        d.output_addresses | projected_scalar_root_args,
+        pre_aggregate_args,
+        _pre_aggregate_atom_mates(d.conditions),
+        post_aggregate_args | _post_aggregate_basic_args(d.mandatory_list),
+        _condition_aggregate_grains(d.conditions),
+        _finer_filter_grains(d.conditions),
+        domains,
+        d.concept_graph,
+        # a scan-filtered root reads the WHERE on its own scan, as a
+        # condition stage's roots do
+        condition_roots | {n for n, a in d.concept_attrs.items() if a.scan_filtered},
+        _select_sets(d.concept_graph, d.concept_edges, d.concept_attrs),
+    )
+
+
+def _add_condition_scans(
+    buckets: dict[str, GroupBucket],
+    concept_attrs: dict[str, ConceptAttrs],
+    roots_by_stage: dict[int | None, list[set[str]]],
+) -> dict[int | None, list[GroupBucket]]:
     scans = _condition_scans(concept_attrs, roots_by_stage)
     buckets.update(
         {scan.group_id: scan for stage_scans in scans.values() for scan in stage_scans}
     )
-    carry_region_spans(buckets, own, keyspace, environment)
-    trace_buckets("condition scans added, spans carried", buckets, primary_group)
-    return RootPartition(
-        {
-            stage: {
-                root: scan.group_id
-                for scan, roots in zip(stage_scans, roots_by_stage[stage])
-                for root in roots
-            }
-            for stage, stage_scans in scans.items()
-        },
-        condition_nodes,
-        domains,
-    )
+    return scans
+
+
+def _condition_feeders(
+    scans: dict[int | None, list[GroupBucket]],
+    roots_by_stage: dict[int | None, list[set[str]]],
+) -> dict[int | None, dict[str, str]]:
+    """Per condition stage, each condition root's pristine scan bucket."""
+    return {
+        stage: {
+            root: scan.group_id
+            for scan, roots in zip(stage_scans, roots_by_stage[stage])
+            for root in roots
+        }
+        for stage, stage_scans in scans.items()
+    }

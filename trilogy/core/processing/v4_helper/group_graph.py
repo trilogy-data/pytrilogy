@@ -303,6 +303,21 @@ def _fold_rollup_key_dims(
         del buckets[gid]
 
 
+# The group-edge `kind` records the strongest concept-level edge that maps
+# to it: lineage > constraint > existence. Lineage means the row stream
+# flows along this edge (JOIN partners, demand propagation, sibling-grain
+# projection). Constraint means topo ordering for filter pushdown with an
+# implied JOIN. Existence means side-channel only (subselect): the source
+# must be built and ordered before the consumer, but never JOINed in or
+# projected for sibling JOIN keys. When edges collapse, the stronger
+# guarantee wins.
+_EDGE_KIND_PRIORITY: dict[EdgeKind, int] = {
+    EdgeKind.EXISTENCE: 0,
+    EdgeKind.CONSTRAINT: 1,
+    EdgeKind.LINEAGE: 2,
+}
+
+
 def _materialize_group_graph(
     concept_edges: EdgeMap,
     concept_attrs: dict[str, ConceptAttrs],
@@ -321,76 +336,86 @@ def _materialize_group_graph(
     for gid, bucket in buckets.items():
         attrs[gid] = GroupAttrs.from_bucket(bucket)
         group_graph.add_node(gid)
+    _lift_concept_edges(
+        group_graph, group_edges, concept_edges, concept_attrs, primary_group, partition
+    )
+    _drop_implied_ordering_edges(group_graph, group_edges)
+    return group_graph, attrs, group_edges
 
-    # Propagate concept-level edges to the group level. Both `lineage` and
-    # `constraint` edges become group predecessor relationships: lineage is a
-    # computational dependency; constraint is a d1->d0 must-be-above ordering.
-    # Downstream consumers (the strategy walker, condition placement) treat
-    # both as "this group's outputs must be in the input CTE for the
-    # consumer". Without constraints a d1 aggregate used in a filter would be
-    # an island: the filter atom has nowhere to land and the d0 aggregate that
-    # consumes the filtered rows never gets the d1 group as a parent.
-    #
-    # Root edge routing: when a d1 calc node exists (an aggregate inside a
-    # WHERE clause), its lineage-feeding roots are duplicated into a second
-    # ROOT bucket (R_d1). Any root -> d1-subgraph edge sources from R_d1 so
-    # the d1 calc reads from a pristine scan; root -> anything-else routes
-    # through the default bucket and inherits its pushed-down WHEREs. With
-    # `then where` stage-qualified condition labels, each stage has its own
-    # R_d1; the consuming node's label picks the feeder.
+
+def _group_edge_source(
+    u: str,
+    v: str,
+    concept_attrs: dict[str, ConceptAttrs],
+    primary_group: dict[str, str],
+    partition: RootPartition,
+) -> str:
+    """Root edge routing: when a d1 calc node exists (an aggregate inside a
+    WHERE clause), its lineage-feeding roots are duplicated into a second
+    ROOT bucket (R_d1). Any root -> d1-subgraph edge sources from R_d1 so
+    the d1 calc reads from a pristine scan; root -> anything-else routes
+    through the default bucket and inherits its pushed-down WHEREs. With
+    `then where` stage-qualified condition labels, each stage has its own
+    R_d1; the consuming node's label picks the feeder."""
+    gu = primary_group[u]
     d1_feeders = partition.condition_feeders
-    d1_subgraph = partition.condition_nodes
-    # The group-edge `kind` records the strongest concept-level edge that maps
-    # to it: lineage > constraint > existence. Lineage means the row stream
-    # flows along this edge (JOIN partners, demand propagation, sibling-grain
-    # projection). Constraint means topo ordering for filter pushdown with an
-    # implied JOIN. Existence means side-channel only (subselect): the source
-    # must be built and ordered before the consumer, but never JOINed in or
-    # projected for sibling JOIN keys. When edges collapse, the stronger
-    # guarantee wins.
-    priority: dict[EdgeKind, int] = {
-        EdgeKind.EXISTENCE: 0,
-        EdgeKind.CONSTRAINT: 1,
-        EdgeKind.LINEAGE: 2,
-    }
+    if d1_feeders and v in partition.condition_nodes:
+        stage = concept_attrs[v].condition_stage
+        gu = d1_feeders.get(stage, {}).get(u, gu)
+    return gu
+
+
+def _lift_concept_edges(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+    primary_group: dict[str, str],
+    partition: RootPartition,
+) -> None:
+    """Propagate concept-level edges to the group level. Both `lineage` and
+    `constraint` edges become group predecessor relationships: lineage is a
+    computational dependency; constraint is a d1->d0 must-be-above ordering.
+    Downstream consumers (the strategy walker, condition placement) treat
+    both as "this group's outputs must be in the input CTE for the
+    consumer". Without constraints a d1 aggregate used in a filter would be
+    an island: the filter atom has nowhere to land and the d0 aggregate that
+    consumes the filtered rows never gets the d1 group as a parent."""
     for (u, v), ed in concept_edges.items():
         kind = ed.kind
         if kind not in DEPENDENCY_EDGE_KINDS:
             continue
-        gu = primary_group[u]
-        if d1_feeders and v in d1_subgraph:
-            stage = concept_attrs[v].condition_stage
-            gu = d1_feeders.get(stage, {}).get(u, gu)
+        gu = _group_edge_source(u, v, concept_attrs, primary_group, partition)
         gv = primary_group[v]
         if gu == gv:
             continue
         current = edge_kind(group_edges, gu, gv)
         if current is not None:
-            if priority[kind] > priority[current]:
+            if _EDGE_KIND_PRIORITY[kind] > _EDGE_KIND_PRIORITY[current]:
                 group_edges[(gu, gv)].kind = kind
         else:
             add_edge(group_graph, group_edges, gu, gv, kind)
 
-    # An EXISTENCE edge only orders the subselect source before its consumer.
-    # When the source group is itself a LINEAGE-descendant of the consumer
-    # group, that ordering is already implied by lineage and the extra edge is
-    # a pure back-edge forming a cycle with no new ordering (the gated row arg
-    # and the existence source's input share one node). Drop those.
-    #
-    # Same for a CONSTRAINT edge: it orders the condition group at or ABOVE the
-    # group it constrains. When that group is a lineage ANCESTOR of the
-    # condition group (the condition is computed FROM its rows, which is what
-    # a scalar BASIC over the shared root becomes when `_d1_calc_subgraph`
-    # declines to split the condition's roots out), everything at or above
-    # the condition group is already above it, so the edge adds no ordering,
-    # only a cycle. The atom lands at the merge instead, which for a
-    # row-level scalar selects exactly the same conjunction.
+
+def _drop_implied_ordering_edges(group_graph: nx.DiGraph, group_edges: EdgeMap) -> None:
+    """An EXISTENCE edge only orders the subselect source before its consumer.
+    When the source group is itself a LINEAGE-descendant of the consumer
+    group, that ordering is already implied by lineage and the extra edge is
+    a pure back-edge forming a cycle with no new ordering (the gated row arg
+    and the existence source's input share one node). Drop those.
+
+    Same for a CONSTRAINT edge: it orders the condition group at or ABOVE the
+    group it constrains. When that group is a lineage ANCESTOR of the
+    condition group (the condition is computed FROM its rows, which is what
+    a scalar BASIC over the shared root becomes when `_d1_calc_subgraph`
+    declines to split the condition's roots out), everything at or above
+    the condition group is already above it, so the edge adds no ordering,
+    only a cycle. The atom lands at the merge instead, which for a
+    row-level scalar selects exactly the same conjunction."""
     lineage_sub = lineage_subgraph(group_graph, group_edges)
     for gu, gv in edges_of_kind(group_edges, EdgeKind.EXISTENCE, EdgeKind.CONSTRAINT):
         if nx.has_path(lineage_sub, gv, gu):
             remove_edge(group_graph, group_edges, gu, gv)
-
-    return group_graph, attrs, group_edges
 
 
 def _statement_relation_addresses(environment: BuildEnvironment) -> frozenset[str]:
@@ -534,52 +559,18 @@ def _propagate_raw_filters_to_d1_roots(
     containment, and partition keys are not visible on the bucket. Returns the
     root_d1 gids that gained atoms."""
     existence_sources = {u for u, _ in edges_of_kind(group_edges, EdgeKind.EXISTENCE)}
-    d1_roots = [
-        gid
-        for gid in group_graph.nodes
-        if gid in attrs and attrs[gid].depth_label == DepthLabel.ROOT_D1
-    ]
-    main_roots = [
-        gid
-        for gid in group_graph.nodes
-        if gid in attrs
-        and attrs[gid].derivation == Derivation.ROOT
-        and attrs[gid].depth_label == DepthLabel.ROOT
-        and attrs[gid].condition_atoms
-    ]
+    main_roots = _filtered_main_roots(group_graph, attrs)
     touched: set[str] = set()
-    for d1_gid in d1_roots:
+    for d1_gid in _d1_root_gids(group_graph, attrs):
         reach = nx.descendants(group_graph, d1_gid) | {d1_gid}
         if reach & existence_sources:
             continue
-        cross_row_grains: list[set[str]] = []
-        blocked = False
-        for desc in reach - {d1_gid}:
-            desc_attrs = attrs.get(desc)
-            if desc_attrs is None or desc_attrs.depth_label != DepthLabel.D1:
-                continue
-            if desc_attrs.derivation in (Derivation.WINDOW, Derivation.GROUP_TO):
-                blocked = True
-                break
-            if desc_attrs.derivation == Derivation.AGGREGATE:
-                cross_row_grains.append(set(desc_attrs.grain_components))
-        if blocked:
+        cross_row_grains = _d1_cross_row_grains(attrs, reach - {d1_gid})
+        if cross_row_grains is None:
             continue
-        d1_members = set(attrs[d1_gid].primary_members)
-        # The datasource that supplies the MOST of root_d1's inputs is the table
-        # the d1 aggregate actually scans (an item-level avg scans the item
-        # table, not the fact, even though they share the `item.id` join key).
-        # Propagate a raw filter only when its columns live in THAT table;
-        # otherwise a filter on the fact wrongly narrows an item-level avg.
-        # Requiring all d1_members in one table fails for joined dim attributes
-        # that aren't base columns, so pick the best-overlap table instead.
-        scan_cols: frozenset[str] = frozenset()
-        best = 0
-        for cols in datasource_columns:
-            overlap = len(d1_members & cols)
-            if overlap > best:
-                best = overlap
-                scan_cols = cols
+        scan_cols = _d1_scan_columns(
+            set(attrs[d1_gid].primary_members), datasource_columns
+        )
         if not scan_cols:
             continue
         filter_scoped = _virtual_filter_scoped_columns(
@@ -587,28 +578,98 @@ def _propagate_raw_filters_to_d1_roots(
         )
         for m_gid in main_roots:
             for atom in attrs[m_gid].condition_atoms:
-                row_args = {a.address for a in atom.row_arguments}
-                if not row_args <= scan_cols:
-                    continue
-                # A `?` virtual-filter downstream already scopes this predicate
-                # per-aggregate; propagating it to the shared scan would narrow a
-                # sibling aggregate that omits it.
-                if row_args and row_args <= filter_scoped:
-                    continue
-                # Group-atomicity: every row arg FD by every downstream d1
-                # aggregate's grouping grain, so whole groups drop and the
-                # population value is unchanged. A non-atomic peer must never
-                # narrow a population gate's input (dual-scope contract).
-                if not all(
-                    concept_attr_fd_determines(concept_attrs, grain, arg)
-                    for grain in cross_row_grains
-                    for arg in row_args
+                if not _atom_reaches_d1_scan(
+                    atom, scan_cols, filter_scoped, cross_row_grains, concept_attrs
                 ):
                     continue
                 if atom not in attrs[d1_gid].condition_atoms:
                     attrs[d1_gid].condition_atoms.append(atom)
                     touched.add(d1_gid)
     return touched
+
+
+def _d1_root_gids(group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs]) -> list[str]:
+    return [
+        gid
+        for gid in group_graph.nodes
+        if gid in attrs and attrs[gid].depth_label == DepthLabel.ROOT_D1
+    ]
+
+
+def _filtered_main_roots(
+    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs]
+) -> list[str]:
+    return [
+        gid
+        for gid in group_graph.nodes
+        if gid in attrs
+        and attrs[gid].derivation == Derivation.ROOT
+        and attrs[gid].depth_label == DepthLabel.ROOT
+        and attrs[gid].condition_atoms
+    ]
+
+
+def _d1_cross_row_grains(
+    attrs: dict[str, GroupAttrs], downstream: set[str]
+) -> list[set[str]] | None:
+    """The grouping grains of the d1 aggregates below a root_d1, or None when
+    a d1 WINDOW/GROUP_TO blocks propagation."""
+    cross_row_grains: list[set[str]] = []
+    for desc in downstream:
+        desc_attrs = attrs.get(desc)
+        if desc_attrs is None or desc_attrs.depth_label != DepthLabel.D1:
+            continue
+        if desc_attrs.derivation in (Derivation.WINDOW, Derivation.GROUP_TO):
+            return None
+        if desc_attrs.derivation == Derivation.AGGREGATE:
+            cross_row_grains.append(set(desc_attrs.grain_components))
+    return cross_row_grains
+
+
+def _d1_scan_columns(
+    d1_members: set[str], datasource_columns: list[frozenset[str]]
+) -> frozenset[str]:
+    """The datasource that supplies the MOST of root_d1's inputs is the table
+    the d1 aggregate actually scans (an item-level avg scans the item
+    table, not the fact, even though they share the `item.id` join key).
+    Propagate a raw filter only when its columns live in THAT table;
+    otherwise a filter on the fact wrongly narrows an item-level avg.
+    Requiring all d1_members in one table fails for joined dim attributes
+    that aren't base columns, so pick the best-overlap table instead."""
+    scan_cols: frozenset[str] = frozenset()
+    best = 0
+    for cols in datasource_columns:
+        overlap = len(d1_members & cols)
+        if overlap > best:
+            best = overlap
+            scan_cols = cols
+    return scan_cols
+
+
+def _atom_reaches_d1_scan(
+    atom: BoolExpr,
+    scan_cols: frozenset[str],
+    filter_scoped: set[str],
+    cross_row_grains: list[set[str]],
+    concept_attrs: dict[str, ConceptAttrs],
+) -> bool:
+    row_args = {a.address for a in atom.row_arguments}
+    if not row_args <= scan_cols:
+        return False
+    # A `?` virtual-filter downstream already scopes this predicate
+    # per-aggregate; propagating it to the shared scan would narrow a
+    # sibling aggregate that omits it.
+    if row_args and row_args <= filter_scoped:
+        return False
+    # Group-atomicity: every row arg FD by every downstream d1
+    # aggregate's grouping grain, so whole groups drop and the
+    # population value is unchanged. A non-atomic peer must never
+    # narrow a population gate's input (dual-scope contract).
+    return all(
+        concept_attr_fd_determines(concept_attrs, grain, arg)
+        for grain in cross_row_grains
+        for arg in row_args
+    )
 
 
 def _scan_columns(ds: BuildDatasource, environment: BuildEnvironment) -> frozenset[str]:
