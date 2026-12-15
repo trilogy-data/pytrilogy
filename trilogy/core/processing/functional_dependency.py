@@ -27,10 +27,15 @@ def _fd_rows(
     partition arm leaves a column's concept unchanged. A grainless table
     identifies no row, so it determines nothing; its columns carry an empty
     grain, which would read as constants (`Binding.grainless_determines_nothing`)."""
+    selected = _select_copies(environment)
     for concept in environment.concepts.values():
-        # `sum(h) / (sum(h) by city)` is not one per city (213062)
         if concept.derivation != Derivation.BASIC or not reads_select_grain(concept):
             yield _row(concept, _concept_grain(concept))
+        elif concept.address in selected:
+            # an expression over a bare aggregate is one per its select's
+            # grain, not its other parents' (`sum(h) / (sum(h) by city)` by
+            # city, tag is not one per city: 213062)
+            yield (concept.address, _grain_of(selected[concept.address]), frozenset())
     for datasource in environment.datasources.values():
         grain = frozenset(datasource.grain.components)
         determinants = datasource.row_determinants
@@ -39,6 +44,15 @@ def _fd_rows(
         for concept in datasource.output_concepts:
             components = _grain_of(concept)
             yield _row(concept, determinants if components == grain else components)
+
+
+def _select_copies(environment: BuildEnvironment) -> dict[str, BuildConcept]:
+    """Each rowset column's select output, built at the select's grain."""
+    return {
+        concept.lineage.content.address: concept.lineage.content
+        for concept in environment.concepts.values()
+        if isinstance(concept.lineage, BuildRowsetItem)
+    }
 
 
 def reads_select_grain(concept: BuildConcept) -> bool:

@@ -1454,11 +1454,7 @@ def _aggregate_input_grain(
         input_grain |= _composite_relation_sibling_axes(
             frozenset(input_grain), environment
         )
-    minimal = minimize_build_grain(environment, input_grain)
-    # rows at the output grain, however the FDs spell it (217965)
-    if minimal == minimize_build_grain(environment, out_grain):
-        return out_grain
-    return minimal
+    return minimize_build_grain(environment, input_grain)
 
 
 def _inner_aggregate_grain(arg: BuildConceptArgs) -> set[str]:

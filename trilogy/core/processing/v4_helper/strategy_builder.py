@@ -6223,8 +6223,10 @@ def _wrap_for_grain(
                 # `BuildGrain.from_concepts` does on its own; `from_concepts`
                 # folds the property hierarchy only, so an enum declared `key
                 # city` that a source binds at grain(tree_id) never folds into
-                # it.
-                strict_fd_determines(environment, axis, concept.address)
+                # it. A grain reaching past the axis is moved too (`r.v1` by
+                # `r.city, r.species` the axis `r.species` fixes, 235531).
+                (grain_components.isdisjoint(axis) or not grain_components <= axis)
+                and strict_fd_determines(environment, axis, concept.address)
             )
             # a value at a grain the rows determine (`sum(x) by city, species`
             # beside `tree_id`): bucketed at its own grain it pairs with the
@@ -6242,7 +6244,11 @@ def _wrap_for_grain(
 
     wraps: list[StrategyNode] = []
     for grain_comps, concepts in by_grain.items():
-        if grain_comps == parent_grain_components or not grain_comps:
+        # rows unique on what the grain fixes are already at it
+        if not grain_comps or (
+            parent_grain_components
+            and parent_grain_components <= strict_fd_closure(environment, grain_comps)
+        ):
             wraps.append(parent_node)
             continue
         if not grain_comps <= parent_outputs:
