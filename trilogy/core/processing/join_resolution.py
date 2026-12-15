@@ -82,6 +82,7 @@ from trilogy.core.processing.join_key_groups import (
     is_coalescing_axis,
 )
 from trilogy.core.processing.null_provenance import (
+    NullProvenance,
     provenance,
     side_nullable,
 )
@@ -910,103 +911,142 @@ def _nullable_join(
         keys & right_facts.nullables - _rejected_nulls(left_facts, right_facts)
     )
     if left_is_nullable and right_is_nullable:
-        # Null-pairing is only sound when the padded rows name the same thing.
-        # The host's padding is the grain-bearing extension family; the feeder's
-        # padding lacks grain columns entirely, so pairing the two invents rows
-        # (extension-family cross products). Preserve the host and let plain
-        # equality drop the feeder's padding.
         if host is not None:
-            # a feeder's guest NULL is a fact row, not extension padding: it
-            # pairs only with the host's NULL for the same rows
-            feeder, held = (
-                (right_facts, left_facts) if host == left else (left_facts, right_facts)
-            )
-            if keys & feeder.guest_padded and (
-                _null_groups_unanchored(keys, left_facts, right_facts)
-                or _padding_unheld(keys, feeder, held, facts)
-            ):
-                return JoinType.FULL
-            return _preserving(host == left)
-        # A value NULL on one side (a guest order's address, grouped) names a
-        # real row; the other side's padding names nothing. Keep the row. An
-        # authored axis declines this like every other direction inference: the
-        # relation declares the pairing, so a NULL a side happens to carry on
-        # the declared key is not this rule's to read.
-        left_values = bool(keys & left_facts.extent_nullables)
-        if left_values != bool(
-            keys & right_facts.extent_nullables
-        ) and not facts.authored(keys):
-            padded, other = (
-                (left_facts, right_facts) if left_values else (right_facts, left_facts)
-            )
-            if not _guest_padding_only(keys, padded, facts) or _padding_unheld(
-                keys, padded, other, facts
-            ):
-                return _preserving(left_values)
-            # the groups an atom over the joined rows kept pair only with the
-            # rows it kept (83855; 131051 dropped padded ones)
-            if facts.applied or facts.consumer_applied:
-                return JoinType.INNER
-            return _preserving(not left_values)
-        # Padding for different spans never pairs (`get_node_joins` drops the
-        # null-safe equality), so INNER would shed both extension families.
-        if _pads_for_different_members(
-            left_facts, right_facts, keys, facts.span_families
-        ):
-            return JoinType.FULL
-        # Grain-aligned sides both weakened their EQUAL-domain claims on the
-        # merge axis itself, so INNER would drop each side's exclusive members;
-        # preserve both and let the null-safe equality pair the NULL groups.
-        if _is_nullable_grain_aligned_merge(left_facts, right_facts, keys):
-            return JoinType.FULL
-        # a value NULL group the other side has none of pairs with nothing,
-        # null-safe or not: keep it
-        left_value = bool(keys & left_facts.value_nullables)
-        if left_value != bool(
-            keys & right_facts.value_nullables
-        ) and not facts.authored(keys):
-            return _preserving(left_value)
-        # Off a declared relation, whether each of two sides reading other
-        # rows holds rows naming no member (a `?` binding) is data: keep both.
-        # A NULL the concept declares is a member like any other, which a
-        # complete binding holds: that pairing stays INNER.
-        if (
-            left_value
-            and bool(
-                keys & (left_facts.extent_nullables | right_facts.extent_nullables)
-            )
-            and not facts.authored(keys)
-            and _null_groups_unanchored(keys, left_facts, right_facts)
-        ):
-            return JoinType.FULL
-        return JoinType.INNER
+            return _hosted_null_join(left, keys, facts, host, left_facts, right_facts)
+        return _both_nullable_join(keys, facts, left_facts, right_facts)
     if left_is_nullable != right_is_nullable:
-        # A nullable key weakens that side's EQUAL-domain claim to "some
-        # subset, plus a NULL group". Between a fact and its lookup that still
-        # directs the join: the other side is a feeder whose unmatched rows
-        # carry no content. But when both sides are complete group-sets at the
-        # merge grain and the nullability rides the merge axis, a directional
-        # join would silently drop the non-nullable side's exclusive members,
-        # the very rows its intact domain claim promises. Preserve both, padded.
-        if _is_nullable_grain_aligned_merge(left_facts, right_facts, keys):
-            return JoinType.FULL
-        # A nullable side whose rows the other side's rows determine is that
-        # side's lookup, not its fact: a NULL key it holds without being a
-        # value names no row of the other side's (a species dimension beside
-        # the trees a WHERE kept, #972), so the fact's rows are the ones kept.
-        lookup = left_facts if left_is_nullable else right_facts
-        fact = right_facts if left_is_nullable else left_facts
-        if (
-            _dimension_of(lookup, fact)
-            and not keys & (lookup.value_nullables | lookup.guest_padded)
-            and not facts.authored(keys)
-        ):
-            return _preserving(not left_is_nullable)
-        return _preserving(left_is_nullable)
+        return _one_nullable_join(
+            keys, facts, left_facts, right_facts, left_is_nullable
+        )
     unfiltered = _unfiltered_copy(left_facts, right_facts, facts.applied)
     if unfiltered is not None:
         return _preserving(unfiltered)
     return JoinType.INNER
+
+
+def _hosted_null_join(
+    left: str,
+    keys: set[str],
+    facts: JoinFacts,
+    host: str,
+    left_facts: SideFacts,
+    right_facts: SideFacts,
+) -> JoinType:
+    """Null-pairing is only sound when the padded rows name the same thing.
+    The host's padding is the grain-bearing extension family; the feeder's
+    padding lacks grain columns entirely, so pairing the two invents rows
+    (extension-family cross products). Preserve the host and let plain
+    equality drop the feeder's padding. A feeder's guest NULL is a fact row,
+    not extension padding: it pairs only with the host's NULL for the same
+    rows."""
+    feeder, held = (
+        (right_facts, left_facts) if host == left else (left_facts, right_facts)
+    )
+    if keys & feeder.guest_padded and (
+        _null_groups_unanchored(keys, left_facts, right_facts)
+        or _padding_unheld(keys, feeder, held, facts)
+    ):
+        return JoinType.FULL
+    return _preserving(host == left)
+
+
+def _both_nullable_join(
+    keys: set[str], facts: JoinFacts, left_facts: SideFacts, right_facts: SideFacts
+) -> JoinType:
+    """Both sides nullable on `keys`, neither hosting: the null-safe equality
+    pairs the NULL groups unless they name different rows."""
+    by_extent = _extent_null_join(keys, facts, left_facts, right_facts)
+    if by_extent is not None:
+        return by_extent
+    # Padding for different spans never pairs (`get_node_joins` drops the
+    # null-safe equality), so INNER would shed both extension families.
+    if _pads_for_different_members(left_facts, right_facts, keys, facts.span_families):
+        return JoinType.FULL
+    # Grain-aligned sides both weakened their EQUAL-domain claims on the
+    # merge axis itself, so INNER would drop each side's exclusive members;
+    # preserve both and let the null-safe equality pair the NULL groups.
+    if _is_nullable_grain_aligned_merge(left_facts, right_facts, keys):
+        return JoinType.FULL
+    return _value_null_join(keys, facts, left_facts, right_facts)
+
+
+def _extent_null_join(
+    keys: set[str], facts: JoinFacts, left_facts: SideFacts, right_facts: SideFacts
+) -> JoinType | None:
+    """A value NULL on one side (a guest order's address, grouped) names a
+    real row; the other side's padding names nothing. Keep the row. An
+    authored axis declines this like every other direction inference: the
+    relation declares the pairing, so a NULL a side happens to carry on the
+    declared key is not this rule's to read."""
+    left_values = bool(keys & left_facts.extent_nullables)
+    if left_values == bool(keys & right_facts.extent_nullables) or facts.authored(keys):
+        return None
+    padded, other = (
+        (left_facts, right_facts) if left_values else (right_facts, left_facts)
+    )
+    if not _guest_padding_only(keys, padded, facts) or _padding_unheld(
+        keys, padded, other, facts
+    ):
+        return _preserving(left_values)
+    # the groups an atom over the joined rows kept pair only with the
+    # rows it kept (83855; 131051 dropped padded ones)
+    if facts.applied or facts.consumer_applied:
+        return JoinType.INNER
+    return _preserving(not left_values)
+
+
+def _value_null_join(
+    keys: set[str], facts: JoinFacts, left_facts: SideFacts, right_facts: SideFacts
+) -> JoinType:
+    """A value NULL group the other side has none of pairs with nothing,
+    null-safe or not: keep it. Off a declared relation, whether each of two
+    sides reading other rows holds rows naming no member (a `?` binding) is
+    data: keep both. A NULL the concept declares is a member like any other,
+    which a complete binding holds: that pairing stays INNER."""
+    left_value = bool(keys & left_facts.value_nullables)
+    if left_value != bool(keys & right_facts.value_nullables) and not facts.authored(
+        keys
+    ):
+        return _preserving(left_value)
+    if (
+        left_value
+        and bool(keys & (left_facts.extent_nullables | right_facts.extent_nullables))
+        and not facts.authored(keys)
+        and _null_groups_unanchored(keys, left_facts, right_facts)
+    ):
+        return JoinType.FULL
+    return JoinType.INNER
+
+
+def _one_nullable_join(
+    keys: set[str],
+    facts: JoinFacts,
+    left_facts: SideFacts,
+    right_facts: SideFacts,
+    left_is_nullable: bool,
+) -> JoinType:
+    """A nullable key weakens that side's EQUAL-domain claim to "some subset,
+    plus a NULL group". Between a fact and its lookup that still directs the
+    join: the other side is a feeder whose unmatched rows carry no content.
+    But when both sides are complete group-sets at the merge grain and the
+    nullability rides the merge axis, a directional join would silently drop
+    the non-nullable side's exclusive members, the very rows its intact
+    domain claim promises. Preserve both, padded."""
+    if _is_nullable_grain_aligned_merge(left_facts, right_facts, keys):
+        return JoinType.FULL
+    # A nullable side whose rows the other side's rows determine is that
+    # side's lookup, not its fact: a NULL key it holds without being a
+    # value names no row of the other side's (a species dimension beside
+    # the trees a WHERE kept, #972), so the fact's rows are the ones kept.
+    lookup = left_facts if left_is_nullable else right_facts
+    fact = right_facts if left_is_nullable else left_facts
+    if (
+        _dimension_of(lookup, fact)
+        and not keys & (lookup.value_nullables | lookup.guest_padded)
+        and not facts.authored(keys)
+    ):
+        return _preserving(not left_is_nullable)
+    return _preserving(left_is_nullable)
 
 
 def _guest_padding_only(keys: set[str], side: SideFacts, facts: JoinFacts) -> bool:
@@ -1987,76 +2027,82 @@ def _unawaited(
     ]
 
 
-def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
-    """One walk over the plan's pairings, from `seed` when given. Each step
-    joins the side the merge states first (`facts.rank`) among those the plan
-    pairs with a joined one on all that relates them (`JoinFacts.whole`)
-    whose stitches are walked (`_stitched`), then among the rest of them;
-    when it pairs none, the first of the rest seeds another island the same
-    way."""
-    paired = {
+def _paired_sides(facts: JoinFacts) -> set[str]:
+    """The sides the plan pairs with another on some key."""
+    return {
         side
         for pair, keys in facts.pair_keys.items()
         if len(pair) == 2 and keys
         for side in pair
     }
-    output: list[JoinOrderOutput] = []
-    walked: list[str] = [seed] if seed else []
-    eligible_left: set[str] = set(walked)
 
-    while unjoined := paired - eligible_left:
-        touching = [
-            side
-            for side in unjoined
-            if any(facts.walked_pair(side, left, walked) for left in walked)
-        ]
-        touching = _unawaited(facts, touching, unjoined) or touching
-        whole = [side for side in touching if facts.whole(side, walked)]
-        whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
-        # A NULL group on a guest-padded key stands for rows a later join
-        # pads, so a side awaiting that join seeds no tree unless it holds a
-        # scoped key: seeded, it met the guest's rows before any were padded
-        # (74623, 12995); keyed, it pairs on the key first (96964).
-        unawaited = _unawaited(facts, unjoined, unjoined)
-        seeds = [
-            s
-            for s in unjoined
-            if s in unawaited or facts.side(s).columns & facts.scoped_keys
-        ] or unjoined
-        right = min(
-            _stitched(facts, whole, eligible_left)
-            or whole
-            or _stitched(facts, touching, eligible_left)
-            or touching
-            or _stitched(facts, seeds, eligible_left)
-            or seeds,
-            key=facts.rank,
-        )
-        if touching:
-            join = _join_onto(right, walked, facts)
-            _equate_redundant_lefts(join, output)
-            if facts.covered:
-                _narrow_covered(join, walked, output, facts)
-            if facts.gated_covered:
-                _narrow_gated(join, walked, output, facts)
-            if facts.padded_join:
-                _narrow_rejected_padding(join, facts)
-            output.append(join)
-        elif eligible_left:
-            # a second island: its seed joins on nothing and the keyless-join
-            # guard judges it
-            output.append(
-                JoinOrderOutput(
-                    right=right, type=_island_type(right, eligible_left, facts), keys={}
-                )
-            )
-        eligible_left.add(right)
-        walked.append(right)
 
-    # Every side the plan pairs joined above; the rest pair with nothing, so
-    # they join on nothing and the keyless-join guard judges them. A one-row
-    # side (a `by *` total) is empty only when its input is, or a gate on it
-    # failed: it cross-joins, never pads.
+def _touching(facts: JoinFacts, unjoined: set[str], walked: list[str]) -> list[str]:
+    """The unjoined sides the plan pairs with a walked one, those not awaiting
+    a guest (`_unawaited`) when there are any."""
+    touching = [
+        side
+        for side in unjoined
+        if any(facts.walked_pair(side, left, walked) for left in walked)
+    ]
+    return _unawaited(facts, touching, unjoined) or touching
+
+
+def _island_seeds(facts: JoinFacts, unjoined: set[str]) -> Collection[str]:
+    """A NULL group on a guest-padded key stands for rows a later join pads,
+    so a side awaiting that join seeds no tree unless it holds a scoped key:
+    seeded, it met the guest's rows before any were padded (74623, 12995);
+    keyed, it pairs on the key first (96964)."""
+    unawaited = _unawaited(facts, unjoined, unjoined)
+    return [
+        s
+        for s in unjoined
+        if s in unawaited or facts.side(s).columns & facts.scoped_keys
+    ] or unjoined
+
+
+def _next_right(
+    facts: JoinFacts, unjoined: set[str], walked: list[str], eligible_left: set[str]
+) -> tuple[str, bool]:
+    """The side the walk joins next, and whether it pairs with a walked one."""
+    touching = _touching(facts, unjoined, walked)
+    whole = [side for side in touching if facts.whole(side, walked)]
+    whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
+    seeds = _island_seeds(facts, unjoined)
+    right = min(
+        _stitched(facts, whole, eligible_left)
+        or whole
+        or _stitched(facts, touching, eligible_left)
+        or touching
+        or _stitched(facts, seeds, eligible_left)
+        or seeds,
+        key=facts.rank,
+    )
+    return right, bool(touching)
+
+
+def _walked_join(
+    right: str, walked: list[str], output: list[JoinOrderOutput], facts: JoinFacts
+) -> JoinOrderOutput:
+    """`right` joined onto the walked sides, narrowed against the joins so far."""
+    join = _join_onto(right, walked, facts)
+    _equate_redundant_lefts(join, output)
+    if facts.covered:
+        _narrow_covered(join, walked, output, facts)
+    if facts.gated_covered:
+        _narrow_gated(join, walked, output, facts)
+    if facts.padded_join:
+        _narrow_rejected_padding(join, facts)
+    return join
+
+
+def _join_unpaired(
+    facts: JoinFacts, eligible_left: set[str], output: list[JoinOrderOutput]
+) -> None:
+    """Every side the plan pairs is joined; the rest pair with nothing, so
+    they join on nothing and the keyless-join guard judges them. A one-row
+    side (a `by *` total) is empty only when its input is, or a gate on it
+    failed: it cross-joins, never pads."""
     for ds in sorted(
         (x for x in facts.sides if x not in eligible_left),
         key=partial(_keyless_order, facts),
@@ -2075,6 +2121,35 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
                 )
             )
         eligible_left.add(ds)
+
+
+def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
+    """One walk over the plan's pairings, from `seed` when given. Each step
+    joins the side the merge states first (`facts.rank`) among those the plan
+    pairs with a joined one on all that relates them (`JoinFacts.whole`)
+    whose stitches are walked (`_stitched`), then among the rest of them;
+    when it pairs none, the first of the rest seeds another island the same
+    way."""
+    paired = _paired_sides(facts)
+    output: list[JoinOrderOutput] = []
+    walked: list[str] = [seed] if seed else []
+    eligible_left: set[str] = set(walked)
+
+    while unjoined := paired - eligible_left:
+        right, touching = _next_right(facts, unjoined, walked, eligible_left)
+        if touching:
+            output.append(_walked_join(right, walked, output, facts))
+        elif eligible_left:
+            # a second island: its seed joins on nothing and the keyless-join
+            # guard judges it
+            output.append(
+                JoinOrderOutput(
+                    right=right, type=_island_type(right, eligible_left, facts), keys={}
+                )
+            )
+        eligible_left.add(right)
+        walked.append(right)
+    _join_unpaired(facts, eligible_left, output)
     return output
 
 
@@ -3799,16 +3874,24 @@ def _pairs_relation_padding(
     )
 
 
-def _side_facts(
+@dataclass(frozen=True)
+class _SideNodes:
+    """The nodes a side's datasource marks partial, nullable and rollup-padded,
+    in the merge's spelling."""
+
+    own_partials: set[str]
+    partials: set[str]
+    nullables: set[str]
+    padded: set[str]
+
+
+def _side_nodes(
     datasource: DataSource,
     environment: BuildEnvironment,
     canon_node: Callable[[str], str],
-    host_canon: set[str] | None,
+    stamp: NullProvenance,
     held: frozenset[str],
-) -> tuple[SideFacts, dict[str, BuildConcept]]:
-    """One side's facts (bar `span_padding`, which reads every side), and the
-    concept it spells each of its columns with."""
-    concepts: dict[str, BuildConcept] = {}
+) -> _SideNodes:
     own_partials = {canon_node(c.address) for c in datasource.partial_concepts}
     # A LEFT scoped join on a derived key has no datasource column binding
     # to carry Modifier.PARTIAL. The merge keeps that key as a distinct
@@ -3822,7 +3905,6 @@ def _side_facts(
         for c in datasource.output_concepts
         if c.address in environment.scoped_partial_derived
     }
-    stamp = provenance(datasource)
     nullable_nodes = {canon_node(c.address) for c in datasource.nullable_concepts}
     if held:
         # a `?` binding's NULL is a value (an undated sale), not padding
@@ -3831,76 +3913,124 @@ def _side_facts(
             canon_node(a) for a in stamp.padded_by(held) if a not in value_null
         }
     padded_nodes = {canon_node(a) for a in stamp.rollup}
-    partial_keys: set[str] = set()
-    nullable_keys: set[str] = set()
-    rollup_keys: set[str] = set()
-    value_keys: set[str] = set()
-    # a partial still to be re-aggregated is not a value of any key
-    # (`Rollup.partial_is_not_a_key`)
-    unfinished = (
-        {
-            c.address
-            for c in pending_rollups(datasource.rollup_concepts, datasource.grain)
-        }
-        if isinstance(datasource, QueryDatasource)
-        else set()
+    return _SideNodes(own_partials, partial_nodes, nullable_nodes, padded_nodes)
+
+
+def _unfinished_rollups(datasource: DataSource) -> set[str]:
+    """A partial still to be re-aggregated is not a value of any key
+    (`Rollup.partial_is_not_a_key`)."""
+    if not isinstance(datasource, QueryDatasource):
+        return set()
+    return {
+        c.address for c in pending_rollups(datasource.rollup_concepts, datasource.grain)
+    }
+
+
+@dataclass(frozen=True)
+class _SideKeys:
+    """A side's visible columns by node, and which of them its datasource
+    marks partial, nullable (a value NULL or not) and rollup-padded."""
+
+    concepts: dict[str, BuildConcept] = field(default_factory=dict)
+    partials: set[str] = field(default_factory=set)
+    nullables: set[str] = field(default_factory=set)
+    values: set[str] = field(default_factory=set)
+    rollups: set[str] = field(default_factory=set)
+
+
+def _side_keys(
+    visible: list[BuildConcept],
+    unfinished: set[str],
+    canon_node: Callable[[str], str],
+    nodes: _SideNodes,
+    stamp: NullProvenance,
+) -> _SideKeys:
+    out = _SideKeys()
+    for concept in visible:
+        if concept.address in unfinished:
+            continue
+        node = canon_node(concept.address)
+        out.concepts.setdefault(node, concept)
+        if node in nodes.partials:
+            out.partials.add(node)
+        # the FIRST concept spelling the node decides the provenance
+        if node in nodes.nullables and node not in out.nullables:
+            out.nullables.add(node)
+            if stamp.values(concept):
+                out.values.add(node)
+        if node in nodes.padded:
+            out.rollups.add(node)
+    return out
+
+
+def _hosts_domain(
+    datasource: DataSource,
+    canon_node: Callable[[str], str],
+    host_canon: set[str] | None,
+    own_partials: set[str],
+) -> bool:
+    """Hosting a domain requires binding it COMPLETELY: a side carrying a `~`
+    key only partially (the fact's FK column) exposes the address but not the
+    domain, so it can never out-host the preserved span. Own-level marks, not
+    the deep collection: a span that completed a key against its dimension
+    clears its own mark while the raw fact scan below it keeps one."""
+    return (
+        host_canon is not None
+        and host_canon
+        <= {canon_node(c.address) for c in datasource.output_concepts} - own_partials
     )
+
+
+def _held_spans(
+    datasource: DataSource, canon_node: Callable[[str], str], held: frozenset[str]
+) -> frozenset[str]:
+    """A side holding a region's rows (its domain, or whatever read it) hosts
+    that region's extension rows on the join keyed by its span, whatever
+    columns it emits: the contract, not an inference from the bindings. Not on
+    a span this merge is built not to extend (a rowset body whose reader holds
+    the region): those rows are not this plan's to return."""
+    return frozenset(
+        canon_node(span) for span in held_region_spans(datasource) if span not in held
+    )
+
+
+def _side_facts(
+    datasource: DataSource,
+    environment: BuildEnvironment,
+    canon_node: Callable[[str], str],
+    host_canon: set[str] | None,
+    held: frozenset[str],
+) -> tuple[SideFacts, dict[str, BuildConcept]]:
+    """One side's facts (bar `span_padding`, which reads every side), and the
+    concept it spells each of its columns with."""
+    stamp = provenance(datasource)
+    nodes = _side_nodes(datasource, environment, canon_node, stamp, held)
+    unfinished = _unfinished_rollups(datasource)
     visible = [
         c
         for c in datasource.output_concepts
         if c.address not in datasource.hidden_concepts
     ]
-    for concept in visible:
-        if concept.address in unfinished:
-            continue
-        node = canon_node(concept.address)
-        concepts.setdefault(node, concept)
-        if node in partial_nodes:
-            partial_keys.add(node)
-        # the FIRST concept spelling the node decides the provenance
-        if node in nullable_nodes and node not in nullable_keys:
-            nullable_keys.add(node)
-            if stamp.values(concept):
-                value_keys.add(node)
-        if node in padded_nodes:
-            rollup_keys.add(node)
+    keys = _side_keys(visible, unfinished, canon_node, nodes, stamp)
     facts = SideFacts(
-        columns=frozenset(concepts),
-        partials=frozenset(partial_keys),
-        nullables=frozenset(nullable_keys),
-        value_nullables=frozenset(value_keys),
+        columns=frozenset(keys.concepts),
+        partials=frozenset(keys.partials),
+        nullables=frozenset(keys.nullables),
+        value_nullables=frozenset(keys.values),
         extent_nullables=frozenset(
-            nullable_keys & {canon_node(a) for a in stamp.extent}
+            keys.nullables & {canon_node(a) for a in stamp.extent}
         ),
-        guest_padded=frozenset(nullable_keys & {canon_node(a) for a in stamp.guest}),
-        rollup_padded=frozenset(rollup_keys),
+        guest_padded=frozenset(keys.nullables & {canon_node(a) for a in stamp.guest}),
+        rollup_padded=frozenset(keys.rollups),
         grain=frozenset(canon_node(a) for a in datasource.grain.components),
         determined=frozenset(
             canon_node(a)
             for a in strict_fd_closure(environment, datasource.grain.components)
         ),
-        # Hosting a domain requires binding it COMPLETELY: a side carrying a
-        # `~` key only partially (the fact's FK column) exposes the address
-        # but not the domain, so it can never out-host the preserved span.
-        # Own-level marks, not the deep collection: a span that completed a
-        # key against its dimension clears its own mark while the raw fact
-        # scan below it keeps one.
-        hosts=host_canon is not None
-        and host_canon
-        <= {canon_node(c.address) for c in datasource.output_concepts} - own_partials,
-        one_row=bool(concepts) and all(_computes_one_row(c) for c in visible),
+        hosts=_hosts_domain(datasource, canon_node, host_canon, nodes.own_partials),
+        one_row=bool(keys.concepts) and all(_computes_one_row(c) for c in visible),
         arm=_reads_arm(datasource),
-        # A side holding a region's rows (its domain, or whatever read it)
-        # hosts that region's extension rows on the join keyed by its span,
-        # whatever columns it emits: the contract, not an inference from the
-        # bindings. Not on a span this merge is built not to extend (a rowset
-        # body whose reader holds the region): those rows are not this plan's
-        # to return.
-        held_spans=frozenset(
-            canon_node(span)
-            for span in held_region_spans(datasource)
-            if span not in held
-        ),
+        held_spans=_held_spans(datasource, canon_node, held),
         filters=tuple(applied_atoms(datasource)),
         leaves=leaf_tables(datasource),
         row_tables=_row_tables(datasource),
@@ -3913,7 +4043,7 @@ def _side_facts(
             for c in datasource.partial_concepts
         },
     )
-    return facts, concepts
+    return facts, keys.concepts
 
 
 def _complete_equal(
@@ -3998,6 +4128,56 @@ def _concept_providers(
     return key_providers(datasource, concept.address, relation_stamps, computed=True)
 
 
+@dataclass(frozen=True)
+class _CoverScan:
+    """What `_covered_keys` reads of every ordered pair of sides."""
+
+    sides: Mapping[str, SideFacts]
+    nodes: Mapping[str, DataSource]
+    concepts: Mapping[tuple[str, str], BuildConcept]
+    graph: DomainGraph
+    carries: _Carries
+    vetoed: set[str]
+    declared: frozenset[str]
+    scoped_keys: frozenset[str]
+    vetoed_nodes: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Covers:
+    """`_covered_keys`' entries, filled pair by pair."""
+
+    out: set[tuple[str, str, str]] = field(default_factory=set)
+    boundary: set[tuple[str, str, str]] = field(default_factory=set)
+    proven: set[tuple[str, str, str]] = field(default_factory=set)
+    gated: set[tuple[str, str, str]] = field(default_factory=set)
+    through: set[tuple[str, str, str]] = field(default_factory=set)
+
+
+def _cover_scan(
+    sides: Mapping[str, SideFacts],
+    ds_node_map: Mapping[str, DataSource],
+    ds_concept_map: Mapping[tuple[str, str], BuildConcept],
+    environment: BuildEnvironment,
+    vetoed_nodes: frozenset[str],
+) -> _CoverScan:
+    graph = environment.domain_graph
+    carries = _Carries(ds_node_map, ds_concept_map, graph)
+    vetoed = graph.full_relation_keys()
+    declared = graph.declared_relation_keys()
+    return _CoverScan(
+        sides,
+        ds_node_map,
+        ds_concept_map,
+        graph,
+        carries,
+        vetoed,
+        declared,
+        environment.all_scoped_join_group_members(),
+        vetoed_nodes,
+    )
+
+
 def _covered_keys(
     sides: Mapping[str, SideFacts],
     ds_node_map: Mapping[str, DataSource],
@@ -4027,81 +4207,95 @@ def _covered_keys(
     off the column it joins is within it, and still vetoed), and those that
     hold only on the rows a side's extra filters pass
     (`JoinFacts.gated_covered`)."""
-    graph = environment.domain_graph
-    carries = _Carries(ds_node_map, ds_concept_map, graph)
-    vetoed = graph.full_relation_keys()
-    boundary: set[tuple[str, str, str]] = set()
-    proven: set[tuple[str, str, str]] = set()
-    declared = graph.declared_relation_keys()
-    out: set[tuple[str, str, str]] = set()
-    gated: set[tuple[str, str, str]] = set()
-    through: set[tuple[str, str, str]] = set()
-    keys = environment.all_scoped_join_group_members()
+    scan = _cover_scan(sides, ds_node_map, ds_concept_map, environment, vetoed_nodes)
+    covers = _Covers()
     for sub, sub_facts in sides.items():
         for key in sub_facts.columns:
-            sub_concept = ds_concept_map[(sub, key)]
             for sup, sup_facts in sides.items():
                 if sup == sub or key not in sup_facts.columns:
                     continue
-                sup_concept = ds_concept_map[(sup, key)]
-                if key in vetoed_nodes and _read_every_row(
-                    key,
-                    sub,
-                    sup,
-                    carries,
-                    _filtered_past(
-                        sub_facts,
-                        ds_node_map[sup],
-                        keys,
-                        key in sup_facts.value_nullables,
-                    ),
-                ):
-                    through.add((sub, sup, key))
-                related = graph.canonical(sub_concept.address) in declared
-                if (
-                    key not in sub_facts.partials
-                    and sub_concept.address == sup_concept.address
-                ):
-                    if (
-                        _twins(key, sub, sup, sides, carries, related)
-                        or _within_stream(key, sub, sup, sides, carries)
-                        or _joined_within(key, sub, sup, sides, carries)
-                    ):
-                        out.add((sub, sup, key))
-                    elif _gated_twins(key, sub, sup, sides, carries):
-                        gated.add((sub, sup, key))
-                    continue
-                within = (
-                    graph.relation(sub_concept.address, sup_concept.address) in _WITHIN
-                )
-                rule_b = bool(
-                    (sub_concept.all_spellings | sup_concept.all_spellings) & vetoed
-                ) and graph.proven_within(
-                    sub_concept.address,
-                    sup_concept.address,
-                    sup_concept.all_spellings,
-                )
-                if (
-                    (
-                        key not in sub_facts.nullables
-                        or related
-                        and _null_alike(key, sub_facts, sup_facts)
-                    )
-                    and (within or rule_b)
-                    and carries(sup, key)
-                ):
-                    out.add((sub, sup, key))
-                    if not carries(sup, key, boundaries=False):
-                        boundary.add((sub, sup, key))
-                    if rule_b:
-                        proven.add((sub, sup, key))
+                _cover_pair(scan, covers, sub, sup, key)
     return (
-        frozenset(out),
-        frozenset(boundary),
-        frozenset(proven),
-        frozenset(gated),
-        frozenset(through),
+        frozenset(covers.out),
+        frozenset(covers.boundary),
+        frozenset(covers.proven),
+        frozenset(covers.gated),
+        frozenset(covers.through),
     )
+
+
+def _cover_pair(
+    scan: _CoverScan, covers: _Covers, sub: str, sup: str, key: str
+) -> None:
+    """The entries `sub` beside `sup` on `key` adds."""
+    sub_facts, sup_facts = scan.sides[sub], scan.sides[sup]
+    sub_concept = scan.concepts[(sub, key)]
+    sup_concept = scan.concepts[(sup, key)]
+    if key in scan.vetoed_nodes and _read_every_row(
+        key,
+        sub,
+        sup,
+        scan.carries,
+        _filtered_past(
+            sub_facts,
+            scan.nodes[sup],
+            scan.scoped_keys,
+            key in sup_facts.value_nullables,
+        ),
+    ):
+        covers.through.add((sub, sup, key))
+    related = scan.graph.canonical(sub_concept.address) in scan.declared
+    if key not in sub_facts.partials and sub_concept.address == sup_concept.address:
+        _cover_twin(scan, covers, sub, sup, key, related)
+        return
+    _cover_within(scan, covers, sub, sup, key, related)
+
+
+def _cover_twin(
+    scan: _CoverScan, covers: _Covers, sub: str, sup: str, key: str, related: bool
+) -> None:
+    """One concept bound complete on both sides."""
+    sides, carries = scan.sides, scan.carries
+    if (
+        _twins(key, sub, sup, sides, carries, related)
+        or _within_stream(key, sub, sup, sides, carries)
+        or _joined_within(key, sub, sup, sides, carries)
+    ):
+        covers.out.add((sub, sup, key))
+    elif _gated_twins(key, sub, sup, sides, carries):
+        covers.gated.add((sub, sup, key))
+
+
+def _cover_within(
+    scan: _CoverScan, covers: _Covers, sub: str, sup: str, key: str, related: bool
+) -> None:
+    """Two spellings the domain graph relates, or a FULL-declared key's graph
+    proof (rule b)."""
+    graph = scan.graph
+    sub_concept = scan.concepts[(sub, key)]
+    sup_concept = scan.concepts[(sup, key)]
+    within = graph.relation(sub_concept.address, sup_concept.address) in _WITHIN
+    rule_b = bool(
+        (sub_concept.all_spellings | sup_concept.all_spellings) & scan.vetoed
+    ) and graph.proven_within(
+        sub_concept.address,
+        sup_concept.address,
+        sup_concept.all_spellings,
+    )
+    if (
+        (
+            key not in scan.sides[sub].nullables
+            or related
+            and _null_alike(key, scan.sides[sub], scan.sides[sup])
+        )
+        and (within or rule_b)
+        and scan.carries(sup, key)
+    ):
+        covers.out.add((sub, sup, key))
+        if not scan.carries(sup, key, boundaries=False):
+            covers.boundary.add((sub, sup, key))
+        if rule_b:
+            covers.proven.add((sub, sup, key))
 
 
 _WITHIN = (ResolvedRelation.SUBSET, ResolvedRelation.EQUAL)

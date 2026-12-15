@@ -972,6 +972,99 @@ def _concept_has_non_basic_merge_origin(
     )
 
 
+def _bridge_concept_nodes(
+    request: SourceRequest, plan: BridgePlan, ds_node: str, bridge_addresses: set[str]
+) -> list[str]:
+    concept_nodes = _local_concept_nodes_for_datasource(
+        plan.graph,
+        ds_node,
+        bridge_addresses,
+        request.environment,
+    )
+    concept_nodes.extend(
+        _original_datasource_concept_nodes(
+            request.graph,
+            plan.graph,
+            ds_node,
+            bridge_addresses,
+            request.environment,
+        )
+    )
+    concept_nodes.extend(
+        _datasource_grain_concept_nodes(
+            plan.graph,
+            ds_node,
+            concept_nodes,
+            request.environment,
+        )
+    )
+    return sorted(set(concept_nodes))
+
+
+def _bridge_scan_conditions(
+    request: SourceRequest, ds_obj: BuildDatasource | BuildUnionDatasource | None
+) -> BuildWhereClause | None:
+    """The WHERE only for a `complete where` partial the query implies, so
+    `create_select_node_candidate` clears its partial flag (partial_is_full)
+    and applies the predicate on the scan; otherwise its outputs stay partial
+    and `_complete_partial_requested` joins the full table back in. Other
+    sources get the condition post-merge."""
+    if (
+        isinstance(ds_obj, BuildDatasource)
+        and ds_obj.non_partial_for is not None
+        and request.conditions is not None
+        and condition_implies(
+            request.conditions.conditional, ds_obj.non_partial_for.conditional
+        )
+    ):
+        return request.conditions
+    return None
+
+
+def _bridge_scanned(
+    request: SourceRequest,
+    plan: BridgePlan,
+    ds_node: str,
+    ds_obj: BuildDatasource | BuildUnionDatasource | None,
+    concept_nodes: list[str],
+) -> list[BuildConcept]:
+    # a condition's argument is asked for by its own name too (a WHERE
+    # twin beside the select's alias of one stored aggregate)
+    scanned = subgraph_concepts(
+        concept_nodes, request.environment, [*request.outputs, *plan.concepts]
+    )
+    if ds_node in plan.joined_scans and isinstance(ds_obj, BuildDatasource):
+        # its rows meet the join before any re-aggregation
+        scanned = unique(
+            scanned
+            + [request.environment.concepts[a] for a in ds_obj.grain.components],
+            "address",
+        )
+    return scanned
+
+
+def _bridge_datasource_node(
+    request: SourceRequest, plan: BridgePlan, ds_node: str, bridge_addresses: set[str]
+) -> StrategyNode | None:
+    concept_nodes = _bridge_concept_nodes(request, plan, ds_node, bridge_addresses)
+    if not concept_nodes:
+        return None
+    ds_obj = plan.graph.datasources.get(ds_node)
+    candidate = create_select_node_candidate(
+        ds_node,
+        _bridge_scanned(request, plan, ds_node, ds_obj, concept_nodes),
+        g=plan.graph,
+        environment=request.environment,
+        depth=request.depth + 1,
+        conditions=_bridge_scan_conditions(request, ds_obj),
+    )
+    return finalize_select_node(
+        candidate,
+        environment=request.environment,
+        depth=request.depth + 1,
+    )
+
+
 def _datasource_nodes_for_bridge(
     request: SourceRequest,
     plan: BridgePlan,
@@ -987,78 +1080,11 @@ def _datasource_nodes_for_bridge(
     parents: list[StrategyNode] = []
     bridge_addresses = {concept.address for concept in plan.concepts}
     for ds_node in sorted(node for node in plan.graph.datasources):
-        concept_nodes = _local_concept_nodes_for_datasource(
-            plan.graph,
-            ds_node,
-            bridge_addresses,
-            request.environment,
-        )
-        concept_nodes.extend(
-            _original_datasource_concept_nodes(
-                request.graph,
-                plan.graph,
-                ds_node,
-                bridge_addresses,
-                request.environment,
-            )
-        )
-        concept_nodes.extend(
-            _datasource_grain_concept_nodes(
-                plan.graph,
-                ds_node,
-                concept_nodes,
-                request.environment,
-            )
-        )
-        concept_nodes = sorted(set(concept_nodes))
-        if not concept_nodes:
+        parent = _bridge_datasource_node(request, plan, ds_node, bridge_addresses)
+        if parent is None:
             continue
-        # Pass the WHERE only to a `complete where` partial the query implies, so
-        # `create_select_node_candidate` clears its partial flag (partial_is_full)
-        # and applies the predicate on the scan; otherwise its outputs stay
-        # partial and `_complete_partial_requested` joins the full table back in.
-        # Other sources get the condition post-merge.
-        ds_obj = plan.graph.datasources.get(ds_node)
-        ds_conditions = (
-            request.conditions
-            if (
-                isinstance(ds_obj, BuildDatasource)
-                and ds_obj.non_partial_for is not None
-                and request.conditions is not None
-                and condition_implies(
-                    request.conditions.conditional, ds_obj.non_partial_for.conditional
-                )
-            )
-            else None
-        )
-        # a condition's argument is asked for by its own name too (a WHERE
-        # twin beside the select's alias of one stored aggregate)
-        scanned = subgraph_concepts(
-            concept_nodes, request.environment, [*request.outputs, *plan.concepts]
-        )
-        if ds_node in plan.joined_scans and isinstance(ds_obj, BuildDatasource):
-            # its rows meet the join before any re-aggregation
-            scanned = unique(
-                scanned
-                + [request.environment.concepts[a] for a in ds_obj.grain.components],
-                "address",
-            )
-        candidate = create_select_node_candidate(
-            ds_node,
-            scanned,
-            g=plan.graph,
-            environment=request.environment,
-            depth=request.depth + 1,
-            conditions=ds_conditions,
-        )
-        parents.append(
-            finalize_select_node(
-                candidate,
-                environment=request.environment,
-                depth=request.depth + 1,
-            )
-        )
-        sides[id(parents[-1])] = ds_node
+        parents.append(parent)
+        sides[id(parent)] = ds_node
     if accept_partial and not request.complete_partials:
         parents = _drop_redundant_subset_sources(parents)
     parents.extend(_derived_connector_nodes(request, plan, parents, sides, unsearched))
@@ -1090,6 +1116,97 @@ def _drop_redundant_subset_sources(
     return kept
 
 
+@dataclass(frozen=True)
+class _ConnectorScope:
+    """What every derived connector of one bridge is planned against: the
+    addresses the scans already source and the aliases the search forced."""
+
+    request: SourceRequest
+    plan: BridgePlan
+    covered: set[str]
+    forced: set[str]
+
+
+def _skips_connector(
+    scope: _ConnectorScope,
+    concept_covered: bool,
+    alias: str,
+    origin: BuildConcept,
+    planned: set[str],
+) -> bool:
+    """Skip non-derived origins, anything a datasource already sources (the
+    concept itself or its origin: a merge key a scan stores never needs its
+    merge partner derived), unless the search chose that origin as a
+    connector, and any connector currently mid-plan. The last is the re-entry
+    guard: planning a connector recurses to source its own inputs, whose
+    bridge re-routes through the same connector; without the guard that
+    re-injects forever."""
+    return (
+        origin.lineage is None
+        or origin.address in planned
+        or (
+            (concept_covered or origin.address in scope.covered)
+            and alias not in scope.forced
+        )
+        or origin.address in scope.request.history.connectors_in_progress
+    )
+
+
+def _connector_mandatory(
+    scope: _ConnectorScope, alias: str, origin: BuildConcept
+) -> tuple[set[str], UniqueList[BuildConcept]]:
+    """The connector's grain keys and what it must emit.
+
+    Carry the connector's grain keys (e.g. a recursion keyed by `id` must emit
+    `id`, not group it away) so the merge can join the connector back to the
+    consumer on that key. The key must be emitted even when another parent
+    already covers it: it IS the join column, and dropping it leaves the merge
+    with no shared key and a 1=1 cross join. An uncovered bridge concept
+    FD-riding the connector's grain must ride the connector too: the
+    datasource gap-fill stands down for non-BASIC merge bridges, so no raw
+    scan will ever supply it (a window keyed by the connector's grain then
+    computes inline on the scan carrying its argument). A connector whose
+    grain offers no axis beyond the merged key emits its input keys instead
+    (see `connector_join_keys`), the same contract `_connector_candidates`
+    bound when the search picked it. Without them the subplan joins the
+    consumer only on the key it exists to relate, which is no join at all."""
+    env = scope.request.environment
+    grain_components = set(origin.grain.components) | connector_join_keys(alias, origin)
+    carried = [
+        c
+        for c in scope.plan.concepts
+        if c.address not in scope.covered
+        and c.address != origin.address
+        and c.address not in grain_components
+        and c.grain.components
+        and set(c.grain.components) <= grain_components
+    ]
+    mandatory = unique(
+        [origin]
+        + [
+            env.concepts[address]
+            for address in sorted(grain_components)
+            if address in env.concepts
+        ]
+        + carried,
+        "address",
+    )
+    return grain_components, mandatory
+
+
+def _searched_connector(
+    request: SourceRequest, origin: BuildConcept, mandatory: list[BuildConcept]
+) -> StrategyNode | None:
+    history = request.history
+    history.connectors_in_progress.add(origin.address)
+    try:
+        return _search_node(
+            mandatory, request.environment, request.graph, request.depth + 1, history
+        )
+    finally:
+        history.connectors_in_progress.discard(origin.address)
+
+
 def _derived_connector_nodes(
     request: SourceRequest,
     plan: BridgePlan,
@@ -1114,85 +1231,29 @@ def _derived_connector_nodes(
     forced = set(plan.connector_aliases)
     if not forced and {c.address for c in plan.concepts} <= covered:
         return []
-    env = request.environment
-    history = request.history
+    scope = _ConnectorScope(request, plan, covered, forced)
     planned: set[str] = set()
     connectors: list[StrategyNode] = []
     for concept in plan.concepts:
         concept_covered = concept.address in covered
         for alias in (concept.address, *concept.pseudonyms):
-            origin = env.alias_origin_lookup.get(alias)
-            # Skip non-derived origins, anything a datasource already sources
-            # (the concept itself or its origin: a merge key a scan stores never
-            # needs its merge partner derived), unless the search chose that
-            # origin as a connector, and any connector currently mid-plan. The
-            # last is the re-entry guard: planning a connector recurses to source
-            # its own inputs, whose bridge re-routes through the same connector;
-            # without the guard that re-injects forever.
-            if (
-                origin is None
-                or origin.lineage is None
-                or origin.address in planned
-                or (
-                    (concept_covered or origin.address in covered)
-                    and alias not in forced
-                )
-                or origin.address in history.connectors_in_progress
+            origin = request.environment.alias_origin_lookup.get(alias)
+            if origin is None or _skips_connector(
+                scope, concept_covered, alias, origin, planned
             ):
                 continue
-            # Carry the connector's grain keys (e.g. a recursion keyed by `id`
-            # must emit `id`, not group it away) so the merge can join the
-            # connector back to the consumer on that key. The key must be emitted
-            # even when another parent already covers it: it IS the join column,
-            # and dropping it leaves the merge with no shared key and a 1=1
-            # cross join. An uncovered bridge concept FD-riding the connector's
-            # grain must ride the connector too: the datasource gap-fill stands
-            # down for non-BASIC merge bridges, so no raw scan will ever supply
-            # it (a window keyed by the connector's grain then computes inline
-            # on the scan carrying its argument). A connector whose grain
-            # offers no axis beyond the merged key emits its input keys instead
-            # (see `connector_join_keys`), the same contract
-            # `_connector_candidates` bound when the search picked it. Without
-            # them the subplan joins the consumer only on the key it exists to
-            # relate, which is no join at all.
-            grain_components = set(origin.grain.components) | connector_join_keys(
-                alias, origin
-            )
-            carried = [
-                c
-                for c in plan.concepts
-                if c.address not in covered
-                and c.address != origin.address
-                and c.address not in grain_components
-                and c.grain.components
-                and set(c.grain.components) <= grain_components
-            ]
-            mandatory = unique(
-                [origin]
-                + [
-                    env.concepts[address]
-                    for address in sorted(grain_components)
-                    if address in env.concepts
-                ]
-                + carried,
-                "address",
-            )
-            history.connectors_in_progress.add(origin.address)
-            try:
-                connector = _search_node(
-                    mandatory, env, request.graph, request.depth + 1, history
+            grain_components, mandatory = _connector_mandatory(scope, alias, origin)
+            connector = _searched_connector(request, origin, mandatory)
+            if connector is None:
+                continue
+            planned.add(origin.address)
+            connectors.append(connector)
+            sides[id(connector)] = CONNECTOR_NODE_PREFIX + alias
+            if alias not in forced:
+                # the merged key it supplies and the keys it carries to join
+                unsearched[CONNECTOR_NODE_PREFIX + alias] = frozenset(
+                    {concept.address, alias, origin.address} | grain_components
                 )
-            finally:
-                history.connectors_in_progress.discard(origin.address)
-            if connector is not None:
-                planned.add(origin.address)
-                connectors.append(connector)
-                sides[id(connector)] = CONNECTOR_NODE_PREFIX + alias
-                if alias not in forced:
-                    # the merged key it supplies and the keys it carries to join
-                    unsearched[CONNECTOR_NODE_PREFIX + alias] = frozenset(
-                        {concept.address, alias, origin.address} | grain_components
-                    )
     return connectors
 
 
@@ -1815,26 +1876,22 @@ def _complete_partial_requested(
     )
 
 
-def _finer_filter_rollup_source(
-    request: SourceRequest,
-) -> tuple[str, BuildDatasource | BuildUnionDatasource, bool] | None:
-    """A single datasource that can serve an rollup aggregate under a
-    filter on a column *finer* than the requested grain.
+_FinerMatch = tuple[str, BuildDatasource | BuildUnionDatasource, bool]
 
-    The filter splits the requested groups (e.g. `WHERE order_date` below a
-    `customer_id` grain), so the only correct plan is to scan a summary table
-    that carries both the aggregate and the finer column, push the filter into
-    that scan, then roll up to the requested grain. A coarser exact table
-    (`agg_by_customer`) can't express the filter: joining its unfiltered count
-    to a separately-filtered key list double-counts. We require ONE datasource
-    that binds every requested aggregate, holds the requested grain keys, and
-    supports the finer filter; otherwise there is no safe pinned source. A
-    stacked family qualifies when every arm does: each arm filters and rolls
-    its own disjoint rows (`Stack.stacked_summary_sum_exact`).
 
-    The flag is True when the scan cannot apply the WHERE alone: it reads a
-    dimension joined onto the summary's grain, or a stored aggregate, which
-    a scan never filters on (`datasource_conditions`)."""
+@dataclass(frozen=True)
+class _FinerRollup:
+    """A WHERE finer than the requested grain, and what a summary must bind
+    and roll up to serve the request under it."""
+
+    conditions: BuildWhereClause
+    aggregates: list[BuildConcept]
+    target_grain: BuildGrain
+    target_canonicals: set[str]
+    condition_canonicals: set[str]
+
+
+def _finer_rollup(request: SourceRequest) -> _FinerRollup | None:
     conditions = request.conditions
     if conditions is None:
         return None
@@ -1855,66 +1912,97 @@ def _finer_filter_rollup_source(
         for c in outputs
     ):
         return None
-    finer = filter_finer_row_args(conditions, target_grain, environment.concepts)
-    if not finer:
+    if not filter_finer_row_args(conditions, target_grain, environment.concepts):
         return None
     condition_canonicals = _condition_canonicals(conditions)
     target_canonicals = {
         environment.concepts[c].canonical_address if c in environment.concepts else c
         for c in target_components
     } | {c.canonical_address for c in outputs if not c.is_aggregate}
-    candidates: list[tuple[str, BuildDatasource | BuildUnionDatasource]] = [
-        (datasource_to_node(ds), ds) for ds in request.graph.scope.datasources
-    ] + [
+    return _FinerRollup(
+        conditions, aggregates, target_grain, target_canonicals, condition_canonicals
+    )
+
+
+def _finer_rollup_candidates(
+    request: SourceRequest,
+) -> list[tuple[str, BuildDatasource | BuildUnionDatasource]]:
+    return [(datasource_to_node(ds), ds) for ds in request.graph.scope.datasources] + [
         (node, ds)
         for node, ds in request.graph.datasources.items()
         if isinstance(ds, BuildUnionDatasource)
     ]
-    matches: list[tuple[str, BuildDatasource | BuildUnionDatasource, bool]] = []
-    for node, ds in candidates:
-        if not holds_every_kept_row(ds, conditions):
-            continue
-        arms = _arms(ds)
-        canonicals = frozenset.intersection(
-            *(
-                frozenset(c.canonical_address for c in arm.output_concepts)
-                for arm in arms
+
+
+def _binds_rollup_targets(
+    request: SourceRequest,
+    rollup: _FinerRollup,
+    arms: list[BuildDatasource],
+    canonicals: frozenset[str],
+) -> bool:
+    """A target the summary does not bind is a dimension's column keyed on
+    its grain, joined on like a filter, when every aggregate groups by it:
+    one beside it at a coarser grain is not regrouped by it."""
+    concepts = request.environment.concepts
+    return all(
+        c in canonicals
+        or (
+            len(arms) == 1
+            and joinable_property(concepts.get(c), arms[0])
+            and all(
+                at_own_grain(a, rollup.target_grain, concepts)
+                for a in rollup.aggregates
             )
         )
-        # a target the summary does not bind is a dimension's column keyed on
-        # its grain, joined on like a filter, when every aggregate groups by
-        # it: one beside it at a coarser grain is not regrouped by it
-        if not all(
-            c in canonicals
-            or (
-                len(arms) == 1
-                and joinable_property(environment.concepts.get(c), arms[0])
-                and all(
-                    at_own_grain(a, target_grain, environment.concepts)
-                    for a in aggregates
-                )
-            )
-            for c in target_canonicals
-        ) or not _rolls_every_aggregate(ds, request, target_grain, aggregates):
-            continue
-        joined = (
-            not target_canonicals <= canonicals
-            or not condition_canonicals <= canonicals
-            or not is_scalar_condition(conditions.conditional)
-            or (
-                isinstance(ds, BuildDatasource)
-                and any(joined_condition_columns(ds, c) for c in aggregates)
-            )
+        for c in rollup.target_canonicals
+    )
+
+
+def _rollup_reads_joined(
+    rollup: _FinerRollup,
+    ds: BuildDatasource | BuildUnionDatasource,
+    canonicals: frozenset[str],
+) -> bool:
+    return (
+        not rollup.target_canonicals <= canonicals
+        or not rollup.condition_canonicals <= canonicals
+        or not is_scalar_condition(rollup.conditions.conditional)
+        or (
+            isinstance(ds, BuildDatasource)
+            and any(joined_condition_columns(ds, c) for c in rollup.aggregates)
         )
-        # an arm-by-arm rollup has no joined-dimension plan
-        if joined and isinstance(ds, BuildUnionDatasource):
-            continue
-        matches.append((node, ds, joined))
-    if not matches:
+    )
+
+
+def _finer_rollup_match(
+    request: SourceRequest,
+    rollup: _FinerRollup,
+    node: str,
+    ds: BuildDatasource | BuildUnionDatasource,
+) -> _FinerMatch | None:
+    if not holds_every_kept_row(ds, rollup.conditions):
         return None
-    # Prefer a scan that applies the WHERE alone, then one no other match holds
-    # fewer rows than, then the finest match closest to the requested grain
-    # (fewest dropped grain components).
+    arms = _arms(ds)
+    canonicals = frozenset.intersection(
+        *(frozenset(c.canonical_address for c in arm.output_concepts) for arm in arms)
+    )
+    if not _binds_rollup_targets(
+        request, rollup, arms, canonicals
+    ) or not _rolls_every_aggregate(
+        ds, request, rollup.target_grain, rollup.aggregates
+    ):
+        return None
+    joined = _rollup_reads_joined(rollup, ds, canonicals)
+    # an arm-by-arm rollup has no joined-dimension plan
+    if joined and isinstance(ds, BuildUnionDatasource):
+        return None
+    return (node, ds, joined)
+
+
+def _preferred_finer_match(matches: list[_FinerMatch]) -> _FinerMatch:
+    """A scan that applies the WHERE alone, then one no other match holds
+    fewer rows than, then the finest match closest to the requested grain
+    (fewest dropped grain components)."""
     pool = [ds for _, ds, _ in matches]
     matches.sort(
         key=lambda m: (
@@ -1925,6 +2013,39 @@ def _finer_filter_rollup_source(
         )
     )
     return matches[0]
+
+
+def _finer_filter_rollup_source(
+    request: SourceRequest,
+) -> _FinerMatch | None:
+    """A single datasource that can serve an rollup aggregate under a
+    filter on a column *finer* than the requested grain.
+
+    The filter splits the requested groups (e.g. `WHERE order_date` below a
+    `customer_id` grain), so the only correct plan is to scan a summary table
+    that carries both the aggregate and the finer column, push the filter into
+    that scan, then roll up to the requested grain. A coarser exact table
+    (`agg_by_customer`) can't express the filter: joining its unfiltered count
+    to a separately-filtered key list double-counts. We require ONE datasource
+    that binds every requested aggregate, holds the requested grain keys, and
+    supports the finer filter; otherwise there is no safe pinned source. A
+    stacked family qualifies when every arm does: each arm filters and rolls
+    its own disjoint rows (`Stack.stacked_summary_sum_exact`).
+
+    The flag is True when the scan cannot apply the WHERE alone: it reads a
+    dimension joined onto the summary's grain, or a stored aggregate, which
+    a scan never filters on (`datasource_conditions`)."""
+    rollup = _finer_rollup(request)
+    if rollup is None:
+        return None
+    matches = [
+        match
+        for node, ds in _finer_rollup_candidates(request)
+        if (match := _finer_rollup_match(request, rollup, node, ds)) is not None
+    ]
+    if not matches:
+        return None
+    return _preferred_finer_match(matches)
 
 
 def _keyed_on(concept: BuildConcept, components: set[str]) -> bool:
@@ -2059,18 +2180,21 @@ def _plan_finer_filter_rollup(request: SourceRequest) -> StrategyNode | None:
     )
 
 
-def _plan_joined_filter_rollup(
-    request: SourceRequest, ds: BuildDatasource
-) -> StrategyNode | None:
-    """The summary's rows at its own grain, joined to the dimensions the WHERE,
-    the targets and each `agg(x ? c)` read, filtered, then summed to the
-    requested grain: the filter selects summary rows before any of them are
-    added up, and the CASE of `agg(x ? c)` reads `c` on each summary row, at a
-    grain that determines it (`Cover.joined_case_exact`)."""
+@dataclass(frozen=True)
+class _SummaryRowArgs:
+    """The row-level columns a joined filter rollup reads at the summary's
+    grain, and which of them the summary neither binds nor computes."""
+
+    row_args: list[BuildConcept]
+    joined: list[BuildConcept]
+    joined_addresses: set[str]
+
+
+def _summary_row_args(
+    request: SourceRequest, ds: BuildDatasource, grain: set[str]
+) -> _SummaryRowArgs:
     environment = request.environment
-    outputs = list(request.outputs)
-    grain = set(ds.grain.components)
-    grain_keys = [environment.concepts[a] for a in sorted(grain)]
+    outputs = request.outputs
     bound = {c.canonical_address for c in ds.output_concepts}
     row_args = unique(
         [
@@ -2106,22 +2230,46 @@ def _plan_joined_filter_rollup(
         for c in row_args
         if c.canonical_address not in bound and c.address not in computed
     ]
-    joined_addresses = {c.address for c in joined} | set(computed)
-    scan = _scan(
+    return _SummaryRowArgs(
+        row_args, joined, {c.address for c in joined} | set(computed)
+    )
+
+
+def _summary_row_scan(
+    request: SourceRequest,
+    ds: BuildDatasource,
+    grain: set[str],
+    args: _SummaryRowArgs,
+) -> StrategyNode:
+    grain_keys = [request.environment.concepts[a] for a in sorted(grain)]
+    return _scan(
         request,
         datasource_to_node(ds),
         unique(
-            [c for c in outputs if c.address not in joined_addresses]
+            [c for c in request.outputs if c.address not in args.joined_addresses]
             + grain_keys
-            + [c for c in row_args if c.address not in joined_addresses],
+            + [c for c in args.row_args if c.address not in args.joined_addresses],
             "address",
         ),
     )
+
+
+def _summary_row_joins(
+    request: SourceRequest, joined: list[BuildConcept], grain: set[str]
+) -> (
+    tuple[
+        list[tuple[StrategyNode, frozenset[str]]],
+        list[tuple[StrategyNode, frozenset[str]]],
+    ]
+    | None
+):
+    """The lookups joined on the summary's keys and the gates joined on a
+    grain beyond them. One lookup per key set: two dimensions on different
+    keys of the grain (`user.state`, `product.brand`) are two joins onto the
+    summary's rows, never one request the search must bridge."""
+    concepts = request.environment.concepts
     lookups: list[tuple[StrategyNode, frozenset[str]]] = []
     gates: list[tuple[StrategyNode, frozenset[str]]] = []
-    # one lookup per key set: two dimensions on different keys of the grain
-    # (`user.state`, `product.brand`) are two joins onto the summary's rows,
-    # never one request the search must bridge
     by_keys: dict[frozenset[str], list[BuildConcept]] = defaultdict(list)
     for c in joined:
         by_keys[_join_keys(c, grain)].append(c)
@@ -2129,15 +2277,31 @@ def _plan_joined_filter_rollup(
         dims = plan_source(
             _unconditioned(
                 request,
-                unique(
-                    columns + [environment.concepts[k] for k in sorted(join_keys)],
-                    "address",
-                ),
+                unique(columns + [concepts[k] for k in sorted(join_keys)], "address"),
             )
         )
         if dims is None:
             return None
         (gates if join_keys - grain else lookups).append((dims, join_keys))
+    return lookups, gates
+
+
+def _plan_joined_filter_rollup(
+    request: SourceRequest, ds: BuildDatasource
+) -> StrategyNode | None:
+    """The summary's rows at its own grain, joined to the dimensions the WHERE,
+    the targets and each `agg(x ? c)` read, filtered, then summed to the
+    requested grain: the filter selects summary rows before any of them are
+    added up, and the CASE of `agg(x ? c)` reads `c` on each summary row, at a
+    grain that determines it (`Cover.joined_case_exact`)."""
+    environment = request.environment
+    grain = set(ds.grain.components)
+    args = _summary_row_args(request, ds, grain)
+    scan = _summary_row_scan(request, ds, grain, args)
+    joins = _summary_row_joins(request, args.joined, grain)
+    if joins is None:
+        return None
+    lookups, gates = joins
     # a gate keyed on a dimension's column joins rows already carrying it,
     # on its whole grain, never on the summary key the column hangs off
     hub, spokes = (
@@ -2150,7 +2314,7 @@ def _plan_joined_filter_rollup(
     filtered = _star_merge(
         hub, spokes, environment, request.depth, conditions=_conditional(request)
     )
-    return _resummed(filtered, outputs, environment, request.depth)
+    return _resummed(filtered, list(request.outputs), environment, request.depth)
 
 
 def _scan_computable_roots(
