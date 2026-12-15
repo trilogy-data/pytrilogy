@@ -213,12 +213,44 @@ def _enum_cover_units(
     enum) each contribute their own union. Ties break to the first
     max-scoring combo in product order; signatures order by their first
     achieving combo."""
+    required = _required_enum_values(key, excluded)
+    per_value = _per_value_cover_units(arms, key, required, excluded)
+    if per_value is None:
+        return []
+    states = _seed_states(per_value[0], key.address)
+    for units in per_value[1:]:
+        states = _extend_states(states, units)
+        if not states:
+            return []
+    return [
+        _CoverUnit(members=members, cols=sig, score=score, width=width)
+        for sig, (score, width, members, _, _) in sorted(
+            states.items(), key=lambda kv: kv[1][4]
+        )
+    ]
+
+
+def _required_enum_values(
+    key: BuildConcept, excluded: ExcludedEnumValues | None
+) -> list[str]:
+    """The discriminator values that need a cover: its effective domain, and
+    NULL when the key can hold it and the row gate does not rule it out."""
     domain = effective_enum_domain(key.datatype, key, excluded)
     assert isinstance(domain, EnumType)
     required = [str(v) for v in domain.values]
     gone = (excluded or {}).get(key.address, frozenset())
     if key.is_nullable and NULL_MEMBER not in gone:
         required.append(NULL_MEMBER)
+    return required
+
+
+def _per_value_cover_units(
+    arms: list[_Arm],
+    key: BuildConcept,
+    required: list[str],
+    excluded: ExcludedEnumValues | None,
+) -> list[list[_CoverUnit]] | None:
+    """Each required value's covers, or None when one value has none."""
     silent = [(ds, claim) for ds, claim in arms if key.address not in claim]
     by_value: dict[str, list[_Arm]] = defaultdict(list)
     for ds, claim in arms:
@@ -234,12 +266,17 @@ def _enum_cover_units(
         candidates = by_value.get(value, []) + silent
         units = _cover_units(candidates, excluded) if candidates else []
         if not units:
-            return []
+            return None
         per_value.append(units)
+    return per_value
 
+
+def _seed_states(
+    units: list[_CoverUnit], key_address: str
+) -> dict[frozenset[str], _State]:
     states: dict[frozenset[str], _State] = {}
-    for idx, unit in enumerate(per_value[0]):
-        sig = unit.cols - {key.address}
+    for idx, unit in enumerate(units):
+        sig = unit.cols - {key_address}
         if not sig:
             continue
         existing = states.get(sig)
@@ -247,41 +284,42 @@ def _enum_cover_units(
             states[sig] = (unit.score, unit.width, unit.members, (idx,), (idx,))
         elif (unit.score, -unit.width) > (existing[0], -existing[1]):
             states[sig] = (unit.score, unit.width, unit.members, (idx,), existing[4])
-    for units in per_value[1:]:
-        next_states: dict[frozenset[str], _State] = {}
-        for sig, (score, width, members, combo_key, min_key) in states.items():
-            for idx, unit in enumerate(units):
-                new_sig = sig & unit.cols
-                if not new_sig:
-                    continue
-                new: _State = (
-                    score + unit.score,
-                    width + unit.width,
-                    _dedupe_members(members + unit.members),
-                    combo_key + (idx,),
-                    min_key + (idx,),
-                )
-                existing = next_states.get(new_sig)
-                if existing is None:
-                    next_states[new_sig] = new
-                    continue
-                new_min_key = min(existing[4], new[4])
-                if (new[0], -new[1]) > (existing[0], -existing[1]) or (
-                    (new[0], new[1]) == (existing[0], existing[1])
-                    and new[3] < existing[3]
-                ):
-                    next_states[new_sig] = (*new[:4], new_min_key)
-                else:
-                    next_states[new_sig] = (*existing[:4], new_min_key)
-        states = next_states
-        if not states:
-            return []
-    return [
-        _CoverUnit(members=members, cols=sig, score=score, width=width)
-        for sig, (score, width, members, _, _) in sorted(
-            states.items(), key=lambda kv: kv[1][4]
-        )
-    ]
+    return states
+
+
+def _kept_state(existing: _State, new: _State) -> _State:
+    """The better of two combos on one signature, ordered by the first
+    combo that reached it."""
+    new_min_key = min(existing[4], new[4])
+    if (new[0], -new[1]) > (existing[0], -existing[1]) or (
+        (new[0], new[1]) == (existing[0], existing[1]) and new[3] < existing[3]
+    ):
+        return (*new[:4], new_min_key)
+    return (*existing[:4], new_min_key)
+
+
+def _extend_states(
+    states: dict[frozenset[str], _State], units: list[_CoverUnit]
+) -> dict[frozenset[str], _State]:
+    """Each kept combo extended by each cover of the next value."""
+    next_states: dict[frozenset[str], _State] = {}
+    for sig, (score, width, members, combo_key, min_key) in states.items():
+        for idx, unit in enumerate(units):
+            new_sig = sig & unit.cols
+            if not new_sig:
+                continue
+            new: _State = (
+                score + unit.score,
+                width + unit.width,
+                _dedupe_members(members + unit.members),
+                combo_key + (idx,),
+                min_key + (idx,),
+            )
+            existing = next_states.get(new_sig)
+            next_states[new_sig] = (
+                new if existing is None else _kept_state(existing, new)
+            )
+    return next_states
 
 
 def _dedupe_members(

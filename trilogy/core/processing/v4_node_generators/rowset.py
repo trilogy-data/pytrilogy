@@ -607,30 +607,79 @@ def resolve_rowset(
     )
     if plan is None:
         return None
-    inner_node = plan.node
-    built = plan.built
-    produced = _produced(inner_node, outputs)
-
     demanded = {o.address for o in rowset_outputs}
-    condition_row_addresses = (
-        {c.address for c in conditions.row_arguments}
-        if conditions is not None
-        else set()
+    condition_row_addresses = _condition_row_addresses(conditions)
+    boundary = _fill_boundary(
+        plan,
+        outputs,
+        rowset_outputs,
+        derived,
+        demanded | condition_row_addresses,
+        environment,
     )
+    node = _rowset_node(plan, boundary, derived, owned_handles, environment, depth)
+    if conditions is None:
+        return node
+    condition_outputs = _condition_outputs(boundary, condition_row_addresses, demanded)
+    return _apply_conditions(
+        node, conditions, plan, condition_outputs, boundary.hidden, history, depth
+    )
+
+
+def _condition_row_addresses(conditions: BuildWhereClause | None) -> set[str]:
+    if conditions is None:
+        return set()
+    return {c.address for c in conditions.row_arguments}
+
+
+def _condition_outputs(
+    boundary: _Boundary, condition_row_addresses: set[str], demanded: set[str]
+) -> list[BuildConcept]:
+    """The handles the condition node still exposes: a column only the
+    condition reads is dropped once applied."""
+    return [
+        h
+        for h in boundary.handles
+        if h.address not in condition_row_addresses
+        or h.address in demanded
+        or h.address in boundary.hidden
+        or h.pseudonyms
+    ]
+
+
+def _fill_boundary(
+    plan: NestedPlan,
+    outputs: list[BuildConcept],
+    rowset_outputs: list[BuildConcept],
+    derived: list[str],
+    wanted: set[str],
+    environment: BuildEnvironment,
+) -> _Boundary:
+    produced = _produced(plan.node, outputs)
     boundary = _Boundary()
     _add_handles(
         boundary,
         [*rowset_outputs, *_rowset_handles(environment, derived)],
         derived,
         produced,
-        demanded | condition_row_addresses,
+        wanted,
     )
-    _add_align_arms(boundary, built, produced)
+    _add_align_arms(boundary, plan.built, produced)
     _add_multiselect_contents(boundary, outputs, produced)
     _add_presence_probes(boundary, outputs, derived, produced, environment)
     subset_sources = environment.domain_graph.subset_sources()
     _add_relation_members(boundary, derived, produced, subset_sources, environment)
+    return boundary
 
+
+def _rowset_node(
+    plan: NestedPlan,
+    boundary: _Boundary,
+    derived: list[str],
+    owned_handles: frozenset[str],
+    environment: BuildEnvironment,
+    depth: int,
+) -> StrategyNode:
     handles = boundary.handles
     hidden = boundary.hidden
     # Probes are per-key presence markers, not part of the boundary's row grain.
@@ -639,31 +688,21 @@ def resolve_rowset(
         for h in handles
         if h.address not in hidden and not is_presence_probe(h.address)
     ]
-    dedup = _fans_subset_join(built, derived, read, environment)
-    node: StrategyNode = RowsetNode(
+    dedup = _fans_subset_join(plan.built, derived, read, environment)
+    return RowsetNode(
         output_concepts=handles,
         input_concepts=boundary.inputs,
-        parents=[inner_node],
+        parents=[plan.node],
         environment=plan.environment,
         depth=depth,
-        grain=_boundary_grain(built, derived, read, dedup, environment),
+        grain=_boundary_grain(plan.built, derived, read, dedup, environment),
         force_group=dedup,
         hidden_concepts=hidden,
         partial_concepts=_scoped_partial(
-            handles, subset_sources, owned_handles, environment
+            handles,
+            environment.domain_graph.subset_sources(),
+            owned_handles,
+            environment,
         ),
-        nullable_concepts=_nullable_handles(inner_node, handles),
-    )
-    if conditions is None:
-        return node
-    condition_outputs = [
-        h
-        for h in handles
-        if h.address not in condition_row_addresses
-        or h.address in demanded
-        or h.address in hidden
-        or h.pseudonyms
-    ]
-    return _apply_conditions(
-        node, conditions, plan, condition_outputs, hidden, history, depth
+        nullable_concepts=_nullable_handles(plan.node, handles),
     )

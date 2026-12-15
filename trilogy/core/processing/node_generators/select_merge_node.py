@@ -114,18 +114,15 @@ def _candidate_rollup_edges(
     return out
 
 
-def create_pruned_concept_graph(
+def _add_rollup_edges(
     g: ReferenceGraph,
+    orig_g: ReferenceGraph,
     all_concepts: list[BuildConcept],
     datasources: list[BuildDatasource],
-    criteria: SearchCriteria,
-    environment: BuildEnvironment,
-    conditions: BuildWhereClause | None = None,
-    depth: int = 0,
-    allow_intersection: bool = False,
-) -> ReferenceGraph | None:
-    orig_g = g
-    g = g.copy()
+    conditions: BuildWhereClause | None,
+) -> None:
+    """Drop the rollup candidacy of a source the conditions thin, and wire
+    each other source to the aggregates it can roll up to."""
     concepts_by_address = {c.address: c for c in orig_g.concepts.values()}
     target_grain = BuildGrain.from_concepts(all_concepts)
     rollup_edges: list[tuple[str, str]] = []
@@ -147,6 +144,100 @@ def create_pruned_concept_graph(
             rollup_edges.append((cnode, node_address))
     g.add_edges_from(rollup_edges)
 
+
+def _relevant_concept_nodes(
+    g: ReferenceGraph,
+    concepts: dict[str, BuildConcept],
+    target_addresses: set[str],
+) -> dict[str, str]:
+    """Each node of a requested concept (synonyms filtered out), to its
+    canonical address."""
+    return {
+        n: x.canonical_address
+        for n in g.nodes()
+        if (x := concepts.get(n, None)) and x.canonical_address in target_addresses
+    }
+
+
+def _drop_partial_edges(
+    g: ReferenceGraph,
+    orig_g: ReferenceGraph,
+    partial: dict[str, list[str]],
+) -> None:
+    datasource_map = orig_g.datasources
+    to_remove = [
+        edge
+        for edge in g.edges
+        if (edge[0] in datasource_map and edge[1] in partial.get(edge[0], []))
+        or (edge[1] in datasource_map and edge[0] in partial.get(edge[1], []))
+    ]
+    g.remove_edges_from(to_remove)
+
+
+def _relevant_datasets(
+    g: ReferenceGraph,
+    relevant_concepts: list[str],
+    partial: dict[str, list[str]],
+    depth: int,
+) -> list[str]:
+    g_edges = set(g.edges)
+    relevant_datasets = [
+        n for n in g.datasources if any((n, x) in g_edges for x in relevant_concepts)
+    ]
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} Relevant datasets after pruning: {relevant_datasets}"
+    )
+    return deduplicate_datasources(
+        relevant_datasets, relevant_concepts, g_edges, g.datasources, depth, partial
+    )
+
+
+def _pseudonym_synonyms(all_concepts: list[BuildConcept]) -> dict[str, str]:
+    synonyms: dict[str, str] = {}
+    for c in all_concepts:
+        for xc in c.pseudonyms:
+            synonyms[xc] = c.address
+    return synonyms
+
+
+def _resolves_as_one_subgraph(
+    g: ReferenceGraph,
+    target_addresses: set[str],
+    relevant_concepts_pre: dict[str, str],
+    depth: int,
+) -> bool:
+    subgraphs = [
+        s
+        for s in nx.connected_components(g.to_undirected())
+        if subgraph_is_complete(s, target_addresses, relevant_concepts_pre, g)
+    ]
+    if not subgraphs:
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} cannot resolve root graph - no subgraphs after node prune"
+        )
+        return False
+    if len(subgraphs) != 1:
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} cannot resolve root graph - subgraphs are split - have {len(subgraphs)} from {subgraphs}"
+        )
+        return False
+    return True
+
+
+def create_pruned_concept_graph(
+    g: ReferenceGraph,
+    all_concepts: list[BuildConcept],
+    datasources: list[BuildDatasource],
+    criteria: SearchCriteria,
+    environment: BuildEnvironment,
+    conditions: BuildWhereClause | None = None,
+    depth: int = 0,
+    allow_intersection: bool = False,
+) -> ReferenceGraph | None:
+    orig_g = g
+    g = g.copy()
+    _add_rollup_edges(g, orig_g, all_concepts, datasources, conditions)
+
     prune_sources_for_conditions(
         g,
         criteria,
@@ -157,64 +248,26 @@ def create_pruned_concept_graph(
     prune_sources_for_aggregates(g, all_concepts, logger, orig_g=orig_g)
 
     target_addresses = {c.canonical_address for c in all_concepts}
-    concepts: dict[str, BuildConcept] = orig_g.concepts
-    relevant_concepts_pre = {
-        n: x.canonical_address
-        for n in g.nodes()
-        # filter out synonyms
-        if (x := concepts.get(n, None)) and x.canonical_address in target_addresses
-    }
+    relevant_concepts_pre = _relevant_concept_nodes(
+        g, orig_g.concepts, target_addresses
+    )
     relevant_concepts: list[str] = list(relevant_concepts_pre.keys())
     # a span this group does not extend is completed above or demanded by
     # nothing: the fact's own `~` column is as full as this scan needs
     promoted = environment.span_scope.declined
     partial = get_graph_partial_nodes(g, conditions, excluding=promoted)
     if criteria == SearchCriteria.FULL_ONLY:
-        datasource_map = orig_g.datasources
-        to_remove = [
-            edge
-            for edge in g.edges
-            if (edge[0] in datasource_map and edge[1] in partial.get(edge[0], []))
-            or (edge[1] in datasource_map and edge[0] in partial.get(edge[1], []))
-        ]
-        g.remove_edges_from(to_remove)
+        _drop_partial_edges(g, orig_g, partial)
 
-    g_edges = set(g.edges)
-    relevant_datasets = [
-        n for n in g.datasources if any((n, x) in g_edges for x in relevant_concepts)
-    ]
-    logger.info(
-        f"{padding(depth)}{LOGGER_PREFIX} Relevant datasets after pruning: {relevant_datasets}"
-    )
-
-    relevant_datasets = deduplicate_datasources(
-        relevant_datasets, relevant_concepts, g_edges, g.datasources, depth, partial
-    )
+    relevant_datasets = _relevant_datasets(g, relevant_concepts, partial, depth)
     keep = set(relevant_datasets)
     keep.update(relevant_concepts)
     g.remove_nodes_from([n for n in g.nodes() if n not in keep])
 
-    synonyms: dict[str, str] = {}
-    for c in all_concepts:
-        for xc in c.pseudonyms:
-            synonyms[xc] = c.address
-    reinject_common_join_keys_v2(orig_g, g, synonyms, add_joins=True)
-
-    subgraphs = [
-        s
-        for s in nx.connected_components(g.to_undirected())
-        if subgraph_is_complete(s, target_addresses, relevant_concepts_pre, g)
-    ]
-    if not subgraphs:
-        logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} cannot resolve root graph - no subgraphs after node prune"
-        )
-        return None
-
-    if len(subgraphs) != 1:
-        logger.info(
-            f"{padding(depth)}{LOGGER_PREFIX} cannot resolve root graph - subgraphs are split - have {len(subgraphs)} from {subgraphs}"
-        )
+    reinject_common_join_keys_v2(
+        orig_g, g, _pseudonym_synonyms(all_concepts), add_joins=True
+    )
+    if not _resolves_as_one_subgraph(g, target_addresses, relevant_concepts_pre, depth):
         return None
 
     # add back any relevant edges that might have been partially filtered

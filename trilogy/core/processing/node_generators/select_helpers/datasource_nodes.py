@@ -543,49 +543,49 @@ def create_datasource_node(
     return rval, force_group
 
 
-def create_union_datasource_candidate(
+def _effective_union_children(
     datasource: BuildUnionDatasource,
+    conditions: BuildWhereClause | None,
+    depth: int,
+) -> list[tuple[BuildDatasource, BoolExpr | None]]:
+    """The arms the conditions can reach, each with the condition it is
+    injected with."""
+    if not conditions:
+        return [(child, None) for child in datasource.children]
+    qcond = conditions.conditional
+    non_partial_map = {
+        child.name: child.non_partial_for for child in datasource.children
+    }
+    kept = filter_union_children(non_partial_map, qcond)
+    for child in datasource.children:
+        if child.name not in kept:
+            logger.info(
+                f"{padding(depth)}{LOGGER_PREFIX} dropping {child.name}: "
+                f"non_partial_for {child.non_partial_for!r} mutually exclusive with {qcond!r}"
+            )
+    effective = [
+        (child, kept[child.name]) for child in datasource.children if child.name in kept
+    ]
+    if len(effective) < len(datasource.children):
+        logger.info(
+            f"{padding(depth)}{LOGGER_PREFIX} reduced union from {len(datasource.children)} "
+            f"to {len(effective)} branch(es)"
+        )
+    return effective
+
+
+def _union_arms(
+    effective: list[tuple[BuildDatasource, BoolExpr | None]],
     all_concepts: list[BuildConcept],
     environment: BuildEnvironment,
     datasources: Sequence[BuildDatasource],
     depth: int,
-    conditions: BuildWhereClause | None = None,
-) -> tuple[UnionNode, bool, int]:
-    logger.info(
-        f"{padding(depth)}{LOGGER_PREFIX} generating union node parents with condition {conditions}"
-    )
-
-    effective: list[tuple[BuildDatasource, BoolExpr | None]]
-    if conditions:
-        qcond = conditions.conditional
-        non_partial_map = {
-            child.name: child.non_partial_for for child in datasource.children
-        }
-        kept = filter_union_children(non_partial_map, qcond)
-        for child in datasource.children:
-            if child.name not in kept:
-                logger.info(
-                    f"{padding(depth)}{LOGGER_PREFIX} dropping {child.name}: "
-                    f"non_partial_for {child.non_partial_for!r} mutually exclusive with {qcond!r}"
-                )
-        effective = [
-            (child, kept[child.name])
-            for child in datasource.children
-            if child.name in kept
-        ]
-        if len(effective) < len(datasource.children):
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} reduced union from {len(datasource.children)} "
-                f"to {len(effective)} branch(es)"
-            )
-    else:
-        effective = [(child, None) for child in datasource.children]
-
+) -> tuple[list[StrategyNode], bool, list[BoolExpr]]:
+    """Each arm's scan, whether any regroups, and the absence atoms no arm
+    can apply (`flag is null` on a column an arm never NULLs is a
+    merge-level test, so the union must not claim it)."""
     force_group = False
-    group_source_count = 0
-    parents = []
-    # An absence atom (`flag is null` on a column an arm never NULLs) is a
-    # merge-level test no arm can apply, so the union must not claim it.
+    parents: list[StrategyNode] = []
     unclaimed: list[BoolExpr] = []
     for child, injected_cond in effective:
         if injected_cond is not None:
@@ -601,8 +601,24 @@ def create_union_datasource_candidate(
         )
         parents.append(subnode)
         force_group = force_group or fg
-        if fg:
-            group_source_count = max(group_source_count, 1)
+    return parents, force_group, unclaimed
+
+
+def create_union_datasource_candidate(
+    datasource: BuildUnionDatasource,
+    all_concepts: list[BuildConcept],
+    environment: BuildEnvironment,
+    datasources: Sequence[BuildDatasource],
+    depth: int,
+    conditions: BuildWhereClause | None = None,
+) -> tuple[UnionNode, bool, int]:
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX} generating union node parents with condition {conditions}"
+    )
+    effective = _effective_union_children(datasource, conditions, depth)
+    parents, force_group, unclaimed = _union_arms(
+        effective, all_concepts, environment, datasources, depth
+    )
     # Stamped over the condition-filtered branches, not the full child list:
     # a dropped branch can't contribute (or heal) partiality.
     effective_union = BuildUnionDatasource(
@@ -617,7 +633,6 @@ def create_union_datasource_candidate(
     union_preexisting = (
         strip_atoms(conditions.conditional, unclaimed) if conditions else None
     )
-    union_partials = [c for c in all_concepts if c.address in partial]
     # Arms already at the stack's grain scan their stored partials as-is; the
     # stack still sums them across arms.
     stack_rollups = source_rollup_concepts(
@@ -627,9 +642,7 @@ def create_union_datasource_candidate(
         datasources=datasources,
         target_grain=scan_target_grain(all_concepts, environment),
     )
-    if stack_rollups:
-        force_group = True
-        group_source_count = max(group_source_count, 1)
+    force_group = force_group or bool(stack_rollups)
     logger.info(
         f"{padding(depth)}{LOGGER_PREFIX} returning union node with {len(parents)} branch(es)"
     )
@@ -639,11 +652,11 @@ def create_union_datasource_candidate(
         environment=environment,
         parents=parents,
         depth=depth,
-        partial_concepts=union_partials,
+        partial_concepts=[c for c in all_concepts if c.address in partial],
         preexisting_conditions=union_preexisting,
         grain=BuildGrain.from_concepts(
             effective_union.grain.components, environment=environment
         ),
     )
     union.rollup_concepts = stack_rollups
-    return union, force_group, group_source_count
+    return union, force_group, int(force_group)

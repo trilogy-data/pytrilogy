@@ -584,8 +584,54 @@ def _request_filtered(
     return filtered_ids, padding_proofs
 
 
+def _drop_self_joins(node_joins: list[NodeJoin]) -> list[NodeJoin]:
+    return [
+        join
+        for join in node_joins
+        if not (
+            join.left is not None
+            and join.left.resolve().name == join.right.resolve().name
+        )
+    ]
+
+
 class MergeNode(StrategyNode):
     source_type = SourceType.MERGE
+    # Emit the joined relation row by row rather than collapsing to the
+    # declared grain (a bare axis-member projection keeps its fan-out).
+    whole_grain: bool
+    node_joins: list[NodeJoin] | None
+    # A deliberately-assembled multi-side merge (coalescing axis, presence
+    # probe): every parent is a distinct SIDE of a declared relation, so
+    # the single-parent/duplicate collapse shortcuts must not fire; same
+    # addresses across sides are different domains, not redundancy.
+    preserve_parents: bool
+    # An assembly stitch between sibling contributors: extension-family
+    # ownership (per_group span routing) applies, so join inference gets a
+    # host basis and preserves only the span owner. Mid-plan merges keep
+    # plain domain-preserving semantics.
+    host_stitch: bool
+    # The planner's join plan: which two parents pair on which keys. Join
+    # inference pairs on these alone.
+    planned_pairs: PlannedPairs | None
+    # parents (by id) that only supply values to rows the others hold (a
+    # WHERE's argument): a join never preserves a row of theirs
+    lookups: frozenset[int]
+    # parents (by id) holding only a WHERE aggregate's own groups
+    gates: frozenset[int]
+    # what every consumer's filter rejects (`consumer_proofs`): narrows
+    # the joins like this node's own WHERE, never rendered here. The rows
+    # it drops are rows every consumer drops, so an address the merge
+    # bound completely before stays complete for them
+    consumer_proofs: "ConsumerProofs | None"
+    unfiltered_partials: set[str] | None
+    # the columns it rendered off one source alone when it took them
+    # (`single_source_reads`): a consumer's join on one rejects that
+    # source's padded rows
+    key_reads: dict[str, str] | None
+    # the join types it planned before a parent narrowed, by the right
+    # parent's position (`consumer_proofs._pin_join_types`)
+    planned_join_types: JoinSequence | None
 
     def __init__(
         self,
@@ -631,54 +677,19 @@ class MergeNode(StrategyNode):
             existence_concepts=existence_concepts,
             ordering=ordering,
         )
-        # Emit the joined relation row by row rather than collapsing to the
-        # declared grain (a bare axis-member projection keeps its fan-out).
         self.whole_grain = whole_grain
         self.force_join_type = force_join_type
-        self.node_joins: list[NodeJoin] | None = node_joins
-        # A deliberately-assembled multi-side merge (coalescing axis, presence
-        # probe): every parent is a distinct SIDE of a declared relation, so
-        # the single-parent/duplicate collapse shortcuts must not fire; same
-        # addresses across sides are different domains, not redundancy.
+        self.node_joins = None if node_joins is None else _drop_self_joins(node_joins)
         self.preserve_parents = preserve_parents
-        # An assembly stitch between sibling contributors: extension-family
-        # ownership (per_group span routing) applies, so join inference gets a
-        # host basis and preserves only the span owner. Mid-plan merges keep
-        # plain domain-preserving semantics.
         self.host_stitch = host_stitch
         self.span_scope = environment.span_scope if span_scope is None else span_scope
-        # The planner's join plan: which two parents pair on which keys. Join
-        # inference pairs on these alone.
         self.planned_pairs = planned_pairs
-        # parents (by id) that only supply values to rows the others hold (a
-        # WHERE's argument): a join never preserves a row of theirs
         self.lookups = lookups
-        # parents (by id) holding only a WHERE aggregate's own groups
         self.gates = gates
-        # what every consumer's filter rejects (`consumer_proofs`): narrows
-        # the joins like this node's own WHERE, never rendered here. The rows
-        # it drops are rows every consumer drops, so an address the merge
-        # bound completely before stays complete for them
-        self.consumer_proofs: ConsumerProofs | None = None
-        self.unfiltered_partials: set[str] | None = None
-        # the columns it rendered off one source alone when it took them
-        # (`single_source_reads`): a consumer's join on one rejects that
-        # source's padded rows
-        self.key_reads: dict[str, str] | None = None
-        # the join types it planned before a parent narrowed, by the right
-        # parent's position (`consumer_proofs._pin_join_types`)
-        self.planned_join_types: JoinSequence | None = None
-
-        final_joins: list[NodeJoin] = []
-        if self.node_joins is not None:
-            for join in self.node_joins:
-                if (
-                    join.left is not None
-                    and join.left.resolve().name == join.right.resolve().name
-                ):
-                    continue
-                final_joins.append(join)
-            self.node_joins = final_joins
+        self.consumer_proofs = None
+        self.unfiltered_partials = None
+        self.key_reads = None
+        self.planned_join_types = None
 
     def translate_node_joins(self, node_joins: list[NodeJoin]) -> list[SourceJoin]:
         joins: list[SourceJoin] = []
@@ -722,6 +733,78 @@ class MergeNode(StrategyNode):
                 seen.add(right_value.identifier)
         return joins
 
+    def _host_grain(self, grain: BuildGrain) -> set[str] | None:
+        """The host side carries extension rows: when this node emits
+        `~`-licensed keys, the side covering ALL of them owns every extension
+        family; a feeder exposing only the stitch key is not a host even when
+        it covers the merge grain. With no licensed keys in play, grain
+        coverage decides. This plan's spans only: a rowset below is a row
+        source, its extension rows are not this plan's to host. Beside the
+        region contract, hosting keeps a domain merge from FULL-joining its
+        readers on coalesced keys."""
+        if not self.host_stitch:
+            return None
+        in_play = self.span_scope.keyspace.in_play_spans
+        licensed_outputs = {
+            c.address for c in self.output_concepts if c.address in in_play
+        }
+        return licensed_outputs or set(grain.components)
+
+    def _demanded_domains(
+        self, grain: BuildGrain, environment: BuildEnvironment
+    ) -> set[str]:
+        """Domains this node emits: visible outputs and the grain, each
+        expanded to its declared keys (a visible dim attribute demands its
+        key's domain even when a later wrapper does the grouping). A `~` key
+        outside this set licenses no extension rows here (get_join_type's
+        fact-to-dim anchoring)."""
+        hidden = self.hidden_concepts or set()
+        demanded_domains: set[str] = set()
+        for concept in self.output_concepts:
+            if concept.address in hidden:
+                continue
+            demanded_domains.add(concept.address)
+            demanded_domains |= row_keys(concept, environment)
+        for component in grain.components:
+            demanded_domains.add(component)
+            component_concept = environment.concepts.get(component)
+            if component_concept is not None:
+                demanded_domains |= row_keys(component_concept, environment)
+        return demanded_domains
+
+    def _inferred_joins(
+        self,
+        dataset_list: list[QueryDatasource],
+        grain: BuildGrain,
+        environment: BuildEnvironment,
+        planned_pairs: dict[frozenset[str], frozenset[str]] | None,
+        side_ranks: dict[str, int],
+    ) -> list[SourceJoin]:
+        host_grain = self._host_grain(grain)
+        demanded_domains = self._demanded_domains(grain, environment)
+        if planned_pairs is None:
+            raise ValueError(
+                f"Merge of {[d.identifier for d in dataset_list]} carries "
+                "no join plan, so its keys would be found by column "
+                "overlap. This is a planner bug."
+            )
+        return get_node_joins(
+            dataset_list,
+            environment=environment,
+            host_grain=host_grain,
+            demanded_domains=demanded_domains,
+            scope=joined_scope(self.span_scope, self.parents),
+            planned_pairs=planned_pairs,
+            side_ranks=side_ranks,
+            seed=_forced_seed(self.force_join_type, side_ranks),
+            applied=(decompose_condition(self.conditions) if self.conditions else ()),
+            consumer_applied=(
+                self.consumer_proofs.restrict(self._row_reads(dataset_list)).atoms
+                if self.consumer_proofs
+                else ()
+            ),
+        )
+
     def generate_joins(
         self,
         final_datasets,
@@ -750,64 +833,8 @@ class MergeNode(StrategyNode):
                 logger.info(
                     f"{self.logging_prefix}{LOGGER_PREFIX} inferring node joins to target grain {grain!s}"
                 )
-                # The host side carries extension rows: when this node emits
-                # `~`-licensed keys, the side covering ALL of them owns every
-                # extension family; a feeder exposing only the stitch key is not
-                # a host even when it covers the merge grain. With no licensed
-                # keys in play, grain coverage decides. This plan's spans only:
-                # a rowset below is a row source, its extension rows are not
-                # this plan's to host.
-                # Beside the region contract, hosting keeps a domain merge
-                # from FULL-joining its readers on coalesced keys.
-                host_grain: set[str] | None = None
-                if self.host_stitch:
-                    in_play = self.span_scope.keyspace.in_play_spans
-                    licensed_outputs = {
-                        c.address for c in self.output_concepts if c.address in in_play
-                    }
-                    host_grain = licensed_outputs or set(grain.components)
-                # Domains this node emits: visible outputs and the grain,
-                # each expanded to its declared keys (a visible dim attribute
-                # demands its key's domain even when a later wrapper does the
-                # grouping). A `~` key outside this set licenses no extension
-                # rows here (get_join_type's fact-to-dim anchoring).
-                hidden = self.hidden_concepts or set()
-                demanded_domains: set[str] = set()
-                for concept in self.output_concepts:
-                    if concept.address in hidden:
-                        continue
-                    demanded_domains.add(concept.address)
-                    demanded_domains |= row_keys(concept, environment)
-                for component in grain.components:
-                    demanded_domains.add(component)
-                    component_concept = environment.concepts.get(component)
-                    if component_concept is not None:
-                        demanded_domains |= row_keys(component_concept, environment)
-                if planned_pairs is None:
-                    raise ValueError(
-                        f"Merge of {[d.identifier for d in dataset_list]} carries "
-                        "no join plan, so its keys would be found by column "
-                        "overlap. This is a planner bug."
-                    )
-                joins = get_node_joins(
-                    dataset_list,
-                    environment=environment,
-                    host_grain=host_grain,
-                    demanded_domains=demanded_domains,
-                    scope=joined_scope(self.span_scope, self.parents),
-                    planned_pairs=planned_pairs,
-                    side_ranks=side_ranks or {},
-                    seed=_forced_seed(self.force_join_type, side_ranks or {}),
-                    applied=(
-                        decompose_condition(self.conditions) if self.conditions else ()
-                    ),
-                    consumer_applied=(
-                        self.consumer_proofs.restrict(
-                            self._row_reads(dataset_list)
-                        ).atoms
-                        if self.consumer_proofs
-                        else ()
-                    ),
+                joins = self._inferred_joins(
+                    dataset_list, grain, environment, planned_pairs, side_ranks or {}
                 )
         elif final_joins:
             logger.info(
