@@ -9160,7 +9160,30 @@ election, not the padded fallback.
      - **Corpus** (208 statements): 0 moved, on each seam.
      - **Definitions:** every top-level definition of the five modules
        (1,078) is AST-identical before and after.
-     - GATE_SUITE_PLACEHOLDER
+     - **Suite** (`-n 4`): 62,370 passed on the branch and 62,369 on
+       `a15b8ae` (one test skipped on the base ran on the branch). The 17
+       failures are the same credential-bound BigQuery, Snowflake and GCS
+       tests on each side.
+     - **SQL capture against `a15b8ae`:** 162 moved keys. No plan changes
+       its CTE or join count, and no test changes outcome. All are noise:
+       - the README's known list: the dashboard statement count,
+         `test_grain_check_exact`, `test_cli_consistency` (both "larger"
+         keys are its unpaired statements), `test_config`, `test_gcat`,
+         `test_mocking`;
+       - random ports (`test_unbuilt_sources`) and a hashed GCS name;
+       - `test_input_narrowing`'s arm order;
+       - `test_persisted_value_reads_back`'s grain-check column order (30
+         keys, the same set-ordering as `test_grain_check_exact`).
+     - **Oracle A/B** against `a15b8ae`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models. 0 broken, 0 still bad, 0 SQL changed; summary reads, scans,
+       joins and CTEs are identical. `ab --base` runs the base's `trilogy`
+       against this tree's `tests/helpers`, which now import the new
+       modules, so the last four families were run with `run` in each tree
+       and compared with `diff`.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean; `ruff check` reports the same
+       findings as on `a15b8ae` (pre-existing `EXE001` and `ISC004`).
 
 ## Gate used
 
