@@ -99,7 +99,7 @@ def resolve_existence_sources(
     """Source each existence (`x IN <subselect>`) arg group onto `sources`.
 
     For a clause applied outside any group graph only: a group-graph build
-    reads the set from its graph (`strategy_builder._wire_existence`). `kept`
+    reads the set from its graph (`existence_wiring._wire_existence`). `kept`
     is the WHERE a HAVING's sets read under: a set written there reads the
     rows the WHERE kept (`SelectGrain.select_set_reads_kept_rows`).
     """

@@ -615,7 +615,7 @@ def gen_root(
 
     An existence atom (`x IN <subselect>`) is hosted on the sourced node, or
     on a wrapper over it; the set's feeder is not sourced here but wired onto
-    the host after the build (`strategy_builder._wire_existence`)."""
+    the host after the build (`existence_wiring._wire_existence`)."""
     row_conditions, existence_conditions = split_existence_atoms(conditions)
 
     output_addresses = {c.address for c in outputs}
@@ -649,7 +649,7 @@ def gen_root(
         return node
 
     # The set's feeder is the group graph's, wired onto the host after the
-    # build (`strategy_builder._wire_existence`); the host is decided here.
+    # build (`existence_wiring._wire_existence`); the host is decided here.
     sources, planned = _resolve_root_condition_sources(
         node, existence_conditions, environment, g, history
     )

@@ -2,7 +2,7 @@
 has no holder: its rows are the complete source's, so whatever pads it holds
 every member, and no group holds it (seam 87; seam 83 had each scan pad its
 own copy and every other group hold it). A lookup FINAL joins onto rows that
-already hold every member makes no row of it (`strategy_builder._lookup_spans`,
+already hold every member makes no row of it (`group_build._lookup_spans`,
 read as `SpanScope.unextended`) instead of completing its source."""
 
 import random

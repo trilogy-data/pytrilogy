@@ -72,7 +72,7 @@ Extent routing is now a decision, taken once, before any node is built.
    lookup's partial source against the complete one, a CTE and a join,
    where FINAL can join the partial source onto rows that already hold every
    member. That is a fact of the group, not of the election
-   (`strategy_builder._lookup_spans`, seam 96), and the lookup's scope reads
+   (`group_build._lookup_spans`, seam 96), and the lookup's scope reads
    those spans as `SpanScope.unextended`: no row of them is its to make. The rule is for
    completion-kept spans alone: a region with rows of its own still needs
    its lookup to pad (seam 57 of the audit).
@@ -91,7 +91,7 @@ Extent routing is now a decision, taken once, before any node is built.
    binding a span the group reads whole, where the node holds the same
    rows at the scan's grain (`source_planning._read_holders`), and a ROOT
    re-asking the holder's own question under a row WHERE is the holder's
-   node, filtered (`strategy_builder._holder_read`). A re-scan no
+   node, filtered (`group_build._holder_read`). A re-scan no
    built node can stand in for holds the span, as any other side. Every other
    group is **extent-free** for the holder's span: it holds it
    (`SpanScope.held`). A completion has no
@@ -121,7 +121,7 @@ scan, so the sum is not joined back onto the padded customer by its NULL
 bucket.
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its scope off it and the group graph
-(`strategy_builder._group_span_scope`, the one place a group's scope is
+(`group_build._group_span_scope`, the one place a group's scope is
 made): it holds every span it does not read (`ExtentOwnership.unread`:
 a holder or completion source it is not at or below). The plan's scope,
 which FINAL and a region domain build under, reads every span, and holds
@@ -174,7 +174,7 @@ marks behind. Three things follow, all in
   another group owns the span or nothing demands its region (seam 78).
 
 A `group ... by` none of whose values exists on a region
-(`strategy_builder.absent_spans`: `group(seats) by id` beside a model no
+(`group_build.absent_spans`: `group(seats) by id` beside a model no
 flight reaches) is extent-free for that region's spans whatever the election
 says. Where its ROOT parent emits one of its `by` keys NULL by padding
 (`_pads_keys`), it reads a slice of that parent (`_slice_scope`) planned
@@ -262,6 +262,6 @@ joint owner to elect.
 changed two statements outside the tpc corpus (gcat's aggregate query, thelook
 `adhoc04`), and in both the dead join was keyed on something that is not a `~`
 span at all: invisible CONTRIBUTORS, a separate defect class. Both are now
-fixed at the planner (`group_graph._fold_covered_contributors`), and
+fixed at the planner (`final_merge._fold_covered_contributors`), and
 `tests/optimization/test_no_invisible_contributor_joins.py` asserts the field
 report's plan joins nothing it does not read.

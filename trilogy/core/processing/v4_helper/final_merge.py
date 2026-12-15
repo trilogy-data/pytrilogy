@@ -461,7 +461,7 @@ def _pair_inside_padding_streams(
     bucket). FINAL can only keep them apart with a column NULL exactly on the
     padded rows, and the stream need not carry one. Inside the merge the
     padded side's own keys are columns, so the earlier-padding guard
-    (`join_resolution._padding_guards`) applies.
+    (`join_padding._padding_guards`) applies.
 
     `columns` are what each side holds, as stated (`_side_columns`); a
     stream also holds what it took in. `reads` are the regions each side

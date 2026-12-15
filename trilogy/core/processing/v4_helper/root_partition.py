@@ -18,7 +18,7 @@ Each decision reads the ones before it and none undoes another:
 
 Every bucket made here carries the `RootReason` that made it. The regraft's
 BASIC_INPUT root is the one reason decided later, on the group graph
-(`group_graph._synthetic_dimension_regraft_parent`): it reads the demand
+(`group_graph_reads._synthetic_dimension_regraft_parent`): it reads the demand
 pass's inputs.
 """
 

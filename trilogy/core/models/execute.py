@@ -1595,7 +1595,7 @@ class Join(Generic[NodeT]):
     concepts: list[BuildConcept] | None = None
     modifiers: list[Modifier] = field(default_factory=list)
     # beside the key pairs: a padded row whose key is NULL by absence never
-    # pairs with a value-NULL group (`join_resolution._padding_guard`)
+    # pairs with a value-NULL group (`join_padding._padding_guard`)
     guard: JoinGuard[NodeT] = ()
     # CTE joins only. `condition` decides matches beside the key pairs;
     # `left_local` is the rendering CTE's own base datasource its LHS keys
@@ -1603,15 +1603,15 @@ class Join(Generic[NodeT]):
     condition: BoolExpr | None = None
     left_local: BuildDatasource | QueryDatasource | None = None
     # planning only: the type the join had before an earlier join's padding
-    # widened it (`join_resolution.restore_unpadded_joins`)
+    # widened it (`join_rows.restore_unpadded_joins`)
     own_type: JoinType | None = None
     # planning only: the sides every row of which has a partner, so the join
-    # drops none of their rows whatever its type (`join_resolution._narrow_covered`)
+    # drops none of their rows whatever its type (`join_order._narrow_covered`)
     matched_left: bool = False
     matched_right: bool = False
     # planning only: (sub, sup) source identifiers, every row of `sub` having
     # a `sup` partner on the keys this join pairs them on
-    # (`join_resolution.narrow_covered_joins`)
+    # (`join_rows.narrow_covered_joins`)
     covers: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self):
@@ -1887,7 +1887,7 @@ class QueryDatasource:
     region_spans: frozenset[str] = frozenset()
     # A constant the CTE projects beside the outputs, NULL only where a join
     # padded this side: a consumer's padding guard reads it when the side has
-    # no column NULL exactly there (`join_resolution._presence_marker`). Not
+    # no column NULL exactly there (`join_padding._presence_marker`). Not
     # an output, so planning never sees it; not identity.
     presence_marker: BuildConcept | None = None
     # The grouping sets this source groups by in place of its plain GROUP BY

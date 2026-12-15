@@ -146,14 +146,14 @@ class SpanScope:
     keyspace: Keyspace = field(default_factory=Keyspace)
     # spans whose rows are not this scope's: a holder's (a region's domain or
     # lone source) that no parent the group is built from reads
-    # (`strategy_builder._parent_reads`), or the plan reading this one (a
+    # (`group_build._parent_reads`), or the plan reading this one (a
     # rowset body's reader). No merge built here extends them, and their padding and
     # rows are not its own
     held: frozenset[str] = frozenset()
     # spans whose regions hold no row for this scope: nothing in the
     # statement demands them, (a group's) none of its grouping's values
     # exists on them (`absent_spans`), or FINAL joins the group onto rows
-    # already holding every member (`strategy_builder._lookup_spans`), whoever
+    # already holding every member (`group_build._lookup_spans`), whoever
     # holds their rows
     unextended: frozenset[str] = frozenset()
     # holder spans the group reads through a parent it is built from: a merge
