@@ -66,9 +66,7 @@ from .existence_wiring import (
     _wire_existence,
 )
 from .final_cover import output_covers
-from .final_merge import (
-    _merged_final,
-)
+from .final_merge import _merged_final
 from .final_parts import (
     _bridged_carryable,
     _carry_asked_keys,

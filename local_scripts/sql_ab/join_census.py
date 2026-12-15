@@ -33,6 +33,9 @@ from trilogy.core.processing.v4_helper import (
     build_cover,
     final_assembly,
     final_merge,
+    final_merge_bridges,
+    final_merge_roots,
+    final_merge_sides,
     final_parts,
     grain_contract,
     group_build,
@@ -42,12 +45,15 @@ from trilogy.core.processing.v4_helper import (
 )
 from trilogy.core.processing.v4_helper import group_graph as gg
 
-# The stage-3/4 modules split out of `strategy_builder`; a wrapped name is
+# The stage-3/4 modules split out of `strategy_builder` (and `final_merge`); a wrapped name is
 # rebound in each that defines or imports it.
 STRATEGY_MODULES = (
     build_cover,
     final_assembly,
     final_merge,
+    final_merge_bridges,
+    final_merge_roots,
+    final_merge_sides,
     final_parts,
     grain_contract,
     group_build,
