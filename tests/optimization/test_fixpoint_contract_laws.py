@@ -4,7 +4,8 @@ import logging
 
 import pytest
 
-import trilogy.core.processing.concept_strategies_v4 as v4
+import trilogy.core.processing.v4_helper.materialized_rollups as rollups
+import trilogy.core.processing.v4_helper.materialized_roots as roots
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
 from trilogy.core.exceptions import OptimizationNonConvergence
@@ -84,10 +85,11 @@ def test_nested_row_grains_once_per_concept(monkeypatch: pytest.MonkeyPatch):
     """Each x_i reads x_{i-1} and x_{i-2}: the lineage has exponentially many
     paths but one row set per concept, so one grain each."""
     calls: list[int] = []
-    keyed = v4._keyed_grain
-    monkeypatch.setattr(
-        v4, "_keyed_grain", lambda *a, **k: calls.append(1) or keyed(*a, **k)
-    )
+    keyed = roots._keyed_grain
+    for module in (roots, rollups):
+        monkeypatch.setattr(
+            module, "_keyed_grain", lambda *a, **k: calls.append(1) or keyed(*a, **k)
+        )
     n = 16
     lines = [
         "key id int;",

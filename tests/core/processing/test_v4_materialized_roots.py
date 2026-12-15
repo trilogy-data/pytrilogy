@@ -19,15 +19,17 @@ from trilogy.core.models.build import (
     Factory,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.concept_strategies_v4 import (
-    _datasource_materializes,
-    _scan_rows_at_grain,
-    materialized_root_addresses,
-)
 from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.statement_scope import authored_datasources
 from trilogy.core.processing.v4_helper.concept_graph import (
     build_concept_graph,
+)
+from trilogy.core.processing.v4_helper.materialized_roots import (
+    materialized_root_addresses,
+)
+from trilogy.core.processing.v4_helper.materialized_scan import (
+    _datasource_materializes,
+    _scan_rows_at_grain,
 )
 from trilogy.parser import parse
 

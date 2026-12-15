@@ -29,11 +29,9 @@ from trilogy.core.processing.v4_helper.condition_injection import (
 )
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.projection import lineage_existence_only
-from trilogy.core.processing.v4_helper.source_planning import (
-    SourceRequest,
-    filters_above_a_resum,
-    plan_source,
-)
+from trilogy.core.processing.v4_helper.source_planning import plan_source
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
+from trilogy.core.processing.v4_helper.source_summary_rows import filters_above_a_resum
 from trilogy.core.processing.v4_helper.staged_where import (
     concept_is_cross_row,
     hosting_stage_index,

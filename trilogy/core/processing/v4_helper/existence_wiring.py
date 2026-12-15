@@ -169,9 +169,9 @@ class _CleanFeederCache:
         self, group: tuple[BuildConcept, ...], kept: bool = False
     ) -> StrategyNode | None:
         # Imported lazily: `concept_strategies_v4` imports this module's package.
-        from trilogy.core.processing.concept_strategies_v4 import (
+        from trilogy.core.processing.concept_strategies_v4 import search_concepts
+        from trilogy.core.processing.v4_helper.materialized_scan import (
             lineage_sourceable,
-            search_concepts,
         )
 
         v4_history = self._history

@@ -138,9 +138,8 @@ def _witness(
     does not combine is witnessed over a concept graph its plan abandons."""
     from trilogy.core.processing.concept_strategies_v4 import (  # cycle
         first_materialized_roots,
-        plan_front,
-        plan_front_key,
     )
+    from trilogy.core.processing.v4_helper.plan_front import plan_front, plan_front_key
 
     # a multiselect body is planned arm by arm, with no keyspace of its own
     if not isinstance(rowset.select, SelectLineage):
