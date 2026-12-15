@@ -20,6 +20,7 @@ from trilogy.core.models.build import (
     BuildMultiSelectLineage,
     BuildRowsetLineage,
     BuildSelectLineage,
+    BuildWhereClause,
     Factory,
     scope_tagged_joins,
 )
@@ -118,6 +119,81 @@ class NestedPlan:
     graph: ReferenceGraph
 
 
+def _nested_scoped_joins(
+    select: SelectLineage | MultiSelectLineage,
+    caches: BuildCaches,
+    author_env: Environment,
+    exclude_derived: list[str] | None,
+) -> list[tuple[str, str, JoinType]]:
+    """The inherited global merges, then the select's own joins."""
+    nested_scoped = select.scoped_joins if isinstance(select, SelectLineage) else []
+    outer_scoped = _inherited_joins(
+        caches.scoped_joins, author_env, exclude_derived or []
+    )
+    return outer_scoped + [j for j in nested_scoped if j not in outer_scoped]
+
+
+def _scope_caches(
+    caches: BuildCaches, scoped_joins: list[tuple[str, str, JoinType]]
+) -> BuildCaches:
+    """The build caches a scope under `scoped_joins` may share.
+
+    The shared build caches are keyed on address/grain identity alone, which
+    is only correct while every build in the resolution applies the SAME
+    scoped joins; a join changes what an address builds to (canonical
+    collapse + pseudonym stamping). When this body carries its OWN joins the
+    outer resolution never saw, entries the outer scope cached are wrong
+    here (an outer-built join key comes back with no pseudonym link to its
+    body mate, so the inner aggregate detaches from its grouping key and
+    FINAL cross-joins ON 1=1); build this scope with fresh caches. The
+    converse (statement joins not inherited) keeps the concept caches, as
+    boundary pairing reads the outer join's pseudonym stamps off them, but
+    not the datasources: built under the statement's joins, their columns
+    collapse onto its merge group and the body reads its own consumer."""
+    if any(j not in caches.scoped_joins for j in scoped_joins):
+        return BuildCaches(
+            pseudonym_map=caches.pseudonym_map,
+            pseudonym_concept_count=caches.pseudonym_concept_count,
+            scoped_joins=scoped_joins,
+        )
+    if set(scoped_joins) != set(caches.scoped_joins):
+        return replace(caches, datasource_build_cache={}, scoped_joins=scoped_joins)
+    return caches
+
+
+def _nested_build_env(
+    author_env: Environment,
+    caches: BuildCaches,
+    factory: Factory,
+    built: BuildSelectLineage | BuildMultiSelectLineage,
+    scoped_joins: list[tuple[str, str, JoinType]],
+) -> BuildEnvironment:
+    """Materialized as baseline + overlay delta: the context-free build of the
+    whole environment under these scoped joins is computed once per
+    resolution (per join set) and each arm replays only the units its own
+    overlay actually changes. `materialize_for_select` is the reference
+    spelling the delta must stay byte-equivalent to."""
+    baseline = author_env.shared_baseline(
+        caches.env_baselines,
+        pseudonym_map=factory.pseudonym_map,
+        grain_build_cache=caches.grain_build_cache,
+        canonical_build_cache=caches.canonical_build_cache,
+        multi_select_build_cache=caches.multi_select_build_cache,
+        datasource_build_cache=caches.datasource_build_cache,
+        scoped_joins=scoped_joins,
+    )
+    return author_env.materialize_delta(
+        baseline,
+        built.local_concepts,
+        pseudonym_map=factory.pseudonym_map,
+        grain_build_cache=caches.grain_build_cache,
+        canonical_build_cache=caches.canonical_build_cache,
+        multi_select_build_cache=caches.multi_select_build_cache,
+        datasource_build_cache=caches.datasource_build_cache,
+        scoped_joins=scoped_joins,
+    )
+
+
 def build_nested_select(
     select: SelectLineage | MultiSelectLineage,
     history: V4History,
@@ -139,12 +215,9 @@ def build_nested_select(
     `_inherited_joins`); ``exclude_derived`` carries a rowset body's own derived
     concepts, which no inherited merge may name."""
     author_env = history.base_environment
-    caches = history.build_caches
-    nested_scoped = select.scoped_joins if isinstance(select, SelectLineage) else []
-    outer_scoped = _inherited_joins(
-        caches.scoped_joins, author_env, exclude_derived or []
+    scoped_joins = _nested_scoped_joins(
+        select, history.build_caches, author_env, exclude_derived
     )
-    scoped_joins = outer_scoped + [j for j in nested_scoped if j not in outer_scoped]
     # A rowset body is built for its witness and again for its plan; both
     # read one build env. A hit skips the pseudonym sync: the author env gains
     # no concept while a statement resolves, and planning mutates no build-env
@@ -157,27 +230,8 @@ def build_nested_select(
     cached = history.nested_builds.get(key)
     if cached is not None:
         return cached[1]
-    caches.sync_pseudonym_map(author_env)
-    # The shared build caches are keyed on address/grain identity alone, which
-    # is only correct while every build in the resolution applies the SAME
-    # scoped joins; a join changes what an address builds to (canonical
-    # collapse + pseudonym stamping). When this body carries its OWN joins the
-    # outer resolution never saw, entries the outer scope cached are wrong
-    # here (an outer-built join key comes back with no pseudonym link to its
-    # body mate, so the inner aggregate detaches from its grouping key and
-    # FINAL cross-joins ON 1=1); build this scope with fresh caches. The
-    # converse (statement joins not inherited) keeps the concept caches, as
-    # boundary pairing reads the outer join's pseudonym stamps off them, but
-    # not the datasources: built under the statement's joins, their columns
-    # collapse onto its merge group and the body reads its own consumer.
-    if any(j not in caches.scoped_joins for j in scoped_joins):
-        caches = BuildCaches(
-            pseudonym_map=caches.pseudonym_map,
-            pseudonym_concept_count=caches.pseudonym_concept_count,
-            scoped_joins=scoped_joins,
-        )
-    elif set(scoped_joins) != set(caches.scoped_joins):
-        caches = replace(caches, datasource_build_cache={}, scoped_joins=scoped_joins)
+    history.build_caches.sync_pseudonym_map(author_env)
+    caches = _scope_caches(history.build_caches, scoped_joins)
     factory = Factory(
         environment=author_env,
         canonical_build_cache=caches.canonical_build_cache,
@@ -187,30 +241,7 @@ def build_nested_select(
         scoped_joins=scoped_joins,
     )
     built: BuildSelectLineage | BuildMultiSelectLineage = factory.build(select)
-    # Materialized as baseline + overlay delta: the context-free build of the
-    # whole environment under these scoped joins is computed once per
-    # resolution (per join set) and each arm replays only the units its own
-    # overlay actually changes. `materialize_for_select` is the reference
-    # spelling the delta must stay byte-equivalent to.
-    baseline = author_env.shared_baseline(
-        caches.env_baselines,
-        pseudonym_map=factory.pseudonym_map,
-        grain_build_cache=caches.grain_build_cache,
-        canonical_build_cache=caches.canonical_build_cache,
-        multi_select_build_cache=caches.multi_select_build_cache,
-        datasource_build_cache=caches.datasource_build_cache,
-        scoped_joins=scoped_joins,
-    )
-    build_env = author_env.materialize_delta(
-        baseline,
-        built.local_concepts,
-        pseudonym_map=factory.pseudonym_map,
-        grain_build_cache=caches.grain_build_cache,
-        canonical_build_cache=caches.canonical_build_cache,
-        multi_select_build_cache=caches.multi_select_build_cache,
-        datasource_build_cache=caches.datasource_build_cache,
-        scoped_joins=scoped_joins,
-    )
+    build_env = _nested_build_env(author_env, caches, factory, built, scoped_joins)
     # This select is its own plan: its WHERE completes `~` bindings and rules
     # out partitions over ITS references, not the enclosing statement's.
     graph = generate_scope_graph(build_env, select, author_env, built)
@@ -224,6 +255,83 @@ def body_mandatory(
 ) -> list[BuildConcept]:
     """What a nested select's plan is asked for."""
     return list(built.output_components) + having_presence_probes(built, environment)
+
+
+def _search_body(
+    built: BuildSelectLineage | BuildMultiSelectLineage,
+    env: BuildEnvironment,
+    where: BuildWhereClause | None,
+    graph: ReferenceGraph,
+    history: V4History,
+    depth: int,
+    inherited: frozenset[str],
+) -> StrategyNode | None:
+    """Search the select's outputs; the hidden set is lifted after it."""
+    # A nested select's own `then where` stages ride its built lineage; thread
+    # them so a staged rowset body / multiselect arm keeps staged semantics.
+    staged = (
+        built.where_clauses or None if isinstance(built, BuildSelectLineage) else None
+    )
+    try:
+        return search_parent(
+            body_mandatory(built, env),
+            env,
+            history,
+            graph,
+            depth=depth + 1,
+            conditions=[where] if where else [],
+            staged_conditions=staged,
+        )
+    finally:
+        history.nested_exclusions = inherited
+
+
+def _with_having(
+    node: StrategyNode,
+    built: BuildSelectLineage | BuildMultiSelectLineage,
+    env: BuildEnvironment,
+    where: BuildWhereClause | None,
+    graph: ReferenceGraph,
+    history: V4History,
+    depth: int,
+) -> StrategyNode:
+    """HAVING is a post-aggregate filter over this select's own producer;
+    the top-level `_get_query_node_v4` wrap only sees the outer query."""
+    having = built.having_clause
+    if having is None:
+        return node
+    return resolve_and_inject_condition(
+        node,
+        having,
+        list(built.output_components),
+        environment=env,
+        graph=graph,
+        history=history,
+        depth=depth,
+        partial_concepts=list(node.partial_concepts),
+        kept=[where] if where else None,
+        combine_existing=False,
+    )
+
+
+def _with_body_limit(
+    node: StrategyNode,
+    select: SelectLineage | MultiSelectLineage,
+    built: BuildSelectLineage | BuildMultiSelectLineage,
+    env: BuildEnvironment,
+    depth: int,
+) -> StrategyNode:
+    """The body's LIMIT (with the ORDER BY it selects under) defines its row
+    set; materialize it as a dedicated node so outer filters stay post-limit
+    and consumers treat the limited rows as opaque."""
+    if select.limit is None:
+        return node
+    node.ordering = built.order_by
+    # `resolve`, not `rebuild_cache`: the ordering set here is hoisted onto
+    # the limit node and this node is re-resolved without it, so all a
+    # rebuild would buy is the nullability sync the limit node reads.
+    node.resolve()
+    return _interpose_limit_node(node, select, env, depth)
 
 
 def plan_nested_select(
@@ -260,12 +368,6 @@ def plan_nested_select(
         excluded_addresses=hidden,
         scope=rowset,
     )
-
-    # A nested select's own `then where` stages ride its built lineage; thread
-    # them so a staged rowset body / multiselect arm keeps staged semantics.
-    staged = (
-        built.where_clauses or None if isinstance(built, BuildSelectLineage) else None
-    )
     # Constructs nested inside this select inherit the hidden set. The owned
     # spans are this select's own: a construct nested inside it starts over.
     history.nested_exclusions = hidden
@@ -274,55 +376,17 @@ def plan_nested_select(
     # HAVING sub-plan too, whose connectivity check must see this select's
     # own outputs.
     try:
-        try:
-            node = search_parent(
-                body_mandatory(built, env),
-                env,
-                history,
-                graph,
-                depth=depth + 1,
-                conditions=[where] if where else [],
-                staged_conditions=staged,
-            )
-        finally:
-            history.nested_exclusions = inherited
+        node = _search_body(built, env, where, graph, history, depth, inherited)
         if node is None:
             logger.info(
                 f"{depth_to_prefix(depth)}{LOGGER_PREFIX} {label} "
                 f"{[c.address for c in built.output_components]} did not resolve"
             )
             return None
-
-        # HAVING is a post-aggregate filter over this select's own producer;
-        # the top-level `_get_query_node_v4` wrap only sees the outer query.
-        having = built.having_clause
-        if having is not None:
-            node = resolve_and_inject_condition(
-                node,
-                having,
-                list(built.output_components),
-                environment=env,
-                graph=graph,
-                history=history,
-                depth=depth,
-                partial_concepts=list(node.partial_concepts),
-                kept=[where] if where else None,
-                combine_existing=False,
-            )
+        node = _with_having(node, built, env, where, graph, history, depth)
     finally:
         history.owned_spans = outer_owned
-
-    # The body's LIMIT (with the ORDER BY it selects under) defines its row set;
-    # materialize it as a dedicated node so outer filters stay post-limit and
-    # consumers treat the limited rows as opaque.
-    if select.limit is not None:
-        node.ordering = built.order_by
-        # `resolve`, not `rebuild_cache`: the ordering set here is hoisted onto
-        # the limit node and this node is re-resolved without it, so all a
-        # rebuild would buy is the nullability sync the limit node reads.
-        node.resolve()
-        node = _interpose_limit_node(node, select, env, depth)
-
+    node = _with_body_limit(node, select, built, env, depth)
     return NestedPlan(node=node, built=built, environment=env, graph=graph)
 
 

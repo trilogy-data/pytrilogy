@@ -1964,40 +1964,13 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # rowset's internal BASIC computations and forming a group-level cycle.
     if concept.derivation == Derivation.ROWSET:
         return
-    # Multiple distinct derivable origins: emit each as a mutually-exclusive
-    # ALTERNATIVE parent of this bare-key hub (`local.a` reachable via `uA.a` OR
-    # `uB.a`). `resolve_alternatives` (run before the group graph) keeps the
-    # cheapest satisfiable arm and contracts the hub away, so every downstream
-    # pass sees a single ordinary lineage parent.
     if use_hub:
-        for origin in alternatives:
-            _add_concept(origin, walk, label)
-            add_edge(
-                walk.graph,
-                walk.edges,
-                walk.node_of(origin, label),
-                nid,
-                EdgeKind.LINEAGE,
-                alt_group=concept.address,
-            )
+        _add_alternatives(concept, alternatives, nid, walk, label)
         return
     upstreams = _lineage_upstreams(concept, grains, walk.environment)
     upstream_labels = _upstream_labels(concept, upstreams, label, walk.environment)
     for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
-        # Substitute here too so the edge wires to the origin's node (the
-        # recursive call below adds the origin, not the bare key); otherwise
-        # the bare key gets an implicit graph node with no attrs entry. A
-        # genuine multi-alternative upstream is left as the bare key: its
-        # recursion builds the hub, and the edge below wires to that hub.
-        if (
-            len(
-                _alternative_origins(
-                    upstream, walk.environment, walk.datasource_addresses
-                )
-            )
-            < 2
-        ):
-            upstream = _resolved_origin(upstream, walk)
+        upstream = _upstream_origin(upstream, walk)
         _add_concept(upstream, walk, upstream_walk_label)
         add_edge(
             walk.graph,
@@ -2006,6 +1979,44 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             nid,
             EdgeKind.LINEAGE,
         )
+
+
+def _add_alternatives(
+    concept: BuildConcept,
+    alternatives: list[BuildConcept],
+    nid: str,
+    walk: _Walk,
+    label: str,
+) -> None:
+    """Multiple distinct derivable origins: emit each as a mutually-exclusive
+    ALTERNATIVE parent of this bare-key hub (`local.a` reachable via `uA.a` OR
+    `uB.a`). `resolve_alternatives` (run before the group graph) keeps the
+    cheapest satisfiable arm and contracts the hub away, so every downstream
+    pass sees a single ordinary lineage parent."""
+    for origin in alternatives:
+        _add_concept(origin, walk, label)
+        add_edge(
+            walk.graph,
+            walk.edges,
+            walk.node_of(origin, label),
+            nid,
+            EdgeKind.LINEAGE,
+            alt_group=concept.address,
+        )
+
+
+def _upstream_origin(upstream: BuildConcept, walk: _Walk) -> BuildConcept:
+    """Substitute here too so the edge wires to the origin's node (the
+    recursive call adds the origin, not the bare key); otherwise the bare key
+    gets an implicit graph node with no attrs entry. A genuine
+    multi-alternative upstream is left as the bare key: its recursion builds
+    the hub, and the edge wires to that hub."""
+    alternatives = _alternative_origins(
+        upstream, walk.environment, walk.datasource_addresses
+    )
+    if len(alternatives) < 2:
+        return _resolved_origin(upstream, walk)
+    return upstream
 
 
 def _resolved_origin(concept: BuildConcept, walk: _Walk) -> BuildConcept:

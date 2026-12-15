@@ -298,49 +298,12 @@ def axis_families(
         for representative, members in groups.items()
         for spelling in {representative, *members}
     }
-    condition_classes: set[str] = set()
-    if conditions is not None:
-        for concept in conditions.row_arguments:
-            for address in (concept.address, *concept.grain.components):
-                condition_classes.add(equivalence.get(address, address))
+    condition_classes = _condition_classes(conditions, equivalence)
     out: dict[str, tuple[tuple[str, ...], ...]] = {}
     for representative, members in sorted(groups.items()):
-        family: list[tuple[str, ...]] = []
-        handle_arm = False
-        for member in sorted(members):
-            identifiers = {
-                carrier.identifier
-                for carrier in member_binding_datasources(member, datasources)
-            }
-            nodes = tuple(
-                node
-                for node, candidate in sorted(candidates.items())
-                if candidate.datasource is not None
-                and datasource_identifiers(candidate.datasource) & identifiers
-            )
-            if not nodes:
-                nodes = tuple(
-                    node
-                    for node, candidate in sorted(candidates.items())
-                    if candidate.datasource is None
-                    and any(
-                        binding.address == member
-                        for binding in candidate.bindings.values()
-                    )
-                )
-                handle_arm = bool(nodes)
-            if not nodes:
-                family = []
-                break
-            family.append(nodes)
+        family, handle_arm = _axis_family(members, candidates, datasources)
         if not family:
             continue
-        carrier_grains = [
-            candidates[node].grain
-            for nodes in family
-            for node in nodes
-            if candidates[node].grain
-        ]
         if (
             arm_local
             and not handle_arm
@@ -348,13 +311,82 @@ def axis_families(
                 terminals,
                 axis_classes,
                 condition_classes,
-                carrier_grains,
+                _carrier_grains(family, candidates),
                 address_grain,
             )
         ):
             continue
         out[representative] = tuple(family)
     return out
+
+
+def _carrier_grains(
+    family: list[tuple[str, ...]], candidates: dict[str, SourceCandidate]
+) -> list[frozenset[str]]:
+    return [
+        candidates[node].grain
+        for nodes in family
+        for node in nodes
+        if candidates[node].grain
+    ]
+
+
+def _condition_classes(
+    conditions: BuildWhereClause | None, equivalence: dict[str, str]
+) -> set[str]:
+    """The classes a WHERE reads per row, with their grain keys."""
+    out: set[str] = set()
+    if conditions is not None:
+        for concept in conditions.row_arguments:
+            for address in (concept.address, *concept.grain.components):
+                out.add(equivalence.get(address, address))
+    return out
+
+
+def _member_carriers(
+    member: str,
+    candidates: dict[str, SourceCandidate],
+    datasources: Sequence[BuildDatasource],
+) -> tuple[tuple[str, ...], bool]:
+    """The candidates carrying one axis member, and whether they are the
+    rowset handle that provides it (a member with no datasource)."""
+    identifiers = {
+        carrier.identifier
+        for carrier in member_binding_datasources(member, datasources)
+    }
+    nodes = tuple(
+        node
+        for node, candidate in sorted(candidates.items())
+        if candidate.datasource is not None
+        and datasource_identifiers(candidate.datasource) & identifiers
+    )
+    if nodes:
+        return nodes, False
+    nodes = tuple(
+        node
+        for node, candidate in sorted(candidates.items())
+        if candidate.datasource is None
+        and any(binding.address == member for binding in candidate.bindings.values())
+    )
+    return nodes, bool(nodes)
+
+
+def _axis_family(
+    members: set[str],
+    candidates: dict[str, SourceCandidate],
+    datasources: Sequence[BuildDatasource],
+) -> tuple[list[tuple[str, ...]], bool]:
+    """Per-member carriers of one axis, empty when a member has none, and
+    whether some arm is a rowset handle."""
+    family: list[tuple[str, ...]] = []
+    handle_arm = False
+    for member in sorted(members):
+        nodes, is_handle = _member_carriers(member, candidates, datasources)
+        if not nodes:
+            return [], handle_arm
+        handle_arm = handle_arm or is_handle
+        family.append(nodes)
+    return family, handle_arm
 
 
 def downgrade_axis_bindings(
