@@ -1104,21 +1104,14 @@ question of whether the inner select alone is right: run it bare.
     what is left of 0-180,000.
   - 180,000-240,000 on main (79e31e2): 27 failing queries of 120,000. Six
     seeds are the 29554 harness rounding (187310, 191023, 191982, 211562,
-    216440, 232976). Left: wrong 182774, 195572, 206983, 208609, 236662,
-    238518; raises 210839 and 229886 (`renders no column` for a rowset
-    column under a `union`/`subset` join).
-  - 238518, reduced: `rowset r <- select species, tree_id, sum(height) as
-    v0; rowset t <- select species, tag, count(tree_id) as w0; select
-    t.species, r.tree_id, t.w0, rank t.w0 order by max(t.w0) by t.species,
-    r.tree_id, t.w0 asc as p0 equal join r.species = t.species` pairs every
-    tree with every species. The `by` reduction (`_fd_minimal_lineage`,
-    the domain graph) drops `t.species` through `r.tree_id -> r.species =
-    t.species`, lifting the base `tree_id -> species` into `r`; the
-    planner's `build_fd_closure` holds no such rowset FD (`r.species` is
-    keyed by its own grain), so no group can carry `t.species` and the
-    window's merge reads it off `t`'s rows paired on `t.w0` alone. The two
-    FD sources must agree: lift a base FD into a rowset whose rows hold
-    both columns in `build_fd_closure`, or keep the column in the `by`.
+    216440, 232976). 0.3.585 fixed 238518 and 229886. Left: wrong 182774,
+    195572, 206983, 208609, 236662; raise 210839 (`renders no column` for a
+    rowset column under a `union` join).
+  - 238518 is fixed (0.3.585): a rowset's columns keep the FDs among its
+    select's outputs (`functional_dependency._rowset_rows`). Where the `by`
+    reduction (`_fd_minimal_lineage`, the domain graph) and
+    `build_fd_closure` disagree on another FD, the plan loses a column the
+    same way: make the two agree rather than patch the reader.
   - FINAL pairs a one-rowset group on another FINAL group's grain key only
     when that rowset is never padded (`_final_keys_held_here`, 147230):
     under a `union` the padded side's NULL key fixes nothing (joins cases 78

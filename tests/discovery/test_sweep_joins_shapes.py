@@ -149,7 +149,12 @@ merge joined keyless and the plan raised (124972, 160896). Two parents of
 a group can each stand in for the other (the row stream under a WHERE's set
 and a grouping sibling the set reads, both holding `tree_form`): dropped
 both, the group lost the column and its readers joined keyless or found no
-connection (73345, 73510, 229886). The lineage descendant stays.
+connection (73345, 73510, 229886). The lineage descendant stays. A
+rowset's columns keep the FDs among its select's outputs
+(`Rowsets.rowset_keeps_select_fds`): the `by` dropped `t.species` through
+`r.tree_id -> r.species = t.species`, which the planner's FDs did not hold,
+so no group carried it and it was read off `t`'s rows paired on `t.w0`
+alone, every tree beside every species (238518).
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1846,4 +1851,51 @@ MUTUAL_COVER = [
 @pytest.mark.parametrize("model", ["base", "summary"])
 @pytest.mark.parametrize("query, expected", MUTUAL_COVER)
 def test_mutual_cover_keeps_descendant(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+RSPECIES = (
+    "rowset r <- select species, tree_id, sum(height) as v0;\n"
+    "rowset t <- select species, tag, count(tree_id) as w0;\n"
+)
+
+ROWSET_FDS = [
+    (
+        RSPECIES + "select t.species, r.tree_id, t.w0, rank t.w0 order by "
+        "max(t.w0) by t.species, r.tree_id, t.w0 asc as p0 equal join "
+        "r.species = t.species;",
+        [
+            ("Acer", "a1", 1, 1),
+            ("Acer", "a2", 1, 1),
+            ("Acer", "b1", 1, 1),
+            ("Quercus", "a3", 1, 1),
+            ("Tilia", "b2", 1, 1),
+            ("Ulmus", "a4", 1, 1),
+            ("Acer", "a1", 2, 7),
+            ("Acer", "a2", 2, 7),
+            ("Acer", "b1", 2, 7),
+        ],
+    ),
+    (
+        RSPECIES + "select t.species, r.tree_id, t.w0, rank t.w0 over t.species "
+        "order by max(t.w0) by t.species, r.tree_id, t.w0 asc nulls last as p0, "
+        "count(r.tree_id) as p1 equal join r.species = t.species having p1 < 10;",
+        [
+            ("Acer", "a1", 1, 1, 1),
+            ("Acer", "a1", 2, 4, 1),
+            ("Acer", "a2", 1, 1, 1),
+            ("Acer", "a2", 2, 4, 1),
+            ("Acer", "b1", 1, 1, 1),
+            ("Acer", "b1", 2, 4, 1),
+            ("Quercus", "a3", 1, 1, 1),
+            ("Tilia", "b2", 1, 1, 1),
+            ("Ulmus", "a4", 1, 1, 1),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", ROWSET_FDS)
+def test_rowset_keeps_select_fds(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)

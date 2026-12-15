@@ -7,7 +7,11 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import BuildConcept, BuildDatasource
+from trilogy.core.models.build import (
+    BuildConcept,
+    BuildDatasource,
+    BuildRowsetItem,
+)
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
 
 
@@ -114,19 +118,45 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
     cached = _FACTS_CACHE.lookup(environment)
     if cached is not None:
         return cached
+    rows = list(dict.fromkeys(_fd_rows(environment)))
+    facts = _FACTS_CACHE.store(environment, _facts_of(environment, rows))
+    lifted = [row for row in _rowset_rows(environment) if row not in rows]
+    if not lifted:
+        return facts
+    return _FACTS_CACHE.store(environment, _facts_of(environment, rows + lifted))
+
+
+def _rowset_rows(
+    environment: BuildEnvironment,
+) -> Iterator[tuple[str, frozenset[str], frozenset[str]]]:
+    """A rowset's columns are its select's outputs renamed, so what one output
+    determines over the model, its rename determines among the rowset's
+    columns (`r.tree_id -> r.species` off `tree_id -> species`; 238518).
+    Read off the closure, not single rows: the chain may pass through a
+    value the select does not output."""
+    handles: dict[str, dict[str, str]] = {}
+    for address, concept in environment.concepts.items():
+        if isinstance(concept.lineage, BuildRowsetItem) and address == concept.address:
+            handles.setdefault(concept.lineage.rowset.name, {})[
+                concept.lineage.content.address
+            ] = address
+    for renamed in handles.values():
+        for content, handle in renamed.items():
+            for fixed in strict_fd_closure(environment, {content}) & renamed.keys():
+                if fixed != content:
+                    yield (renamed[fixed], frozenset({handle}), frozenset())
+
+
+def _facts_of(
+    environment: BuildEnvironment,
+    rows: list[tuple[str, frozenset[str], frozenset[str]]],
+) -> _FDFacts:
     entries: list[tuple[str, str, frozenset[str]]] = []
     equivalents: dict[str, frozenset[str]] = {}
     for key, concept in environment.concepts.items():
         equivalent = frozenset(concept.equivalent_addresses)
         entries.append((key, concept.address, equivalent))
         equivalents[key] = equivalent
-    rows: list[tuple[str, frozenset[str], frozenset[str]]] = []
-    seen: set[tuple[str, frozenset[str], frozenset[str]]] = set()
-    for row in _fd_rows(environment):
-        if row in seen:
-            continue
-        seen.add(row)
-        rows.append(row)
     entry_triggers: dict[str, list[str]] = {}
     for key, own, equivalent in entries:
         for address in {own, *equivalent}:
@@ -135,19 +165,16 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
     for i, (_, grain, keys) in enumerate(rows):
         for address in grain | keys:
             row_triggers.setdefault(address, []).append(i)
-    return _FACTS_CACHE.store(
-        environment,
-        _FDFacts(
-            rows=tuple(rows),
-            equivalents=equivalents,
-            closures={},
-            minimized={},
-            bound_on=_bound_on(environment),
-            entry_triggers=entry_triggers,
-            row_triggers=row_triggers,
-            padded_keys=_padded_keys(environment),
-            joined={},
-        ),
+    return _FDFacts(
+        rows=tuple(rows),
+        equivalents=equivalents,
+        closures={},
+        minimized={},
+        bound_on=_bound_on(environment),
+        entry_triggers=entry_triggers,
+        row_triggers=row_triggers,
+        padded_keys=_padded_keys(environment),
+        joined={},
     )
 
 

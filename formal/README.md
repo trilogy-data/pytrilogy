@@ -4309,6 +4309,20 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   not cover back, or for its lineage descendant. The same rule fixes `joins` 229886 (`renders
   no column` for a rowset's window column) and `windows` 28981, 68226, 73510
   and 134516, and `filters` 12425.
+- **A rowset's columns lost the FDs among its select's outputs** (0.3.585,
+  `Rowsets.rowset_keeps_select_fds`, `species_off_value_pairs_every_tree`).
+  `joins` 238518, reduced: `rowset r <- select species, tree_id, sum(height)
+  as v0; rowset t <- select species, tag, count(tree_id) as w0; select
+  t.species, r.tree_id, t.w0, rank t.w0 order by max(t.w0) by t.species,
+  r.tree_id, t.w0 asc as p0 equal join r.species = t.species` showed every
+  tree beside every species. The `by` dropped `t.species` through `r.tree_id
+  -> r.species = t.species` (the domain graph knows `tree_id -> species`),
+  but `build_fd_closure` held only what a rowset column's own grain says, so
+  no group could carry `t.species` and the window's merge read it off `t`'s
+  rows paired on `t.w0` alone. A rowset's columns are its select's outputs
+  renamed over a subset of the rows, so what one output's closure fixes, its
+  rename fixes among the rowset's columns (`_rowset_rows`); the plan has one
+  join fewer.
 
 ## Limits
 
