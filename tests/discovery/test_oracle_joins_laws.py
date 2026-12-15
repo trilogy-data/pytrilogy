@@ -607,6 +607,13 @@ FOUND_SEEDS: list[int] = [
     # a HAVING keeps the padded groups' rows
     137479,
     83855,
+    # 0.3.585: a summary peel bridges only on its columns; two parents covering
+    # each other keep the descendant
+    124972,
+    160896,
+    73345,
+    73510,
+    229886,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

@@ -13,17 +13,19 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.584.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.585.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 180,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 240,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 18 failing queries of 360,000 in 0-180,000 (0.3.583 held 47; area 4c).
+holds 12 failing queries of 360,000 in 0-180,000, all six harness-rounding
+seeds, and 25 of 120,000 in 180,000-240,000, six of them rounding (area 4c).
+Rounding only at the comparison would clear 12 joins seeds at once.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
