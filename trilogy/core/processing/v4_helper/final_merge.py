@@ -37,10 +37,8 @@ from trilogy.core.processing.condition_utility import (
     condition_implies,
     where_of,
 )
-from trilogy.core.processing.discovery_utility import (
-    body_minted,
-    raise_if_disconnected_for,
-)
+from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
+from trilogy.core.processing.discovery_utility import body_minted
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
     strict_fd_closure,

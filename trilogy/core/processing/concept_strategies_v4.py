@@ -31,11 +31,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.discovery_utility import (
-    LOGGER_PREFIX,
-    depth_to_prefix,
-    raise_if_filter_disconnected,
-)
+from trilogy.core.processing.disconnected_errors import raise_if_filter_disconnected
+from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.v4_helper import (
     FINAL_NODE_ID,

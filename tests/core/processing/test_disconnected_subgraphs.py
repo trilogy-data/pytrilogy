@@ -17,7 +17,7 @@ from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.models.build import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.discovery_utility import (
+from trilogy.core.processing.disconnected_errors import (
     format_disconnected_subgraphs_error,
 )
 
@@ -201,7 +201,7 @@ def test_filter_over_scoped_join_rowset_measure_not_islanded():
     # (the cross-rowset relationship is the scoped join, not graph reachability).
     from trilogy.core.env_processor import generate_graph
     from trilogy.core.models.build import BuildFilterItem
-    from trilogy.core.processing.discovery_utility import disconnected_components
+    from trilogy.core.processing.disconnected_components import disconnected_components
 
     env = Environment()
     env.parse(_FILTER_OVER_SCOPED_JOIN_ROWSET_MEASURE)

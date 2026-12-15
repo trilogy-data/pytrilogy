@@ -28,13 +28,11 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
 )
-from trilogy.core.processing.discovery_utility import (
-    check_if_group_required,
-)
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
     strict_fd_closure,
 )
+from trilogy.core.processing.group_required import check_if_group_required
 from trilogy.core.processing.nodes import (
     GroupNode,
     MergeNode,

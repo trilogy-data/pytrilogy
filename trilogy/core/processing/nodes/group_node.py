@@ -21,11 +21,9 @@ from trilogy.core.processing.condition_utility import (
     condition_proves_non_null,
     is_scalar_condition,
 )
-from trilogy.core.processing.discovery_utility import (
-    check_if_group_required,
-    get_upstream_concepts,
-)
+from trilogy.core.processing.discovery_utility import get_upstream_concepts
 from trilogy.core.processing.grain_utility import is_identity_group
+from trilogy.core.processing.group_required import check_if_group_required
 from trilogy.core.processing.nodes.base_node import (
     StrategyNode,
     resolve_concept_map,

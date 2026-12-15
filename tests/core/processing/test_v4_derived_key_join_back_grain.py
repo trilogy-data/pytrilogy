@@ -239,7 +239,7 @@ address merged_trees;
 
 
 def test_group_check_uses_fd_closure_over_upstream_grain():
-    from trilogy.core.processing.discovery_utility import check_if_group_required
+    from trilogy.core.processing.group_required import check_if_group_required
 
     env = Environment()
     env.parse(_REDUNDANT_GRAIN_MODEL)
