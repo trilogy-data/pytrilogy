@@ -4327,6 +4327,29 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   7)`) carried its other parents' grain, `city`, though the bare `sum` is at
   its select's (`city, tag`); it now takes its select copy's grain (`joins`
   205557 and 213062 went wrong without it).
+- **A presence probe computed off a grain's coalesced key** (0.3.586,
+  `Rowsets.probe_off_grain_key_drops_padded_row`). `joins` 206983, reduced:
+  `with r as select tree_id, max(height) as v0; rowset t <- select tree_id,
+  max(height) as w0 where height > 2; select r.v0, count(t.w0) as p0 union
+  join r.tree_id = t.tree_id where t.tree_id is null or min(r.v0) by
+  r.tree_id >= 1` dropped the trees `t` pads whose `v0` is NULL (a2, a4).
+  The WHERE aggregate's group is keyed by the join key, and the demand pass
+  lets a grouping group compute any value of its grain keys itself; the
+  probe's one lineage parent is the key, so the group computed
+  `coalesce(t.tree_id)` off the joined key, which holds `r`'s value on the
+  padded rows, and `t.tree_id is null` never held. A probe is never
+  computed off a grain key (`_group_reads`): it is read from its own side's
+  boundary, which materializes it before the join.
+- **Harness: an average rounded before it was aggregated** (0.3.586). The
+  oracle's `avg` returned six decimals, so an `avg` over a rowset's `avg`
+  column, or a sum of averages, differed from the engine in the sixth
+  decimal: `joins` 31648, 69527, 106522, 108648, 141842, 149219, 182774,
+  187310, 191023, 191982, 211562, 216440 and 232976, `rowsets` 29554 and
+  `nested` 38152 were listed wrong on main. The oracle's `avg` is now an
+  exact `Fraction`, rounded only where rows are compared (`normalize`); a
+  rowset's literal drawn from it is the six-decimal value the query
+  writes (`shown`), so the generated queries are byte-identical (checked
+  over 100,000 seeds of each of the nine families).
 
 ## Limits
 

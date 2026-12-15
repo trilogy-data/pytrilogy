@@ -2349,7 +2349,14 @@ def _group_reads(
             ins |= demand.source_grain.get(leaf, frozenset()) - fact.primary
     for concept_addr in computed - fact.primary:
         parent_addrs = lineage_parents.get(concept_addr, set())
-        if is_grouping and parent_addrs and parent_addrs <= fact.grain:
+        # a presence probe reads its member's own side, never the coalesced
+        # key a grain holds (`Rowsets.presence_probe_reads_own_side`)
+        if (
+            is_grouping
+            and parent_addrs
+            and parent_addrs <= fact.grain
+            and not is_presence_probe(concept_addr)
+        ):
             ins |= parent_addrs
         else:
             ins.add(concept_addr)

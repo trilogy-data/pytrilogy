@@ -156,6 +156,12 @@ rowset's columns keep the FDs among its select's outputs
 so no group carried it and it was read off `t`'s rows paired on `t.w0`
 alone, every tree beside every species (238518).
 
+0.3.586: a presence probe reads its member's own side
+(`probe_off_grain_key_drops_padded_row`). A WHERE aggregate grouped by a
+join key took the probe on that key for a value of its grain and computed
+it there, off the joined key the padded rows hold from the other side, so
+`t.k is null` never held and the padded rows were dropped.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1898,4 +1904,21 @@ ROWSET_FDS = [
 @pytest.mark.parametrize("model", ["base", "summary"])
 @pytest.mark.parametrize("query, expected", ROWSET_FDS)
 def test_rowset_keeps_select_fds(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+PROBES_OFF_OWN_SIDE = [
+    (
+        "with r as select tree_id, max(height) as v0; rowset t <- select "
+        "tree_id, max(height) as w0 where height > 2; select r.v0, count(t.w0) "
+        "as p0 union join r.tree_id = t.tree_id where t.tree_id is null or "
+        "min(r.v0) by r.tree_id >= 1;",
+        [(2, 0), (3, 1), (5, 1), (7, 1), (None, 0)],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", PROBES_OFF_OWN_SIDE)
+def test_probe_reads_own_side_under_grain_key(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)

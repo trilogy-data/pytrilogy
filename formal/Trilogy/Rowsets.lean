@@ -966,6 +966,18 @@ theorem presence_probe_reads_own_side :
       (fullJoin 0 0 [[some 1]] []).map (joinKey 0 0) = [some 1] := by
   decide
 
+/-- `where t.k is null or min(r.v) by r.k >= 1` on `r`'s row `(1, NULL)`,
+which `t` pads: the probe reads `t`'s own key, NULL, and keeps the row. A
+WHERE aggregate keyed by the join key computed the probe from the key it
+groups by, the joined key `r` holds, and dropped the row (206983, 182774). -/
+def keepsPadded (probe : Joined → Option Nat) (x : Joined) : Bool :=
+  (probe x).isNone || ((rCol 1 x).map (fun v => decide (v ≥ 1))).getD false
+
+theorem probe_off_grain_key_drops_padded_row :
+    ((fullJoin 0 0 [[some 1, none]] []).filter (keepsPadded (tCol 0))).length = 1 ∧
+      ((fullJoin 0 0 [[some 1, none]] []).filter (keepsPadded (joinKey 0 0))).length = 0 := by
+  decide
+
 /-- `t` at `(k, w)` is unique on `k`, so it bridges rows holding `k` to a
 value keyed by `w` with one partner a row. Taken as unique on columns it does
 not hold, it was refused as a bridge and the two were joined on nothing:
