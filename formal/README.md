@@ -4306,7 +4306,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   condition aggregate at `city, species` carries `tree_form` too: each
   provided what the other did, so `_covered_by_descendant` dropped both and
   the group lost `tree_form`. A parent is dropped only for a cover it does
-  not cover back, or for its lineage descendant.
+  not cover back, or for its lineage descendant. The same rule fixes `joins` 229886 (`renders
+  no column` for a rowset's window column) and `windows` 28981, 68226, 73510
+  and 134516, and `filters` 12425.
 
 ## Limits
 

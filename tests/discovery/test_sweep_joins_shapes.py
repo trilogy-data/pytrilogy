@@ -149,7 +149,7 @@ merge joined keyless and the plan raised (124972, 160896). Two parents of
 a group can each stand in for the other (the row stream under a WHERE's set
 and a grouping sibling the set reads, both holding `tree_form`): dropped
 both, the group lost the column and its readers joined keyless or found no
-connection (73345, 73510). The lineage descendant stays.
+connection (73345, 73510, 229886). The lineage descendant stays.
 
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
@@ -1826,6 +1826,19 @@ MUTUAL_COVER = [
             ("broadleaf", None, None, 2),
             (None, None, None, 1),
         ],
+    ),
+    (
+        "with r as select species, tree_form, rank() over (partition by "
+        "tree_form order by count(tree_id) by species, tree_form asc nulls "
+        "first) as v0 where ((tree_form in (tree_form ? height between 2 and 5 "
+        "or sum(height) by city, species < 0) or avg(height) by city >= 1) and "
+        "(sum(height) by species is null or tree_id in (tree_id ? "
+        "count_distinct(tag) by city, tree_form < 10 or sum(height) by species "
+        "- count(tree_id) by city, species = 3)));\n"
+        "with t as select tree_form, count(tree_id) as w0 where city = 'A';\n"
+        "select r.v0, t.w0, min(r.v0) as p0 subset join t.tree_form = "
+        "r.tree_form;",
+        [(1, 1, 1), (1, 3, 1), (1, None, 1), (2, 3, 2)],
     ),
 ]
 
