@@ -16,7 +16,7 @@ search it feeds.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from trilogy.core.constants import parent_axis_keys
 from trilogy.core.enums import (
@@ -834,20 +834,45 @@ def _searched_terminals(
     ]
 
 
-def build_source_network(
-    terminals: list[BuildConcept],
-    environment: BuildEnvironment,
-    graph: ReferenceGraph,
-    conditions: BuildWhereClause | None = None,
-    deferred_conditions: BuildWhereClause | None = None,
-    arm_local: bool = False,
-) -> SourceNetwork:
-    addresses = terminal_addresses(terminals)
-    all_addresses = set(addresses)
+@dataclass(frozen=True)
+class _NetworkInputs:
+    """What every candidate of one request is labeled against: the requested
+    addresses, each node's emitted set and rollups, the columns a rolled
+    binding owes, the equivalence classes and the probe owners."""
+
+    addresses: list[str]
+    all_addresses: set[str]
+    rollups: dict[str, list[BuildConcept]]
+    owed_by_node: dict[str, dict[str, list[BuildConcept]]]
+    owed_addresses: set[str]
+    emitted_by_node: dict[str, set[str]]
+    equivalence: dict[str, str]
+    owners: dict[str, frozenset[str]]
+
+
+def _emitted_by_node(
+    graph: ReferenceGraph, rollups: dict[str, list[BuildConcept]]
+) -> dict[str, set[str]]:
     # The one place a node's emitted set is derived; `_probe_offers` and
     # `_candidate_for` read it rather than re-walking the graph's neighbors
     # (three walks per node otherwise, and the graph does not change here).
-    emitted_by_node: dict[str, set[str]] = {}
+    return {
+        node: _emitted_addresses(graph, node)
+        | {concept.address for concept in rollups.get(node, [])}
+        for node in graph.datasources
+        if node in graph
+    }
+
+
+def _network_inputs(
+    terminals: list[BuildConcept],
+    environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    conditions: BuildWhereClause | None,
+    deferred_conditions: BuildWhereClause | None,
+) -> _NetworkInputs:
+    addresses = terminal_addresses(terminals)
+    all_addresses = set(addresses)
     rollups = rollup_concepts_by_node(
         terminals, environment, graph, conditions, deferred_conditions
     )
@@ -860,12 +885,9 @@ def build_source_network(
         c.address for owed in owed_by_node.values() for cs in owed.values() for c in cs
     }
     all_addresses |= owed_addresses
-    for node in graph.datasources:
-        if node in graph:
-            emitted_by_node[node] = _emitted_addresses(graph, node) | {
-                concept.address for concept in rollups.get(node, [])
-            }
-            all_addresses |= emitted_by_node[node]
+    emitted_by_node = _emitted_by_node(graph, rollups)
+    for node_emitted in emitted_by_node.values():
+        all_addresses |= node_emitted
     equivalence = environment.address_roots(all_addresses, spellings=True)
     owners = probe_owners(
         environment,
@@ -879,16 +901,41 @@ def build_source_network(
             for identifier in datasource_identifiers(datasource)
         },
     )
-    emitted = set().union(*emitted_by_node.values())
-    connector_candidates = _connector_candidates(environment, equivalence, emitted)
-    relevant = _relevant_nodes(
-        graph,
-        emitted_by_node,
-        addresses + sorted(owed_addresses),
-        environment,
-        equivalence,
-        [frozenset(candidate.bindings) for candidate in connector_candidates.values()],
+    return _NetworkInputs(
+        addresses=addresses,
+        all_addresses=all_addresses,
+        rollups=rollups,
+        owed_by_node=owed_by_node,
+        owed_addresses=owed_addresses,
+        emitted_by_node=emitted_by_node,
+        equivalence=equivalence,
+        owners=owners,
     )
+
+
+def _with_owes(
+    candidate: SourceCandidate,
+    owed: dict[str, list[BuildConcept]],
+    equivalence: dict[str, str],
+) -> SourceCandidate:
+    return replace(
+        candidate,
+        owes={
+            equivalence.get(address, address): frozenset(
+                equivalence.get(c.address, c.address) for c in columns
+            )
+            for address, columns in owed.items()
+        },
+    )
+
+
+def _scan_candidates(
+    inputs: _NetworkInputs,
+    graph: ReferenceGraph,
+    relevant: set[str],
+    conditions: BuildWhereClause | None,
+    environment: BuildEnvironment,
+) -> dict[str, SourceCandidate]:
     candidates: dict[str, SourceCandidate] = {}
     for node, datasource in sorted(graph.datasources.items()):
         if node not in relevant:
@@ -896,48 +943,66 @@ def build_source_network(
         candidate = _candidate_for(
             node,
             datasource,
-            emitted_by_node[node],
+            inputs.emitted_by_node[node],
             conditions,
-            equivalence,
-            owners,
+            inputs.equivalence,
+            inputs.owners,
             environment,
-            frozenset(concept.address for concept in rollups.get(node, [])),
+            frozenset(concept.address for concept in inputs.rollups.get(node, [])),
             # the spans this group does not extend: another group completes
             # them, or nothing demands their regions, so the fact's `~` column
             # is a full binding here
             promoted=environment.span_scope.declined,
         )
-        if candidate is not None and node in owed_by_node:
-            candidate = replace(
-                candidate,
-                owes={
-                    equivalence.get(address, address): frozenset(
-                        equivalence.get(c.address, c.address) for c in columns
-                    )
-                    for address, columns in owed_by_node[node].items()
-                },
+        if candidate is not None and node in inputs.owed_by_node:
+            candidate = _with_owes(
+                candidate, inputs.owed_by_node[node], inputs.equivalence
             )
         if candidate is not None and not candidate.condition.disqualifying:
             candidates[node] = candidate
+    return candidates
+
+
+def _network_candidates(
+    inputs: _NetworkInputs,
+    environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    conditions: BuildWhereClause | None,
+    requested: list[str],
+) -> dict[str, SourceCandidate]:
+    """Every relevant scan and derived connector, before the axis passes."""
+    emitted = set().union(*inputs.emitted_by_node.values())
+    connector_candidates = _connector_candidates(
+        environment, inputs.equivalence, emitted
+    )
+    relevant = _relevant_nodes(
+        graph,
+        inputs.emitted_by_node,
+        inputs.addresses + sorted(inputs.owed_addresses),
+        environment,
+        inputs.equivalence,
+        [frozenset(candidate.bindings) for candidate in connector_candidates.values()],
+    )
+    candidates = _scan_candidates(inputs, graph, relevant, conditions, environment)
     for node, connector in connector_candidates.items():
         candidates.setdefault(node, connector)
-    requested = [equivalence.get(a, a) for a in addresses]
     candidates = _drop_dominated_arms(candidates, requested)
-    candidates = pin_unoffered_probes(
-        addresses, candidates, environment, graph.scope.datasources, equivalence
-    )
-    searched = _searched_terminals(requested, candidates, environment, equivalence)
-    address_grain = _address_grains(environment, all_addresses, equivalence)
-    families = axis_families(
-        searched,
+    return pin_unoffered_probes(
+        inputs.addresses,
         candidates,
         environment,
         graph.scope.datasources,
-        equivalence,
-        address_grain,
-        conditions,
-        arm_local,
+        inputs.equivalence,
     )
+
+
+def _unbind_axis_scalars(
+    candidates: dict[str, SourceCandidate],
+    searched: list[str],
+    requested: list[str],
+    environment: BuildEnvironment,
+    equivalence: dict[str, str],
+) -> tuple[dict[str, SourceCandidate], list[str]]:
     unbound = drop_axis_scalar_bindings(
         set(requested_axis_groups(searched, environment, equivalence))
         | {
@@ -949,13 +1014,44 @@ def build_source_network(
         environment,
         equivalence,
     )
-    if unbound != candidates:
-        candidates = unbound
-        searched = _searched_terminals(requested, candidates, environment, equivalence)
+    if unbound == candidates:
+        return candidates, searched
+    return unbound, _searched_terminals(requested, unbound, environment, equivalence)
+
+
+def build_source_network(
+    terminals: list[BuildConcept],
+    environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    conditions: BuildWhereClause | None = None,
+    deferred_conditions: BuildWhereClause | None = None,
+    arm_local: bool = False,
+) -> SourceNetwork:
+    inputs = _network_inputs(
+        terminals, environment, graph, conditions, deferred_conditions
+    )
+    equivalence = inputs.equivalence
+    requested = [equivalence.get(a, a) for a in inputs.addresses]
+    candidates = _network_candidates(inputs, environment, graph, conditions, requested)
+    searched = _searched_terminals(requested, candidates, environment, equivalence)
+    address_grain = _address_grains(environment, inputs.all_addresses, equivalence)
+    families = axis_families(
+        searched,
+        candidates,
+        environment,
+        graph.scope.datasources,
+        equivalence,
+        address_grain,
+        conditions,
+        arm_local,
+    )
+    candidates, searched = _unbind_axis_scalars(
+        candidates, searched, requested, environment, equivalence
+    )
     candidates = downgrade_axis_bindings(families, candidates)
     candidates = _drop_scalar_bindings(
         candidates,
-        set(searched) | {equivalence.get(a, a) for a in owed_addresses},
+        set(searched) | {equivalence.get(a, a) for a in inputs.owed_addresses},
         environment,
     )
     return SourceNetwork(

@@ -317,76 +317,80 @@ def datasource_regroups(
     return not datasource_grain.issubset(scan_target_grain(concepts, environment))
 
 
-def create_datasource_node(
-    datasource: BuildDatasource,
-    all_concepts: list[BuildConcept],
-    environment: BuildEnvironment,
+@dataclass(frozen=True)
+class _ScanRequest:
+    """One datasource scan: what it is asked for and the grains it compares."""
+
+    datasource: BuildDatasource
+    all_concepts: list[BuildConcept]
+    environment: BuildEnvironment
+    conditions: BuildWhereClause | None
+    target_grain: BuildGrain
+    datasource_grain: BuildGrain
+
+
+def _grouped_rollups(
+    req: _ScanRequest,
     datasources: Sequence[BuildDatasource],
-    depth: int,
-    conditions: BuildWhereClause | None = None,
-    injected_conditions: BoolExpr | None = None,
-    stacked: bool = False,
-) -> tuple[StrategyNode, bool]:
-    """`stacked`: the scan is one arm of a covering union, which holds the
-    rows the arm alone lacks."""
-    target_grain = scan_target_grain(all_concepts, environment)
-    datasource_grain = BuildGrain.from_concepts(
-        datasource.grain.components, environment=environment
-    )
-    force_group = datasource_regroups(datasource, all_concepts, environment)
-    logger.info(
-        f"{padding(depth)}{LOGGER_PREFIX}_DS_NODE Select node of grain "
-        f"{datasource.grain} for target grain {target_grain}: "
-        f"{'wrapped in group' if force_group else 'no group required'}"
-    )
+    force_group: bool,
+    stacked: bool,
+) -> list[BuildConcept]:
+    """The partials a stacked arm or a regrouped scan carries up."""
     if stacked:
-        rollup_concepts = arm_rollup_concepts(
-            datasource,
-            all_concepts,
-            environment.concepts,
+        return arm_rollup_concepts(
+            req.datasource,
+            req.all_concepts,
+            req.environment.concepts,
             list(datasources),
-            target_grain,
-            conditions,
+            req.target_grain,
+            req.conditions,
         )
-    elif force_group and holds_every_kept_row(datasource, conditions):
-        rollup_concepts = get_rollup_concepts(
-            datasource=datasource,
-            requested_concepts=all_concepts,
-            concepts_by_address=environment.concepts,
+    if force_group and holds_every_kept_row(req.datasource, req.conditions):
+        return get_rollup_concepts(
+            datasource=req.datasource,
+            requested_concepts=req.all_concepts,
+            concepts_by_address=req.environment.concepts,
             datasources=datasources,
-            target_grain=target_grain,
-            conditions=conditions,
+            target_grain=req.target_grain,
+            conditions=req.conditions,
         )
-    else:
-        rollup_concepts = []
+    return []
+
+
+def _scan_rollups(
+    req: _ScanRequest, grouped: list[BuildConcept]
+) -> UniqueList[BuildConcept]:
     # A spelling of a stored aggregate at a grain coarser than the table's,
     # read at the table's grain (a membership key widened the scan), is a
     # partial of itself: each row holds one finer group's share.
-    rollup_concepts = unique(
-        rollup_concepts
+    datasource, datasource_grain = req.datasource, req.datasource_grain
+    return unique(
+        grouped
         + [
             c
-            for c in all_concepts
+            for c in req.all_concepts
             if c.is_aggregate
             and _is_rollable_aggregate(c)
-            and datasource_grain.issubset(target_grain)
+            and datasource_grain.issubset(req.target_grain)
             and not datasource_grain.issubset(c.grain)
             and (
                 datasource.aggregate_column_for(c) is not None
                 or _datasource_has_matching_rollup_aggregate(
-                    datasource, c, environment.concepts
+                    datasource, c, req.environment.concepts
                 )
             )
-            and holds_every_kept_row(datasource, conditions)
+            and holds_every_kept_row(datasource, req.conditions)
         ],
         "address",
     )
-    rollup_addresses = {c.address for c in rollup_concepts}
-    datasource_output_addresses = {c.address for c in datasource.output_concepts}
 
-    output_concepts = [
+
+def _scan_outputs(req: _ScanRequest, rollup_addresses: set[str]) -> list[BuildConcept]:
+    datasource, datasource_grain = req.datasource, req.datasource_grain
+    datasource_output_addresses = {c.address for c in datasource.output_concepts}
+    return [
         c
-        for c in all_concepts
+        for c in req.all_concepts
         if not c.is_aggregate
         or c.address in rollup_addresses
         or datasource_grain.issubset(c.grain)
@@ -397,35 +401,33 @@ def create_datasource_node(
         # scan is already at or above the target grain.
         or (
             c.is_aggregate
-            and datasource_grain.issubset(target_grain)
+            and datasource_grain.issubset(req.target_grain)
             and datasource.aggregate_column_for(c) is not None
         )
     ]
-    output_addresses = {c.address for c in output_concepts}
-    partial_is_full = bool(
+
+
+def _partial_is_full(
+    datasource: BuildDatasource, conditions: BuildWhereClause | None
+) -> bool:
+    return bool(
         conditions
         and datasource.non_partial_for
         and condition_implies(
             conditions.conditional, datasource.non_partial_for.conditional
         )
     )
-    routed_conditions = datasource_conditions(
-        datasource, conditions, injected_conditions, partial_is_full
-    )
 
-    # A column the scan's own applied WHERE proves non-null is not nullable in
-    # this node's output and must not carry NULLABLE downstream; otherwise the
-    # join scorer picks a null-safe OUTER join. Gate on routed_conditions: only
-    # filters actually pushed into this scan. See
-    # StrategyNode._refine_nullable_for_conditions for the consumer caveat.
-    proven_non_null = (
-        condition_proves_non_null(routed_conditions) if routed_conditions else set()
-    )
 
-    all_inputs = [c.concept for c in datasource.columns]
+def _scan_inputs(
+    req: _ScanRequest,
+    rollup_addresses: set[str],
+    output_addresses: set[str],
+    routed_conditions: BoolExpr | None,
+) -> list[BuildConcept]:
+    all_inputs = [c.concept for c in req.datasource.columns]
     canonical_all = CanonicalBuildConceptList(concepts=all_inputs)
-
-    for x in all_concepts:
+    for x in req.all_concepts:
         # A signature-matched aggregate is an input of this scan even though no
         # column carries its address or canonical; without the input entry it
         # has no source_map binding and renders as an unbound reference.
@@ -443,7 +445,7 @@ def create_datasource_node(
         if routed_conditions
         else set()
     )
-    all_inputs = [
+    return [
         c
         for c in all_inputs
         if not c.is_aggregate
@@ -451,11 +453,67 @@ def create_datasource_node(
         or c.address in filter_addresses
     ]
 
-    satisfies_conditions = not datasource_has_filter_sensitive_aggregate(
+
+def _proven_non_null(routed_conditions: BoolExpr | None) -> set[str]:
+    # A column the scan's own applied WHERE proves non-null is not nullable in
+    # this node's output and must not carry NULLABLE downstream; otherwise the
+    # join scorer picks a null-safe OUTER join. Gate on routed_conditions: only
+    # filters actually pushed into this scan. See
+    # StrategyNode._refine_nullable_for_conditions for the consumer caveat.
+    return condition_proves_non_null(routed_conditions) if routed_conditions else set()
+
+
+def _satisfies_conditions(
+    datasource: BuildDatasource, conditions: BuildWhereClause | None
+) -> bool:
+    return not datasource_has_filter_sensitive_aggregate(
         datasource, conditions
     ) and all(
         x.granularity == Granularity.SINGLE_ROW for x in datasource.output_concepts
     )
+
+
+def create_datasource_node(
+    datasource: BuildDatasource,
+    all_concepts: list[BuildConcept],
+    environment: BuildEnvironment,
+    datasources: Sequence[BuildDatasource],
+    depth: int,
+    conditions: BuildWhereClause | None = None,
+    injected_conditions: BoolExpr | None = None,
+    stacked: bool = False,
+) -> tuple[StrategyNode, bool]:
+    """`stacked`: the scan is one arm of a covering union, which holds the
+    rows the arm alone lacks."""
+    req = _ScanRequest(
+        datasource,
+        all_concepts,
+        environment,
+        conditions,
+        scan_target_grain(all_concepts, environment),
+        BuildGrain.from_concepts(datasource.grain.components, environment=environment),
+    )
+    force_group = datasource_regroups(datasource, all_concepts, environment)
+    logger.info(
+        f"{padding(depth)}{LOGGER_PREFIX}_DS_NODE Select node of grain "
+        f"{datasource.grain} for target grain {req.target_grain}: "
+        f"{'wrapped in group' if force_group else 'no group required'}"
+    )
+    rollup_concepts = _scan_rollups(
+        req, _grouped_rollups(req, datasources, force_group, stacked)
+    )
+    rollup_addresses = {c.address for c in rollup_concepts}
+    output_concepts = _scan_outputs(req, rollup_addresses)
+    output_addresses = {c.address for c in output_concepts}
+    partial_is_full = _partial_is_full(datasource, conditions)
+    routed_conditions = datasource_conditions(
+        datasource, conditions, injected_conditions, partial_is_full
+    )
+    proven_non_null = _proven_non_null(routed_conditions)
+    all_inputs = _scan_inputs(
+        req, rollup_addresses, output_addresses, routed_conditions
+    )
+    satisfies_conditions = _satisfies_conditions(datasource, conditions)
     logger.info(
         f"{padding(depth)}{LOGGER_PREFIX} creating select node for datasource {datasource.name} with conditions {routed_conditions}, "
         f"partial_is_full {partial_is_full}, satisfies_conditions {satisfies_conditions}, "

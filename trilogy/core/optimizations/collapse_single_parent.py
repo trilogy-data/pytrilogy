@@ -12,6 +12,7 @@ from trilogy.core.models.build import (
     BuildConceptArgs,
     BuildRowsetItem,
     BuildWindowItem,
+    LooseBuildConceptList,
 )
 from trilogy.core.models.execute import (
     CTE,
@@ -501,6 +502,50 @@ class CollapseSingleParent(OptimizationRule):
         if cte.joins:
             return False, None
 
+        merge_mode = self._child_merge_mode(cte)
+        if merge_mode is None:
+            return False, None
+        parent = self._single_parent(cte)
+        if parent is None:
+            return False, None
+        filtered = self._filtered_projection_mode(cte, parent, merge_mode, inverse_map)
+        if filtered is None:
+            return False, None
+        merge_mode, filtered_projection = filtered
+        if not self._parent_admits(cte, parent, merge_mode):
+            return False, None
+        if self._consumer_reads_parent(cte, parent, inverse_map):
+            return False, None
+        shared_mode = self._shared_parent_mode(cte, parent, merge_mode, inverse_map)
+        if shared_mode is None:
+            return False, None
+        merge_mode = shared_mode
+        if not self._derivations_admit(cte, parent, merge_mode, filtered_projection):
+            return False, None
+        parent_outputs = parent.output_lcl
+        if self._strands_pseudonym_rename(cte, parent, parent_outputs):
+            return False, None
+        if merge_mode == MergeMode.AGGREGATE and self._aggregate_fold_nests(
+            cte, parent, parent_outputs
+        ):
+            return False, None
+
+        self.log(
+            f"Collapsing {merge_mode.value} CTE {cte.name} into parent {parent.name} ({parent.source.source_type})."
+        )
+
+        sole_consumer = all(
+            c.name == cte.name for c in inverse_map.get(parent.name, [])
+        )
+        apply_child_merge(parent, cte, merge_mode)
+        if sole_consumer:
+            inherit_hidden(parent, cte)
+        repoint_consumers(cte, parent, inverse_map)
+
+        return True, {cte.name: parent.name}
+
+    def _child_merge_mode(self, cte: CTE) -> MergeMode | None:
+        """The child's merge mode, or None when the child alone rules out a fold."""
         merge_mode = get_merge_mode(cte)
         if merge_mode is None:
             self.debug(
@@ -508,66 +553,79 @@ class CollapseSingleParent(OptimizationRule):
                 f"(source {cte.source.source_type}, group_to_grain "
                 f"{cte.group_to_grain}), skipping"
             )
-            return False, None
+            return None
 
         if self.passthrough_only and (
             merge_mode != MergeMode.PASSTHROUGH or cte.condition is not None
         ):
-            return False, None
+            return None
 
         if child_has_merge_blockers(cte, merge_mode):
             self.debug(f"CTE {cte.name} has child-specific merge blockers, skipping")
-            return False, None
+            return None
+        return merge_mode
 
+    def _single_parent(self, cte: CTE) -> CTE | None:
         parents = cte.dependency_nodes()
         if not parents:
-            return False, None
+            return None
 
         if len(parents) != 1:
             self.debug(f"CTE {cte.name} has multiple parents, skipping")
-            return False, None
+            return None
 
         parent = parents[0]
         if cte.base_alias != parent.safe_identifier:
             self.debug(
                 f"CTE {cte.name} base alias {cte.base_alias} does not match parent {parent.safe_identifier}, skipping"
             )
-            return False, None
+            return None
         if isinstance(parent, (UnionCTE, RecursiveCTE)):
             self.debug(f"Parent {parent.name} is union/recursive, skipping")
-            return False, None
+            return None
+        return parent
+
+    def _filtered_projection_mode(
+        self,
+        cte: CTE,
+        parent: CTE,
+        merge_mode: MergeMode,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> tuple[MergeMode, bool] | None:
+        """The mode and whether the child folds as a filtered projection, or
+        None for a filter that stays."""
         # A row-shape child with a WHERE folds only when it is the statement's
         # final projection (no consumer) over a subset of the parent's own
         # columns. A consumed filter is predicate pushdown's job, whose guards
         # cover null-extension and union parents; a BASIC child computing its
         # own columns under a WHERE stays.
-        filtered_projection = False
-        if cte.condition is not None and merge_mode in (
+        if cte.condition is None or merge_mode not in (
             MergeMode.BASIC,
             MergeMode.PASSTHROUGH,
         ):
-            # consumed, it folds only into a grouped parent it alone reads:
-            # there the WHERE becomes the parent's HAVING, on the same rows
-            consumed = bool(inverse_map.get(cte.name)) and not (
-                is_sole_consumer(cte, parent, inverse_map)
-                and folds_as_having(cte, parent)
-            )
-            if consumed or not is_filtered_projection(cte, parent):
-                self.debug(f"CTE {cte.name} is a consumed or local filter, skipping")
-                return False, None
-            merge_mode = MergeMode.PASSTHROUGH
-            filtered_projection = True
+            return merge_mode, False
+        # consumed, it folds only into a grouped parent it alone reads:
+        # there the WHERE becomes the parent's HAVING, on the same rows
+        consumed = bool(inverse_map.get(cte.name)) and not (
+            is_sole_consumer(cte, parent, inverse_map) and folds_as_having(cte, parent)
+        )
+        if consumed or not is_filtered_projection(cte, parent):
+            self.debug(f"CTE {cte.name} is a consumed or local filter, skipping")
+            return None
+        return MergeMode.PASSTHROUGH, True
+
+    def _parent_admits(self, cte: CTE, parent: CTE, merge_mode: MergeMode) -> bool:
         # A limited parent is an opaque boundary: folding the child's shape
         # into it moves work below the limit. A limited child is fine, LIMIT
         # evaluates last and `apply_child_merge` carries it across.
         if parent.limit is not None:
             self.debug(f"Parent {parent.name} carries a row limit, skipping")
-            return False, None
+            return False
         if parent_is_ineligible(parent, merge_mode):
             self.debug(
                 f"Parent {parent.name} is ineligible type {parent.source.source_type}, skipping"
             )
-            return False, None
+            return False
         if merge_mode == MergeMode.AGGREGATE and prune_strands_pseudonym_twin(
             parent, cte.output_columns
         ):
@@ -575,7 +633,7 @@ class CollapseSingleParent(OptimizationRule):
                 f"AGGREGATE fold of {cte.name} would prune a pseudonym twin "
                 f"{parent.name} renders a kept column through, skipping"
             )
-            return False, None
+            return False
         if (
             merge_mode == MergeMode.BASIC
             and is_grouped_cte(parent)
@@ -585,7 +643,7 @@ class CollapseSingleParent(OptimizationRule):
                 f"BASIC fold of {cte.name} into GROUP parent {parent.name} is "
                 "not row-preserving (grain change or non-scalar output), skipping"
             )
-            return False, None
+            return False
         if merge_mode == MergeMode.PASSTHROUGH and not passthrough_renders_from_parent(
             cte, parent
         ):
@@ -595,7 +653,7 @@ class CollapseSingleParent(OptimizationRule):
                 f"Passthrough {cte.name} renders a column absent from parent "
                 f"{parent.name}, skipping"
             )
-            return False, None
+            return False
         # An existence subselect must read from a CTE other than its host, in
         # either direction: a child exists() over the parent would reference
         # the CTE it lives in, and a parent exists() over the child would be
@@ -605,8 +663,12 @@ class CollapseSingleParent(OptimizationRule):
                 f"CTE {cte.name} and parent {parent.name} are linked by an "
                 "existence reference; merging would self-reference, skipping"
             )
-            return False, None
+            return False
+        return True
 
+    def _consumer_reads_parent(
+        self, cte: CTE, parent: CTE, inverse_map: dict[str, list[CTE | UnionCTE]]
+    ) -> bool:
         # A consumer that already reads the parent, as a CTE or as a table it
         # inlined, would hold the parent twice under one name after the repoint.
         if any(
@@ -618,31 +680,43 @@ class CollapseSingleParent(OptimizationRule):
             self.debug(
                 f"A consumer of {cte.name} already reads {parent.name}, skipping"
             )
-            return False, None
+            return True
+        return False
 
+    def _shared_parent_mode(
+        self,
+        cte: CTE,
+        parent: CTE,
+        merge_mode: MergeMode,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> MergeMode | None:
         # A shared parent only accepts a rename-only projection, whose fold
         # merely appends output columns (no condition, regroup, or joins) and
         # leaves the other consumers unaffected. That covers PASSTHROUGH and
         # BASIC CTEs whose only local computation is aliasing. A limited child
         # is excluded: its LIMIT on a shared parent would truncate siblings.
-        if not is_sole_consumer(cte, parent, inverse_map):
-            rename_only = (
-                merge_mode in (MergeMode.PASSTHROUGH, MergeMode.BASIC)
-                and cte.limit is None
-                and is_passthrough_projection(cte)
-                and passthrough_renders_from_parent(cte, parent)
-            )
-            if not rename_only:
-                self.debug(f"Parent {parent.name} has multiple children, skipping")
-                return False, None
-            merge_mode = MergeMode.PASSTHROUGH
+        if is_sole_consumer(cte, parent, inverse_map):
+            return merge_mode
+        rename_only = (
+            merge_mode in (MergeMode.PASSTHROUGH, MergeMode.BASIC)
+            and cte.limit is None
+            and is_passthrough_projection(cte)
+            and passthrough_renders_from_parent(cte, parent)
+        )
+        if not rename_only:
+            self.debug(f"Parent {parent.name} has multiple children, skipping")
+            return None
+        return MergeMode.PASSTHROUGH
 
+    def _derivations_admit(
+        self, cte: CTE, parent: CTE, merge_mode: MergeMode, filtered_projection: bool
+    ) -> bool:
         # A filtered projection only needs the parent's local window/unnest
         # columns ruled out (done in `is_filtered_projection`): its WHERE
         # cannot disturb a window the parent merely carries from upstream.
         if not filtered_projection and has_unsafe_derivations(parent):
             self.log(f"Parent {parent.name} has unsafe derivations, skipping")
-            return False, None
+            return False
 
         # A rowset node whose rename backs an unbound merge/scoped key must
         # stay: collapsing strands the key.
@@ -651,15 +725,18 @@ class CollapseSingleParent(OptimizationRule):
                 f"CTE {cte.name} or parent {parent.name} is a rowset node backing "
                 "an unbound key, skipping"
             )
-            return False, None
+            return False
+        return True
 
+    def _strands_pseudonym_rename(
+        self, cte: CTE, parent: CTE, parent_outputs: LooseBuildConceptList
+    ) -> bool:
         # A source_map entry pointing at the parent under an address the parent
         # does not itself output is a pseudonym rename (a merge node exposing a
         # canonical key from a side that materializes its pseudonym). That
         # mapping exists only in this CTE's source_map; `apply_child_merge`
         # does not carry it, and a lineage-less key has no local derivation to
         # fall back on, so the collapsed CTE could never render the address.
-        parent_outputs = parent.output_lcl
         renders_from_lineage = {
             column.address
             for column in cte.output_columns
@@ -683,50 +760,41 @@ class CollapseSingleParent(OptimizationRule):
                     f"CTE {cte.name} sources {address} from parent {parent.name} "
                     "under a pseudonym rename the merge cannot carry, skipping"
                 )
-                return False, None
-        if merge_mode == MergeMode.AGGREGATE:
-            # A parent column rendered inline (no source_map entry) whose
-            # lineage contains an aggregate the parent also renders itself
-            # would fold inside the child's `sum(...)`, producing illegal
-            # nested aggregates. An aggregate the parent reads from its own
-            # parent renders as a column reference and nests nothing.
-            materialized = {
-                address for address, sources in parent.source_map.items() if sources
-            }
-            for x in parent.output_columns:
-                if lineage_contains_aggregate(x, set(), materialized):
+                return True
+        return False
+
+    def _aggregate_fold_nests(
+        self, cte: CTE, parent: CTE, parent_outputs: LooseBuildConceptList
+    ) -> bool:
+        # A parent column rendered inline (no source_map entry) whose
+        # lineage contains an aggregate the parent also renders itself
+        # would fold inside the child's `sum(...)`, producing illegal
+        # nested aggregates. An aggregate the parent reads from its own
+        # parent renders as a column reference and nests nothing.
+        materialized = {
+            address for address, sources in parent.source_map.items() if sources
+        }
+        for x in parent.output_columns:
+            if lineage_contains_aggregate(x, set(), materialized):
+                self.log(
+                    f"Parent {parent.name} renders inline aggregate {x.address}, skipping"
+                )
+                return True
+        # An aggregate argument renders inside the merged CTE by lineage
+        # re-derivation; it is not an output, so the rename rebind cannot
+        # pin it. A ROWSET boundary re-exposure re-derived in the parent's
+        # context can settle on a different, unrenderable same-address
+        # twin, so the boundary CTE that materializes it must stay.
+        for column in cte.output_columns:
+            for arg in column.concept_arguments:
+                if (
+                    arg.derivation == Derivation.ROWSET
+                    and arg.address not in parent_outputs
+                ):
                     self.log(
-                        f"Parent {parent.name} renders inline aggregate {x.address}, skipping"
+                        f"Aggregate argument {arg.address} of {column.address} "
+                        f"is a rowset re-exposure parent {parent.name} does "
+                        "not output, skipping"
                     )
-                    return False, None
-            # An aggregate argument renders inside the merged CTE by lineage
-            # re-derivation; it is not an output, so the rename rebind cannot
-            # pin it. A ROWSET boundary re-exposure re-derived in the parent's
-            # context can settle on a different, unrenderable same-address
-            # twin, so the boundary CTE that materializes it must stay.
-            for column in cte.output_columns:
-                for arg in column.concept_arguments:
-                    if (
-                        arg.derivation == Derivation.ROWSET
-                        and arg.address not in parent_outputs
-                    ):
-                        self.log(
-                            f"Aggregate argument {arg.address} of {column.address} "
-                            f"is a rowset re-exposure parent {parent.name} does "
-                            "not output, skipping"
-                        )
-                        return False, None
-
-        self.log(
-            f"Collapsing {merge_mode.value} CTE {cte.name} into parent {parent.name} ({parent.source.source_type})."
-        )
-
-        sole_consumer = all(
-            c.name == cte.name for c in inverse_map.get(parent.name, [])
-        )
-        apply_child_merge(parent, cte, merge_mode)
-        if sole_consumer:
-            inherit_hidden(parent, cte)
-        repoint_consumers(cte, parent, inverse_map)
-
-        return True, {cte.name: parent.name}
+                    return True
+        return False

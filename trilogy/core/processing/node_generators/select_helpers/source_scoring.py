@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from trilogy.constants import logger
 from trilogy.core import graph as nx
 from trilogy.core.enums import AddressType
@@ -299,39 +301,71 @@ def filter_pseudonym_duplicates(
     return [c for c in concepts if c.address not in to_remove]
 
 
-def resolve_subgraphs(
-    g: ReferenceGraph,
-    relevant: list[BuildConcept],
-    criteria: SearchCriteria,
-    conditions: BuildWhereClause | None,
-    depth: int = 0,
-    excluding: frozenset[str] = frozenset(),
+@dataclass(frozen=True)
+class _SubgraphCoverage:
+    """What each datasource subgraph covers of the request, and how it scores."""
+
+    datasources: list[str]
+    subgraphs: dict[str, list[str]]
+    concept_map: dict[str, set[str]]
+    non_partial_map: dict[str, set[str]]
+    condition_atoms: dict[str, set[str]]
+    join_nodes: dict[str, set[str]]
+    sole_providers: set[str]
+    exact_map: set[str]
+    grain_length: dict[str, set[str]]
+
+
+def _datasource_subgraphs(
+    g: ReferenceGraph, relevant: list[BuildConcept], datasources: list[str]
 ) -> dict[str, list[str]]:
-    """Resolve competing datasource subgraphs to the preferred source set.
-    `excluding`: `~` keys this request reads as full bindings."""
-    datasources = sorted(n for n in g.nodes if is_datasource_node(n))
-    canonical_relevant = {c.canonical_address for c in relevant}
-    canonical_map = {c.canonical_address: c.address for c in relevant}
-    concepts: dict[str, BuildConcept] = g.concepts
-    subgraphs: dict[str, list[str]] = {
-        ds: sorted(set(nx.all_neighbors(g, ds))) for ds in datasources
-    }
-    for ds, nodes in subgraphs.items():
+    """Each datasource's neighbors, less concepts a relevant pseudonym covers."""
+    concepts = g.concepts
+    subgraphs: dict[str, list[str]] = {}
+    for ds in datasources:
+        nodes = sorted(set(nx.all_neighbors(g, ds)))
         ds_concepts = [concepts[n] for n in nodes if n in concepts]
         filtered = filter_pseudonym_duplicates(ds_concepts, relevant)
         filtered_nodes = {concept_to_node(c) for c in filtered}
         subgraphs[ds] = [n for n in nodes if n not in concepts or n in filtered_nodes]
+    return subgraphs
 
+
+def _sole_providers(
+    datasources: list[str], concept_map: dict[str, set[str]]
+) -> set[str]:
+    """Datasources that uniquely provide some requested concept: a bridge to one
+    is load-bearing. A bridge to a datasource whose concepts are all
+    available elsewhere is a redundant alternative path and stays prunable."""
+    provider_count: dict[str, int] = {}
+    for ds in datasources:
+        for c in concept_map[ds]:
+            provider_count[c] = provider_count.get(c, 0) + 1
+    return {
+        ds for ds in datasources if any(provider_count[c] == 1 for c in concept_map[ds])
+    }
+
+
+def _subgraph_coverage(
+    g: ReferenceGraph,
+    relevant: list[BuildConcept],
+    criteria: SearchCriteria,
+    conditions: BuildWhereClause | None,
+    excluding: frozenset[str],
+) -> _SubgraphCoverage:
+    datasources = sorted(n for n in g.nodes if is_datasource_node(n))
+    canonical_relevant = {c.canonical_address for c in relevant}
+    concepts = g.concepts
+    subgraphs = _datasource_subgraphs(g, relevant, datasources)
     partial_canonical = get_graph_partial_canonical(g, conditions, excluding)
     exact_map = get_graph_exact_match(
         g, criteria, conditions, allow_filter_application=False
     )
     grain_length = get_graph_grains(g)
-    condition_atom_map = {
+    condition_atoms = {
         ds: _condition_atoms_sourceable_by_datasource(g.datasources.get(ds), conditions)
         for ds in datasources
     }
-
     concept_map: dict[str, set[str]] = {}
     non_partial_map: dict[str, set[str]] = {}
     for ds in datasources:
@@ -343,94 +377,108 @@ def resolve_subgraphs(
         } & canonical_relevant
         concept_map[ds] = all_addrs
         non_partial_map[ds] = all_addrs - partial_canonical[ds]
-
-    pruned_subgraphs = {}
-
     # Datasource-level join adjacency via shared concept nodes (join keys),
     # including structural keys that are NOT in the requested set. Used to keep
     # a datasource that is the sole bridge to another datasource from being
     # dropped as a mere concept-subset of a peer that can't reach it.
-    ds_join_nodes = {
-        ds: {n for n in subgraphs[ds] if n in concepts} for ds in datasources
+    join_nodes = {ds: {n for n in subgraphs[ds] if n in concepts} for ds in datasources}
+    return _SubgraphCoverage(
+        datasources,
+        subgraphs,
+        concept_map,
+        non_partial_map,
+        condition_atoms,
+        join_nodes,
+        _sole_providers(datasources, concept_map),
+        exact_map,
+        grain_length,
+    )
+
+
+def _bridge_edges(cov: _SubgraphCoverage, ds: str) -> set[tuple[str, str]]:
+    # (other datasource, the join-key node shared with it). Keyed by join key,
+    # not just by target: an FK bridge reaches a fact via a fine key (oid)
+    # while a dimension peer reaches the same fact only via a coarse enum key
+    # (channel). Comparing whole targets treats those as equivalent and drops
+    # the FK bridge; comparing (target, key) edges keeps the distinction.
+    mine = cov.join_nodes[ds]
+    return {
+        (o, n) for o in cov.datasources if o != ds for n in (mine & cov.join_nodes[o])
     }
 
-    def _bridge_edges(ds: str) -> set[tuple[str, str]]:
-        # (other datasource, the join-key node shared with it). Keyed by join key,
-        # not just by target: an FK bridge reaches a fact via a fine key (oid)
-        # while a dimension peer reaches the same fact only via a coarse enum key
-        # (channel). Comparing whole targets treats those as equivalent and drops
-        # the FK bridge; comparing (target, key) edges keeps the distinction.
-        mine = ds_join_nodes[ds]
-        return {
-            (o, n) for o in datasources if o != ds for n in (mine & ds_join_nodes[o])
-        }
 
-    # Datasources that uniquely provide some requested concept: a bridge to one
-    # is load-bearing. A bridge to a datasource whose concepts are all
-    # available elsewhere is a redundant alternative path and stays prunable.
-    _provider_count: dict[str, int] = {}
-    for _ds in datasources:
-        for _c in concept_map[_ds]:
-            _provider_count[_c] = _provider_count.get(_c, 0) + 1
-    sole_providers = {
-        ds
-        for ds in datasources
-        if any(_provider_count[c] == 1 for c in concept_map[ds])
-    }
+def _sole_bridge(cov: _SubgraphCoverage, key: str, other_key: str) -> bool:
+    """`key` may cover fewer requested concepts than `other_key` yet be the
+    only join path to a sole provider (a dimension bridging a fact to a
+    transitive attribute); dropping it would sever that join and fan the
+    result out. A bridge to a redundant datasource is not protected."""
+    other_edges = _bridge_edges(cov, other_key)
+    return any(
+        o != other_key and o in cov.sole_providers and (o, n) not in other_edges
+        for (o, n) in _bridge_edges(cov, key)
+    )
 
-    def _scorer(n: str) -> tuple[float, int, float, int, str]:
-        return _score_node(
-            n, g.datasources, grain_length, concept_map, exact_map, subgraphs, depth
-        )
 
-    for key, nodes in subgraphs.items():
-        value = non_partial_map[key]
-        all_concepts = concept_map[key]
-        is_subset = False
-        matches = set()
-        for other_key, other_all_concepts in concept_map.items():
-            other_value = non_partial_map[other_key]
-            if (
-                key != other_key
-                and value.issubset(other_value)
-                and all_concepts.issubset(other_all_concepts)
-            ):
-                if not condition_atom_map[key].issubset(condition_atom_map[other_key]):
-                    continue
-                # `key` may cover fewer requested concepts than `other_key` yet
-                # be the only join path to a sole provider (a dimension bridging
-                # a fact to a transitive attribute); dropping it would sever
-                # that join and fan the result out. A bridge to a redundant
-                # datasource is not protected.
-                other_edges = _bridge_edges(other_key)
-                key_only_bridges = {
-                    o
-                    for (o, n) in _bridge_edges(key)
-                    if o != other_key
-                    and o in sole_providers
-                    and (o, n) not in other_edges
-                }
-                if key_only_bridges:
-                    continue
-                if len(value) < len(other_value):
-                    is_subset = True
-                    logger.info(
-                        f"{padding(depth)}{LOGGER_PREFIX} Dropping subgraph {key} with {value} as it is a subset of {other_key} with {other_value}"
-                    )
-                elif len(value) == len(other_value) and len(all_concepts) == len(
-                    other_all_concepts
-                ):
-                    matches.add(other_key)
-                    matches.add(key)
-        if matches and not is_subset:
-            min_node = min(matches, key=_scorer)
-            logger.debug(
-                f"{padding(depth)}{LOGGER_PREFIX} minimum source score is {min_node}"
+def _subgraph_dropped(
+    cov: _SubgraphCoverage, g: ReferenceGraph, key: str, depth: int
+) -> bool:
+    """Whether `key` is a strict subset of a peer, or loses a tie to one."""
+    value = cov.non_partial_map[key]
+    all_concepts = cov.concept_map[key]
+    is_subset = False
+    matches = set()
+    for other_key, other_all_concepts in cov.concept_map.items():
+        other_value = cov.non_partial_map[other_key]
+        if (
+            key == other_key
+            or not value.issubset(other_value)
+            or not all_concepts.issubset(other_all_concepts)
+        ):
+            continue
+        if not cov.condition_atoms[key].issubset(cov.condition_atoms[other_key]):
+            continue
+        if _sole_bridge(cov, key, other_key):
+            continue
+        if len(value) < len(other_value):
+            is_subset = True
+            logger.info(
+                f"{padding(depth)}{LOGGER_PREFIX} Dropping subgraph {key} with {value} as it is a subset of {other_key} with {other_value}"
             )
-            is_subset = key != min_node
-        if not is_subset:
-            pruned_subgraphs[key] = nodes
+        elif len(value) == len(other_value) and len(all_concepts) == len(
+            other_all_concepts
+        ):
+            matches.add(other_key)
+            matches.add(key)
+    if matches and not is_subset:
+        min_node = min(
+            matches,
+            key=lambda n: _score_node(
+                n,
+                g.datasources,
+                cov.grain_length,
+                cov.concept_map,
+                cov.exact_map,
+                cov.subgraphs,
+                depth,
+            ),
+        )
+        logger.debug(
+            f"{padding(depth)}{LOGGER_PREFIX} minimum source score is {min_node}"
+        )
+        is_subset = key != min_node
+    return is_subset
 
+
+def _prune_irrelevant_nodes(
+    g: ReferenceGraph,
+    relevant: list[BuildConcept],
+    pruned_subgraphs: dict[str, list[str]],
+    depth: int,
+) -> dict[str, list[str]]:
+    """Drop concept nodes neither requested nor shared between kept subgraphs."""
+    concepts = g.concepts
+    canonical_relevant = {c.canonical_address for c in relevant}
+    canonical_map = {c.canonical_address: c.address for c in relevant}
     final_nodes = {n for v in pruned_subgraphs.values() for n in v}
     relevant_concepts_pre = {
         n: x.canonical_address
@@ -452,5 +500,23 @@ def resolve_subgraphs(
                 canonical_map.get(k, k): [n for n in v if n != node]
                 for k, v in pruned_subgraphs.items()
             }
-
     return pruned_subgraphs
+
+
+def resolve_subgraphs(
+    g: ReferenceGraph,
+    relevant: list[BuildConcept],
+    criteria: SearchCriteria,
+    conditions: BuildWhereClause | None,
+    depth: int = 0,
+    excluding: frozenset[str] = frozenset(),
+) -> dict[str, list[str]]:
+    """Resolve competing datasource subgraphs to the preferred source set.
+    `excluding`: `~` keys this request reads as full bindings."""
+    cov = _subgraph_coverage(g, relevant, criteria, conditions, excluding)
+    pruned_subgraphs = {
+        key: nodes
+        for key, nodes in cov.subgraphs.items()
+        if not _subgraph_dropped(cov, g, key, depth)
+    }
+    return _prune_irrelevant_nodes(g, relevant, pruned_subgraphs, depth)

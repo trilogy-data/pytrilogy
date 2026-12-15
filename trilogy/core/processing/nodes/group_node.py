@@ -8,13 +8,14 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
+    BuildDatasource,
     BuildGroupingSets,
     BuildOrderBy,
     BuildRowsetItem,
     counted_key,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute import QueryDatasource, UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
     condition_proves_non_null,
@@ -30,8 +31,11 @@ from trilogy.core.processing.nodes.base_node import (
     resolve_concept_map,
     resolve_existence_map,
 )
-from trilogy.core.processing.utility import find_nullable_concepts
-from trilogy.utility import unique
+from trilogy.core.processing.utility import (
+    GroupRequiredResponse,
+    find_nullable_concepts,
+)
+from trilogy.utility import UniqueList, unique
 
 LOGGER_PREFIX = "[CONCEPT DETAIL - GROUP NODE]"
 
@@ -135,13 +139,53 @@ class GroupNode(StrategyNode):
     def _resolve(self) -> QueryDatasource:
         parent_sources = [p.resolve() for p in self.parents]
         grouping_sets = self.grouping_pass()
-
         grains = check_if_group_required(
             self.output_concepts, parent_sources, self.environment, self.depth
         )
+        source_type = self._source_type(parent_sources, grains, grouping_sets)
+        source_map = self._group_source_map(parent_sources)
+        nullable_concepts = self._group_nullables(
+            parent_sources, source_map, grouping_sets
+        )
+        rollup_addresses = {c.address for c in self.rollup_concepts}
+        input_addresses = {c.address for c in self.input_concepts}
+        return QueryDatasource(
+            input_concepts=self.input_concepts,
+            output_concepts=self.output_concepts,
+            datasources=[*parent_sources],
+            source_type=source_type,
+            source_map=source_map,
+            existence_source_map=resolve_existence_map(
+                parent_sources, self.existence_concepts
+            ),
+            joins=[],
+            grain=grains.target,
+            partial_concepts=self._inherited_partials(parent_sources),
+            rollup_concepts=self._inherited_rollups(parent_sources),
+            nullable_concepts=nullable_concepts,
+            hidden_concepts=self.hidden_concepts,
+            condition=self.conditions,
+            ordering=self.ordering,
+            at_grain_aggregates=self.at_grain_aggregates,
+            distinct_counts=self.distinct_counts
+            | repeated_counts(
+                self.output_concepts,
+                self.environment,
+                rollup_addresses | input_addresses | set(self.partial_sources),
+            ),
+            partial_sources=dict(self.partial_sources),
+            grouping_sets=grouping_sets,
+        )
+
+    def _source_type(
+        self,
+        parent_sources: list[QueryDatasource],
+        grains: GroupRequiredResponse,
+        grouping_sets: BuildGroupingSets | None,
+    ) -> SourceType:
+        """SELECT when the parents already sit at the target grain, else GROUP."""
         target_grain = grains.target
         comp_grain = grains.upstream
-        # skip the group when parents already sit at the target grain
         if (
             not grains.required
             and grouping_sets is None
@@ -157,16 +201,20 @@ class GroupNode(StrategyNode):
                 )
             )
         ):
-            source_type = SourceType.SELECT
-        else:
-            logger.info(
-                f"{self.logging_prefix}{LOGGER_PREFIX} Group node has different grain than parents; group is required."
-                f" Upstream grains {[str(source.grain) for source in parent_sources]}"
-                f" with final grain {comp_grain} vs"
-                f" target grain {target_grain}"
-                f" delta: {comp_grain - target_grain}"
-            )
-            source_type = SourceType.GROUP
+            return SourceType.SELECT
+        logger.info(
+            f"{self.logging_prefix}{LOGGER_PREFIX} Group node has different grain than parents; group is required."
+            f" Upstream grains {[str(source.grain) for source in parent_sources]}"
+            f" with final grain {comp_grain} vs"
+            f" target grain {target_grain}"
+            f" delta: {comp_grain - target_grain}"
+        )
+        return SourceType.GROUP
+
+    def _group_source_map(
+        self, parent_sources: list[QueryDatasource]
+    ) -> dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]]:
+        """Where each output reads from; an aggregate computed here reads nothing."""
         source_map = resolve_concept_map(
             parent_sources,
             targets=(
@@ -192,6 +240,14 @@ class GroupNode(StrategyNode):
                 if concept.address in input_addresses:
                     continue
                 source_map[concept.address] = set()
+        return source_map
+
+    def _group_nullables(
+        self,
+        parent_sources: list[QueryDatasource],
+        source_map: dict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
+        grouping_sets: BuildGroupingSets | None,
+    ) -> list[BuildConcept]:
         nullable_addresses = find_nullable_concepts(
             source_map=source_map, joins=[], datasources=parent_sources
         )
@@ -206,23 +262,7 @@ class GroupNode(StrategyNode):
             if applied and is_scalar_condition(applied)
             else set()
         )
-        # node-level nullables carry inferred nullability for concepts COMPUTED
-        # in this subtree (e.g. a derived join key over a nullable column)
-        node_nullable = {x.address for x in self.nullable_concepts}
-        parent_nullable = {
-            a
-            for p in parent_sources
-            for c in p.nullable_concepts
-            for a in c.equivalent_addresses
-        }
-        parent_outputs = {c.address for p in parent_sources for c in p.output_concepts}
-        memo: dict[str, bool] = {}
-        node_nullable |= {
-            x.address
-            for x in self.output_concepts
-            if x.address not in parent_outputs
-            and null_on_null_group(x, parent_nullable, memo)
-        }
+        node_nullable = self._computed_nullables(parent_sources)
         nullable_concepts = [
             x
             for x in self.output_concepts
@@ -244,9 +284,34 @@ class GroupNode(StrategyNode):
                     or rollup_by_addresses & get_upstream_concepts(x)
                 )
             ]
-        # partial keys from upstream datasources propagate through grouping
+        return nullable_concepts
+
+    def _computed_nullables(self, parent_sources: list[QueryDatasource]) -> set[str]:
+        """Nullability inferred for concepts COMPUTED in this subtree (e.g. a
+        derived join key over a nullable column)."""
+        node_nullable = {x.address for x in self.nullable_concepts}
+        parent_nullable = {
+            a
+            for p in parent_sources
+            for c in p.nullable_concepts
+            for a in c.equivalent_addresses
+        }
+        parent_outputs = {c.address for p in parent_sources for c in p.output_concepts}
+        memo: dict[str, bool] = {}
+        node_nullable |= {
+            x.address
+            for x in self.output_concepts
+            if x.address not in parent_outputs
+            and null_on_null_group(x, parent_nullable, memo)
+        }
+        return node_nullable
+
+    def _inherited_partials(
+        self, parent_sources: list[QueryDatasource]
+    ) -> UniqueList[BuildConcept]:
+        """Partial keys from upstream datasources propagate through grouping."""
         output_addresses = {c.address for c in self.output_concepts}
-        inherited_partials = unique(
+        return unique(
             self.partial_concepts
             + [
                 c
@@ -256,7 +321,12 @@ class GroupNode(StrategyNode):
             ],
             "address",
         )
-        inherited_rollups = unique(
+
+    def _inherited_rollups(
+        self, parent_sources: list[QueryDatasource]
+    ) -> UniqueList[BuildConcept]:
+        output_addresses = {c.address for c in self.output_concepts}
+        return unique(
             self.rollup_concepts
             + [
                 c
@@ -266,34 +336,6 @@ class GroupNode(StrategyNode):
             ],
             "address",
         )
-        base = QueryDatasource(
-            input_concepts=self.input_concepts,
-            output_concepts=self.output_concepts,
-            datasources=[*parent_sources],
-            source_type=source_type,
-            source_map=source_map,
-            existence_source_map=resolve_existence_map(
-                parent_sources, self.existence_concepts
-            ),
-            joins=[],
-            grain=target_grain,
-            partial_concepts=inherited_partials,
-            rollup_concepts=inherited_rollups,
-            nullable_concepts=nullable_concepts,
-            hidden_concepts=self.hidden_concepts,
-            condition=self.conditions,
-            ordering=self.ordering,
-            at_grain_aggregates=self.at_grain_aggregates,
-            distinct_counts=self.distinct_counts
-            | repeated_counts(
-                self.output_concepts,
-                self.environment,
-                rollup_addresses | input_addresses | set(self.partial_sources),
-            ),
-            partial_sources=dict(self.partial_sources),
-            grouping_sets=grouping_sets,
-        )
-        return base
 
     def copy(self) -> "GroupNode":
         node = GroupNode(
