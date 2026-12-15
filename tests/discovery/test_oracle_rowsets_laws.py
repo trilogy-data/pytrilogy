@@ -409,6 +409,8 @@ FOUND_SEEDS: list[int] = [
     *(73053, 86962),
     # two merged copies of a CTE joined its base twice (on main)
     1210,
+    # an avg over an avg column: the oracle's avg is exact until compared
+    29554,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
