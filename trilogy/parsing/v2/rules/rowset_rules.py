@@ -219,6 +219,7 @@ def _lift(
     outer = outer_select(arm, split, by_column, name, context)
     outer.source = rowset
     outer.signature = arm.signature
+    outer.lifted_from = arm
     finalize_select_statement(outer, context)
     return outer
 

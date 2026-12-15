@@ -1208,5 +1208,29 @@ theorem dedup_keeps_padded_count :
       (padded.map countOrZero) = [1, 0, 1, 0] := by
   decide
 
+/-- **A rowset keeps its select's FDs.** Its columns are the select's outputs
+renamed, over a subset of the model's rows (a WHERE, a HAVING, a limit only
+drop rows): wherever `f` determines `g` on the model's rows, it does on the
+rowset's. So `r.tree_id` fixes `r.species` as `tree_id` fixes `species`. -/
+theorem rowset_keeps_select_fds {α κ ν : Type} (rows kept : List α)
+    (hsub : ∀ r ∈ kept, r ∈ rows) (f : α → κ) (g : α → ν)
+    (hfd : ∀ a ∈ rows, ∀ b ∈ rows, f a = f b → g a = g b) :
+    ∀ a ∈ kept, ∀ b ∈ kept, f a = f b → g a = g b :=
+  fun a ha b hb h => hfd a (hsub a ha) b (hsub b hb) h
+
+/-- Without that FD the planner cannot carry `t.species` beside a group
+keyed by `r.tree_id` (the `by` already dropped it through `r.tree_id ->
+r.species = t.species`), so it reads it off `t`'s rows paired on a value,
+`t.w0`, alone: each tree meets every species with a matching count (238518).
+Here two trees of two species, `t` counting 1 per species. -/
+theorem species_off_value_pairs_every_tree :
+    -- (tree, its species), and t's (species, w0)
+    let r : List (Nat × Nat) := [(1, 10), (2, 11)]
+    let t : List (Nat × Nat) := [(10, 1), (11, 1)]
+    let byValue := r.flatMap fun x => (t.filter (·.2 = 1)).map fun y => (x.1, y.1)
+    let byKey := r.flatMap fun x => (t.filter (·.1 = x.2)).map fun y => (x.1, y.1)
+    byValue.length = 4 ∧ byKey = [(1, 10), (2, 11)] := by
+  decide
+
 end Rowsets
 end Trilogy

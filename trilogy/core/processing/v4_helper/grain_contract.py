@@ -23,6 +23,7 @@ from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
 )
 from trilogy.core.processing.functional_dependency import (
+    strict_fd_closure,
     strict_fd_determines,
     strict_fd_determines_all,
 )
@@ -397,11 +398,17 @@ def _determined_by_axis(
     grain_components: frozenset[str],
     axis: frozenset[str],
     environment: BuildEnvironment,
+    rows_within_axis: bool,
 ) -> bool:
     """Whether the rows' identity `axis` determines `concept`, so it rides
-    that identity rather than its own grain."""
+    that identity rather than its own grain. A grain reaching past the axis
+    rides it too, off rows finer than it (`r.v1` by `r.city, r.species` the
+    axis `r.species` fixes, 235531)."""
     return (
-        grain_components.isdisjoint(axis)
+        (
+            grain_components.isdisjoint(axis)
+            or (not grain_components <= axis and not rows_within_axis)
+        )
         # The concept-map FD closure is the authority on "is this
         # determined by that": it walks grain, keys and equivalence
         # classes transitively (nation.id -> customer.id), which
@@ -459,8 +466,14 @@ def _bucket_grain(
         axis = frozenset(concept.keys or ()) & parent_outputs
     # A member of the identity the rows are unique on: bucketed alone,
     # it shares no key with the axis's other members.
+    rows_within_axis = bool(parent_grain_components) and (
+        parent_grain_components <= strict_fd_closure(environment, axis)
+    )
     if concept.address in axis or (
-        axis and _determined_by_axis(concept, grain_components, axis, environment)
+        axis
+        and _determined_by_axis(
+            concept, grain_components, axis, environment, rows_within_axis
+        )
     ):
         return axis
     return grain_components

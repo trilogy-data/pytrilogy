@@ -434,15 +434,14 @@ def _parent_for_consumer(
     return sliced
 
 
-def _covered_by_descendant(
+def _covers(
     reads: _ParentReads,
     gid: str,
-    pgid: str,
-    node: StrategyNode,
-    candidates: list[tuple[str, StrategyNode]],
+    covered: tuple[str, StrategyNode],
+    cover: tuple[str, StrategyNode],
 ) -> bool:
-    my_provides = _provides(reads, pgid, node)
-    return any(
+    (pgid, node), (other_pgid, other_node) = covered, cover
+    return (
         other_pgid != pgid
         and _may_cover(
             reads.group_graph,
@@ -452,11 +451,31 @@ def _covered_by_descendant(
             other_pgid,
             row_feeder=not node.existence_concepts and not node.force_group,
         )
-        and my_provides <= _provides(reads, other_pgid, other_node)
+        and _provides(reads, pgid, node) <= _provides(reads, other_pgid, other_node)
         and not _drops_relation_side(
             reads.attrs, reads.environment, pgid, node, other_pgid, other_node
         )
-        for other_pgid, other_node in candidates
+    )
+
+
+def _covered_by_descendant(
+    reads: _ParentReads,
+    gid: str,
+    pgid: str,
+    node: StrategyNode,
+    candidates: list[tuple[str, StrategyNode]],
+) -> bool:
+    """Two parents can each cover the other: a row stream below a set and a
+    grouping sibling the set reads, both holding what the consumer needs.
+    Dropped both, the consumer loses the columns they hold, so the lineage
+    descendant stays (73510)."""
+    return any(
+        _covers(reads, gid, (pgid, node), other)
+        and (
+            pgid in nx.ancestors(reads.group_graph, other[0])
+            or not _covers(reads, gid, other, (pgid, node))
+        )
+        for other in candidates
     )
 
 

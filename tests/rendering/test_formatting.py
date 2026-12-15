@@ -9,11 +9,15 @@ writes it back through `Renderer.render_statement_string`. These tests lock in:
 * idempotent round-trips on representative TPC-DS queries
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from trilogy.core.enums import Purpose
+from trilogy.core.models.author import NegatedConditional
 from trilogy.core.models.environment import Environment
+from trilogy.core.statements.author import ConceptDerivationStatement
 from trilogy.parsing.render import DEFAULT_MAX_LINE_LENGTH, Renderer
 
 TPCDS_DIR = Path(__file__).resolve().parents[1] / "modeling" / "tpc_ds_duckdb"
@@ -354,7 +358,157 @@ def _results(text: str) -> list[list[tuple]]:
 def test_boolean_select_items_format_round_trip():
     formatted = _format(BOOLEAN_ITEMS_SCRIPT)
     assert _format(formatted) == formatted
-    assert "((x = 3 or x = 9) and id = 1) as grouped" in formatted
-    assert "(x = 3 or x = 9 and id = 1) as ungrouped" in formatted
-    assert "(x > 1 and x < 5) as ok" in formatted
+    assert "    (x = 3 or x = 9) and id = 1 as grouped" in formatted
+    assert "    x = 3 or x = 9 and id = 1 as ungrouped" in formatted
+    assert "x > 1 and x < 5 as ok" in formatted
     assert _results(formatted) == _results(BOOLEAN_ITEMS_SCRIPT)
+
+
+AS_WRITTEN_MODEL = """key id int;
+property id.x int;
+property id.name string;
+property id.flag bool;
+property id.score float;
+def step(acc, level) -> acc + level;
+"""
+
+
+def _where(condition: str) -> str:
+    return f"where\n    {condition}\nselect\n    id,\n;"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "auto y <- case x\n    when 1 then 'a'\n    else 'b'\nend;",
+        "auto y <- (x + 1) ** 2;",
+        "auto y <- (x * 2 + 1)::string;",
+        "auto y <- (x > 2)::int;",
+        "auto y <- round(score);",
+        "auto y <- log(score);",
+        "auto y <- regexp_extract(name, 'a(b)');",
+        "const y <- array_sort([3, 1]);",
+        "const y <- array_reduce([1, 2, 3], @step, 0);",
+        "auto y <- sum(1 ? flag);",
+        "auto y <- sum(coalesce(x, 0) ? flag);",
+        "auto y <- sum((x + 1) ? flag);",
+        "auto y <- count(grain(id, x));",
+        "auto y <- case\n    when flag then 1.5\n    else 0\nend;",
+        "const y <- unnest([1, 2]);",
+        "key y <- lower(name);",
+        "property <id, x>.y <- lower(name);",
+        "property y <- upper(name);",
+        "property <id>.a.b <- upper(name);",
+        "auto y <- name; # trailing",
+        "auto y <- not flag;",
+        "with r as select\n    id,\n;",
+        _where("flag and name"),
+        _where("x > 1 and not (flag and x < 5)"),
+        _where("not flag and x not in (1, 2)"),
+        _where("not name"),
+        _where("not (x > 1)"),
+        (
+            "with a as rollup(\n    (\n        select\n            name,\n"
+            "            sum(score) as total,\n"
+            "            rank() over (order by total desc) as rk\n    ),\n"
+            "    name\n);\n\nselect\n    a.name,\n    a.rk,\n;"
+        ),
+        (
+            "select\n    id,\n    x > 1 and x < 5 as ok,\n"
+            "    (x = 3 or x = 9) and id = 1 as grouped,\n;"
+        ),
+        "key z int;\nauto y <- z + x;\nkey w int;",
+    ],
+)
+def test_formats_as_written(text: str):
+    env = Environment()
+    env.parse(AS_WRITTEN_MODEL)
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
+def test_negated_disjunction_keeps_grouping():
+    env = Environment()
+    env.parse(AS_WRITTEN_MODEL)
+    _, statements = env.parse("where x > 1 and not (flag and x < 5) select id;")
+    condition = statements[0].where_clause.conditional
+    rendered = Renderer().to_string(condition.right)
+    assert rendered == "not (flag and x < 5)"
+
+
+def test_rollup_lifted_columns_round_trip():
+    text = """select *rollup(
+    (
+        select
+            name,
+            sum(score) as total,
+            rank() over (order by total desc) as rk
+    ),
+    name
+)
+having
+    rk <= 3
+;"""
+    assert _format(AS_WRITTEN_MODEL + text).endswith(text + "\n")
+
+
+def test_file_paths_render_as_written(tmp_path: Path):
+    script = tmp_path / "model.preql"
+    text = """key id int;
+
+datasource t (
+    id,
+)
+grain (id)
+file `./data/t.parquet`
+freshness by `./probe.py`;"""
+    script.write_text(text)
+    env = Environment(working_path=tmp_path)
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
+def test_written_forms_fall_back_when_unrecorded():
+    env = Environment()
+    env.parse(AS_WRITTEN_MODEL)
+    _, statements = env.parse(
+        "auto y <- upper(name);\nwhere x > 1 and not (flag and x < 5) select id;"
+    )
+    concept = env.concepts["y"]
+    renderer = Renderer(environment=env)
+    derived = ConceptDerivationStatement(
+        concept=concept, declared_purpose=Purpose.PROPERTY
+    )
+    assert renderer.to_string(derived) == "property id.y <- upper(name);"
+    mismatched = ConceptDerivationStatement(
+        concept=concept, declared_purpose=Purpose.METRIC
+    )
+    assert renderer.to_string(mismatched) == renderer.to_string(
+        ConceptDerivationStatement(concept=concept)
+    )
+    negated = statements[1].where_clause.conditional.right
+    assert isinstance(negated, NegatedConditional)
+    assert renderer.to_string(replace(negated, written=None)) == (
+        "not flag or not (x < 5)"
+    )
+    assert renderer.to_string(negated.with_namespace("n")) == (
+        "not (n.flag and n.x < 5)"
+    )
+    replaced = negated.with_reference_replacement(
+        [("local.x", env.concepts["score"].reference)]
+    )
+    assert renderer.to_string(replaced) == "not (flag and score < 5)"
+
+
+def test_explicit_bool_condition_renders_bare():
+    assert _format(AS_WRITTEN_MODEL + _where("bool(x)")).endswith(_where("x") + "\n")
+
+
+def test_cast_operand_keeps_parens_without_parenthetical():
+    env = Environment()
+    env.parse(AS_WRITTEN_MODEL)
+    env.parse("auto y <- (x > 1)::int;")
+    cast = env.concepts["y"].lineage
+    inner = cast.arguments[0].arguments[0]
+    bare = replace(cast, arguments=[inner, *cast.arguments[1:]])
+    assert Renderer(environment=env).to_string(bare) == "(x > 1)::int"

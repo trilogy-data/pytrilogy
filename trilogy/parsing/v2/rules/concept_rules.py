@@ -83,7 +83,12 @@ from trilogy.parsing.v2.rules_context import (
     hydrated_children,
 )
 from trilogy.parsing.v2.semantic_state import ConceptLookup
-from trilogy.parsing.v2.syntax import SyntaxNode, SyntaxNodeKind, SyntaxToken
+from trilogy.parsing.v2.syntax import (
+    SyntaxElement,
+    SyntaxNode,
+    SyntaxNodeKind,
+    SyntaxToken,
+)
 
 CONSTANT_TYPES = (int, float, str, bool, ListWrapper, TupleWrapper, MapWrapper)
 
@@ -384,7 +389,19 @@ def concept_derivation(
         )
     apply_source_location(concept_value, node.meta)
     context.add_top_level_concept(concept_value, meta=core_meta(node.meta))
-    return ConceptDerivationStatement(concept=concept_value)
+    return ConceptDerivationStatement(
+        concept=concept_value,
+        declared_purpose=purpose,
+        declared_name=_written_name(syntax.name, context),
+    )
+
+
+def _written_name(name: SyntaxElement, context: RuleContext) -> str | None:
+    """A derivation's name as written, spaced the way it renders."""
+    if name.start_pos is None or name.end_pos is None:
+        return None
+    text = "".join(context.source_text[name.start_pos : name.end_pos].split())
+    return text.replace(",", ", ") or None
 
 
 def build_constant_derivation(
@@ -453,11 +470,14 @@ def concept_statement(
             apply_source_location(concept_value, node.meta)
         return PropertiesDeclarationStatement(concepts=output)
     if isinstance(output, Concept):
-        concept_value = output
-    else:
-        concept_value = output.concept
-    apply_source_location(concept_value, node.meta)
-    return ConceptDeclarationStatement(concept=concept_value)
+        apply_source_location(output, node.meta)
+        return ConceptDeclarationStatement(concept=output)
+    apply_source_location(output.concept, node.meta)
+    return ConceptDeclarationStatement(
+        concept=output.concept,
+        declared_purpose=output.declared_purpose,
+        declared_name=output.declared_name,
+    )
 
 
 def concept_lit(

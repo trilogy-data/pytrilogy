@@ -903,6 +903,42 @@ class BareCondition(Comparison):
     them (`FunctionFactory.retype_expression`)."""
 
 
+@dataclass(repr=False, eq=False)
+class NegatedCondition(Comparison):
+    """`not operand`, held as `coalesce(operand, false) = false` so an UNKNOWN
+    operand negates to TRUE. The renderer writes it back as `not operand`."""
+
+    @property
+    def operand(self) -> Any:
+        assert isinstance(self.left, Function)
+        return self.left.arguments[0]
+
+
+@dataclass(repr=False, eq=False)
+class NegatedConditional(Conditional):
+    """`not (a and b)`, held pushed down by De Morgan. `written` is the
+    negated operand as written, which the renderer writes back."""
+
+    written: Any = dc_field(default=None, compare=False, repr=False)
+
+    def with_namespace(self, namespace: str) -> NegatedConditional:
+        base = super().with_namespace(namespace)
+        written = self.written
+        if isinstance(written, Namespaced):
+            written = written.with_namespace(namespace)
+        return NegatedConditional(
+            left=base.left, right=base.right, operator=base.operator, written=written
+        )
+
+    def with_reference_replacement(self, replacements: ReferenceReplacements):
+        base = super().with_reference_replacement(replacements)
+        written = self.written
+        if isinstance(written, ReferenceReplaceable):
+            written = written.with_reference_replacement(replacements)
+        base.written = written
+        return base
+
+
 @dataclass
 class Between(ConceptArgs, ReferenceReplaceable, DataTyped, Namespaced):
     left: (
@@ -2299,6 +2335,12 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
         | list[set[DataType | ArrayType | MapType]]
         | None
     ) = None
+    # Inserted by the parser, not written: the renderer leaves it out.
+    implicit: bool = dc_field(default=False, compare=False, repr=False)
+    # the `@name` an array function's lambda was written as
+    lambda_name: str | None = dc_field(default=None, compare=False, repr=False)
+    # trailing arguments the parser filled with their defaults
+    defaulted: int = dc_field(default=0, compare=False, repr=False)
 
     def __post_init__(self):
         from trilogy.core.models.build import BuildConcept
@@ -2435,6 +2477,7 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
             output_purpose=self.output_purpose,
             valid_inputs=self.valid_inputs,
             arg_count=self.arg_count,
+            **self._written_form(),
         )
 
     def with_namespace(self, namespace: str) -> Function:
@@ -2455,7 +2498,15 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
             output_purpose=self.output_purpose,
             valid_inputs=self.valid_inputs,
             arg_count=self.arg_count,
+            **self._written_form(),
         )
+
+    def _written_form(self) -> dict[str, Any]:
+        return {
+            "implicit": self.implicit,
+            "lambda_name": self.lambda_name,
+            "defaulted": self.defaulted,
+        }
 
     @property
     def concept_arguments(self) -> list[ConceptRef]:

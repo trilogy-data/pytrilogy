@@ -1,5 +1,20 @@
 {
   "joins": {
-    "162979": "union: a WHERE aggregate over the joined rows, keyed by a column the select does not show (`sum(t.w0) by r.species`), is grouped off the joined-rows host in its own CTE and joined back to it; main tested it as a HAVING beside the rows (open: let the host's reader hold a WHERE aggregate whose key it carries)"
+    "162979": "union: a WHERE aggregate over the joined rows, keyed by a column the select does not show (`sum(t.w0) by r.species`), is grouped off the joined-rows host in its own CTE and joined back to it; main tested it as a HAVING beside the rows (open: let the host's reader hold a WHERE aggregate whose key it carries)",
+    "5053": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
+    "15931": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
+    "17874": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
+    "11704": "+1 join off the true rowset FD r.tree_id -> r.city: min(t.w1) is built off rows without the WHERE aggregate and joined back to the filtered rows (open: follow-up target)",
+    "217965": "+1 join: t.tree_id -> t.species (a rowset FD) minimizes count(t.tree_id)'s input grain off its group's; the input dedup renders as p0's CTE, p1 is computed over it and joined back rather than carrying p0 (open: let a node over a sibling aggregate carry its columns)"
+  },
+  "rowsets": {
+    "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
+    "8551": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)"
+  },
+  "nested": {
+    "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)"
+  },
+  "filters": {
+    "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)"
   }
 }

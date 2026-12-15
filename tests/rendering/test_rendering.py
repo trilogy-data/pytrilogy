@@ -320,7 +320,7 @@ def test_render_rowset(test_environment: Environment):
         )
     )
 
-    assert test == """rowset test <- select
+    assert test == """with test as select
     order_id,
 order by
     order_id asc
@@ -1696,7 +1696,7 @@ const zips_pre <- unnest(['24128',
         ]);
         """)
     expected = [
-        """auto zips_pre <- unnest(['24128', '35576']);""",
+        """const zips_pre <- unnest(['24128', '35576']);""",
     ]
     for idx, cmd in enumerate(commands):
         rendered = Renderer(environment=env).to_string(cmd)

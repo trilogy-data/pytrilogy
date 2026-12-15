@@ -17,6 +17,8 @@ from trilogy.constants import (
     MagicConstants,
 )
 from trilogy.core.constants import (
+    GRAIN_NULL_SENTINEL,
+    GRAIN_SEPARATOR,
     INTERNAL_NAMESPACE,
     ROLLUP_NAMESPACE_PREFIX,
     SUBQUERY_NAMESPACE_PREFIX,
@@ -24,6 +26,7 @@ from trilogy.core.constants import (
     rowset_alias_prefix,
 )
 from trilogy.core.enums import (
+    BooleanOperator,
     ConceptSource,
     DatasourceState,
     DatePart,
@@ -42,6 +45,7 @@ from trilogy.core.models.author import (
     AggregateWrapper,
     AlignClause,
     AlignItem,
+    BareCondition,
     Between,
     CaseElse,
     CaseSimpleWhen,
@@ -59,6 +63,8 @@ from trilogy.core.models.author import (
     Grain,
     MultiSelectLineage,
     NavigationWindowItem,
+    NegatedCondition,
+    NegatedConditional,
     NumberingWindowItem,
     OrderBy,
     Ordering,
@@ -207,6 +213,30 @@ _FUNCTION_NAME_OVERRIDES = {
     FunctionType.DATE_TRUNCATE: "date_trunc",
 }
 
+_INFIX_OPERATORS = {
+    FunctionType.ADD,
+    FunctionType.SUBTRACT,
+    FunctionType.MULTIPLY,
+    FunctionType.DIVIDE,
+    FunctionType.MOD,
+    FunctionType.POWER,
+    FunctionType.CONCAT_STRICT,
+}
+
+# rendered as something other than a call: not an atom on the left of `?`
+_NON_ATOM_OPERATORS = _INFIX_OPERATORS | {
+    FunctionType.CAST,
+    FunctionType.INDEX_ACCESS,
+    FunctionType.MAP_ACCESS,
+    FunctionType.ATTR_ACCESS,
+    FunctionType.GROUP,
+    FunctionType.CONSTANT,
+    FunctionType.ALIAS,
+    FunctionType.CASE,
+    FunctionType.SIMPLE_CASE,
+    FunctionType.IS_NULL,
+}
+
 _SET_OP_SURFACE_NAMES = {
     SetOperator.UNION_ALL: "union",
     SetOperator.EXCEPT: "except",
@@ -227,6 +257,47 @@ def _lexes_whole(value: str, quote: str) -> bool:
         else:
             i += 1
     return i == len(value)
+
+
+def _grain_member(part: Any) -> Any:
+    """The key in one `coalesce(cast(key as string), sentinel)` of a grain."""
+    if (
+        isinstance(part, Function)
+        and part.operator == FunctionType.COALESCE
+        and part.arguments[1] == GRAIN_NULL_SENTINEL
+        and isinstance(part.arguments[0], Function)
+        and part.arguments[0].operator == FunctionType.CAST
+    ):
+        return part.arguments[0].arguments[0]
+    return None
+
+
+def _bare_operand(condition: BareCondition) -> Any:
+    """The value a bare `where x` tests, without its implicit `bool()`."""
+    operand: Any = condition.left
+    if isinstance(operand, Function) and operand.operator == FunctionType.BOOL:
+        return operand.arguments[0]
+    return operand
+
+
+def grain_keys(hashed: Function) -> list[Any] | None:
+    """The keys of a `grain(a, b)` call, read back from the hash it desugars
+    to (`trilogy.parsing.v2.rules.function_rules.grain_hash`)."""
+    joined = hashed.arguments[0]
+    if not (
+        isinstance(joined, Function)
+        and joined.operator == FunctionType.CONCAT_WS
+        and joined.arguments[0] == GRAIN_SEPARATOR
+    ):
+        return None
+    keys = [_grain_member(part) for part in joined.arguments[1:]]
+    return keys if keys and all(k is not None for k in keys) else None
+
+
+def trailing_comment(description: str) -> str:
+    """A description as the `#` comment that follows a statement; a comment
+    reads back without trailing whitespace, so it is written without it."""
+    return " #" + "\n#".join(line.rstrip() for line in description.split("\n"))
 
 
 def string_literal(value: str) -> str:
@@ -429,9 +500,15 @@ class Renderer:
         parts: list[Any] = []
 
         def walk(c):
-            if isinstance(c, Conditional) and c.operator.value == op:
+            if isinstance(c, NegatedConditional):
+                parts.append(c)
+            elif isinstance(c, Conditional) and c.operator.value == op:
                 walk(c.left)
                 walk(c.right)
+            elif isinstance(c, Conditional) and c.operator == BooleanOperator.OR:
+                # An `or` under an `and` needs its parentheses back; only a
+                # rewritten condition (De Morgan) holds one without them.
+                parts.append(Parenthetical(content=c))
             else:
                 parts.append(c)
 
@@ -451,7 +528,7 @@ class Renderer:
         while isinstance(cond, Parenthetical):
             cond = cond.content
 
-        if not isinstance(cond, Conditional):
+        if not isinstance(cond, Conditional) or isinstance(cond, NegatedConditional):
             return self._render_expression(cond, extra_prefix)
 
         parts, op = self._flatten_boolean(cond)
@@ -730,8 +807,7 @@ class Renderer:
         args = ", ".join([self.to_string(x) for x in arg.args])
         output = f"def {arg.name}({args}) -> {self.to_string(arg.expr)};"
         if arg.meta and arg.meta.description:
-            lines = "\n#".join(arg.meta.description.split("\n"))
-            output += f" #{lines}"
+            output += trailing_comment(arg.meta.description)
         return output
 
     @to_string.register
@@ -814,19 +890,23 @@ class Renderer:
                 where_text = f"{first}\n{rest}"
             base += f"\nwhere {where_text}"
 
+        # clauses in the grammar's order
         if parts.incremental_by:
-            base += f"\nincremental by {','.join(self.to_string(x) for x in parts.incremental_by)}"
-
-        if parts.partition_by:
-            base += f"\npartition by {','.join(self.to_string(x) for x in parts.partition_by)}"
+            base += f"\nincremental by {', '.join(self.to_string(x) for x in parts.incremental_by)}"
         if parts.freshness_by:
-            base += f"\nfreshness by {','.join(self.to_string(x) for x in parts.freshness_by)}"
+            base += f"\nfreshness by {', '.join(self.to_string(x) for x in parts.freshness_by)}"
         if parts.freshness_probe:
-            base += f"\nfreshness by `{parts.freshness_probe}`"
+            probe = parts.written_paths.get(
+                parts.freshness_probe, parts.freshness_probe
+            )
+            base += f"\nfreshness by `{probe}`"
         if parts.allowed_lag:
             base += f"\nwithin {parts.allowed_lag.render()}"
         if parts.refresh_script:
-            base += f"\nrefresh `{parts.refresh_script}`"
+            script = parts.written_paths.get(parts.refresh_script, parts.refresh_script)
+            base += f"\nrefresh `{script}`"
+        if parts.partition_by:
+            base += f"\npartition by {', '.join(self.to_string(x) for x in parts.partition_by)}"
         if parts.order_by:
             items = ", ".join(self.to_string(i) for i in parts.order_by.items)
             base += f"\norder by {items}"
@@ -863,7 +943,7 @@ class Renderer:
                 select_str = self._render_grouping_call(body)
             else:
                 select_str = self.to_string(body)
-        return f"""rowset {arg.name} <- {select_str}"""
+        return f"with {arg.name} as {select_str}"
 
     @to_string.register
     def _(self, arg: "CaseWhen"):
@@ -969,6 +1049,9 @@ class Renderer:
                 return f"query '''{arg.location[1:-1]}'''"
             return f"query '''{arg.location}'''"
         elif arg.is_file:
+            # an environment rewrite moves the location off what was written
+            if arg.written is not None and arg.env_label is None:
+                return arg.written
             if arg.additional_locations:
                 paths = ", ".join(
                     f"`{p}`" for p in (arg.location, *arg.additional_locations)
@@ -1033,8 +1116,9 @@ class Renderer:
         else:
             alias_str = self.to_string(arg.alias)
 
-        if alias_str == concept_str and not modifiers:
-            return alias_str
+        # the shorthand binds the column named for the concept's safe address
+        if not modifiers and arg.alias == arg.concept.safe_address:
+            return concept_str
         return f"{alias_str}: {modifiers}{concept_str}"
 
     @to_string.register
@@ -1071,7 +1155,8 @@ class Renderer:
         )
         if len(concept.keys) == 1:
             only_key_ns = next(iter(key_namespaces))
-            if only_key_ns == concept_ns:
+            # a dotted name would read back as the key's own property path
+            if only_key_ns == concept_ns and "." not in concept.name:
                 # IDENTIFIER form `key.name`: parser sets ns = key's ns.
                 return f"{sorted_keys[0]}."
             if concept_ns == env_default_ns:
@@ -1085,6 +1170,25 @@ class Renderer:
         if concept_ns == env_default_ns:
             return f"<{', '.join(sorted_keys)}>."
         return ""
+
+    def _declared_derivation(
+        self, arg: "ConceptDeclarationStatement", target: str
+    ) -> tuple[str, str] | None:
+        """The keyword and name a derivation was written with; None where
+        the concept no longer matches them."""
+        declared, concept = arg.declared_purpose, arg.concept
+        if declared is None:
+            return None
+        # `auto` and `const` are accepted over any derivation
+        if declared not in (concept.purpose, Purpose.AUTO, Purpose.CONSTANT):
+            return None
+        kw = "const" if declared == Purpose.CONSTANT else _purpose_keyword(declared)
+        if arg.declared_name is not None:
+            return kw, arg.declared_name
+        if declared in (Purpose.PROPERTY, Purpose.UNIQUE_PROPERTY):
+            prefix = self.property_key_prefix(concept)
+            return (kw, f"{prefix}{concept.name}") if prefix else None
+        return kw, target
 
     @to_string.register
     def _(self, arg: "ConceptDeclarationStatement"):
@@ -1132,16 +1236,19 @@ class Renderer:
             # when the parser classified the derivation as fully static
             # — round-trips, and reads clearer for literal/constant defs.
             kw = "const" if concept.purpose == Purpose.CONSTANT else "auto"
+            target = f"{ns_for_emit}{concept.name}"
+            declared = self._declared_derivation(arg, target)
+            if declared is not None:
+                kw, target = declared
             if isinstance(concept.lineage, MultiSelectLineage):
                 lineage_str = self._multiselect_output_expr(concept, concept.lineage)
             else:
                 lineage_str = self.to_string(concept.lineage)
-            output = f"{kw} {ns_for_emit}{concept.name} <- {lineage_str};"
+            output = f"{kw} {target} <- {lineage_str};"
         if concept.metadata and concept.metadata.hidden:
             output = f"--{output}"
         if base_description:
-            lines = "\n#".join(base_description.split("\n"))
-            output += f" #{lines}"
+            output += trailing_comment(base_description)
         if isinstance(concept.lineage, RowsetItem):
             output += self._rowset_filter_comment(concept.lineage)
         return output
@@ -1213,8 +1320,13 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: ConceptDerivationStatement):
-        # this is identical rendering;
-        return self.to_string(ConceptDeclarationStatement(concept=arg.concept))
+        return self.to_string(
+            ConceptDeclarationStatement(
+                concept=arg.concept,
+                declared_purpose=arg.declared_purpose,
+                declared_name=arg.declared_name,
+            )
+        )
 
     @to_string.register
     def _(self, arg: PersistStatement):
@@ -1289,6 +1401,10 @@ class Renderer:
     def _(self, arg: SelectStatement):
         if arg.grouping is not None:
             return "select *" + self._render_grouping_call(arg)
+        if arg.lifted_from is not None:
+            if arg.spread:
+                return self._render_lifted_spread(arg.lifted_from)
+            return self._render_grouping_call(arg.lifted_from)
         with self.indented():
             select_columns = [
                 self.indent_lines(self.to_string(c))
@@ -1432,6 +1548,27 @@ class Renderer:
     @to_string.register
     def _(self, arg: RollupSelectStatement):
         return self._render_grouping_call(arg.selects[0])
+
+    def _render_lifted_spread(self, arm: SelectStatement) -> str:
+        """`select *rollup(...)` with the arm's post-aggregate clauses after
+        the call, the form a spread reads them from."""
+        call = self._render_grouping_call(
+            replace(arm, having_clause=None, order_by=None, limit=None)
+        ).removesuffix(";")
+        with self.indented():
+            having = (
+                self.indent_lines(self.to_string(arm.having_clause))
+                if arm.having_clause
+                else None
+            )
+            order_by = (
+                [self.indent_lines(self.to_string(c)) for c in arm.order_by.items]
+                if arm.order_by
+                else None
+            )
+        return SPREAD_TEMPLATE.render(
+            call=call, wheres=[], having=having, order_by=order_by, limit=arm.limit
+        )
 
     def _render_grouping_call(self, arm: SelectStatement) -> str:
         """`rollup|cube|grouping_sets((arm), keys) [-> (names)];`"""
@@ -1586,6 +1723,32 @@ class Renderer:
     def _(self, arg: "SubselectComparison"):
         return f"{self.to_string(arg.left)} {arg.operator.value} {self.to_string(arg.right)}"
 
+    def _render_negation(self, operand) -> str:
+        if isinstance(operand, BareCondition):
+            operand = _bare_operand(operand)
+        if isinstance(operand, (ConceptRef, Parenthetical)) or (
+            isinstance(operand, Function)
+            and operand.operator == FunctionType.PARENTHETICAL
+        ):
+            return f"not {self.to_string(operand)}"
+        return f"not ({self.to_string(operand)})"
+
+    @to_string.register
+    def _(self, arg: NegatedCondition):
+        return self._render_negation(arg.operand)
+
+    @to_string.register
+    def _(self, arg: NegatedConditional):
+        if arg.written is None:
+            return self._render_boolean(
+                Conditional(left=arg.left, right=arg.right, operator=arg.operator)
+            )
+        return self._render_negation(arg.written)
+
+    @to_string.register
+    def _(self, arg: BareCondition):
+        return self.to_string(_bare_operand(arg))
+
     @to_string.register
     def _(self, arg: "Comparison"):
         return f"{self.to_string(arg.left)} {arg.operator.value} {self.to_string(arg.right)}"
@@ -1615,12 +1778,22 @@ class Renderer:
         head = self._render_call(arg.type.value, call_args)
         return self._render_window_tail(head, arg.over, arg.order_by)
 
+    @staticmethod
+    def _is_filter_atom(content) -> bool:
+        if isinstance(content, (ConceptRef, Concept, int, float, Decimal)):
+            return True
+        return (
+            isinstance(content, Function)
+            and content.operator not in _NON_ATOM_OPERATORS
+            and content.lambda_name is None
+        )
+
     @to_string.register
     def _(self, arg: "FilterItem"):
         content = self.to_string(arg.content)
-        # Plain identifiers can sit naked on the LHS of ``?``; anything else
-        # must be parenthesized so the grammar's ``_filter_alt`` rule binds it.
-        if not isinstance(arg.content, (ConceptRef, Concept)) and not (
+        # An atom can sit naked on the LHS of ``?``; anything else must be
+        # parenthesized so the grammar's ``_filter_alt`` rule binds it.
+        if not self._is_filter_atom(arg.content) and not (
             content.startswith("(") and content.endswith(")")
         ):
             content = f"({content})"
@@ -1706,6 +1879,10 @@ class Renderer:
         if arg.name.startswith(VIRTUAL_CONCEPT_PREFIX) and self.environment:
             return self.to_string(self.environment.concepts[arg.address])
 
+        head, _, tail = arg.address.partition(".")
+        # a local name may itself be dotted (`create_time.year`)
+        if head == DEFAULT_NAMESPACE and tail:
+            return self._unmangle_rowset_name(tail)
         ns, base = arg.address.rsplit(".", 1)
         base = self._unmangle_rowset_name(base)
         # an inline `from rollup(...) -> (name)` output is read by its bare name
@@ -1757,10 +1934,31 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: "ConceptTransform"):
-        return f"{self.to_string(arg.function)} as {self._unmangle_rowset_name(arg.output.name)}"
+        function = arg.function
+        # a selected predicate is held parenthesized (`unwrap_transformation`);
+        # a select item reads the bare condition
+        if isinstance(function, Parenthetical) and isinstance(
+            function.content, (Comparison, Conditional, Between)
+        ):
+            body = self._render_boolean(function.content)
+        else:
+            body = self.to_string(function)
+        return f"{body} as {self._unmangle_rowset_name(arg.output.name)}"
+
+    def _postfix_operand(self, operand) -> str:
+        """An operand of `::` or `[]`, which bind tighter than any infix."""
+        rendered = self.to_string(operand)
+        if isinstance(operand, (Comparison, Conditional, Between)) or (
+            isinstance(operand, Function) and operand.operator in _INFIX_OPERATORS
+        ):
+            return f"({rendered})"
+        return rendered
 
     @to_string.register
     def _(self, arg: "Function"):
+        if arg.defaulted:
+            written = arg.arguments[: len(arg.arguments) - arg.defaulted]
+            return self.to_string(replace(arg, arguments=written, defaulted=0))
         args = [self.to_string(c) for c in arg.arguments]
 
         if arg.operator == FunctionType.SUBTRACT:
@@ -1773,6 +1971,11 @@ class Renderer:
             return " / ".join(args)
         if arg.operator == FunctionType.MOD:
             return f"{args[0]} % {args[1]}"
+        if arg.operator == FunctionType.IS_NULL:
+            # only `not x` of a non-boolean makes one
+            return self._render_negation(arg.arguments[0])
+        if arg.operator == FunctionType.POWER:
+            return " ** ".join(args)
         if arg.operator == FunctionType.CONCAT_STRICT:
             return " || ".join(args)
         if arg.operator == FunctionType.PARENTHETICAL:
@@ -1795,14 +1998,22 @@ class Renderer:
 
         if arg.operator == FunctionType.CONSTANT:
             return f"{', '.join(args)}"
+        if arg.lambda_name is not None:
+            # the bindings and applied body stand in for the written `@name`
+            lambda_args = [args[0], f"@{arg.lambda_name}"]
+            if arg.operator == FunctionType.ARRAY_REDUCE:
+                lambda_args.append(args[-1])
+            return self._render_call(arg.operator.value, lambda_args)
+        if arg.operator == FunctionType.CAST and arg.implicit:
+            return self.to_string(arg.arguments[0])
         if arg.operator == FunctionType.CAST:
-            return f"{self.to_string(arg.arguments[0])}::{self.to_string(arg.arguments[1])}"
+            return f"{self._postfix_operand(arg.arguments[0])}::{self.to_string(arg.arguments[1])}"
         if arg.operator == FunctionType.INDEX_ACCESS:
-            return f"{self.to_string(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
+            return f"{self._postfix_operand(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
         if arg.operator == FunctionType.SIMPLE_CASE:
             switch_expr = self.to_string(arg.arguments[0])
             with self.indented():
-                when_strs = [self.to_string(arg.arguments[0])]
+                when_strs: list[str] = []
                 for case_arg in arg.arguments[1:]:
                     if isinstance(case_arg, CaseSimpleWhen):
                         # Extract the right side of the comparison (the value)
@@ -1835,6 +2046,8 @@ class Renderer:
             return f"struct(\n{inputs}\n{self.indent_context.current_indent})"
         if arg.operator == FunctionType.ALIAS:
             return f"{self.to_string(arg.arguments[0])}"
+        if arg.operator == FunctionType.HASH and (keys := grain_keys(arg)):
+            return self._render_call("grain", [self.to_string(k) for k in keys])
         if arg.operator == FunctionType.HASH:
             # The algorithm is a bare HASH_TYPE keyword (md5/sha1/...), not a
             # string literal — quoting it breaks reparse.

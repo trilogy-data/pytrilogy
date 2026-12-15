@@ -7,7 +7,12 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import BuildConcept, BuildDatasource
+from trilogy.core.models.build import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildDatasource,
+    BuildRowsetItem,
+)
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
 
 
@@ -22,8 +27,15 @@ def _fd_rows(
     partition arm leaves a column's concept unchanged. A grainless table
     identifies no row, so it determines nothing; its columns carry an empty
     grain, which would read as constants (`Binding.grainless_determines_nothing`)."""
+    selected = _select_copies(environment)
     for concept in environment.concepts.values():
-        yield _row(concept, _concept_grain(concept))
+        if concept.derivation != Derivation.BASIC or not reads_select_grain(concept):
+            yield _row(concept, _concept_grain(concept))
+        elif concept.address in selected:
+            # an expression over a bare aggregate is one per its select's
+            # grain, not its other parents' (`sum(h) / (sum(h) by city)` by
+            # city, tag is not one per city: 213062)
+            yield (concept.address, _grain_of(selected[concept.address]), frozenset())
     for datasource in environment.datasources.values():
         grain = frozenset(datasource.grain.components)
         determinants = datasource.row_determinants
@@ -32,6 +44,33 @@ def _fd_rows(
         for concept in datasource.output_concepts:
             components = _grain_of(concept)
             yield _row(concept, determinants if components == grain else components)
+
+
+def _select_copies(environment: BuildEnvironment) -> dict[str, BuildConcept]:
+    """Each rowset column's select output, built at the select's grain."""
+    return {
+        concept.lineage.content.address: concept.lineage.content
+        for concept in environment.concepts.values()
+        if isinstance(concept.lineage, BuildRowsetItem)
+    }
+
+
+def reads_select_grain(concept: BuildConcept) -> bool:
+    """Whether `concept` reads an aggregate at the select's grain, whose grain
+    its own claims nothing of."""
+    stack, seen = list(concept.concept_arguments), set()
+    while stack:
+        arg = stack.pop()
+        if arg.address in seen:
+            continue
+        seen.add(arg.address)
+        if (
+            isinstance(arg.lineage, BuildAggregateWrapper)
+            and arg.lineage.grain_inherited
+        ):
+            return True
+        stack.extend(arg.concept_arguments)
+    return False
 
 
 def _concept_grain(concept: BuildConcept) -> frozenset[str]:
@@ -88,6 +127,9 @@ class _FDFacts:
     row_triggers: dict[str, list[int]]
     # each member of a statement join's key a side's padding reaches
     padded_keys: dict[str, _PaddedKey]
+    # rowset column -> the columns of its rowset that determine it
+    # (`_rowset_rows`)
+    lifted: dict[str, tuple[frozenset[str], ...]]
 
     def equivalents_for(
         self, environment: BuildEnvironment, address: str
@@ -114,19 +156,51 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
     cached = _FACTS_CACHE.lookup(environment)
     if cached is not None:
         return cached
+    rows = list(dict.fromkeys(_fd_rows(environment)))
+    facts = _FACTS_CACHE.store(environment, _facts_of(environment, rows))
+    lifted = [row for row in _rowset_rows(environment) if row not in rows]
+    if not lifted:
+        return facts
+    return _FACTS_CACHE.store(environment, _facts_of(environment, rows, lifted))
+
+
+def _rowset_rows(
+    environment: BuildEnvironment,
+) -> Iterator[tuple[str, frozenset[str], frozenset[str]]]:
+    """A rowset's columns are its select's outputs renamed, so what one output
+    determines over the model, its rename determines among the rowset's
+    columns (`r.tree_id -> r.species` off `tree_id -> species`; 238518).
+    Read off the closure, not single rows: the chain may pass through a
+    value the select does not output."""
+    handles: dict[str, dict[str, str]] = {}
+    for address, concept in environment.concepts.items():
+        if isinstance(concept.lineage, BuildRowsetItem) and address == concept.address:
+            handles.setdefault(concept.lineage.rowset.name, {})[
+                concept.lineage.content.address
+            ] = address
+    for renamed in handles.values():
+        for content, handle in renamed.items():
+            for fixed in strict_fd_closure(environment, {content}) & renamed.keys():
+                if fixed != content:
+                    yield (renamed[fixed], frozenset({handle}), frozenset())
+
+
+def _facts_of(
+    environment: BuildEnvironment,
+    rows: list[tuple[str, frozenset[str], frozenset[str]]],
+    lifted: list[tuple[str, frozenset[str], frozenset[str]]] | None = None,
+) -> _FDFacts:
+    lifted = lifted or []
+    rows = rows + lifted
+    by_address: dict[str, tuple[frozenset[str], ...]] = {}
+    for address, determinants, _ in lifted:
+        by_address[address] = (*by_address.get(address, ()), determinants)
     entries: list[tuple[str, str, frozenset[str]]] = []
     equivalents: dict[str, frozenset[str]] = {}
     for key, concept in environment.concepts.items():
         equivalent = frozenset(concept.equivalent_addresses)
         entries.append((key, concept.address, equivalent))
         equivalents[key] = equivalent
-    rows: list[tuple[str, frozenset[str], frozenset[str]]] = []
-    seen: set[tuple[str, frozenset[str], frozenset[str]]] = set()
-    for row in _fd_rows(environment):
-        if row in seen:
-            continue
-        seen.add(row)
-        rows.append(row)
     entry_triggers: dict[str, list[str]] = {}
     for key, own, equivalent in entries:
         for address in {own, *equivalent}:
@@ -135,19 +209,17 @@ def _fd_facts(environment: BuildEnvironment) -> _FDFacts:
     for i, (_, grain, keys) in enumerate(rows):
         for address in grain | keys:
             row_triggers.setdefault(address, []).append(i)
-    return _FACTS_CACHE.store(
-        environment,
-        _FDFacts(
-            rows=tuple(rows),
-            equivalents=equivalents,
-            closures={},
-            minimized={},
-            bound_on=_bound_on(environment),
-            entry_triggers=entry_triggers,
-            row_triggers=row_triggers,
-            padded_keys=_padded_keys(environment),
-            joined={},
-        ),
+    return _FDFacts(
+        rows=tuple(rows),
+        equivalents=equivalents,
+        closures={},
+        minimized={},
+        bound_on=_bound_on(environment),
+        entry_triggers=entry_triggers,
+        row_triggers=row_triggers,
+        padded_keys=_padded_keys(environment),
+        joined={},
+        lifted=by_address,
     )
 
 
@@ -351,6 +423,13 @@ def origin_relation_stored(
         for datasource in environment.datasources.values()
         if isinstance(datasource, BuildDatasource)
     )
+
+
+def rowset_determinants(
+    environment: BuildEnvironment, address: str
+) -> tuple[frozenset[str], ...]:
+    """The columns of `address`'s rowset that determine it."""
+    return _fd_facts(environment).lifted.get(address, ())
 
 
 def strict_fd_closure(

@@ -4285,6 +4285,48 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   predicate read the partial FINAL re-sums there. A predicate over the
   grain and aggregates the CTE evaluates is one value per group, so it no
   longer collapses (`collapsed_filters`).
+- **A summary peel bridged on a column it does not hold** (0.3.585,
+  `Cover.peel_bridges_only_on_its_columns`). `joins` 124972 and 160896's
+  wrapped selects, reduced on the summary model: `select city, species,
+  sum(height) as v0, count(tag) by city + count(tag) by tree_form as v1,
+  max(tag) as v2` raised a keyless join. The merge of the values by `city`
+  and by `tree_form` elected the dimension peel at `city, species` (read
+  off `tree_summary` for `v0`) as its bridge, on the claim that `species`
+  determines `tree_form`; the summary holds no `tree_form`, so the peel
+  could not be widened to it. A peel bridges only on the columns it
+  outputs (`_peels_short_of_keys`); otherwise the row stream holding the
+  form is elected, as on the base model.
+- **Two parents covering each other were both dropped** (0.3.585,
+  `SelectGrain.mutual_cover_drops_both`). `joins` 73345 and 73510's wrapped
+  selects, reduced: `select species, max(max(height) by city, species) +
+  max(height) by tree_form as v2 where tree_id in (tree_id ? count(tree_id)
+  by city, species - count(tag) by city, tree_form > 0) or count(tree_id) by
+  city, species = 1` raised a keyless join (73345: no connection). The
+  by-species group's row stream sits below the WHERE's set, and the set's
+  condition aggregate at `city, species` carries `tree_form` too: each
+  provided what the other did, so `_covered_by_descendant` dropped both and
+  the group lost `tree_form`. A parent is dropped only for a cover it does
+  not cover back, or for its lineage descendant. The same rule fixes `joins` 229886 (`renders
+  no column` for a rowset's window column) and `windows` 28981, 68226, 73510
+  and 134516, and `filters` 12425.
+- **A rowset's columns lost the FDs among its select's outputs** (0.3.585,
+  `Rowsets.rowset_keeps_select_fds`, `species_off_value_pairs_every_tree`).
+  `joins` 238518, reduced: `rowset r <- select species, tree_id, sum(height)
+  as v0; rowset t <- select species, tag, count(tree_id) as w0; select
+  t.species, r.tree_id, t.w0, rank t.w0 order by max(t.w0) by t.species,
+  r.tree_id, t.w0 asc as p0 equal join r.species = t.species` showed every
+  tree beside every species. The `by` dropped `t.species` through `r.tree_id
+  -> r.species = t.species` (the domain graph knows `tree_id -> species`),
+  but `build_fd_closure` held only what a rowset column's own grain says, so
+  no group could carry `t.species` and the window's merge read it off `t`'s
+  rows paired on `t.w0` alone. A rowset's columns are its select's outputs
+  renamed over a subset of the rows, so what one output's closure fixes, its
+  rename fixes among the rowset's columns (`_rowset_rows`); the plan has one
+  join fewer. Lifting the closure exposed a false row it read: an
+  expression over a bare aggregate (`sum(height) / (sum(height) by city -
+  7)`) carried its other parents' grain, `city`, though the bare `sum` is at
+  its select's (`city, tag`); it now takes its select copy's grain (`joins`
+  205557 and 213062 went wrong without it).
 
 ## Limits
 

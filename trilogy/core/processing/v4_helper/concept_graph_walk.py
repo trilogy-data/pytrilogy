@@ -29,6 +29,7 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
+from trilogy.core.processing.functional_dependency import rowset_determinants
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     probe_member_address,
@@ -701,7 +702,8 @@ def _concept_attrs(
         and not lineage.grain_inherited,
         grain_pin_anchors=_grain_pin_anchors(concept),
         keys=frozenset(concept.keys or set()),
-        binding_determinants=_binding_determinants(concept.address, datasources),
+        binding_determinants=_binding_determinants(concept.address, datasources)
+        + rowset_determinants(walk.environment, concept.address),
         pseudonyms=frozenset(concept.pseudonyms),
         is_rename=isinstance(lineage, BuildFunction)
         and lineage.operator == FunctionType.ALIAS,

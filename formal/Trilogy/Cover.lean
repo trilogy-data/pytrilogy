@@ -40,6 +40,9 @@ below is a function of the summary key `k`, so each reduces to
    `bucket` on the aggregate's rows; reading it from the finer table it is a
    property of fans each group out (`finer_grain_read_fans_out`). This one is
    the tree plan's rule, summary or not.
+8. **A bridge's columns** (`peel_bridges_only_on_its_columns`). A dimension
+   peel read off a summary holds its keys and the summary's values, not what
+   its keys determine: it bridges two groups only on columns it holds.
 
 What each rule needs of the summary is the same: the counted key is the
 summary's own aggregate argument (`Rollup.stored_column_answers_its_own_argument`),
@@ -595,6 +598,24 @@ theorem finer_grain_read_fans_out :
     let joined := agg.flatMap (fun a => (finer.filter (·.2 = a.1)).map (fun _ => a))
     ((joined.filter (·.1 = 0)).map (·.2)).sum = 8 ∧
       ((agg.filter (·.1 = 0)).map (·.2)).sum = 4 := by
+  decide
+
+/-! ## 8. A bridge's columns -/
+
+/-- **A dimension peel bridges only on the columns it holds.** A peel of
+`(city, species)` read off a summary holds no `tree_form`, though `species`
+determines it. Joined to a value by `tree_form` on nothing, each of its 2 rows
+meets both forms' values (4 rows); paired through rows that hold the form
+(`species -> tree_form`), each meets its own form's value once (2 rows). The
+planner elects the row stream holding the form instead (124972). -/
+theorem peel_bridges_only_on_its_columns :
+    let peel : List (Nat × Nat) := [(0, 0), (0, 1)]
+    let form : Nat → Nat := fun s => if s = 0 then 10 else 11
+    let byForm : List (Nat × Int) := [(10, 4), (11, 1)]
+    let keyless := peel.flatMap (fun p => byForm.map (fun v => (p, v.2)))
+    let paired :=
+      peel.flatMap (fun p => (byForm.filter (·.1 = form p.2)).map (fun v => (p, v.2)))
+    keyless.length = 4 ∧ paired = [((0, 0), 4), ((0, 1), 1)] := by
   decide
 
 end Cover

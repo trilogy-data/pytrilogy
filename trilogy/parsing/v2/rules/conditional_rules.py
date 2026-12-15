@@ -9,6 +9,8 @@ from trilogy.core.models.author import (
     Comparison,
     Conditional,
     HavingClause,
+    NegatedCondition,
+    NegatedConditional,
     Parenthetical,
     WhereClause,
 )
@@ -27,24 +29,36 @@ def negate_two_valued(operand: Any, context: RuleContext) -> Comparison | Condit
     set an existence input rather than a value read inside `coalesce`; De
     Morgan carries the negation down to it (exact for this `not`,
     formal/Trilogy/Logic.lean `not_and`, `not_or`)."""
+    negated = _negate(operand, context)
+    if isinstance(negated, Conditional):
+        return NegatedConditional(
+            left=negated.left,
+            operator=negated.operator,
+            right=negated.right,
+            written=operand,
+        )
+    return negated
+
+
+def _negate(operand: Any, context: RuleContext) -> Comparison | Conditional:
     inner = operand
     while isinstance(inner, Parenthetical):
         inner = inner.content
     if isinstance(inner, Conditional):
         return Conditional(
-            left=negate_two_valued(inner.left, context),
+            left=_negate(inner.left, context),
             operator=(
                 BooleanOperator.OR
                 if inner.operator == BooleanOperator.AND
                 else BooleanOperator.AND
             ),
-            right=negate_two_valued(inner.right, context),
+            right=_negate(inner.right, context),
         )
     if isinstance(inner, Comparison) and inner.operator == ComparisonOperator.IN:
         return dc_replace(inner, operator=ComparisonOperator.NOT_IN)
     if isinstance(inner, Comparison) and inner.operator == ComparisonOperator.NOT_IN:
         return dc_replace(inner, operator=ComparisonOperator.IN)
-    return Comparison(
+    return NegatedCondition(
         left=context.function_factory.create_function(
             [operand, False], FunctionType.COALESCE
         ),

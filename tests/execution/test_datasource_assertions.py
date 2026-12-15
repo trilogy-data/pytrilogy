@@ -417,7 +417,7 @@ assert count(id ? flag) >= 0.5 * prior(count(id ? flag));
             pytest.raises(DatasourceAssertionError) as info,
         ):
             executor.update_datasource(executor.environment.datasources["built"])
-        assert "previous asset cannot answer `count(id ? flag = True)" in caplog.text
+        assert "previous asset cannot answer `count(id ? flag)" in caplog.text
         assert "count(id) = 10, prior(count(id)) = 1000" in str(info.value)
         assert "count(id ? flag" not in str(info.value)
 

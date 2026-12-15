@@ -1360,6 +1360,23 @@ theorem keying_bridge_under_window :
       (trees.flatMap fun t => groups.filter (· == t)).length = 6 := by
   decide
 
+/-- Two parents of a group each provide every column the other does: the row
+stream under a WHERE's set and a grouping sibling the set reads, both holding
+`tree_form`. Dropping every parent some other covers drops both, and the
+group loses `tree_form`; dropping a parent only where its cover is not
+covered back by it, or is its lineage descendant, keeps one (73345, 73510). -/
+theorem mutual_cover_drops_both :
+    -- (parent, is a lineage descendant of the other, columns)
+    let parents : List (Nat × Bool × List String) :=
+      [(0, true, ["species", "tree_form"]), (1, false, ["species", "tree_form"])]
+    let covers (p q : Nat × Bool × List String) :=
+      p.1 != q.1 && p.2.2.all q.2.2.contains
+    let dropAll := parents.filter fun p => !parents.any (covers p ·)
+    let dropUnlessDescendant := parents.filter fun p =>
+      !parents.any fun q => covers p q && (q.2.1 || !covers q p)
+    dropAll = [] ∧ dropUnlessDescendant.map (·.1) = [0] := by
+  decide
+
 end Trilogy.SelectGrain
 
 /-! ## A widening ends with the padding it kept
