@@ -6186,6 +6186,12 @@ def _wrap_for_grain(
     # which can include the concept itself as a self-key.
     parent_outputs = {o.address for o in parent_node.usable_outputs}
     by_grain: dict[frozenset[str], list[BuildConcept]] = defaultdict(list)
+    rows_within_axis = bool(parent_grain_components) and parent_grain_components <= (
+        strict_fd_closure(
+            environment,
+            (merge_grain_components or parent_grain_components) & parent_outputs,
+        )
+    )
     for concept in needed_concepts:
         grain_components = _grain_components(concept)
         # A dimension reached *through* the merge grain key (its `keys` are the
@@ -6223,9 +6229,13 @@ def _wrap_for_grain(
                 # `BuildGrain.from_concepts` does on its own; `from_concepts`
                 # folds the property hierarchy only, so an enum declared `key
                 # city` that a source binds at grain(tree_id) never folds into
-                # it. A grain reaching past the axis is moved too (`r.v1` by
-                # `r.city, r.species` the axis `r.species` fixes, 235531).
-                (grain_components.isdisjoint(axis) or not grain_components <= axis)
+                # it. A grain reaching past the axis is moved too, off rows
+                # finer than it (`r.v1` by `r.city, r.species` the axis
+                # `r.species` fixes, 235531).
+                (
+                    grain_components.isdisjoint(axis)
+                    or (not grain_components <= axis and not rows_within_axis)
+                )
                 and strict_fd_determines(environment, axis, concept.address)
             )
             # a value at a grain the rows determine (`sum(x) by city, species`
@@ -6244,11 +6254,7 @@ def _wrap_for_grain(
 
     wraps: list[StrategyNode] = []
     for grain_comps, concepts in by_grain.items():
-        # rows unique on what the grain fixes are already at it
-        if not grain_comps or (
-            parent_grain_components
-            and parent_grain_components <= strict_fd_closure(environment, grain_comps)
-        ):
+        if grain_comps == parent_grain_components or not grain_comps:
             wraps.append(parent_node)
             continue
         if not grain_comps <= parent_outputs:
