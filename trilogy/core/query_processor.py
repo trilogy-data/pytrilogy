@@ -5,7 +5,7 @@ from dataclasses import replace
 from functools import partial
 from math import ceil
 from threading import RLock
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, NoReturn
 
 from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, logger
 from trilogy.core.address_inputs import attach_input_providers
@@ -44,6 +44,7 @@ from trilogy.core.models.author import (
 )
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
+    BuildBetween,
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
@@ -54,6 +55,7 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildFunction,
     BuildGrain,
+    BuildHavingClause,
     BuildMultiSelectLineage,
     BuildOrderBy,
     BuildOrderItem,
@@ -126,6 +128,7 @@ from trilogy.core.statements.author import (
     CopyStatement,
     MultiSelectStatement,
     PersistStatement,
+    SelectJoin,
     SelectStatement,
 )
 from trilogy.core.statements.execute import (
@@ -162,26 +165,27 @@ def base_join_to_join(
     """Bind a datasource-level join onto the CTEs built for its datasources."""
     if isinstance(base_join, UnnestJoin):
         return base_join
+    return base_join.bound_keys().bind(partial(_datasource_cte, ctes))
 
-    def get_datasource_cte(
-        datasource: BuildDatasource | QueryDatasource,
-    ) -> CTE | UnionCTE:
-        eligible = set()
-        for cte in ctes:
-            if cte.source.identifier == datasource.identifier:
+
+def _datasource_cte(
+    ctes: list[CTE | UnionCTE], datasource: BuildDatasource | QueryDatasource
+) -> CTE | UnionCTE:
+    """The CTE built for `datasource`, or for a source based on it."""
+    eligible = set()
+    for cte in ctes:
+        if cte.source.identifier == datasource.identifier:
+            return cte
+        eligible.add(cte.source.identifier)
+    for cte in ctes:
+        base = cte.source.base_datasource
+        if base is not None:
+            if base.identifier == datasource.identifier:
                 return cte
-            eligible.add(cte.source.identifier)
-        for cte in ctes:
-            base = cte.source.base_datasource
-            if base is not None:
-                if base.identifier == datasource.identifier:
-                    return cte
-                eligible.add(base.identifier)
-        raise ValueError(
-            f"Could not find CTE for datasource {datasource.identifier}; have {eligible}"
-        )
-
-    return base_join.bound_keys().bind(get_datasource_cte)
+            eligible.add(base.identifier)
+    raise ValueError(
+        f"Could not find CTE for datasource {datasource.identifier}; have {eligible}"
+    )
 
 
 def _pseudonym_closure(address: str, ctes: list[CTE | UnionCTE]) -> set[str]:
@@ -867,11 +871,6 @@ def _raise_if_disconnected(
     + WHERE row args) span unconnected reference-graph components. Delegates to the
     shared ``raise_if_disconnected_for`` so the top-level and nested-rowset checks
     stay one code path."""
-    line_number = (
-        build_statement.meta.line_number
-        if isinstance(build_statement, BuildSelectLineage)
-        else None
-    )
     # A union column `_carry_order_by_concepts` hid for an ORDER BY over a
     # rowset handle renders at the union node the handle wraps: for
     # connectivity it IS the handle, which the visible outputs already reach.
@@ -890,11 +889,186 @@ def _raise_if_disconnected(
         conditions,
         build_environment,
         graph,
-        line_number=line_number,
+        line_number=_statement_line(build_statement),
         comp_of=comp_of,
     )
     for group in existence:
         raise_if_filter_disconnected(group, build_environment, graph, comp_of=comp_of)
+
+
+def _statement_line(
+    build_statement: BuildSelectLineage | BuildMultiSelectLineage,
+) -> int | None:
+    return (
+        build_statement.meta.line_number
+        if isinstance(build_statement, BuildSelectLineage)
+        else None
+    )
+
+
+def _check_connectivity(
+    build_statement: BuildSelectLineage | BuildMultiSelectLineage,
+    build_environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    conditions: BuildWhereClause | None,
+    carried: set[str],
+) -> None:
+    """A WHERE on an unrelated model would otherwise be silently cross-joined
+    (`ON 1=1`) into the output instead of surfacing the typed subgraph error.
+    Crossjoinable concepts are skipped, so valid cross-joins (scalar
+    aggregates, constants) still resolve."""
+    # every gate below reads the same graph with nothing excluded
+    comp_of = connectivity_map(build_environment, graph)
+    _raise_if_disconnected(
+        build_statement, build_environment, graph, conditions, carried, comp_of
+    )
+    # Single-row outputs are skipped as crossjoinable by the connectivity
+    # checks, so an output no join relates to the WHERE would otherwise plan as
+    # an unfiltered cross join under an EXISTS gate.
+    try:
+        raise_if_where_population_split(
+            list(build_statement.output_components),
+            conditions,
+            build_environment,
+            graph,
+            comp_of,
+            line_number=_statement_line(build_statement),
+        )
+    except DisconnectedConceptsException:
+        # a WHERE outside every partial's scope strands the outputs too
+        raise_if_where_outside_partitions(
+            list(build_statement.output_components), conditions, build_environment
+        )
+        raise
+
+
+def _raise_unresolved(
+    build_statement: BuildSelectLineage | BuildMultiSelectLineage,
+    build_environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    conditions: BuildWhereClause | None,
+    unbuilt_reason: str | None,
+) -> NoReturn:
+    raise_if_where_outside_partitions(
+        list(build_statement.output_components), conditions, build_environment
+    )
+    # FILTER outputs hide their condition concepts; re-check reachability with
+    # them surfaced so a filter whose condition can't be related to the value it
+    # filters reports the standard disconnected-subgraphs error.
+    raise_if_filter_disconnected(
+        build_statement.output_components,
+        build_environment,
+        graph,
+        extra_required=list(conditions.row_arguments) if conditions else None,
+    )
+    error_strings = [
+        f"{c.address}<{c.purpose}>{c.derivation}>"
+        for c in build_statement.output_components
+    ]
+    reason = f" {unbuilt_reason}" if unbuilt_reason else ""
+    raise UnresolvableQueryException(
+        f"Could not resolve connections for query with output {error_strings} "
+        f"from current model.{reason}"
+    )
+
+
+def _having_conditions(
+    ds: StrategyNode, having: BuildHavingClause
+) -> (
+    BuildSubselectComparison
+    | BuildComparison
+    | BuildConditional
+    | BuildParenthetical
+    | BuildBetween
+):
+    """Fold the merge's own conditions into the HAVING wrap only when the wrap
+    can express them: a FINAL-deferred WHERE can reference a filter arg the
+    merge carries as a hidden JOIN input without projecting it, and re-stated
+    above the projection that arg re-derives by lineage into a base column the
+    wrap cannot see. Left unfolded, the merge renders its WHERE at its own
+    layer, where the column exists."""
+    usable_addrs = {c.address for c in ds.usable_outputs}
+    if ds.conditions and all(
+        arg.address in usable_addrs
+        for arg in BuildWhereClause(conditional=ds.conditions).row_arguments
+    ):
+        return BuildConditional(
+            left=ds.conditions, right=having.conditional, operator=BooleanOperator.AND
+        )
+    return having.conditional
+
+
+def _having_wrap(
+    ds: StrategyNode,
+    build_statement: BuildSelectLineage | BuildMultiSelectLineage,
+    build_environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    history: V4History,
+) -> StrategyNode:
+    having = build_statement.having_clause
+    if not having:
+        return ds
+    wrapped = SelectNode(
+        output_concepts=build_statement.output_components,
+        input_concepts=ds.usable_outputs,
+        parents=[ds],
+        environment=ds.environment,
+        partial_concepts=ds.partial_concepts,
+        conditions=_having_conditions(ds, having),
+    )
+    # Source any existence (`x in <set>`) args onto the HAVING-carrying node
+    # so the membership subselect has a CTE to reference. Idempotent. The
+    # query WHERE is threaded so the membership's aggregates filter
+    # pre-aggregation (matching the output path), not over the whole
+    # universe.
+    append_existence_check(
+        wrapped,
+        build_environment,
+        graph,
+        having,
+        history,
+        conditions=build_statement.where_clause,
+    )
+    return wrapped
+
+
+def _finish_query_node(
+    ds: StrategyNode, build_statement: BuildSelectLineage | BuildMultiSelectLineage
+) -> None:
+    narrow_for_consumers(ds)
+    if build_statement.order_by:
+        _demand_order_by_leaves(ds, build_statement.order_by)
+    ds.hidden_concepts = set(ds.hidden_concepts or set()) | set(
+        build_statement.hidden_components
+    )
+    if build_statement.order_by:
+        ds.ordering = _group_safe_ordering(ds.rebuild_cache(), build_statement.order_by)
+    ds.rebuild_cache()
+
+
+def _raise_if_partial_outputs(
+    ds: StrategyNode,
+    build_statement: BuildSelectLineage | BuildMultiSelectLineage,
+    graph: ReferenceGraph,
+) -> None:
+    requested = {
+        c.address
+        for c in build_statement.output_components
+        if c.address not in build_statement.hidden_components
+    }
+    partial_requested = requested & {c.address for c in ds.partial_concepts}
+    if not partial_requested:
+        return
+    detail = describe_incomplete_partitions(
+        list(graph.scope.datasources),
+        [c for c in ds.partial_concepts if c.address in partial_requested],
+        graph.scope.excluded_enum_values,
+    )
+    raise UnresolvableQueryException(
+        f"Query is unresolvable: no complete sources found for output concepts"
+        f" {partial_requested}. These concepts could only be resolved from partial sources."
+        + (f" {detail}" if detail else "")
+    )
 
 
 def _plan_query_node(
@@ -912,37 +1086,7 @@ def _plan_query_node(
     The planner returns a fully-grouped FINAL node that may have promoted grain
     keys to hidden, so the statement's hidden components are merged into the
     node's own hidden set rather than replacing it."""
-    # Pre-check connectivity: a WHERE on an unrelated model would otherwise be
-    # silently cross-joined (`ON 1=1`) into the output instead of surfacing the
-    # typed subgraph error. Crossjoinable concepts are skipped, so valid
-    # cross-joins (scalar aggregates, constants) still resolve below.
-    # every gate below reads the same graph with nothing excluded
-    comp_of = connectivity_map(build_environment, graph)
-    _raise_if_disconnected(
-        build_statement, build_environment, graph, conditions, carried, comp_of
-    )
-    # Single-row outputs are skipped as crossjoinable by the connectivity
-    # checks, so an output no join relates to the WHERE would otherwise plan as
-    # an unfiltered cross join under an EXISTS gate.
-    try:
-        raise_if_where_population_split(
-            list(build_statement.output_components),
-            conditions,
-            build_environment,
-            graph,
-            comp_of,
-            line_number=(
-                build_statement.meta.line_number
-                if isinstance(build_statement, BuildSelectLineage)
-                else None
-            ),
-        )
-    except DisconnectedConceptsException:
-        # a WHERE outside every partial's scope strands the outputs too
-        raise_if_where_outside_partitions(
-            list(build_statement.output_components), conditions, build_environment
-        )
-        raise
+    _check_connectivity(build_statement, build_environment, graph, conditions, carried)
     # Inherit the outer resolution's build caches, chiefly `scoped_joins` (the
     # query-scoped JOIN merges). Sub-selects (rowsets, multiselect arms)
     # materialize their own build env via these caches; a fresh BuildCaches
@@ -968,94 +1112,15 @@ def _plan_query_node(
         conditions=[conditions] if conditions else [],
         staged_conditions=staged_conditions,
     )
-    ds = info.strategy_node
-    if ds is None:
-        raise_if_where_outside_partitions(
-            list(build_statement.output_components), conditions, build_environment
+    if info.strategy_node is None:
+        _raise_unresolved(
+            build_statement, build_environment, graph, conditions, info.unbuilt_reason
         )
-        # FILTER outputs hide their condition concepts; re-check reachability with
-        # them surfaced so a filter whose condition can't be related to the value it
-        # filters reports the standard disconnected-subgraphs error.
-        raise_if_filter_disconnected(
-            build_statement.output_components,
-            build_environment,
-            graph,
-            extra_required=list(conditions.row_arguments) if conditions else None,
-        )
-        error_strings = [
-            f"{c.address}<{c.purpose}>{c.derivation}>"
-            for c in build_statement.output_components
-        ]
-        reason = f" {info.unbuilt_reason}" if info.unbuilt_reason else ""
-        raise UnresolvableQueryException(
-            f"Could not resolve connections for query with output {error_strings} "
-            f"from current model.{reason}"
-        )
-    if build_statement.having_clause:
-        final = build_statement.having_clause.conditional
-        # Fold the merge's own conditions into the HAVING wrap only when the
-        # wrap can express them: a FINAL-deferred WHERE can reference a filter
-        # arg the merge carries as a hidden JOIN input without projecting it,
-        # and re-stated above the projection that arg re-derives by lineage into
-        # a base column the wrap cannot see. Left unfolded, the merge renders
-        # its WHERE at its own layer, where the column exists.
-        usable_addrs = {c.address for c in ds.usable_outputs}
-        if ds.conditions and all(
-            arg.address in usable_addrs
-            for arg in BuildWhereClause(conditional=ds.conditions).row_arguments
-        ):
-            final = BuildConditional(
-                left=ds.conditions,
-                right=build_statement.having_clause.conditional,
-                operator=BooleanOperator.AND,
-            )
-        ds = SelectNode(
-            output_concepts=build_statement.output_components,
-            input_concepts=ds.usable_outputs,
-            parents=[ds],
-            environment=ds.environment,
-            partial_concepts=ds.partial_concepts,
-            conditions=final,
-        )
-        # Source any existence (`x in <set>`) args onto the HAVING-carrying node
-        # so the membership subselect has a CTE to reference. Idempotent. The
-        # query WHERE is threaded so the membership's aggregates filter
-        # pre-aggregation (matching the output path), not over the whole
-        # universe.
-        append_existence_check(
-            ds,
-            build_environment,
-            graph,
-            build_statement.having_clause,
-            v4_history,
-            conditions=build_statement.where_clause,
-        )
-    narrow_for_consumers(ds)
-    if build_statement.order_by:
-        _demand_order_by_leaves(ds, build_statement.order_by)
-    ds.hidden_concepts = set(ds.hidden_concepts or set()) | set(
-        build_statement.hidden_components
+    ds = _having_wrap(
+        info.strategy_node, build_statement, build_environment, graph, v4_history
     )
-    if build_statement.order_by:
-        ds.ordering = _group_safe_ordering(ds.rebuild_cache(), build_statement.order_by)
-    ds.rebuild_cache()
-    requested = {
-        c.address
-        for c in build_statement.output_components
-        if c.address not in build_statement.hidden_components
-    }
-    partial_requested = requested & {c.address for c in ds.partial_concepts}
-    if partial_requested:
-        detail = describe_incomplete_partitions(
-            list(graph.scope.datasources),
-            [c for c in ds.partial_concepts if c.address in partial_requested],
-            graph.scope.excluded_enum_values,
-        )
-        raise UnresolvableQueryException(
-            f"Query is unresolvable: no complete sources found for output concepts"
-            f" {partial_requested}. These concepts could only be resolved from partial sources."
-            + (f" {detail}" if detail else "")
-        )
+    _finish_query_node(ds, build_statement)
+    _raise_if_partial_outputs(ds, build_statement, graph)
     return ds
 
 
@@ -1616,9 +1681,6 @@ def _process_chart_layer(
         if binding.title is not None:
             field_titles[safe] = binding.title
 
-    def _single(role: str) -> str | None:
-        return role_map.get(role)
-
     x_field = role_map.get("x_axis")
     y_field = role_map.get("y_axis")
     return ProcessedChartLayer(
@@ -1628,13 +1690,13 @@ def _process_chart_layer(
         field_titles=field_titles,
         x_fields=[x_field] if x_field else [],
         y_fields=[y_field] if y_field else [],
-        color_field=_single("color"),
-        size_field=_single("size"),
-        group_field=_single("group"),
-        x_trellis_field=_single("x_trellis"),
-        y_trellis_field=_single("y_trellis"),
-        geo_field=_single("geo"),
-        annotation_field=_single("annotation"),
+        color_field=role_map.get("color"),
+        size_field=role_map.get("size"),
+        group_field=role_map.get("group"),
+        x_trellis_field=role_map.get("x_trellis"),
+        y_trellis_field=role_map.get("y_trellis"),
+        geo_field=role_map.get("geo"),
+        annotation_field=role_map.get("annotation"),
     )
 
 
@@ -1752,30 +1814,8 @@ def process_query(
             trace.write(plan_trace.next_env_output_path(trace_path))
 
 
-def _process_query(
-    environment: Environment,
-    statement: SelectStatement | MultiSelectStatement,
-    hooks: list[BaseHook] | None,
-    having_alias: bool,
-    supports_full_join: bool,
-) -> ProcessedQuery:
-    hooks = hooks or []
-    build_lineage_sink: list[BuildSelectLineage | BuildMultiSelectLineage] = []
-    root_datasource = get_query_datasources(
-        environment=environment,
-        statement=statement,
-        hooks=hooks,
-        build_lineage_sink=build_lineage_sink,
-    )
-    for hook in hooks:
-        hook.process_root_datasource(root_datasource)
-    # this should always return 1 - TODO, refactor
-    root_cte = datasource_to_cte(root_datasource, environment.cte_name_map)
-
-    for hook in hooks:
-        hook.process_root_cte(root_cte)
-    flattened = flatten_ctes(root_cte)
-    raw_ctes: list[CTE | UnionCTE] = list(reversed(flattened))
+def _deduped_ctes(root_cte: CTE | UnionCTE) -> list[CTE | UnionCTE]:
+    raw_ctes: list[CTE | UnionCTE] = list(reversed(flatten_ctes(root_cte)))
     seen: dict[str, CTE | UnionCTE] = {}
     # we can have duplicate CTEs at this point
     # so merge them together
@@ -1800,21 +1840,23 @@ def _process_query(
                 root=root_cte.name, ctes=[plan_trace.cte(c) for c in deduped_ctes]
             ),
         )
+    return deduped_ctes
 
-    root_cte.limit = statement.limit
 
-    join_clauses = (
-        statement.join_clauses if isinstance(statement, SelectStatement) else []
-    )
-    # Every scoped join is a domain declaration; collect them scope-tagged, in
-    # declaration-priority order (statement, then global merges, then
-    # rowset-body joins, which ride the rowset's select lineage rather than the
-    # outer statement's join_clauses). The resulting graph
-    # (docs/domain_graph_design.md) feeds CTE-level join narrowing: the subset
-    # side of every subset relation drives directional narrowing, and
-    # EQUAL/INCOMPARABLE endpoints veto the outer-join upgrade (an EQUAL key
-    # may still narrow to INNER once completeness tests pass; a query-scoped
-    # FULL/UNION key never does).
+def _statement_domain_graph(
+    environment: Environment,
+    statement: SelectStatement | MultiSelectStatement,
+    join_clauses: list[SelectJoin],
+) -> DomainGraph:
+    """Every scoped join is a domain declaration; collect them scope-tagged, in
+    declaration-priority order (statement, then global merges, then
+    rowset-body joins, which ride the rowset's select lineage rather than the
+    outer statement's join_clauses). The resulting graph
+    (docs/domain_graph_design.md) feeds CTE-level join narrowing: the subset
+    side of every subset relation drives directional narrowing, and
+    EQUAL/INCOMPARABLE endpoints veto the outer-join upgrade (an EQUAL key
+    may still narrow to INNER once completeness tests pass; a query-scoped
+    FULL/UNION key never does)."""
     scoped_pairs = tag_scoped_joins(
         statement=[
             (j.source_address, j.target_address, j.join_type) for j in join_clauses
@@ -1826,9 +1868,18 @@ def _process_query(
     # lineage) and binding facts drive proof-based narrowing, not just the
     # declared overlay. Registry shims filter on declared provenance, so the
     # canonical map and veto sets are unchanged by the extra edges.
-    domain_graph = assemble_full_graph(
-        environment, DomainGraph.from_scoped_joins(scoped_pairs)
-    )
+    return assemble_full_graph(environment, DomainGraph.from_scoped_joins(scoped_pairs))
+
+
+class _LabeledOutputs(NamedTuple):
+    scoped_merge_map: dict[str, str]
+    output_columns: list[ConceptRef]
+    hidden_columns: set[str]
+
+
+def _labeled_outputs(
+    statement: SelectStatement | MultiSelectStatement, domain_graph: DomainGraph
+) -> _LabeledOutputs:
     scoped_merge_map = dict(domain_graph.canonical_map())
     output_columns = statement.output_components
     hidden_columns = set(statement.hidden_components)
@@ -1845,7 +1896,17 @@ def _process_query(
         plan_trace.record(
             "domain graph", plan_trace.domain_graph(domain_graph, scoped_merge_map)
         )
+    return _LabeledOutputs(scoped_merge_map, output_columns, hidden_columns)
 
+
+def _optimized_ctes(
+    deduped_ctes: list[CTE | UnionCTE],
+    root_cte: CTE | UnionCTE,
+    statement: SelectStatement | MultiSelectStatement,
+    having_alias: bool,
+    domain_graph: DomainGraph,
+    supports_full_join: bool,
+) -> list[CTE | UnionCTE]:
     final_ctes = optimize_ctes(
         deduped_ctes,
         root_cte,
@@ -1864,34 +1925,95 @@ def _process_query(
                 removed=plan_trace.removed_ctes(),
             ),
         )
-    # Observational only: a diagnostics failure must never block the query.
-    derived_value_scopes: list[DerivedValueScope] = []
-    if build_lineage_sink:
-        try:
-            derived_value_scopes = extract_derived_value_scopes(
-                build_lineage_sink[0], environment, join_clauses
-            )
-        except Exception as exc:
-            logger.debug(f"{LOGGER_PREFIX} scope diagnostics extraction failed: {exc}")
-    plan_warnings: list[dict] = []
-    if join_clauses:
-        try:
-            plan_warnings = scoped_join_unused_side_warnings(
-                environment, join_clauses, _plan_datasource_identifiers(final_ctes)
-            )
-        except Exception as exc:
-            logger.debug(f"{LOGGER_PREFIX} scoped join diagnostics failed: {exc}")
+    return final_ctes
+
+
+def _derived_value_scopes(
+    build_lineage_sink: list[BuildSelectLineage | BuildMultiSelectLineage],
+    environment: Environment,
+    join_clauses: list[SelectJoin],
+) -> list[DerivedValueScope]:
+    """Observational only: a diagnostics failure must never block the query."""
+    if not build_lineage_sink:
+        return []
+    try:
+        return extract_derived_value_scopes(
+            build_lineage_sink[0], environment, join_clauses
+        )
+    except Exception as exc:
+        logger.debug(f"{LOGGER_PREFIX} scope diagnostics extraction failed: {exc}")
+        return []
+
+
+def _plan_warnings(
+    environment: Environment,
+    join_clauses: list[SelectJoin],
+    final_ctes: list[CTE | UnionCTE],
+) -> list[dict]:
+    if not join_clauses:
+        return []
+    try:
+        return scoped_join_unused_side_warnings(
+            environment, join_clauses, _plan_datasource_identifiers(final_ctes)
+        )
+    except Exception as exc:
+        logger.debug(f"{LOGGER_PREFIX} scoped join diagnostics failed: {exc}")
+        return []
+
+
+def _process_query(
+    environment: Environment,
+    statement: SelectStatement | MultiSelectStatement,
+    hooks: list[BaseHook] | None,
+    having_alias: bool,
+    supports_full_join: bool,
+) -> ProcessedQuery:
+    hooks = hooks or []
+    build_lineage_sink: list[BuildSelectLineage | BuildMultiSelectLineage] = []
+    root_datasource = get_query_datasources(
+        environment=environment,
+        statement=statement,
+        hooks=hooks,
+        build_lineage_sink=build_lineage_sink,
+    )
+    for hook in hooks:
+        hook.process_root_datasource(root_datasource)
+    # this should always return 1 - TODO, refactor
+    root_cte = datasource_to_cte(root_datasource, environment.cte_name_map)
+
+    for hook in hooks:
+        hook.process_root_cte(root_cte)
+    deduped_ctes = _deduped_ctes(root_cte)
+    root_cte.limit = statement.limit
+
+    join_clauses = (
+        statement.join_clauses if isinstance(statement, SelectStatement) else []
+    )
+    domain_graph = _statement_domain_graph(environment, statement, join_clauses)
+    labeled = _labeled_outputs(statement, domain_graph)
+    final_ctes = _optimized_ctes(
+        deduped_ctes,
+        root_cte,
+        statement,
+        having_alias,
+        domain_graph,
+        supports_full_join,
+    )
+    derived_value_scopes = _derived_value_scopes(
+        build_lineage_sink, environment, join_clauses
+    )
+    plan_warnings = _plan_warnings(environment, join_clauses, final_ctes)
     return ProcessedQuery(
         order_by=root_cte.order_by,
         limit=statement.limit,
-        output_columns=output_columns,
+        output_columns=labeled.output_columns,
         ctes=final_ctes,
         base=root_cte,
-        hidden_columns=hidden_columns,
+        hidden_columns=labeled.hidden_columns,
         local_concepts=statement.local_concepts,
         locally_derived=statement.locally_derived,
         parameters=_extract_params(environment.concepts, statement.local_concepts),
-        scoped_merge_map=scoped_merge_map,
+        scoped_merge_map=labeled.scoped_merge_map,
         derived_value_scopes=derived_value_scopes,
         plan_warnings=plan_warnings,
     )

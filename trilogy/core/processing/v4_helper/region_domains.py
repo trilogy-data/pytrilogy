@@ -392,6 +392,139 @@ def _tests_absence(
     return any(not keyspace.defined_on(a, region) for a in addresses)
 
 
+@dataclass(frozen=True)
+class _RegionScope:
+    """One region of one label: the buckets that split for it and what of the
+    scope's root demand it carries."""
+
+    region: Region
+    label: str
+    buckets: dict[str, GroupBucket]
+    keyspace: Keyspace
+    environment: BuildEnvironment
+    eligible: list[GroupBucket]
+    carried: frozenset[str]
+
+    def domain(
+        self,
+        kind: DomainKind,
+        note: str = "",
+    ) -> RegionDomain:
+        return RegionDomain(self.region, kind, self.label, self.carried, note=note)
+
+
+def _region_scope(
+    region: Region,
+    label: str,
+    buckets: dict[str, GroupBucket],
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> _RegionScope:
+    eligible = [
+        b for b in buckets.values() if b.label == label and _splits_for_region(b)
+    ]
+    carried = frozenset(
+        m for b in eligible for m in b.primary_members if keyspace.carried_on(m, region)
+    )
+    return _RegionScope(
+        region, label, buckets, keyspace, environment, eligible, carried
+    )
+
+
+def _shared_rows_domain(
+    scope: _RegionScope,
+    named: bool,
+    inline: list[BuildConceptArgs],
+    relation_spans: set[str],
+    rollup_padded: frozenset[str],
+) -> RegionDomain | None:
+    """A domain whose rows the scope's existing row stream supplies, or None
+    when the region needs rows of its own."""
+    if scope.carried & rollup_padded and (
+        not (named or inline) or not all(nameable(argument) for argument in inline)
+    ):
+        # a rollup's subtotal rows NULL the key a domain would join back on,
+        # so the region's rows enter below the pass or not at all. The padded
+        # plan does that, and is right while nothing below the pass takes a
+        # value on a padded row. A derivation that does is computed on the
+        # solid rows and the domain pads it under the pass
+        # (`evaluated_over_region`): a named one as its own node, an inline
+        # function argument once the strategy builder stands a concept in
+        # for it. Any other inline argument has no node to compute on first,
+        # and keeps the padded plan.
+        return scope.domain(DomainKind.PADDED, note="rollup key")
+    if scope.region.spans & relation_spans and not named:
+        return scope.domain(DomainKind.RELATION)
+    if not any(_mixes_region(b, scope.region, scope.keyspace) for b in scope.eligible):
+        return scope.domain(DomainKind.ROW_STREAM)
+    return None
+
+
+def _domain_members(
+    scope: _RegionScope, sources: list[GroupBucket], rowset: list[GroupBucket]
+) -> dict[str, str]:
+    # beside a rowset the domain is the boundary again; otherwise it takes
+    # every member of the region the scope's row stream holds
+    holders = rowset or [b for b in scope.eligible if b.derivation == Derivation.ROOT]
+    return {
+        address: node_id
+        for b in (*sources, *holders)
+        for address, node_id in zip(b.primary_members, b.primary_node_ids)
+        if scope.keyspace.carried_on(address, scope.region)
+    }
+
+
+def _undelivered_filters(
+    scope: _RegionScope,
+    padding_values: bool,
+    members: dict[str, str],
+    condition_arg_addresses: frozenset[str],
+    mandatory_list: list[BuildConcept],
+) -> list[str]:
+    """The WHERE arguments no host filters the domain's rows by."""
+    region, keyspace, environment = scope.region, scope.keyspace, scope.environment
+    # a statement-wide value the region's rows feed (`avg(bal) by *` in the
+    # WHERE, `count(customer_id)` selected) is evaluated over the domain too.
+    # Beside an atom testing a value absent on the region (`order_id is
+    # null`), which the domain restates at its join back, after a selected
+    # one, the padded plan is the one that applies it first, and the smaller
+    # beside a gate. It is right while nothing takes a value on a padded row
+    gated = (
+        not padding_values
+        and _tests_absence(condition_arg_addresses, region, keyspace)
+        and any(
+            fed_gate(address, region, keyspace, environment)
+            for address in (
+                *condition_arg_addresses,
+                *(c.address for c in mandatory_list),
+            )
+        )
+    )
+    return sorted(
+        address
+        for address in condition_arg_addresses
+        if gated
+        or not _filters_region_domain(
+            address, region, keyspace, set(members), environment, mandatory_list
+        )
+    )
+
+
+def _null_members(scope: _RegionScope) -> frozenset[str]:
+    # a fact binding the span `?` holds a NULL member no dimension row does:
+    # `coalesce(name, 'unknown')` is 'unknown' on its rows, which a domain of
+    # the dimension's rows alone would pad instead. Such a domain holds the
+    # NULL member too (`strategy_builder._with_null_members`), and its rows
+    # join back null-safely; where nothing takes a value on it the fact's
+    # rows pass through the join back unmatched, which is the same answer.
+    region, keyspace = scope.region, scope.keyspace
+    if _takes_a_value_on_a_null_member(
+        scope.buckets, scope.label, region, keyspace, scope.environment
+    ):
+        return region.spans & keyspace.value_null_spans
+    return frozenset()
+
+
 def _region_domain(
     region: Region,
     label: str,
@@ -404,13 +537,8 @@ def _region_domain(
     relation_spans: set[str],
     rollup_padded: frozenset[str],
 ) -> RegionDomain | None:
-    eligible = [
-        b for b in buckets.values() if b.label == label and _splits_for_region(b)
-    ]
-    carried = frozenset(
-        m for b in eligible for m in b.primary_members if keyspace.carried_on(m, region)
-    )
-    if not carried or not _region_is_demanded(
+    scope = _region_scope(region, label, buckets, keyspace, environment)
+    if not scope.carried or not _region_is_demanded(
         region, keyspace, concept_attrs, environment, label
     ):
         return None
@@ -420,105 +548,33 @@ def _region_domain(
         # demanded only through an arm of a merged attribute: a domain of one
         # arm's rows would join the other arm's facts on it and drop those
         # keyed on neither, which the padded plan keeps
-        return RegionDomain(
-            region, DomainKind.PADDED, label, carried, note="merged attribute arm"
-        )
-    scope = (buckets, label, region, keyspace, environment)
-    named, inline = _named_value_on_padding(*scope), _inline_values_on_padding(*scope)
-    if carried & rollup_padded and (
-        not (named or inline) or not all(nameable(argument) for argument in inline)
-    ):
-        # a rollup's subtotal rows NULL the key a domain would join back on,
-        # so the region's rows enter below the pass or not at all. The padded
-        # plan does that, and is right while nothing below the pass takes a
-        # value on a padded row. A derivation that does is computed on the
-        # solid rows and the domain pads it under the pass
-        # (`evaluated_over_region`): a named one as its own node, an inline
-        # function argument once the strategy builder stands a concept in
-        # for it. Any other inline argument has no node to compute on first,
-        # and keeps the padded plan.
-        return RegionDomain(
-            region, DomainKind.PADDED, label, carried, note="rollup key"
-        )
-    if region.spans & relation_spans and not named:
-        return RegionDomain(region, DomainKind.RELATION, label, carried)
-    if not any(_mixes_region(b, region, keyspace) for b in eligible):
-        return RegionDomain(region, DomainKind.ROW_STREAM, label, carried)
-    sources = [b for b in eligible if _pads_region(b, region, keyspace, environment)]
+        return scope.domain(DomainKind.PADDED, note="merged attribute arm")
+    args = (buckets, label, region, keyspace, environment)
+    named, inline = _named_value_on_padding(*args), _inline_values_on_padding(*args)
+    shared = _shared_rows_domain(scope, named, inline, relation_spans, rollup_padded)
+    if shared is not None:
+        return shared
+    sources = [
+        b for b in scope.eligible if _pads_region(b, region, keyspace, environment)
+    ]
     if not sources:
         # a rollup over the region's rows the keyspace does not model
-        return RegionDomain(
-            region, DomainKind.PADDED, label, carried, note="materialized aggregate"
-        )
+        return scope.domain(DomainKind.PADDED, note="materialized aggregate")
     rowset = [b for b in sources if b.derivation == Derivation.ROWSET]
-    if rowset and not _needs_solid_rows(buckets, label, region, keyspace, environment):
-        return RegionDomain(region, DomainKind.BOUNDARY, label, carried)
-    # beside a rowset the domain is the boundary again; otherwise it takes
-    # every member of the region the scope's row stream holds
-    holders = rowset or [b for b in eligible if b.derivation == Derivation.ROOT]
-    members = {
-        address: node_id
-        for b in (*sources, *holders)
-        for address, node_id in zip(b.primary_members, b.primary_node_ids)
-        if keyspace.carried_on(address, region)
-    }
-    # a statement-wide value the region's rows feed (`avg(bal) by *` in the
-    # WHERE, `count(customer_id)` selected) is evaluated over the domain too.
-    # Beside an atom testing a value absent on the region (`order_id is
-    # null`), which the domain restates at its join back, after a selected
-    # one, the padded plan is the one that applies it first, and the smaller
-    # beside a gate. It is right while nothing takes a value on a padded row
-    gated = (
-        not (named or inline)
-        and _tests_absence(condition_arg_addresses, region, keyspace)
-        and any(
-            fed_gate(address, region, keyspace, environment)
-            for address in (
-                *condition_arg_addresses,
-                *(c.address for c in mandatory_list),
-            )
-        )
-    )
-    undelivered = sorted(
-        address
-        for address in condition_arg_addresses
-        if gated
-        or not _filters_region_domain(
-            address, region, keyspace, set(members), environment, mandatory_list
-        )
+    if rowset and not _needs_solid_rows(*args):
+        return scope.domain(DomainKind.BOUNDARY)
+    members = _domain_members(scope, sources, rowset)
+    undelivered = _undelivered_filters(
+        scope, bool(named or inline), members, condition_arg_addresses, mandatory_list
     )
     if undelivered:
-        logger.info(
-            f"region {region.describe()} keeps its padded plan: no host"
-            f" filters its rows by {undelivered}"
-        )
-        return RegionDomain(
-            region,
-            DomainKind.PADDED,
-            label,
-            carried,
-            note=f"no host filters its rows by {undelivered}",
-        )
-    # a fact binding the span `?` holds a NULL member no dimension row does:
-    # `coalesce(name, 'unknown')` is 'unknown' on its rows, which a domain of
-    # the dimension's rows alone would pad instead. Such a domain holds the
-    # NULL member too (`strategy_builder._with_null_members`), and its rows
-    # join back null-safely; where nothing takes a value on it the fact's
-    # rows pass through the join back unmatched, which is the same answer.
-    null_members = (
-        region.spans & keyspace.value_null_spans
-        if _takes_a_value_on_a_null_member(
-            buckets, label, region, keyspace, environment
-        )
-        else frozenset()
+        note = f"no host filters its rows by {undelivered}"
+        logger.info(f"region {region.describe()} keeps its padded plan: {note}")
+        return scope.domain(DomainKind.PADDED, note=note)
+    own = _own_bucket(
+        region, label, scope.eligible, rowset, members, _null_members(scope)
     )
-    return RegionDomain(
-        region,
-        DomainKind.OWN,
-        label,
-        frozenset(members),
-        _own_bucket(region, label, eligible, rowset, members, null_members),
-    )
+    return RegionDomain(region, DomainKind.OWN, label, frozenset(members), own)
 
 
 def decide_region_domains(

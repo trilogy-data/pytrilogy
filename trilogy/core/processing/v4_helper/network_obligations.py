@@ -78,6 +78,177 @@ def pending_obligations(
     return cached
 
 
+def _cover_obligations(
+    network: SourceNetwork, chosen: frozenset[str]
+) -> list[Obligation]:
+    """cover: some source must bind each terminal (partial suffices here; the
+    upgrade to a full binder is a soft branch in `_enumerate_covers`)."""
+    out: list[Obligation] = []
+    for address in network.terminals:
+        if not network.binder_set(address).isdisjoint(chosen):
+            continue
+        satisfiers = network.binders(address)
+        if satisfiers:
+            out.append(Obligation(ObligationKind.COVER, (address,), satisfiers))
+    return out
+
+
+def _axis_obligations(
+    network: SourceNetwork, chosen: frozenset[str]
+) -> list[Obligation]:
+    """axis: a requested coalescing axis is the union of its members' domains,
+    so every member arm needs a carrier before the class counts as bound."""
+    out: list[Obligation] = []
+    for representative, family in sorted(network.axis_families.items()):
+        for index, nodes in enumerate(family):
+            if not any(node in chosen for node in nodes):
+                out.append(
+                    Obligation(ObligationKind.AXIS, (representative, str(index)), nodes)
+                )
+    return out
+
+
+def _paired_satisfiers(
+    network: SourceNetwork, keys: frozenset[str], canonical: str
+) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            (
+                node
+                for node in network.candidates
+                if materializes(network, node, keys, canonical)
+            ),
+            # the dimension these keys identify, before any wider scan
+            # that merely happens to carry both
+            key=lambda node: (
+                not network.candidates[node].grain <= keys,
+                node,
+            ),
+        )
+    )
+
+
+def _paired_obligations(
+    network: SourceNetwork, chosen: frozenset[str]
+) -> list[Obligation]:
+    """paired: a declared relation side the cover carries must materialize the
+    merged key against that side's own keys (see JoinRequirement)."""
+    out: list[Obligation] = []
+    for requirement in network.join_requirements:
+        for keys in requirement.sides():
+            if not any(carries(network, node, keys) for node in chosen):
+                continue
+            if any(
+                materializes(network, node, keys, requirement.canonical)
+                for node in chosen
+            ):
+                continue
+            satisfiers = _paired_satisfiers(network, keys, requirement.canonical)
+            if satisfiers:
+                out.append(
+                    Obligation(
+                        ObligationKind.PAIRED,
+                        (requirement.canonical, *sorted(keys)),
+                        satisfiers,
+                    )
+                )
+    return out
+
+
+def _labelable_obligations(
+    network: SourceNetwork, source: str, chosen: frozenset[str]
+) -> list[Obligation]:
+    """labelable: a source contributing terminals must be able to label its
+    OWN rows with each requested terminal, through a single in-cover
+    functional hop, whenever some candidate could supply that lookup.
+    Directional and single-hop: a lookup off the source's own keys can
+    restrict or tag its rows but never multiply them, and the terminal
+    must be bound in the source's own key-class terms."""
+    out: list[Obligation] = []
+    bound = network.bound_terminals(source)
+    if not bound:
+        return out
+    for terminal in network.terminals:
+        if terminal in bound:
+            continue
+        # `source` completes a chain for a terminal it does not bind
+        # exactly when its reach holds a full binder: the precondition
+        # for minting the obligation at all, and cover-independent.
+        if source not in network.chain_completers(terminal):
+            continue
+        labeled, satisfiers = _label_chain_state(network, source, terminal, chosen)
+        if labeled:
+            continue
+        if satisfiers:
+            out.append(
+                Obligation(ObligationKind.LABELABLE, (source, terminal), satisfiers)
+            )
+    return out
+
+
+def _colocated_obligation(
+    network: SourceNetwork,
+    source: str,
+    chosen: frozenset[str],
+    functional: dict[str, frozenset[str]],
+) -> Obligation | None:
+    """colocated: a source none of whose in-cover joins covers its grain is
+    attached by nothing that identifies its rows. When some candidate
+    binds that grain AND joins functionally to another cover member,
+    adding it turns the blend into a lookup; a candidate functional only
+    toward the blended source itself would move the blend, not close it."""
+    grain = network.candidates[source].grain
+    if len(chosen) < 2 or not grain:
+        return None
+    others = chosen - {source}
+    if not functional[source].isdisjoint(others):
+        return None
+    satisfiers = tuple(
+        sorted(
+            (
+                extra
+                for extra in network.candidates
+                if extra not in chosen
+                and grain <= network.binding_keys(extra)
+                and not functional[extra].isdisjoint(others)
+            ),
+            key=lambda extra: (len(network.binding_keys(extra)), extra),
+        )
+    )
+    if not satisfiers:
+        return None
+    return Obligation(ObligationKind.COLOCATED, (source,), satisfiers)
+
+
+def _connected_obligation(
+    network: SourceNetwork, chosen: frozenset[str]
+) -> Obligation | None:
+    """connected: a cover in pieces must be joined up. As an obligation every
+    alternative bridge enters the cost order, and multi-hop paths (a
+    drill-down chain to a finer-grain terminal) build hop by hop through the
+    fixpoint. Candidates that directly merge two components are preferred;
+    otherwise any component-adjacent candidate extends a path. Minted only
+    when a satisfier exists; a truly unbridgeable split falls to the typed
+    fallbacks."""
+    comps = components(network, chosen)
+    if len(comps) <= 1:
+        return None
+    adjacency: dict[str, int] = {}
+    joined = network._partners()[0]
+    for node in network.candidates:
+        if node in chosen:
+            continue
+        touched = sum(1 for comp in comps if not joined[node].isdisjoint(comp))
+        if touched:
+            adjacency[node] = touched
+    mergers = tuple(sorted(node for node, count in adjacency.items() if count >= 2))
+    satisfiers = mergers or tuple(sorted(adjacency))
+    if not satisfiers:
+        return None
+    subject = tuple(sorted(min(comp) for comp in comps))
+    return Obligation(ObligationKind.CONNECTED, subject, satisfiers)
+
+
 def compute_pending_obligations(
     network: SourceNetwork, chosen: frozenset[str]
 ) -> list[Obligation]:
@@ -96,140 +267,23 @@ def compute_pending_obligations(
     source's rows with is the request's own shape (a fact-to-fact blend over
     conformed dimensions stays legal); a coalescing axis with a carrier-less
     member is owned by the machinery that materializes that member."""
-    out: list[Obligation] = []
-    # cover: some source must bind each terminal (partial suffices here; the
-    # upgrade to a full binder is a soft branch in `_enumerate_covers`).
-    for address in network.terminals:
-        if not network.binder_set(address).isdisjoint(chosen):
-            continue
-        satisfiers = network.binders(address)
-        if satisfiers:
-            out.append(Obligation(ObligationKind.COVER, (address,), satisfiers))
-    # axis: a requested coalescing axis is the union of its members' domains,
-    # so every member arm needs a carrier before the class counts as bound.
-    for representative, family in sorted(network.axis_families.items()):
-        for index, nodes in enumerate(family):
-            if not any(node in chosen for node in nodes):
-                out.append(
-                    Obligation(ObligationKind.AXIS, (representative, str(index)), nodes)
-                )
-    # paired: a declared relation side the cover carries must materialize the
-    # merged key against that side's own keys (see JoinRequirement).
-    for requirement in network.join_requirements:
-        for keys in requirement.sides():
-            if not any(carries(network, node, keys) for node in chosen):
-                continue
-            if any(
-                materializes(network, node, keys, requirement.canonical)
-                for node in chosen
-            ):
-                continue
-            satisfiers = tuple(
-                sorted(
-                    (
-                        node
-                        for node in network.candidates
-                        if materializes(network, node, keys, requirement.canonical)
-                    ),
-                    # the dimension these keys identify, before any wider scan
-                    # that merely happens to carry both
-                    key=lambda node: (
-                        not network.candidates[node].grain <= keys,
-                        node,
-                    ),
-                )
-            )
-            if satisfiers:
-                out.append(
-                    Obligation(
-                        ObligationKind.PAIRED,
-                        (requirement.canonical, *sorted(keys)),
-                        satisfiers,
-                    )
-                )
+    out = _cover_obligations(network, chosen)
+    out.extend(_axis_obligations(network, chosen))
+    out.extend(_paired_obligations(network, chosen))
     functional = network._partners()[1]
     for source in sorted(chosen):
-        candidate = network.candidates[source]
-        # labelable: a source contributing terminals must be able to label its
-        # OWN rows with each requested terminal, through a single in-cover
-        # functional hop, whenever some candidate could supply that lookup.
-        # Directional and single-hop: a lookup off the source's own keys can
-        # restrict or tag its rows but never multiply them, and the terminal
-        # must be bound in the source's own key-class terms.
-        bound = network.bound_terminals(source)
-        if bound:
-            for terminal in network.terminals:
-                if terminal in bound:
-                    continue
-                # `source` completes a chain for a terminal it does not bind
-                # exactly when its reach holds a full binder: the precondition
-                # for minting the obligation at all, and cover-independent.
-                if source not in network.chain_completers(terminal):
-                    continue
-                labeled, satisfiers = _label_chain_state(
-                    network, source, terminal, chosen
-                )
-                if labeled:
-                    continue
-                if satisfiers:
-                    out.append(
-                        Obligation(
-                            ObligationKind.LABELABLE, (source, terminal), satisfiers
-                        )
-                    )
-        # colocated: a source none of whose in-cover joins covers its grain is
-        # attached by nothing that identifies its rows. When some candidate
-        # binds that grain AND joins functionally to another cover member,
-        # adding it turns the blend into a lookup; a candidate functional only
-        # toward the blended source itself would move the blend, not close it.
-        if len(chosen) >= 2 and candidate.grain:
-            others = chosen - {source}
-            if functional[source].isdisjoint(others):
-                satisfiers = tuple(
-                    sorted(
-                        (
-                            extra
-                            for extra in network.candidates
-                            if extra not in chosen
-                            and candidate.grain <= network.binding_keys(extra)
-                            and not functional[extra].isdisjoint(others)
-                        ),
-                        key=lambda extra: (len(network.binding_keys(extra)), extra),
-                    )
-                )
-                if satisfiers:
-                    out.append(
-                        Obligation(ObligationKind.COLOCATED, (source,), satisfiers)
-                    )
+        out.extend(_labelable_obligations(network, source, chosen))
+        colocated = _colocated_obligation(network, source, chosen, functional)
+        if colocated is not None:
+            out.append(colocated)
     out.extend(_joined_obligations(network, chosen))
-    # connected: a cover in pieces must be joined up. As an obligation every
-    # alternative bridge enters the cost order, and multi-hop paths (a
-    # drill-down chain to a finer-grain terminal) build hop by hop through the
-    # fixpoint. Deliberately LAST and only when nothing else is pending:
-    # mid-enumeration disconnection is transient (the next coverage binder may
-    # connect the pieces), and branching on it there reshapes covers that were
-    # never broken. Candidates that directly merge two components are
-    # preferred; otherwise any component-adjacent candidate extends a path.
-    # Minted only when a satisfier exists; a truly unbridgeable split falls to
-    # the typed fallbacks.
+    # Deliberately LAST and only when nothing else is pending: mid-enumeration
+    # disconnection is transient (the next coverage binder may connect the
+    # pieces), and branching on it there reshapes covers that were never broken.
     if not out and len(chosen) > 1:
-        comps = components(network, chosen)
-        if len(comps) > 1:
-            adjacency: dict[str, int] = {}
-            joined = network._partners()[0]
-            for node in network.candidates:
-                if node in chosen:
-                    continue
-                touched = sum(1 for comp in comps if not joined[node].isdisjoint(comp))
-                if touched:
-                    adjacency[node] = touched
-            mergers = tuple(
-                sorted(node for node, count in adjacency.items() if count >= 2)
-            )
-            satisfiers = mergers or tuple(sorted(adjacency))
-            if satisfiers:
-                subject = tuple(sorted(min(comp) for comp in comps))
-                out.append(Obligation(ObligationKind.CONNECTED, subject, satisfiers))
+        connected = _connected_obligation(network, chosen)
+        if connected is not None:
+            out.append(connected)
     return prune_subsumed_arms(network, out)
 
 

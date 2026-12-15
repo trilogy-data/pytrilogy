@@ -1381,22 +1381,150 @@ def _original_datasource_concept_nodes(
     return concept_nodes
 
 
+@dataclass(frozen=True)
+class _BridgeScan:
+    """One datasource scan of a bridge and the addresses the bridge asks of
+    it."""
+
+    graph: ReferenceGraph
+    datasource: BuildDatasource | BuildUnionDatasource | None
+    bridge_addresses: set[str]
+    # `canonical_concepts` keeps one concept per canonical address, so a query
+    # alias and an identically-derived named metric (`sum(x) as total` beside
+    # a declared `total_x`) collide there and the winner may not be the
+    # address the request asked for. `_renders_materialized_canonical` matches
+    # on the canonical instead.
+    bridge_canonicals: set[str]
+    environment: BuildEnvironment
+
+    @classmethod
+    def of(
+        cls,
+        graph: ReferenceGraph,
+        ds_node: str,
+        bridge_addresses: set[str],
+        environment: BuildEnvironment,
+    ) -> _BridgeScan:
+        bridge_canonicals = {
+            concept.canonical_address
+            for address in bridge_addresses
+            if (concept := environment.concepts.get(address)) is not None
+        }
+        return cls(
+            graph,
+            graph.datasources.get(ds_node),
+            bridge_addresses,
+            bridge_canonicals,
+            environment,
+        )
+
+    def can_output(self, address: str) -> bool:
+        return self.datasource is not None and _datasource_can_output(
+            self.datasource, address
+        )
+
+
+def _passes_merge_origin(scan: _BridgeScan, canonical: BuildConcept) -> bool:
+    """A recursive/aggregate merge key (`recursive_parent` merged into a
+    dimension key) is reachable from this scan only through its
+    reverse-lineage (the scan provides its recursive INPUTS), but its value is
+    materialized by `_derived_connector_nodes`, not the scan. It is attached
+    here only when this datasource genuinely binds it as a column (the
+    property-side re-import scan keyed on it); otherwise the bridge would emit
+    it from the input scan and strand the connector."""
+    return _concept_has_non_basic_merge_origin(
+        canonical, scan.environment
+    ) and not scan.can_output(canonical.address)
+
+
+def _renders_derived_key(scan: _BridgeScan, canonical: BuildConcept) -> bool:
+    """Bridge addresses are keyed by `.address`, but a derived concept's graph
+    node uses its `.canonical_address` (a `_virt_func_*` name), so a derived
+    merge key (`da <- o.amt+1` merged/joined with `db <- c.cost+1`) is missed
+    unless we also match the node concept's `.address`. Restricted to a
+    BASIC-derived key this datasource can actually render (every ROOT leaf of
+    its lineage is a bound column): a scoped-merged key exposes one variant
+    per join side (INNER links them as pseudonyms; FULL keeps them distinct to
+    coalesce), and only the side binding the base column may compute the
+    inline expression; the sibling scan supplies the other variant and the
+    join relates them. Assigning a scan a variant it cannot render emits an
+    unbound column (INVALID_REFERENCE); a recursive/complex merge key must
+    instead come from `_derived_connector_nodes`."""
+    return (
+        canonical.derivation == Derivation.BASIC
+        and canonical.address in scan.bridge_addresses
+        and (
+            scan.can_output(canonical.address)
+            or (
+                inline_scalar(canonical)
+                and _datasource_renders_derived(scan.datasource, canonical)
+            )
+        )
+    )
+
+
+def _renders_materialized_canonical(
+    scan: _BridgeScan, canonical: BuildConcept, address: str
+) -> bool:
+    """A datasource-materialized aggregate/window (`customer_order_count` in a
+    summary table) is requested by its `.address` but reaches this scan under
+    its `_virt_agg_*` canonical node; match the canonical too, but only when
+    the scan physically BINDS it as a column. Without the binding guard a fact
+    scan would emit the aggregate via its reverse-lineage edge (order_id ->
+    count) and recompute it wrongly; with it, only the summary table that owns
+    the column emits it. Restricted to AGGREGATE/WINDOW: a plain root concept
+    already matches via `address in bridge_addresses` (its canonical IS its
+    address), and widening this to every derivation re-sources probe/filter
+    members off the wrong scan."""
+    datasource = scan.datasource
+    return (
+        canonical.derivation in (Derivation.AGGREGATE, Derivation.WINDOW)
+        and (
+            canonical.address in scan.bridge_addresses
+            or address in scan.bridge_canonicals
+        )
+        and datasource is not None
+        and (
+            # By canonical: when two requested names share one, the
+            # `canonical_concepts` winner need not be the bound one.
+            _datasource_binds_canonical(datasource, canonical)
+            # ...or it binds a finer rollable aggregate that rolls up to
+            # it, which is how an anonymous alias reaches a summary table.
+            or _datasource_rolls_up_to(
+                datasource,
+                canonical,
+                scan.environment,
+                scan.graph.scope.datasources,
+            )
+        )
+    )
+
+
+def _scan_attaches(scan: _BridgeScan, canonical: BuildConcept, address: str) -> bool:
+    """Whether the scan emits the bridge's `address` (canonically `canonical`)."""
+    datasource, environment = scan.datasource, scan.environment
+    return (
+        (
+            address in scan.bridge_addresses
+            or _renders_derived_key(scan, canonical)
+            or _renders_materialized_canonical(scan, canonical, address)
+        )
+        and _datasource_renders_probe(
+            datasource, address, environment, scan.graph.scope.datasources
+        )
+        and _scan_renders_root(
+            datasource, canonical, scan.bridge_addresses, environment
+        )
+    )
+
+
 def _local_concept_nodes_for_datasource(
     graph: ReferenceGraph,
     ds_node: str,
     bridge_addresses: set[str],
     environment: BuildEnvironment,
 ) -> list[str]:
-    datasource = graph.datasources.get(ds_node)
-    # `canonical_concepts` keeps one concept per canonical address, so a query
-    # alias and an identically-derived named metric (`sum(x) as total` beside a
-    # declared `total_x`) collide there and the winner may not be the address the
-    # request asked for. Match the aggregate arm below on the canonical instead.
-    bridge_canonicals = {
-        concept.canonical_address
-        for address in bridge_addresses
-        if (concept := environment.concepts.get(address)) is not None
-    }
+    scan = _BridgeScan.of(graph, ds_node, bridge_addresses, environment)
     queue: deque[str] = deque([ds_node])
     seen: set[str] = {ds_node}
     concepts: dict[str, str] = {}
@@ -1412,95 +1540,13 @@ def _local_concept_nodes_for_datasource(
                 continue
             address = node_address(neighbor)
             canonical = environment.canonical_concepts.get(address)
-            # A recursive/aggregate merge key (`recursive_parent` merged into a
-            # dimension key) is reachable from this scan only through its
-            # reverse-lineage (the scan provides its recursive INPUTS), but its
-            # value is materialized by `_derived_connector_nodes`, not the scan.
-            # Attach it here only when this datasource genuinely binds it as a
-            # column (the property-side re-import scan keyed on it); otherwise the
-            # bridge would emit it from the input scan and strand the connector.
-            if (
-                canonical is not None
-                and _concept_has_non_basic_merge_origin(canonical, environment)
-                and not (
-                    datasource is not None
-                    and _datasource_can_output(datasource, address)
-                )
-            ):
+            if canonical is None:
                 queue.append(neighbor)
                 continue
-            # Bridge addresses are keyed by `.address`, but a derived concept's
-            # graph node uses its `.canonical_address` (a `_virt_func_*` name),
-            # so a derived merge key (`da <- o.amt+1` merged/joined with
-            # `db <- c.cost+1`) is missed unless we also match the node concept's
-            # `.address`. Restrict that fallback to a BASIC-derived key this
-            # datasource can actually render (every ROOT leaf of its lineage is a
-            # bound column): a scoped-merged key exposes one variant per join side
-            # (INNER links them as pseudonyms; FULL keeps them distinct to
-            # coalesce), and only the side binding the base column may compute the
-            # inline expression; the sibling scan supplies the other variant and
-            # the join relates them. Assigning a scan a variant it cannot render
-            # emits an unbound column (INVALID_REFERENCE); a recursive/complex
-            # merge key must instead come from `_derived_connector_nodes`.
-            renders_derived_key = (
-                canonical is not None
-                and canonical.derivation == Derivation.BASIC
-                and canonical.address in bridge_addresses
-                and (
-                    (
-                        datasource is not None
-                        and _datasource_can_output(datasource, canonical.address)
-                    )
-                    or (
-                        inline_scalar(canonical)
-                        and _datasource_renders_derived(datasource, canonical)
-                    )
-                )
-            )
-            # A datasource-materialized aggregate/window (`customer_order_count`
-            # in a summary table) is requested by its `.address` but reaches this
-            # scan under its `_virt_agg_*` canonical node; match the canonical
-            # too, but only when the scan physically BINDS it as a column. Without
-            # the binding guard a fact scan would emit the aggregate via its
-            # reverse-lineage edge (order_id -> count) and recompute it wrongly;
-            # with it, only the summary table that owns the column emits it.
-            # Restricted to AGGREGATE/WINDOW: a plain root concept already matches
-            # via `address in bridge_addresses` (its canonical IS its address), and
-            # widening this to every derivation re-sources probe/filter members off
-            # the wrong scan.
-            renders_materialized_canonical = (
-                canonical is not None
-                and canonical.derivation in (Derivation.AGGREGATE, Derivation.WINDOW)
-                and (
-                    canonical.address in bridge_addresses
-                    or address in bridge_canonicals
-                )
-                and datasource is not None
-                and (
-                    # By canonical: when two requested names share one, the
-                    # `canonical_concepts` winner need not be the bound one.
-                    _datasource_binds_canonical(datasource, canonical)
-                    # ...or it binds a finer rollable aggregate that rolls up to
-                    # it, which is how an anonymous alias reaches a summary table.
-                    or _datasource_rolls_up_to(
-                        datasource, canonical, environment, graph.scope.datasources
-                    )
-                )
-            )
-            if (
-                canonical is not None
-                and (
-                    address in bridge_addresses
-                    or renders_derived_key
-                    or renders_materialized_canonical
-                )
-                and _datasource_renders_probe(
-                    datasource, address, environment, graph.scope.datasources
-                )
-                and _scan_renders_root(
-                    datasource, canonical, bridge_addresses, environment
-                )
-            ):
+            if _passes_merge_origin(scan, canonical):
+                queue.append(neighbor)
+                continue
+            if _scan_attaches(scan, canonical, address):
                 concepts.setdefault(address, neighbor)
             queue.append(neighbor)
     return sorted(concepts.values())

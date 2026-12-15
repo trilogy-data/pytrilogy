@@ -362,6 +362,237 @@ def _predicate_safe_past_grouping(candidate, cte: CTE | UnionCTE) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class _CandidateReads:
+    """What a pushed candidate reads: its row columns, its existence sets and
+    every concept argument."""
+
+    row: set[str]
+    existence: set[str]
+    all_inputs: set[str]
+
+
+def _candidate_reads(candidate: BuildConceptArgs) -> _CandidateReads:
+    return _CandidateReads(
+        row={x.address for x in candidate.row_arguments},
+        existence={y.address for x in candidate.existence_arguments for y in x},
+        all_inputs={x.address for x in candidate.concept_arguments},
+    )
+
+
+@dataclass(frozen=True)
+class _Promotion:
+    """An existence source the consumer reads that moves onto the parent."""
+
+    address: str
+    source_names: list[str]
+    existence_only: bool
+    sources: list[CTE | UnionCTE]
+    inlined_sources: list[DatasourceCTE]
+
+
+def _union_reachable(union: UnionCTE) -> set[str]:
+    # Each branch's ``source_map`` often carries concepts beyond the
+    # union's ``output_columns`` that the rendered UNION ALL still emits.
+    union_reachable = output_addresses(union)
+    for b in union.internal_ctes:
+        union_reachable |= set(b.source_map.keys())
+    return union_reachable
+
+
+def _union_consumers_carry(
+    union: UnionCTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    inverse_map: dict[str, list[CTE | UnionCTE]],
+) -> bool:
+    children = inverse_map.get(union.name, [])
+    if not children:
+        return False
+    if not all(
+        condition_contains_atom(candidate, child.condition) for child in children
+    ):
+        return False
+    return not any(_consumer_outer_joins_union(child, union) for child in children)
+
+
+def _branch_already_holds(
+    branch: CTE, candidate: BuildConditional | BuildComparison | BuildParenthetical
+) -> bool:
+    if branch.condition is not None and condition_contains_atom(
+        candidate, branch.condition
+    ):
+        return True
+    # A branch whose partial-datasource constraint already implies the
+    # candidate would only carry a tautology.
+    return _branch_constraint_implies(branch, candidate)
+
+
+def _root_base_reads(branch: CTE, row_conditions: set[str]) -> set[str]:
+    """The row columns a root branch's base datasource can filter on: all of
+    them, or none."""
+    if not branch.is_root_datasource:
+        return set()
+    base = branch.source.base_datasource
+    if base is None:
+        return set()
+    extra = {x.address for x in base.output_concepts}
+    return row_conditions if row_conditions.issubset(extra) else set()
+
+
+def _branch_accepts(
+    cte: CTE | UnionCTE,
+    branch: CTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    row_conditions: set[str],
+    existence_extras: set[str],
+) -> bool:
+    if branch.condition is not None and not is_scalar_condition(branch.condition):
+        return False
+    non_materialized = [k for k, v in branch.source_map.items() if v == []]
+    concrete = [x for x in branch.output_columns if x.address in non_materialized]
+    if any(isinstance(x.lineage, BuildWindowItem) for x in concrete):
+        return False
+    if not _predicate_safe_past_grouping(candidate, branch):
+        return False
+    if not _parent_holds_the_same_concepts(candidate, branch):
+        return False
+    join_derived_addrs = {x.address for x in branch.join_derived_concepts}
+    if row_conditions & join_derived_addrs:
+        return False
+    materialized = {k for k, v in branch.source_map.items() if v != []}
+    materialized |= _root_base_reads(branch, row_conditions)
+    if not row_conditions.issubset(materialized):
+        return False
+    for x in existence_extras:
+        if (
+            x not in cte.source_map
+            and x not in cte.existence_source_map
+            and x not in branch.source_map
+            and x not in branch.existence_source_map
+        ):
+            return False
+    return True
+
+
+def _actionable_branches(
+    cte: CTE | UnionCTE,
+    union: UnionCTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    row_conditions: set[str],
+    existence_extras: set[str],
+) -> list[CTE] | None:
+    """The branches the candidate is pushed into, or None when one branch
+    rules the push out."""
+    actionable: list[CTE] = []
+    for branch in union.internal_ctes:
+        assert isinstance(branch, CTE)
+        if _branch_already_holds(branch, candidate):
+            continue
+        if not _branch_accepts(
+            cte, branch, candidate, row_conditions, existence_extras
+        ):
+            return None
+        actionable.append(branch)
+    return actionable
+
+
+def _materialize_root_reads(branch: CTE, row_conditions: set[str]) -> None:
+    if not branch.is_root_datasource:
+        return
+    base = branch.source.base_datasource
+    if base is None:
+        return
+    materialized_now = {k for k, v in branch.source_map.items() if v != []}
+    extra = {x.address for x in base.output_concepts}
+    if row_conditions.issubset(extra):
+        for x in row_conditions:
+            if x not in materialized_now:
+                branch.source_map[x] = [base.name]
+
+
+def _plain_projection_row_scalars(
+    parent_cte: CTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    row_conditions: set[str],
+    materialized: set[str],
+) -> set[str]:
+    # A row scalar the parent computes itself (a BASIC over its own row,
+    # `is_returned <- return_id is not null`) is a column of the row the
+    # WHERE tests; the renderer inlines its expression there as the SELECT
+    # does. Only in a plain projection: a recursive member, group, window,
+    # unnest, subselect or union computes it over rows the WHERE would
+    # change. Aggregates and windows are not row scalars and stay above.
+    if parent_cte.source.source_type in ROW_RESHAPING_SOURCE_TYPES or not (
+        is_scalar_condition(candidate, materialized=materialized)
+    ):
+        return set()
+    return {
+        column.address
+        for column in parent_cte.output_columns
+        if column.address in row_conditions
+        and column.derivation == Derivation.BASIC
+        and column.address not in materialized
+        and not gather_windows(column.lineage, materialized)
+    }
+
+
+def _materialize_root_base(
+    parent_cte: CTE, row_conditions: set[str], materialized: set[str]
+) -> None:
+    """A root datasource can filter on any of its base's output concepts."""
+    if not parent_cte.is_root_datasource:
+        return
+    base = parent_cte.source.base_datasource
+    assert base is not None  # is_root_datasource guarantees this
+    extra_check = {x.address for x in base.output_concepts}
+    if row_conditions.issubset(extra_check):
+        for x in row_conditions:
+            if x not in materialized:
+                materialized.add(x)
+                parent_cte.source_map[x] = [base.name]
+
+
+def _promotion_sources(
+    cte: CTE | UnionCTE, source_names: list[str]
+) -> tuple[list[CTE | UnionCTE], list[DatasourceCTE]]:
+    dep_sources = [
+        parent for parent in cte.dependency_nodes() if parent.name in source_names
+    ]
+    inlined_sources = (
+        [
+            ip
+            for s in source_names
+            if (ip := cte.inlined_parent_for_source(s)) is not None
+        ]
+        if isinstance(cte, CTE)
+        else []
+    )
+    return dep_sources, inlined_sources
+
+
+def _apply_push(
+    parent_cte: CTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    promotions: list[_Promotion],
+    existence_conditions: set[str],
+) -> None:
+    if parent_cte.condition:
+        parent_cte.condition = append_condition(parent_cte.condition, candidate)
+    else:
+        parent_cte.condition = candidate
+    for p in promotions:
+        if p.existence_only:
+            parent_cte.existence_source_map[p.address] = list(p.source_names)
+        else:
+            parent_cte.source_map[p.address] = list(p.source_names)
+            if p.address in existence_conditions:
+                parent_cte.existence_source_map[p.address] = list(p.source_names)
+        for source in p.sources:
+            parent_cte.add_dependency(source)
+        for inlined in p.inlined_sources:
+            parent_cte.add_inlined_datasource(inlined)
+
+
 class PredicatePushdown(OptimizationRule):
     def __init__(self, having_alias: bool = False) -> None:
         super().__init__()
@@ -385,8 +616,8 @@ class PredicatePushdown(OptimizationRule):
         """
         if not isinstance(candidate, BuildConceptArgs):
             return False
-        row_conditions = {x.address for x in candidate.row_arguments}
-        if not row_conditions:
+        reads = _candidate_reads(candidate)
+        if not reads.row:
             return False
         if parent_cte.source.source_type == SourceType.FILTER:
             return False
@@ -394,104 +625,27 @@ class PredicatePushdown(OptimizationRule):
         # branch source_map extras are not safe to filter on.
         if parent_cte.operator != SetOperator.UNION_ALL.value:
             return False
-
-        # Each branch's ``source_map`` often carries concepts beyond the
-        # union's ``output_columns`` that the rendered UNION ALL still emits.
-        union_reachable = output_addresses(parent_cte)
-        for b in parent_cte.internal_ctes:
-            union_reachable |= set(b.source_map.keys())
-        if not row_conditions.issubset(union_reachable):
+        union_reachable = _union_reachable(parent_cte)
+        if not reads.row.issubset(union_reachable):
             return False
-
-        existence_conditions = {
-            y.address for x in candidate.existence_arguments for y in x
-        }
         # Existence concepts produced inside the union itself cannot be
         # referenced as external IN targets from a branch.
-        if existence_conditions and existence_conditions.intersection(union_reachable):
+        if reads.existence and reads.existence.intersection(union_reachable):
             return False
-
-        all_inputs = {x.address for x in candidate.concept_arguments}
-        existence_extras = all_inputs - row_conditions
-
-        children = inverse_map.get(parent_cte.name, [])
-        if not children:
+        existence_extras = reads.all_inputs - reads.row
+        if not _union_consumers_carry(parent_cte, candidate, inverse_map):
             return False
-        if not all(
-            condition_contains_atom(candidate, child.condition) for child in children
-        ):
-            return False
-        if any(_consumer_outer_joins_union(child, parent_cte) for child in children):
-            return False
-
         if not all(isinstance(b, CTE) for b in parent_cte.internal_ctes):
             return False
-
-        actionable: list[CTE] = []
-        for raw_branch in parent_cte.internal_ctes:
-            assert isinstance(raw_branch, CTE)
-            branch = raw_branch
-            if branch.condition is not None and condition_contains_atom(
-                candidate, branch.condition
-            ):
-                continue
-            # A branch whose partial-datasource constraint already implies the
-            # candidate would only carry a tautology.
-            if _branch_constraint_implies(branch, candidate):
-                continue
-            if branch.condition is not None and not is_scalar_condition(
-                branch.condition
-            ):
-                return False
-            non_materialized = [k for k, v in branch.source_map.items() if v == []]
-            concrete = [
-                x for x in branch.output_columns if x.address in non_materialized
-            ]
-            if any(isinstance(x.lineage, BuildWindowItem) for x in concrete):
-                return False
-            if not _predicate_safe_past_grouping(candidate, branch):
-                return False
-            if not _parent_holds_the_same_concepts(candidate, branch):
-                return False
-            join_derived_addrs = {x.address for x in branch.join_derived_concepts}
-            if row_conditions & join_derived_addrs:
-                return False
-            materialized = {k for k, v in branch.source_map.items() if v != []}
-            if branch.is_root_datasource:
-                base = branch.source.base_datasource
-                if base is not None:
-                    extra = {x.address for x in base.output_concepts}
-                    if row_conditions.issubset(extra):
-                        materialized |= row_conditions
-            if not row_conditions.issubset(materialized):
-                return False
-            if existence_extras:
-                for x in existence_extras:
-                    if (
-                        x not in cte.source_map
-                        and x not in cte.existence_source_map
-                        and x not in branch.source_map
-                        and x not in branch.existence_source_map
-                    ):
-                        return False
-            actionable.append(branch)
-
+        actionable = _actionable_branches(
+            cte, parent_cte, candidate, reads.row, existence_extras
+        )
         if not actionable:
             return False
 
         union_dependencies_changed = False
         for branch in actionable:
-            if branch.is_root_datasource:
-                base = branch.source.base_datasource
-                if base is not None:
-                    materialized_now = {
-                        k for k, v in branch.source_map.items() if v != []
-                    }
-                    extra = {x.address for x in base.output_concepts}
-                    if row_conditions.issubset(extra):
-                        for x in row_conditions:
-                            if x not in materialized_now:
-                                branch.source_map[x] = [base.name]
+            _materialize_root_reads(branch, reads.row)
             branch.condition = append_condition(branch.condition, candidate)
             if propagate_existence_sources(branch, cte, existence_extras):
                 union_dependencies_changed = True
@@ -600,11 +754,33 @@ class PredicatePushdown(OptimizationRule):
             return pruned or pushed
         if not isinstance(parent_cte, CTE):
             return False
-        row_conditions = {x.address for x in candidate.row_arguments}
-        existence_conditions = {
-            y.address for x in candidate.existence_arguments for y in x
-        }
-        all_inputs = {x.address for x in candidate.concept_arguments}
+        reads = _candidate_reads(candidate)
+        if not self._parent_admits(cte, parent_cte, candidate, inverse_map):
+            return False
+        materialized = self._parent_filterable(parent_cte, candidate, reads)
+        if materialized is None:
+            return False
+        if reads.row.issubset(materialized):
+            children = inverse_map.get(parent_cte.name, [])
+            if all(
+                condition_contains_atom(candidate, child.condition)
+                for child in children
+            ) and not _passes_padding_a_child_adds(candidate, parent_cte, children):
+                return self._push_into_parent(
+                    cte, parent_cte, candidate, reads, children
+                )
+        self.debug(
+            f"conditions {reads.row} not subset of parent {parent_cte.name} parent has {materialized} "
+        )
+        return False
+
+    def _parent_admits(
+        self,
+        cte: CTE | UnionCTE,
+        parent_cte: CTE,
+        candidate: BuildConditional | BuildComparison | BuildParenthetical,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
         if condition_contains_atom(candidate, parent_cte.condition):
             return False
         if not _predicate_safe_past_windows(candidate, parent_cte):
@@ -633,173 +809,127 @@ class PredicatePushdown(OptimizationRule):
                 "child re-aggregates under the same address; not pushing"
             )
             return False
+        return True
+
+    def _parent_filterable(
+        self,
+        parent_cte: CTE,
+        candidate: BuildConditional | BuildComparison | BuildParenthetical,
+        reads: _CandidateReads,
+    ) -> set[str] | None:
+        """The columns the parent's WHERE can test, or None when it cannot
+        take the candidate at all. A root datasource gains its base's."""
         materialized = _rendered_source_columns(parent_cte)
 
-        if not row_conditions or not materialized:
-            return False
-        # A row scalar the parent computes itself (a BASIC over its own row,
-        # `is_returned <- return_id is not null`) is a column of the row the
-        # WHERE tests; the renderer inlines its expression there as the SELECT
-        # does. Only in a plain projection: a recursive member, group, window,
-        # unnest, subselect or union computes it over rows the WHERE would
-        # change. Aggregates and windows are not row scalars and stay above.
-        if parent_cte.source.source_type not in ROW_RESHAPING_SOURCE_TYPES and (
-            is_scalar_condition(candidate, materialized=materialized)
-        ):
-            materialized |= {
-                column.address
-                for column in parent_cte.output_columns
-                if column.address in row_conditions
-                and column.derivation == Derivation.BASIC
-                and column.address not in materialized
-                and not gather_windows(column.lineage, materialized)
-            }
+        if not reads.row or not materialized:
+            return None
+        materialized |= _plain_projection_row_scalars(
+            parent_cte, candidate, reads.row, materialized
+        )
         outputs = output_addresses(parent_cte)
         # An existence concept the parent itself produces cannot be its own
         # external IN target.
-        if existence_conditions and existence_conditions.intersection(outputs):
-            return False
-        if existence_conditions:
+        if reads.existence and reads.existence.intersection(outputs):
+            return None
+        if reads.existence:
             self.log(
                 f"Not pushing up existence {candidate} to {parent_cte.name} as it is a filter node"
             )
             if parent_cte.source.source_type == SourceType.FILTER:
-                return False
-        # A root datasource can filter on any of its base's output concepts.
-        if parent_cte.is_root_datasource:
-            base = parent_cte.source.base_datasource
-            assert base is not None  # is_root_datasource guarantees this
-            extra_check = {x.address for x in base.output_concepts}
-            if row_conditions.issubset(extra_check):
-                for x in row_conditions:
-                    if x not in materialized:
-                        materialized.add(x)
-                        parent_cte.source_map[x] = [base.name]
-        if row_conditions.issubset(materialized):
-            children = inverse_map.get(parent_cte.name, [])
-            if all(
-                condition_contains_atom(candidate, child.condition)
-                for child in children
-            ) and not _passes_padding_a_child_adds(candidate, parent_cte, children):
-                # Existence sources to promote onto the parent, computed before
-                # any mutation so the cycle guard can veto the whole push. The
-                # consumer may source an existence concept from a dependency
-                # CTE or from an already-inlined datasource; both propagate so
-                # the pushed subselect renders against a real source. A feeder
-                # listed in both of the consumer's maps promotes into both: the
-                # renderer's WHERE/QUALIFY split reads ``source_map`` while the
-                # sibling-feeder chaining guard in ``optimize`` reads only
-                # ``existence_source_map``.
-                promotions: list[
-                    tuple[
-                        str, list[str], bool, list[CTE | UnionCTE], list[DatasourceCTE]
-                    ]
-                ] = []
-                for x in all_inputs.difference(row_conditions):
-                    if _feeds_another_set(x, cte.existence_source_map, parent_cte):
-                        self.log(
-                            f"Not pushing {candidate} into {parent_cte.name}: "
-                            f"it reads set {x} off another feeder"
-                        )
-                        return False
-                    if (
-                        x in parent_cte.source_map
-                        or x in parent_cte.existence_source_map
-                    ):
-                        continue
-                    # an empty source is a column `cte` computes, not a feeder
-                    existence_only = not cte.source_map.get(x)
-                    if existence_only and x not in cte.existence_source_map:
-                        continue
-                    source_names = (
-                        cte.existence_source_map[x]
-                        if existence_only
-                        else cte.source_map[x]
-                    )
-                    dep_sources = [
-                        parent
-                        for parent in cte.dependency_nodes()
-                        if parent.name in source_names
-                    ]
-                    inlined_sources = (
-                        [
-                            ip
-                            for s in source_names
-                            if (ip := cte.inlined_parent_for_source(s)) is not None
-                        ]
-                        if isinstance(cte, CTE)
-                        else []
-                    )
-                    resolved = {p.name for p in dep_sources} | {
-                        ip.datasource.safe_identifier for ip in inlined_sources
-                    }
-                    # A source name backed by neither a dependency CTE nor an
-                    # inlined datasource would render as a phantom table.
-                    if any(s not in resolved for s in source_names):
-                        self.log(
-                            f"Not pushing {candidate} into {parent_cte.name}: "
-                            f"existence source {x} ({source_names}) is not resolvable"
-                        )
-                        return False
-                    promotions.append(
-                        (x, source_names, existence_only, dep_sources, inlined_sources)
-                    )
-                if any(
-                    _promotion_would_cycle(parent_cte, srcs)
-                    for _, _, _, srcs, _ in promotions
-                ):
-                    self.log(
-                        f"Not pushing {candidate} into {parent_cte.name}: existence "
-                        "source already depends on it (would create a CTE cycle)"
-                    )
-                    return False
-                self.log(
-                    f"All concepts [{row_conditions}] and existence conditions [{existence_conditions}] not block pushup of [{outputs}]found on {parent_cte.name} with existing {parent_cte.condition} and all it's {len(children)} children include same filter; pushing up {candidate}"
-                )
-                # parent-relative, as for the candidate: an atom pushed here
-                # earlier over a column the parent materializes is a WHERE
-                if parent_cte.condition and not is_scalar_condition(
-                    parent_cte.condition,
-                    materialized=_parent_materialized_addrs(parent_cte),
-                ):
-                    self.log("Parent condition is not scalar, not safe to push up")
-                    return False
-                # the fixpoint contract (atom_contract): never add what a
-                # remover drops, or the two undo each other every pass
-                if remover := removable(parent_cte, candidate):
-                    self.debug(
-                        f"Not pushing {candidate} into {parent_cte.name}: "
-                        f"{remover} would drop it"
-                    )
-                    return False
-                if parent_cte.condition:
-                    parent_cte.condition = append_condition(
-                        parent_cte.condition, candidate
-                    )
-                else:
-                    parent_cte.condition = candidate
-                for (
-                    x,
-                    source_names,
-                    existence_only,
-                    sources,
-                    inlined_sources,
-                ) in promotions:
-                    if existence_only:
-                        parent_cte.existence_source_map[x] = list(source_names)
-                    else:
-                        parent_cte.source_map[x] = list(source_names)
-                        if x in existence_conditions:
-                            parent_cte.existence_source_map[x] = list(source_names)
-                    for source in sources:
-                        parent_cte.add_dependency(source)
-                    for inlined in inlined_sources:
-                        parent_cte.add_inlined_datasource(inlined)
-                return True
-        self.debug(
-            f"conditions {row_conditions} not subset of parent {parent_cte.name} parent has {materialized} "
+                return None
+        _materialize_root_base(parent_cte, reads.row, materialized)
+        return materialized
+
+    def _push_into_parent(
+        self,
+        cte: CTE | UnionCTE,
+        parent_cte: CTE,
+        candidate: BuildConditional | BuildComparison | BuildParenthetical,
+        reads: _CandidateReads,
+        children: list[CTE | UnionCTE],
+    ) -> bool:
+        promotions = self._existence_promotions(cte, parent_cte, candidate, reads)
+        if promotions is None:
+            return False
+        if any(_promotion_would_cycle(parent_cte, p.sources) for p in promotions):
+            self.log(
+                f"Not pushing {candidate} into {parent_cte.name}: existence "
+                "source already depends on it (would create a CTE cycle)"
+            )
+            return False
+        self.log(
+            f"All concepts [{reads.row}] and existence conditions [{reads.existence}] not block pushup of [{output_addresses(parent_cte)}]found on {parent_cte.name} with existing {parent_cte.condition} and all it's {len(children)} children include same filter; pushing up {candidate}"
         )
-        return False
+        # parent-relative, as for the candidate: an atom pushed here
+        # earlier over a column the parent materializes is a WHERE
+        if parent_cte.condition and not is_scalar_condition(
+            parent_cte.condition,
+            materialized=_parent_materialized_addrs(parent_cte),
+        ):
+            self.log("Parent condition is not scalar, not safe to push up")
+            return False
+        # the fixpoint contract (atom_contract): never add what a
+        # remover drops, or the two undo each other every pass
+        if remover := removable(parent_cte, candidate):
+            self.debug(
+                f"Not pushing {candidate} into {parent_cte.name}: "
+                f"{remover} would drop it"
+            )
+            return False
+        _apply_push(parent_cte, candidate, promotions, reads.existence)
+        return True
+
+    def _existence_promotions(
+        self,
+        cte: CTE | UnionCTE,
+        parent_cte: CTE,
+        candidate: BuildConditional | BuildComparison | BuildParenthetical,
+        reads: _CandidateReads,
+    ) -> list[_Promotion] | None:
+        """Existence sources to promote onto the parent, computed before any
+        mutation so the cycle guard can veto the whole push."""
+        # The consumer may source an existence concept from a dependency
+        # CTE or from an already-inlined datasource; both propagate so
+        # the pushed subselect renders against a real source. A feeder
+        # listed in both of the consumer's maps promotes into both: the
+        # renderer's WHERE/QUALIFY split reads ``source_map`` while the
+        # sibling-feeder chaining guard in ``optimize`` reads only
+        # ``existence_source_map``.
+        promotions: list[_Promotion] = []
+        for x in reads.all_inputs.difference(reads.row):
+            if _feeds_another_set(x, cte.existence_source_map, parent_cte):
+                self.log(
+                    f"Not pushing {candidate} into {parent_cte.name}: "
+                    f"it reads set {x} off another feeder"
+                )
+                return None
+            if x in parent_cte.source_map or x in parent_cte.existence_source_map:
+                continue
+            # an empty source is a column `cte` computes, not a feeder
+            existence_only = not cte.source_map.get(x)
+            if existence_only and x not in cte.existence_source_map:
+                continue
+            source_names = (
+                cte.existence_source_map[x] if existence_only else cte.source_map[x]
+            )
+            dep_sources, inlined_sources = _promotion_sources(cte, source_names)
+            resolved = {p.name for p in dep_sources} | {
+                ip.datasource.safe_identifier for ip in inlined_sources
+            }
+            # A source name backed by neither a dependency CTE nor an
+            # inlined datasource would render as a phantom table.
+            if any(s not in resolved for s in source_names):
+                self.log(
+                    f"Not pushing {candidate} into {parent_cte.name}: "
+                    f"existence source {x} ({source_names}) is not resolvable"
+                )
+                return None
+            promotions.append(
+                _Promotion(
+                    x, source_names, existence_only, dep_sources, inlined_sources
+                )
+            )
+        return promotions
 
     def _push_having_into_group_parent(
         self,
@@ -894,8 +1024,6 @@ class PredicatePushdown(OptimizationRule):
         # TODO - pushdown through unions
         if isinstance(cte, (UnionCTE, RecursiveCTE)):
             return False, None
-        optimized = False
-
         parents = cte.dependency_nodes()
         if not parents:
             self.debug(f"No parent CTEs for {cte.name}")
@@ -919,69 +1047,100 @@ class PredicatePushdown(OptimizationRule):
         self.debug(
             f"Have {len(candidates)} candidates to try to push down from parent {type(cte.condition)}"
         )
-        # CTEs feeding this consumer's existence subselects. Sibling membership
-        # atoms of one AND-group are mutually redundant inside each other's
-        # feeder sets (the final AND already intersects them), and each push
-        # would promote the other feeder as a dependency, chaining feeder k
-        # over feeders 1..k-1: O(N^2) SQL and a join fan-out blow-up in the
-        # executing engine.
-        existence_feeders: set[str] = set()
-        for sources in cte.existence_source_map.values():
-            existence_feeders.update(sources)
+        existence_feeders = _existence_feeders(cte)
         optimized = False
         for candidate in candidates:
-            if _reads_rollup(candidate, cte):
-                self.debug(
-                    f"Not pushing {candidate} from {cte.name}: it reads a value "
-                    "the CTE rolls up"
-                )
-                continue
-            candidate_has_existence = isinstance(candidate, BuildConceptArgs) and any(
-                arg for group in candidate.existence_arguments for arg in group
+            pushed = self._push_candidate(
+                cte, candidate, parents, existence_feeders, inverse_map
             )
-            # Scalarity is parent-relative: a predicate on an aggregate-lineage
-            # concept is scalar inside a parent that materializes that concept
-            # as a plain output column. Pushing it there prunes rows earlier.
-            for parent_cte in parents:
-                if candidate_has_existence and parent_cte.name in existence_feeders:
-                    self.debug(
-                        f"Not pushing existence predicate {candidate} into "
-                        f"{parent_cte.name}: sibling existence feeder of {cte.name}"
-                    )
-                    continue
-                parent_materialized = _parent_materialized_addrs(parent_cte)
-                if is_scalar_condition(candidate, materialized=parent_materialized):
-                    local_pushdown = self._check_parent(
-                        cte=cte,
-                        parent_cte=parent_cte,
-                        candidate=candidate,
-                        inverse_map=inverse_map,
-                    )
-                    optimized = optimized or local_pushdown
-                    if local_pushdown:
-                        self.complete[parent_cte.name] = False
-                    self.debug(
-                        f"Pushed down {candidate} from {cte.name} to {parent_cte.name}"
-                    )
-                elif self.having_alias:
-                    # Non-scalar even for this parent; only a group parent can
-                    # carry it as HAVING.
-                    local = self._push_having_into_group_parent(
-                        parent_cte=parent_cte,
-                        candidate=candidate,
-                        inverse_map=inverse_map,
-                    )
-                    optimized = optimized or local
-                    if local:
-                        self.complete[parent_cte.name] = False
-                else:
-                    self.debug(
-                        f"Skipping non-scalar {candidate} into {parent_cte.name}; "
-                        "dialect has no HAVING-by-alias support"
-                    )
+            optimized = optimized or pushed
 
         self.complete[cte.name] = True
         return optimized, None
+
+    def _push_candidate(
+        self,
+        cte: CTE,
+        candidate,
+        parents: list[CTE | UnionCTE],
+        existence_feeders: set[str],
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
+        if _reads_rollup(candidate, cte):
+            self.debug(
+                f"Not pushing {candidate} from {cte.name}: it reads a value "
+                "the CTE rolls up"
+            )
+            return False
+        candidate_has_existence = _has_existence(candidate)
+        optimized = False
+        for parent_cte in parents:
+            if candidate_has_existence and parent_cte.name in existence_feeders:
+                self.debug(
+                    f"Not pushing existence predicate {candidate} into "
+                    f"{parent_cte.name}: sibling existence feeder of {cte.name}"
+                )
+                continue
+            pushed = self._route_to_parent(cte, parent_cte, candidate, inverse_map)
+            optimized = optimized or pushed
+        return optimized
+
+    def _route_to_parent(
+        self,
+        cte: CTE,
+        parent_cte: CTE | UnionCTE,
+        candidate,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
+        # Scalarity is parent-relative: a predicate on an aggregate-lineage
+        # concept is scalar inside a parent that materializes that concept
+        # as a plain output column. Pushing it there prunes rows earlier.
+        parent_materialized = _parent_materialized_addrs(parent_cte)
+        if is_scalar_condition(candidate, materialized=parent_materialized):
+            pushed = self._check_parent(
+                cte=cte,
+                parent_cte=parent_cte,
+                candidate=candidate,
+                inverse_map=inverse_map,
+            )
+            if pushed:
+                self.complete[parent_cte.name] = False
+            self.debug(f"Pushed down {candidate} from {cte.name} to {parent_cte.name}")
+            return pushed
+        if self.having_alias:
+            # Non-scalar even for this parent; only a group parent can
+            # carry it as HAVING.
+            pushed = self._push_having_into_group_parent(
+                parent_cte=parent_cte,
+                candidate=candidate,
+                inverse_map=inverse_map,
+            )
+            if pushed:
+                self.complete[parent_cte.name] = False
+            return pushed
+        self.debug(
+            f"Skipping non-scalar {candidate} into {parent_cte.name}; "
+            "dialect has no HAVING-by-alias support"
+        )
+        return False
+
+
+def _existence_feeders(cte: CTE) -> set[str]:
+    """CTEs feeding this consumer's existence subselects. Sibling membership
+    atoms of one AND-group are mutually redundant inside each other's feeder
+    sets (the final AND already intersects them), and each push would promote
+    the other feeder as a dependency, chaining feeder k over feeders 1..k-1:
+    O(N^2) SQL and a join fan-out blow-up in the executing engine."""
+    feeders: set[str] = set()
+    for sources in cte.existence_source_map.values():
+        feeders.update(sources)
+    return feeders
+
+
+def _has_existence(candidate) -> bool:
+    return isinstance(candidate, BuildConceptArgs) and any(
+        arg for group in candidate.existence_arguments for arg in group
+    )
 
 
 def _atom_sourced_only_from_parents(atom, cte: CTE) -> bool:

@@ -692,6 +692,90 @@ def _paired_key_reads(
     return {a for a in (key_proofs & same) - partial if key_sources.get(a) in readers}
 
 
+@dataclass(frozen=True)
+class _ProofHarvest:
+    """What a merge proves of the rows its FULL joins must keep."""
+
+    proofs: set[str]
+    side_proofs: set[str]
+    or_groups: list[list[set[str]]]
+    key_proofs: set[str]
+    key_sources: Mapping[str, str]
+    coalescing_keys: frozenset[str] | set[str]
+
+
+@dataclass(frozen=True)
+class _OuterSide:
+    """One side of a FULL join: its own sources (the right, or the sources the
+    ON clause reads on the left), every source its padded row is NULL on, its
+    join keys, its addresses and those only it holds among the merge's
+    datasets."""
+
+    sources: list[GrainSource]
+    streamed: list[GrainSource]
+    keys: set[str]
+    addresses: set[str]
+    exclusive: set[str]
+
+
+def _outer_side(
+    sources: list[GrainSource],
+    streamed: list[GrainSource],
+    keys: set[str],
+    addresses: set[str],
+    final_datasets: Sequence[GrainSource],
+) -> _OuterSide:
+    return _OuterSide(
+        sources,
+        streamed,
+        keys,
+        addresses,
+        _exclusive_addresses(streamed, final_datasets),
+    )
+
+
+def _side_present(
+    side: _OuterSide,
+    other: _OuterSide,
+    harvest: _ProofHarvest,
+    join: SourceJoin,
+    left_sources: list[GrainSource],
+    final_datasets: Sequence[GrainSource],
+) -> bool:
+    """Whether the harvest forces `side` present on every surviving row."""
+    h = harvest
+    only = (side.addresses - other.addresses) - _unprovable_addresses(side.sources)
+    # a `union` key renders as the coalesce: no side holds it alone
+    held = side.exclusive - _coalesced_beside(
+        side.exclusive, h.coalescing_keys, other.exclusive
+    )
+    keyed = h.proofs | _paired_key_reads(
+        join, side.streamed, left_sources, h.key_proofs, h.key_sources
+    )
+    partial = _partial_keys(side.sources, side.keys)
+    return (
+        _side_forced(
+            keyed, [], only, side.keys, partial | (side.keys & h.coalescing_keys)
+        )
+        or _side_forced(
+            h.side_proofs | h.proofs,
+            h.or_groups,
+            held,
+            set(),
+            _unprovable_addresses(side.streamed),
+        )
+        or _side_forced(
+            h.side_proofs, h.or_groups, held, set(), _opaque_addresses(side.streamed)
+        )
+        or _key_tuple_forced(
+            h.side_proofs,
+            side.keys,
+            partial | _coalesced_beside(side.keys, h.coalescing_keys, other.exclusive),
+        )
+        or _keys_force(h.key_proofs, join, side.streamed, final_datasets, h.key_sources)
+    )
+
+
 def downgrade_join_for_proofs(
     join: SourceJoin | UnnestJoin,
     proofs: set[str],
@@ -721,95 +805,39 @@ def downgrade_join_for_proofs(
     coalesce masks its padded NULL."""
     if not isinstance(join, Join):
         return
-    side_proofs = side_proofs or set()
-    or_groups = or_groups or []
-    key_proofs = key_proofs or set()
-    key_sources = key_sources or {}
+    harvest = _ProofHarvest(
+        proofs,
+        side_proofs or set(),
+        or_groups or [],
+        key_proofs or set(),
+        key_sources or {},
+        coalescing_keys,
+    )
     if join.join_type not in OUTER_JOIN_TYPES or not (
-        proofs or side_proofs or or_groups or key_proofs
+        proofs or harvest.side_proofs or harvest.or_groups or harvest.key_proofs
     ):
         return
     left_keys, right_keys = _join_key_addresses(join)
-    left_all = _left_join_addresses(join, final_datasets)
-    right_all = _datasource_addresses(join.right)
     left_sources = _left_join_sources(join, final_datasets)
-    left_unprovable = _unprovable_addresses(left_sources)
-    right_unprovable = _unprovable_addresses([join.right])
-    left_only = (left_all - right_all) - left_unprovable
-    right_only = (right_all - left_all) - right_unprovable
-    streamed = _stream_sources(join, final_datasets, stream)
-    left_exclusive = _exclusive_addresses(streamed, final_datasets)
-    right_exclusive = _exclusive_addresses([join.right], final_datasets)
-    # a `union` key renders as the coalesce: no side holds it alone
-    left_held = left_exclusive - _coalesced_beside(
-        left_exclusive, coalescing_keys, right_exclusive
+    left = _outer_side(
+        left_sources,
+        _stream_sources(join, final_datasets, stream),
+        left_keys,
+        _left_join_addresses(join, final_datasets),
+        final_datasets,
     )
-    right_held = right_exclusive - _coalesced_beside(
-        right_exclusive, coalescing_keys, left_exclusive
+    right = _outer_side(
+        [join.right],
+        [join.right],
+        right_keys,
+        _datasource_addresses(join.right),
+        final_datasets,
     )
-    left_keyed = proofs | _paired_key_reads(
-        join, streamed, left_sources, key_proofs, key_sources
+    left_forced = _side_present(
+        left, right, harvest, join, left_sources, final_datasets
     )
-    right_keyed = proofs | _paired_key_reads(
-        join, [join.right], left_sources, key_proofs, key_sources
-    )
-    left_partial = _partial_keys(left_sources, left_keys) | (
-        left_keys & coalescing_keys
-    )
-    right_partial = _partial_keys([join.right], right_keys) | (
-        right_keys & coalescing_keys
-    )
-    left_forced = (
-        _side_forced(
-            left_keyed,
-            [],
-            left_only,
-            left_keys,
-            left_partial,
-        )
-        or _side_forced(
-            side_proofs | proofs,
-            or_groups,
-            left_held,
-            set(),
-            _unprovable_addresses(streamed),
-        )
-        or _side_forced(
-            side_proofs, or_groups, left_held, set(), _opaque_addresses(streamed)
-        )
-        or _key_tuple_forced(
-            side_proofs,
-            left_keys,
-            _partial_keys(left_sources, left_keys)
-            | _coalesced_beside(left_keys, coalescing_keys, right_exclusive),
-        )
-        or _keys_force(key_proofs, join, streamed, final_datasets, key_sources)
-    )
-    right_forced = (
-        _side_forced(
-            right_keyed,
-            [],
-            right_only,
-            right_keys,
-            right_partial,
-        )
-        or _side_forced(
-            side_proofs | proofs, or_groups, right_held, set(), right_unprovable
-        )
-        or _side_forced(
-            side_proofs,
-            or_groups,
-            right_held,
-            set(),
-            _opaque_addresses([join.right]),
-        )
-        or _key_tuple_forced(
-            side_proofs,
-            right_keys,
-            _partial_keys([join.right], right_keys)
-            | _coalesced_beside(right_keys, coalescing_keys, left_exclusive),
-        )
-        or _keys_force(key_proofs, join, [join.right], final_datasets, key_sources)
+    right_forced = _side_present(
+        right, left, harvest, join, left_sources, final_datasets
     )
     join.join_type = unpadded_join_type(join.join_type, left_forced, right_forced)
 

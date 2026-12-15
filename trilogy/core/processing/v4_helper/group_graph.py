@@ -2858,6 +2858,64 @@ def build_group_graph(
     most derivations group by equality on `(depth_label, grain)`; ROOT
     collapses to one bucket; BASIC merges by grain subset/equality.
     """
+    condition_arg_addresses = _mark_condition_args(
+        concept_graph, concept_attrs, conditions
+    )
+    stmt = _GroupGraphInputs(
+        concept_graph,
+        concept_edges,
+        concept_attrs,
+        conditions,
+        mandatory_list,
+        environment,
+        datasources,
+        staged_conditions,
+        keyspace,
+        statement_demand(
+            concept_graph, concept_edges, concept_attrs, mandatory_list, environment
+        ),
+        condition_arg_addresses,
+    )
+    built = _materialized_groups(stmt)
+    sets = _elect_and_apply_reads(stmt, built)
+    condition_group_ids = _placed_conditions(stmt, built, sets)
+    _settle_contracts(stmt, built, sets, condition_group_ids)
+    return built.graph, built.edges, built.attrs
+
+
+@dataclass(frozen=True)
+class _GroupGraphInputs:
+    """The statement every group-graph step reads."""
+
+    concept_graph: nx.DiGraph
+    concept_edges: EdgeMap
+    concept_attrs: dict[str, ConceptAttrs]
+    conditions: list[BuildWhereClause]
+    mandatory_list: list[BuildConcept]
+    environment: BuildEnvironment
+    datasources: Sequence[BuildDatasource]
+    staged_conditions: list[BuildWhereClause] | None
+    keyspace: Keyspace
+    demand: Demand
+    condition_arg_addresses: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _BuiltGroups:
+    """The group graph the later steps rewrite in place."""
+
+    graph: nx.DiGraph
+    edges: EdgeMap
+    attrs: dict[str, GroupAttrs]
+    buckets: dict[str, GroupBucket]
+
+
+def _mark_condition_args(
+    concept_graph: nx.DiGraph,
+    concept_attrs: dict[str, ConceptAttrs],
+    conditions: list[BuildWhereClause],
+) -> frozenset[str]:
+    """Flag the WHERE's row args and aggregate gate keys; return the row args."""
     # Roots reconverge into one row stream not only at the SELECT projection but
     # also at the WHERE: a filter row-arg is a join target the same way an
     # output is. Folding the condition row-args into the convergence set lets
@@ -2882,65 +2940,87 @@ def build_group_graph(
             concept_attrs[node].where_row_arg = True
         if concept_attrs[node].address in gate_key_addresses:
             concept_attrs[node].where_gate_key = True
-    demand = statement_demand(
-        concept_graph, concept_edges, concept_attrs, mandatory_list, environment
-    )
+    return condition_arg_addresses
+
+
+def _assigned_buckets(
+    stmt: _GroupGraphInputs,
+) -> tuple[dict[str, str], dict[str, GroupBucket], RootPartition]:
+    """Bucket the concepts, partition the root demand and split carried-only
+    row streams."""
     primary_group, buckets = _assign_groups(
-        concept_graph,
-        concept_edges,
-        concept_attrs,
-        demand.output_addresses | condition_arg_addresses,
+        stmt.concept_graph,
+        stmt.concept_edges,
+        stmt.concept_attrs,
+        stmt.demand.output_addresses | stmt.condition_arg_addresses,
     )
     _fold_rollup_key_dims(
-        concept_graph, concept_edges, concept_attrs, primary_group, buckets
+        stmt.concept_graph,
+        stmt.concept_edges,
+        stmt.concept_attrs,
+        primary_group,
+        buckets,
     )
     trace_buckets("buckets assigned", buckets, primary_group)
     partition = partition_root_demand(
         buckets,
         primary_group,
-        concept_graph,
-        concept_edges,
-        concept_attrs,
-        conditions,
-        mandatory_list,
-        environment,
-        datasources,
-        keyspace,
-        demand.rollup_padded,
+        stmt.concept_graph,
+        stmt.concept_edges,
+        stmt.concept_attrs,
+        stmt.conditions,
+        stmt.mandatory_list,
+        stmt.environment,
+        stmt.datasources,
+        stmt.keyspace,
+        stmt.demand.rollup_padded,
     )
     split_carried_only_row_streams(
-        buckets, primary_group, partition.domains, keyspace, environment
+        buckets, primary_group, partition.domains, stmt.keyspace, stmt.environment
     )
     trace_buckets("carried-only row streams split", buckets, primary_group)
+    return primary_group, buckets, partition
+
+
+def _materialized_groups(stmt: _GroupGraphInputs) -> _BuiltGroups:
+    """The buckets as a group graph with its FINAL sink and hosted joined rows."""
+    primary_group, buckets, partition = _assigned_buckets(stmt)
     group_graph, attrs, group_edges = _materialize_group_graph(
-        concept_edges,
-        concept_attrs,
+        stmt.concept_edges,
+        stmt.concept_attrs,
         primary_group,
         buckets,
         partition,
     )
     feed_region_domains_to_present_scalars(
-        group_graph, group_edges, attrs, keyspace, environment
+        group_graph, group_edges, attrs, stmt.keyspace, stmt.environment
     )
     trace_group_graph("group graph materialized", group_graph, group_edges, attrs)
     # FINAL must exist before injection so a cross-arm post-merge filter can
     # land on it (no pre-final group can host one); `_color_phases` then colors
     # its merge edges along with the rest.
-    _add_final_node(group_graph, group_edges, attrs, buckets, mandatory_list)
+    _add_final_node(group_graph, group_edges, attrs, buckets, stmt.mandatory_list)
     trace_group_graph("FINAL added", group_graph, group_edges, attrs)
     if host_joined_rows(
-        group_graph, group_edges, attrs, buckets, conditions, environment
+        group_graph, group_edges, attrs, buckets, stmt.conditions, stmt.environment
     ):
         trace_group_graph("joined rows hosted", group_graph, group_edges, attrs)
-    sets = _concept_sets(group_graph, group_edges, attrs, buckets, demand)
-    folds = _elect_folds(group_graph, group_edges, attrs, sets, concept_attrs)
-    grouping = _elect_grouping_providers(group_graph, attrs, sets, environment, folds)
-    placed = _place_projections(group_graph, group_edges, attrs, buckets, grouping)
+    return _BuiltGroups(group_graph, group_edges, attrs, buckets)
+
+
+def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> ConceptSets:
+    """State the concept sets, elect folds, grouping providers and projections,
+    then apply them; return the stated sets."""
+    graph, edges, attrs, buckets = built.graph, built.edges, built.attrs, built.buckets
+    sets = _concept_sets(graph, edges, attrs, buckets, stmt.demand)
+    folds = _elect_folds(graph, edges, attrs, sets, stmt.concept_attrs)
+    grouping = _elect_grouping_providers(graph, attrs, sets, stmt.environment, folds)
+    placed = _place_projections(graph, edges, attrs, buckets, grouping)
     trace_group_graph(
         "concept sets stated, window folds and grouping providers elected,"
         " projections placed",
-        group_graph,
-        group_edges,
+        graph,
+        edges,
         attrs,
         {
             "concept sets": sets,
@@ -2949,68 +3029,85 @@ def build_group_graph(
             "projections placed": placed,
         },
     )
-    _fold_groups(group_graph, group_edges, attrs, buckets, folds)
+    _fold_groups(graph, edges, attrs, buckets, folds)
     if folds:
-        trace_group_graph("window folds absorbed", group_graph, group_edges, attrs)
+        trace_group_graph("window folds absorbed", graph, edges, attrs)
     _apply_reads(
-        group_graph,
-        group_edges,
+        graph,
+        edges,
         attrs,
         sets,
         buckets,
-        concept_attrs,
-        environment,
+        stmt.concept_attrs,
+        stmt.environment,
         placed,
     )
-    trace_group_graph("sources regrafted", group_graph, group_edges, attrs)
+    trace_group_graph("sources regrafted", graph, edges, attrs)
+    return sets
+
+
+def _placed_conditions(
+    stmt: _GroupGraphInputs, built: _BuiltGroups, sets: ConceptSets
+) -> set[str]:
+    """Inject the WHERE and the raw filters pushed to d1 roots; return the
+    condition groups."""
     condition_group_ids = _inject_conditions(
-        group_graph,
-        group_edges,
-        attrs,
-        buckets,
+        built.graph,
+        built.edges,
+        built.attrs,
+        built.buckets,
         sets,
-        conditions,
-        demand,
-        staged_conditions,
-        keyspace,
+        stmt.conditions,
+        stmt.demand,
+        stmt.staged_conditions,
+        stmt.keyspace,
     )
     condition_group_ids |= _propagate_raw_filters_to_d1_roots(
-        group_graph,
-        group_edges,
-        attrs,
-        concept_graph,
-        concept_edges,
-        concept_attrs,
-        [_scan_columns(ds, environment) for ds in datasources],
+        built.graph,
+        built.edges,
+        built.attrs,
+        stmt.concept_graph,
+        stmt.concept_edges,
+        stmt.concept_attrs,
+        [_scan_columns(ds, stmt.environment) for ds in stmt.datasources],
     )
     trace_group_graph(
         "conditions injected",
-        group_graph,
-        group_edges,
-        attrs,
+        built.graph,
+        built.edges,
+        built.attrs,
         {"condition groups": condition_group_ids},
     )
-    _color_phases(group_graph, group_edges, condition_group_ids)
+    return condition_group_ids
+
+
+def _settle_contracts(
+    stmt: _GroupGraphInputs,
+    built: _BuiltGroups,
+    sets: ConceptSets,
+    condition_group_ids: set[str],
+) -> None:
+    """Color phases, write the concept sets, and set every input contract, the
+    FINAL contract and the extent owners."""
+    graph, edges, attrs, demand = built.graph, built.edges, built.attrs, stmt.demand
+    _color_phases(graph, edges, condition_group_ids)
     _write_concept_sets(
         attrs,
-        _concept_sets(group_graph, group_edges, attrs, buckets, demand, stated=sets),
+        _concept_sets(graph, edges, attrs, built.buckets, demand, stated=sets),
     )
-    key_aggregates_apart(group_graph, attrs, keyspace, environment)
-    _refresh_input_contracts(
-        group_graph, group_edges, attrs, demand, keyspace.rows_pair_facts
-    )
+    key_aggregates_apart(graph, attrs, stmt.keyspace, stmt.environment)
+    _refresh_input_contracts(graph, edges, attrs, demand, stmt.keyspace.rows_pair_facts)
     _source_asked_root_keys(attrs, demand.environment)
-    _refresh_final_contract(group_graph, attrs, demand)
+    _refresh_final_contract(graph, attrs, demand)
     attrs[FINAL_NODE_ID].extent_ownership = elect_extent_owners(
-        group_graph, attrs, keyspace
+        graph, attrs, stmt.keyspace
     )
     trace_group_graph(
         "phases colored, concept sets written, contracts and extent owners set",
-        group_graph,
-        group_edges,
+        graph,
+        edges,
         attrs,
     )
-    return group_graph, group_edges, attrs
 
 
 @plan_trace.off_clock
@@ -3055,6 +3152,139 @@ def _feeds_a_set(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> boo
     )
 
 
+@dataclass(frozen=True)
+class _Regraft:
+    """The group being re-sourced and what a sibling must hold to source it."""
+
+    group_graph: nx.DiGraph
+    group_edges: EdgeMap
+    attrs: dict[str, GroupAttrs]
+    sets: ConceptSets
+    gid: str
+    needed: frozenset[str]
+    # Concepts a partial-coverage spine may lean on for the inputs it lacks.
+    pred_outputs: set[str]
+    ancestors: set[str]
+    paired_downstream: bool
+    allow_partial: bool
+    environment: BuildEnvironment | None
+
+    @property
+    def current(self) -> GroupAttrs:
+        return self.attrs[self.gid]
+
+
+def _regraft(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    sets: ConceptSets,
+    gid: str,
+    needed: frozenset[str],
+    allow_partial: bool,
+    environment: BuildEnvironment | None,
+) -> _Regraft:
+    pred_outputs: set[str] = set()
+    if allow_partial:
+        for pred in lineage_predecessors(group_graph, group_edges, gid):
+            pred_outputs |= sets.outputs_of(pred)
+    return _Regraft(
+        group_graph,
+        group_edges,
+        attrs,
+        sets,
+        gid,
+        needed,
+        pred_outputs,
+        nx.ancestors(group_graph, gid),
+        any(reader != FINAL_NODE_ID for reader in group_graph.successors(gid)),
+        allow_partial,
+        environment,
+    )
+
+
+def _sibling_kind(req: _Regraft, candidate: str) -> bool:
+    """A non-ROOT/BASIC group of `gid`'s label that holds rows of its own."""
+    if candidate in (req.gid, FINAL_NODE_ID):
+        return False
+    cattrs = req.attrs[candidate]
+    if cattrs.derivation in {Derivation.ROOT, Derivation.BASIC}:
+        return False
+    if cattrs.label != req.current.label:
+        return False
+    # a set holds only the rows its own condition kept, and a group only
+    # sets read the rows the set reads
+    return not (
+        only_a_set(req.group_graph, req.group_edges, candidate)
+        or feeds_only_sets(req.group_graph, req.group_edges, candidate)
+    )
+
+
+def _drops_paired_keys(req: _Regraft, candidate: str) -> bool:
+    # a redirect onto grouped rows keeps only their keys: a reader pairing
+    # `gid` with other rows on its own grain finds none of it there
+    # Nor for FINAL off a group a set reads: its keys are the set's
+    # grouping, not `gid`'s (`Filters.regraft_keeps_paired_key`)
+    return (
+        (
+            req.paired_downstream
+            or _feeds_a_set(req.group_graph, req.group_edges, candidate)
+        )
+        and req.attrs[candidate].derivation in GROUPING_DERIVATIONS
+        and not pairing_keys(req.current.grain_components)
+        <= req.sets.outputs_of(candidate)
+    )
+
+
+def _partial_spine(req: _Regraft, candidate: str, covered: frozenset[str]) -> bool:
+    # Partial spine: join-bearing, so gate for safety only. Any
+    # non-ROOT/BASIC sibling at the BASIC's exact grain (1:1, no fan-out)
+    # is eligible iff the inputs it lacks are already built upstream; the
+    # right one is chosen by depth below, not by derivation type.
+    current = req.current
+    return (
+        req.allow_partial
+        and current.derivation == Derivation.BASIC
+        and _same_rows(
+            req.attrs[candidate].grain_components,
+            current.grain_components,
+            req.environment,
+        )
+        and (req.needed - covered) <= req.pred_outputs
+    )
+
+
+def _regraft_score(req: _Regraft, candidate: str) -> tuple[int, ...] | None:
+    """How well `candidate` sources `gid`'s inputs, or None if it cannot."""
+    if not _sibling_kind(req, candidate):
+        return None
+    candidate_ancestors = nx.ancestors(req.group_graph, candidate)
+    if not (req.ancestors & candidate_ancestors) or req.gid in candidate_ancestors:
+        return None
+    covered = req.needed & req.sets.outputs_of(candidate)
+    if not covered:
+        return None
+    full = covered >= req.needed
+    if full and _drops_paired_keys(req, candidate):
+        return None
+    if not full and not _partial_spine(req, candidate, covered):
+        return None
+    # Selection: full coverage (a single redirect, no join) always wins.
+    # Among partial spines, prefer the DEEPEST same-grain candidate (most
+    # ancestors), the most-derived stream at that grain: every shallower
+    # same-grain node folds into it and nothing downstream remains to
+    # re-join, so a window built over the base aggregate beats the bare
+    # aggregate without naming a type. Coverage then breaks ties (fewer
+    # remainder joins), then grouping, then richness.
+    return (
+        int(full),
+        len(candidate_ancestors),
+        len(covered),
+        int(req.attrs[candidate].derivation in GROUPING_DERIVATIONS),
+        len(req.sets.outputs_of(candidate)),
+    )
+
+
 def _regraft_candidate(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -3095,82 +3325,24 @@ def _regraft_candidate(
     edge, so a spine the domain does not feed is padded in the BASIC's own
     merge.
     """
-    current = attrs[gid]
-    grain = current.grain_components
     needed = sets.inputs_of(gid)
     if not needed:
         return None
-    # Concepts a partial-coverage spine may lean on for the inputs it lacks.
-    pred_outputs: set[str] = set()
-    if allow_partial:
-        for pred in lineage_predecessors(group_graph, group_edges, gid):
-            pred_outputs |= sets.outputs_of(pred)
-    my_ancestors = nx.ancestors(group_graph, gid)
-    paired_downstream = any(
-        reader != FINAL_NODE_ID for reader in group_graph.successors(gid)
+    req = _regraft(
+        group_graph,
+        group_edges,
+        attrs,
+        sets,
+        gid,
+        needed,
+        allow_partial,
+        environment,
     )
     best_gid: str | None = None
     best_score: tuple[int, ...] = ()
     for candidate in group_graph.nodes:
-        if candidate in (gid, FINAL_NODE_ID):
-            continue
-        cattrs = attrs[candidate]
-        if cattrs.derivation in {Derivation.ROOT, Derivation.BASIC}:
-            continue
-        if cattrs.label != current.label:
-            continue
-        # a set holds only the rows its own condition kept, and a group only
-        # sets read the rows the set reads
-        if only_a_set(group_graph, group_edges, candidate) or feeds_only_sets(
-            group_graph, group_edges, candidate
-        ):
-            continue
-        candidate_ancestors = nx.ancestors(group_graph, candidate)
-        if not (my_ancestors & candidate_ancestors):
-            continue
-        if gid in candidate_ancestors:
-            continue
-        covered = needed & sets.outputs_of(candidate)
-        if not covered:
-            continue
-        full = covered >= needed
-        # a redirect onto grouped rows keeps only their keys: a reader pairing
-        # `gid` with other rows on its own grain finds none of it there
-        # Nor for FINAL off a group a set reads: its keys are the set's
-        # grouping, not `gid`'s (`Filters.regraft_keeps_paired_key`)
-        if (
-            full
-            and (paired_downstream or _feeds_a_set(group_graph, group_edges, candidate))
-            and cattrs.derivation in GROUPING_DERIVATIONS
-            and not pairing_keys(grain) <= sets.outputs_of(candidate)
-        ):
-            continue
-        if not full:
-            # Partial spine: join-bearing, so gate for safety only. Any
-            # non-ROOT/BASIC sibling at the BASIC's exact grain (1:1, no fan-out)
-            # is eligible iff the inputs it lacks are already built upstream; the
-            # right one is chosen by depth below, not by derivation type.
-            if not allow_partial or current.derivation != Derivation.BASIC:
-                continue
-            if not _same_rows(cattrs.grain_components, grain, environment):
-                continue
-            if not (needed - covered) <= pred_outputs:
-                continue
-        # Selection: full coverage (a single redirect, no join) always wins.
-        # Among partial spines, prefer the DEEPEST same-grain candidate (most
-        # ancestors), the most-derived stream at that grain: every shallower
-        # same-grain node folds into it and nothing downstream remains to
-        # re-join, so a window built over the base aggregate beats the bare
-        # aggregate without naming a type. Coverage then breaks ties (fewer
-        # remainder joins), then grouping, then richness.
-        score = (
-            int(full),
-            len(candidate_ancestors),
-            len(covered),
-            int(cattrs.derivation in GROUPING_DERIVATIONS),
-            len(sets.outputs_of(candidate)),
-        )
-        if score > best_score:
+        score = _regraft_score(req, candidate)
+        if score is not None and score > best_score:
             best_score = score
             best_gid = candidate
     return best_gid

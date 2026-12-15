@@ -5,7 +5,7 @@ returns the groups that should receive each decomposed WHERE atom. The caller is
 responsible for mutating ``GroupAttrs.condition_atoms``.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -2679,6 +2679,117 @@ def _barrier_placement(
     ]
 
 
+def _active_relation_hosts(
+    row_inputs: set[str], candidates: list[str], scope: _PlacementScope
+) -> set[str]:
+    """The candidates an active preserving relation (or a deferred rowset
+    boundary) rules out as hosts."""
+    reads_pin = scope.reads_pin(row_inputs)
+    producers = _producer_groups(row_inputs, scope.buckets, scope.group_outputs)
+    own_columns = not row_inputs & scope.scoped_join_member_addresses
+    return {
+        gid
+        for gid in candidates
+        if not (own_columns and _never_padded_side(gid, scope))
+        and (
+            _group_in_active_relation(gid, scope, reads_pin, producers)
+            or scope.rowset_boundary_deferred(gid)
+        )
+    }
+
+
+def _relation_barriers(
+    relation_candidates: list[str],
+    dropped_hosts: list[str],
+    row_inputs: set[str],
+    scope: _PlacementScope,
+) -> tuple[str, ...]:
+    # A GROUP BY candidate every dropped boundary must flow THROUGH
+    # to reach FINAL is where the coalesced axis last exists as a
+    # raw column: routing past it makes FINAL demand the axis from
+    # an aggregate that cannot group by it (`by rollup` + a
+    # multi-key `subset join`: the axis columns come out ungrouped
+    # and the binder rejects them). Host it there instead, a
+    # pre-aggregation WHERE above the completion merge.
+    row_windows = frozenset(
+        g
+        for g in relation_candidates
+        if _window_over_rows(g, scope)
+        or _ranks_past_coalesced_key(g, row_inputs, scope)
+    )
+    return _grouping_barrier_host(
+        relation_candidates,
+        dropped_hosts,
+        row_inputs,
+        scope.group_graph,
+        scope.buckets,
+        row_windows,
+        _ranked_aggregates(relation_candidates, row_windows, row_inputs, scope),
+    )
+
+
+def _post_merge_axis_placement(
+    atom: BoolExpr,
+    row_inputs: set[str],
+    candidates: list[str],
+    relation_candidates: list[str],
+    scope: _PlacementScope,
+) -> tuple[list[str], list[ConditionPlacement] | None]:
+    """The non-rowset candidates once boundary hosts are dropped, or the
+    atom's barrier/FINAL placement where that decides it."""
+    non_rowset_candidates = [
+        gid
+        for gid in candidates
+        if buckets_derivation(scope.buckets, gid) != Derivation.ROWSET
+    ]
+    # A member of a scoped join whose producer is a ROWSET
+    # boundary reads as the coalesced axis above the completion
+    # merge; once a boundary host is off the table the surviving
+    # candidates are downstream derivations of the OTHER side (a
+    # derived-key group over the mate), which can neither see the
+    # axis nor be pushed past their own boundary. Route straight
+    # to FINAL. Same for a probe whose only hosts are
+    # condition-only side branches (the mixed
+    # root-member-vs-rowset-anchor shape): applying the atom there
+    # filters a group FINAL never merges, silently dropping the
+    # WHERE; FINAL pulls the probe's producer in as a keyed side
+    # input instead.
+    dropped_rowset_host = len(non_rowset_candidates) != len(candidates)
+    dropped_hosts = [gid for gid in candidates if gid not in non_rowset_candidates]
+    candidates = non_rowset_candidates
+    # a presence probe reads one side's padding past a barrier (4920, 50292)
+    probes = any(is_presence_probe(a) for a in row_inputs)
+    barriers = _relation_barriers(relation_candidates, dropped_hosts, row_inputs, scope)
+    # An atom spanning two boundaries (`w.wk is not null or c.ck is
+    # not null`) is hostable at neither one, so every candidate can
+    # leave as an active-relation host and the pool empties. Falling
+    # through then lands it at FINAL, but FINAL is only "above
+    # every barrier" for a ROW-shaped output. With an aggregate
+    # below, a WHERE hosted above it filters post-aggregation AND
+    # forces the aggregate to carry row keys it cannot group by,
+    # collapsing it to the per-row grain-match formula (`count(x)`
+    # -> `CASE WHEN x IS NOT NULL THEN 1 ELSE 0`) and silently
+    # under-counting. The barrier group is where both probes
+    # still exist as raw columns, pre-aggregation: host there.
+    if (
+        dropped_rowset_host
+        or not candidates
+        # under `union` every side pads: a candidate that is itself a
+        # barrier still reads unfiltered rows past it
+        or _coalescing_scope(scope)
+        and not probes
+        and set(candidates) <= set(barriers)
+    ) and barriers:
+        return candidates, _barrier_placement(
+            atom, row_inputs, barriers, dropped_hosts, probes, scope
+        )
+    if dropped_rowset_host or (
+        candidates and not any(gid in scope.main_lineage for gid in candidates)
+    ):
+        return candidates, [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+    return candidates, None
+
+
 def _relation_hosts(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -2688,9 +2799,6 @@ def _relation_hosts(
     """The candidates left once the hosts an active preserving relation (or
     a post-merge axis) rules out are dropped, or the atom's placement where
     that decides it."""
-    buckets = scope.buckets
-    group_graph = scope.group_graph
-    main_lineage = scope.main_lineage
     # A presence probe's null test is only meaningful ABOVE the merge
     # that null-extends it: hosting it at the member's own rowset
     # boundary reads the probe one-sided (never NULL for `is not
@@ -2702,18 +2810,7 @@ def _relation_hosts(
     # post-merge (`WHERE coalesce(b_store, a_store) is not null`
     # renders at the final select); filtering one boundary by its own
     # key both no-ops locally and perturbs the anchor-LEFT join shape.
-    reads_pin = scope.reads_pin(row_inputs)
-    producers = _producer_groups(row_inputs, buckets, scope.group_outputs)
-    own_columns = not row_inputs & scope.scoped_join_member_addresses
-    active_relation_hosts = {
-        gid
-        for gid in candidates
-        if not (own_columns and _never_padded_side(gid, scope))
-        and (
-            _group_in_active_relation(gid, scope, reads_pin, producers)
-            or scope.rowset_boundary_deferred(gid)
-        )
-    }
+    active_relation_hosts = _active_relation_hosts(row_inputs, candidates, scope)
     # A flagged NON-rowset host (a FINAL contributor that is one side
     # of an active preserving relation, such as the aligns read-back's
     # enrichment scan) leaves the pool quietly: any surviving upstream
@@ -2725,85 +2822,14 @@ def _relation_hosts(
         gid
         for gid in candidates
         if gid not in active_relation_hosts
-        or (
-            buckets.get(gid) is not None
-            and buckets[gid].derivation == Derivation.ROWSET
-        )
+        or buckets_derivation(scope.buckets, gid) == Derivation.ROWSET
     ]
     if _reads_post_merge_axis(row_inputs, scope.scoped_join_member_addresses) or any(
         gid in active_relation_hosts for gid in candidates
     ):
-        non_rowset_candidates = [
-            gid
-            for gid in candidates
-            if buckets.get(gid) is None or buckets[gid].derivation != Derivation.ROWSET
-        ]
-        # A member of a scoped join whose producer is a ROWSET
-        # boundary reads as the coalesced axis above the completion
-        # merge; once a boundary host is off the table the surviving
-        # candidates are downstream derivations of the OTHER side (a
-        # derived-key group over the mate), which can neither see the
-        # axis nor be pushed past their own boundary. Route straight
-        # to FINAL. Same for a probe whose only hosts are
-        # condition-only side branches (the mixed
-        # root-member-vs-rowset-anchor shape): applying the atom there
-        # filters a group FINAL never merges, silently dropping the
-        # WHERE; FINAL pulls the probe's producer in as a keyed side
-        # input instead.
-        dropped_rowset_host = len(non_rowset_candidates) != len(candidates)
-        dropped_hosts = [gid for gid in candidates if gid not in non_rowset_candidates]
-        candidates = non_rowset_candidates
-        # A GROUP BY candidate every dropped boundary must flow THROUGH
-        # to reach FINAL is where the coalesced axis last exists as a
-        # raw column: routing past it makes FINAL demand the axis from
-        # an aggregate that cannot group by it (`by rollup` + a
-        # multi-key `subset join`: the axis columns come out ungrouped
-        # and the binder rejects them). Host it there instead, a
-        # pre-aggregation WHERE above the completion merge.
-        row_windows = frozenset(
-            g
-            for g in relation_candidates
-            if _window_over_rows(g, scope)
-            or _ranks_past_coalesced_key(g, row_inputs, scope)
+        return _post_merge_axis_placement(
+            atom, row_inputs, candidates, relation_candidates, scope
         )
-        # a presence probe reads one side's padding past a barrier (4920, 50292)
-        probes = any(is_presence_probe(a) for a in row_inputs)
-        barriers = _grouping_barrier_host(
-            relation_candidates,
-            dropped_hosts,
-            row_inputs,
-            group_graph,
-            buckets,
-            row_windows,
-            _ranked_aggregates(relation_candidates, row_windows, row_inputs, scope),
-        )
-        # An atom spanning two boundaries (`w.wk is not null or c.ck is
-        # not null`) is hostable at neither one, so every candidate can
-        # leave as an active-relation host and the pool empties. Falling
-        # through then lands it at FINAL, but FINAL is only "above
-        # every barrier" for a ROW-shaped output. With an aggregate
-        # below, a WHERE hosted above it filters post-aggregation AND
-        # forces the aggregate to carry row keys it cannot group by,
-        # collapsing it to the per-row grain-match formula (`count(x)`
-        # -> `CASE WHEN x IS NOT NULL THEN 1 ELSE 0`) and silently
-        # under-counting. The barrier group is where both probes
-        # still exist as raw columns, pre-aggregation: host there.
-        if (
-            dropped_rowset_host
-            or not candidates
-            # under `union` every side pads: a candidate that is itself a
-            # barrier still reads unfiltered rows past it
-            or _coalescing_scope(scope)
-            and not probes
-            and set(candidates) <= set(barriers)
-        ) and barriers:
-            return candidates, _barrier_placement(
-                atom, row_inputs, barriers, dropped_hosts, probes, scope
-            )
-        if dropped_rowset_host or (
-            candidates and not any(gid in main_lineage for gid in candidates)
-        ):
-            return candidates, [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
     return candidates, None
 
 
@@ -2958,20 +2984,14 @@ def _disconnected_gate(
     return None
 
 
-def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlacement]:
-    """Where one decomposed condition atom is injected."""
-    buckets = scope.buckets
-    group_graph = scope.group_graph
-    host_graph = scope.host_graph
-    main_lineage = scope.main_lineage
-    mandatory_list = scope.mandatory_list
-    nested_ids = scope.nested_ids
-    row_inputs = {c.address for c in atom.row_arguments}
-    host = joined_rows_group(buckets)
+def _joined_rows_placement(
+    atom: BoolExpr, row_inputs: set[str], scope: _PlacementScope
+) -> list[ConditionPlacement] | None:
+    host = joined_rows_group(scope.buckets)
     # a presence probe reads its side's own key, which joined rows read
     # through the padded join coalesce away (`Rowsets.presence_probe_reads_own_side`)
     probe_lost = any(is_presence_probe(a) for a in row_inputs) and (
-        joined_rows_group(buckets, JoinedRows.PADDED) is not None
+        joined_rows_group(scope.buckets, JoinedRows.PADDED) is not None
     )
     if (
         host is not None
@@ -2980,22 +3000,31 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         and not _on_kept_side(atom, row_inputs, scope)
     ):
         return [ConditionPlacement(atom, (host,), PlacementReason.JOINED_ROWS)]
+    return None
+
+
+def _atom_candidates(
+    atom: BoolExpr, row_inputs: set[str], scope: _PlacementScope
+) -> list[str]:
     candidates = _candidate_groups(atom, row_inputs, scope)
-    candidates += _entity_peels_beside_row_stream(
+    return candidates + _entity_peels_beside_row_stream(
         candidates,
-        buckets,
+        scope.buckets,
         scope.group_members,
-        main_lineage,
+        scope.main_lineage,
         row_inputs,
         scope.environment,
     )
-    candidates, placed = _relation_hosts(atom, row_inputs, candidates, scope)
-    if placed is not None:
-        return placed
-    candidates, placed = _post_aggregation_hosts(atom, row_inputs, candidates, scope)
-    if placed is not None:
-        return placed
-    closures = _producer_closures(row_inputs, group_graph, buckets, scope.group_outputs)
+
+
+def _within_producer_closures(
+    atom: BoolExpr, row_inputs: set[str], candidates: list[str], scope: _PlacementScope
+) -> tuple[list[str], list[ConditionPlacement] | None]:
+    """The candidates inside every producer's closure, less set producers
+    for a membership, or FINAL where only set producers remain."""
+    closures = _producer_closures(
+        row_inputs, scope.group_graph, scope.buckets, scope.group_outputs
+    )
     restricted = [gid for gid in candidates if all(gid in reach for reach in closures)]
     # A self-contained membership whose ONLY hosts are membership-set
     # producers (output and set share one scan, so the set's producer is
@@ -3006,72 +3035,94 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     if atom.existence_arguments and restricted:
         neutral = [g for g in restricted if g not in scope.existence_set_producers]
         if not neutral:
-            return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+            return restricted, [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
         restricted = neutral
-    if not atom.existence_arguments and _reads_past_region_domain(row_inputs, scope):
-        return [_region_domain_placement(atom, row_inputs, candidates, scope)]
-    if (placed := _disconnected_gate(atom, row_inputs, candidates, scope)) is not None:
-        return placed
-    agg_outputs = _aggregate_outputs(row_inputs, buckets)
-    if _routes_to_final_for_cross_grain_aggregates(agg_outputs, buckets):
-        # A gate over aggregates of several grains filters the rows every
-        # selected aggregate and window reads (`sum(x) by *` included): host
-        # it on the row stream that joins its inputs, never on a group that
-        # produces one of them. FINAL only when no such host exists.
-        # a group producing a row column the atom reads beside them (the
-        # `height` of `height > 3 or ...`) is the row stream itself
-        producers = set(_producer_groups(agg_outputs, buckets, scope.group_outputs))
-        restricted = [
-            gid
-            for gid in restricted
-            if gid not in producers and _reads_every_producer(gid, producers, scope)
-        ]
-        if not restricted:
-            return [_at_final(atom, PlacementReason.FINAL_CROSS_GRAIN_AGGREGATE)]
+    return restricted, None
+
+
+def _cross_grain_hosts(
+    row_inputs: set[str], restricted: list[str], scope: _PlacementScope
+) -> list[str] | None:
+    """The hosts left for a gate over aggregates of several grains, or None
+    for a gate that is not one."""
+    agg_outputs = _aggregate_outputs(row_inputs, scope.buckets)
+    if not _routes_to_final_for_cross_grain_aggregates(agg_outputs, scope.buckets):
+        return None
+    # A gate over aggregates of several grains filters the rows every
+    # selected aggregate and window reads (`sum(x) by *` included): host
+    # it on the row stream that joins its inputs, never on a group that
+    # produces one of them. FINAL only when no such host exists.
+    # a group producing a row column the atom reads beside them (the
+    # `height` of `height > 3 or ...`) is the row stream itself
+    producers = set(_producer_groups(agg_outputs, scope.buckets, scope.group_outputs))
+    return [
+        gid
+        for gid in restricted
+        if gid not in producers and _reads_every_producer(gid, producers, scope)
+    ]
+
+
+def _unbarred_hosts(
+    row_inputs: set[str], restricted: list[str], scope: _PlacementScope
+) -> list[str]:
     # Drop hosts sitting downstream of a d0 row-shape barrier the
     # atom's own producers don't already consume: conditions cannot be
     # pushed past row-shape changes. A cross-boundary atom (an OR of
     # two boundaries' presence probes) can end up with only such hosts;
     # its correct home is then FINAL, above every barrier.
-    unbarred = list(restricted)
-    if restricted:
-        producer_groups = _producer_groups(row_inputs, buckets, scope.group_outputs)
-        consumed_barriers: set[str] = set(producer_groups)
-        for producer in producer_groups:
-            consumed_barriers |= nx.ancestors(group_graph, producer)
-        # only a barrier the atom's rows flow through: a side input joined
-        # in beside them (a `subset join`ed rowset) reshapes nothing it reads,
-        # nor does a set the host reads by subselect
-        restricted = [
-            gid
-            for gid in restricted
-            if not any(
-                nx.ancestors(group_graph, barrier) & consumed_barriers
-                for barrier in (scope.d0_group_ids & _row_ancestors(gid, scope))
-                - consumed_barriers
-            )
-        ]
+    if not restricted:
+        return restricted
+    group_graph = scope.group_graph
+    producer_groups = _producer_groups(row_inputs, scope.buckets, scope.group_outputs)
+    consumed_barriers: set[str] = set(producer_groups)
+    for producer in producer_groups:
+        consumed_barriers |= nx.ancestors(group_graph, producer)
+    # only a barrier the atom's rows flow through: a side input joined
+    # in beside them (a `subset join`ed rowset) reshapes nothing it reads,
+    # nor does a set the host reads by subselect
+    return [
+        gid
+        for gid in restricted
+        if not any(
+            nx.ancestors(group_graph, barrier) & consumed_barriers
+            for barrier in (scope.d0_group_ids & _row_ancestors(gid, scope))
+            - consumed_barriers
+        )
+    ]
+
+
+def _row_stream_hosts(
+    row_inputs: set[str], restricted: list[str], scope: _PlacementScope
+) -> list[str]:
     # a group only sets read filters their rows, not the statement's: the
     # statement's own rows host it instead (`Filters.gate_hosted_on_set_input_alone`);
     # a dimension peel holds entities, not those rows
     set_only = {
         gid
         for gid in restricted
-        if feeds_only_sets(group_graph, scope.group_edges, gid)
+        if feeds_only_sets(scope.group_graph, scope.group_edges, gid)
     }
     row_hosts = [
         gid
         for gid in restricted
-        if not set_only or (gid not in set_only and not buckets[gid].anchor_keys)
+        if not set_only or (gid not in set_only and not scope.buckets[gid].anchor_keys)
     ]
     restricted = _hosts_carrying_condition_grain(
-        row_hosts or restricted, row_inputs, buckets, scope.group_own_keys
+        row_hosts or restricted, row_inputs, scope.buckets, scope.group_own_keys
     )
-    restricted = [
+    return [
         gid for gid in restricted if not _boundary_feeds_where_aggregate(gid, scope)
     ]
-    if not restricted:
-        return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+
+
+def _elected_hosts(
+    row_inputs: set[str], restricted: list[str], scope: _PlacementScope
+) -> tuple[str, ...]:
+    host_graph, main_lineage, nested_ids = (
+        scope.host_graph,
+        scope.main_lineage,
+        scope.nested_ids,
+    )
     chosen_groups = _choose_groups(restricted, host_graph, main_lineage)
     # A d1 scope that cannot discharge the atom cannot hand it to
     # anything else on its chain either, so the WHOLE nested pool steps
@@ -3094,6 +3145,15 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
             chosen_groups = outer_chosen
         elif outer_hosts:
             chosen_groups = _choose_groups(outer_hosts, host_graph, main_lineage)
+    return chosen_groups
+
+
+def _upstream_most_placements(
+    atom: BoolExpr,
+    chosen_groups: tuple[str, ...],
+    unbarred: list[str],
+    scope: _PlacementScope,
+) -> list[ConditionPlacement]:
     chosen_groups += _hosts_reading_unfiltered_rows(
         chosen_groups,
         unbarred,
@@ -3109,12 +3169,46 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
         )
     ]
     if (
-        mandatory_list
+        scope.mandatory_list
         and (not membership_set_addresses(atom) or _final_pairs_set_gates(atom, scope))
         and _uncovered_exposing_output_contributor(chosen_groups, atom, scope)
     ):
         out.append(_at_final(atom, PlacementReason.FINAL_UNCOVERED_CONTRIBUTOR))
     return out
+
+
+def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlacement]:
+    """Where one decomposed condition atom is injected."""
+    row_inputs = {c.address for c in atom.row_arguments}
+    if (placed := _joined_rows_placement(atom, row_inputs, scope)) is not None:
+        return placed
+    candidates = _atom_candidates(atom, row_inputs, scope)
+    candidates, placed = _relation_hosts(atom, row_inputs, candidates, scope)
+    if placed is not None:
+        return placed
+    candidates, placed = _post_aggregation_hosts(atom, row_inputs, candidates, scope)
+    if placed is not None:
+        return placed
+    restricted, placed = _within_producer_closures(atom, row_inputs, candidates, scope)
+    if placed is not None:
+        return placed
+    if not atom.existence_arguments and _reads_past_region_domain(row_inputs, scope):
+        return [_region_domain_placement(atom, row_inputs, candidates, scope)]
+    if (placed := _disconnected_gate(atom, row_inputs, candidates, scope)) is not None:
+        return placed
+    cross_grain = _cross_grain_hosts(row_inputs, restricted, scope)
+    if cross_grain is not None:
+        if not cross_grain:
+            return [_at_final(atom, PlacementReason.FINAL_CROSS_GRAIN_AGGREGATE)]
+        restricted = cross_grain
+    unbarred = list(restricted)
+    restricted = _row_stream_hosts(
+        row_inputs, _unbarred_hosts(row_inputs, restricted, scope), scope
+    )
+    if not restricted:
+        return [_at_final(atom, PlacementReason.FINAL_RECONVERGENCE)]
+    chosen_groups = _elected_hosts(row_inputs, restricted, scope)
+    return _upstream_most_placements(atom, chosen_groups, unbarred, scope)
 
 
 def _where_aggregate_over_rowset(gid: str, scope: _PlacementScope) -> bool:
@@ -3182,23 +3276,11 @@ def _pin_sealed_relatable(
     return anchors
 
 
-def plan_condition_placements(
-    group_graph: nx.DiGraph,
-    group_edges: EdgeMap,
+def _statement_relations(
     buckets: dict[str, GroupBucket],
-    conditions: list[BuildWhereClause],
-    mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
-    keyspace: Keyspace,
-    scoped_join_key_groups: dict[str, set[str]] | None = None,
-    concept_attrs: dict[str, ConceptAttrs] | None = None,
-    statement_relation_addresses: frozenset[str] = frozenset(),
-    staged_conditions: list[BuildWhereClause] | None = None,
-    sets: ConceptSets | None = None,
-) -> list[ConditionPlacement]:
-    """Return where each decomposed condition atom should be injected, reading
-    what each group carries off the stated `sets`."""
-    scoped_join_key_groups = scoped_join_key_groups or {}
+    statement_relation_addresses: frozenset[str],
+) -> frozenset[str]:
     # A GLOBAL merge whose collapsed member keeps a row-shape computed origin
     # (`merge recursive_parent into root_parent.id`) null-extends exactly like
     # a statement relation, so a side's WHERE defers past the completion merge
@@ -3207,50 +3289,42 @@ def plan_condition_placements(
     # contributor in the graph the completion merge sits BELOW the aggregate,
     # and a FINAL-deferred side WHERE would filter aggregated rows instead of
     # input rows.
-    if not any(b.derivation in GROUPING_DERIVATIONS for b in buckets.values()):
-        statement_relation_addresses = (
-            statement_relation_addresses | computed_origin_relation_members(environment)
-        )
-    scoped_join_member_addresses = frozenset(
-        addr
-        for canonical, members in scoped_join_key_groups.items()
-        for addr in (canonical, *members)
-    )
-    d0_group_ids = {gid for gid, b in buckets.items() if b.depth_label == DepthLabel.D0}
-    d1_root_ids = {
-        gid for gid, b in buckets.items() if b.depth_label == DepthLabel.ROOT_D1
-    }
-    nested_ids = {gid for gid, b in buckets.items() if b.depth_label in NESTED_DEPTHS}
-    lineage_only = lineage_subgraph(group_graph, group_edges)
-    main_lineage = (
-        main_lineage_groups(lineage_only, buckets, mandatory_list)
-        if mandatory_list
-        else set(buckets.keys())
-    )
-    lineage_ancestors_graph = subgraph_of_kinds(
-        group_graph, group_edges, EdgeKind.LINEAGE, EdgeKind.CONSTRAINT
-    )
-    host_graph = _host_election_graph(lineage_ancestors_graph, group_edges, buckets)
-    group_outputs = {
-        gid: set(b.primary_members) | _merged_elements(b, concept_attrs)
-        for gid, b in buckets.items()
-    }
-    stated = sets or ConceptSets()
-    carried = {gid: stated.carried_by(gid, b) for gid, b in buckets.items()}
-    group_members: dict[str, set[str]] = {
-        gid: group_outputs[gid] | carried[gid] for gid in buckets
-    }
-    # Addresses a group can pair a relation on beyond its listed members: the
-    # KEYS of its members (a group hosting only `a.aw` still joins on a.aw's
-    # key `a.aid`; assembly carries it). `group_relatable` additionally folds
-    # in member pseudonyms (a collapsed scoped-join mate answers under the
-    # canonical address), safe for LOCATING a relation mate, but NOT for a
-    # group's own relation-side identity: a boundary key's pseudonym IS the
-    # other side, and counting it would swallow the whole relation (empty
-    # mates) and misclassify the boundary as self-contained.
+    if any(b.derivation in GROUPING_DERIVATIONS for b in buckets.values()):
+        return statement_relation_addresses
+    return statement_relation_addresses | computed_origin_relation_members(environment)
+
+
+def _groups_at_depths(
+    buckets: dict[str, GroupBucket], depths: Collection[DepthLabel]
+) -> set[str]:
+    return {gid for gid, b in buckets.items() if b.depth_label in depths}
+
+
+def _first_attrs_by_address(
+    concept_attrs: dict[str, ConceptAttrs] | None,
+) -> dict[str, ConceptAttrs]:
     attrs_by_address: dict[str, ConceptAttrs] = {}
     for ca in (concept_attrs or {}).values():
         attrs_by_address.setdefault(ca.address, ca)
+    return attrs_by_address
+
+
+def _group_keys(
+    group_members: dict[str, set[str]],
+    attrs_by_address: dict[str, ConceptAttrs],
+    buckets: dict[str, GroupBucket],
+    environment: BuildEnvironment,
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Each group's own keys and the addresses it can relate on.
+
+    Addresses a group can pair a relation on beyond its listed members: the
+    KEYS of its members (a group hosting only `a.aw` still joins on a.aw's
+    key `a.aid`; assembly carries it). `group_relatable` additionally folds
+    in member pseudonyms (a collapsed scoped-join mate answers under the
+    canonical address), safe for LOCATING a relation mate, but NOT for a
+    group's own relation-side identity: a boundary key's pseudonym IS the
+    other side, and counting it would swallow the whole relation (empty
+    mates) and misclassify the boundary as self-contained."""
     group_own_keys: dict[str, set[str]] = {}
     group_relatable: dict[str, set[str]] = {}
     for gid, members in group_members.items():
@@ -3267,43 +3341,115 @@ def plan_condition_placements(
         group_relatable[gid] = relatable | environment.rowset_relation_keys(
             {buckets[gid].boundary}
         )
-    # Every concept that is the RHS set of some membership (`x in <set>`) in this
-    # query, and the groups that PRODUCE one. A membership must never be injected
-    # on a group that produces a set: the set is a side-channel subselect that
-    # must stay unfiltered, and filtering its producer by `x in set` is
-    # self-referential (the set defines the rows it's filtered against -> the
-    # IN-RHS renders against a dangling CTE).
+    return group_own_keys, group_relatable
+
+
+def _existence_set_producers(
+    conditions: list[BuildWhereClause], buckets: dict[str, GroupBucket]
+) -> set[str]:
+    """The groups producing the RHS set of some membership (`x in <set>`).
+
+    A membership must never be injected on a group that produces a set: the
+    set is a side-channel subselect that must stay unfiltered, and filtering
+    its producer by `x in set` is self-referential (the set defines the rows
+    it's filtered against -> the IN-RHS renders against a dangling CTE)."""
     all_existence_addrs: set[str] = set()
     for clause in conditions:
         for atom in decompose_condition(clause.conditional):
             all_existence_addrs |= {
                 c.address for group in atom.existence_arguments for c in group
             }
-    existence_set_producers = {
+    return {
         gid
         for gid, b in buckets.items()
         if all_existence_addrs & set(b.primary_members)
     }
 
-    subset_sources = environment.domain_graph.subset_sources()
 
-    # Rowset boundaries whose rows flow STRAIGHT to the FINAL merge. When two or
-    # more such boundaries merge there, that merge is a cross-rowset completion
-    # join that can null-extend a side. A derived-key subset join (`subset join
-    # b.oid + 1 = a.oid`) registers no scoped-join axis, so
-    # `_group_in_active_relation` cannot see it, yet a WHERE over such a
-    # boundary's output is a post-merge predicate the same way (hosting `b.amt
-    # is not null` inside b's boundary filters nothing pre-join, then the LEFT
-    # completion re-admits the row null-extended). Route it to FINAL: always
-    # correct, a no-op when the merge is INNER.
-    rowset_final_groups = {
+def _rowset_final_groups(
+    group_graph: nx.DiGraph, buckets: dict[str, GroupBucket]
+) -> set[str]:
+    """Rowset boundaries whose rows flow STRAIGHT to the FINAL merge.
+
+    When two or more such boundaries merge there, that merge is a cross-rowset
+    completion join that can null-extend a side. A derived-key subset join
+    (`subset join b.oid + 1 = a.oid`) registers no scoped-join axis, so
+    `_group_in_active_relation` cannot see it, yet a WHERE over such a
+    boundary's output is a post-merge predicate the same way (hosting `b.amt
+    is not null` inside b's boundary filters nothing pre-join, then the LEFT
+    completion re-admits the row null-extended). Route it to FINAL: always
+    correct, a no-op when the merge is INNER."""
+    return {
         gid
         for gid, b in buckets.items()
         if b.derivation == Derivation.ROWSET
         and set(group_graph.successors(gid)) == {FINAL_NODE_ID}
     }
 
-    scope = _PlacementScope(
+
+def _group_contents(
+    buckets: dict[str, GroupBucket],
+    concept_attrs: dict[str, ConceptAttrs] | None,
+    sets: ConceptSets | None,
+) -> tuple[dict[str, set[str]], dict[str, frozenset[str]], dict[str, set[str]]]:
+    """Each group's outputs, what it carries, and both together."""
+    group_outputs = {
+        gid: set(b.primary_members) | _merged_elements(b, concept_attrs)
+        for gid, b in buckets.items()
+    }
+    stated = sets or ConceptSets()
+    carried = {gid: stated.carried_by(gid, b) for gid, b in buckets.items()}
+    group_members: dict[str, set[str]] = {
+        gid: group_outputs[gid] | carried[gid] for gid in buckets
+    }
+    return group_outputs, carried, group_members
+
+
+def _scoped_join_members(
+    scoped_join_key_groups: dict[str, set[str]],
+) -> frozenset[str]:
+    return frozenset(
+        addr
+        for canonical, members in scoped_join_key_groups.items()
+        for addr in (canonical, *members)
+    )
+
+
+def _main_lineage(
+    lineage_only: nx.DiGraph,
+    buckets: dict[str, GroupBucket],
+    mandatory_list: list[BuildConcept],
+) -> set[str]:
+    if not mandatory_list:
+        return set(buckets.keys())
+    return main_lineage_groups(lineage_only, buckets, mandatory_list)
+
+
+def _placement_scope(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    buckets: dict[str, GroupBucket],
+    conditions: list[BuildWhereClause],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    keyspace: Keyspace,
+    scoped_join_key_groups: dict[str, set[str]],
+    concept_attrs: dict[str, ConceptAttrs] | None,
+    statement_relation_addresses: frozenset[str],
+    sets: ConceptSets | None,
+) -> _PlacementScope:
+    lineage_only = lineage_subgraph(group_graph, group_edges)
+    lineage_ancestors_graph = subgraph_of_kinds(
+        group_graph, group_edges, EdgeKind.LINEAGE, EdgeKind.CONSTRAINT
+    )
+    group_outputs, carried, group_members = _group_contents(
+        buckets, concept_attrs, sets
+    )
+    attrs_by_address = _first_attrs_by_address(concept_attrs)
+    group_own_keys, group_relatable = _group_keys(
+        group_members, attrs_by_address, buckets, environment
+    )
+    return _PlacementScope(
         group_graph=group_graph,
         group_edges=group_edges,
         buckets=buckets,
@@ -3311,15 +3457,17 @@ def plan_condition_placements(
         environment=environment,
         keyspace=keyspace,
         scoped_join_key_groups=scoped_join_key_groups,
-        statement_relation_addresses=statement_relation_addresses,
-        scoped_join_member_addresses=scoped_join_member_addresses,
-        d0_group_ids=d0_group_ids,
-        d1_root_ids=d1_root_ids,
-        nested_ids=nested_ids,
-        main_lineage=main_lineage,
+        statement_relation_addresses=_statement_relations(
+            buckets, environment, statement_relation_addresses
+        ),
+        scoped_join_member_addresses=_scoped_join_members(scoped_join_key_groups),
+        d0_group_ids=_groups_at_depths(buckets, (DepthLabel.D0,)),
+        d1_root_ids=_groups_at_depths(buckets, (DepthLabel.ROOT_D1,)),
+        nested_ids=_groups_at_depths(buckets, NESTED_DEPTHS),
+        main_lineage=_main_lineage(lineage_only, buckets, mandatory_list),
         lineage_only=lineage_only,
         lineage_ancestors_graph=lineage_ancestors_graph,
-        host_graph=host_graph,
+        host_graph=_host_election_graph(lineage_ancestors_graph, group_edges, buckets),
         carried=carried,
         group_members=group_members,
         group_outputs=group_outputs,
@@ -3329,26 +3477,65 @@ def plan_condition_placements(
         pin_sealed_relatable=_pin_sealed_relatable(
             buckets, group_members, attrs_by_address, lineage_ancestors_graph
         ),
-        existence_set_producers=existence_set_producers,
-        subset_sources=subset_sources,
+        existence_set_producers=_existence_set_producers(conditions, buckets),
+        subset_sources=environment.domain_graph.subset_sources(),
         kept_side_keys=environment.domain_graph.statement_kept_side_keys(),
-        rowset_final_groups=rowset_final_groups,
+        rowset_final_groups=_rowset_final_groups(group_graph, buckets),
         condition_producers=_condition_producers(conditions, buckets, group_outputs),
+    )
+
+
+def _clause_placements(
+    clause: BuildWhereClause,
+    placements: list[ConditionPlacement],
+    scope: _PlacementScope,
+) -> None:
+    """Append one clause's placements to `placements`, which the clause's
+    own steps read back from its start."""
+    clause_start = len(placements)
+    for atom in decompose_condition(clause.conditional):
+        placements.extend(_place_atom(atom, scope))
+    placements.extend(_uncovered_grouping_placements(placements[clause_start:], scope))
+    placements[clause_start:] = _drop_covered_final_reapplies(
+        placements[clause_start:], scope
+    )
+    placements.extend(
+        _conjunction_recompute_placements(placements[clause_start:], scope)
+    )
+
+
+def plan_condition_placements(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    buckets: dict[str, GroupBucket],
+    conditions: list[BuildWhereClause],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    keyspace: Keyspace,
+    scoped_join_key_groups: dict[str, set[str]] | None = None,
+    concept_attrs: dict[str, ConceptAttrs] | None = None,
+    statement_relation_addresses: frozenset[str] = frozenset(),
+    staged_conditions: list[BuildWhereClause] | None = None,
+    sets: ConceptSets | None = None,
+) -> list[ConditionPlacement]:
+    """Return where each decomposed condition atom should be injected, reading
+    what each group carries off the stated `sets`."""
+    scope = _placement_scope(
+        group_graph,
+        group_edges,
+        buckets,
+        conditions,
+        mandatory_list,
+        environment,
+        keyspace,
+        scoped_join_key_groups or {},
+        concept_attrs,
+        statement_relation_addresses,
+        sets,
     )
     placements: list[ConditionPlacement] = []
     for clause in conditions:
-        clause_start = len(placements)
-        for atom in decompose_condition(clause.conditional):
-            placements.extend(_place_atom(atom, scope))
-        placements.extend(
-            _uncovered_grouping_placements(placements[clause_start:], scope)
-        )
-        placements[clause_start:] = _drop_covered_final_reapplies(
-            placements[clause_start:], scope
-        )
-        placements.extend(
-            _conjunction_recompute_placements(placements[clause_start:], scope)
-        )
+        _clause_placements(clause, placements, scope)
     if staged_conditions:
         placements.extend(_staged_precondition_placements(staged_conditions, scope))
     placements.extend(_pin_input_placements(placements, scope))

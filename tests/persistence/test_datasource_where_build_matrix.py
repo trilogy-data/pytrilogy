@@ -114,7 +114,7 @@ def test_table_build_writes_read_rows_with_population_values(case: str):
 @pytest.mark.parametrize("case", sorted(UNRESOLVABLE))
 def test_where_must_resolve_from_the_columns(case: str):
     columns, gate, missing = UNRESOLVABLE[case]
-    with pytest.raises(HydrationError, match=missing):
+    with pytest.raises(HydrationError, match=f"(?s){missing}.*`complete where`"):
         Environment().parse(
             SOURCES
             + f"datasource target ({columns})\ngrain (id)\naddress target_rows\n"
