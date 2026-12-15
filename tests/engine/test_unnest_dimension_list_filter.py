@@ -82,10 +82,10 @@ def test_correlated_unnest_cross_join_is_a_planner_error(monkeypatch):
 
 
 def test_an_element_filter_pairs_on_the_element_and_its_row(monkeypatch):
-    from trilogy.core.processing.v4_helper import strategy_builder
+    from trilogy.core.processing.v4_helper import group_build
 
     pairs = []
-    join = strategy_builder._join_element_filters
+    join = group_build._join_element_filters
 
     def record(node, filters, environment):
         merged = join(node, filters, environment)
@@ -97,7 +97,7 @@ def test_an_element_filter_pairs_on_the_element_and_its_row(monkeypatch):
             )
         return merged
 
-    monkeypatch.setattr(strategy_builder, "_join_element_filters", record)
+    monkeypatch.setattr(group_build, "_join_element_filters", record)
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(EVENTS)
     query = "select event_id, group_region where group_region = 1;"

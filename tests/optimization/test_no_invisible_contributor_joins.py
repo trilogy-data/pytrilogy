@@ -18,9 +18,7 @@ import pytest
 from tests.engine.test_duckdb_partial_fk_field_report import MODEL, QUERY
 from trilogy import Dialects, Executor
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.v4_helper.strategy_builder import (
-    _fold_covered_contributors,
-)
+from trilogy.core.processing.v4_helper.final_merge import _fold_covered_contributors
 from trilogy.dialect.config import DuckDBConfig
 
 THELOOK = Path(__file__).parents[1] / "modeling" / "thelook_duckdb"

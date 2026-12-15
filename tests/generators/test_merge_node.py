@@ -4,12 +4,10 @@ from trilogy.core.models.environment import Environment
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import ConstantNode, MergeNode, NodeJoin
+from trilogy.core.processing.v4_helper.existence_wiring import _deep_copy_node
+from trilogy.core.processing.v4_helper.final_merge import _plan_moved_contributor
+from trilogy.core.processing.v4_helper.group_parents import _slice_scope
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
-from trilogy.core.processing.v4_helper.strategy_builder import (
-    _deep_copy_node,
-    _plan_moved_contributor,
-    _slice_scope,
-)
 
 
 def _scope(span: str, **witnessed: str) -> SpanScope:

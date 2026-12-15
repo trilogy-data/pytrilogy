@@ -9,7 +9,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.processing.nodes import MergeNode
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import final_assembly
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan
 
 MODEL = """
@@ -93,7 +93,7 @@ def test_pinned_filter_joins_the_select_rows(query: str, expected: list[tuple]):
 
 def test_condition_merge_pairs_the_pin_on_its_plan(monkeypatch):
     planned: list[tuple[JoinPlan, dict]] = []
-    across = strategy_builder._planned_across
+    across = final_assembly._planned_across
 
     def capture(parents, origin, plan):
         keys = across(parents, origin, plan)
@@ -101,7 +101,7 @@ def test_condition_merge_pairs_the_pin_on_its_plan(monkeypatch):
         return keys
 
     hosts: list[MergeNode] = []
-    inject = strategy_builder.inject_condition_at_node
+    inject = final_assembly.inject_condition_at_node
 
     def capture_host(*args, **kwargs):
         node = inject(*args, **kwargs)
@@ -109,8 +109,8 @@ def test_condition_merge_pairs_the_pin_on_its_plan(monkeypatch):
             hosts.append(node)
         return node
 
-    monkeypatch.setattr(strategy_builder, "_planned_across", capture)
-    monkeypatch.setattr(strategy_builder, "inject_condition_at_node", capture_host)
+    monkeypatch.setattr(final_assembly, "_planned_across", capture)
+    monkeypatch.setattr(final_assembly, "inject_condition_at_node", capture_host)
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(MODEL)
     rows = executor.execute_text(

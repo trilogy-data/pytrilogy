@@ -42,7 +42,13 @@ from trilogy.core.processing.nodes import (
     SelectNode,
     StrategyNode,
 )
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import (
+    build_cover,
+    final_merge,
+    final_parts,
+    group_merge,
+)
+from trilogy.core.processing.v4_helper.build_cover import _merge_sides
 from trilogy.core.processing.v4_helper.concept_graph import node_id
 from trilogy.core.processing.v4_helper.constants import (
     FINAL_NODE_ID,
@@ -50,6 +56,16 @@ from trilogy.core.processing.v4_helper.constants import (
     EdgeKind,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
+from trilogy.core.processing.v4_helper.final_assembly import (
+    _elide_passthrough_tree,
+    _hide_final_only_grain_keys,
+)
+from trilogy.core.processing.v4_helper.final_merge import _final_parent_shaped
+from trilogy.core.processing.v4_helper.final_parts import _group_to_grain_if_required
+from trilogy.core.processing.v4_helper.grain_contract import (
+    _input_contract_carry_demands,
+    _input_contract_projection_grain,
+)
 from trilogy.core.processing.v4_helper.group_behaviors import (
     GROUP_BEHAVIORS,
     _lineage_parent_addrs,
@@ -60,6 +76,7 @@ from trilogy.core.processing.v4_helper.group_behaviors import (
     native_grain_declared,
     native_grain_filter_inputs,
 )
+from trilogy.core.processing.v4_helper.group_demand import _input_contract_join_keys
 from trilogy.core.processing.v4_helper.group_graph import (
     Demand,
     _add_final_node,
@@ -68,6 +85,12 @@ from trilogy.core.processing.v4_helper.group_graph import (
     _virtual_filter_scoped_columns,
     shape_through_bridges,
 )
+from trilogy.core.processing.v4_helper.group_merge import (
+    _apply_input_contracts,
+    _pre_merge_parents,
+)
+from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
+from trilogy.core.processing.v4_helper.group_parts import ParentBuild
 from trilogy.core.processing.v4_helper.group_rules import (
     partition_aggregates,
     partition_basics_by_signature,
@@ -84,25 +107,15 @@ from trilogy.core.processing.v4_helper.models import (
     GroupInputContract,
     InputChannel,
 )
-from trilogy.core.processing.v4_helper.strategy_builder import (
-    ParentBuild,
-    _apply_input_contracts,
-    _elide_passthrough_tree,
-    _filter_intrinsic_pushdown_safe,
-    _final_parent_shaped,
-    _fold_passthrough_parents,
-    _group_to_grain_if_required,
-    _hide_final_only_grain_keys,
-    _input_contract_carry_demands,
-    _input_contract_join_keys,
-    _input_contract_projection_grain,
+from trilogy.core.processing.v4_helper.parent_folds import _fold_passthrough_parents
+from trilogy.core.processing.v4_helper.planned_keys import (
     _join_elected_bridges,
-    _merge_sides,
-    _parent_nodes_for,
-    _pre_merge_parents,
     _region_reads_by_side,
-    _required_final_contract,
     side_members,
+)
+from trilogy.core.processing.v4_helper.strategy_common import (
+    _filter_intrinsic_pushdown_safe,
+    _required_final_contract,
 )
 
 _NO_READS: defaultdict[int, frozenset[str]] = defaultdict(frozenset)
@@ -2397,7 +2410,7 @@ def test_a_merge_side_covered_by_its_descendant_is_not_a_side(monkeypatch):
         ),
     }
     demand = {"local.id", "local.total"}
-    monkeypatch.setattr(strategy_builder, "_group_demand", lambda *_: demand)
+    monkeypatch.setattr(build_cover, "_group_demand", lambda *_: demand)
 
     def sides() -> list[str]:
         return _merge_sides(
@@ -2431,11 +2444,9 @@ def test_a_side_emits_its_groups_outputs_not_what_they_could_render():
         "agg": GroupAttrs(depth_label=DepthLabel.D1, derivation=Derivation.AGGREGATE),
     }
 
-    assert strategy_builder._emitted_columns(dim, origin, attrs, {}) == {
-        order_id.address
-    }
+    assert group_merge._emitted_columns(dim, origin, attrs, {}) == {order_id.address}
     narrowed = {id(projected): frozenset({order_id.address, amount.address})}
-    assert strategy_builder._emitted_columns(projected, origin, attrs, narrowed) == {
+    assert group_merge._emitted_columns(projected, origin, attrs, narrowed) == {
         order_id.address,
         amount.address,
     }
@@ -2447,17 +2458,15 @@ def test_a_gate_host_joins_for_each_key_the_plan_has_no_side_carry():
     tree_id = _build_concept("tree_id", Purpose.KEY)
     side = _leaf(env, tree_id, genus)
     host = _leaf(env, tree_id, genus)
-    extras = strategy_builder._FinalExtras({}, {genus.address: "host"})
+    extras = final_parts._FinalExtras({}, {genus.address: "host"})
     built = {"side": side, "host": host}
 
     # the side's node outputs `genus`, but the plan did not have it carry it
-    joined = strategy_builder._join_gate_hosts(
+    joined = final_merge._join_gate_hosts(
         [side], frozenset({genus.address}), extras, built
     )
     assert joined == [side, host]
-    assert strategy_builder._join_gate_hosts([side], frozenset(), extras, built) == [
-        side
-    ]
+    assert final_merge._join_gate_hosts([side], frozenset(), extras, built) == [side]
 
 
 def test_a_side_carries_what_the_bridge_its_merge_joins_carries(monkeypatch):
@@ -2476,19 +2485,19 @@ def test_a_side_carries_what_the_bridge_its_merge_joins_carries(monkeypatch):
         "flags": frozenset({"genus"}),
     }
     monkeypatch.setattr(
-        strategy_builder,
+        final_parts,
         "carryable",
         lambda graph, attrs, gid, keys, env: keys & rows[gid],
     )
     keys = frozenset({"city", "species", "genus"})
 
-    assert strategy_builder._bridged_carryable(
+    assert final_parts._bridged_carryable(
         nx.DiGraph(), attrs, "value", keys, BuildEnvironment()
     ) == {"city", "species"}
-    assert strategy_builder._bridged_carryable(
+    assert final_parts._bridged_carryable(
         nx.DiGraph(), attrs, "trees", keys, BuildEnvironment()
     ) == {"city", "species"}
     attrs["value"].joined_bridges = ()
-    assert strategy_builder._bridged_carryable(
+    assert final_parts._bridged_carryable(
         nx.DiGraph(), attrs, "value", keys, BuildEnvironment()
     ) == {"city"}

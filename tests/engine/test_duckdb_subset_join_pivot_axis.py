@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import trilogy.core.processing.v4_helper.strategy_builder as sb
 from trilogy import Dialects
 from trilogy.core.enums import Derivation
+from trilogy.core.processing.v4_helper import final_merge
 
 FIXTURE = """
 key sk int;
@@ -96,8 +96,12 @@ def _node(outputs: set[str], grain: set[str]) -> SimpleNamespace:
 def test_a_stream_dedups_to_its_identity_beside_rows_as_fine_as_its_own(
     monkeypatch,
 ):
-    monkeypatch.setattr(sb, "strict_fd_closure", lambda _, keys: keys | {"total"})
-    monkeypatch.setattr(sb, "_forced_dedup", lambda node, *_: ("deduped", node))
+    monkeypatch.setattr(
+        final_merge, "strict_fd_closure", lambda _, keys: keys | {"total"}
+    )
+    monkeypatch.setattr(
+        final_merge, "_forced_dedup", lambda node, *_: ("deduped", node)
+    )
     group = SimpleNamespace(
         derivation=Derivation.BASIC,
         extent_spans=frozenset(),
@@ -107,11 +111,13 @@ def test_a_stream_dedups_to_its_identity_beside_rows_as_fine_as_its_own(
     identity = frozenset({"cid"})
     # an alias of the row key, not the key: the rows are what pair
     aliased = _node({"cid", "order_tag"}, {"order_id"})
-    assert sb._at_declared_identity(
+    assert final_merge._at_declared_identity(
         stream, [stream, aliased], group, identity, None
     ) == ("deduped", stream)
     keyed = _node({"cid", "order_id"}, {"cid"})
     assert (
-        sb._at_declared_identity(stream, [stream, keyed], group, identity, None)
+        final_merge._at_declared_identity(
+            stream, [stream, keyed], group, identity, None
+        )
         is stream
     )
