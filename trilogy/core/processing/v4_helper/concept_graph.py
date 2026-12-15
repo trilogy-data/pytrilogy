@@ -61,6 +61,7 @@ from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     minimize_build_grain,
     origin_relation_stored,
+    rowset_determinants,
     strict_fd_determines,
 )
 from trilogy.core.processing.join_key_groups import (
@@ -2164,7 +2165,8 @@ def _concept_attrs(
         and not lineage.grain_inherited,
         grain_pin_anchors=_grain_pin_anchors(concept),
         keys=frozenset(concept.keys or set()),
-        binding_determinants=_binding_determinants(concept.address, datasources),
+        binding_determinants=_binding_determinants(concept.address, datasources)
+        + rowset_determinants(walk.environment, concept.address),
         pseudonyms=frozenset(concept.pseudonyms),
         is_rename=isinstance(lineage, BuildFunction)
         and lineage.operator == FunctionType.ALIAS,

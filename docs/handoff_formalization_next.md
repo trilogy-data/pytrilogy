@@ -13,17 +13,19 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.584.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.585.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 180,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 240,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-still holds 18 failing queries of 360,000 in 0-180,000 (0.3.583 held 47; area 4c).
+holds 12 failing queries of 360,000 in 0-180,000, all six harness-rounding
+seeds, and 23 of 120,000 in 180,000-240,000, six of them rounding (area 4c).
+Rounding only at the comparison would clear 12 joins seeds at once.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -573,11 +575,16 @@ failing on main too). 12,000-60,000 held 123 failing queries on main and
 holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
 `filters` family (4b) in place of sweeping on.
 
-- **Left after 0.3.558** (each raises on main too): 134516 (`Could not
-  resolve connections`), 150491 (a `by *` total rendered at a keyed grain),
-  168674 (keyless join beside a `row_number` over a derived key); older,
-  1210 (`Ambiguous reference`, needs the whole WHERE), 68226, 73510 (keyless
-  join), 28981; wrong rows 34305 and, on the summary only, 40037.
+- **Left after 0.3.585** (each raises on main too; 0.3.585 fixed 134516,
+  68226, 73510 and 28981, and 1210 answers on main): 150491 (a `by *` total
+  rendered at a keyed grain; needs the window `sum(max(height)) over (order
+  by tree_id)` and the HAVING), 168674 (keyless join beside a `row_number`
+  over a derived key; reduced: `select case when tree_form = 'broadleaf'
+  then 'b' else 'o' end as fc, row_number fc as v0 where min(height) by city
+  > count(tree_id) by tree_form`, expected `('o', 1)`: the window's merge
+  joins the condition aggregate by `city` onto a basic at `species` grain
+  holding no `city`, though the elected tree-rows bridge holds it); wrong
+  rows 34305 and, on the summary only, 40037.
 
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
@@ -1026,11 +1033,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 `compositions` or `expressions` select (`shape7`), so a failure is first a
 question of whether the inner select alone is right: run it bare.
 
-- 73345 raises (`r` not in a CTE): it needs, together, the nested-aggregate
-  column `count(max(height) by city, species, tree_form) - max(height)`, an OR
-  of `min(height) by city, species <= 8` with a negated set, and a read
-  `where tree_form in r.tree_form`. Drop any one and it plans.
-- 54171, 68226, 73510 and 74039 fail in the select they wrap (54171:
+- 54171, 68226 and 74039 fail in the select they wrap (54171:
   a keyless join under `filters`); run each bare and file it under its family.
 - 29554 is the harness, not the planner: the oracle averages inner rows
   already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
@@ -1096,23 +1099,35 @@ question of whether the inner select alone is right: run it bare.
     0-180,000, among them 101681, 107665, 20054, 45002, 57714, 39794, 74911,
     75995, 141693, 147230, 153323, 156990, 160927, 161608 and 178299
     (`formal/README.md`), with 11,840 fewer joins and no seed broken or
-    costlier. 9 seeds are left: the six harness-rounding seeds (29554
-    above), 73345 and 73510 (raises, above), and 124972 and 160896 below
-    (summary model only).
-  - 124972 raises in the summary model, in the select it wraps, on main too.
-    Reduced: `select city, species, bool_and(tall) as v0, count(tree_id) by
-    city + count_distinct(tag) by tree_form as v1, min(coalesce(height, 0))
-    as v2` (summary). It needs a scalar over aggregates at two grains, a
-    summary-served aggregate and a base-only one: the `by tree_form` group is
-    joined keyless onto `tree_summary` at `(city, species)`, which holds no
-    `tree_form`. Split into two columns, it plans. A `Cover.lean` lead.
-  - 160896 raises in the summary model only ("keyless join between
-    row-bearing sources"): `with r as select city, species, tree_form,
-    min(height) by tree_form / count(tree_id) by city as v0, max(height) by
-    city, species as v1, avg(height + 1) as v2 where species != 'Tilia';
-    rowset t <- select city, max(height) as w0; select r.v0, t.city, t.w0
-    subset join r.city = t.city;`. Likely the 124972 shape (a scalar over
-    aggregates at two grains, one summary-served) inside `r`; not reduced.
+    costlier. 0.3.585 fixed the raises 73345, 73510, 124972 and 160896
+    (`formal/README.md`). The six harness-rounding seeds (29554 above) are
+    what is left of 0-180,000.
+  - 180,000-240,000 on main (79e31e2): 27 failing queries of 120,000. Six
+    seeds are the 29554 harness rounding (187310, 191023, 191982, 211562,
+    216440, 232976). 0.3.585 fixed 238518 and 229886. Left: wrong 182774,
+    195572, 206983, 208609, 236662; raise 210839 (`renders no column` for a
+    rowset column under a `union` join).
+  - 238518 is fixed (0.3.585): a rowset's columns keep the FDs among its
+    select's outputs (`functional_dependency._rowset_rows`). Where the `by`
+    reduction (`_fd_minimal_lineage`, the domain graph) and
+    `build_fd_closure` disagree on another FD, the plan loses a column the
+    same way: make the two agree rather than patch the reader.
+  - **Follow-up targets: +1 join off the rowset FDs (0.3.585).** The lifted
+    FDs are true, and 0.3.585 makes the planner's other FD readers agree
+    with them (`binding_determinants`, `_wrap_for_grain`'s axis, an
+    expression over a bare aggregate read at its select copy's grain), but
+    nine seeds still plan one join more than main on both models, each in
+    `local_scripts/oracle_sweep/accepted_regressions.json`: joins 5053,
+    11704, 15931, 17874, 217965; rowsets 7915, 8551; nested 7559; filters
+    777. 11704: `r.tree_id -> r.city` builds `min(t.w1)` off rows without the
+    WHERE aggregate and joins it back. 217965: `t.tree_id -> t.species`
+    minimizes `count(t.tree_id)`'s input grain off its group's, its dedup
+    renders as `p0`'s CTE and `p1` is joined back to it (a node over a sibling
+    aggregate should carry its columns; comparing minimized grains for
+    `at_grain` fixes it but costs 198360 and 224645 a join). 777 is the
+    axis rule `_wrap_for_grain` grew for 235531. Each is a reader that
+    takes a better closure into a worse plan: fix the reader, then drop the
+    entry.
   - FINAL pairs a one-rowset group on another FINAL group's grain key only
     when that rowset is never padded (`_final_keys_held_here`, 147230):
     under a `union` the padded side's NULL key fixes nothing (joins cases 78

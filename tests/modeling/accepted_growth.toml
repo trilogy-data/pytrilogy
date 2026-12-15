@@ -57,3 +57,6 @@ reason = "The item join is INNER from planning (the merge's WHERE proves its lef
 
 ["tpc_ds_duckdb/zquery70.log"]
 reason = "A window is no longer re-derived inline in a FINAL sibling over another node's rows (seam 54): the aggregate projection folds into the window branch instead, carrying its columns one CTE further"
+
+["tpc_ds_duckdb/zquery68.log"]
+reason = "Rowset FDs reach the planner: the customer scan takes a semi-join pushdown from the ticket rowset, a longer plan that reads fewer customer rows"

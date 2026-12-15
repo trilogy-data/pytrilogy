@@ -407,21 +407,15 @@ FOUND_SEEDS = [
     10318, 16181, 51466, 54409, 58098, 66427, 67809, 78937, 95045,
     # open until two merged copies of a CTE stopped joining its base twice
     1210,
+    # open until 0.3.585: two parents covering each other were both dropped
+    28981, 68226, 73510, 134516,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
-    (28981, "base"): "keyless join",
-    (28981, "summary"): "keyless join",
     (34305, "base"): None,
     (34305, "summary"): None,
     (40037, "summary"): None,
-    (68226, "base"): "renders no column",
-    (68226, "summary"): "renders no column",
-    (73510, "base"): "keyless join",
-    (73510, "summary"): "keyless join",
-    (134516, "base"): "Could not resolve connections",
-    (134516, "summary"): "Could not resolve connections",
     (150491, "base"): "global (by *) aggregate",
     (150491, "summary"): "global (by *) aggregate",
     (168674, "base"): "keyless join",
