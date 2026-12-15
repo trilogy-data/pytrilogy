@@ -28,8 +28,10 @@ from trilogy.core.processing.v4_helper.condition_injection import (
     ConditionSources,
     inject_condition_at_node,
 )
-from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
 from trilogy.core.processing.v4_helper.history import V4History
+from trilogy.core.processing.v4_helper.placement_base import (
+    planning_a_set,
+)
 from trilogy.utility import assume_unique, unique
 
 from .common import search_parent

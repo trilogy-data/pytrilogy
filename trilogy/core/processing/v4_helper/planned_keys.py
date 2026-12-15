@@ -51,7 +51,6 @@ from trilogy.core.processing.nodes import (
 from trilogy.core.processing.nodes.base_node import readable_outputs
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 
-from .condition_placement import feeder_conditions_implied
 from .constants import (
     GROUPING_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
@@ -59,6 +58,7 @@ from .constants import (
 from .join_plan import JoinPlan
 from .models import GroupAttrs
 from .network_build import null_sensitive
+from .placement_base import feeder_conditions_implied
 from .projection import (
     concept_satisfiable,
     iter_row_lineage,

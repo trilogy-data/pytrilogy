@@ -28,10 +28,8 @@ from trilogy.core.processing.nodes import (
 from trilogy.core.processing.nodes.group_node import set_feeder
 from trilogy.utility import assume_unique
 
-from .condition_placement import (
-    planning_a_set,
-)
 from .history import V4History
+from .placement_base import planning_a_set
 from .strategy_common import (
     _output_addresses,
     _replace_parents,

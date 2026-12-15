@@ -32,9 +32,6 @@ from .concept_graph import (
     renamed_coalescing_relation,
     through_renames,
 )
-from .condition_placement import (
-    feeder_conditions_implied,
-)
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
@@ -69,6 +66,7 @@ from .models import (
 from .parent_folds import (
     _crosses_unsourced_barrier,
 )
+from .placement_base import feeder_conditions_implied
 from .planned_keys import (
     _may_cover,
     _side_cover,

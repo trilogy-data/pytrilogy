@@ -10,10 +10,7 @@ from trilogy.core.models.build import (
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 
-from .condition_placement import (
-    PlacementReason,
-    plan_condition_placements,
-)
+from .condition_placement import plan_condition_placements
 from .constants import (
     DepthLabel,
     EdgeKind,
@@ -39,6 +36,7 @@ from .models import (
     GroupAttrs,
     GroupBucket,
 )
+from .placement_base import PlacementReason
 from .region_domains import (
     detach_final_span_domain_producers,
 )

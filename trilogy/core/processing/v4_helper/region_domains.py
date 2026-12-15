@@ -29,7 +29,6 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 
-from .condition_placement import ConditionPlacement, PlacementReason
 from .constants import (
     FINAL_NODE_ID,
     ROW_STREAM_DERIVATIONS,
@@ -45,6 +44,10 @@ from .extent_ownership import (
 from .keyspace import lineage_reads
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
+from .placement_base import (
+    ConditionPlacement,
+    PlacementReason,
+)
 from .projection import reads_a_rollup
 from .region_reads import (
     aggregates_over_region,

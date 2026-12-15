@@ -49,9 +49,6 @@ from .condition_injection import (
     condition_row_args,
     inject_condition_at_node,
 )
-from .condition_placement import (
-    accumulated_atoms_above,
-)
 from .constants import (
     AGGREGATING_DERIVATIONS,
     FINAL_NODE_ID,
@@ -109,6 +106,7 @@ from .models import (
 from .parent_folds import (
     _elide_single_parent_passthrough,
 )
+from .placement_base import accumulated_atoms_above
 from .planned_keys import (
     _gates_alone,
     _group_region_reads,

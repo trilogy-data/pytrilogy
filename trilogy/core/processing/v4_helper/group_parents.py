@@ -74,9 +74,6 @@ from .concept_graph import (
     _relation_mates,
     _statement_scoped_relation_members,
 )
-from .condition_placement import (
-    accumulated_atoms_above,
-)
 from .constants import (
     AGGREGATING_DERIVATIONS,
     GROUPING_DERIVATIONS,
@@ -116,6 +113,7 @@ from .models import (
     GroupAttrs,
     pairing_keys,
 )
+from .placement_base import accumulated_atoms_above
 from .planned_keys import (
     _group_region_reads,
     _may_cover,
