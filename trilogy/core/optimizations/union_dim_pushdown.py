@@ -311,6 +311,132 @@ class _DimDescriptor:
 _DimKey = tuple[str, frozenset[tuple[str, str]]]
 
 
+@dataclass(frozen=True)
+class _JoinedDim:
+    """The dim a consumer join reads: the join's own source, and the form the
+    consumer's datasources and source_map name it by."""
+
+    join_qds: BuildDatasource | QueryDatasource
+    dim_ds: BuildDatasource | QueryDatasource
+
+
+def _dim_datasource(
+    join_qds: BuildDatasource | QueryDatasource,
+    bd_by_id: dict[str, BuildDatasource],
+) -> BuildDatasource | QueryDatasource:
+    if isinstance(join_qds, BuildDatasource):
+        return join_qds
+    base = join_qds.base_datasource
+    if isinstance(base, BuildDatasource) and base.identifier in bd_by_id:
+        return bd_by_id[base.identifier]
+    # No matching BD on the consumer: the dim is not inlineable into a flat
+    # table ref, so keep the QDS form.
+    return join_qds
+
+
+def _pushable_dim(
+    consumer: CTE,
+    j: Join,
+    union_outputs: set[str],
+    container_names: set[str],
+    bd_by_id: dict[str, BuildDatasource],
+) -> _JoinedDim | None:
+    """The dim ``j`` joins, when the join is INNER on FKs the container
+    supplies and keys the dim's whole grain; else None."""
+    if j.join_type != JoinType.INNER or j.has_predicate:
+        return None
+    if not j.pairs:
+        return None
+    join_qds = j.right.source
+    if join_qds.identifier == consumer.source.identifier:
+        return None
+    # A union-shaped dim pushed into another union's branches mangles
+    # the alias mapping: the long QDS identifier lands in the WHERE
+    # while the join renders with the dim CTE's short alias.
+    if (
+        isinstance(join_qds, QueryDatasource)
+        and join_qds.source_type == SourceType.UNION
+    ):
+        return None
+    dim_ds = _dim_datasource(join_qds, bd_by_id)
+    left_addrs = {p.left.address for p in j.pairs}
+    if not left_addrs.issubset(union_outputs):
+        return None
+    dim_aliases = {join_qds.safe_identifier, dim_ds.safe_identifier}
+    dim_cte = _find_dim_cte_for_qds(consumer, join_qds.identifier)
+    if dim_cte is not None:
+        dim_aliases.add(dim_cte.name)
+    if not _joins_dim_through_container(consumer, j, dim_aliases, container_names):
+        return None
+    dim_grain_addrs = set(dim_ds.grain.components) if dim_ds.grain else set()
+    right_addrs = {p.right.address for p in j.pairs}
+    if dim_grain_addrs and not dim_grain_addrs.issubset(right_addrs):
+        return None
+    return _JoinedDim(join_qds, dim_ds)
+
+
+def _consumer_uses(consumer: CTE) -> set[str]:
+    uses = {c.address for c in consumer.source.input_concepts}
+    uses |= output_addresses(consumer)
+    if consumer.condition is not None:
+        for atom in decompose_condition(consumer.condition):
+            if hasattr(atom, "concept_arguments"):
+                uses |= {c.address for c in atom.concept_arguments}
+    return uses
+
+
+def _strip_safe(
+    pairs: list[ConceptPair],
+    dim_ds: BuildDatasource | QueryDatasource,
+    uses: set[str],
+    where_atoms: list[BoolExpr],
+) -> bool:
+    """Stripping the dim from the consumer is only safe when every non-FK dim
+    concept it uses is referenced solely in WHERE atoms (which relocate to the
+    branches). A dim concept used in a SELECT/CASE projection cannot be
+    rerouted through the union's output_columns because the render still
+    references the original dim alias; the dim and filter still push for
+    early filtering."""
+    fk_addrs = {p.left.address for p in pairs} | {p.right.address for p in pairs}
+    where_atom_concepts: set[str] = set()
+    for atom in where_atoms:
+        where_atom_concepts |= {c.address for c in atom.row_arguments}
+    non_fk_dim_uses = {
+        c.address for c in dim_ds.output_concepts if c.address in uses
+    } - fk_addrs
+    return not (non_fk_dim_uses - where_atom_concepts)
+
+
+def _pushed_dim_concepts(
+    pairs: list[ConceptPair],
+    dim_ds: BuildDatasource | QueryDatasource,
+    uses: set[str],
+) -> list[BuildConcept]:
+    dim_concepts = [c for c in dim_ds.output_concepts if c.address in uses]
+    # FK keys always ride along so the join condition has both sides.
+    present = {c.address for c in dim_concepts}
+    for p in pairs:
+        if p.right.address not in present:
+            dim_concepts.append(p.right)
+            present.add(p.right.address)
+    return _add_render_dependencies(dim_concepts, dim_ds)
+
+
+def _dim_descriptor(
+    consumer: CTE, pairs: list[ConceptPair], dim: _JoinedDim
+) -> _DimDescriptor:
+    where_atoms = _dim_local_atoms(consumer, dim.dim_ds)
+    uses = _consumer_uses(consumer)
+    return _DimDescriptor(
+        dim_qds=dim.dim_ds,
+        join_qds_id=dim.join_qds.identifier,
+        key_pairs=list(pairs),
+        dim_concepts=_pushed_dim_concepts(pairs, dim.dim_ds, uses),
+        where_atoms=where_atoms,
+        strip_safe=_strip_safe(pairs, dim.dim_ds, uses, where_atoms),
+    )
+
+
 @dataclass
 class _PushContext:
     dim_cte: CTE | UnionCTE
@@ -440,94 +566,14 @@ class UnionDimPushdown(OptimizationRule):
         for j in consumer.joins:
             if not isinstance(j, Join):
                 continue
-            if j.join_type != JoinType.INNER or j.has_predicate:
-                continue
-            if not j.pairs:
-                continue
-            join_qds = j.right.source
-            if join_qds.identifier == consumer.source.identifier:
-                continue
-            # A union-shaped dim pushed into another union's branches mangles
-            # the alias mapping: the long QDS identifier lands in the WHERE
-            # while the join renders with the dim CTE's short alias.
-            if (
-                isinstance(join_qds, QueryDatasource)
-                and join_qds.source_type == SourceType.UNION
-            ):
-                continue
-            if isinstance(join_qds, BuildDatasource):
-                dim_ds: BuildDatasource | QueryDatasource = join_qds
-            else:
-                base = join_qds.base_datasource
-                if isinstance(base, BuildDatasource) and base.identifier in bd_by_id:
-                    dim_ds = bd_by_id[base.identifier]
-                else:
-                    # No matching BD on the consumer: the dim is not inlineable
-                    # into a flat table ref, so keep the QDS form.
-                    dim_ds = join_qds
-            left_addrs = {p.left.address for p in j.pairs}
-            if not left_addrs.issubset(union_outputs):
-                continue
-            dim_aliases = {join_qds.safe_identifier, dim_ds.safe_identifier}
-            dim_cte = _find_dim_cte_for_qds(consumer, join_qds.identifier)
-            if dim_cte is not None:
-                dim_aliases.add(dim_cte.name)
-            if not _joins_dim_through_container(
-                consumer, j, dim_aliases, container_names
-            ):
-                continue
-            dim_grain_addrs = set(dim_ds.grain.components) if dim_ds.grain else set()
-            right_addrs = {p.right.address for p in j.pairs}
-            if dim_grain_addrs and not dim_grain_addrs.issubset(right_addrs):
+            dim = _pushable_dim(consumer, j, union_outputs, container_names, bd_by_id)
+            if dim is None:
                 continue
             key = (
-                dim_ds.identifier,
+                dim.dim_ds.identifier,
                 frozenset((p.left.address, p.right.address) for p in j.pairs),
             )
-            where_atoms = _dim_local_atoms(consumer, dim_ds)
-            consumer_uses = {c.address for c in consumer.source.input_concepts}
-            consumer_uses |= output_addresses(consumer)
-            if consumer.condition is not None:
-                for atom in decompose_condition(consumer.condition):
-                    if hasattr(atom, "concept_arguments"):
-                        consumer_uses |= {c.address for c in atom.concept_arguments}
-            # Stripping the dim from the consumer is only safe when every
-            # non-FK dim concept it uses is referenced solely in WHERE atoms
-            # (which relocate to the branches). A dim concept used in a
-            # SELECT/CASE projection cannot be rerouted through the union's
-            # output_columns because the render still references the original
-            # dim alias; the dim and filter still push for early filtering.
-            fk_addrs = {p.left.address for p in j.pairs} | {
-                p.right.address for p in j.pairs
-            }
-            where_atom_concepts: set[str] = set()
-            for atom in where_atoms:
-                where_atom_concepts |= {c.address for c in atom.row_arguments}
-            non_fk_dim_uses = {
-                c.address for c in dim_ds.output_concepts if c.address in consumer_uses
-            } - fk_addrs
-            strip_safe = not (non_fk_dim_uses - where_atom_concepts)
-            dim_concepts = [
-                c for c in dim_ds.output_concepts if c.address in consumer_uses
-            ]
-            # FK keys always ride along so the join condition has both sides.
-            present = {c.address for c in dim_concepts}
-            for p in j.pairs:
-                if p.right.address not in present:
-                    dim_concepts.append(p.right)
-                    present.add(p.right.address)
-            dim_concepts = _add_render_dependencies(
-                dim_concepts,
-                dim_ds,
-            )
-            result[key] = _DimDescriptor(
-                dim_qds=dim_ds,
-                join_qds_id=join_qds.identifier,
-                key_pairs=list(j.pairs),
-                dim_concepts=dim_concepts,
-                where_atoms=where_atoms,
-                strip_safe=strip_safe,
-            )
+            result[key] = _dim_descriptor(consumer, j.pairs, dim)
         return result
 
     def _find_shared_dims(

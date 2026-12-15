@@ -2675,82 +2675,104 @@ def _aggregate_beside_its_grain(pair: ConceptPair, pairs: list[ConceptPair]) -> 
     return bool(others) and grain <= {o.left.address for o in others}
 
 
-def reduce_concept_pairs(
-    pairs: list[ConceptPair],
-    right_source: DataSource,
-    join_type: JoinType = JoinType.INNER,
-    domain_graph: DomainGraph | None = None,
-    agreement: _Agreement | None = None,
-) -> list[ConceptPair]:
+@dataclass(frozen=True)
+class _PairReduction:
+    """The facts one join's pair reduction reads."""
+
+    pairs: list[ConceptPair]
+    right_grain: set[str]
+    # An authored join key member (`subset`/`equal`/`union`) pairs by its own
+    # physical column as part of the join's semantics. FD/grain implication
+    # holds within one entity, not across independently-authored sides, so
+    # inferring such a pair away changes which rows match.
+    authored_members: Collection[str]
+    null_safe_left: set[str]
+    null_safe_right: set[str]
+    agree: _Agreement
+
+    @classmethod
+    def of(
+        cls,
+        pairs: list[ConceptPair],
+        right_source: DataSource,
+        domain_graph: DomainGraph | None,
+        agreement: _Agreement | None,
+    ) -> _PairReduction:
+        return cls(
+            pairs,
+            set(right_source.grain.components),
+            domain_graph.authored_join_members() if domain_graph else frozenset(),
+            {pair.left.address for pair in pairs if pair.is_nullable},
+            {pair.right.address for pair in pairs if pair.is_nullable},
+            agreement or _Agreement(),
+        )
+
+
+def _fd_pruned(facts: _PairReduction, domain_graph: DomainGraph) -> set[int]:
+    """FD-closure pruning (docs/domain_graph_design.md step 4): a pair both of
+    whose sides are functionally determined by the SURVIVING joined keys is
+    redundant, since equality on the determinants implies equality here.
+    A property paired beside its own keys is the simplest case (its keys ->
+    property FD is declared); the closure also sees transitive dependencies
+    and grain FDs carried through complete bindings. Greedy over a working
+    determinant set so mutually-dependent keys keep exactly one pair; grain
+    pairs are never pruned (the grain restriction relies on them).
+    Only a key paired on plain equality vouches for its dependents. A
+    null-safe pair also matches NULL to NULL, and an FD says nothing about
+    rows with no key: two extension families both pad `item_id`, and
+    `product_id` is the one pair that still tells them apart.
+    Equality on one left node's keys says nothing about another left node's
+    columns unless an earlier join equated the two nodes on them
+    (`agreement`): `d0.species = r.species` leaves `gate.tree_form` free
+    when the gate joined on `city` alone."""
+    pairs = facts.pairs
     left_keys = {
         pair.left.address for pair in pairs if pair.left.purpose == Purpose.KEY
     }
     right_keys = {
         pair.right.address for pair in pairs if pair.right.purpose == Purpose.KEY
     }
-    grain_components = set(right_source.grain.components)
-    # An authored join key member (`subset`/`equal`/`union`) pairs by its own
-    # physical column as part of the join's semantics. FD/grain implication
-    # holds within one entity, not across independently-authored sides, so
-    # inferring such a pair away changes which rows match.
-    authored_members: Collection[str] = (
-        domain_graph.authored_join_members() if domain_graph else frozenset()
-    )
-    # FD-closure pruning (docs/domain_graph_design.md step 4): a pair both of
-    # whose sides are functionally determined by the SURVIVING joined keys is
-    # redundant, since equality on the determinants implies equality here.
-    # A property paired beside its own keys is the simplest case (its keys ->
-    # property FD is declared); the closure also sees transitive dependencies
-    # and grain FDs carried through complete bindings. Greedy over a working
-    # determinant set so mutually-dependent keys keep exactly one pair; grain
-    # pairs are never pruned (the grain restriction below relies on them).
-    # Only a key paired on plain equality vouches for its dependents. A
-    # null-safe pair also matches NULL to NULL, and an FD says nothing about
-    # rows with no key: two extension families both pad `item_id`, and
-    # `product_id` is the one pair that still tells them apart.
-    # Equality on one left node's keys says nothing about another left node's
-    # columns unless an earlier join equated the two nodes on them
-    # (`agreement`): `d0.species = r.species` leaves `gate.tree_form` free
-    # when the gate joined on `city` alone.
-    null_safe_left = {pair.left.address for pair in pairs if pair.is_nullable}
-    null_safe_right = {pair.right.address for pair in pairs if pair.is_nullable}
-    agree = agreement or _Agreement()
+    working = [
+        pair
+        for pair in pairs
+        if pair.left.address in left_keys - facts.null_safe_left
+        and pair.right.address in right_keys - facts.null_safe_right
+    ]
     fd_pruned: set[int] = set()
-    if domain_graph is not None and domain_graph.fd_edges:
-        working = [
-            pair
-            for pair in pairs
-            if pair.left.address in left_keys - null_safe_left
-            and pair.right.address in right_keys - null_safe_right
+    for index, pair in enumerate(pairs):
+        left_addr, right_addr = pair.left.address, pair.right.address
+        if right_addr in facts.right_grain:
+            continue
+        if _is_authored_pair(pair, facts.authored_members):
+            continue
+        node = pair.node.identifier
+        determinants = [
+            other
+            for other in working
+            if facts.agree.same(node, other.node.identifier, other.left.address)
         ]
-        for index, pair in enumerate(pairs):
-            left_addr, right_addr = pair.left.address, pair.right.address
-            if right_addr in grain_components:
-                continue
-            if _is_authored_pair(pair, authored_members):
-                continue
-            node = pair.node.identifier
-            determinants = [
-                other
-                for other in working
-                if agree.same(node, other.node.identifier, other.left.address)
+        determinant_left = {o.left.address for o in determinants} - {left_addr}
+        determinant_right = {o.right.address for o in determinants} - {right_addr}
+        if not (determinant_left and determinant_right):
+            continue
+        if domain_graph.determines(
+            determinant_left, left_addr
+        ) and domain_graph.determines(determinant_right, right_addr):
+            fd_pruned.add(index)
+            working = [
+                o
+                for o in working
+                if (o.left.address, o.right.address) != (left_addr, right_addr)
             ]
-            determinant_left = {o.left.address for o in determinants} - {left_addr}
-            determinant_right = {o.right.address for o in determinants} - {right_addr}
-            if not (determinant_left and determinant_right):
-                continue
-            if domain_graph.determines(
-                determinant_left, left_addr
-            ) and domain_graph.determines(determinant_right, right_addr):
-                fd_pruned.add(index)
-                working = [
-                    o
-                    for o in working
-                    if (o.left.address, o.right.address) != (left_addr, right_addr)
-                ]
+    return fd_pruned
+
+
+def _distinct_pairs(
+    facts: _PairReduction, fd_pruned: set[int], is_outer: bool
+) -> list[ConceptPair]:
+    pairs, agree = facts.pairs, facts.agree
     final: list[ConceptPair] = []
     seen: set[tuple[str, str]] = set()
-    is_outer = join_type in OUTER_JOIN_TYPES
     # one column paired from two left nodes is one pair only where an earlier
     # join equated them on it (`agreement`): met on another key alone, each
     # node's own equality is what ties its rows to the right's
@@ -2777,29 +2799,53 @@ def reduce_concept_pairs(
             prior[1] if prior else pair.node.identifier,
         )
         final.append(pair)
+    return final
+
+
+def _grain_restricted(
+    facts: _PairReduction, final: list[ConceptPair]
+) -> list[ConceptPair]:
+    """Where every right grain column is paired, none null-safely, a pair off
+    the grain (and not authored) is dropped once the grain pairs tie its left
+    node to the right."""
+    grain = facts.right_grain
     all_keys = {x.right.address for x in final}
-    if (
-        right_source.grain.components
-        and right_source.grain.components.issubset(all_keys)
-        and not right_source.grain.components & null_safe_right
-    ):
-        grain_pairs = [
-            x for x in final if x.right.address in right_source.grain.components
-        ]
-        final = [
-            x
-            for x in final
-            if x.right.address in right_source.grain.components
-            or _is_authored_pair(x, authored_members)
-            or not all(
-                any(
-                    y.right.address == component
-                    and agree.same(x.node.identifier, y.node.identifier, y.left.address)
-                    for y in grain_pairs
+    if not grain or not grain.issubset(all_keys) or grain & facts.null_safe_right:
+        return final
+    grain_pairs = [x for x in final if x.right.address in grain]
+    return [
+        x
+        for x in final
+        if x.right.address in grain
+        or _is_authored_pair(x, facts.authored_members)
+        or not all(
+            any(
+                y.right.address == component
+                and facts.agree.same(
+                    x.node.identifier, y.node.identifier, y.left.address
                 )
-                for component in right_source.grain.components
+                for y in grain_pairs
             )
-        ]
+            for component in grain
+        )
+    ]
+
+
+def reduce_concept_pairs(
+    pairs: list[ConceptPair],
+    right_source: DataSource,
+    join_type: JoinType = JoinType.INNER,
+    domain_graph: DomainGraph | None = None,
+    agreement: _Agreement | None = None,
+) -> list[ConceptPair]:
+    facts = _PairReduction.of(pairs, right_source, domain_graph, agreement)
+    fd_pruned = (
+        _fd_pruned(facts, domain_graph)
+        if domain_graph is not None and domain_graph.fd_edges
+        else set()
+    )
+    is_outer = join_type in OUTER_JOIN_TYPES
+    final = _grain_restricted(facts, _distinct_pairs(facts, fd_pruned, is_outer))
     return _whole_coalesce_groups(pairs, final) if is_outer else final
 
 
@@ -2868,6 +2914,105 @@ def _closure_keys(
     return row_keys(concept, environment)
 
 
+def _key_closure(
+    ds: DataSource, environment: BuildEnvironment | None
+) -> frozenset[str]:
+    """The source's outputs plus everything reachable through row keys
+    (`_closure_keys`) and pseudonyms, to fixpoint, before canonicalization."""
+    frontier: set[str] = set()
+    for concept in ds.output_concepts:
+        frontier.add(concept.address)
+        frontier.update(concept.pseudonyms)
+        frontier.update(_closure_keys(concept, environment))
+    closure: set[str] = set()
+    while frontier:
+        addr = frontier.pop()
+        if addr in closure:
+            continue
+        closure.add(addr)
+        if environment is None:
+            continue
+        concept_ref = environment.concepts.get(
+            addr
+        ) or environment.alias_origin_lookup.get(addr)
+        if concept_ref is None:
+            continue
+        frontier.update(_closure_keys(concept_ref, environment))
+        frontier.update(concept_ref.pseudonyms)
+    return frozenset(closure)
+
+
+@dataclass(frozen=True)
+class _JoinAxes:
+    """The axis views of a join tree's sources. Every keyless join re-asks
+    them for the same sources; memoized so the guard stays proportional to
+    the tree rather than to joins x tree."""
+
+    ds_node_map: dict[str, DataSource]
+    canonical: dict[str, str]
+    environment: BuildEnvironment | None
+    direct_cache: dict[str, frozenset[str]] = field(default_factory=dict)
+    closure_cache: dict[str, frozenset[str]] = field(default_factory=dict)
+    independent_cache: dict[str, bool] = field(default_factory=dict)
+
+    def _canon(self, addresses: Iterable[str]) -> frozenset[str]:
+        return frozenset(self.canonical.get(a, a) for a in addresses)
+
+    def row_independent(self, node: str) -> bool:
+        if node not in self.independent_cache:
+            self.independent_cache[node] = _row_independent(self.ds_node_map[node])
+        return self.independent_cache[node]
+
+    def direct_axis(self, node: str) -> frozenset[str]:
+        """Addresses this source can actually be JOINED ON: the columns it
+        projects. Hidden outputs count (rendered, just masked). A grain
+        component the source never emits does NOT count: you cannot join on a
+        column that isn't there."""
+        if node not in self.direct_cache:
+            # pseudonyms are same-value addresses (an alias output IS its
+            # source column): the axis a sibling renders under the original name
+            self.direct_cache[node] = self._canon(
+                equivalent_addresses(self.ds_node_map[node].output_concepts)
+            )
+        return self.direct_cache[node]
+
+    def key_closure(self, node: str) -> frozenset[str]:
+        """The addresses whose rows FD-determine this source's PROJECTED
+        values (`_key_closure`). A rename chain can hide its key several
+        environment hops deep. Seeded from outputs only, for the same reason
+        as `direct_axis`."""
+        if node not in self.closure_cache:
+            self.closure_cache[node] = self._canon(
+                _key_closure(self.ds_node_map[node], self.environment)
+            )
+        return self.closure_cache[node]
+
+
+def _keyless_offenders(axes: _JoinAxes, right: str, tree: set[str]) -> list[str]:
+    """The row-bearing sources in `tree` a keyless join of `right` would
+    cross with though they share an axis or a relation."""
+    right_direct = axes.direct_axis(right)
+    right_closure = axes.key_closure(right)
+    right_relation = _sole_projected_relation(axes.ds_node_map[right])
+    return sorted(
+        d
+        for d in tree
+        if not axes.row_independent(d)
+        and (
+            right_closure & axes.direct_axis(d)
+            or right_direct & axes.key_closure(d)
+            # Axis-disjoint but the same rows: two projections of one
+            # relation are correlated by construction, so the shared
+            # axis test never sees them (a union-TVF arm's key and
+            # value close over different domains).
+            or (
+                right_relation is not None
+                and right_relation == _sole_projected_relation(axes.ds_node_map[d])
+            )
+        )
+    )
+
+
 def _raise_if_keyless_row_bearing_join(
     joins: list[JoinOrderOutput],
     ds_node_map: dict[str, DataSource],
@@ -2888,71 +3033,7 @@ def _raise_if_keyless_row_bearing_join(
     Hard failure by design: silently shipping the cartesian is the worse
     outcome. When this fires, the fix belongs upstream in the demand/contract
     passes that let the axis go missing, not in relaxing the check."""
-
-    # Both axis views are pure functions of the node and every keyless join
-    # re-asks them for the same sources; memoize so the guard stays
-    # proportional to the tree rather than to joins x tree.
-    direct_cache: dict[str, frozenset[str]] = {}
-    closure_cache: dict[str, frozenset[str]] = {}
-    independent_cache: dict[str, bool] = {}
-
-    def _canon(addr: str) -> str:
-        return canonical.get(addr, addr)
-
-    def row_independent(node: str) -> bool:
-        if node not in independent_cache:
-            independent_cache[node] = _row_independent(ds_node_map[node])
-        return independent_cache[node]
-
-    def direct_axis(node: str) -> frozenset[str]:
-        """Addresses this source can actually be JOINED ON: the columns it
-        projects. Hidden outputs count (rendered, just masked). A grain
-        component the source never emits does NOT count: you cannot join on a
-        column that isn't there."""
-        if node in direct_cache:
-            return direct_cache[node]
-        ds = ds_node_map[node]
-        # pseudonyms are same-value addresses (an alias output IS its source
-        # column): the axis a sibling renders under the original name
-        result = frozenset(
-            {_canon(a) for a in equivalent_addresses(ds.output_concepts)}
-        )
-        direct_cache[node] = result
-        return result
-
-    def key_closure(node: str) -> frozenset[str]:
-        """Direct axis plus everything reachable through row keys
-        (`_closure_keys`) and pseudonyms, to fixpoint: the addresses whose rows
-        FD-determine this source's PROJECTED values. A rename chain can hide
-        its key several environment hops deep. Seeded from outputs only, for
-        the same reason as `direct_axis`."""
-        if node in closure_cache:
-            return closure_cache[node]
-        ds = ds_node_map[node]
-        frontier: set[str] = set()
-        for concept in ds.output_concepts:
-            frontier.add(concept.address)
-            frontier.update(concept.pseudonyms)
-            frontier.update(_closure_keys(concept, environment))
-        closure: set[str] = set()
-        while frontier:
-            addr = frontier.pop()
-            if addr in closure:
-                continue
-            closure.add(addr)
-            if environment is None:
-                continue
-            concept_ref = environment.concepts.get(
-                addr
-            ) or environment.alias_origin_lookup.get(addr)
-            if concept_ref is None:
-                continue
-            frontier.update(_closure_keys(concept_ref, environment))
-            frontier.update(concept_ref.pseudonyms)
-        result = frozenset({_canon(a) for a in closure})
-        closure_cache[node] = result
-        return result
-
+    axes = _JoinAxes(ds_node_map, canonical, environment)
     # the tree's base is no join's right side: a keyless join onto it names
     # no left
     tree = set(ds_node_map) - {j.right for j in joins}
@@ -2960,27 +3041,8 @@ def _raise_if_keyless_row_bearing_join(
         if j.left is not None:
             tree.add(j.left)
         tree.update(j.lefts)
-        if not j.keys and not row_independent(j.right):
-            right_direct = direct_axis(j.right)
-            right_closure = key_closure(j.right)
-            right_relation = _sole_projected_relation(ds_node_map[j.right])
-            offenders = sorted(
-                d
-                for d in tree
-                if not row_independent(d)
-                and (
-                    right_closure & direct_axis(d)
-                    or right_direct & key_closure(d)
-                    # Axis-disjoint but the same rows: two projections of one
-                    # relation are correlated by construction, so the shared
-                    # axis test never sees them (a union-TVF arm's key and
-                    # value close over different domains).
-                    or (
-                        right_relation is not None
-                        and right_relation == _sole_projected_relation(ds_node_map[d])
-                    )
-                )
-            )
+        if not j.keys and not axes.row_independent(j.right):
+            offenders = _keyless_offenders(axes, j.right, tree)
             if offenders:
                 raise UnresolvableQueryException(
                     "Planner emitted a keyless join between row-bearing sources "

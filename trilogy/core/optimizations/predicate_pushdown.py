@@ -1024,8 +1024,6 @@ class PredicatePushdown(OptimizationRule):
         # TODO - pushdown through unions
         if isinstance(cte, (UnionCTE, RecursiveCTE)):
             return False, None
-        optimized = False
-
         parents = cte.dependency_nodes()
         if not parents:
             self.debug(f"No parent CTEs for {cte.name}")
@@ -1049,69 +1047,100 @@ class PredicatePushdown(OptimizationRule):
         self.debug(
             f"Have {len(candidates)} candidates to try to push down from parent {type(cte.condition)}"
         )
-        # CTEs feeding this consumer's existence subselects. Sibling membership
-        # atoms of one AND-group are mutually redundant inside each other's
-        # feeder sets (the final AND already intersects them), and each push
-        # would promote the other feeder as a dependency, chaining feeder k
-        # over feeders 1..k-1: O(N^2) SQL and a join fan-out blow-up in the
-        # executing engine.
-        existence_feeders: set[str] = set()
-        for sources in cte.existence_source_map.values():
-            existence_feeders.update(sources)
+        existence_feeders = _existence_feeders(cte)
         optimized = False
         for candidate in candidates:
-            if _reads_rollup(candidate, cte):
-                self.debug(
-                    f"Not pushing {candidate} from {cte.name}: it reads a value "
-                    "the CTE rolls up"
-                )
-                continue
-            candidate_has_existence = isinstance(candidate, BuildConceptArgs) and any(
-                arg for group in candidate.existence_arguments for arg in group
+            pushed = self._push_candidate(
+                cte, candidate, parents, existence_feeders, inverse_map
             )
-            # Scalarity is parent-relative: a predicate on an aggregate-lineage
-            # concept is scalar inside a parent that materializes that concept
-            # as a plain output column. Pushing it there prunes rows earlier.
-            for parent_cte in parents:
-                if candidate_has_existence and parent_cte.name in existence_feeders:
-                    self.debug(
-                        f"Not pushing existence predicate {candidate} into "
-                        f"{parent_cte.name}: sibling existence feeder of {cte.name}"
-                    )
-                    continue
-                parent_materialized = _parent_materialized_addrs(parent_cte)
-                if is_scalar_condition(candidate, materialized=parent_materialized):
-                    local_pushdown = self._check_parent(
-                        cte=cte,
-                        parent_cte=parent_cte,
-                        candidate=candidate,
-                        inverse_map=inverse_map,
-                    )
-                    optimized = optimized or local_pushdown
-                    if local_pushdown:
-                        self.complete[parent_cte.name] = False
-                    self.debug(
-                        f"Pushed down {candidate} from {cte.name} to {parent_cte.name}"
-                    )
-                elif self.having_alias:
-                    # Non-scalar even for this parent; only a group parent can
-                    # carry it as HAVING.
-                    local = self._push_having_into_group_parent(
-                        parent_cte=parent_cte,
-                        candidate=candidate,
-                        inverse_map=inverse_map,
-                    )
-                    optimized = optimized or local
-                    if local:
-                        self.complete[parent_cte.name] = False
-                else:
-                    self.debug(
-                        f"Skipping non-scalar {candidate} into {parent_cte.name}; "
-                        "dialect has no HAVING-by-alias support"
-                    )
+            optimized = optimized or pushed
 
         self.complete[cte.name] = True
         return optimized, None
+
+    def _push_candidate(
+        self,
+        cte: CTE,
+        candidate,
+        parents: list[CTE | UnionCTE],
+        existence_feeders: set[str],
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
+        if _reads_rollup(candidate, cte):
+            self.debug(
+                f"Not pushing {candidate} from {cte.name}: it reads a value "
+                "the CTE rolls up"
+            )
+            return False
+        candidate_has_existence = _has_existence(candidate)
+        optimized = False
+        for parent_cte in parents:
+            if candidate_has_existence and parent_cte.name in existence_feeders:
+                self.debug(
+                    f"Not pushing existence predicate {candidate} into "
+                    f"{parent_cte.name}: sibling existence feeder of {cte.name}"
+                )
+                continue
+            pushed = self._route_to_parent(cte, parent_cte, candidate, inverse_map)
+            optimized = optimized or pushed
+        return optimized
+
+    def _route_to_parent(
+        self,
+        cte: CTE,
+        parent_cte: CTE | UnionCTE,
+        candidate,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+    ) -> bool:
+        # Scalarity is parent-relative: a predicate on an aggregate-lineage
+        # concept is scalar inside a parent that materializes that concept
+        # as a plain output column. Pushing it there prunes rows earlier.
+        parent_materialized = _parent_materialized_addrs(parent_cte)
+        if is_scalar_condition(candidate, materialized=parent_materialized):
+            pushed = self._check_parent(
+                cte=cte,
+                parent_cte=parent_cte,
+                candidate=candidate,
+                inverse_map=inverse_map,
+            )
+            if pushed:
+                self.complete[parent_cte.name] = False
+            self.debug(f"Pushed down {candidate} from {cte.name} to {parent_cte.name}")
+            return pushed
+        if self.having_alias:
+            # Non-scalar even for this parent; only a group parent can
+            # carry it as HAVING.
+            pushed = self._push_having_into_group_parent(
+                parent_cte=parent_cte,
+                candidate=candidate,
+                inverse_map=inverse_map,
+            )
+            if pushed:
+                self.complete[parent_cte.name] = False
+            return pushed
+        self.debug(
+            f"Skipping non-scalar {candidate} into {parent_cte.name}; "
+            "dialect has no HAVING-by-alias support"
+        )
+        return False
+
+
+def _existence_feeders(cte: CTE) -> set[str]:
+    """CTEs feeding this consumer's existence subselects. Sibling membership
+    atoms of one AND-group are mutually redundant inside each other's feeder
+    sets (the final AND already intersects them), and each push would promote
+    the other feeder as a dependency, chaining feeder k over feeders 1..k-1:
+    O(N^2) SQL and a join fan-out blow-up in the executing engine."""
+    feeders: set[str] = set()
+    for sources in cte.existence_source_map.values():
+        feeders.update(sources)
+    return feeders
+
+
+def _has_existence(candidate) -> bool:
+    return isinstance(candidate, BuildConceptArgs) and any(
+        arg for group in candidate.existence_arguments for arg in group
+    )
 
 
 def _atom_sourced_only_from_parents(atom, cte: CTE) -> bool:

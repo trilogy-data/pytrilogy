@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from trilogy.core.enums import Granularity
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import (
@@ -57,6 +59,129 @@ def _reads_one_row(lineages: list[BuildFilterItem]) -> bool:
     )
 
 
+def _pass_through(
+    outputs: list[BuildConcept], parents: list[StrategyNode], existence_source: bool
+) -> list[BuildConcept]:
+    """Parent outputs carried past the filter so a consumer can reach back."""
+    if existence_source:
+        return []
+    pass_through: list[BuildConcept] = []
+    seen = {c.address for c in outputs}
+    for parent in parents:
+        for output in parent.output_concepts:
+            if output.address not in seen:
+                pass_through.append(output)
+                seen.add(output.address)
+    return pass_through
+
+
+@dataclass(frozen=True)
+class _Collapse:
+    """The grain a filter groups to and what it emits there."""
+
+    grain: BuildGrain
+    outputs: list[BuildConcept]
+
+
+def _scalar_collapse(
+    outputs: list[BuildConcept], pass_through: list[BuildConcept]
+) -> _Collapse:
+    # one value gated on whether any in-scope row passes: a one-row group
+    return _Collapse(
+        BuildGrain(),
+        list(outputs)
+        + [o for o in pass_through if o.granularity == Granularity.SINGLE_ROW],
+    )
+
+
+def _entity_grain(
+    outputs: list[BuildConcept], environment: BuildEnvironment, g: ReferenceGraph
+) -> set[str]:
+    # projected or not, a property stands for its keys: `select name,
+    # late_name` is at customer grain
+    return set().union(
+        *(entity_keys(o.address, environment, g.scope) or {o.address} for o in outputs)
+    )
+
+
+def _reads_finer(
+    filter_lineages: list[BuildFilterItem],
+    entity_grain: set[str],
+    environment: BuildEnvironment,
+) -> bool:
+    return any(
+        not build_fd_determines(environment, entity_grain, r.address)
+        for lineage in filter_lineages
+        for r in lineage.where.row_arguments
+        # a total is one value on every row: any key decides it
+        if r.granularity != Granularity.SINGLE_ROW
+    )
+
+
+def _entity_collapse(
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    pass_through: list[BuildConcept],
+    filter_lineages: list[BuildFilterItem],
+    environment: BuildEnvironment,
+    grain_keys: frozenset[str],
+    g: ReferenceGraph,
+) -> _Collapse | None:
+    entity_grain = _entity_grain(outputs, environment, g)
+    collapsible = all(
+        bool(o.keys) and set(o.keys or ()) <= entity_grain
+        for o in outputs
+        if isinstance(o.lineage, BuildFilterItem)
+    )
+    if not (collapsible and _reads_finer(filter_lineages, entity_grain, environment)):
+        return None
+    # the rows keep the group's other keys their parents hold: paired
+    # on one, a row collapsed past it meets every value of it
+    # (`Filters.collapse_drops_paired_key`)
+    entity_grain |= grain_keys & {c.address for p in parents for c in p.output_concepts}
+    return _Collapse(
+        BuildGrain(components=entity_grain),
+        list(outputs)
+        + [
+            o
+            for o in pass_through
+            if o.address in entity_grain
+            or (o.grain is not None and set(o.grain.components) <= entity_grain)
+        ],
+    )
+
+
+def _collapse(
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    pass_through: list[BuildConcept],
+    filter_lineages: list[BuildFilterItem],
+    environment: BuildEnvironment,
+    grain_keys: frozenset[str],
+    g: ReferenceGraph,
+) -> _Collapse | None:
+    """The group a keyed filter with no row predicate collapses to, if any."""
+    if all(
+        o.granularity == Granularity.SINGLE_ROW for o in outputs
+    ) and not _reads_one_row(filter_lineages):
+        return _scalar_collapse(outputs, pass_through)
+    return _entity_collapse(
+        outputs, parents, pass_through, filter_lineages, environment, grain_keys, g
+    )
+
+
+def _set_grain(
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    environment: BuildEnvironment,
+) -> BuildGrain | None:
+    # a semijoin RHS is a set: emit it at the set's own grain, not the
+    # scan's (`week_seq ? date in (...)` reads a date-grain scan)
+    if _rows_unique_at_set(outputs, parents, environment):
+        return None
+    return BuildGrain(components={o.address for o in outputs})
+
+
 def gen_filter(
     outputs: list[BuildConcept],
     parents: list[StrategyNode],
@@ -90,16 +215,8 @@ def gen_filter(
     aggregate consumer (`collapse_to_grain`), which counts the per-row CASE.
     The group's own keys its parents hold (`grain_keys`) survive the collapse.
     """
-    pass_through: list[BuildConcept] = []
-    seen = {c.address for c in outputs}
-    if not existence_source:
-        for parent in parents:
-            for output in parent.output_concepts:
-                if output.address not in seen:
-                    pass_through.append(output)
-                    seen.add(output.address)
+    pass_through = _pass_through(outputs, parents, existence_source)
     full_outputs = list(outputs) + pass_through
-
     filter_lineages = [
         o.lineage for o in outputs if isinstance(o.lineage, BuildFilterItem)
     ]
@@ -109,63 +226,18 @@ def gen_filter(
         intrinsic_filter_pushdown or existence_source,
         sets=set_filter_pushdown,
     )
-
-    grain: BuildGrain | None = None
-    if (
-        filter_lineages
-        and intrinsic is None
-        and collapse_to_grain
-        and all(o.granularity == Granularity.SINGLE_ROW for o in outputs)
-        and not _reads_one_row(filter_lineages)
-    ):
-        # one value gated on whether any in-scope row passes: a one-row group
-        grain = BuildGrain()
-        full_outputs = list(outputs) + [
-            o for o in pass_through if o.granularity == Granularity.SINGLE_ROW
-        ]
-    elif filter_lineages and intrinsic is None and collapse_to_grain:
-        # projected or not, a property stands for its keys: `select name,
-        # late_name` is at customer grain
-        entity_grain: set[str] = set().union(
-            *(
-                entity_keys(o.address, environment, g.scope) or {o.address}
-                for o in outputs
-            )
+    collapse = (
+        _collapse(
+            outputs, parents, pass_through, filter_lineages, environment, grain_keys, g
         )
-        collapsible = all(
-            bool(o.keys) and set(o.keys or ()) <= entity_grain
-            for o in outputs
-            if isinstance(o.lineage, BuildFilterItem)
-        )
-        finer = any(
-            not build_fd_determines(environment, entity_grain, r.address)
-            for lineage in filter_lineages
-            for r in lineage.where.row_arguments
-            # a total is one value on every row: any key decides it
-            if r.granularity != Granularity.SINGLE_ROW
-        )
-        if collapsible and finer:
-            # the rows keep the group's other keys their parents hold: paired
-            # on one, a row collapsed past it meets every value of it
-            # (`Filters.collapse_drops_paired_key`)
-            entity_grain |= grain_keys & {
-                c.address for p in parents for c in p.output_concepts
-            }
-            grain = BuildGrain(components=entity_grain)
-            full_outputs = list(outputs) + [
-                o
-                for o in pass_through
-                if o.address in entity_grain
-                or (o.grain is not None and set(o.grain.components) <= entity_grain)
-            ]
-    if (
-        existence_source
-        and grain is None
-        and not _rows_unique_at_set(outputs, parents, environment)
-    ):
-        # a semijoin RHS is a set: emit it at the set's own grain, not the
-        # scan's (`week_seq ? date in (...)` reads a date-grain scan)
-        grain = BuildGrain(components={o.address for o in outputs})
+        if filter_lineages and intrinsic is None and collapse_to_grain
+        else None
+    )
+    grain = collapse.grain if collapse else None
+    if collapse:
+        full_outputs = collapse.outputs
+    elif existence_source:
+        grain = _set_grain(outputs, parents, environment)
 
     combined = combine_condition_atoms(
         [c for c in (conditions.conditional if conditions else None, intrinsic) if c]

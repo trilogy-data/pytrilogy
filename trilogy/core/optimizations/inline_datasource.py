@@ -24,6 +24,9 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
 )
 
+_FoldPlan = tuple[list[tuple[int, BuildConcept]], set[str]]
+
+
 _SQL_STRING_RE = re.compile(r"'(?:[^']|'')*'")
 _SQL_TOKEN_RE = re.compile(r'"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*')
 
@@ -273,7 +276,7 @@ def _fold_plan(
     cte: CTE,
     parent: DatasourceCTE,
     base: BuildDatasource,
-) -> tuple[set[str], tuple[list[tuple[int, BuildConcept]], set[str]] | None]:
+) -> tuple[set[str], _FoldPlan | None]:
     """The join keys the raw scan cannot supply, and the rename-fold plan
     covering whatever else the consumer reads through this parent. An empty
     plan means nothing needs folding; None means no fold is provable.
@@ -302,6 +305,50 @@ def _fold_plan(
     return set(), _rename_fold_plan(cte, parent, missing, root_outputs)
 
 
+def _shape_blocker(
+    cte: CTE,
+    parent: DatasourceCTE,
+    inverse_map: dict[str, list[CTE | UnionCTE]],
+    parent_count: int,
+) -> str | None:
+    """Why ``parent``'s own shape keeps it out of ``cte``, or None."""
+    if not parent.is_root_datasource:
+        return f"parent {parent.name} is not root"
+    if parent.dependency_nodes():
+        return f"parent {parent.name} has parents"
+    if parent.source.presence_marker is not None:
+        return f"a padding guard reads {parent.name}'s presence marker"
+    if parent.condition and not _can_inline_filtered_parent(cte, parent, inverse_map):
+        return f"parent {parent.name} has condition, cannot be inlined"
+    if parent.group_to_grain:
+        return f"parent {parent.name} is grouped"
+    root = parent.source.base_datasource
+    if not isinstance(root, BuildDatasource):
+        return f"Parent {parent.name} is not datasource"
+    if not root.can_be_inlined:
+        return f"Parent {parent.name} datasource is not inlineable"
+    if not _raw_columns_inline_safely(cte, parent, root, parent_count):
+        return (
+            f"Parent {parent.name} has raw() columns "
+            "the consumer's joins would misattribute"
+        )
+    return None
+
+
+def _apply_fold_plan(cte: CTE, folded: DatasourceCTE, plan: _FoldPlan) -> None:
+    columns, released = plan
+    for i, new_col in columns:
+        # Render the rename from lineage post-fold; a stale source_map
+        # entry would win over lineage and point at a column the raw
+        # table does not have.
+        cte.output_columns[i] = new_col
+        cte.source_map.pop(new_col.address, None)
+    for address in released:
+        cte.source_map.pop(address, None)
+    if folded.condition is not None:
+        cte.condition = append_condition(cte.condition, folded.condition)
+
+
 class InlineDatasource(OptimizationRule):
     def __init__(self) -> None:
         super().__init__()
@@ -326,127 +373,97 @@ class InlineDatasource(OptimizationRule):
             f"Checking {cte.name} for consolidating inline tables with {len(parents)} parents"
         )
         to_inline: list[DatasourceCTE] = []
-        for parent_cte in parents:
-            if isinstance(parent_cte, UnionCTE):
+        for parent in parents:
+            if isinstance(parent, (UnionCTE, RecursiveCTE)):
                 continue
-            if isinstance(parent_cte, RecursiveCTE):
-                continue
-            if not isinstance(parent_cte, DatasourceCTE):
+            if not isinstance(parent, DatasourceCTE):
                 self.debug(
-                    f"Cannot inline: parent {parent_cte.name} is not a DatasourceCTE"
+                    f"Cannot inline: parent {parent.name} is not a DatasourceCTE"
                 )
                 continue
-            if not parent_cte.is_root_datasource:
-                self.debug(f"Cannot inline: parent {parent_cte.name} is not root")
-                continue
-            if parent_cte.dependency_nodes():
-                self.debug(f"Cannot inline: parent {parent_cte.name} has parents")
-                continue
-            if parent_cte.source.presence_marker is not None:
-                self.debug(
-                    f"Cannot inline: a padding guard reads {parent_cte.name}'s presence marker"
-                )
-                continue
-            filtered_inline = _can_inline_filtered_parent(cte, parent_cte, inverse_map)
-            if parent_cte.condition and not filtered_inline:
-                self.debug(
-                    f"Cannot inline: parent {parent_cte.name} has condition, cannot be inlined"
-                )
-                continue
-            if parent_cte.group_to_grain:
-                self.debug(f"Cannot inline: parent {parent_cte.name} is grouped")
-                continue
-            raw_root = parent_cte.source.base_datasource
-            if not isinstance(raw_root, BuildDatasource):
-                self.debug(f"Cannot inline: Parent {parent_cte.name} is not datasource")
-                continue
-            root: BuildDatasource = raw_root
-            if not root.can_be_inlined:
-                self.debug(
-                    f"Cannot inline: Parent {parent_cte.name} datasource is not inlineable"
-                )
-                continue
-            if not _raw_columns_inline_safely(cte, parent_cte, root, len(parents)):
-                self.debug(
-                    f"Cannot inline: Parent {parent_cte.name} has raw() columns "
-                    "the consumer's joins would misattribute"
-                )
-                continue
-            join_demand, plan = _fold_plan(cte, parent_cte, root)
-            if join_demand:
-                self.log(
-                    f"Cannot inline: join keys {join_demand} read from "
-                    f"{parent_cte.name} are not columns of the raw datasource"
-                )
-                continue
-            if plan is None:
-                self.log(
-                    f"Cannot inline: Not all required inputs to {parent_cte.name} are found on datasource"
-                )
-                continue
-            if not root.grain.issubset(parent_cte.grain):
-                self.log(
-                    f"Cannot inline: {parent_cte.name} is at wrong grain to inline ({root.grain} vs {parent_cte.grain})"
-                )
-                continue
-            to_inline.append(parent_cte)
-
+            if self._inlineable(cte, parent, inverse_map, len(parents)):
+                to_inline.append(parent)
         # Register every candidate before inlining any, so the cutoff count
         # reflects all consumers of a raw source.
+        if self._register(cte, to_inline):
+            return True, None
+        optimized = False
+        for replaceable in to_inline:
+            optimized = self._inline(cte, replaceable) or optimized
+        return optimized, None
+
+    def _inlineable(
+        self,
+        cte: CTE,
+        parent: DatasourceCTE,
+        inverse_map: dict[str, list[CTE | UnionCTE]],
+        parent_count: int,
+    ) -> bool:
+        blocker = _shape_blocker(cte, parent, inverse_map, parent_count)
+        if blocker is not None:
+            self.debug(f"Cannot inline: {blocker}")
+            return False
+        root = parent.source.base_datasource
+        assert isinstance(root, BuildDatasource)
+        join_demand, plan = _fold_plan(cte, parent, root)
+        if join_demand:
+            self.log(
+                f"Cannot inline: join keys {join_demand} read from "
+                f"{parent.name} are not columns of the raw datasource"
+            )
+            return False
+        if plan is None:
+            self.log(
+                f"Cannot inline: Not all required inputs to {parent.name} are found on datasource"
+            )
+            return False
+        if not root.grain.issubset(parent.grain):
+            self.log(
+                f"Cannot inline: {parent.name} is at wrong grain to inline ({root.grain} vs {parent.grain})"
+            )
+            return False
+        return True
+
+    def _register(self, cte: CTE, to_inline: list[DatasourceCTE]) -> bool:
         registered = False
         for replaceable in to_inline:
             if replaceable.name not in self.candidates[cte.name]:
                 self.candidates[cte.name].add(replaceable.name)
                 self.count[replaceable.source.identifier] += 1
                 registered = True
-        if registered:
-            return True, None
-        optimized = False
-        for replaceable in to_inline:
-            if (
-                self.count[replaceable.source.identifier]
-                > CONFIG.optimizations.constant_inline_cutoff
-            ):
-                self.log(
-                    f"Skipping inlining raw datasource {replaceable.source.identifier} ({replaceable.name}) due to multiple references"
-                )
-                continue
-            replaceable_base = replaceable.source.base_datasource
-            # Candidacy already established both, on the visit that registered it.
-            assert isinstance(replaceable_base, BuildDatasource)
-            # Recompute at apply time: candidacy was established on a prior
-            # visit and other merges may have shifted this CTE's source_map.
-            join_demand, plan = _fold_plan(cte, replaceable, replaceable_base)
-            if join_demand:
-                self.log(
-                    f"Failed to inline {replaceable.name}: join keys {join_demand} "
-                    "are not columns of the raw datasource"
-                )
-                continue
-            if plan is None:
-                self.log(
-                    f"Failed to inline {replaceable.name}: rename fold no longer provable"
-                )
-                continue
-            result = cte.inline_parent_datasource(replaceable, force_group=False)
-            if result:
-                columns, released = plan
-                for i, new_col in columns:
-                    # Render the rename from lineage post-fold; a stale source_map
-                    # entry would win over lineage and point at a column the raw
-                    # table does not have.
-                    cte.output_columns[i] = new_col
-                    cte.source_map.pop(new_col.address, None)
-                for address in released:
-                    cte.source_map.pop(address, None)
-                if replaceable.condition is not None:
-                    cte.condition = append_condition(
-                        cte.condition, replaceable.condition
-                    )
-                self.log(
-                    f"Inlined parent {replaceable.name} with {replaceable.source.safe_identifier}"
-                )
-                optimized = True
-            else:
-                self.log(f"Failed to inline {replaceable.name}")
-        return optimized, None
+        return registered
+
+    def _inline(self, cte: CTE, replaceable: DatasourceCTE) -> bool:
+        if (
+            self.count[replaceable.source.identifier]
+            > CONFIG.optimizations.constant_inline_cutoff
+        ):
+            self.log(
+                f"Skipping inlining raw datasource {replaceable.source.identifier} ({replaceable.name}) due to multiple references"
+            )
+            return False
+        replaceable_base = replaceable.source.base_datasource
+        # Candidacy already established both, on the visit that registered it.
+        assert isinstance(replaceable_base, BuildDatasource)
+        # Recompute at apply time: candidacy was established on a prior
+        # visit and other merges may have shifted this CTE's source_map.
+        join_demand, plan = _fold_plan(cte, replaceable, replaceable_base)
+        if join_demand:
+            self.log(
+                f"Failed to inline {replaceable.name}: join keys {join_demand} "
+                "are not columns of the raw datasource"
+            )
+            return False
+        if plan is None:
+            self.log(
+                f"Failed to inline {replaceable.name}: rename fold no longer provable"
+            )
+            return False
+        if not cte.inline_parent_datasource(replaceable, force_group=False):
+            self.log(f"Failed to inline {replaceable.name}")
+            return False
+        _apply_fold_plan(cte, replaceable, plan)
+        self.log(
+            f"Inlined parent {replaceable.name} with {replaceable.source.safe_identifier}"
+        )
+        return True

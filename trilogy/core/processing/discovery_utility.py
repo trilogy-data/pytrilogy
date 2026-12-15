@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX, logger
@@ -149,42 +150,73 @@ def calculate_effective_parent_grain(
         return node.grain or BuildGrain()
 
 
-def check_if_group_required(
-    downstream_concepts: list[BuildConcept],
-    parents: Sequence[QueryDatasource | BuildDatasource],
-    environment: BuildEnvironment,
-    depth: int = 0,
-) -> GroupRequiredResponse:
-    padding = "\t" * depth
-    target_grain = BuildGrain.from_concepts(
-        downstream_concepts,
-        environment=environment,
-    )
+@dataclass(frozen=True)
+class _GroupCheck:
+    """The grains one group-requirement check compares."""
 
-    comp_grain = BuildGrain()
-    for source in parents:
-        comp_grain += calculate_effective_parent_grain(source)
+    downstream_concepts: list[BuildConcept]
+    parents: Sequence[QueryDatasource | BuildDatasource]
+    environment: BuildEnvironment
+    target_grain: BuildGrain
+    comp_grain: BuildGrain
+    padding: str
 
+    @classmethod
+    def of(
+        cls,
+        downstream_concepts: list[BuildConcept],
+        parents: Sequence[QueryDatasource | BuildDatasource],
+        environment: BuildEnvironment,
+        depth: int,
+    ) -> "_GroupCheck":
+        comp_grain = BuildGrain()
+        for source in parents:
+            comp_grain += calculate_effective_parent_grain(source)
+        return cls(
+            downstream_concepts,
+            parents,
+            environment,
+            BuildGrain.from_concepts(downstream_concepts, environment=environment),
+            comp_grain,
+            "\t" * depth,
+        )
+
+    def log(self, message: str) -> None:
+        logger.info(f"{self.padding}{LOGGER_PREFIX} {message}")
+
+    def unneeded(self, target: BuildGrain | None = None) -> GroupRequiredResponse:
+        return GroupRequiredResponse(
+            self.target_grain if target is None else target, self.comp_grain, False
+        )
+
+
+def _decided_by_grain(check: _GroupCheck) -> GroupRequiredResponse | None:
+    target_grain, comp_grain = check.target_grain, check.comp_grain
     if comp_grain.abstract and not target_grain.abstract:
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Group requirement check: upstream grain is abstract, cannot determine grouping requirement, assuming group required"
+        check.log(
+            "Group requirement check: upstream grain is abstract, cannot determine grouping requirement, assuming group required"
         )
         return GroupRequiredResponse(target_grain, comp_grain, True)
     if comp_grain.issubset(target_grain):
-
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Group requirement check:  {comp_grain}, target: {target_grain}, grain is subset of target, no group node required"
+        check.log(
+            f"Group requirement check:  {comp_grain}, target: {target_grain}, grain is subset of target, no group node required"
         )
-        return GroupRequiredResponse(target_grain, comp_grain, False)
+        return check.unneeded()
+    return None
+
+
+def _target_coverage(check: _GroupCheck, padded: frozenset[str]) -> set[str]:
     # Expand target via concept-coverage so a MULTISELECT align identity
     # covers its source keys and a comp_grain carrying them does not look like
     # extra grain. An aggregate's by-keys are not covered: nothing anchors a
     # value of them to them, so an upstream at the by-grain is finer and a
     # regroup is required, whatever else the target holds
     # (`SelectGrain.by_keys_split_tuple`).
-    padded = padded_filters(target_grain, parents, environment)
     target_coverage = _grain_coverage_addresses(
-        target_grain, environment, include_aggregate_by_keys=False, padded=padded
+        check.target_grain,
+        check.environment,
+        include_aggregate_by_keys=False,
+        padded=padded,
     )
     # A projected column is constant within its own output row, so it covers
     # itself and determines what it determines, whatever the target grain's
@@ -192,14 +224,22 @@ def check_if_group_required(
     # LEFT items FULL products` folds under `id`, which the FULL pads.
     target_coverage.update(
         equivalent
-        for concept in downstream_concepts
+        for concept in check.downstream_concepts
         for equivalent in concept.equivalent_addresses
     )
+    return target_coverage
+
+
+def _decided_by_coverage(
+    check: _GroupCheck, padded: frozenset[str]
+) -> GroupRequiredResponse | None:
+    comp_grain = check.comp_grain
+    target_coverage = _target_coverage(check, padded)
     if comp_grain.components.issubset(target_coverage):
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Group requirement check:  {comp_grain} covered by target coverage {target_coverage}, no group node required"
+        check.log(
+            f"Group requirement check:  {comp_grain} covered by target coverage {target_coverage}, no group node required"
         )
-        return GroupRequiredResponse(target_grain, comp_grain, False)
+        return check.unneeded()
     # FD closure: an upstream grain component the target functionally
     # determines is constant within each output row, so the rows are already
     # unique at the target grain, however many key hops away (cluster_id keyed
@@ -213,64 +253,91 @@ def check_if_group_required(
     # rows alone, and the unreturned lines under one NULL are not one row
     # (`select return_id, reason, pname` gave the product's two lines twice).
     nullable = equivalent_addresses(
-        c for parent in parents for c in parent.nullable_concepts
+        c for parent in check.parents for c in parent.nullable_concepts
     )
     if determined_past_nulls(
-        environment, target_coverage, nullable, comp_grain.components
+        check.environment, target_coverage, nullable, comp_grain.components
     ):
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Group requirement check: {comp_grain} functionally determined by target {target_grain}, no group node required"
+        check.log(
+            f"Group requirement check: {comp_grain} functionally determined by target {check.target_grain}, no group node required"
         )
-        return GroupRequiredResponse(target_grain, comp_grain, False)
+        return check.unneeded()
+    return None
+
+
+def _decided_by_unique_properties(
+    check: _GroupCheck,
+) -> GroupRequiredResponse | None:
+    target_grain, comp_grain, environment = (
+        check.target_grain,
+        check.comp_grain,
+        check.environment,
+    )
     difference = [
         environment.concepts[c] for c in (comp_grain - target_grain).components
     ]
-    logger.info(
-        f"{padding}{LOGGER_PREFIX} Group requirement check: upstream grain: {comp_grain}, desired grain: {target_grain} from, difference {[x.address for x in difference]}"
+    check.log(
+        f"Group requirement check: upstream grain: {comp_grain}, desired grain: {target_grain} from, difference {[x.address for x in difference]}"
     )
     for x in difference:
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Difference concept {x.address} purpose {x.purpose} keys {x.keys}"
-        )
-
-    if difference and all(x.purpose == Purpose.KEY for x in difference):
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} checking if downstream is unique properties of key"
-        )
-        replaced_grain_raw: list[set[str]] = [
-            (x.keys or set() if x.purpose == Purpose.UNIQUE_PROPERTY else {x.address})
-            for x in downstream_concepts
-            if x.address in target_grain.components
-        ]
-        replaced_grain = [item for sublist in replaced_grain_raw for item in sublist]
-        unique_grain_comp = BuildGrain.from_concepts(
-            replaced_grain, environment=environment
-        )
-        if comp_grain.issubset(unique_grain_comp):
-            logger.info(
-                f"{padding}{LOGGER_PREFIX} Group requirement check: skipped due to unique property validation"
-            )
-            return GroupRequiredResponse(target_grain, comp_grain, False)
-    logger.info(
-        f"{padding}{LOGGER_PREFIX} Checking for grain equivalence for filters and rowsets"
+        check.log(f"Difference concept {x.address} purpose {x.purpose} keys {x.keys}")
+    if not difference or not all(x.purpose == Purpose.KEY for x in difference):
+        return None
+    check.log("checking if downstream is unique properties of key")
+    replaced_grain_raw: list[set[str]] = [
+        (x.keys or set() if x.purpose == Purpose.UNIQUE_PROPERTY else {x.address})
+        for x in check.downstream_concepts
+        if x.address in target_grain.components
+    ]
+    replaced_grain = [item for sublist in replaced_grain_raw for item in sublist]
+    unique_grain_comp = BuildGrain.from_concepts(
+        replaced_grain, environment=environment
     )
+    if comp_grain.issubset(unique_grain_comp):
+        check.log("Group requirement check: skipped due to unique property validation")
+        return check.unneeded()
+    return None
+
+
+def _decided_by_source_grain(
+    check: _GroupCheck, padded: frozenset[str]
+) -> GroupRequiredResponse | None:
+    check.log("Checking for grain equivalence for filters and rowsets")
+    environment = check.environment
     ngrain = []
-    for con in target_grain.components:
+    for con in check.target_grain.components:
         full = environment.concepts[con]
         ngrain.append(con if con in padded else concept_source_address(full))
-    target_grain2 = BuildGrain.from_concepts(
-        ngrain,
-        environment=environment,
-    )
-    if comp_grain.issubset(target_grain2):
-        logger.info(
-            f"{padding}{LOGGER_PREFIX} Group requirement check: {comp_grain}, {target_grain2}, pre rowset grain is subset of target, no group node required"
+    target_grain2 = BuildGrain.from_concepts(ngrain, environment=environment)
+    if check.comp_grain.issubset(target_grain2):
+        check.log(
+            f"Group requirement check: {check.comp_grain}, {target_grain2}, pre rowset grain is subset of target, no group node required"
         )
-        return GroupRequiredResponse(target_grain2, comp_grain, False)
+        return check.unneeded(target_grain2)
+    return None
 
-    logger.info(f"{padding}{LOGGER_PREFIX} Group requirement check: group required")
+
+def check_if_group_required(
+    downstream_concepts: list[BuildConcept],
+    parents: Sequence[QueryDatasource | BuildDatasource],
+    environment: BuildEnvironment,
+    depth: int = 0,
+) -> GroupRequiredResponse:
+    check = _GroupCheck.of(downstream_concepts, parents, environment, depth)
+    decided = _decided_by_grain(check)
+    if decided is not None:
+        return decided
+    padded = padded_filters(check.target_grain, parents, environment)
+    decided = (
+        _decided_by_coverage(check, padded)
+        or _decided_by_unique_properties(check)
+        or _decided_by_source_grain(check, padded)
+    )
+    if decided is not None:
+        return decided
+    check.log("Group requirement check: group required")
     return GroupRequiredResponse(
-        target=target_grain, upstream=comp_grain, required=True
+        target=check.target_grain, upstream=check.comp_grain, required=True
     )
 
 
