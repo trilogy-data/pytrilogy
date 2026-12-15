@@ -9341,6 +9341,41 @@ election, not the padded fallback.
      that needs a hand. `verify.py` checks that every definition is
      AST-identical in exactly one new module.
 
+     **Gate** (seams 161 to 171, on `d77ee0f`).
+     - **Corpus** (208 statements): 0 moved, on each seam.
+     - **Definitions:** every top-level definition of the eleven modules
+       (755) is AST-identical before and after.
+     - **Suite** (`-n 3`): 62,442 passed on each side. The same 17
+       credential-bound BigQuery, Snowflake and GCS tests failed on each
+       side. Two more failed on one side only, and neither touches the
+       planner:
+       - `test_copy_perf`, a timing test, failed only on the base;
+       - the sweep runner's `test_deadline_without_sigalrm...` hung only on
+         the branch run, because that run started with SIGINT ignored, so
+         `_thread.interrupt_main` was a no-op. It hangs that way on any
+         tree and passes when run normally.
+     - **SQL capture against `d77ee0f`:** 79 moved keys. No plan changes its
+       CTE or join count, and none is a plan change:
+       - the README's known list: `test_grain_check_exact` (40), the
+         dashboard statement count (13), `test_cli_consistency`,
+         `test_ingest`, `test_gcat`, `test_mocking`;
+       - `test_input_narrowing`'s arm order (13);
+       - `test_persisted_value_reads_back`'s grain-check column order (3);
+       - random ports (`test_unbuilt_sources`, 4), a hashed GCS name and a
+         hashed BigQuery temp table;
+       - `test_copy_perf`'s outcome.
+     - **Oracle A/B** against `d77ee0f`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models, each tree run with `run` and compared with `diff`. 36,000
+       queries a side: 0 wrong, 0 broken, 0 SQL changed. Summary reads,
+       scans, joins and CTEs are identical.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as on `d77ee0f` (pre-existing `EXE001` and `ISC004`).
+     - `local_scripts/sql_ab/join_census.py` raises a `KeyError` on
+       `_regraft_candidate` on `d77ee0f` too: it wraps a name `group_graph`
+       no longer holds. It is left as found.
+
 ## Gate used
 
 ```
