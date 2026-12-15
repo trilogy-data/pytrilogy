@@ -103,6 +103,145 @@ def _condition_inputs(
     )
 
 
+@dataclass(frozen=True)
+class _Injection:
+    """What one condition injection writes onto the node it wraps."""
+
+    condition: BuildWhereClause
+    output_concepts: list[BuildConcept]
+    environment: BuildEnvironment
+    sources: ConditionSources
+    partial_concepts: list[BuildConcept] | None
+    grain: BuildGrain | None
+    hidden_concepts: set[str] | None
+    input_concepts: list[BuildConcept] | None
+    combine_existing: bool
+    planned_pairs: PlannedPairs | None
+    applied: BoolExpr | None
+    gates: frozenset[int]
+
+    def combined(self, node: StrategyNode) -> BoolExpr:
+        return and_optional(
+            node.conditions if self.combine_existing else None,
+            self.condition.conditional,
+        )
+
+
+def _merge_join_type(
+    req: _Injection, node: StrategyNode, completed: set[str]
+) -> JoinType | None:
+    feeders = req.sources.row_parents
+    # A node holding a region's rows beside a feeder evaluated on the
+    # solid rows (`count(order_id) by customer_id = 0`): the feeder's
+    # missing row IS the aggregate's value there (a COUNT the merge
+    # zero-fills, a NULL sum), and the WHERE must test it, so the holder
+    # stays preserved and join typing decides (the region rule).
+    holds_region = bool(region_reads(node)) and any(
+        not region_reads(parent) for parent in feeders
+    )
+    # A condition source is a FILTER input, so this merge may only
+    # REMOVE rows: preserving toward a feeder invents rows the row scan
+    # never had. Forcing INNER keeps join inference from reading a
+    # feeder with nullable keys (two gates on different keys are
+    # cross-joined by a keyless FULL) as an enrichment to LEFT-join.
+    # Genuinely nullable keys are unaffected: both sides nullable
+    # already infers INNER, paired null-safely by `get_modifiers`. A
+    # WHERE true where a feeder has no match (`sum(amount) by status >
+    # 15 or status is null` on a padded row) keeps the row: join
+    # typing decides. So does a `~` node (notes) beside a feeder keyed
+    # complete: the members it lacks are rows of the statement.
+    if (
+        not holds_region
+        and not completed
+        and not pairs_on_outer_relation(node, feeders, req.environment)
+        and rejects_absent_feeders(req.condition.conditional, node, feeders)
+    ):
+        return JoinType.INNER
+    return None
+
+
+def _condition_merge(req: _Injection, node: StrategyNode) -> StrategyNode:
+    """The condition applied on the merge that joins its sources to `node`."""
+    combined = req.combined(node)
+    sources = req.sources
+    completed = completed_by_feeders(node, sources.row_parents)
+    return MergeNode(
+        input_concepts=_condition_inputs(req.input_concepts, node, sources),
+        output_concepts=req.output_concepts,
+        environment=req.environment,
+        parents=[node, *sources.row_parents, *sources.existence_parents],
+        force_join_type=_merge_join_type(req, node, completed),
+        partial_concepts=(
+            req.partial_concepts
+            if req.partial_concepts is not None
+            else [c for c in node.partial_concepts if c.address not in completed]
+        ),
+        grain=req.grain,
+        conditions=combined,
+        preexisting_conditions=(
+            and_optional(req.applied, combined) if req.applied is not None else None
+        ),
+        hidden_concepts=req.hidden_concepts,
+        existence_concepts=sources.existence_concepts,
+        planned_pairs=req.planned_pairs,
+        gates=req.gates,
+    )
+
+
+def _with_row_parents(req: _Injection, node: StrategyNode) -> StrategyNode:
+    """`node` merged with the row sources the condition reads."""
+    row_parents = req.sources.row_parents
+    if not row_parents:
+        return node
+    merged_outputs = unique(
+        list(node.output_concepts)
+        + [output for parent in row_parents for output in parent.output_concepts],
+        "address",
+    )
+    return MergeNode(
+        input_concepts=merged_outputs,
+        output_concepts=merged_outputs,
+        environment=req.environment,
+        parents=[node, *row_parents],
+        planned_pairs=req.planned_pairs,
+    )
+
+
+def _condition_over(req: _Injection, node: StrategyNode) -> StrategyNode:
+    """The condition applied above `node` joined to its row sources."""
+    base = _with_row_parents(req, node)
+    sources = req.sources
+    combined = req.combined(base)
+    input_concepts = _condition_inputs(req.input_concepts, base, sources)
+    node_partials = (
+        req.partial_concepts
+        if req.partial_concepts is not None
+        else list(base.partial_concepts)
+    )
+    if sources.existence_parents:
+        return MergeNode(
+            input_concepts=input_concepts,
+            output_concepts=req.output_concepts,
+            environment=req.environment,
+            parents=[base, *sources.existence_parents],
+            partial_concepts=node_partials,
+            grain=req.grain,
+            conditions=combined,
+            hidden_concepts=req.hidden_concepts,
+            existence_concepts=sources.existence_concepts,
+        )
+    return SelectNode(
+        output_concepts=req.output_concepts,
+        input_concepts=input_concepts,
+        parents=[base],
+        environment=req.environment,
+        partial_concepts=node_partials,
+        conditions=combined,
+        grain=req.grain,
+        hidden_concepts=req.hidden_concepts,
+    )
+
+
 def inject_condition_at_node(
     node: StrategyNode,
     condition: BuildWhereClause,
@@ -124,108 +263,20 @@ def inject_condition_at_node(
     merge must not pad that branch, or a feeder's group the scan rejected comes
     back as a row. `gates` are the feeders that are WHERE aggregates' own
     groups: they keep no row of their own."""
+    req = _Injection(
+        condition,
+        output_concepts,
+        environment,
+        sources,
+        partial_concepts,
+        grain,
+        hidden_concepts,
+        input_concepts,
+        combine_existing,
+        planned_pairs,
+        applied,
+        gates,
+    )
     if condition_on_merge:
-        combined = and_optional(
-            node.conditions if combine_existing else None, condition.conditional
-        )
-        # A node holding a region's rows beside a feeder evaluated on the
-        # solid rows (`count(order_id) by customer_id = 0`): the feeder's
-        # missing row IS the aggregate's value there (a COUNT the merge
-        # zero-fills, a NULL sum), and the WHERE must test it, so the holder
-        # stays preserved and join typing decides (the region rule).
-        holds_region = bool(region_reads(node)) and any(
-            not region_reads(parent) for parent in sources.row_parents
-        )
-        completed = completed_by_feeders(node, sources.row_parents)
-        return MergeNode(
-            input_concepts=_condition_inputs(input_concepts, node, sources),
-            output_concepts=output_concepts,
-            environment=environment,
-            parents=[node, *sources.row_parents, *sources.existence_parents],
-            # A condition source is a FILTER input, so this merge may only
-            # REMOVE rows: preserving toward a feeder invents rows the row scan
-            # never had. Forcing INNER keeps join inference from reading a
-            # feeder with nullable keys (two gates on different keys are
-            # cross-joined by a keyless FULL) as an enrichment to LEFT-join.
-            # Genuinely nullable keys are unaffected: both sides nullable
-            # already infers INNER, paired null-safely by `get_modifiers`. A
-            # WHERE true where a feeder has no match (`sum(amount) by status >
-            # 15 or status is null` on a padded row) keeps the row: join
-            # typing decides. So does a `~` node (notes) beside a feeder keyed
-            # complete: the members it lacks are rows of the statement.
-            force_join_type=(
-                JoinType.INNER
-                if not holds_region
-                and not completed
-                and not pairs_on_outer_relation(node, sources.row_parents, environment)
-                and rejects_absent_feeders(
-                    condition.conditional, node, sources.row_parents
-                )
-                else None
-            ),
-            partial_concepts=(
-                partial_concepts
-                if partial_concepts is not None
-                else [c for c in node.partial_concepts if c.address not in completed]
-            ),
-            grain=grain,
-            conditions=combined,
-            preexisting_conditions=(
-                and_optional(applied, combined) if applied is not None else None
-            ),
-            hidden_concepts=hidden_concepts,
-            existence_concepts=sources.existence_concepts,
-            planned_pairs=planned_pairs,
-            gates=gates,
-        )
-
-    base = node
-    if sources.row_parents:
-        merged_outputs = unique(
-            list(base.output_concepts)
-            + [
-                output
-                for parent in sources.row_parents
-                for output in parent.output_concepts
-            ],
-            "address",
-        )
-        base = MergeNode(
-            input_concepts=merged_outputs,
-            output_concepts=merged_outputs,
-            environment=environment,
-            parents=[base, *sources.row_parents],
-            planned_pairs=planned_pairs,
-        )
-
-    combined = and_optional(
-        base.conditions if combine_existing else None, condition.conditional
-    )
-    input_concepts = _condition_inputs(input_concepts, base, sources)
-    node_partials = (
-        partial_concepts
-        if partial_concepts is not None
-        else list(base.partial_concepts)
-    )
-    if sources.existence_parents:
-        return MergeNode(
-            input_concepts=input_concepts,
-            output_concepts=output_concepts,
-            environment=environment,
-            parents=[base, *sources.existence_parents],
-            partial_concepts=node_partials,
-            grain=grain,
-            conditions=combined,
-            hidden_concepts=hidden_concepts,
-            existence_concepts=sources.existence_concepts,
-        )
-    return SelectNode(
-        output_concepts=output_concepts,
-        input_concepts=input_concepts,
-        parents=[base],
-        environment=environment,
-        partial_concepts=node_partials,
-        conditions=combined,
-        grain=grain,
-        hidden_concepts=hidden_concepts,
-    )
+        return _condition_merge(req, node)
+    return _condition_over(req, node)
