@@ -710,7 +710,7 @@ def test_self_scope_keeps_the_conjuncts_the_columns_answer(
     assert (Renderer().to_string(found) if found else None) == kept
 
 
-def test_a_conjunction_with_prior_is_checked_as_one_condition(tmp_path: Path) -> None:
+def test_a_conjunction_with_prior_is_checked_as_one_condition() -> None:
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
     executor.execute_raw_sql(
         "CREATE TABLE raw AS SELECT i AS id, 'A' AS source FROM range(10) t(i)"
