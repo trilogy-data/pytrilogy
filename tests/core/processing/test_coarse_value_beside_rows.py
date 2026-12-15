@@ -17,7 +17,9 @@ from tests.helpers.rows import (
 )
 from trilogy.core.enums import Derivation
 from trilogy.core.processing.v4_helper.constants import DepthLabel
-from trilogy.core.processing.v4_helper.group_graph import _source_asked_root_keys
+from trilogy.core.processing.v4_helper.group_graph_contracts import (
+    _source_asked_root_keys,
+)
 from trilogy.core.processing.v4_helper.join_plan import (
     _paired_grain,
     _relevant_carry_keys,

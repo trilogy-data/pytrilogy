@@ -18,7 +18,7 @@ from trilogy import Dialects
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import build_cover, group_merge
 from trilogy.core.processing.v4_helper.edges import EdgeMap
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan
 from trilogy.core.processing.v4_helper.models import GroupAttrs
@@ -89,7 +89,7 @@ def test_row_gate_on_the_derived_cluster(executor: Executor):
 
 def _capture_merge_plans(monkeypatch) -> list[JoinPlan]:
     planned: list[JoinPlan] = []
-    plan_merge = strategy_builder._merge_plan
+    plan_merge = group_merge._merge_plan
 
     def capture(*args, **kwargs) -> JoinPlan | None:
         plan = plan_merge(*args, **kwargs)
@@ -97,7 +97,7 @@ def _capture_merge_plans(monkeypatch) -> list[JoinPlan]:
             planned.append(plan)
         return plan
 
-    monkeypatch.setattr(strategy_builder, "_merge_plan", capture)
+    monkeypatch.setattr(group_merge, "_merge_plan", capture)
     return planned
 
 
@@ -113,7 +113,7 @@ def test_a_bridge_left_unrecorded_is_never_elected_at_build(
     executor: Executor, monkeypatch
 ):
     planned = _capture_merge_plans(monkeypatch)
-    plan_bridges = strategy_builder._plan_group_bridges
+    plan_bridges = build_cover._plan_group_bridges
 
     def unrecorded(
         group_graph: nx.DiGraph,
@@ -129,7 +129,7 @@ def test_a_bridge_left_unrecorded_is_never_elected_at_build(
         for gid in order:
             attrs[gid].bridges = ()
 
-    monkeypatch.setattr(strategy_builder, "_plan_group_bridges", unrecorded)
+    monkeypatch.setattr(build_cover, "_plan_group_bridges", unrecorded)
     with pytest.raises(UnresolvableQueryException, match="keyless join"):
         executor.execute_text(MODEL + "select id, cluster_id order by id asc;")
     assert planned and not any(plan.extras for plan in planned)

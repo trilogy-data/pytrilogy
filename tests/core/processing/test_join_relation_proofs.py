@@ -3,7 +3,9 @@ import networkx as nx
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join
 from trilogy.core.processing.grain_utility import JoinProofs, _relation_proofs
-from trilogy.core.processing.v4_helper.condition_placement import _reaches_final_past
+from trilogy.core.processing.v4_helper.placement_relation_hosts import (
+    _reaches_final_past,
+)
 
 
 class _Concept:

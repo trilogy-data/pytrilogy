@@ -4,15 +4,17 @@ import pytest
 
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_facts import (
     JoinFacts,
     JoinOrderOutput,
     SideFacts,
-    _stated_order,
+)
+from trilogy.core.processing.join_order import (
     ensure_content_preservation,
     resolve_join_order_v2,
-    restore_unpadded_joins,
 )
+from trilogy.core.processing.join_rows import restore_unpadded_joins
+from trilogy.core.processing.join_sides import _stated_order
 
 Columns = dict[str, set[str]]
 

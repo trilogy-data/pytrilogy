@@ -2,7 +2,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import final_assembly, final_parts, group_merge
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
 
 MODEL = """
@@ -40,14 +40,15 @@ union all select 11, 'b', 'west'
 @pytest.fixture
 def plans(monkeypatch) -> list[JoinPlan]:
     captured: list[JoinPlan] = []
-    planned = strategy_builder.plan_final_join
+    planned = final_assembly.plan_final_join
 
     def capture(*args, **kwargs) -> JoinPlan:
         plan = planned(*args, **kwargs)
         captured.append(plan)
         return plan
 
-    monkeypatch.setattr(strategy_builder, "plan_final_join", capture)
+    for module in (final_assembly, final_parts, group_merge):
+        monkeypatch.setattr(module, "plan_final_join", capture)
     return captured
 
 
@@ -94,14 +95,14 @@ def test_global_scalar_beside_rows_is_a_scalar_pairing(plans):
 
 def test_group_merge_pairs_on_its_plan(monkeypatch):
     planned: list[JoinPlan | None] = []
-    plan_merge = strategy_builder._merge_plan
+    plan_merge = group_merge._merge_plan
 
     def capture(*args, **kwargs) -> JoinPlan | None:
         plan = plan_merge(*args, **kwargs)
         planned.append(plan)
         return plan
 
-    monkeypatch.setattr(strategy_builder, "_merge_plan", capture)
+    monkeypatch.setattr(group_merge, "_merge_plan", capture)
     rows = _run(
         "select region, count(order_id) -> orders, "
         "sum(amount) by customer_id -> cust_total order by region;"
@@ -144,12 +145,12 @@ def test_planned_keys_need_every_side_planned():
     )
     a, b = _Side(), _Side()
     origin = {id(a): "a", id(b): "b"}
-    planned = strategy_builder._planned_across([a, b], origin, plan)
+    planned = final_assembly._planned_across([a, b], origin, plan)
     pairs = planned["planned_pairs"]
     assert pairs.permitted == plan.permitted_keys == {"k"}
     assert pairs.sides == {id(a): {"a"}, id(b): {"b"}}
     assert pairs.between(frozenset({"a"}), frozenset({"b"})) == {"k"}
-    assert strategy_builder._planned_across([a, _Side()], origin, plan) == {}
+    assert final_assembly._planned_across([a, _Side()], origin, plan) == {}
 
 
 def test_pair_keys_are_per_pair_with_what_they_imply():

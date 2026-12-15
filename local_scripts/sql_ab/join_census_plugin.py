@@ -34,7 +34,7 @@ def pytest_configure(config) -> None:
 
     jc.install()
     resolved = jc.mn.get_node_joins
-    planner = jc.sb.plan_final_join
+    planner = jc.final_assembly.plan_final_join
 
     def plan_final_join(group_graph, attrs, cover, *a, **k):
         plan = planner(group_graph, attrs, cover, *a, **k)
@@ -52,7 +52,9 @@ def pytest_configure(config) -> None:
         _state["pairings"] = jc.pairings(plan)
         return plan
 
-    jc.sb.plan_final_join = plan_final_join
+    for mod in jc.STRATEGY_MODULES:
+        if "plan_final_join" in vars(mod):
+            mod.plan_final_join = plan_final_join
     merge_init = jc.mn.MergeNode.__init__
     plans: dict[int, tuple] = {}
 

@@ -2,7 +2,7 @@
 has no holder: its rows are the complete source's, so whatever pads it holds
 every member, and no group holds it (seam 87; seam 83 had each scan pad its
 own copy and every other group hold it). A lookup FINAL joins onto rows that
-already hold every member makes no row of it (`strategy_builder._lookup_spans`,
+already hold every member makes no row of it (`group_build._lookup_spans`,
 read as `SpanScope.unextended`) instead of completing its source."""
 
 import random
@@ -13,7 +13,7 @@ from tests.helpers.planning import GroupScopes, Spy, group_scopes, plan
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from tests.unnest import test_unnest_filter_laws as unnest
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+from trilogy.core.processing.v4_helper import extent_ownership, group_graph_contracts
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.models import RootReason
 
@@ -27,7 +27,7 @@ def _spy(monkeypatch) -> Spy:
         extent_ownership.elect_extent_owners,
         lambda ownership, graph, attrs, *args, **kwargs: (ownership, graph, attrs),
     )
-    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    monkeypatch.setattr(group_graph_contracts, "elect_extent_owners", spy)
     return spy
 
 

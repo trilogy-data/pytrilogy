@@ -29,12 +29,12 @@ _merges: list[
 
 
 def _one_read_verdict(key, a, b, sides, carries) -> str:
-    from trilogy.core.processing import join_resolution as jr
+    from trilogy.core.processing import join_key_cover, join_rows
 
     na, nb = carries.nodes[a], carries.nodes[b]
     if key in sides[a].rollup_padded | sides[b].rollup_padded:
         return "rollup_padded"
-    if not jr._same_filters(na, nb):
+    if not join_rows._same_filters(na, nb):
         return "filters"
     pa, pb = carries.providers(a, key), carries.providers(b, key)
     if not pa or not pb:
@@ -42,9 +42,9 @@ def _one_read_verdict(key, a, b, sides, carries) -> str:
         return "no_providers" + str(
             provider_blockers(side, carries.concepts[(a if not pa else b, key)].address)
         )
-    twin = pa == pb and jr.same_rows(na, nb)
-    va = jr._one_value_set(na, carries.concepts[(a, key)])
-    vb = jr._one_value_set(nb, carries.concepts[(b, key)])
+    twin = pa == pb and join_key_cover._Carries.same_rows(na, nb)
+    va = join_key_cover._one_value_set(na, carries.concepts[(a, key)])
+    vb = join_key_cover._one_value_set(nb, carries.concepts[(b, key)])
     if not twin and not va & vb:
         if not va or not vb:
             return "value_set_empty"
@@ -56,7 +56,7 @@ def _one_read_verdict(key, a, b, sides, carries) -> str:
         return "null_one_side"
     if sides[a].span_padding.get(key) != sides[b].span_padding.get(key):
         return "span_padding"
-    if not jr.get_modifiers(
+    if not join_rows.get_modifiers(
         carries.concepts[(a, key)], carries.concepts[(b, key)], na, nb
     ):
         return "null_modifiers"
@@ -64,19 +64,19 @@ def _one_read_verdict(key, a, b, sides, carries) -> str:
 
 
 def _verdict(key, a, b, sides, carries, related) -> str:
-    from trilogy.core.processing import join_resolution as jr
+    from trilogy.core.processing import join_key_cover
 
     if key in sides[b].partials:
         return "partial"
     one = _one_read_verdict(key, a, b, sides, carries)
     if one == "ok":
         return "ok"
-    if not jr._null_alike(key, sides[a], sides[b]):
+    if not join_key_cover._null_alike(key, sides[a], sides[b]):
         return f"one_read:{one}|null_alike"
     if not (
         related
         or key not in sides[a].nullables | sides[b].nullables
-        or jr.same_rows(carries.nodes[a], carries.nodes[b])
+        or join_key_cover._Carries.same_rows(carries.nodes[a], carries.nodes[b])
     ):
         return f"one_read:{one}|nullable"
     if not carries(a, key):
@@ -87,10 +87,10 @@ def _verdict(key, a, b, sides, carries, related) -> str:
 
 
 def _record(sides, ds_node_map, ds_concept_map, environment) -> None:
-    from trilogy.core.processing import join_resolution as jr
+    from trilogy.core.processing import join_key_cover
 
     graph = environment.domain_graph
-    carries = jr._Carries(ds_node_map, ds_concept_map, graph)
+    carries = join_key_cover._Carries(ds_node_map, ds_concept_map, graph)
     declared = graph.declared_relation_keys()
     verdicts: dict[tuple[str, str, str], str] = {}
     for sub, sub_facts in sides.items():
@@ -149,9 +149,9 @@ def pytest_configure(config) -> None:
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     path = f"{out}.{worker}.jsonl" if worker else out
     from trilogy.core.optimizations import value_set_join_upgrade as m
-    from trilogy.core.processing import join_resolution as jr
+    from trilogy.core.processing import join_key_cover
 
-    covered = jr._covered_keys
+    covered = join_key_cover._covered_keys
 
     def covered_wrapper(sides, ds_node_map, ds_concept_map, environment):
         try:
@@ -160,7 +160,7 @@ def pytest_configure(config) -> None:
             _merges.append((frozenset(), {}, {("error", "", ""): repr(exc)}))
         return covered(sides, ds_node_map, ds_concept_map, environment)
 
-    jr._covered_keys = covered_wrapper
+    join_key_cover._covered_keys = covered_wrapper
     original = m.UpgradeOuterFromKeySetEquivalence._upgrade_to_inner
 
     def upgrade(self, cte, join, right_cte):
@@ -233,7 +233,7 @@ def provider_blockers(ds, address: str) -> list[str]:
     """Why `key_providers(ds, address)` is empty: each join that dropped the
     last provider, named by its shape."""
     from trilogy.core.models.execute import Join, QueryDatasource
-    from trilogy.core.processing import join_resolution as jr
+    from trilogy.core.processing import join_key_cover, join_rows
 
     if not isinstance(ds, QueryDatasource):
         return []
@@ -241,11 +241,12 @@ def provider_blockers(ds, address: str) -> list[str]:
         return ["limit"]
     if any(c.address == address for c in ds.partial_concepts):
         return ["stamp"]
-    preserved = jr.preserved_sources(ds.datasources, ds.joins)
+    preserved = join_rows.preserved_sources(ds.datasources, ds.joins)
     binding = [
         sub
         for sub in ds.datasources
-        if jr.key_providers(sub, address) and sub.identifier not in preserved
+        if join_key_cover.key_providers(sub, address)
+        and sub.identifier not in preserved
     ]
     out: list[str] = []
     for sub in binding:
@@ -270,7 +271,7 @@ def provider_blockers(ds, address: str) -> list[str]:
     if out:
         return sorted(set(out))
     for sub in ds.datasources:
-        if not jr.key_providers(sub, address):
+        if not join_key_cover.key_providers(sub, address):
             found = provider_blockers(sub, address)
             if found:
                 return found

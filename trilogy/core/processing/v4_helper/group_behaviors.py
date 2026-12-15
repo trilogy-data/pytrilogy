@@ -15,11 +15,11 @@ Two pure functions per derivation:
 
 Concept lineage parents (i.e. ``primary_input_args``) is NOT per-derivation
 here: ``concept_graph`` already encodes per-derivation edge fetchers (see
-``concept_graph._UPSTREAM``), so walking ``lineage`` edges is enough.
+``concept_graph_walk._UPSTREAM``), so walking ``lineage`` edges is enough.
 
 The contract is intentionally tiny so it can be unit-tested per
 derivation without standing up a full BuildEnvironment. The orchestrator
-in ``group_graph._concept_sets`` is the only consumer."""
+in ``group_graph_sets._concept_sets`` is the only consumer."""
 
 from __future__ import annotations
 

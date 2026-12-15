@@ -11,20 +11,18 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.processing import plan_trace
+from trilogy.core.processing.v4_helper.build_cover import _fold_into_readers
 from trilogy.core.processing.v4_helper.constants import (
     FINAL_NODE_ID,
     DepthLabel,
     EdgeKind,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
+from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.models import (
     GroupAttrs,
     GroupInputContract,
-)
-from trilogy.core.processing.v4_helper.strategy_builder import (
-    _fold_into_readers,
-    _parent_nodes_for,
 )
 
 

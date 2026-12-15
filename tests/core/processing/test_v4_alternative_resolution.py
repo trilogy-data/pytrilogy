@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.processing.v4_helper.concept_graph import (
+from trilogy.core.processing.v4_helper.concept_graph_alternatives import (
     _backbone_datasource_nodes,
     _lineage_ancestors,
     _prune_orphan_branch,

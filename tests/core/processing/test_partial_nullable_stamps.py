@@ -10,7 +10,7 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     SourceJoin,
 )
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_rows import (
     merge_partial_addresses,
     preserved_sources,
 )

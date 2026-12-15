@@ -37,7 +37,7 @@ from trilogy.core.processing.nodes import (
     UnionNode,
     UnnestNode,
 )
-from trilogy.core.processing.v4_helper.strategy_builder import _add_needed_concept
+from trilogy.core.processing.v4_helper.group_demand import _add_needed_concept
 from trilogy.core.processing.v4_node_generators.condition_sources import (
     resolve_and_inject_condition,
 )

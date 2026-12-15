@@ -18,7 +18,7 @@ Semantics (see ``trilogy.core.processing.partial_bridging``):
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.processing.v4_helper import strategy_builder
+from trilogy.core.processing.v4_helper import group_merge
 from trilogy.core.processing.v4_helper.join_plan import JoinPlan
 
 # users: 1 never orders. products: 1 never sold. items redundantly bind
@@ -376,7 +376,7 @@ def test_forked_with_status(forked):
 
 def test_a_region_domain_with_no_edge_is_asked_to_carry_nothing(forked, monkeypatch):
     planned: list[tuple[JoinPlan, dict[str, frozenset[str]]]] = []
-    plan_merge = strategy_builder._merge_plan
+    plan_merge = group_merge._merge_plan
 
     def capture(*args, **kwargs) -> JoinPlan | None:
         plan = plan_merge(*args, **kwargs)
@@ -384,7 +384,7 @@ def test_a_region_domain_with_no_edge_is_asked_to_carry_nothing(forked, monkeypa
             planned.append((plan, args[6]))
         return plan
 
-    monkeypatch.setattr(strategy_builder, "_merge_plan", capture)
+    monkeypatch.setattr(group_merge, "_merge_plan", capture)
     forked.generate_sql(
         "select item_id, order_id, product_id, user_id, order_status, total_qty, "
         "total_pair_cost;"

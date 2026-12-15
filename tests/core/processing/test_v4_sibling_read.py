@@ -10,14 +10,18 @@ from tests.core.processing.test_v4_virt_filter_extra_cte import (
 )
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import group_graph as gg
+from trilogy.core.processing.v4_helper import (
+    group_graph_reads,
+)
+from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.edges import (
     EdgeKind,
     add_edge,
     lineage_predecessors,
 )
+from trilogy.core.processing.v4_helper.models import ConceptSets
 
-_APPLY = gg._apply_reads
+_APPLY = group_graph_reads._apply_reads
 
 
 class _ReadLog:
@@ -25,7 +29,7 @@ class _ReadLog:
         self.passes: list[dict] = []
 
     def apply(self, group_graph, group_edges, attrs, *rest):
-        reads = gg._elect_reads(group_graph, group_edges, attrs, *rest)
+        reads = group_graph_reads._elect_reads(group_graph, group_edges, attrs, *rest)
         siblings = {
             gid: r.parent
             for gid, r in reads.items()
@@ -44,7 +48,7 @@ class _ReadLog:
 @pytest.fixture
 def log(monkeypatch) -> _ReadLog:
     log = _ReadLog()
-    monkeypatch.setattr(gg, "_apply_reads", log.apply)
+    monkeypatch.setattr(group_graph_reads, "_apply_reads", log.apply)
     _gen_having_basic_key_sql()
     return log
 
@@ -59,7 +63,7 @@ def test_each_sibling_read_becomes_its_readers_parent(log):
 def _graph() -> tuple[nx.DiGraph, dict, dict]:
     group_graph = nx.DiGraph()
     edges: dict = {}
-    for u, v in [("r", "g"), ("r", "s"), ("g", gg.FINAL_NODE_ID)]:
+    for u, v in [("r", "g"), ("r", "s"), ("g", FINAL_NODE_ID)]:
         add_edge(group_graph, edges, u, v, EdgeKind.LINEAGE)
     attrs = {
         gid: SimpleNamespace(derivation=d)
@@ -74,9 +78,16 @@ def _graph() -> tuple[nx.DiGraph, dict, dict]:
 
 def test_a_sibling_read_adds_only_its_edge(monkeypatch):
     group_graph, edges, attrs = _graph()
-    monkeypatch.setattr(gg, "_regraft_candidate", lambda *a, **k: "s")
-    gg._apply_reads(
-        group_graph, edges, attrs, gg.ConceptSets(), {}, {}, None, frozenset()
+    monkeypatch.setattr(group_graph_reads, "_regraft_candidate", lambda *a, **k: "s")
+    group_graph_reads._apply_reads(
+        group_graph,
+        edges,
+        attrs,
+        ConceptSets(),
+        {},
+        {},
+        None,
+        frozenset(),
     )
     assert set(lineage_predecessors(group_graph, edges, "g")) == {"r", "s"}
 
@@ -84,13 +95,27 @@ def test_a_sibling_read_adds_only_its_edge(monkeypatch):
 def test_a_held_sibling_is_no_rewrite(monkeypatch):
     group_graph, edges, attrs = _graph()
     add_edge(group_graph, edges, "s", "g", EdgeKind.LINEAGE)
-    monkeypatch.setattr(gg, "_regraft_candidate", lambda *a, **k: "s")
+    monkeypatch.setattr(group_graph_reads, "_regraft_candidate", lambda *a, **k: "s")
     before = dict(edges)
-    reads = gg._elect_reads(
-        group_graph, edges, attrs, gg.ConceptSets(), {}, {}, None, frozenset()
+    reads = group_graph_reads._elect_reads(
+        group_graph,
+        edges,
+        attrs,
+        ConceptSets(),
+        {},
+        {},
+        None,
+        frozenset(),
     )
-    gg._apply_reads(
-        group_graph, edges, attrs, gg.ConceptSets(), {}, {}, None, frozenset()
+    group_graph_reads._apply_reads(
+        group_graph,
+        edges,
+        attrs,
+        ConceptSets(),
+        {},
+        {},
+        None,
+        frozenset(),
     )
-    assert reads == {"g": gg.RowProvider("s")}
+    assert reads == {"g": group_graph_reads.RowProvider("s")}
     assert edges == before

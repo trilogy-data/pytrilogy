@@ -65,10 +65,8 @@ from trilogy.core.processing.condition_utility import (
     opaque_binding_addresses,
     zero_rejections,
 )
-from trilogy.core.processing.join_resolution import (
-    OUTER_JOIN_TYPES,
-    preserved_sources,
-)
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
+from trilogy.core.processing.join_rows import preserved_sources
 from trilogy.core.processing.nodes import (
     FilterNode,
     GroupNode,

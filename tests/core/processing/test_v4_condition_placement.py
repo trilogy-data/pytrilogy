@@ -13,7 +13,6 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.v4_helper.condition_placement import (
-    PlacementReason,
     plan_condition_placements,
 )
 from trilogy.core.processing.v4_helper.constants import (
@@ -23,6 +22,9 @@ from trilogy.core.processing.v4_helper.constants import (
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
 from trilogy.core.processing.v4_helper.models import GroupBucket
+from trilogy.core.processing.v4_helper.placement_base import (
+    PlacementReason,
+)
 
 
 @pytest.fixture

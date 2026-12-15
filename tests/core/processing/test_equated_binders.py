@@ -25,7 +25,7 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     UnnestJoin,
 )
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_key_cover import (
     _determined_within,
     _equated_on,
     _group_rows,
@@ -35,9 +35,11 @@ from trilogy.core.processing.join_resolution import (
     _null_rejecting,
     _one_value_set,
     _regroups_own_rows,
+    key_providers,
+)
+from trilogy.core.processing.join_sides import (
     _row_tables,
     _total_input,
-    key_providers,
 )
 
 CITY, SPECIES = "local.city", "local.species"

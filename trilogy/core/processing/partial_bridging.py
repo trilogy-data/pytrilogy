@@ -53,7 +53,9 @@ from trilogy.core.processing.condition_utility import (
     conditions_mutually_exclusive,
     gate_allowed_values,
 )
-from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
+from trilogy.core.processing.v4_helper.concept_graph import (
+    build_concept_graph,
+)
 from trilogy.core.processing.v4_helper.keyspace import (
     ModelFacts,
     build_keyspace,

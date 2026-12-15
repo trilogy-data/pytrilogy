@@ -15,7 +15,7 @@ from tests.helpers.planning import Spy, group_scopes, plan
 from tests.helpers.rows import customer_twins, executor_for, sorted_rows
 from tests.join_matrix.test_shared_attribute_aggregate_matrix import FORMS, _facts
 from trilogy.core import graph as nx
-from trilogy.core.processing.v4_helper import group_graph
+from trilogy.core.processing.v4_helper import group_graph_contracts
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.extent_ownership import elect_extent_owners
 from trilogy.core.processing.v4_helper.models import ExtentOwnership, RootReason
@@ -84,7 +84,7 @@ def test_a_relation_region_is_held_by_the_row_stream(monkeypatch):
         elections.append((elect_extent_owners(*args, **kwargs), args[1]))
         return elections[-1][0]
 
-    monkeypatch.setattr(group_graph, "elect_extent_owners", recording)
+    monkeypatch.setattr(group_graph_contracts, "elect_extent_owners", recording)
     derived, _ = customer_twins(CUSTOMER_ACTIVITY)
     derived.generate_sql(
         "with r as select customer_id, status;"
@@ -104,7 +104,7 @@ def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
         elect_extent_owners,
         lambda ownership, _, attrs, *args, **kwargs: (ownership, attrs),
     )
-    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    monkeypatch.setattr(group_graph_contracts, "elect_extent_owners", spy)
     rows = sorted_rows(executor_for(_MODEL), _REV + _REV_KEYS)
     assert rows == [
         (1, 1, "ca", "acme", 5.0),

@@ -16,7 +16,7 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edge_kind
 from .final_cover import _single_valued, coalescing_mates, exposes
-from .group_graph import read_row_parents
+from .group_graph_base import read_row_parents
 from .join_plan import (
     _determined,
     _is_handle,

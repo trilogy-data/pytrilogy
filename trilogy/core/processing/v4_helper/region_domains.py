@@ -29,7 +29,6 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 
-from .condition_placement import ConditionPlacement, PlacementReason
 from .constants import (
     FINAL_NODE_ID,
     ROW_STREAM_DERIVATIONS,
@@ -45,6 +44,10 @@ from .extent_ownership import (
 from .keyspace import lineage_reads
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
+from .placement_base import (
+    ConditionPlacement,
+    PlacementReason,
+)
 from .projection import reads_a_rollup
 from .region_reads import (
     aggregates_over_region,
@@ -514,7 +517,7 @@ def _null_members(scope: _RegionScope) -> frozenset[str]:
     # a fact binding the span `?` holds a NULL member no dimension row does:
     # `coalesce(name, 'unknown')` is 'unknown' on its rows, which a domain of
     # the dimension's rows alone would pad instead. Such a domain holds the
-    # NULL member too (`strategy_builder._with_null_members`), and its rows
+    # NULL member too (`group_build._with_null_members`), and its rows
     # join back null-safely; where nothing takes a value on it the fact's
     # rows pass through the join back unmatched, which is the same answer.
     region, keyspace = scope.region, scope.keyspace

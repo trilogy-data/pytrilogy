@@ -10,12 +10,16 @@ from tests.core.processing.test_v4_window_basic_merge import _MODEL
 from trilogy import Dialects, Environment
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import group_graph as gg
+from trilogy.core.processing.v4_helper import (
+    group_graph_reads,
+)
+from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.edges import (
     EdgeKind,
     add_edge,
     lineage_predecessors,
 )
+from trilogy.core.processing.v4_helper.models import ConceptSets
 
 _QUERY = """
 auto wk_amt <- sum(amt) by cat, wk;
@@ -50,15 +54,17 @@ class _FoldLog:
         return _PROVIDERS(group_graph, group_edges, attrs, *rest)
 
 
-_ELECT = gg._elect_folds
-_GROUPING = gg._elect_grouping_providers
-_PROVIDERS = gg._elect_reads
+_ELECT = group_graph_reads._elect_folds
+_GROUPING = group_graph_reads._elect_grouping_providers
+_PROVIDERS = group_graph_reads._elect_reads
 
 
 def _patch(monkeypatch, log: _FoldLog) -> _FoldLog:
-    monkeypatch.setattr(gg, "_elect_folds", log.elect)
-    monkeypatch.setattr(gg, "_elect_grouping_providers", log.elect_grouping)
-    monkeypatch.setattr(gg, "_elect_reads", log.elect_providers)
+    monkeypatch.setattr(group_graph_reads, "_elect_folds", log.elect)
+    monkeypatch.setattr(
+        group_graph_reads, "_elect_grouping_providers", log.elect_grouping
+    )
+    monkeypatch.setattr(group_graph_reads, "_elect_reads", log.elect_providers)
     return log
 
 
@@ -93,7 +99,12 @@ def test_a_folded_basic_takes_no_grouping_provider(log):
 def test_a_parent_a_placement_drops_is_gone_before_it_folds():
     group_graph = nx.DiGraph()
     edges: dict = {}
-    for u, v in [("b", "p"), ("b", "g"), ("r", "g"), ("g", gg.FINAL_NODE_ID)]:
+    for u, v in [
+        ("b", "p"),
+        ("b", "g"),
+        ("r", "g"),
+        ("g", FINAL_NODE_ID),
+    ]:
         add_edge(group_graph, edges, u, v, EdgeKind.LINEAGE)
     group_graph.add_node("w")
     attrs = {
@@ -111,8 +122,8 @@ def test_a_parent_a_placement_drops_is_gone_before_it_folds():
             ("w", Derivation.WINDOW),
         ]
     }
-    gg._place_projections(group_graph, edges, attrs, {}, {"g": "p"})
-    gg._fold_groups(group_graph, edges, attrs, {}, {"b": "w"})
+    group_graph_reads._place_projections(group_graph, edges, attrs, {}, {"g": "p"})
+    group_graph_reads._fold_groups(group_graph, edges, attrs, {}, {"b": "w"})
     assert "b" not in group_graph
     assert set(lineage_predecessors(group_graph, edges, "g")) == {"p", "r"}
 
@@ -139,8 +150,8 @@ def _window(**kwargs) -> SimpleNamespace:
 
 
 def _inline(attrs, reads: frozenset[str] = frozenset({"x"})) -> bool:
-    sets = gg.ConceptSets(outputs={"w": frozenset({"x"})}, inputs={"g": reads})
-    return gg._renders_inline(attrs, sets, "g", "w")
+    sets = ConceptSets(outputs={"w": frozenset({"x"})}, inputs={"g": reads})
+    return group_graph_reads._renders_inline(attrs, sets, "g", "w")
 
 
 def test_a_same_grain_window_carrying_every_input_renders_inline():
@@ -151,7 +162,10 @@ def test_a_basic_holding_a_row_shape_barrier_member_has_no_inline_window():
     attrs = {"g": _basic()}
     concept_attrs = {"m": SimpleNamespace(derivation=Derivation.AGGREGATE)}
     assert (
-        gg._inline_window(None, {}, attrs, gg.ConceptSets(), concept_attrs, "g") is None
+        group_graph_reads._inline_window(
+            None, {}, attrs, ConceptSets(), concept_attrs, "g"
+        )
+        is None
     )
 
 
@@ -191,7 +205,7 @@ order by store asc;
 class _OutrankLog(_FoldLog):
     def elect_grouping(self, group_graph, attrs, sets, environment, folds):
         self.outranked = {
-            gid: gg._terminal_basic_grouping_provider(
+            gid: group_graph_reads._terminal_basic_grouping_provider(
                 group_graph, attrs, sets, gid, environment
             )
             for gid in folds

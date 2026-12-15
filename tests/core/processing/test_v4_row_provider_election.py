@@ -6,7 +6,7 @@ import pytest
 from tests.core.processing.test_v4_window_input_carry import _MODEL
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import group_graph as gg
+from trilogy.core.processing.v4_helper import group_graph_reads
 from trilogy.core.processing.v4_helper.edges import lineage_predecessors
 
 _QUERY = "select vehicle, gap_class;"
@@ -23,7 +23,7 @@ def _graph_state(group_graph, group_edges, attrs) -> tuple:
 class _ElectionLog:
     def __init__(self) -> None:
         self.seen: list[tuple] = []
-        self.elected: dict[str, gg.RowProvider] = {}
+        self.elected: dict[str, group_graph_reads.RowProvider] = {}
         self.built: tuple = ()
         self.applied: list[tuple] = []
 
@@ -42,22 +42,22 @@ class _ElectionLog:
         self.applied.append((group_graph, group_edges, attrs))
 
 
-_ELECT = gg._elect_read
-_APPLY = gg._apply_reads
+_ELECT = group_graph_reads._elect_read
+_APPLY = group_graph_reads._apply_reads
 
 
 @pytest.fixture
 def log(monkeypatch) -> _ElectionLog:
     log = _ElectionLog()
-    monkeypatch.setattr(gg, "_elect_read", log.elect)
-    monkeypatch.setattr(gg, "_apply_reads", log.apply)
+    monkeypatch.setattr(group_graph_reads, "_elect_read", log.elect)
+    monkeypatch.setattr(group_graph_reads, "_apply_reads", log.apply)
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)
     return log
 
 
-def _spines(log: _ElectionLog) -> dict[str, gg.RowProvider]:
+def _spines(log: _ElectionLog) -> dict[str, group_graph_reads.RowProvider]:
     _, _, attrs = log.applied[0]
     return {
         gid: read

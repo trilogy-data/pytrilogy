@@ -28,8 +28,10 @@ from trilogy.core.processing.v4_helper.condition_injection import (
     ConditionSources,
     inject_condition_at_node,
 )
-from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
 from trilogy.core.processing.v4_helper.history import V4History
+from trilogy.core.processing.v4_helper.placement_base import (
+    planning_a_set,
+)
 from trilogy.utility import assume_unique, unique
 
 from .common import search_parent
@@ -97,7 +99,7 @@ def resolve_existence_sources(
     """Source each existence (`x IN <subselect>`) arg group onto `sources`.
 
     For a clause applied outside any group graph only: a group-graph build
-    reads the set from its graph (`strategy_builder._wire_existence`). `kept`
+    reads the set from its graph (`existence_wiring._wire_existence`). `kept`
     is the WHERE a HAVING's sets read under: a set written there reads the
     rows the WHERE kept (`SelectGrain.select_set_reads_kept_rows`).
     """
