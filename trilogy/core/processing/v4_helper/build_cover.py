@@ -51,7 +51,7 @@ from .group_demand import (
     _group_needed,
     _group_outputs_and_atoms,
 )
-from .group_graph import (
+from .group_graph_base import (
     GroupedRowMemo,
     read_row_parents,
     reads_grouped_rows_only,

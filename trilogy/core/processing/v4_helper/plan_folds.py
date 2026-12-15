@@ -43,7 +43,7 @@ from .existence_wiring import (
     _lineage_existence_arg_groups,
 )
 from .final_cover import record_twin_reuse
-from .group_graph import (
+from .group_graph_base import (
     read_row_parents,
     row_parents,
 )

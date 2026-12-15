@@ -13,7 +13,10 @@ from tests.helpers.planning import plan
 from tests.helpers.rows import as_float, executor_for, fetch_rows, widest_cte
 from trilogy.core.enums import Derivation
 from trilogy.core.processing.v4_helper.group_behaviors import behavior_for
-from trilogy.core.processing.v4_helper.group_graph import GroupFacts, _offered_at_grain
+from trilogy.core.processing.v4_helper.group_graph_sets import (
+    GroupFacts,
+    _offered_at_grain,
+)
 from trilogy.core.processing.v4_helper.planned_keys import _side_columns
 
 # tree_id, city, data_source, species, plant_age, height_m, lat

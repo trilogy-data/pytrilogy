@@ -9,12 +9,16 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import group_graph as gg
+from trilogy.core.processing.v4_helper import (
+    group_graph_reads,
+)
+from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.edges import (
     EdgeKind,
     add_edge,
     lineage_predecessors,
 )
+from trilogy.core.processing.v4_helper.models import ConceptSets
 
 _MODEL = """
 key order_id int;
@@ -52,15 +56,15 @@ class _GrainLog:
         return self.elected
 
 
-_STATE = gg._state_projection_grains
-_ELECT = gg._elect_reads
+_STATE = group_graph_reads._state_projection_grains
+_ELECT = group_graph_reads._elect_reads
 
 
 @pytest.fixture
 def log(monkeypatch) -> _GrainLog:
     log = _GrainLog()
-    monkeypatch.setattr(gg, "_state_projection_grains", log.state)
-    monkeypatch.setattr(gg, "_elect_reads", log.elect)
+    monkeypatch.setattr(group_graph_reads, "_state_projection_grains", log.state)
+    monkeypatch.setattr(group_graph_reads, "_elect_reads", log.elect)
     env = Environment()
     env.parse(_MODEL)
     Dialects.DUCK_DB.default_executor(environment=env).generate_sql(_QUERY)
@@ -81,7 +85,7 @@ def test_a_stated_grain_is_set_on_the_group_and_its_bucket():
         "p": SimpleNamespace(grain_components=frozenset({"j"})),
     }
     buckets = {"g": SimpleNamespace(grain_components=frozenset({"k"}))}
-    gg._state_projection_grains(attrs, buckets, {"g": "p"})
+    group_graph_reads._state_projection_grains(attrs, buckets, {"g": "p"})
     assert attrs["g"].grain_components == {"j"}
     assert buckets["g"].grain_components == {"j"}
 
@@ -97,9 +101,9 @@ def test_each_placed_projection_reads_its_provider_when_providers_are_elected(
 
 def _placement_graph() -> tuple[nx.DiGraph, dict, dict]:
     group_graph = nx.DiGraph()
-    group_graph.add_nodes_from(["g", "p", "r", gg.FINAL_NODE_ID])
+    group_graph.add_nodes_from(["g", "p", "r", FINAL_NODE_ID])
     edges: dict = {}
-    for u, v in [("r", "p"), ("r", "g"), ("g", gg.FINAL_NODE_ID)]:
+    for u, v in [("r", "p"), ("r", "g"), ("g", FINAL_NODE_ID)]:
         add_edge(group_graph, edges, u, v, EdgeKind.LINEAGE)
     attrs = {
         "g": SimpleNamespace(grain_components=frozenset({"k"})),
@@ -111,13 +115,17 @@ def _placement_graph() -> tuple[nx.DiGraph, dict, dict]:
 
 def test_a_projection_is_placed_at_its_grouping_provider():
     group_graph, edges, attrs = _placement_graph()
-    placements = gg._projection_placements(group_graph, edges, attrs, {"g": "p"})
-    assert placements == {"g": gg.RowProvider("p", frozenset({"r"}))}
+    placements = group_graph_reads._projection_placements(
+        group_graph, edges, attrs, {"g": "p"}
+    )
+    assert placements == {"g": group_graph_reads.RowProvider("p", frozenset({"r"}))}
 
 
 def test_placing_a_projection_states_its_grain_and_its_lineage():
     group_graph, edges, attrs = _placement_graph()
-    placed = gg._place_projections(group_graph, edges, attrs, {}, {"g": "p"})
+    placed = group_graph_reads._place_projections(
+        group_graph, edges, attrs, {}, {"g": "p"}
+    )
     assert placed == {"g"}
     assert attrs["g"].grain_components == {"j"}
     assert set(lineage_predecessors(group_graph, edges, "g")) == {"p"}
@@ -126,9 +134,11 @@ def test_placing_a_projection_states_its_grain_and_its_lineage():
 def test_a_projection_an_independent_sibling_needs_is_stated_but_not_placed():
     group_graph, edges, attrs = _placement_graph()
     group_graph.add_node("s")
-    add_edge(group_graph, edges, "s", gg.FINAL_NODE_ID, EdgeKind.LINEAGE)
+    add_edge(group_graph, edges, "s", FINAL_NODE_ID, EdgeKind.LINEAGE)
     attrs["s"] = SimpleNamespace(grain_components=frozenset({"j"}))
-    placed = gg._place_projections(group_graph, edges, attrs, {}, {"g": "p"})
+    placed = group_graph_reads._place_projections(
+        group_graph, edges, attrs, {}, {"g": "p"}
+    )
     assert placed == frozenset()
     assert attrs["g"].grain_components == {"j"}
     assert set(lineage_predecessors(group_graph, edges, "g")) == {"r"}
@@ -142,32 +152,47 @@ def test_a_placed_projection_is_not_elected(monkeypatch):
         ("r", Derivation.ROOT),
     ]:
         attrs[gid].derivation = derivation
-    monkeypatch.setattr(gg, "_elect_read", lambda *a: gg.RowProvider("x"))
-    reads = gg._elect_reads(
-        group_graph, edges, attrs, gg.ConceptSets(), {}, {}, None, frozenset({"g"})
+    monkeypatch.setattr(
+        group_graph_reads, "_elect_read", lambda *a: group_graph_reads.RowProvider("x")
+    )
+    reads = group_graph_reads._elect_reads(
+        group_graph,
+        edges,
+        attrs,
+        ConceptSets(),
+        {},
+        {},
+        None,
+        frozenset({"g"}),
     )
     assert reads == {}
 
 
 def test_a_read_takes_no_inline_window(monkeypatch):
     group_graph, edges, attrs = _placement_graph()
-    monkeypatch.setattr(gg, "_inline_window", lambda *a: "w")
-    monkeypatch.setattr(gg, "_regraft_candidate", lambda *a, **k: None)
-    monkeypatch.setattr(gg, "_synthetic_dimension_regraft_parent", lambda *a: None)
+    monkeypatch.setattr(group_graph_reads, "_inline_window", lambda *a: "w")
+    monkeypatch.setattr(group_graph_reads, "_regraft_candidate", lambda *a, **k: None)
+    monkeypatch.setattr(
+        group_graph_reads, "_synthetic_dimension_regraft_parent", lambda *a: None
+    )
     assert (
-        gg._elect_read(group_graph, edges, attrs, gg.ConceptSets(), {}, {}, None, "g")
+        group_graph_reads._elect_read(
+            group_graph, edges, attrs, ConceptSets(), {}, {}, None, "g"
+        )
         is None
     )
 
 
 def test_a_folded_projection_takes_no_grouping_provider(monkeypatch):
     group_graph = nx.DiGraph()
-    group_graph.add_nodes_from(["g", gg.FINAL_NODE_ID])
-    monkeypatch.setattr(gg, "_terminal_basic_grouping_provider", lambda *a: "p")
+    group_graph.add_nodes_from(["g", FINAL_NODE_ID])
+    monkeypatch.setattr(
+        group_graph_reads, "_terminal_basic_grouping_provider", lambda *a: "p"
+    )
     attrs = {"g": SimpleNamespace(derivation=Derivation.BASIC)}
     assert (
-        gg._elect_grouping_providers(
-            group_graph, attrs, gg.ConceptSets(), None, {"g": "w"}
+        group_graph_reads._elect_grouping_providers(
+            group_graph, attrs, ConceptSets(), None, {"g": "w"}
         )
         == {}
     )
@@ -175,8 +200,8 @@ def test_a_folded_projection_takes_no_grouping_provider(monkeypatch):
 
 def _siblings() -> tuple[nx.DiGraph, dict]:
     group_graph = nx.DiGraph()
-    group_graph.add_nodes_from(["x", "y", "w", gg.FINAL_NODE_ID])
-    group_graph.add_edges_from([("x", gg.FINAL_NODE_ID), ("y", gg.FINAL_NODE_ID)])
+    group_graph.add_nodes_from(["x", "y", "w", FINAL_NODE_ID])
+    group_graph.add_edges_from([("x", FINAL_NODE_ID), ("y", FINAL_NODE_ID)])
     attrs = {
         gid: SimpleNamespace(grain_components=frozenset({"s"}))
         for gid in ("x", "y", "w")
@@ -187,7 +212,7 @@ def _siblings() -> tuple[nx.DiGraph, dict]:
 def test_a_sibling_at_its_own_provider_grain_is_independent():
     group_graph, attrs = _siblings()
     grouping = {"x": "w"}
-    assert gg._grain_needed_by_independent_sibling(
+    assert group_graph_reads._grain_needed_by_independent_sibling(
         group_graph, attrs, "x", "w", grouping
     )
 
@@ -195,6 +220,6 @@ def test_a_sibling_at_its_own_provider_grain_is_independent():
 def test_a_sibling_placed_at_the_same_provider_is_not_independent():
     group_graph, attrs = _siblings()
     grouping = {"x": "w", "y": "w"}
-    assert not gg._grain_needed_by_independent_sibling(
+    assert not group_graph_reads._grain_needed_by_independent_sibling(
         group_graph, attrs, "x", "w", grouping
     )

@@ -29,7 +29,10 @@ from trilogy.core.processing.join_order import (
     get_join_type,
 )
 from trilogy.core.processing.v4_helper.group_behaviors import behavior_for
-from trilogy.core.processing.v4_helper.group_graph import GroupFacts, _offered_at_grain
+from trilogy.core.processing.v4_helper.group_graph_sets import (
+    GroupFacts,
+    _offered_at_grain,
+)
 
 MODEL = """
 key tree_id string;

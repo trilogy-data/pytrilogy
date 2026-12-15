@@ -100,9 +100,7 @@ from .group_demand import (
     _group_needed,
     _group_outputs_and_atoms,
 )
-from .group_graph import (
-    read_row_parents,
-)
+from .group_graph_base import read_row_parents
 from .group_parts import (
     ParentBuild,
     RootRequest,

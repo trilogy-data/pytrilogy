@@ -77,13 +77,19 @@ from trilogy.core.processing.v4_helper.group_behaviors import (
     native_grain_filter_inputs,
 )
 from trilogy.core.processing.v4_helper.group_demand import _input_contract_join_keys
-from trilogy.core.processing.v4_helper.group_graph import (
+from trilogy.core.processing.v4_helper.group_graph_base import (
     Demand,
+    shape_through_bridges,
+)
+from trilogy.core.processing.v4_helper.group_graph_buckets import (
     _add_final_node,
+)
+from trilogy.core.processing.v4_helper.group_graph_conditions import (
+    _virtual_filter_scoped_columns,
+)
+from trilogy.core.processing.v4_helper.group_graph_contracts import (
     _refresh_input_contracts,
     _refresh_shapes_rows,
-    _virtual_filter_scoped_columns,
-    shape_through_bridges,
 )
 from trilogy.core.processing.v4_helper.group_merge import (
     _apply_input_contracts,

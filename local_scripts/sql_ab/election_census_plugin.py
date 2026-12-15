@@ -53,7 +53,10 @@ def pytest_configure(config) -> None:
         return
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     path = f"{out}.{worker}.jsonl" if worker else out
-    from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+    from trilogy.core.processing.v4_helper import (
+        extent_ownership,
+        group_graph_contracts,
+    )
 
     original = extent_ownership.elect_extent_owners
 
@@ -84,7 +87,7 @@ def pytest_configure(config) -> None:
         return result
 
     extent_ownership.elect_extent_owners = recording
-    group_graph.elect_extent_owners = recording
+    group_graph_contracts.elect_extent_owners = recording
 
 
 @pytest.hookimpl(tryfirst=True)

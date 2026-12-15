@@ -21,7 +21,7 @@ from tests.helpers.rows import fetch_rows
 from trilogy import Dialects
 from trilogy.core import graph as nx
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+from trilogy.core.processing.v4_helper import extent_ownership, group_graph_contracts
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.models import (
     ExtentOwnership,
@@ -45,7 +45,7 @@ def _elect(seed: int, monkeypatch: pytest.MonkeyPatch) -> Election:
             keyspace,
         ),
     )
-    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    monkeypatch.setattr(group_graph_contracts, "elect_extent_owners", spy)
     scopes = group_scopes(monkeypatch)
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(text)

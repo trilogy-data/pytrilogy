@@ -13,7 +13,7 @@ from tests.helpers.planning import GroupScopes, Spy, group_scopes, plan
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from tests.unnest import test_unnest_filter_laws as unnest
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import extent_ownership, group_graph
+from trilogy.core.processing.v4_helper import extent_ownership, group_graph_contracts
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.models import RootReason
 
@@ -27,7 +27,7 @@ def _spy(monkeypatch) -> Spy:
         extent_ownership.elect_extent_owners,
         lambda ownership, graph, attrs, *args, **kwargs: (ownership, graph, attrs),
     )
-    monkeypatch.setattr(group_graph, "elect_extent_owners", spy)
+    monkeypatch.setattr(group_graph_contracts, "elect_extent_owners", spy)
     return spy
 
 

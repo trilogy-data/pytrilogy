@@ -50,9 +50,7 @@ from .edges import (
     remove_edge,
 )
 from .extent_ownership import takes_a_value_on_padding
-from .group_graph import (
-    row_parents,
-)
+from .group_graph_base import row_parents
 from .models import (
     FinalAssemblyContract,
     GroupAttrs,

@@ -42,9 +42,7 @@ from .grain_contract import (
     _input_contract_carry_demands,
     _input_contract_projection_grain,
 )
-from .group_graph import (
-    row_parents,
-)
+from .group_graph_base import row_parents
 from .models import (
     GroupAttrs,
     pairing_keys,
