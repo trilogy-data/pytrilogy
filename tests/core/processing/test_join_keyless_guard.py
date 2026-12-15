@@ -21,10 +21,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import QueryDatasource
-from trilogy.core.processing.join_resolution import (
-    JoinOrderOutput,
-    _raise_if_keyless_row_bearing_join,
-)
+from trilogy.core.processing.join_facts import JoinOrderOutput
+from trilogy.core.processing.join_sides import _raise_if_keyless_row_bearing_join
 
 
 def _concept(

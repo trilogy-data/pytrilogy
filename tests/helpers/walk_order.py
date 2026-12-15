@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 
-from trilogy.core.processing import join_resolution as jr
+from trilogy.core.processing import join_facts, join_sides
 
-_shape = jr._shape_terms
-_rank = jr.JoinFacts.rank
+_shape = join_sides._shape_terms
+_rank = join_facts.JoinFacts.rank
 
 
 @total_ordering
@@ -50,7 +50,7 @@ def flipped_rank(facts, node):
     return (rank, _Rev(name))
 
 
-_keys = jr._key_terms
+_keys = join_sides._key_terms
 
 
 def flipped_keys(facts, holders):
@@ -59,10 +59,10 @@ def flipped_keys(facts, holders):
 
 # what each flip replaces: (owner, attribute, replacement)
 SHAPE_FLIPS = [
-    (jr, "_shape_terms", flipped_shape),
-    (jr, "_key_terms", flipped_keys),
+    (join_sides, "_shape_terms", flipped_shape),
+    (join_sides, "_key_terms", flipped_keys),
 ]
-NAME_FLIPS = [(jr.JoinFacts, "rank", flipped_rank)]
+NAME_FLIPS = [(join_facts.JoinFacts, "rank", flipped_rank)]
 FLIPS = {
     "walked": [],
     "shape_flipped": SHAPE_FLIPS,

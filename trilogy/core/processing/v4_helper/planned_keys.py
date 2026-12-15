@@ -29,17 +29,15 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import Join
-from trilogy.core.processing.aggregate_rollup import (
-    reads_partial_coarser,
-)
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-)
+from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
+from trilogy.core.processing.condition_utility import decompose_condition
 from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,
 )
-from trilogy.core.processing.join_resolution import PlannedPairs
+from trilogy.core.processing.join_resolution import (
+    PlannedPairs,
+)
 from trilogy.core.processing.nodes import (
     FilterNode,
     GroupNode,
@@ -50,24 +48,16 @@ from trilogy.core.processing.nodes import (
     UnnestNode,
     WindowNode,
 )
-from trilogy.core.processing.nodes.base_node import (
-    readable_outputs,
-)
+from trilogy.core.processing.nodes.base_node import readable_outputs
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 
-from .condition_placement import (
-    feeder_conditions_implied,
-)
+from .condition_placement import feeder_conditions_implied
 from .constants import (
     GROUPING_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
 )
-from .join_plan import (
-    JoinPlan,
-)
-from .models import (
-    GroupAttrs,
-)
+from .join_plan import JoinPlan
+from .models import GroupAttrs
 from .network_build import null_sensitive
 from .projection import (
     concept_satisfiable,

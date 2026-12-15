@@ -3,9 +3,7 @@ are settled (`group_parents`, `group_merge`), its generator is called, and
 the finished node is stamped with the region rows it holds."""
 
 import logging
-from collections.abc import (
-    Sequence,
-)
+from collections.abc import Sequence
 from dataclasses import replace as dc_replace
 
 from trilogy.constants import MagicConstants, logger
@@ -24,7 +22,9 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.join_resolution import PlannedPairs
+from trilogy.core.processing.join_resolution import (
+    PlannedPairs,
+)
 from trilogy.core.processing.nodes import (
     GroupNode,
     MergeNode,
@@ -51,9 +51,7 @@ from .edges import (
     existence_predecessors,
     feeds_existence,
 )
-from .existence_wiring import (
-    _wire_existence,
-)
+from .existence_wiring import _wire_existence
 from .group_merge import (
     _merge_parents,
     _pre_merge_parents,
@@ -74,12 +72,8 @@ from .models import (
     ExtentOwnership,
     GroupAttrs,
 )
-from .parent_folds import (
-    _elide_single_parent_passthrough,
-)
-from .planned_keys import (
-    _region_reads_by_side,
-)
+from .parent_folds import _elide_single_parent_passthrough
+from .planned_keys import _region_reads_by_side
 from .projection import (
     satisfiable_outputs,
     widen_projection,

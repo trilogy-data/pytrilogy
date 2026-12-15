@@ -24,8 +24,8 @@ from tests.unnest.test_unnest_filter_laws import (
 )
 from trilogy import Dialects
 from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.processing import join_resolution
-from trilogy.core.processing.join_resolution import OUTER_JOIN_TYPES
+from trilogy.core.processing import join_sides
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.core.query_processor import get_query_datasources
 
 SEEDS = range(10)
@@ -249,7 +249,7 @@ def test_the_walk_order_decides_no_rows(monkeypatch, spelling, where):
             data = random_data(seed)
             _, walked = _rows(_executor(model, data, sizing), query)
             with monkeypatch.context() as m:
-                m.setattr(join_resolution, "_binding_tiers", _no_binding_tiers)
+                m.setattr(join_sides, "_binding_tiers", _no_binding_tiers)
                 sql, blind_rows = _rows(_executor(model, data, sizing), query)
             assert blind_rows == walked, (query, seed, sql)
 

@@ -12,13 +12,15 @@ from trilogy.core.models.execute import (
     Join,
     QueryDatasource,
 )
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,
+)
+from trilogy.core.processing.join_order import get_join_type
+from trilogy.core.processing.join_padding import reduce_concept_pairs
+from trilogy.core.processing.join_rows import (
     compute_outer_null_status,
-    get_join_type,
     prune_outer_join_pairs,
-    reduce_concept_pairs,
 )
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.common import render_join, render_join_concept

@@ -45,21 +45,19 @@ from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
     strict_fd_closure,
 )
-from trilogy.core.processing.join_resolution import PlannedPairs
+from trilogy.core.processing.join_resolution import (
+    PlannedPairs,
+)
 from trilogy.core.processing.nodes import (
     GroupNode,
     MergeNode,
     SelectNode,
     StrategyNode,
 )
-from trilogy.core.processing.nodes.base_node import (
-    region_reads,
-)
+from trilogy.core.processing.nodes.base_node import region_reads
 from trilogy.utility import unique
 
-from .constants import (
-    GROUPING_DERIVATIONS,
-)
+from .constants import GROUPING_DERIVATIONS
 from .final_cover import output_covers
 from .final_parts import (
     _carry_asked_keys,
@@ -78,17 +76,13 @@ from .grain_contract import (
     _satisfy_parent_projection_contract,
     _wrap_for_grain,
 )
-from .group_parts import (
-    RootRequest,
-)
+from .group_parts import RootRequest
 from .history import V4History
 from .join_plan import (
     JoinPlan,
     PairingKind,
 )
-from .models import (
-    GroupAttrs,
-)
+from .models import GroupAttrs
 from .parent_folds import (
     _derives_from,
     _fold_constant_parents,
@@ -108,9 +102,7 @@ from .planned_keys import (
     side_groups,
     side_members,
 )
-from .projection import (
-    concept_satisfiable,
-)
+from .projection import concept_satisfiable
 from .source_planning import SourceRequest, plan_source
 from .strategy_common import (
     _atoms_at,

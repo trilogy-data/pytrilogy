@@ -20,9 +20,11 @@ from tests.helpers.rows import (
     widest_cte,
 )
 from trilogy.core.enums import Derivation, JoinType
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,
+)
+from trilogy.core.processing.join_order import (
     _dimension_of,
     get_join_type,
 )

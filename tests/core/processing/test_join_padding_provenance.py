@@ -20,16 +20,20 @@ from trilogy.core.models.execute import (
     QueryDatasource,
 )
 from trilogy.core.processing.grain_utility import narrow_subset_full_join
-from trilogy.core.processing.join_resolution import (
+from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,
+)
+from trilogy.core.processing.join_order import (
+    get_join_type,
+    resolve_join_order_v2,
+)
+from trilogy.core.processing.join_rows import (
     _pads_for_different_members,
     _span_padding_matrix,
     _span_spellings,
     complete_key_domain,
-    get_join_type,
     preserved_sources,
-    resolve_join_order_v2,
 )
 from trilogy.core.processing.null_provenance import provenance
 
