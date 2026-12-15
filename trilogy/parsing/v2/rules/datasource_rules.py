@@ -16,7 +16,6 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     AddressType,
     DatasourceState,
-    Derivation,
     Granularity,
     Modifier,
     Purpose,
@@ -46,6 +45,7 @@ from trilogy.core.models.datasource import (
     RawColumnExpr,
     StorageValue,
     compose_datasource,
+    resolves_from,
     validate_storage,
 )
 from trilogy.parsing.helpers import comment_body
@@ -699,22 +699,6 @@ NUMERIC_LAG_TYPES = {
 }
 
 
-def _resolves_from(address: str, stored: set[str], context: RuleContext) -> bool:
-    """`address` is a stored column, a constant, or a row-level derivation of
-    those. A concept that does not resolve yet is left to runtime."""
-    if address in stored:
-        return True
-    concept = context.concepts.get(address)
-    if concept is None or concept.derivation == Derivation.CONSTANT:
-        return True
-    if concept.derivation != Derivation.BASIC or concept.lineage is None:
-        return False
-    return all(
-        _resolves_from(ref.address, stored, context)
-        for ref in concept.lineage.concept_arguments
-    )
-
-
 def _validate_where_against_columns(
     node: SyntaxNode,
     context: RuleContext,
@@ -729,7 +713,7 @@ def _validate_where_against_columns(
         {
             ref.address
             for ref in where.concept_arguments
-            if not _resolves_from(ref.address, stored, context)
+            if not resolves_from(ref.address, stored, context.concepts.get)
         }
     )
     if unresolved:
@@ -738,7 +722,8 @@ def _validate_where_against_columns(
             f"Datasource '{name}' `where` reads {', '.join(repr(a) for a in unresolved)},"
             " which its columns neither store nor derive row by row. The `where`"
             " filters the rows read out of the datasource: add the column to the"
-            " datasource.",
+            " datasource. To filter only the rows a build writes, declare it a"
+            " `partial datasource` with a `complete where` instead.",
         )
 
 
@@ -824,7 +809,7 @@ def _validate_assertions(
             {
                 ref.address
                 for ref in assertion.condition.concept_arguments
-                if not _resolves_from(ref.address, stored, context)
+                if not resolves_from(ref.address, stored, context.concepts.get)
             }
         )
         if unresolved:
@@ -887,7 +872,7 @@ def _validate_order_by(
         {
             ref.address
             for ref in order_by.concept_arguments
-            if not _resolves_from(ref.address, stored, context)
+            if not resolves_from(ref.address, stored, context.concepts.get)
         }
     )
     if unresolved:

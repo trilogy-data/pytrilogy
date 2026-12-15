@@ -632,3 +632,79 @@ assert count_distinct(genus) >= prior(count_distinct(genus));
     executor.execute_raw_sql("DELETE FROM raw WHERE genus = 'oak'")
     with pytest.raises(DatasourceAssertionError, match=r"= 1, prior\(.*\) = 2"):
         executor.update_datasource(fits)
+
+
+JOINED_SCOPE_MODEL = """
+key city string;
+key tree_id string;
+property tree_id.x float;
+property city.x_max float;
+root datasource trees (tree_id: tree_id, city: city, x: x) grain (tree_id)
+address trees;
+root datasource bounds (city: city, x_max: x_max) grain (city) address bounds;
+auto in_bounds <- x < x_max;
+partial datasource published (tree_id, city, x)
+grain (tree_id)
+complete where city = 'A' and in_bounds = true
+address published
+"""
+
+
+def _joined_scope(asserts: str) -> tuple[Executor, object]:
+    executor = Dialects.DUCK_DB.default_executor(environment=Environment())
+    executor.execute_raw_sql(
+        "CREATE TABLE trees AS SELECT * FROM (VALUES ('a1', 'A', 1.0),"
+        " ('a2', 'A', 9.0), ('a3', 'A', 2.0), ('b1', 'B', 1.0)) t(tree_id, city, x)"
+    )
+    executor.execute_raw_sql(
+        "CREATE TABLE bounds AS SELECT * FROM (VALUES ('A', 5.0), ('B', 5.0))"
+        " t(city, x_max)"
+    )
+    executor.parse_text(JOINED_SCOPE_MODEL + asserts + ";")
+    return executor, executor.environment.datasources["published"]
+
+
+class TestCompleteWhereThroughJoin:
+    def test_assertions_read_the_build_without_the_joined_scope(self) -> None:
+        executor, published = _joined_scope(
+            "assert count(tree_id) >= prior(count(tree_id))\n"
+            "assert count(tree_id) = 2"
+        )
+        executor.update_datasource(published)
+        assert executor.execute_raw_sql(
+            "SELECT tree_id FROM published ORDER BY 1"
+        ).fetchall() == [("a1",), ("a3",)]
+
+        executor.execute_raw_sql("DELETE FROM trees WHERE tree_id = 'a3'")
+        with pytest.raises(DatasourceAssertionError) as info:
+            executor.update_datasource(published)
+        assert "count(tree_id) = 1, prior(count(tree_id)) = 2" in str(info.value)
+
+    def test_validate_runs_assertions_on_the_published_asset(self) -> None:
+        executor, published = _joined_scope("assert count(tree_id) = 2")
+        executor.update_datasource(published)
+        executor.execute_text("validate datasources published;")
+        executor.execute_raw_sql("DELETE FROM published WHERE tree_id = 'a3'")
+        with pytest.raises(ModelValidationError, match=r"count\(tree_id\) = 1"):
+            executor.execute_text("validate datasources published;")
+
+
+@pytest.mark.parametrize(
+    "scope, kept",
+    [
+        ("city = 'A' and in_bounds = true", "city = 'A'"),
+        ("(city = 'A' and x > 0) and in_bounds = true", "city = 'A' and x > 0"),
+        ("city = 'A' and x > 0", "city = 'A' and x > 0"),
+        ("city = 'A' or in_bounds = true", None),
+        ("in_bounds = true", None),
+    ],
+)
+def test_self_scope_keeps_the_conjuncts_the_columns_answer(
+    scope: str, kept: str | None
+) -> None:
+    env = Environment()
+    env.parse(
+        JOINED_SCOPE_MODEL.replace("city = 'A' and in_bounds = true", scope) + ";"
+    )
+    found = env.datasources["published"].self_scope(env.concepts.get)
+    assert (Renderer().to_string(found) if found else None) == kept

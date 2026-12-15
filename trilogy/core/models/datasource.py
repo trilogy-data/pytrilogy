@@ -15,6 +15,7 @@ from trilogy.core.enums import (
     ComparisonOperator,
     DatasourceState,
     DatePart,
+    Derivation,
     Modifier,
 )
 from trilogy.core.exceptions import MissingSourceArgumentException
@@ -35,6 +36,7 @@ from trilogy.core.models.author import (
     Parenthetical,
     SubselectComparison,
     WhereClause,
+    get_concept_arguments,
 )
 
 LOGGER_PREFIX = "[MODELS_DATASOURCE]"
@@ -537,6 +539,35 @@ class DatasourceTemplate:
         )
 
 
+ConceptLookup = Callable[[str], Concept | None]
+
+
+def resolves_from(address: str, stored: set[str], lookup: ConceptLookup) -> bool:
+    """`address` is a stored column, a constant, or a row-level derivation of
+    those. A concept that does not resolve yet is left to runtime."""
+    if address in stored:
+        return True
+    concept = lookup(address)
+    if concept is None or concept.derivation == Derivation.CONSTANT:
+        return True
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return False
+    return all(
+        resolves_from(ref.address, stored, lookup)
+        for ref in concept.lineage.concept_arguments
+    )
+
+
+def _and_atoms(condition: Any) -> list[Any]:
+    """The conjuncts of a top-level AND, through parentheses; any other
+    condition is one atom."""
+    if isinstance(condition, Parenthetical):
+        return _and_atoms(condition.content)
+    if isinstance(condition, Conditional) and condition.operator == BooleanOperator.AND:
+        return _and_atoms(condition.left) + _and_atoms(condition.right)
+    return [condition]
+
+
 def _and_where(parts: list[WhereClause | None]) -> WhereClause | None:
     present = [p for p in parts if p is not None]
     if not present:
@@ -741,6 +772,34 @@ class Datasource(HasUUID, Namespaced):
 
     def duplicate(self) -> "Datasource":
         return copy.deepcopy(self)
+
+    def self_scope(self, lookup: ConceptLookup) -> WhereClause | None:
+        """The part of its `complete where` a read of this datasource alone can
+        check: the conjuncts its columns store or derive row by row. The rest
+        reads through other datasources, and a build holds it by construction
+        (`process_persist` injects the whole clause), so it is taken as held."""
+        if self.non_partial_for is None:
+            return None
+        stored = {c.concept.address for c in self.columns}
+        atoms = _and_atoms(self.non_partial_for.conditional)
+        kept = [
+            atom
+            for atom in atoms
+            if all(
+                resolves_from(ref.address, stored, lookup)
+                for ref in get_concept_arguments(atom)
+            )
+        ]
+        if len(kept) == len(atoms):
+            return self.non_partial_for
+        if not kept:
+            return None
+        combined = kept[0]
+        for atom in kept[1:]:
+            combined = Conditional(
+                left=combined, right=atom, operator=BooleanOperator.AND
+            )
+        return WhereClause(conditional=combined)
 
     @property
     def concrete_columns(self) -> dict[str, ColumnAssignment]:

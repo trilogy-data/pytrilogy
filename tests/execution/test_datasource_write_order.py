@@ -457,6 +457,38 @@ storage (row_group_size = 2048);
     assert len(keys) == ROWS and keys == sorted(keys)
 
 
+def test_sort_of_a_target_scoped_through_a_join(tmp_path: Path) -> None:
+    target = tmp_path / "points.parquet"
+    executor = Dialects.DUCK_DB.default_executor(
+        environment=Environment(working_path=tmp_path)
+    )
+    executor.execute_raw_sql(
+        "CREATE TABLE trees AS SELECT * FROM (VALUES (1, 'A', 3.0), (2, 'A', 9.0),"
+        " (3, 'A', 1.0), (4, 'B', 2.0)) t(id, city, x)"
+    )
+    executor.execute_raw_sql(
+        "CREATE TABLE bounds AS SELECT * FROM (VALUES ('A', 5.0)) t(city, x_max)"
+    )
+    executor.parse_text(f"""
+key id int;
+key city string;
+property id.x float;
+property city.x_max float;
+root datasource trees (id, city, x) grain (id) address trees;
+root datasource bounds (city, x_max) grain (city) address bounds;
+auto in_bounds <- x < x_max;
+partial datasource points (id, city, x)
+grain (id)
+complete where city = 'A' and in_bounds = true
+file `{target.as_posix()}`
+order by x asc;
+""")
+    executor.update_datasource(executor.environment.datasources["points"])
+    assert duckdb.sql(f"""SELECT id FROM
+        read_parquet('{target.as_posix()}', file_row_number = true)
+        ORDER BY file_row_number""").fetchall() == [(3,), (1,)]
+
+
 def test_storage_values_render_as_literals() -> None:
     from trilogy.executor import _copy_option_value
     from trilogy.parsing.render import _storage_literal
