@@ -101,7 +101,8 @@ from trilogy.core.processing.v4_helper.concept_graph import (
     upstream_concepts,
 )
 from trilogy.core.processing.v4_helper.condition_placement import planning_a_set
-from trilogy.core.processing.v4_helper.models import PlanFront, PlanFrontKey
+from trilogy.core.processing.v4_helper.edges import EdgeMap
+from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront, PlanFrontKey
 from trilogy.core.processing.v4_helper.projection import lineage_existence_parts
 from trilogy.core.processing.v4_helper.region_domains import undemanded_spans
 from trilogy.core.processing.v4_helper.strategy_builder import under_span_scope
@@ -1696,54 +1697,45 @@ def _build_from_graph(
         )
 
 
-# named in `plan_trace._ORIGIN_ROOTS`: rename both together
-def _build_from_graph_traced(
+def _trace_request(
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
     g: ReferenceGraph,
-    history: V4History,
     conditions: list[BuildWhereClause],
     materialized_roots: frozenset[str],
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None,
-    depth: int,
-) -> BuildInfo:
-    if plan_trace.active():
-        plan_trace.record(
-            "requested concepts",
-            plan_trace.RequestStep(
-                concepts=[plan_trace.concept(c) for c in mandatory_list],
-                conditions=[plan_trace.expression(c) for c in conditions],
-                staged_conditions=[
-                    plan_trace.expression(c) for c in staged_conditions or []
-                ],
-                materialized_roots=sorted(materialized_roots),
-                complete_partials=complete_partials,
-                span_scope=plan_trace.span_scope(environment.span_scope),
-                environment=plan_trace.environment(environment, g.scope.datasources),
-            ),
-        )
-    front = plan_front(
-        mandatory_list,
-        environment,
-        g,
-        history,
-        conditions,
-        materialized_roots,
-        staged_conditions,
+) -> None:
+    if not plan_trace.active():
+        return
+    plan_trace.record(
+        "requested concepts",
+        plan_trace.RequestStep(
+            concepts=[plan_trace.concept(c) for c in mandatory_list],
+            conditions=[plan_trace.expression(c) for c in conditions],
+            staged_conditions=[
+                plan_trace.expression(c) for c in staged_conditions or []
+            ],
+            materialized_roots=sorted(materialized_roots),
+            complete_partials=complete_partials,
+            span_scope=plan_trace.span_scope(environment.span_scope),
+            environment=plan_trace.environment(environment, g.scope.datasources),
+        ),
     )
-    concept_graph, concept_attrs, concept_edges, keyspace = (
-        front.concept_graph,
-        front.concept_attrs,
-        front.concept_edges,
-        front.keyspace,
-    )
+
+
+def _trace_front(front: PlanFront, environment: BuildEnvironment, depth: int) -> None:
+    """Record the front's concept graph and keyspace, and log a keyspace of
+    more than one region."""
+    keyspace = front.keyspace
     if plan_trace.active():
         plan_trace.record(
             "concept graph",
             plan_trace.ConceptGraphStep(
-                graph=plan_trace.graph(concept_graph, concept_edges, concept_attrs),
-                concepts=plan_trace.graph_concepts(environment, concept_attrs),
+                graph=plan_trace.graph(
+                    front.concept_graph, front.concept_edges, front.concept_attrs
+                ),
+                concepts=plan_trace.graph_concepts(environment, front.concept_attrs),
             ),
         )
     if len(keyspace.regions) > 1 and logger.isEnabledFor(logging.INFO):
@@ -1757,24 +1749,99 @@ def _build_from_graph_traced(
         plan_trace.record(
             "keyspace", plan_trace.KeyspaceStep(keyspace=plan_trace.keyspace(keyspace))
         )
+
+
+def _trace_strategy(
+    strategy_node: StrategyNode | None, unbuilt_reason: str | None
+) -> None:
+    if plan_trace.active():
+        plan_trace.record(
+            "strategy node",
+            plan_trace.StrategyStep(
+                node=plan_trace.strategy_node(strategy_node),
+                unbuilt_reason=unbuilt_reason,
+            ),
+        )
+
+
+def _statement_scope(
+    front: PlanFront, history: V4History, environment: BuildEnvironment
+) -> SpanScope:
+    # a region nothing demands is not a row of the statement: no join of
+    # this plan extends its spans
+    return SpanScope(
+        keyspace=front.keyspace,
+        held=history.owned_spans,
+        unextended=undemanded_spans(front.keyspace, front.concept_attrs, environment),
+    )
+
+
+def _graph_build_info(
+    front: PlanFront,
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    group_attrs: dict[str, GroupAttrs],
+    strategy_node: StrategyNode | None,
+    unbuilt_reason: str | None,
+) -> BuildInfo:
+    return BuildInfo(
+        concept_graph=front.concept_graph,
+        group_graph=group_graph,
+        group_attrs=group_attrs,
+        concept_attrs=front.concept_attrs,
+        concept_edges=front.concept_edges,
+        group_edges=group_edges,
+        strategy_node=strategy_node,
+        keyspace=front.keyspace,
+        unbuilt_reason=unbuilt_reason,
+    )
+
+
+# named in `plan_trace._ORIGIN_ROOTS`: rename both together. The planning
+# stages that record steps are called from here directly, so a step's origin
+# path is the stage's own.
+def _build_from_graph_traced(
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    g: ReferenceGraph,
+    history: V4History,
+    conditions: list[BuildWhereClause],
+    materialized_roots: frozenset[str],
+    complete_partials: bool,
+    staged_conditions: list[BuildWhereClause] | None,
+    depth: int,
+) -> BuildInfo:
+    _trace_request(
+        mandatory_list,
+        environment,
+        g,
+        conditions,
+        materialized_roots,
+        complete_partials,
+        staged_conditions,
+    )
+    front = plan_front(
+        mandatory_list,
+        environment,
+        g,
+        history,
+        conditions,
+        materialized_roots,
+        staged_conditions,
+    )
+    _trace_front(front, environment, depth)
     group_graph, group_edges, group_attrs = build_group_graph(
-        concept_graph,
-        concept_edges,
-        concept_attrs,
+        front.concept_graph,
+        front.concept_edges,
+        front.concept_attrs,
         conditions,
         mandatory_list,
         environment=environment,
         datasources=g.scope.datasources,
         staged_conditions=staged_conditions,
-        keyspace=keyspace,
+        keyspace=front.keyspace,
     )
-    # a region nothing demands is not a row of the statement: no join of
-    # this plan extends its spans
-    scope = SpanScope(
-        keyspace=keyspace,
-        held=history.owned_spans,
-        unextended=undemanded_spans(keyspace, concept_attrs, environment),
-    )
+    scope = _statement_scope(front, history, environment)
     strategy_node: StrategyNode | None = None
     unbuilt_reason: str | None = None
     # a rowset body planned mid-build recurses through here, so the outer
@@ -1796,24 +1863,9 @@ def _build_from_graph_traced(
             )
     except UnbuiltGroupException as exc:
         unbuilt_reason = str(exc)
-    if plan_trace.active():
-        plan_trace.record(
-            "strategy node",
-            plan_trace.StrategyStep(
-                node=plan_trace.strategy_node(strategy_node),
-                unbuilt_reason=unbuilt_reason,
-            ),
-        )
-    return BuildInfo(
-        concept_graph=concept_graph,
-        group_graph=group_graph,
-        group_attrs=group_attrs,
-        concept_attrs=concept_attrs,
-        concept_edges=concept_edges,
-        group_edges=group_edges,
-        strategy_node=strategy_node,
-        keyspace=keyspace,
-        unbuilt_reason=unbuilt_reason,
+    _trace_strategy(strategy_node, unbuilt_reason)
+    return _graph_build_info(
+        front, group_graph, group_edges, group_attrs, strategy_node, unbuilt_reason
     )
 
 
@@ -1866,20 +1918,16 @@ def _arms_stitched(
     return _combined_build_info(node)
 
 
-def _search_concepts(
+def _own_construct_build(
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
     depth: int,
     g: ReferenceGraph,
     history: V4History,
     conditions: list[BuildWhereClause],
-    complete_partials: bool,
-    staged_conditions: list[BuildWhereClause] | None = None,
-) -> BuildInfo:
-    # A top-level multiselect (merge/align) isn't a single source graph; its
-    # arms are independent sub-plans joined on the alignment concept. Resolve
-    # each arm through v4 and stitch them, rather than trying to source both
-    # arms' columns from one (unjoinable) root scan.
+) -> BuildInfo | None:
+    """The request built as a rollup, union or multiselect's own build, its
+    arms stitched; None when it is none of them."""
     # A relational union TVF is a column-positional row stack (UNION), not a
     # key-join. Its lineage subclasses BuildMultiSelectLineage, so check it
     # first and route to the union combiner.
@@ -1916,6 +1964,60 @@ def _search_concepts(
                 ms_concept, mandatory_list, environment, depth, g, history, conditions
             ),
         )
+    return None
+
+
+def _summary_fallbacks(
+    materialized_roots: frozenset[str], environment: BuildEnvironment
+) -> list[frozenset[str]]:
+    """The summary roots to retry with, in order, when all of them failed."""
+    # a rolled total that cannot be placed costs only itself, not every
+    # other summary read
+    totals = frozenset(
+        address
+        for address in materialized_roots
+        if address in environment.concepts
+        and environment.concepts[address].granularity == Granularity.SINGLE_ROW
+    )
+    fallbacks = [frozenset[str]()]
+    if totals and totals != materialized_roots:
+        fallbacks.insert(0, materialized_roots - totals)
+    return fallbacks
+
+
+def _trace_fallback(
+    materialized_roots: frozenset[str], roots: frozenset[str], info: BuildInfo
+) -> None:
+    if plan_trace.active():
+        plan_trace.record(
+            "summary roots fallback",
+            plan_trace.FallbackStep(
+                dropped_roots=sorted(materialized_roots - roots),
+                retry_roots=sorted(roots),
+                unbuilt_reason=info.unbuilt_reason,
+            ),
+        )
+
+
+def _search_concepts(
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    depth: int,
+    g: ReferenceGraph,
+    history: V4History,
+    conditions: list[BuildWhereClause],
+    complete_partials: bool,
+    staged_conditions: list[BuildWhereClause] | None = None,
+) -> BuildInfo:
+    # A top-level multiselect (merge/align) isn't a single source graph; its
+    # arms are independent sub-plans joined on the alignment concept. Resolve
+    # each arm through v4 and stitch them, rather than trying to source both
+    # arms' columns from one (unjoinable) root scan.
+    own = _own_construct_build(
+        mandatory_list, environment, depth, g, history, conditions
+    )
+    if own is not None:
+        return own
     # Prefer a precomputed/summary datasource for any demanded aggregate it
     # materializes at grain. If treating those as roots can't be sourced (the
     # summary doesn't combine with the rest of the query), fall back to the
@@ -1934,41 +2036,23 @@ def _search_concepts(
         staged_conditions,
         depth=depth,
     )
-    if materialized_roots and info.strategy_node is None:
-        # a rolled total that cannot be placed costs only itself, not every
-        # other summary read
-        totals = frozenset(
-            address
-            for address in materialized_roots
-            if address in environment.concepts
-            and environment.concepts[address].granularity == Granularity.SINGLE_ROW
+    if not materialized_roots or info.strategy_node is not None:
+        return info
+    for roots in _summary_fallbacks(materialized_roots, environment):
+        _trace_fallback(materialized_roots, roots, info)
+        info = _build_from_graph(
+            mandatory_list,
+            environment,
+            g,
+            history,
+            conditions,
+            roots,
+            complete_partials,
+            staged_conditions,
+            depth=depth,
         )
-        fallbacks = [frozenset[str]()]
-        if totals and totals != materialized_roots:
-            fallbacks.insert(0, materialized_roots - totals)
-        for roots in fallbacks:
-            if plan_trace.active():
-                plan_trace.record(
-                    "summary roots fallback",
-                    plan_trace.FallbackStep(
-                        dropped_roots=sorted(materialized_roots - roots),
-                        retry_roots=sorted(roots),
-                        unbuilt_reason=info.unbuilt_reason,
-                    ),
-                )
-            info = _build_from_graph(
-                mandatory_list,
-                environment,
-                g,
-                history,
-                conditions,
-                roots,
-                complete_partials,
-                staged_conditions,
-                depth=depth,
-            )
-            if info.strategy_node is not None:
-                break
+        if info.strategy_node is not None:
+            break
     return info
 
 
