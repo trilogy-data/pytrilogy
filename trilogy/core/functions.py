@@ -1852,7 +1852,9 @@ class FunctionFactory:
             current = arg_to_datatype(branch.expr)
             if current == DataType.NULL or current.data_type == target.data_type:
                 continue
-            branch.expr = self.create_function([branch.expr, target], FunctionType.CAST)
+            cast = self.create_function([branch.expr, target], FunctionType.CAST)
+            cast.implicit = True
+            branch.expr = cast
 
 
 def _read_function_target(operator: FunctionType, args: list[Any]) -> DataType | None:

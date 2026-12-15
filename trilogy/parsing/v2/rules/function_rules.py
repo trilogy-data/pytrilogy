@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from trilogy.constants import DEFAULT_NAMESPACE
@@ -514,9 +515,7 @@ def fround(
     hydrate: HydrateFunction,
 ) -> Function:
     args = hydrated_children(node, hydrate)
-    if len(args) == 1:
-        args.append(0)
-    return context.function_factory.create_function(args, FunctionType.ROUND)
+    return _with_default(context, args, 2, 0, FunctionType.ROUND)
 
 
 def flog(
@@ -525,9 +524,7 @@ def flog(
     hydrate: HydrateFunction,
 ) -> Function:
     args = hydrated_children(node, hydrate)
-    if len(args) == 1:
-        args.append(10)
-    return context.function_factory.create_function(args, FunctionType.LOG)
+    return _with_default(context, args, 2, 10, FunctionType.LOG)
 
 
 def fregexp_extract(
@@ -537,9 +534,7 @@ def fregexp_extract(
 ) -> Function:
     args = hydrated_children(node, hydrate)
     # -1 is the sentinel for "auto-detect capture group" used by dialect render
-    if len(args) == 2:
-        args.append(-1)
-    return context.function_factory.create_function(args, FunctionType.REGEXP_EXTRACT)
+    return _with_default(context, args, 3, -1, FunctionType.REGEXP_EXTRACT)
 
 
 def farray_sort(
@@ -548,9 +543,23 @@ def farray_sort(
     hydrate: HydrateFunction,
 ) -> Function:
     args = hydrated_children(node, hydrate)
-    if len(args) == 1:
-        args = [args[0], Ordering.ASCENDING]
-    return context.function_factory.create_function(args, FunctionType.ARRAY_SORT)
+    return _with_default(context, args, 2, Ordering.ASCENDING, FunctionType.ARRAY_SORT)
+
+
+def _with_default(
+    context: RuleContext,
+    args: list[Any],
+    arity: int,
+    default: Any,
+    operator: FunctionType,
+) -> Function:
+    """`operator` over `args`, its omitted last argument filled with `default`
+    and marked so it renders omitted again."""
+    if len(args) == arity:
+        return context.function_factory.create_function(args, operator)
+    output = context.function_factory.create_function([*args, default], operator)
+    output.defaulted = 1
+    return output
 
 
 def _resolve_bare_trait_cast_target(
@@ -1075,7 +1084,16 @@ def transform_lambda(
     hydrate: HydrateFunction,
 ) -> Any:
     args = hydrated_children(node, hydrate)
-    return context.functions[str(args[0])]
+    name = str(args[0])
+    return LambdaRef(name=name, factory=context.functions[name])
+
+
+@dataclass
+class LambdaRef:
+    """A `@name` passed as an array function's lambda, as written."""
+
+    name: str
+    factory: Any
 
 
 _ARRAY_LAMBDA_MAP: dict[SyntaxNodeKind, tuple[FunctionType, str]] = {
@@ -1092,7 +1110,8 @@ def farray_lambda(
     assert node.kind is not None
     operator, label = _ARRAY_LAMBDA_MAP[node.kind]
     args = hydrated_children(node, hydrate)
-    factory = args[1]
+    ref: LambdaRef = args[1]
+    factory = ref.factory
     if not len(factory.function_arguments) == 1:
         raise fail(node, f"Array {label} lambda must have exactly 1 argument")
     array_type = arg_to_datatype(args[0])
@@ -1102,7 +1121,7 @@ def farray_lambda(
             f"Array {label} function must be applied to an array, not {array_type}",
         )
     binding = factory.function_arguments[0]
-    return context.function_factory.create_function(
+    output = context.function_factory.create_function(
         [
             args[0],
             binding,
@@ -1111,6 +1130,8 @@ def farray_lambda(
         operator,
         meta=core_meta(node.meta),
     )
+    output.lambda_name = ref.name
+    return output
 
 
 def farray_reduce(
@@ -1118,7 +1139,8 @@ def farray_reduce(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> Function:
-    array, factory, initial = hydrated_children(node, hydrate)
+    array, ref, initial = hydrated_children(node, hydrate)
+    factory = ref.factory
     if not len(factory.function_arguments) == 2:
         raise fail(
             node, "Array reduce lambda must have exactly 2 arguments (state, element)"
@@ -1129,7 +1151,7 @@ def farray_reduce(
             node, f"Array reduce function must be applied to an array, not {array_type}"
         )
     state, element = factory.function_arguments
-    return context.function_factory.create_function(
+    output = context.function_factory.create_function(
         [
             array,
             state,
@@ -1143,6 +1165,8 @@ def farray_reduce(
         FunctionType.ARRAY_REDUCE,
         meta=core_meta(node.meta),
     )
+    output.lambda_name = ref.name
+    return output
 
 
 def _bind_forward_references(expr: Any, context: RuleContext) -> Any:

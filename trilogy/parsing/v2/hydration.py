@@ -247,6 +247,9 @@ class NativeHydrator:
         )
         try:
             self.plans = self.plan(document.forms)
+            # Hydration runs concepts in dependency order; output keeps the
+            # order they were written in, so a script reads back as written.
+            source_order = {id(plan): idx for idx, plan in enumerate(self.plans)}
             if ephemeral:
                 self._require_ephemeral_safe(self.plans)
             # LOAD_IMPORTS is the explicit early import materialization phase
@@ -263,12 +266,13 @@ class NativeHydrator:
             # see pending concepts. Commit-time writes that flush pending
             # state (``semantic_state.commit``) temporarily drop the overlay
             # so merge_concept walks durable env.concepts.
-            output: list[Any] = []
+            committed: list[tuple[int, Any]] = []
             with self.semantic_state.pending_overlay_scope():
                 for plan in self.plans:
                     plan.hydrate(self)
                     plan.validate(self)
-                    output.append(plan.commit(self))
+                    committed.append((source_order[id(plan)], plan.commit(self)))
+            output = [item for _, item in sorted(committed, key=lambda x: x[0])]
         except BaseException:
             self.semantic_state.rollback()
             raise

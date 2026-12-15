@@ -236,6 +236,9 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
+    # The `file ...` clause as written: its paths resolve when parsed, so
+    # this is how it renders back.
+    written: str | None = field(default=None, compare=False, repr=False)
     # The call's arguments: a table function's (``address fn(col, k := 'v')``)
     # or a program's (``file `x.py`('a', k := 1)``, ahead of ``--source`` and
     # pushed-down filters). None for an address that is not called.
@@ -494,6 +497,10 @@ class DatasourceTemplate:
     extends: list[str] = field(default_factory=list)
     # A concrete base's location, inherited when the child names none.
     address: "Address | None" = None
+    # script paths as written, keyed by the path they resolved to
+    written_paths: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @property
     def identifier(self) -> str:
@@ -716,6 +723,10 @@ class Datasource(HasUUID, Namespaced):
     # the declaration renders as written rather than flattened.
     extends: list[str] = field(default_factory=list)
     authored: DatasourceTemplate | None = None
+    # script paths as written, keyed by the path they resolved to
+    written_paths: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     is_root: bool = False
     is_partial: bool = False
     # Addresses of columns that carried Modifier.PARTIAL *before* the
@@ -939,6 +950,7 @@ class Datasource(HasUUID, Namespaced):
             column_level_partial_addresses=set(self.column_level_partial_addresses),
             extends=list(self.extends),
             address=self.address if isinstance(self.address, Address) else None,
+            written_paths=dict(self.written_paths),
         )
 
     def create_update_statement(

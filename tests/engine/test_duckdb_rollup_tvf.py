@@ -248,7 +248,7 @@ def test_rowset_renders_as_authored():
         MODEL + "with a as rollup((select department, sum(credits) as t), department);"
     )
     rendered = Renderer().to_string(statements[-1])
-    assert rendered.startswith("rowset a <- rollup(")
+    assert rendered.startswith("with a as rollup(")
     assert "union" not in rendered
 
 

@@ -206,6 +206,11 @@ class SelectStatement(HasUUID, SelectTypeMixin):
     )
     # written `select *<call>`: the selection is that relation's outputs
     spread: bool = field(default=False, repr=False, compare=False)
+    # the grouping arm as written, when its post-aggregate columns were lifted
+    # into this select; the renderer writes it back
+    lifted_from: "SelectStatement | None" = field(
+        default=None, repr=False, compare=False
+    )
     _folded_where: WhereClause | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -921,6 +926,11 @@ class Limit:
 @dataclass
 class ConceptDeclarationStatement(HasUUID):
     concept: Concept
+    # the purpose keyword a derivation was written with (`key x <- ...`);
+    # None for a declaration with no lineage or one not parsed from text
+    declared_purpose: Purpose | None = field(default=None, compare=False)
+    # and the name it was written with (`<id, k>.y`)
+    declared_name: str | None = field(default=None, compare=False)
 
 
 @dataclass
@@ -931,6 +941,11 @@ class PropertiesDeclarationStatement(HasUUID):
 @dataclass
 class ConceptDerivationStatement:
     concept: Concept
+    # the purpose keyword a derivation was written with (`key x <- ...`);
+    # None for a declaration with no lineage or one not parsed from text
+    declared_purpose: Purpose | None = field(default=None, compare=False)
+    # and the name it was written with (`<id, k>.y`)
+    declared_name: str | None = field(default=None, compare=False)
 
 
 @dataclass

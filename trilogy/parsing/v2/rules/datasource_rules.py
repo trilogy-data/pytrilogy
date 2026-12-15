@@ -101,11 +101,13 @@ class DatasourceUpdateTriggerClause:
 @dataclass
 class DatasourceFreshnessProbeClause:
     path: str
+    written: str
 
 
 @dataclass
 class DatasourceRefreshScriptClause:
     path: str
+    written: str
 
 
 class File:
@@ -126,6 +128,7 @@ class File:
         self.additional_paths = additional_paths or []
         self.source_name = source_name
         self.arguments = arguments
+        self.written: str | None = None
 
 
 @dataclass
@@ -569,6 +572,16 @@ def file_node(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> File:
+    file = _file(node, context, hydrate)
+    file.written = context.source_text[node.start_pos : node.end_pos].strip()
+    return file
+
+
+def _file(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> File:
     children = list(node.children)
     script_args: list[AddressArgument] | None = None
     last = children[-1]
@@ -926,7 +939,7 @@ def datasource_update_trigger_clause(
         p = Path(args[1])
         if not p.is_absolute():
             p = (Path(context.environment.working_path) / p).resolve()
-        return DatasourceFreshnessProbeClause(path=str(p))
+        return DatasourceFreshnessProbeClause(path=str(p), written=args[1])
     # Resolve to the namespaced reference where we can — an unqualified address
     # can't be rendered back out. Unresolvable names stay bare, as before.
     columns = []
@@ -942,10 +955,11 @@ def datasource_refresh_clause(
     hydrate: HydrateFunction,
 ) -> DatasourceRefreshScriptClause:
     args = hydrated_children(node, hydrate)
-    p = Path(str(args[0]))
+    written = str(args[0])
+    p = Path(written)
     if not p.is_absolute():
         p = (Path(context.environment.working_path) / p).resolve()
-    return DatasourceRefreshScriptClause(path=str(p))
+    return DatasourceRefreshScriptClause(path=str(p), written=written)
 
 
 def datasource_node(
@@ -984,6 +998,7 @@ def datasource_node(
     order_by: OrderBy | None = None
     storage: dict[str, StorageValue] = {}
     assertions: list[DatasourceAssertion] = []
+    written_paths: dict[str, str] = {}
     ds_status = DatasourceState.PUBLISHED
 
     for val in filtered[1:]:
@@ -1008,6 +1023,7 @@ def datasource_node(
                 additional_locations=list(val.additional_paths),
                 source_name=val.source_name,
                 arguments=val.arguments,
+                written=val.written,
             )
         elif isinstance(val, WhereClause):
             where = val
@@ -1015,8 +1031,10 @@ def datasource_node(
             ds_status = val
         elif isinstance(val, DatasourceFreshnessProbeClause):
             freshness_probe = val.path
+            written_paths[val.path] = val.written
         elif isinstance(val, DatasourceRefreshScriptClause):
             refresh_script = val.path
+            written_paths[val.path] = val.written
         elif isinstance(val, DatasourceUpdateTriggerClause):
             if val.trigger_type == DatasourceUpdateTrigger.INCREMENTAL:
                 incremental_by = val.columns
@@ -1055,6 +1073,7 @@ def datasource_node(
         },
         extends=extends,
         address=addr,
+        written_paths=written_paths,
     )
     if extends:
         bases = [_resolve_base(node, context, base, [name]) for base in extends]
@@ -1235,6 +1254,7 @@ def datasource_node(
         assertions=assertions,
         extends=extends,
         authored=authored if extends else None,
+        written_paths=written_paths,
         is_root=is_root,
         is_partial=is_partial,
         column_level_partial_addresses=column_level_partial_addresses,
