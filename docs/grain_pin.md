@@ -77,7 +77,7 @@ columns, and every query returns the same rows on both.
 - A pinned value planned in a group of its own (its reads reach the anchor only
   through a many-valued path, such as an `unnest` element merged into a key)
   preserves its anchors, and every group feeding FINAL exposes the anchors it
-  can (`group_graph_sets._final_pin_anchors`), so FINAL pairs the value with the row
+  can (`group_graph_io._final_pin_anchors`), so FINAL pairs the value with the row
   stream on them rather than on nothing.
 - That group, and the scans feeding only it, complete their relations inside
   the pin, so a WHERE atom over the row stream alone does not treat the stream
@@ -94,7 +94,7 @@ columns, and every query returns the same rows on both.
   and roots on its two sides are sourced apart. A root on no side of it (`city`,
   a key bound beside the rows) is not, so the roots stay one scan rather than
   sourcing it alone and joining it to the pinned value on nothing
-  (`group_rules._relation_splits`).
+  (`group_rule_roots._relation_splits`).
 - `NULL_ABSORBING_FUNCTIONS` is the registry: another function whose output the
   select grain changes is added there, with oracle cases.
 - A pinned value read by a WHERE makes the condition node absorb the region, so

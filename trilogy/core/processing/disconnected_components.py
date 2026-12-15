@@ -14,11 +14,11 @@ from trilogy.core.models.build import (
     BuildRowsetItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.processing.discovery_utility import _anchor_nodes, _reads_through
 from trilogy.core.union_find import find
 
 if TYPE_CHECKING:
     from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.processing.discovery_utility import _anchor_nodes, _reads_through
 
 ROWSET_ISLAND_HUB_PREFIX = "rowset_island~"
 

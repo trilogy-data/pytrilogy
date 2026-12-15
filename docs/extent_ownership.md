@@ -89,7 +89,7 @@ Extent routing is now a decision, taken once, before any node is built.
    A ROOT that would re-scan the holder's table reads the holder's built
    node instead (seam 94): source search swaps the node in for a scan
    binding a span the group reads whole, where the node holds the same
-   rows at the scan's grain (`source_planning._read_holders`), and a ROOT
+   rows at the scan's grain (`source_holders._read_holders`), and a ROOT
    re-asking the holder's own question under a row WHERE is the holder's
    node, filtered (`group_build._holder_read`). A re-scan no
    built node can stand in for holds the span, as any other side. Every other
@@ -215,7 +215,7 @@ dimension-chain joins FULL where they were INNER (seam 79). The keyspace says wh
 nothing about the carried marks reads the election (seams 68 and 70 of the
 audit). Past the merge, nothing reads the routing
 itself: seam 67 of the audit deleted the extent-free reads of the
-WHERE-population test (`grain_utility._is_filter_population`), the
+WHERE-population test (`join_filter_narrowing._is_filter_population`), the
 rowset-boundary carry test, the coalesced-key proof and the optimizer's
 value-completeness veto, with `deep_extent_free_spans` and
 `QueryDatasource.extent_free_carried`. None moved a row or a plan.
@@ -255,13 +255,13 @@ a rowset body pads for its own regions under its own spelling, and its witness
 names each by the handle the plan reads (`Keyspace.witnessed`); the host grain
 reads the plan's own spans. The group graph also
 keeps such families together where it can
-(`root_partition._keep_extension_families_together`), so rule 3 above has a
+(`root_dimension_clusters._keep_extension_families_together`), so rule 3 above has a
 joint owner to elect.
 
 `PruneInvisibleOuterJoins` is gone. It survived this landing because it still
 changed two statements outside the tpc corpus (gcat's aggregate query, thelook
 `adhoc04`), and in both the dead join was keyed on something that is not a `~`
 span at all: invisible CONTRIBUTORS, a separate defect class. Both are now
-fixed at the planner (`final_merge._fold_covered_contributors`), and
+fixed at the planner (`final_merge_sides._fold_covered_contributors`), and
 `tests/optimization/test_no_invisible_contributor_joins.py` asserts the field
 report's plan joins nothing it does not read.

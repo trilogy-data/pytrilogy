@@ -2,7 +2,7 @@
 
 `output_concepts` is what readers read off a group; its node renders a little
 more and a little less: the required grain its readers ask (each edge asks
-only what it can carry, `join_plan.carryable`), its row identity, the
+only what it can carry, `join_plan_held.carryable`), its row identity, the
 relation members a scan computes. The FINAL add passes read this instead of
 built nodes. See `docs/join_axis_audit_2026_10.md` §7.
 """

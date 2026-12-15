@@ -1,5 +1,3 @@
-from typing import TYPE_CHECKING
-
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import Derivation, FunctionType, Granularity
@@ -11,9 +9,6 @@ from trilogy.core.models.build import (
     BuildGrain,
 )
 from trilogy.core.processing.constants import ROOT_DERIVATIONS
-
-if TYPE_CHECKING:
-    pass
 
 
 def depth_to_prefix(depth: int) -> str:

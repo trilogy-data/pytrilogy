@@ -3,13 +3,13 @@ grain and the checks that decide it."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import Purpose
 from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
+from trilogy.core.processing.discovery_utility import LOGGER_PREFIX
 from trilogy.core.processing.grain_utility import (
     _grain_coverage_addresses,
     concept_source_address,
@@ -21,10 +21,6 @@ from trilogy.core.processing.utility import (
     GroupRequiredResponse,
     equivalent_addresses,
 )
-
-if TYPE_CHECKING:
-    pass
-from trilogy.core.processing.discovery_utility import LOGGER_PREFIX
 
 
 def _feeds_only_existence(

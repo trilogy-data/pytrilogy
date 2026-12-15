@@ -18,8 +18,9 @@
 
 The stage implementations live in `v4_helper/`; the per-derivation node
 builders (including the nested-select constructs: rowset, multiselect, union
-TVF) live in `v4_node_generators/`. This file is just the public API, the
-materialized-root pre-pass, and the V4History cache wiring.
+TVF) live in `v4_node_generators/`. This file is just the public API and
+the search's recursion; the materialized-root pre-pass is
+`v4_helper/materialized_roots` and one graph build is `v4_helper/front_build`.
 """
 
 from trilogy.constants import logger

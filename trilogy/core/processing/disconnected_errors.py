@@ -18,10 +18,6 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import conditions_mutually_exclusive
-from trilogy.utility import unique
-
-if TYPE_CHECKING:
-    from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.processing.disconnected_components import (
     _aggregate_grain_only_parents,
     _bound_addresses,
@@ -44,6 +40,10 @@ from trilogy.core.processing.discovery_utility import (
     _strip_default_namespace,
     get_upstream_concepts,
 )
+from trilogy.utility import unique
+
+if TYPE_CHECKING:
+    from trilogy.core.graph_models import ReferenceGraph
 
 
 def _rowset_handles_read_by_scalars(

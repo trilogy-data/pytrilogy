@@ -22,9 +22,6 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.datasource import Address
-
-if TYPE_CHECKING:
-    from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.processing.disconnected_components import (
     _component_map,
     _crossjoinable,
@@ -36,6 +33,9 @@ from trilogy.core.processing.discovery_utility import (
     _strip_default_namespace,
     body_minted,
 )
+
+if TYPE_CHECKING:
+    from trilogy.core.graph_models import ReferenceGraph
 
 
 def _ranked_pairs(

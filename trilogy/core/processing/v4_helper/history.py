@@ -88,7 +88,7 @@ class V4History:
     # began: a result that read one above its own frame understates it.
     witness_floor: int = NO_WITNESS_FLOOR
     # A rowset body's plan front, built for its witness and taken by the
-    # body's own plan (`concept_strategies_v4.plan_front`).
+    # body's own plan (`plan_front.plan_front`).
     plan_fronts: dict[PlanFrontKey, PlanFront] = field(default_factory=dict)
     # `build_nested_select` results; the select itself is held so its id is
     # never recycled.
