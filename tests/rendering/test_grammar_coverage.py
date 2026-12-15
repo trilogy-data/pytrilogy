@@ -445,7 +445,7 @@ def test_render_datasource_unpublished():
     "fragment,needle",
     [
         ("unique property id.t string;", "unique property id.t string;"),
-        ("rowset r <- select id;", "rowset r <-"),
+        ("rowset r <- select id;", "with r as"),
     ],
 )
 def test_grammar_features_render_inverse(fragment, needle):
