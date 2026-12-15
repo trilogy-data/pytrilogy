@@ -824,6 +824,9 @@ class CloudClient:
     def put(self, path: str, body: dict | list | bytes | None = None) -> Any:
         return self.request("PUT", path, body)
 
+    def patch(self, path: str, body: dict | list | bytes | None = None) -> Any:
+        return self.request("PATCH", path, body)
+
     def delete(self, path: str) -> None:
         self.request("DELETE", path)
 
@@ -1961,6 +1964,14 @@ def _job_from_ids(
     help="Always create a new job, even if one of this name exists — leaving "
     "the existing job, its runs and its schedules untouched.",
 )
+@click.option(
+    "--label",
+    "labels",
+    multiple=True,
+    help="Label the job (repeatable). Replaces its labels; omit to keep them. "
+    "The org's label policies decide what a label does: by default `adhoc` "
+    "deletes the job and its runs after a day without activity.",
+)
 @dry_run_option(
     "Bundle and size-check the source, report whether the push would create or "
     "update the job, and send nothing."
@@ -1983,6 +1994,7 @@ def jobs_push(
     rewrite_glob: tuple[str, ...],
     cron: str | None,
     force_create: bool,
+    labels: tuple[str, ...],
     dry_run: bool,
 ) -> None:
     """Push a local project directory to a job, creating or updating it.
@@ -2058,6 +2070,9 @@ def jobs_push(
         },
         existing=existing,
     )
+    wanted_labels = sorted(set(labels))
+    if wanted_labels and existing is None:
+        payload["labels"] = wanted_labels
 
     encoded = check_bundle_size(payload)
     print_info(f"Bundled {len(files)} files ({len(encoded):,} bytes) from {source}")
@@ -2071,7 +2086,12 @@ def jobs_push(
         return
 
     job, outcome = _upsert_job(client, org, encoded, existing)
+    if wanted_labels and existing is not None and existing.labels != wanted_labels:
+        # Labels are identity, not content: a PUT does not carry them.
+        client.patch(f"/orgs/{org}/jobs/{job.id}", {"labels": wanted_labels})
     _report_push(org, job, outcome, fingerprint)
+    if wanted_labels:
+        print_info(f"Labels: {', '.join(wanted_labels)}")
 
     if cron:
         if existing is not None:

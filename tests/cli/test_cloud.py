@@ -2013,6 +2013,50 @@ class TestJobCommands:
         assert body["cpus"] == 1.5
         assert body["secret_env"] == ["PGPASSWORD"]
 
+    def test_push_labels_a_new_job_in_its_create(self, logged_in, run_cloud, tmp_path):
+        source = self._project(tmp_path)
+        result = run_cloud(
+            "jobs",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "fresh",
+            "--label",
+            "adhoc",
+            "--label",
+            "team:geo",
+        )
+        assert result.exit_code == 0, result.output
+        body = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
+        assert body["labels"] == ["adhoc", "team:geo"]
+        assert not any(c.method == "PATCH" for c in logged_in.calls)
+
+    def test_push_labels_an_existing_job_by_patch(self, logged_in, run_cloud, tmp_path):
+        source = self._project(tmp_path)
+        logged_in.set("PATCH", f"/orgs/{logged_in.org}/jobs/job-1", {})
+        result = run_cloud(
+            "jobs",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "nightly",
+            "--label",
+            "adhoc",
+        )
+        assert result.exit_code == 0, result.output
+        put = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
+        assert "labels" not in put
+        patch = logged_in.body_for("PATCH", f"/orgs/{logged_in.org}/jobs/job-1")
+        assert patch == {"labels": ["adhoc"]}
+
+    def test_push_without_a_label_sends_none(self, logged_in, run_cloud, tmp_path):
+        source = self._project(tmp_path)
+        run_cloud("jobs", "push", "--source", str(source), "--name", "fresh")
+        body = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
+        assert "labels" not in body
+
     def test_push_applies_rewrites_to_contents_and_the_config(
         self, logged_in, run_cloud, tmp_path
     ):
@@ -5517,6 +5561,7 @@ class TestSyncCarriesUndeclaredSettings:
             "workspace_id",
             "environment_id",
             "source_key",
+            "labels",
         }
         assert content_fields == set(
             cloud_mod._carried_settings(_job("job-1", "nightly"))
