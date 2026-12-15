@@ -1149,5 +1149,64 @@ theorem window_rows_dedup_to_shown :
     ranked.length = 2 ∧ ranked.eraseDups.length = 1 := by
   decide
 
+/-- `subset join r.species = t.species`, `r` at `(species, city)` holding two
+species in one city, `t` four species. `count(r.city) by t.species where
+r.city is null` reads the joined rows: the WHERE keeps the two rows of `t`
+alone, each a group counting 0. Filtered on `r`'s own rows first, the WHERE
+keeps none of them, and padding `t` back afterwards shows all four species,
+the two it rejected included (101681). -/
+def rSpeciesCity : List Row := [[some 1, some 2], [some 3, some 2]]
+def tFourSpecies : List Row := [[some 1], [some 2], [some 3], [some 4]]
+
+theorem where_on_padding_reads_joined_rows :
+    let kept := (fullJoin 0 0 rSpeciesCity tFourSpecies).filter (rCol 1 · == none)
+    kept.length = 2 ∧ kept.all (fun x => (rCol 1 x).isNone) ∧
+      (fullJoin 0 0 (rSpeciesCity.filter (col 1 · == none)) tFourSpecies).length = 4 := by
+  decide
+
+/-- `equal join r.tag = t.tag`, `r` at `(tag, tree_id)` four trees tagged `x`
+and two `y`, `t` three of them. `sum(r.v0) by r.v0, r.tag, t.tree_id` reduces
+`r.tag` out of its grain through `t.tree_id -> t.tag = r.tag`; the joined rows
+show three `(r.tag, t.tree_id)` tuples. Read off `r`'s own rows and paired with
+the groups on `r.v0` alone (one value), every tag met every tree: six (45002).
+The group's grain fixes `r.tag`, so it is read off the group. -/
+def rTagId : List Row :=
+  [[some 1, some 1], [some 1, some 3], [some 1, some 4], [some 1, some 6],
+    [some 2, some 2], [some 2, some 5]]
+def tTagId : List Row := [[some 1, some 1], [some 1, some 3], [some 2, some 5]]
+
+theorem grain_fixed_column_read_off_group :
+    ((fullJoin 0 0 rTagId tTagId).filterMap fun x =>
+        if x.2.isSome then some (rCol 0 x, tCol 1 x) else none).eraseDups.length = 3 ∧
+      ((rTagId.map (col 0)).eraseDups.flatMap fun a =>
+        tTagId.map fun b => (a, col 1 b)).length = 6 := by
+  decide
+
+/-- `union join r.tag = t.tag`, both sides holding the tags `x` and `y`.
+`where t.tag is null` tests whether a joined row has `t`: none lacks it, so no
+row passes. Tested on `t`'s own rows first, where every row has `t`, the WHERE
+emptied `t` and the full join padded both rows of `r` back (57714). -/
+def rTwoTags : List Row := [[some 1], [some 2]]
+
+theorem presence_probe_tests_joined_rows :
+    ((fullJoin 0 0 rTwoTags rTwoTags).filter (·.2.isNone)).length = 0 ∧
+      (fullJoin 0 0 rTwoTags (rTwoTags.filter fun _ => false)).length = 2 := by
+  decide
+
+/-- `count(r.city)` beside a value of the padded group, `r` holding two of
+four species. The count is computed per species of `r` and joined to `t`'s
+species: the two `r` lacks are padded, and a count of an empty group is 0. A
+dedup over the joined columns groups the count as a key; read as its own
+count it was left NULL there (39794). -/
+def countOrZero (n : Option Nat) : Nat := n.getD 0
+
+theorem dedup_keeps_padded_count :
+    let counts : List (Nat × Nat) := [(1, 1), (3, 1)]
+    let padded := tFourSpecies.map fun t =>
+      (counts.find? (some ·.1 == col 0 t)).map (·.2)
+    (padded.filter (·.isNone)).length = 2 ∧
+      (padded.map countOrZero) = [1, 0, 1, 0] := by
+  decide
+
 end Rowsets
 end Trilogy

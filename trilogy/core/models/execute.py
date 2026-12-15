@@ -275,10 +275,19 @@ def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
 
 def collapsed_filters(cte: CTE) -> frozenset[str]:
     """The filters a grouping CTE renders (an output, or an argument of one
-    it computes) that collapse at its grain (`collapses_at`)."""
+    it computes) that collapse at its grain (`collapses_at`). An aggregate
+    it evaluates (or re-sums) is one value per group, like a grain key: a
+    predicate reading only those needs no collapse, and wrapped in one it
+    nests the aggregate inside the MAX."""
     if not cte.group_to_grain:
         return frozenset()
     grain = set(cte.grain.components)
+    grain |= {c.address for c in cte.rollup_concepts}
+    grain |= {
+        c.address
+        for c in cte.output_columns
+        if c.derivation == Derivation.AGGREGATE and not cte.source_map.get(c.address)
+    }
     found: set[str] = set()
     seen: set[str] = set()
     stack = list(cte.output_columns)
@@ -1927,6 +1936,19 @@ class QueryDatasource:
                 self.nullable_concepts + inferred, "address"
             )
 
+    def _read_from_parents(self) -> list[BuildConcept]:
+        """Outputs a parent already holds: grouped here only as keys, so a
+        COUNT among them is the parent's, padded where a join here missed."""
+        return [
+            c
+            for c in self.output_concepts
+            if any(
+                isinstance(source, QueryDatasource)
+                and any(o.address == c.address for o in source.output_concepts)
+                for source in self.source_map.get(c.address, ())
+            )
+        ]
+
     def __post_init__(self) -> None:
         if self.set_operator is SetOperator.UNION_ALL:
             self.datasources = sorted(self.datasources, key=lambda ds: ds.identifier)
@@ -1946,7 +1968,11 @@ class QueryDatasource:
         self.zero_filled = zero_filled_counts(
             self.output_concepts,
             self.nullable_concepts,
-            self.rollup_concepts if self.group_required else None,
+            (
+                self.rollup_concepts + self._read_from_parents()
+                if self.group_required
+                else None
+            ),
             self.region_zero_filled | self.zero_filled,
         )
         if CONFIG.validate_missing:

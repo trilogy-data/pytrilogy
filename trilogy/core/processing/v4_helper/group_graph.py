@@ -1869,6 +1869,8 @@ class _InputPass:
     pin_anchors: dict[str, frozenset[str]]
     # the group holding a scoped rowset join's rows under the WHERE, if any
     joined_rows: str | None
+    # the rowsets each aggregate group's rows come from (`GroupBucket.populations`)
+    populations: dict[str, frozenset[str]]
 
 
 def _groups_joined_rows(gid: str, ctx: _InputPass) -> bool:
@@ -1891,6 +1893,71 @@ def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
         return set()
     shown = ctx.io.capability[gid] & ctx.mandatory_alias_addresses
     return shown & ctx.io.capability[host]
+
+
+def _never_padded(rowsets: set[str], environment: BuildEnvironment) -> bool:
+    """Every rowset of `rowsets` is a `subset join`'s kept side."""
+    kept = environment.domain_graph.statement_kept_side_keys()
+    keys = {
+        a
+        for r in environment.scoped_join_relations()
+        for a in r
+        if environment.rowsets_of({a}) <= rowsets
+    }
+    return bool(keys) and keys <= kept
+
+
+def _rowset_columns_fixed_here(gid: str, ctx: _InputPass) -> set[str]:
+    """The shown rowset columns a group keyed across joined rowsets fixes by
+    its grain: the select grain dropped them through a join key
+    (`t.tree_id -> t.tag = r.tag`), so FINAL reads them here. Read off their
+    own rowset, they pair on the rest of the grain alone and fan out (45002).
+    One whose join mate is in the grain FINAL pairs on the mate (40350)."""
+    fact = ctx.facts[gid]
+    environment = ctx.demand.environment
+    if fact.derivation not in GROUPING_DERIVATIONS:
+        return set()
+    if len(environment.rowsets_of(fact.grain)) >= 2:
+        wanted = _shown_rowset_columns(gid, ctx)
+    else:
+        wanted = _final_keys_held_here(gid, ctx)
+    paired = set(fact.grain).union(
+        *(r for r in environment.scoped_join_relations() if r & fact.grain)
+    )
+    return (wanted - paired) & joined_fd_closure(environment, fact.grain)
+
+
+def _shown_rowset_columns(gid: str, ctx: _InputPass) -> set[str]:
+    environment = ctx.demand.environment
+    return {
+        a
+        for a in (ctx.io.capability[gid] & ctx.mandatory_alias_addresses)
+        - ctx.facts[gid].grain
+        if (c := environment.concepts.get(a)) is not None
+        and c.derivation == Derivation.ROWSET
+        and not c.is_aggregate
+    }
+
+
+def _final_keys_held_here(gid: str, ctx: _InputPass) -> set[str]:
+    """A group of the joined rows on one never-padded rowset's grain holds
+    the other rowset's columns that grain fixes, NULL on the rows that rowset
+    pads. Off their own rowset those rows hold none, so a sibling FINAL pairs
+    on one (`sum(t.w0) by r.v1`) finds no partner for its NULL key (147230)."""
+    environment = ctx.demand.environment
+    grain_rowsets = environment.rowsets_of(ctx.facts[gid].grain)
+    if len(ctx.populations.get(gid, frozenset())) < 2 or not _never_padded(
+        grain_rowsets, environment
+    ):
+        return set()
+    keys = set().union(
+        *(
+            ctx.facts[g].grain
+            for g in ctx.group_graph.predecessors(FINAL_NODE_ID)
+            if g != gid and g in ctx.facts
+        )
+    )
+    return _shown_rowset_columns(gid, ctx) & keys
 
 
 def _final_pin_anchors(ctx: _InputPass) -> frozenset[str]:
@@ -1994,6 +2061,7 @@ def _final_outputs(
     cap_gid = ctx.io.capability[gid]
     mand = _offered_to_final(cap_gid & ctx.mandatory_alias_addresses, fact, environment)
     mand |= _held_off_joined_rows(gid, ctx)
+    mand |= _rowset_columns_fixed_here(gid, ctx)
     for desc in nx.descendants(ctx.lineage_sub, gid):
         if facts[desc].derivation in GROUPING_DERIVATIONS:
             mand -= ctx.io.outputs[desc]
@@ -2746,6 +2814,7 @@ def _concept_sets(
         solid=domains.solid,
         pin_anchors=pin_anchors,
         joined_rows=joined_rows_group(attrs),
+        populations={gid: b.populations for gid, b in buckets.items()},
     )
     for gid in reversed(topo):
         _group_inputs(gid, ctx)

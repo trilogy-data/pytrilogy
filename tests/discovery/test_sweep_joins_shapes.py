@@ -123,6 +123,24 @@ their distinct tuples when it reads only rowset columns
 (`window_rows_dedup_to_shown`): a rowset column read as the select's
 aggregate through its body skipped the dedup.
 
+0.3.584: an aggregate of one side grouped by the joined key reads the joined
+rows (`where_on_padding_reads_joined_rows`): its groups hold the other
+side's rows too, so a WHERE on its own side's columns that holds on NULL keeps
+the padded groups (a COUNT reads 0 there) and rejects the groups whose own
+rows it rejected. Filtered on its own rows first, the padded groups came
+back for every key, or none at all once the merge narrowed INNER. A `union`
+key test beside an atom holding on NULL forces no side present: narrowed
+INNER, the row of `t` alone was lost. A group keyed across both rowsets
+holds the shown rowset columns its grain fixes through a join key
+(`grain_fixed_column_read_off_group`): read off their own rowset and paired
+on the rest of the grain, every tag met every tree. A group keyed by a join
+key reads both sides' rows, so a presence probe beside it tests the joined
+rows: placed on the side's own aggregate, it emptied that side and the other
+came back padded. A COUNT a grouping source only passes through (FINAL's
+dedup) is its parent's, so a join there that pads it reads 0
+(`dedup_keeps_padded_count`): only a count the source computes or re-sums is
+its own.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1310,6 +1328,123 @@ CASES += [
             ("B", "Tilia", 7, 1),
         ],
     ),
+    # 101681: an aggregate of one side keyed by the joined key reads the
+    # joined rows under a WHERE holding on that side's padding
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 "
+        "subset join r.species = t.species where r.city is null;",
+        [("Quercus", 0), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) + 0 as p0 "
+        "subset join r.species = t.species where r.city is null;",
+        [("Quercus", 0), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 subset join r.species = t.species "
+        "where r.city is null or r.city = 'B';",
+        [("Acer", 1), ("Quercus", 0), ("Tilia", 1), ("Ulmus", 0)],
+    ),
+    (
+        "with r as select city, species where city = 'B';\n"
+        "rowset t <- select species, max(height) as w0;\n"
+        "select t.species, count(r.city) as p0 "
+        "union join r.species = t.species where not (r.city = 'A');",
+        [("Acer", 1), ("Quercus", 0), ("Tilia", 1), ("Ulmus", 0)],
+    ),
+    # 107665: a key test beside an atom holding on NULL forces no side present
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city union join r.species = t.species "
+        "where r.v0 is null and r.species = 'Quercus';",
+        [("Quercus", "A")],
+    ),
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city subset join r.species = t.species "
+        "where r.v0 is null and r.species = 'Quercus';",
+        [("Quercus", "A")],
+    ),
+    (
+        "rowset r <- select species, sum(height) as v0 where city = 'B';\n"
+        "with t as select species, city, count(tree_id) as w0;\n"
+        "select r.species, t.city union join r.species = t.species "
+        "where r.v0 is null and r.species = 'Acer';",
+        [],
+    ),
+    # 45002: a rowset column the grain fixes through a join key comes off the
+    # group, not off its own rowset paired on the rest of the grain
+    (
+        "with r as select tag, tree_id, count(tree_id) as v0;\n"
+        "with t as select tag, tree_id, count(tree_id) as w0 where height > 2;\n"
+        "select r.v0, r.tag, t.tree_id, max(t.w0) by r.v0 as p0, sum(r.v0) as p1 "
+        "equal join r.tag = t.tag;",
+        [(1, "x", "a1", 1, 4), (1, "x", "a3", 1, 4), (1, "y", "b1", 1, 2)],
+    ),
+    # 57714: a presence probe beside an aggregate keyed by the joined key
+    # tests the joined rows, not the side's own
+    (
+        "with r as select tag, max(height) as v0;\n"
+        "with t as select tag, city, sum(height) as w0;\n"
+        "select r.tag, t.city, sum(t.w0) as p0 union join r.tag = t.tag "
+        "where t.tag is null;",
+        [],
+    ),
+    (
+        "with r as select tag, max(height) as v0;\n"
+        "with t as select tag, city, sum(height) as w0 where tag = 'x';\n"
+        "select r.tag, t.city, count(t.w0) as p0 union join r.tag = t.tag "
+        "where t.tag is null;",
+        [("y", None, 0)],
+    ),
+    # 39794: a count FINAL passes through a dedup GROUP BY is still padded
+    (
+        "with r as select city, species, max(height) as v0 where city = 'B';\n"
+        "rowset t <- select species, sum(height) as w0;\n"
+        "select r.v0, t.species, count(r.city) as p0, avg(t.w0) by r.v0 as p1 "
+        "subset join r.species = t.species;",
+        [
+            (None, "Quercus", 0, 5),
+            (None, "Ulmus", 0, 5),
+            (2, "Tilia", 1, 2),
+            (7, "Acer", 1, 10),
+        ],
+    ),
+    # 147230, 160927: a rowset column a group of the joined rows fixes by its
+    # grain comes off that group, not off its own rowset's rows, where a
+    # padded row holds no value to pair on
+    (
+        "with r as select city, count(tree_id) as v1 where city = 'B';\n"
+        "rowset t <- select city, tree_form, sum(height) as w0;\n"
+        "select r.v1, t.city, t.tree_form, sum(t.w0) by r.v1 as p0, "
+        "avg(t.w0) as p1 subset join r.city = t.city;",
+        [
+            (2, "B", "broadleaf", 9, 7),
+            (2, "B", "linden", 9, 2),
+            (None, "A", "broadleaf", 8, 8),
+            (None, "A", None, 8, None),
+        ],
+    ),
+    (
+        "with r as select city, tree_form, sum(height) as v0;\n"
+        "rowset t <- select city, count(tree_id) as w0 where city = 'A';\n"
+        "select r.city, t.w0, r.tree_form, max(t.w0) as p0, "
+        "max(t.w0) by t.w0 as p1 subset join t.city = r.city;",
+        [
+            ("A", 4, "broadleaf", 4, 4),
+            ("A", 4, None, 4, 4),
+            ("B", None, "broadleaf", None, None),
+            ("B", None, "linden", None, None),
+        ],
+    ),
 ]
 
 
@@ -1550,13 +1685,46 @@ READ_ONCE = [
         "select t.tree_form, r.species, t.w1, max(t.w1) as p0 equal join "
         "r.tree_form = t.tree_form where max(t.w1) by r.species > 1 "
         "or t.tree_form = 'broadleaf';",
-        5,
+        4,
         [
             ("broadleaf", "Acer", 7, 7),
             ("broadleaf", "Acer", 8, 8),
             ("broadleaf", "Quercus", 7, 7),
             ("broadleaf", "Quercus", 8, 8),
             ("linden", "Tilia", 2, 2),
+        ],
+    ),
+    # a shown rowset column whose join mate is in the grain pairs on the mate
+    # at FINAL, not off a rejoined group (40350)
+    (
+        "with r as select tag, tree_id, sum(height) as v0 where species != 'Acer';\n"
+        "rowset t <- select tag, max(height) as w0 where height > 2;\n"
+        "select t.tag, r.tag, r.tree_id, t.w0, rank t.w0 over t.tag order by "
+        "max(r.v0) by t.tag, r.tag, r.tree_id, t.w0 desc nulls last as p0, "
+        "count(r.tree_id) as p1 subset join r.tag = t.tag;",
+        3,
+        [
+            ("x", "x", "a3", 5, 1, 1),
+            ("x", "x", "a4", 5, 3, 1),
+            ("x", "x", "b2", 5, 2, 1),
+            ("y", "y", None, 7, 1, 0),
+        ],
+    ),
+    # a group of the joined rows keeps a fixed column only for a sibling
+    # FINAL pairs on, not one FINAL reads elsewhere (3532)
+    (
+        "with r as select species, count(tree_id) as v0;\n"
+        "with t as select species, count(tree_id) as w0, max(height) as w1 "
+        "where tag = 'x';\n"
+        "select t.w1, t.species, r.v0, max(r.v0) as p0, rank r.v0 over t.w1 "
+        "order by max(r.v0) by t.w1, t.species, r.v0 asc nulls last as p1 "
+        "subset join r.species = t.species;",
+        4,
+        [
+            (2, "Tilia", 1, 1, 1),
+            (3, "Acer", 3, 3, 1),
+            (5, "Quercus", 1, 1, 1),
+            (None, "Ulmus", 1, 1, 1),
         ],
     ),
 ]

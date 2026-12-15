@@ -1759,6 +1759,21 @@ SHAPES = [
             ("B", "o", None, 2),
         ],
     ),
+    # a filter over an aggregate the grouping CTE re-sums is one value per
+    # group: collapsed beside another filter it nested the re-sum in a MAX
+    # (joins 75995, summary)
+    (
+        (
+            "select species, species ? sum(height) by species != 2 as v0, "
+            "tree_form ? tree_form in (tree_form ? city = 'B') as v1;"
+        ),
+        [
+            ("Acer", "Acer", "broadleaf"),
+            ("Quercus", "Quercus", "broadleaf"),
+            ("Tilia", None, "linden"),
+            ("Ulmus", None, None),
+        ],
+    ),
 ]
 
 
