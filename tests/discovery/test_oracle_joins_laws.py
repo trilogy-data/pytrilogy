@@ -614,6 +614,25 @@ FOUND_SEEDS: list[int] = [
     73345,
     73510,
     229886,
+    # 0.3.586: a presence probe is read off its own side, never computed off a
+    # grain's coalesced key; a window beside a WHERE read through another
+    # rowset ranks the hosted joined rows
+    206983,
+    182774,
+    208609,
+    # 0.3.586: the oracle's avg is exact until rows are compared
+    31648,
+    69527,
+    106522,
+    108648,
+    141842,
+    149219,
+    187310,
+    191023,
+    191982,
+    211562,
+    216440,
+    232976,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

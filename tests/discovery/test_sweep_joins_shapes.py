@@ -162,6 +162,13 @@ join key took the probe on that key for a value of its grain and computed
 it there, off the joined key the padded rows hold from the other side, so
 `t.k is null` never held and the padded rows were dropped.
 
+A window ranks the joined rows the WHERE kept: one beside a WHERE that reads
+another rowset needs them hosted, and an aggregate over them groups by its
+own grain alone (`padded_null_group_split_by_join_key`). Exempt, the window
+ranked `t`'s rows and FINAL dropped the rows `t` pads; hosted, the WHERE
+aggregate `by t.species` was grouped by the host's join key too, which
+split the NULL species group the padded rows share.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1921,4 +1928,30 @@ PROBES_OFF_OWN_SIDE = [
 @pytest.mark.parametrize("model", ["base", "summary"])
 @pytest.mark.parametrize("query, expected", PROBES_OFF_OWN_SIDE)
 def test_probe_reads_own_side_under_grain_key(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+RFORM = (
+    "rowset r <- select tree_form, count(tree_id) as v0, sum(height) as v1; "
+    "with t as select tree_form, species, count(tree_id) as w0 where height > 2; "
+)
+WINDOWS_ON_JOINED_ROWS = [
+    (
+        RFORM + "select r.v1, t.w0, rank t.w0 order by t.w0 asc as p0 union join "
+        "r.tree_form = t.tree_form where sum(r.v0) by t.species != 1;",
+        [(15, 1, 1), (15, 2, 2), (2, None, 3), (None, None, 3)],
+    ),
+    (
+        RFORM + "select t.tree_form, r.v1, t.w0, rank t.w0 over t.tree_form order "
+        "by max(t.w0) by t.tree_form, r.v1, t.w0 asc nulls last as p0 union join "
+        "r.tree_form = t.tree_form where sum(r.v0) by t.species != 1 and "
+        "r.tree_form is null;",
+        [(None, None, None, 1)],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", WINDOWS_ON_JOINED_ROWS)
+def test_window_ranks_hosted_joined_rows(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)

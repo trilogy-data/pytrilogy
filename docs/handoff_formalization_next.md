@@ -23,7 +23,7 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
-failing query, and 180,000-240,000 holds 4 failing seeds (area 4c). The
+failing query, and 180,000-240,000 holds 3 failing seeds (area 4c). The
 oracle keeps an `avg` exact and rounds only in `normalize` (0.3.586), so the
 harness-rounding seeds are gone from every family.
 
@@ -1101,8 +1101,9 @@ question of whether the inner select alone is right: run it bare.
     (`formal/README.md`); 0.3.586's exact `avg` cleared the six rounding
     seeds, the last of 0-180,000.
   - 180,000-240,000: 0.3.585 fixed 238518 and 229886, 0.3.586 fixed 206983
-    (a presence probe computed off a grain's coalesced key) and the seven
-    rounding seeds (182774 among them). Left, each failing on main too:
+    and 182774 (a presence probe computed off a grain's coalesced key),
+    208609 (a window beside a WHERE read through another rowset) and the six
+    rounding seeds. Left, each failing on main too:
     - 195572, reduced: `with r as select tree_form, sum(height) as v0,
       count(tree_id) as v1; with t as select tree_form, tag, max(height) as
       w0 where height > 2; select t.tag, r.v1, sum(r.v1) by t.tag as p0,
@@ -1113,16 +1114,6 @@ question of whether the inner select alone is right: run it bare.
       own rows on `t.tag =` (no row of `t` holds the padded NULL tag), then
       FULL-joins `r`. `p0` groups the joined rows: it pairs onto them (or
       onto `r` joined to `t` first), never onto `t` alone.
-    - 208609, reduced: `rowset r <- select tree_form, count(tree_id) as v0,
-      sum(height) as v1; with t as select tree_form, species, count(tree_id)
-      as w0 where height > 2; select r.v1, t.w0, rank t.w0 order by t.w0 asc
-      as p0 union join r.tree_form = t.tree_form where sum(r.v0) by
-      t.species != 1` drops the rows `t` pads (right without the window).
-      `_needs_joined_rows` exempts windows, so no host is minted and the
-      WHERE lands on the window over `t`'s rows. Letting a window filtered
-      through another rowset need the host mints it, but the WHERE
-      aggregate `by t.species` is then grouped by `r.tree_form` too (the
-      host pairs on it), which splits the padded NULL species group.
     - 236662 (wrong), 210839 (raise: `renders no column` for a rowset
       column under a `union` join).
   - 238518 is fixed (0.3.585): a rowset's columns keep the FDs among its
