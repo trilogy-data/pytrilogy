@@ -219,6 +219,7 @@ def _lift(
     outer = outer_select(arm, split, by_column, name, context)
     outer.source = rowset
     outer.signature = arm.signature
+    outer.lifted_from = arm
     finalize_select_statement(outer, context)
     return outer
 
@@ -263,7 +264,6 @@ def _bind_grouping_call(
     split = _split(arm, context)
     if split is not None:
         outer = _lift(arm, split, f"{name}__lift", context, meta)
-        outer.lifted_from = arm
         rowset, handles = _anonymous_rowset(outer, name, context, meta)
         hidden = outer.hidden_components
         shown = [
@@ -397,7 +397,6 @@ def _spread_grouping(
     if split is not None:
         outer = _lift(arm, split, _call_rowset_name(call, context), context, meta)
         outer.spread = True
-        outer.lifted_from = arm
         return outer
     rowset, handles = _lower_call(
         replace(arm, order_by=None, limit=None),

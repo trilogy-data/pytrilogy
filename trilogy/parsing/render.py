@@ -272,6 +272,14 @@ def _grain_member(part: Any) -> Any:
     return None
 
 
+def _bare_operand(condition: BareCondition) -> Any:
+    """The value a bare `where x` tests, without its implicit `bool()`."""
+    operand: Any = condition.left
+    if isinstance(operand, Function) and operand.operator == FunctionType.BOOL:
+        return operand.arguments[0]
+    return operand
+
+
 def grain_keys(hashed: Function) -> list[Any] | None:
     """The keys of a `grain(a, b)` call, read back from the hash it desugars
     to (`trilogy.parsing.v2.rules.function_rules.grain_hash`)."""
@@ -1716,6 +1724,8 @@ class Renderer:
         return f"{self.to_string(arg.left)} {arg.operator.value} {self.to_string(arg.right)}"
 
     def _render_negation(self, operand) -> str:
+        if isinstance(operand, BareCondition):
+            operand = _bare_operand(operand)
         if isinstance(operand, (ConceptRef, Parenthetical)) or (
             isinstance(operand, Function)
             and operand.operator == FunctionType.PARENTHETICAL
@@ -1737,10 +1747,7 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: BareCondition):
-        operand: Any = arg.left
-        if isinstance(operand, Function) and operand.operator == FunctionType.BOOL:
-            operand = operand.arguments[0]
-        return self.to_string(operand)
+        return self.to_string(_bare_operand(arg))
 
     @to_string.register
     def _(self, arg: "Comparison"):
