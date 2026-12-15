@@ -24,7 +24,7 @@ its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each the harness or a wrapped select's). `joins` is not spent: it
 holds 12 failing queries of 360,000 in 0-180,000, all six harness-rounding
-seeds, and 25 of 120,000 in 180,000-240,000, six of them rounding (area 4c).
+seeds, and 23 of 120,000 in 180,000-240,000, six of them rounding (area 4c).
 Rounding only at the comparison would clear 12 joins seeds at once.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
@@ -1112,6 +1112,22 @@ question of whether the inner select alone is right: run it bare.
     reduction (`_fd_minimal_lineage`, the domain graph) and
     `build_fd_closure` disagree on another FD, the plan loses a column the
     same way: make the two agree rather than patch the reader.
+  - **Follow-up targets: +1 join off the rowset FDs (0.3.585).** The lifted
+    FDs are true, and 0.3.585 makes the planner's other FD readers agree
+    with them (`binding_determinants`, `_wrap_for_grain`'s axis, an
+    expression over a bare aggregate read at its select copy's grain), but
+    nine seeds still plan one join more than main on both models, each in
+    `local_scripts/oracle_sweep/accepted_regressions.json`: joins 5053,
+    11704, 15931, 17874, 217965; rowsets 7915, 8551; nested 7559; filters
+    777. 11704: `r.tree_id -> r.city` builds `min(t.w1)` off rows without the
+    WHERE aggregate and joins it back. 217965: `t.tree_id -> t.species`
+    minimizes `count(t.tree_id)`'s input grain off its group's, its dedup
+    renders as `p0`'s CTE and `p1` is joined back to it (a node over a sibling
+    aggregate should carry its columns; comparing minimized grains for
+    `at_grain` fixes it but costs 198360 and 224645 a join). 777 is the
+    axis rule `_wrap_for_grain` grew for 235531. Each is a reader that
+    takes a better closure into a worse plan: fix the reader, then drop the
+    entry.
   - FINAL pairs a one-rowset group on another FINAL group's grain key only
     when that rowset is never padded (`_final_keys_held_here`, 147230):
     under a `union` the padded side's NULL key fixes nothing (joins cases 78

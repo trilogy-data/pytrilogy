@@ -4322,7 +4322,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   rows paired on `t.w0` alone. A rowset's columns are its select's outputs
   renamed over a subset of the rows, so what one output's closure fixes, its
   rename fixes among the rowset's columns (`_rowset_rows`); the plan has one
-  join fewer.
+  join fewer. Lifting the closure exposed a false row it read: an
+  expression over a bare aggregate (`sum(height) / (sum(height) by city -
+  7)`) carried its other parents' grain, `city`, though the bare `sum` is at
+  its select's (`city, tag`); it now takes its select copy's grain (`joins`
+  205557 and 213062 went wrong without it).
 
 ## Limits
 
