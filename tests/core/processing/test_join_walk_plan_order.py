@@ -20,7 +20,11 @@ from trilogy.core.processing.join_sides import (
     _stated_order,
 )
 from trilogy.core.processing.nodes.merge_node import _forced_seed
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
+from trilogy.core.processing.v4_helper.join_plan_model import (
+    JoinPlan,
+    Pairing,
+    PairingKind,
+)
 
 
 def test_a_star_ranks_its_hub_first():

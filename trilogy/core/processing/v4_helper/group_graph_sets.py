@@ -46,11 +46,8 @@ from .group_graph_base import (
     _scan_columns,
     row_parents,
 )
-from .join_plan import (
-    authored_axes,
-    final_predecessors,
-    merge_axes,
-)
+from .join_plan_identity import authored_axes, merge_axes
+from .join_plan_model import final_predecessors
 from .joined_rows import joined_rows_group
 from .models import (
     ConceptAttrs,

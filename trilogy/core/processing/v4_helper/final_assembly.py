@@ -91,12 +91,9 @@ from .group_parts import (
     _GroupBuild,
 )
 from .history import V4History
-from .join_plan import (
-    JoinPlan,
-    carries,
-    elect_bridges,
-    plan_final_join,
-)
+from .join_plan import elect_bridges, plan_final_join
+from .join_plan_held import carries
+from .join_plan_model import JoinPlan
 from .models import (
     ExtentOwnership,
     FinalAssemblyContract,

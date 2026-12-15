@@ -17,13 +17,8 @@ from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edge_kind
 from .final_cover import _single_valued, coalescing_mates, exposes
 from .group_graph_base import read_row_parents
-from .join_plan import (
-    _determined,
-    _is_handle,
-    _over_own_rows,
-    _renderable,
-    lineage_pinned_grain,
-)
+from .join_plan_held import _determined, _is_handle, _over_own_rows, _renderable
+from .join_plan_identity import lineage_pinned_grain
 from .models import GroupAttrs
 
 

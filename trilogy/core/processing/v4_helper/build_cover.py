@@ -53,10 +53,8 @@ from .group_graph_base import (
     shape_through_bridges,
     trace_group_graph,
 )
-from .join_plan import (
-    JoinPlan,
-    elect_bridges,
-)
+from .join_plan import elect_bridges
+from .join_plan_model import JoinPlan
 from .models import (
     ExtentOwnership,
     GroupAttrs,

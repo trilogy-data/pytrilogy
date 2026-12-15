@@ -78,10 +78,7 @@ from .grain_contract import (
 )
 from .group_parts import RootRequest
 from .history import V4History
-from .join_plan import (
-    JoinPlan,
-    PairingKind,
-)
+from .join_plan_model import JoinPlan, PairingKind
 from .models import GroupAttrs
 from .parent_folds import (
     _derives_from,

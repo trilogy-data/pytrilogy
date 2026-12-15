@@ -10,7 +10,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.processing.nodes import MergeNode
 from trilogy.core.processing.v4_helper import final_assembly
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan
+from trilogy.core.processing.v4_helper.join_plan_model import JoinPlan
 
 MODEL = """
 key tree_id string;

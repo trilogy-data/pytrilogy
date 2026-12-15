@@ -3,7 +3,11 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.v4_helper import final_assembly, final_parts, group_merge
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
+from trilogy.core.processing.v4_helper.join_plan_model import (
+    JoinPlan,
+    Pairing,
+    PairingKind,
+)
 
 MODEL = """
 key order_id int;

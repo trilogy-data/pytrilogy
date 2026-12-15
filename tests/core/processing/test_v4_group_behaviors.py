@@ -106,7 +106,8 @@ from trilogy.core.processing.v4_helper.group_rule_signatures import (
 )
 from trilogy.core.processing.v4_helper.group_rules import partition_constants
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.join_plan import _joined_on, plan_final_join
+from trilogy.core.processing.v4_helper.join_plan import plan_final_join
+from trilogy.core.processing.v4_helper.join_plan_held import _joined_on
 from trilogy.core.processing.v4_helper.models import (
     ConceptAttrs,
     FinalAssemblyContract,
