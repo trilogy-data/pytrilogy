@@ -8675,7 +8675,24 @@ election, not the padded fallback.
      `MergeIrrelevantGroupBy.optimize` (134).
 
      **Gate** (seams 138 to 143, on `7152691`).
-GATE_PLACEHOLDER
+     - **Corpus** (208 statements): 0 moved.
+     - **Suite** (`-n 4`): 62,278 passed on the branch and 62,279 on
+       `7152691`. The 17 failures on each side are the same credential-bound
+       BigQuery, Snowflake and GCS tests. The one pass that is a skip here
+       is `test_a_rust_binary_is_a_datasource`, which skips until another
+       test has built the Rust example; run alone it passes on both, with
+       the same SQL.
+     - **SQL capture against `7152691`:** 77 moved keys, all the README's
+       noise. That is 49 dashboard keys (statements per worker), plus
+       `test_input_narrowing`, unbuilt sources, `test_gcat`, the CLI ingest,
+       `test_mocking`, the GCS hash and the BigQuery temp table's hashed
+       name. `test_script_source` moved its UNION arm order; three runs of
+       the branch alone gave two orders.
+     - **Oracle A/B** against `7152691`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000, both
+       models. 0 broken, 0 still bad, 0 SQL changed; scans, joins and CTEs
+       are identical.
+     - **Fuzzer:** 540/540.
 
 ## Gate used
 
