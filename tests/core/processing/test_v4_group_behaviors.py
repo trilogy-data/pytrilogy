@@ -99,12 +99,12 @@ from trilogy.core.processing.v4_helper.group_merge import (
 )
 from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
 from trilogy.core.processing.v4_helper.group_parts import ParentBuild
-from trilogy.core.processing.v4_helper.group_rules import (
-    partition_aggregates,
+from trilogy.core.processing.v4_helper.group_rule_aggregates import partition_aggregates
+from trilogy.core.processing.v4_helper.group_rule_roots import partition_roots
+from trilogy.core.processing.v4_helper.group_rule_signatures import (
     partition_basics_by_signature,
-    partition_constants,
-    partition_roots,
 )
+from trilogy.core.processing.v4_helper.group_rules import partition_constants
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.join_plan import _joined_on, plan_final_join
 from trilogy.core.processing.v4_helper.models import (

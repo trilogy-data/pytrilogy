@@ -55,7 +55,7 @@ from .constants import (
     EdgeKind,
 )
 from .edges import EdgeMap, edge_kind, feeds_existence
-from .group_rules import overlap_components
+from .group_rule_base import overlap_components
 from .keyspace import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason
 from .region_domains import (

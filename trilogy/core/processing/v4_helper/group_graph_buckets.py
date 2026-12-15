@@ -32,7 +32,8 @@ from .group_graph_base import (
     _GroupGraphInputs,
     trace_group_graph,
 )
-from .group_rules import DEFAULT_RULE, GROUPING_RULES, _lineage_reach
+from .group_rule_base import _lineage_reach
+from .group_rules import DEFAULT_RULE, GROUPING_RULES
 from .joined_rows import host_joined_rows
 from .models import (
     ConceptAttrs,
