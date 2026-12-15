@@ -58,12 +58,12 @@ from trilogy.core.processing.v4_helper.constants import (
     EdgeKind,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
-from trilogy.core.processing.v4_helper.final_assembly import (
-    _elide_passthrough_tree,
-    _hide_final_only_grain_keys,
-)
+from trilogy.core.processing.v4_helper.final_assembly import _elide_passthrough_tree
 from trilogy.core.processing.v4_helper.final_merge_sides import _final_parent_shaped
 from trilogy.core.processing.v4_helper.final_parts import _group_to_grain_if_required
+from trilogy.core.processing.v4_helper.final_sole_contributor import (
+    _hide_final_only_grain_keys,
+)
 from trilogy.core.processing.v4_helper.grain_contract import (
     _input_contract_carry_demands,
     _input_contract_projection_grain,

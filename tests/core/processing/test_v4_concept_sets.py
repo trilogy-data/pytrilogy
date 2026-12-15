@@ -25,9 +25,7 @@ from trilogy.core.processing.v4_helper.group_graph_base import Demand
 from trilogy.core.processing.v4_helper.group_graph_contracts import (
     _write_concept_sets,
 )
-from trilogy.core.processing.v4_helper.group_graph_sets import (
-    _concept_sets,
-)
+from trilogy.core.processing.v4_helper.group_graph_sets import _concept_sets
 from trilogy.core.processing.v4_helper.models import (
     ConceptAttrs,
     ConceptSets,

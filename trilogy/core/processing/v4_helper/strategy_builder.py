@@ -40,9 +40,7 @@ from .edges import (
 from .existence_wiring import (
     _CleanFeederCache,
 )
-from .final_assembly import (
-    _final_node,
-)
+from .final_assembly import _final_node
 from .group_build import (
     _build_groups,
 )

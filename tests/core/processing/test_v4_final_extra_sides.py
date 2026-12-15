@@ -15,14 +15,16 @@ from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
 from trilogy.core.processing.v4_helper.edges import EdgeAttrs, EdgeKind
 from trilogy.core.processing.v4_helper.final_assembly import (
     _assemble_final_node,
-    _final_dedup,
     _final_extra_sides,
-    _group_applies_conditions,
-    _row_condition_before_aggregate,
     _uncovered_final_side,
 )
+from trilogy.core.processing.v4_helper.final_assembly_records import _final_dedup
 from trilogy.core.processing.v4_helper.final_merge import _join_gate_hosts
 from trilogy.core.processing.v4_helper.final_parts import _FinalExtras
+from trilogy.core.processing.v4_helper.final_sole_contributor import (
+    _group_applies_conditions,
+    _row_condition_before_aggregate,
+)
 from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
 from trilogy.core.processing.v4_helper.models import (
     DepthLabel,
