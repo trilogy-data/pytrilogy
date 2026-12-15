@@ -1708,15 +1708,14 @@ def _parent_for_consumer(
     return sliced
 
 
-def _covered_by_descendant(
+def _covers(
     reads: _ParentReads,
     gid: str,
-    pgid: str,
-    node: StrategyNode,
-    candidates: list[tuple[str, StrategyNode]],
+    covered: tuple[str, StrategyNode],
+    cover: tuple[str, StrategyNode],
 ) -> bool:
-    my_provides = _provides(reads, pgid, node)
-    return any(
+    (pgid, node), (other_pgid, other_node) = covered, cover
+    return (
         other_pgid != pgid
         and _may_cover(
             reads.group_graph,
@@ -1726,11 +1725,31 @@ def _covered_by_descendant(
             other_pgid,
             row_feeder=not node.existence_concepts and not node.force_group,
         )
-        and my_provides <= _provides(reads, other_pgid, other_node)
+        and _provides(reads, pgid, node) <= _provides(reads, other_pgid, other_node)
         and not _drops_relation_side(
             reads.attrs, reads.environment, pgid, node, other_pgid, other_node
         )
-        for other_pgid, other_node in candidates
+    )
+
+
+def _covered_by_descendant(
+    reads: _ParentReads,
+    gid: str,
+    pgid: str,
+    node: StrategyNode,
+    candidates: list[tuple[str, StrategyNode]],
+) -> bool:
+    """Two parents can each cover the other: a row stream below a set and a
+    grouping sibling the set reads, both holding what the consumer needs.
+    Dropped both, the consumer loses the columns they hold, so the lineage
+    descendant stays (73510)."""
+    return any(
+        _covers(reads, gid, (pgid, node), other)
+        and (
+            pgid in nx.ancestors(reads.group_graph, other[0])
+            or not _covers(reads, gid, other, (pgid, node))
+        )
+        for other in candidates
     )
 
 
@@ -4822,6 +4841,23 @@ def _condition_aggregate_keys(
     )
 
 
+def _peels_short_of_keys(
+    attrs: dict[str, GroupAttrs], plan: JoinPlan
+) -> frozenset[str]:
+    """Elected dimension peels missing a key they pair on. A peel is a scan
+    of whichever source serves its keys (a summary at `city, species`), which
+    projects only the columns it binds: a key its keys merely determine
+    (`tree_form`) is no column of it, so the merge would join keyless
+    (`Cover.peel_bridges_only_on_its_columns`)."""
+    return frozenset(
+        gid
+        for gid in plan.extras
+        if attrs[gid].derivation == Derivation.ROOT
+        and attrs[gid].dim_keys
+        and not plan.keys_for(gid) <= set(attrs[gid].output_concepts)
+    )
+
+
 def _plan_group_bridges(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -4848,18 +4884,24 @@ def _plan_group_bridges(
             continue
         cover = _side_cover(attrs, sides, set(attrs[gid].input_concepts), environment)
         demands = _input_contract_carry_demands(attrs[gid])
-        bridged = elect_bridges(
-            group_graph,
-            attrs,
-            cover,
-            _bridge_candidates(group_graph, group_edges, attrs, planned, gid),
-            [c for concepts in cover.values() for c in concepts],
-            environment,
-            authored,
-            contracted={side: demands.get(side, frozenset()) for side in sides},
-            reader_grain=pairing_keys(attrs[gid].grain_components)
-            | _condition_aggregate_keys(attrs[gid], environment),
-        )
+        candidates = _bridge_candidates(group_graph, group_edges, attrs, planned, gid)
+        while True:
+            bridged = elect_bridges(
+                group_graph,
+                attrs,
+                cover,
+                candidates,
+                [c for concepts in cover.values() for c in concepts],
+                environment,
+                authored,
+                contracted={side: demands.get(side, frozenset()) for side in sides},
+                reader_grain=pairing_keys(attrs[gid].grain_components)
+                | _condition_aggregate_keys(attrs[gid], environment),
+            )
+            short = _peels_short_of_keys(attrs, bridged)
+            if not short:
+                break
+            candidates = [c for c in candidates if c not in short]
         attrs[gid].bridges = tuple(bridged.extras)
         # a bridge elected to key a pairing joins no islands and repeats a row
         # its keys do not identify: a BASIC's repeats dedup away, an

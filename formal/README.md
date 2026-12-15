@@ -4285,6 +4285,28 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   predicate read the partial FINAL re-sums there. A predicate over the
   grain and aggregates the CTE evaluates is one value per group, so it no
   longer collapses (`collapsed_filters`).
+- **A summary peel bridged on a column it does not hold** (0.3.585,
+  `Cover.peel_bridges_only_on_its_columns`). `joins` 124972 and 160896's
+  wrapped selects, reduced on the summary model: `select city, species,
+  sum(height) as v0, count(tag) by city + count(tag) by tree_form as v1,
+  max(tag) as v2` raised a keyless join. The merge of the values by `city`
+  and by `tree_form` elected the dimension peel at `city, species` (read
+  off `tree_summary` for `v0`) as its bridge, on the claim that `species`
+  determines `tree_form`; the summary holds no `tree_form`, so the peel
+  could not be widened to it. A peel bridges only on the columns it
+  outputs (`_peels_short_of_keys`); otherwise the row stream holding the
+  form is elected, as on the base model.
+- **Two parents covering each other were both dropped** (0.3.585,
+  `SelectGrain.mutual_cover_drops_both`). `joins` 73345 and 73510's wrapped
+  selects, reduced: `select species, max(max(height) by city, species) +
+  max(height) by tree_form as v2 where tree_id in (tree_id ? count(tree_id)
+  by city, species - count(tag) by city, tree_form > 0) or count(tree_id) by
+  city, species = 1` raised a keyless join (73345: no connection). The
+  by-species group's row stream sits below the WHERE's set, and the set's
+  condition aggregate at `city, species` carries `tree_form` too: each
+  provided what the other did, so `_covered_by_descendant` dropped both and
+  the group lost `tree_form`. A parent is dropped only for a cover it does
+  not cover back, or for its lineage descendant.
 
 ## Limits
 

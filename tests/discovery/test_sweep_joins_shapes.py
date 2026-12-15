@@ -141,6 +141,16 @@ dedup) is its parent's, so a join there that pads it reads 0
 (`dedup_keeps_padded_count`): only a count the source computes or re-sums is
 its own.
 
+0.3.585: a merge's bridge holds the key it pairs on as a column
+(`Cover.peel_bridges_only_on_its_columns`). On the summary model a
+dimension peel off `tree_summary` at `city, species` was elected to bridge a
+value by `city` and one by `tree_form`, though it holds no `tree_form`: the
+merge joined keyless and the plan raised (124972, 160896). Two parents of
+a group can each stand in for the other (the row stream under a WHERE's set
+and a grouping sibling the set reads, both holding `tree_form`): dropped
+both, the group lost the column and its readers joined keyless or found no
+connection (73345, 73510). The lineage descendant stays.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1738,3 +1748,89 @@ def test_filtered_rows_read_once(query: str, joins: int, expected: list):
     assert sql.count(" JOIN ") == joins
     rows = exec.execute_raw_sql(sql).fetchall()
     assert sorted(normalize(rows), key=repr) == sorted(normalize(expected), key=repr)
+
+
+PEEL_BRIDGES = [
+    (
+        "select city, species, sum(height) as v0, count(tag) by city + "
+        "count(tag) by tree_form as v1, max(tag) as v2;",
+        [
+            ("A", "Acer", 3, 8, "y"),
+            ("A", "Quercus", 5, 8, "x"),
+            ("A", "Ulmus", None, 5, "x"),
+            ("B", "Acer", 7, 6, "y"),
+            ("B", "Tilia", 2, 3, "x"),
+        ],
+    ),
+    (
+        "select city, species, bool_and(tall) as v0, count(tree_id) by city + "
+        "count_distinct(tag) by tree_form as v1, min(coalesce(height, 0)) as v2;",
+        [
+            ("A", "Acer", False, 6, 0),
+            ("A", "Quercus", True, 6, 5),
+            ("A", "Ulmus", None, 5, 0),
+            ("B", "Acer", True, 4, 7),
+            ("B", "Tilia", False, 3, 2),
+        ],
+    ),
+    (
+        "with r as select city, species, tree_form, min(height) by tree_form / "
+        "count(tree_id) by city as v0, max(height) by city, species as v1, "
+        "avg(height + 1) as v2 where species != 'Tilia';\n"
+        "rowset t <- select city, max(height) as w0;\n"
+        "select r.v0, t.city, t.w0 subset join r.city = t.city;",
+        [(0.75, "A", 5), (3, "B", 7), (None, "A", 5)],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", PEEL_BRIDGES)
+def test_bridge_holds_its_pairing_key(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+MUTUAL_COVER = [
+    (
+        "select species, max(max(height) by city, species) + max(height) by "
+        "tree_form as v2 where tree_id in (tree_id ? count(tree_id) by city, "
+        "species - count(tag) by city, tree_form > 0) or count(tree_id) by "
+        "city, species = 1;",
+        [("Acer", 14), ("Quercus", 12), ("Tilia", 4), ("Ulmus", None)],
+    ),
+    (
+        "with r as select tree_form, count(max(height) by city, species, "
+        "tree_form) - max(height) as v0 where min(height) by city, species <= 8 "
+        "or not (species in (species ? count_distinct(tag) by city, species != "
+        "min(height) by tree_form and coalesce(tree_form, 'none') = 'none'));\n"
+        "with t as select tree_form, max(height) as w0;\n"
+        "select t.tree_form, r.v0, t.w0, min(t.w0) by t.tree_form as p0, "
+        "min(t.w0) as p1 equal join r.tree_form = t.tree_form where r.v0 < 3 "
+        "having p1 >= 6;",
+        [("broadleaf", -4, 7, 7, 7)],
+    ),
+    (
+        "rowset r <- select species, tree_form, sum(count(tree_id) by city, "
+        "species) / (sum(height) by * - 7) as v0, avg(height) as v1, "
+        "max(max(height) by city, species) / (max(height) by tree_form - 5) as "
+        "v2 where (tree_id in (tree_id ? count(tree_id) by city, species - "
+        "count_distinct(tag) by city, tree_form > 3) or count(tree_id) by city, "
+        "species = max(height) by *);\n"
+        "rowset t <- select tree_form, tag, sum(height) as w0 where city = 'A';\n"
+        "select t.tree_form, r.species, t.w0, rank t.w0 over t.tree_form order "
+        "by max(t.w0) by t.tree_form, r.species, t.w0 desc nulls last as p0 "
+        "subset join r.tree_form = t.tree_form where max(t.w0) by t.tag <= 10 "
+        "or r.v1 is null;",
+        [
+            ("broadleaf", None, 8, 1),
+            ("broadleaf", None, None, 2),
+            (None, None, None, 1),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", MUTUAL_COVER)
+def test_mutual_cover_keeps_descendant(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)

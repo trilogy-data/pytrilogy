@@ -1026,11 +1026,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 `compositions` or `expressions` select (`shape7`), so a failure is first a
 question of whether the inner select alone is right: run it bare.
 
-- 73345 raises (`r` not in a CTE): it needs, together, the nested-aggregate
-  column `count(max(height) by city, species, tree_form) - max(height)`, an OR
-  of `min(height) by city, species <= 8` with a negated set, and a read
-  `where tree_form in r.tree_form`. Drop any one and it plans.
-- 54171, 68226, 73510 and 74039 fail in the select they wrap (54171:
+- 54171, 68226 and 74039 fail in the select they wrap (54171:
   a keyless join under `filters`); run each bare and file it under its family.
 - 29554 is the harness, not the planner: the oracle averages inner rows
   already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
@@ -1096,23 +1092,9 @@ question of whether the inner select alone is right: run it bare.
     0-180,000, among them 101681, 107665, 20054, 45002, 57714, 39794, 74911,
     75995, 141693, 147230, 153323, 156990, 160927, 161608 and 178299
     (`formal/README.md`), with 11,840 fewer joins and no seed broken or
-    costlier. 9 seeds are left: the six harness-rounding seeds (29554
-    above), 73345 and 73510 (raises, above), and 124972 and 160896 below
-    (summary model only).
-  - 124972 raises in the summary model, in the select it wraps, on main too.
-    Reduced: `select city, species, bool_and(tall) as v0, count(tree_id) by
-    city + count_distinct(tag) by tree_form as v1, min(coalesce(height, 0))
-    as v2` (summary). It needs a scalar over aggregates at two grains, a
-    summary-served aggregate and a base-only one: the `by tree_form` group is
-    joined keyless onto `tree_summary` at `(city, species)`, which holds no
-    `tree_form`. Split into two columns, it plans. A `Cover.lean` lead.
-  - 160896 raises in the summary model only ("keyless join between
-    row-bearing sources"): `with r as select city, species, tree_form,
-    min(height) by tree_form / count(tree_id) by city as v0, max(height) by
-    city, species as v1, avg(height + 1) as v2 where species != 'Tilia';
-    rowset t <- select city, max(height) as w0; select r.v0, t.city, t.w0
-    subset join r.city = t.city;`. Likely the 124972 shape (a scalar over
-    aggregates at two grains, one summary-served) inside `r`; not reduced.
+    costlier. 0.3.585 fixed the raises 73345, 73510, 124972 and 160896
+    (`formal/README.md`). The six harness-rounding seeds (29554 above) are
+    what is left of 0-180,000.
   - FINAL pairs a one-rowset group on another FINAL group's grain key only
     when that rowset is never padded (`_final_keys_held_here`, 147230):
     under a `union` the padded side's NULL key fixes nothing (joins cases 78
