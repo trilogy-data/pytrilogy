@@ -1,5 +1,5 @@
 query_id = "68"
-gen_length = 3799
+gen_length = 3885
 preql_size = 1181
 comp_size = 1453
 generated_sql = """
@@ -34,6 +34,9 @@ SELECT
     \"customer_customers\".\"C_LAST_NAME\" as \"customer_last_name\"
 FROM
     \"memory\".\"customer\" as \"customer_customers\"
+WHERE
+    \"customer_customers\".\"C_CUSTOMER_SK\" in (select \"bought_store_sales_customer_sk\" from \"juicy\")
+
 GROUP BY
     1,
     2,
@@ -60,7 +63,7 @@ SELECT
     \"juicy\".\"bought_list_price\" as \"bought_list_price\"
 FROM
     \"juicy\"
-    INNER JOIN \"cheerful\" on \"juicy\".\"bought_store_sales_customer_sk\" = \"cheerful\".\"bought_store_sales_customer_sk\"
+    INNER JOIN \"cheerful\" on \"juicy\".\"bought_store_sales_customer_sk\" = \"cheerful\".\"customer_sk\"
 WHERE
     \"cheerful\".\"customer_current_address_city\" != \"juicy\".\"bought_bought_city\"
 
