@@ -97,9 +97,11 @@ def _needs_joined_rows(
     on a species `r` pads). Without one, each side filters its own rows."""
     keys = _with_mates(bucket.grain_components, environment.scoped_join_relations())
     read = (bucket.populations | environment.rowsets_of(keys)) & frozenset(boundaries)
-    return bucket.derivation != Derivation.WINDOW and (
-        len(read) >= 2 or bool(filtering - read)
-    )
+    if bucket.derivation == Derivation.WINDOW:
+        # a window ranks the rows the WHERE kept: one that reads another
+        # rowset filters them only on the joined rows (208609)
+        return bool(filtering - read)
+    return len(read) >= 2 or bool(filtering - read)
 
 
 def _filtering_rowsets(

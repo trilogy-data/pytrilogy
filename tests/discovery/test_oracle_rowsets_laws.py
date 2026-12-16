@@ -86,8 +86,13 @@ def kind(name: str, rows: list[tuple], names: list[str]):
     return None
 
 
+def shown(v):
+    """An exact average as the query writes it: six decimals."""
+    return round(float(v), 6) if isinstance(v, Fraction) else v
+
+
 def value_lits(name: str, rows: list[tuple], names: list[str], rng: random.Random):
-    seen = sorted({r[names.index(name)] for r in rows} - {None}, key=repr)
+    seen = sorted({shown(r[names.index(name)]) for r in rows} - {None}, key=repr)
     return seen + ["zz"] if seen else ["zz"]
 
 
@@ -404,6 +409,8 @@ FOUND_SEEDS: list[int] = [
     *(73053, 86962),
     # two merged copies of a CTE joined its base twice (on main)
     1210,
+    # an avg over an avg column: the oracle's avg is exact until compared
+    29554,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

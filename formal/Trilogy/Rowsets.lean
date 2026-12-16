@@ -966,6 +966,34 @@ theorem presence_probe_reads_own_side :
       (fullJoin 0 0 [[some 1]] []).map (joinKey 0 0) = [some 1] := by
   decide
 
+/-- `where t.k is null or min(r.v) by r.k >= 1` on `r`'s row `(1, NULL)`,
+which `t` pads: the probe reads `t`'s own key, NULL, and keeps the row. A
+WHERE aggregate keyed by the join key computed the probe from the key it
+groups by, the joined key `r` holds, and dropped the row (206983, 182774). -/
+def keepsPadded (probe : Joined → Option Nat) (x : Joined) : Bool :=
+  (probe x).isNone || ((rCol 1 x).map (fun v => decide (v ≥ 1))).getD false
+
+theorem probe_off_grain_key_drops_padded_row :
+    ((fullJoin 0 0 [[some 1, none]] []).filter (keepsPadded (tCol 0))).length = 1 ∧
+      ((fullJoin 0 0 [[some 1, none]] []).filter (keepsPadded (joinKey 0 0))).length = 0 := by
+  decide
+
+/-- `sum(r.v) by t.s` over two rows of `r` (forms NULL and 2, `v` 1 each)
+that `t` pads: both read `t.s` NULL, one group summing 2. Grouped by the
+joined key too (the host pairs on it), the NULL group split in two, each
+summing 1, and `where sum(r.v) by t.s != 1` dropped both (208609). -/
+def groupSum (same : Joined → Joined → Bool) (xs : List Joined) (x : Joined) : Nat :=
+  ((xs.filter (same x)).map fun y => (rCol 1 y).getD 0).foldl (· + ·) 0
+
+def paddedPair : List Joined := fullJoin 0 0 [[none, some 1], [some 2, some 1]] []
+
+theorem padded_null_group_split_by_join_key :
+    paddedPair.map (groupSum (fun a b => tCol 1 a == tCol 1 b) paddedPair) = [2, 2] ∧
+      paddedPair.map
+          (groupSum (fun a b => tCol 1 a == tCol 1 b && joinKey 0 0 a == joinKey 0 0 b)
+            paddedPair) = [1, 1] := by
+  decide
+
 /-- `t` at `(k, w)` is unique on `k`, so it bridges rows holding `k` to a
 value keyed by `w` with one partner a row. Taken as unique on columns it does
 not hold, it was refused as a bridge and the two were joined on nothing:
