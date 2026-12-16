@@ -43,7 +43,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     THRESHOLDS,
     both,
     lit,
-    normalize,
+    same_rows,
 )
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
 from trilogy import Dialects, Environment
@@ -633,6 +633,12 @@ FOUND_SEEDS: list[int] = [
     211562,
     216440,
     232976,
+    # 0.3.587: a group of the joined rows holds what its grain fixes on them;
+    # its padded NULL group is a lookup of the stream; a stream deduplicated to
+    # its identity keeps a `by *` total
+    236662,
+    195572,
+    210839,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
@@ -666,4 +672,4 @@ def test_joined_rowsets_match_raw_row_oracle(seed: int, model: str):
         if (reason := OPEN.get((seed, model))) is not None and reason not in str(e):
             pytest.fail(f"{query}\n{e}", pytrace=False)
         raise
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"

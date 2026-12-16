@@ -9,6 +9,7 @@ Semantics the oracle follows: a WHERE aggregate reads every row, a select or
 HAVING aggregate the rows the WHERE kept; `not` is two-valued; a membership
 matches by identity; GROUP BY never emits an empty group, a total included."""
 
+import math
 import random
 from collections import defaultdict
 from fractions import Fraction
@@ -302,17 +303,59 @@ def shape(seed: int) -> tuple[str, list[tuple]]:
     return query + ";", oracle(keys, targets, where, hv)
 
 
+def _number(v):
+    if isinstance(v, bool) or v is None or isinstance(v, str):
+        return v
+    number = float(v)
+    return int(number) if number.is_integer() else number
+
+
 def normalize(rows) -> list[tuple]:
-    """Rounded here and only here: the oracle keeps exact values (an `avg` is
-    a `Fraction`), so an aggregate over them is not one of rounded inputs."""
+    """Rows as shown, rounded here and only here: the oracle keeps exact
+    values (an `avg` is a `Fraction`), so an aggregate over them is not one of
+    rounded inputs."""
 
     def fix(v):
-        if isinstance(v, bool) or v is None or isinstance(v, str):
-            return v
-        number = float(v)
-        return int(number) if number.is_integer() else round(number, 6)
+        v = _number(v)
+        return round(v, 6) if isinstance(v, float) else v
 
     return sorted((tuple(fix(v) for v in r) for r in rows), key=repr)
+
+
+def _close(a, b) -> bool:
+    if isinstance(a, (int, float)) and not isinstance(a, bool):
+        return (
+            isinstance(b, (int, float))
+            and not isinstance(b, bool)
+            and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+        )
+    return a == b
+
+
+def same_rows(rows, expected) -> bool:
+    """The rows are the oracle's as a bag, each number within 1e-9 of its
+    partner. Rounding both to six decimals splits a value the engine's double
+    and the exact oracle put either side of a rounding boundary: 1/128 rounds
+    to 0.007812, the double one ulp above it to 0.007813."""
+    if normalize(rows) == normalize(expected):
+        return True
+    left = [tuple(map(_number, r)) for r in rows]
+    unmatched = [tuple(map(_number, r)) for r in expected]
+    if len(left) != len(unmatched):
+        return False
+    for row in left:
+        match = next(
+            (
+                i
+                for i, other in enumerate(unmatched)
+                if len(other) == len(row) and all(map(_close, row, other))
+            ),
+            None,
+        )
+        if match is None:
+            return False
+        del unmatched[match]
+    return True
 
 
 @cache
@@ -366,4 +409,12 @@ def test_select_matches_raw_row_oracle(seed: int, model: str):
             return
         raise
     rows = executor(model).execute_raw_sql(sql).fetchall()
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"
+
+
+def test_same_rows_reads_numbers_within_tolerance():
+    assert same_rows([("a", 0.0078125000000000017)], [("a", Fraction(1, 128))])
+    assert same_rows([(1, None), (2, "x")], [(2, "x"), (1, None)])
+    assert not same_rows([(1, 2.0)], [(1, 2.000001)])
+    assert not same_rows([(1,)], [(1,), (1,)])
+    assert not same_rows([(None,)], [(0,)])

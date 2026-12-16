@@ -26,7 +26,7 @@ from tests.discovery.test_oracle_rowsets_laws import (
     member_select,
     read_select,
 )
-from tests.discovery.test_oracle_sweep_laws import REJECTED, normalize
+from tests.discovery.test_oracle_sweep_laws import REJECTED, same_rows
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
 from trilogy import Dialects, Environment
 from trilogy.executor import Executor
@@ -118,4 +118,4 @@ def test_nested_rowset_matches_raw_row_oracle(seed: int, model: str):
         if (reason := OPEN.get((seed, model))) is not None and reason not in str(e):
             pytest.fail(f"{query}\n{e}", pytrace=False)
         raise
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"

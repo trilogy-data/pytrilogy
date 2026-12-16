@@ -36,7 +36,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     executor,
     group_values,
     lit,
-    normalize,
+    same_rows,
 )
 
 KEYSETS2 = KEYSETS + [["tree_id"], ["tree_id", "species"]]
@@ -444,4 +444,4 @@ def test_spelling_matches_raw_row_oracle(seed: int, model: str):
             return
         raise
     rows = executor(model).execute_raw_sql(sql).fetchall()
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"

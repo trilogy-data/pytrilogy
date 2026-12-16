@@ -3589,7 +3589,9 @@ class TestWorkspacePush:
     def _source(self, tmp_path: Path, **files: str) -> Path:
         source = tmp_path / "src"
         source.mkdir()
-        for name, content in (files or {"model.preql": "key id int;"}).items():
+        # The stored workspace holds `key id int;`, so by default this is an
+        # edit: identical files change nothing and send nothing.
+        for name, content in (files or {"model.preql": "key id string;"}).items():
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
@@ -3742,7 +3744,7 @@ class TestWorkspacePush:
         """A copy in the tree would shadow the config in the executor's
         workdir — the same reason `jobs push` keeps it out of the file list."""
         source = self._source(
-            tmp_path, **{"model.preql": "key id int;", "trilogy.toml": "[engine]\n"}
+            tmp_path, **{"model.preql": "key id string;", "trilogy.toml": "[engine]\n"}
         )
         result = run_cloud(
             "workspaces", "push", "--source", str(source), "--name", "space"
@@ -3757,7 +3759,7 @@ class TestWorkspacePush:
         """Storing one would break every job under it on today's CLI, which
         fails on the unknown --config-overlay flag."""
         source = self._source(
-            tmp_path, **{"model.preql": "key id int;", "trilogy.toml": "[engine]\n"}
+            tmp_path, **{"model.preql": "key id string;", "trilogy.toml": "[engine]\n"}
         )
         result = run_cloud(
             "workspaces", "push", "--source", str(source), "--name", "space"
@@ -3778,7 +3780,10 @@ class TestWorkspacePush:
         )
         source = self._source(
             tmp_path,
-            **{"model.preql": "key id int;", "trilogy.toml": "[engine]\nedited = 1\n"},
+            **{
+                "model.preql": "key id string;",
+                "trilogy.toml": "[engine]\nedited = 1\n",
+            },
         )
         run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
@@ -4109,10 +4114,7 @@ include = ["only.preql"]
     def test_two_entries_sharing_a_key_are_refused(self, tmp_path):
         self._project(
             tmp_path / "data",
-            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n'
-            'entrypoint = "m.preql"\noperation = "run"\n'
-            '\n[[cloud.job]]\nkey = "x"\nname = "b"\n'
-            'entrypoint = "m.preql"\noperation = "run"\n',
+            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\nentrypoint = "m.preql"\noperation = "run"\n\n[[cloud.job]]\nkey = "x"\nname = "b"\nentrypoint = "m.preql"\noperation = "run"\n',
         )
         with pytest.raises(CloudError, match="reuses key"):
             cloud_mod.discover_projects(tmp_path)
@@ -4130,8 +4132,7 @@ include = ["only.preql"]
         key + name + entrypoint: what it is, what to call it, what it runs."""
         self._project(
             tmp_path / "data",
-            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n'
-            'entrypoint = "model.preql"\n',
+            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\nentrypoint = "model.preql"\n',
         )
         assert [p.name for p in cloud_mod.discover_projects(tmp_path)] == ["a"]
 
@@ -4834,8 +4835,7 @@ class TestScheduleReconciliation:
         directory = tmp_path / "data"
         directory.mkdir(parents=True)
         (directory / "trilogy.toml").write_text(
-            '[cloud]\nname = "urban-tree-data"\noperation = "refresh"\n'
-            'schedule = "0 0 7 * * *"\n',
+            '[cloud]\nname = "urban-tree-data"\noperation = "refresh"\nschedule = "0 0 7 * * *"\n',
             encoding="utf-8",
         )
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
@@ -6132,3 +6132,348 @@ operation = "refresh"
         call = logged_in.call_for("POST", f"/orgs/{logged_in.org}/workspaces")
         assert call.headers["content-encoding"] == "gzip"
         assert json.loads(gzip.decompress(call.data))["files"] == files
+
+
+def _digest(content: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+class TestSyncSendsOnlyChangedFiles:
+    """A sync updating a shared tree sends the files that differ from the
+    workspace's manifest, so neither direction carries the whole tree."""
+
+    shape = TestSyncSchedulesDeclaredJobsTogether()
+
+    def _existing(self, api, root: Path, stored: dict[str, str], **over) -> None:
+        source_key = cloud_mod.resolve_origin((root / "data").resolve()).source_key()
+        summary = {
+            "id": "ws-1",
+            "name": "data",
+            "description": "Shared project tree for data",
+            "source_key": source_key,
+            "current_version_id": "ws-1-v1",
+            **over,
+        }
+        api.set(
+            "GET",
+            f"/v2/orgs/{api.org}/workspaces",
+            {"items": [summary], "next_cursor": None, "total": 1, "total_exact": True},
+        )
+        api.set(
+            "GET",
+            f"/orgs/{api.org}/workspaces/ws-1/manifest",
+            {
+                **summary,
+                "files": [
+                    {"name": n, "sha256": _digest(c), "size": len(c)}
+                    for n, c in stored.items()
+                ],
+            },
+        )
+        api.set(
+            "PATCH",
+            f"/orgs/{api.org}/workspaces/ws-1/files",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "changed": True,
+                "file_count": 1,
+                "total_bytes": 11,
+            },
+        )
+
+    def test_only_the_difference_is_sent(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(
+            logged_in, root, {"model.preql": "key id string;", "gone.preql": "x"}
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+
+        body = logged_in.body_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+        assert body == {
+            "base_version_id": "ws-1-v1",
+            "put": [{"name": "model.preql", "content": "key id int;"}],
+            "delete": ["gone.preql"],
+        }
+        assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/workspaces")
+        assert not logged_in.requests_for(
+            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
+        )
+        assert all(
+            job["workspace_id"] == "ws-1"
+            for job in logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
+        )
+
+    def test_a_matching_tree_sends_nothing(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "key id int;"})
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert "unchanged  workspace data" in result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+        assert not logged_in.requests_for(
+            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
+        )
+
+    def test_a_different_identity_takes_the_whole_tree_write(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """The PATCH moves files only, so a workspace whose source or
+        description the sync would also change is written whole."""
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"}, source_key=None)
+        logged_in.set(
+            "GET", f"/orgs/{logged_in.org}/workspaces", [_workspace(name="data")]
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+        body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert body["source_key"]
+
+    def test_a_dry_run_reports_the_patch_it_would_send(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        result = run_cloud("sync", str(root), "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert "would update  workspace data" in result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+
+    def test_an_api_without_the_manifest_takes_the_whole_tree_write(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        del logged_in.routes[("GET", f"/orgs/{logged_in.org}/workspaces/ws-1/manifest")]
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/workspaces")
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+
+    def test_a_workspace_not_yet_there_is_created_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        logged_in.set(
+            "GET",
+            f"/v2/orgs/{logged_in.org}/workspaces",
+            {"items": [], "next_cursor": None, "total": 0, "total_exact": True},
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/workspaces")
+
+    def test_a_refused_manifest_read_is_the_error(self, logged_in, run_cloud, tmp_path):
+        """Only a missing route means an older API; a refusal is reported."""
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            logged_in.failure(403, "this API token does not hold workspaces:read"),
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code != 0
+        assert "workspaces:read" in result.output
+
+
+class TestWorkspacePushSendsOnlyChangedFiles:
+    def _source(self, tmp_path: Path, **files: str) -> Path:
+        source = tmp_path / "src"
+        source.mkdir()
+        for name, content in files.items():
+            (source / name).write_text(content, encoding="utf-8")
+        return source
+
+    def _route_patch(self, api) -> None:
+        api.set(
+            "PATCH",
+            f"/orgs/{api.org}/workspaces/ws-1/files",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "changed": True,
+                "file_count": 1,
+                "total_bytes": 4,
+            },
+        )
+
+    def test_a_files_only_change_is_a_patch(self, logged_in, run_cloud, tmp_path):
+        self._route_patch(logged_in)
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces",
+            [
+                _workspace(
+                    files=[
+                        {"name": "model.preql", "content": "key id int;"},
+                        {"name": "old.preql", "content": "x"},
+                    ]
+                )
+            ],
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces", "push", "--source", str(source), "--name", "space"
+        )
+        assert result.exit_code == 0, result.output
+        assert logged_in.body_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        ) == {
+            "base_version_id": "ws-1-v1",
+            "put": [{"name": "model.preql", "content": "edit"}],
+            "delete": ["old.preql"],
+        }
+        assert not logged_in.requests_for(
+            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
+        )
+        assert "Updated workspace 'space'" in result.output
+
+    def test_a_changed_setting_takes_the_whole_tree_write(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        self._route_patch(logged_in)
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "space",
+            "--timeout-seconds",
+            "1800",
+        )
+        assert result.exit_code == 0, result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+        body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert body["timeout_seconds"] == 1800
+
+    def test_a_conflict_that_already_holds_this_tree_is_the_update(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """A retried PATCH whose first attempt landed finds the base moved; the
+        manifest showing this exact tree means the update happened."""
+        logged_in.set(
+            "PATCH",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/files",
+            logged_in.failure(409, "the workspace changed since version ws-1-v1"),
+        )
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "files": [
+                    {"name": "model.preql", "sha256": _digest("edit"), "size": 4}
+                ],
+            },
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces", "push", "--source", str(source), "--name", "space"
+        )
+        assert result.exit_code == 0, result.output
+        assert "Updated workspace 'space'" in result.output
+
+    def test_a_conflict_with_other_content_fails(self, logged_in, run_cloud, tmp_path):
+        logged_in.set(
+            "PATCH",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/files",
+            logged_in.failure(409, "the workspace changed since version ws-1-v1"),
+        )
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            {"id": "ws-1", "current_version_id": "ws-1-v3", "files": []},
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces", "push", "--source", str(source), "--name", "space"
+        )
+        assert result.exit_code != 0
+        assert "changed since" in result.output
+
+    def test_a_dry_run_sends_nothing(self, logged_in, run_cloud, tmp_path):
+        self._route_patch(logged_in)
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "space",
+            "--dry-run",
+        )
+        assert result.exit_code == 0, result.output
+        assert "Dry run: would update workspace 'space'" in result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+
+    def test_a_dry_run_of_a_whole_tree_write_sends_nothing(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "space",
+            "--timeout-seconds",
+            "1800",
+            "--dry-run",
+        )
+        assert result.exit_code == 0, result.output
+        assert "Dry run: would update workspace 'space'" in result.output
+        assert not logged_in.requests_for(
+            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
+        )
+
+    def test_a_workspace_with_no_version_is_written_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """A row from before versioning has no base for a PATCH to name."""
+        self._route_patch(logged_in)
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces",
+            [_workspace(current_version_id=None)],
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces", "push", "--source", str(source), "--name", "space"
+        )
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )

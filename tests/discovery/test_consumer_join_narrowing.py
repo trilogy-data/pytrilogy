@@ -5,7 +5,8 @@ upgrade made these after planning (`_inner_pair_rejections`)."""
 
 from copy import deepcopy
 
-from tests.discovery.test_oracle_windows_laws import fresh, normalize, shape5
+from tests.discovery.test_oracle_sweep_laws import same_rows
+from tests.discovery.test_oracle_windows_laws import fresh, shape5
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join, QueryDatasource
@@ -442,7 +443,7 @@ def test_a_grouped_filter_reads_its_parents_aggregate_per_row():
     planned = [t for _, t in _planned(executor, query)]
     assert set(planned) == {JoinType.INNER}, planned
     sql = executor.generate_sql(query)[-1]
-    assert normalize(executor.execute_raw_sql(sql).fetchall()) == normalize(expected)
+    assert same_rows(executor.execute_raw_sql(sql).fetchall(), expected)
 
 
 def test_a_having_on_a_computed_value_narrows_through_its_lineage():
@@ -455,7 +456,7 @@ def test_a_having_on_a_computed_value_narrows_through_its_lineage():
     planned = [t for _, t in _planned(executor, query)]
     assert JoinType.FULL not in planned, planned
     sql = executor.generate_sql(query)[-1]
-    assert normalize(executor.execute_raw_sql(sql).fetchall()) == normalize(expected)
+    assert same_rows(executor.execute_raw_sql(sql).fetchall(), expected)
 
 
 def test_a_having_over_an_align_narrows_it():

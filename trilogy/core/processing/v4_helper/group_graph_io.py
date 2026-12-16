@@ -5,6 +5,7 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build import BoolExpr
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_absence import args_holding_on_absent
+from trilogy.core.processing.condition_implication import _pinned_values
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     reads_select_grain,
@@ -110,12 +111,48 @@ def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
     """The shown columns a group of the joined rows holds on each of its rows:
     those its grain fixes. FINAL reads them there, as it reads the group's
     keys; read off the host they are the joined rows again, paired back with
-    the group and deduplicated (39726, 143848)."""
+    the group and deduplicated (39726, 143848). Fixed means on the joined
+    rows (`_split_null_group_changes_values`)."""
     host = ctx.joined_rows
     if host is None or not _groups_joined_rows(gid, ctx):
         return set()
-    shown = ctx.io.capability[gid] & ctx.mandatory_alias_addresses
-    return shown & ctx.io.capability[host]
+    shown = (
+        ctx.io.capability[gid]
+        & ctx.mandatory_alias_addresses
+        & (ctx.io.capability[host])
+    )
+    if not _split_null_group_changes_values(gid, ctx):
+        return shown
+    held = ctx.facts[gid].grain | _pinned_by_host(host, ctx)
+    return shown & joined_fd_closure(ctx.demand.environment, held)
+
+
+def _pinned_by_host(host: str, ctx: _InputPass) -> set[str]:
+    """The columns the host's WHERE pins to one literal, a join key's mates
+    included: one value on every hosted row (`where t.tag = 'x'`; 237129)."""
+    pinned = {
+        p[0]
+        for atom in ctx.attrs[host].condition_atoms
+        if (p := _pinned_values(atom)) is not None and len(p[1]) == 1
+    }
+    for relation in ctx.demand.environment.scoped_join_relations():
+        if relation & pinned:
+            pinned |= relation
+    return pinned
+
+
+def _split_null_group_changes_values(gid: str, ctx: _InputPass) -> bool:
+    """Inside a rowset its grain fixes its columns; on the joined rows they
+    can vary only across the rows that rowset pads, which hold NULL for each
+    of its columns. An aggregate of that rowset's columns alone reads the same
+    on any split of them; one reading another rowset's does not (`sum(t.w0)
+    by r.species` beside the rows `r` pads, `r.tree_form` holding `t`'s key
+    there: 236662)."""
+    fact = ctx.facts[gid]
+    environment = ctx.demand.environment
+    own = environment.rowsets_of(fact.grain)
+    args = _leaf_inputs(fact.primary, set(fact.primary), ctx.demand.lineage_parents)
+    return len(own) != 1 or not environment.rowsets_of(args - fact.grain) <= own
 
 
 def _never_padded(rowsets: set[str], environment: BuildEnvironment) -> bool:
