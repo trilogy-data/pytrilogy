@@ -70,9 +70,9 @@ from .placement_exposing import _uncovered_exposing_output_contributor
 from .placement_relation_hosts import (
     _at_final,
     _never_padded_side,
+    _reads_stored_aggregate,
     _relation_hosts,
     _relation_side_keys,
-    _reads_stored_aggregate,
     _window_over_rows,
     buckets_derivation,
 )

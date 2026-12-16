@@ -62,9 +62,7 @@ def _window_over_rows(gid: str, scope: "_PlacementScope") -> bool:
     ):
         return False
     concepts = scope.environment.concepts
-    return all(
-        _numbers_rows(concepts.get(a), scope) for a in bucket.primary_members
-    )
+    return all(_numbers_rows(concepts.get(a), scope) for a in bucket.primary_members)
 
 
 def _ranks_past_coalesced_key(

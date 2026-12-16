@@ -34,9 +34,11 @@ LIMITED_WINDOW = (
 
 CASES = [
     (
-        "select tree_id, sum(height) by city, tree_form + count(tree_id) by "
-        "species as v0, count(tree_id ? city in (city ? city = 'A')) as v1, "
-        "sum(height ? tree_id in (tree_id ? height < 8)) as v2;",
+        (
+            "select tree_id, sum(height) by city, tree_form + count(tree_id) by "
+            "species as v0, count(tree_id ? city in (city ? city = 'A')) as v1, "
+            "sum(height ? tree_id in (tree_id ? height < 8)) as v2;"
+        ),
         [
             ("a1", 11, 1, 3),
             ("a2", 11, 1, None),
@@ -47,16 +49,20 @@ CASES = [
         ],
     ),
     (
-        "select city, species, sum(count(tree_id)) over () as v1, dense_rank() "
-        "over (order by max(height) desc nulls last) as v2 where count(tree_id) "
-        "by * != 6 or species = 'Tilia';",
+        (
+            "select city, species, sum(count(tree_id)) over () as v1, dense_rank() "
+            "over (order by max(height) desc nulls last) as v2 where count(tree_id) "
+            "by * != 6 or species = 'Tilia';"
+        ),
         [("B", "Tilia", 1, 1)],
     ),
     (
-        "select city, species, tree_form, count_distinct(tag) as v0, "
-        "sum(count(tree_id)) over () as v1, dense_rank() over (order by "
-        "max(height) by city, species, tree_form desc nulls last) as v2 where "
-        "count(tree_id) by * != 6 or not (tree_form in (tree_form ? city = 'A'));",
+        (
+            "select city, species, tree_form, count_distinct(tag) as v0, "
+            "sum(count(tree_id)) over () as v1, dense_rank() over (order by "
+            "max(height) by city, species, tree_form desc nulls last) as v2 where "
+            "count(tree_id) by * != 6 or not (tree_form in (tree_form ? city = 'A'));"
+        ),
         [("B", "Tilia", "linden", 1, 1, 1)],
     ),
     (
@@ -73,19 +79,23 @@ CASES = [
         ],
     ),
     (
-        "with r as select city, height > 2 as big, max sum(height) over city "
-        "order by min(height) desc nulls first as v0; with t as select city, "
-        "max(height) as w0 where city = 'B'; select t.city, r.v0, t.w0, rank "
-        "t.w0 over t.city order by max(t.w0) by t.city, r.v0, t.w0 desc nulls "
-        "last as p0 subset join t.city = r.city where min(r.v0) by t.city != 5;",
+        (
+            "with r as select city, height > 2 as big, max sum(height) over city "
+            "order by min(height) desc nulls first as v0; with t as select city, "
+            "max(height) as w0 where city = 'B'; select t.city, r.v0, t.w0, rank "
+            "t.w0 over t.city order by max(t.w0) by t.city, r.v0, t.w0 desc nulls "
+            "last as p0 subset join t.city = r.city where min(r.v0) by t.city != 5;"
+        ),
         [("A", 8, None, 1), ("A", None, None, 1), ("B", 7, 7, 1)],
     ),
     (
-        "with r as select species, tree_form, city ? avg(height) by * <= 10 as "
-        "v0; with t as select species, tree_id, max(height) as w0; select "
-        "r.tree_form, t.tree_id, rank t.tree_id over r.tree_form order by "
-        "max(t.w0) by r.tree_form, t.tree_id desc nulls last as p0 union join "
-        "r.species = t.species;",
+        (
+            "with r as select species, tree_form, city ? avg(height) by * <= 10 as "
+            "v0; with t as select species, tree_id, max(height) as w0; select "
+            "r.tree_form, t.tree_id, rank t.tree_id over r.tree_form order by "
+            "max(t.w0) by r.tree_form, t.tree_id desc nulls last as p0 union join "
+            "r.species = t.species;"
+        ),
         [
             ("broadleaf", "a1", 3),
             ("broadleaf", "a2", 4),
