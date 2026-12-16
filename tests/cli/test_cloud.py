@@ -106,42 +106,32 @@ class TestApiUrlResolution:
 
     def test_explicit_flag_wins(self, tmp_path, monkeypatch):
         monkeypatch.setenv("TRILOGY_CLOUD_API", "https://env.example")
-        (tmp_path / "trilogy.toml").write_text(
-            '[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8"
-        )
+        (tmp_path / "trilogy.toml").write_text('[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         assert resolve_api_url("https://flag.example/") == "https://flag.example"
 
     def test_env_beats_config(self, tmp_path, monkeypatch):
         monkeypatch.setenv("TRILOGY_CLOUD_API", "https://env.example")
-        (tmp_path / "trilogy.toml").write_text(
-            '[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8"
-        )
+        (tmp_path / "trilogy.toml").write_text('[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         assert resolve_api_url(None) == "https://env.example"
 
     def test_trilogy_toml_overrides_default(self, tmp_path, monkeypatch):
         monkeypatch.delenv("TRILOGY_CLOUD_API", raising=False)
-        (tmp_path / "trilogy.toml").write_text(
-            '[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8"
-        )
+        (tmp_path / "trilogy.toml").write_text('[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         assert resolve_api_url(None) == "https://conf.example"
 
     def test_toml_is_found_upward_from_a_subdirectory(self, tmp_path, monkeypatch):
         monkeypatch.delenv("TRILOGY_CLOUD_API", raising=False)
-        (tmp_path / "trilogy.toml").write_text(
-            '[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8"
-        )
+        (tmp_path / "trilogy.toml").write_text('[cloud]\napi_url = "https://conf.example"\n', encoding="utf-8")
         nested = tmp_path / "models" / "deep"
         nested.mkdir(parents=True)
         monkeypatch.chdir(nested)
         assert resolve_api_url(None) == "https://conf.example"
 
     def test_org_is_read_from_the_cloud_table(self, tmp_path, monkeypatch):
-        (tmp_path / "trilogy.toml").write_text(
-            '[cloud]\norg = "acme"\n', encoding="utf-8"
-        )
+        (tmp_path / "trilogy.toml").write_text('[cloud]\norg = "acme"\n', encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         assert cloud_mod._project_cloud_config().get("org") == "acme"
 
@@ -347,9 +337,7 @@ entrypoint = "b.preql"
 
     def test_keeps_everything_else_with_its_comments(self):
         out = job_config_text(self.TOML)
-        assert tomllib.loads(out) == {
-            k: v for k, v in tomllib.loads(self.TOML).items() if k != "cloud"
-        }
+        assert tomllib.loads(out) == {k: v for k, v in tomllib.loads(self.TOML).items() if k != "cloud"}
         assert "# Ordering content cannot express." in out
         assert out.startswith('[project]\nname = "p"\n')
 
@@ -484,9 +472,7 @@ class TestLoginLoopback:
         import urllib.request
 
         try:
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}{path}", timeout=5
-            ) as resp:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                 return resp.status
         except urllib.error.HTTPError as exc:
             return exc.code
@@ -542,9 +528,7 @@ def _complete_signin(monkeypatch, token: str = "tri_browser", opened: bool = Tru
     def fake_open(url: str) -> bool:
         redirect = parse_qs(urlparse(url).query)["redirect_to"][0]
         _, port, nonce = redirect.split(":", 2)
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/callback?token={token}&state={nonce}", timeout=5
-        ):
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/callback?token={token}&state={nonce}", timeout=5):
             pass
         return opened
 
@@ -556,9 +540,7 @@ class TestBrowserLogin:
         _complete_signin(monkeypatch)
         assert cloud_mod.browser_login("https://api.test") == "tri_browser"
 
-    def test_a_browser_that_will_not_open_still_accepts_a_manual_visit(
-        self, monkeypatch, capsys
-    ):
+    def test_a_browser_that_will_not_open_still_accepts_a_manual_visit(self, monkeypatch, capsys):
         _complete_signin(monkeypatch, opened=False)
         assert cloud_mod.browser_login("https://api.test") == "tri_browser"
         assert "visit the URL above manually" in capsys.readouterr().err
@@ -619,9 +601,7 @@ class TestHttpClient:
         """A server that predates compressed uploads reads gzip as bad JSON."""
         cloud_api.fail("POST", "/orgs/acme/jobs", 400, "expected value")
         with pytest.raises(CloudError, match="may not accept compressed uploads"):
-            CloudClient(cloud_api.url, "t").post(
-                "/orgs/acme/jobs", gzip.compress(b'{"name": "big"}')
-            )
+            CloudClient(cloud_api.url, "t").post("/orgs/acme/jobs", gzip.compress(b'{"name": "big"}'))
 
     def test_a_401_points_at_the_login_command(self, cloud_api):
         cloud_api.fail("GET", "/auth/me", 401, "token expired")
@@ -671,9 +651,7 @@ class TestHttpClient:
 
     def test_a_retry_honours_retry_after(self, cloud_api, monkeypatch):
         cloud_api.set_steps("GET", "/auth/me", [cloud_api.failure(429), {"email": "x"}])
-        monkeypatch.setattr(
-            cloud_mod, "_retry_after", lambda exc: 7.0 if exc.code == 429 else None
-        )
+        monkeypatch.setattr(cloud_mod, "_retry_after", lambda exc: 7.0 if exc.code == 429 else None)
         CloudClient(cloud_api.url, "t").get("/auth/me")
         assert cloud_api.pauses == [7.0]
 
@@ -693,18 +671,14 @@ class TestHttpClient:
         assert cloud_api.pauses == [2.0]
 
     def test_a_content_put_is_retried(self, cloud_api):
-        cloud_api.set_steps(
-            "PUT", "/orgs/acme/jobs/j1", [cloud_api.failure(504), {"id": "j1"}]
-        )
+        cloud_api.set_steps("PUT", "/orgs/acme/jobs/j1", [cloud_api.failure(504), {"id": "j1"}])
         CloudClient(cloud_api.url, "t").put("/orgs/acme/jobs/j1", {"name": "n"})
         assert len(cloud_api.requests_for("PUT", "/orgs/acme/jobs/j1")) == 2
 
     def test_a_create_is_never_retried(self, cloud_api):
         # A create whose answer was lost may have landed; a retry would make
         # a second job.
-        cloud_api.set_steps(
-            "POST", "/orgs/acme/jobs", [cloud_api.failure(502), {"id": "j"}]
-        )
+        cloud_api.set_steps("POST", "/orgs/acme/jobs", [cloud_api.failure(502), {"id": "j"}])
         with pytest.raises(CloudError, match="502"):
             CloudClient(cloud_api.url, "t").post("/orgs/acme/jobs", {"name": "n"})
         assert len(cloud_api.requests_for("POST", "/orgs/acme/jobs")) == 1
@@ -737,9 +711,7 @@ class TestHttpClient:
     def test_a_timeout_is_retried_then_names_the_knob(self, cloud_api):
         cloud_api.set("PUT", "/orgs/acme/jobs/j1", cloud_api.hang())
         with pytest.raises(CloudError) as caught:
-            CloudClient(cloud_api.url, "t", timeout=9).put(
-                "/orgs/acme/jobs/j1", {"name": "n"}
-            )
+            CloudClient(cloud_api.url, "t", timeout=9).put("/orgs/acme/jobs/j1", {"name": "n"})
         message = str(caught.value)
         assert "no answer within 9s after 4 attempts" in message
         assert "--request-timeout" in message
@@ -779,9 +751,7 @@ class TestHttpClient:
     def test_post_one_validates_the_response(self, cloud_api):
         cloud_api.set("POST", "/auth/tokens", {"id": "tok-2"})
         with pytest.raises(CloudError, match="unexpected response"):
-            CloudClient(cloud_api.url, "t").post_one(
-                "/auth/tokens", Job, {"name": "ci"}
-            )
+            CloudClient(cloud_api.url, "t").post_one("/auth/tokens", Job, {"name": "ci"})
 
 
 class TestCredentialFileEdgeCases:
@@ -800,9 +770,7 @@ class TestCredentialFileEdgeCases:
     def test_a_platform_without_posix_modes_still_stores(self, tmp_path, monkeypatch):
         path = tmp_path / "creds.json"
         monkeypatch.setattr(cloud_mod, "CREDENTIALS_PATH", path)
-        monkeypatch.setattr(
-            Path, "chmod", lambda *a, **k: (_ for _ in ()).throw(OSError("no modes"))
-        )
+        monkeypatch.setattr(Path, "chmod", lambda *a, **k: (_ for _ in ()).throw(OSError("no modes")))
         store_token("https://api.test", "tri_abc", None)
         assert stored_token("https://api.test") == "tri_abc"
 
@@ -825,14 +793,10 @@ class TestFormatters:
     def test_missing_timestamps_render_as_the_fallback(self):
         assert _ts(None) == "-"
         assert _ts(None, "never") == "never"
-        assert _ts(datetime(2026, 7, 28, 12, 0, tzinfo=UTC)).startswith(
-            "2026-07-28 12:00:00"
-        )
+        assert _ts(datetime(2026, 7, 28, 12, 0, tzinfo=UTC)).startswith("2026-07-28 12:00:00")
 
     def test_a_non_expiring_token_says_never(self):
-        row = TokenSummary(
-            id="tok-1", name="laptop", token_prefix="tri_abc", created_at=TS
-        )
+        row = TokenSummary(id="tok-1", name="laptop", token_prefix="tri_abc", created_at=TS)
         line = _fmt_token(row)
         assert "expires: never" in line and "last used: never" in line
 
@@ -882,9 +846,7 @@ class TestFormatters:
 
 
 class TestAuthCommands:
-    def test_login_stores_the_token_from_a_browser_signin(
-        self, cloud_api, run_cloud, monkeypatch
-    ):
+    def test_login_stores_the_token_from_a_browser_signin(self, cloud_api, run_cloud, monkeypatch):
         _complete_signin(monkeypatch, token="tri_from_browser")
         result = run_cloud("login")
         assert result.exit_code == 0
@@ -895,9 +857,7 @@ class TestAuthCommands:
         result = run_cloud("login", "--token", "tri_preissued")
         assert result.exit_code == 0
         assert stored_token(cloud_api.url) == "tri_preissued"
-        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == (
-            "Bearer tri_preissued"
-        )
+        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == ("Bearer tri_preissued")
 
     def test_a_group_level_token_is_used_for_login_too(self, cloud_api, run_cloud):
         assert run_cloud("--token", "tri_group", "login").exit_code == 0
@@ -999,9 +959,7 @@ class TestRunWait:
         assert result.exit_code == 0
 
     @pytest.mark.parametrize("status", ["up_to_date", "skipped", "blocked"])
-    def test_every_platform_terminal_status_ends_the_wait_without_a_timestamp(
-        self, logged_in, run_cloud, status
-    ):
+    def test_every_platform_terminal_status_ends_the_wait_without_a_timestamp(self, logged_in, run_cloud, status):
         logged_in.set(
             "GET",
             self.ROUTE,
@@ -1018,9 +976,7 @@ class TestRunWait:
         assert result.exit_code == (0 if status == "up_to_date" else 1)
         assert status in result.output
 
-    def test_a_terminal_status_without_a_timestamp_still_ends_the_wait(
-        self, logged_in, run_cloud
-    ):
+    def test_a_terminal_status_without_a_timestamp_still_ends_the_wait(self, logged_in, run_cloud):
         logged_in.set(
             "GET",
             self.ROUTE,
@@ -1039,9 +995,7 @@ class TestRunWait:
 
     def test_a_timeout_names_the_status_it_was_stuck_in(self, logged_in, run_cloud):
         self._progress(logged_in, "queued")
-        result = run_cloud(
-            "runs", "wait", "run-1", "--timeout", "0", "--poll-seconds", "0"
-        )
+        result = run_cloud("runs", "wait", "run-1", "--timeout", "0", "--poll-seconds", "0")
         assert result.exit_code != 0
         assert "queued" in result.output and "still going" in result.output
 
@@ -1095,9 +1049,7 @@ class TestRunWait:
         logged_in.set("GET", self.ROUTE, payload)
         quiet = run_cloud("runs", "wait", "run-1", "--poll-seconds", "0").output
         assert "1 row(s)." not in quiet
-        loud = run_cloud(
-            "runs", "wait", "run-1", "--poll-seconds", "0", "--logs"
-        ).output
+        loud = run_cloud("runs", "wait", "run-1", "--poll-seconds", "0", "--logs").output
         assert "1 row(s)." in loud
 
     def test_the_finished_run_is_a_json_event(self, logged_in, run_cloud, json_mode):
@@ -1136,15 +1088,10 @@ class TestRunCancel:
     def test_each_run_is_cancelled_once(self, logged_in, run_cloud):
         logged_in.set("POST", self.ROUTE, self._cancelled())
         assert run_cloud("runs", "cancel", "run-1", "run-2", "run-1").exit_code == 0
-        assert (
-            len(logged_in.requests_for("POST", "/orgs/acme/jobs/runs/run-1/cancel"))
-            == 1
-        )
+        assert len(logged_in.requests_for("POST", "/orgs/acme/jobs/runs/run-1/cancel")) == 1
         assert logged_in.requests_for("POST", "/orgs/acme/jobs/runs/run-2/cancel")
 
-    def test_unknown_and_finished_runs_are_answers_not_crashes(
-        self, logged_in, run_cloud
-    ):
+    def test_unknown_and_finished_runs_are_answers_not_crashes(self, logged_in, run_cloud):
         logged_in.fail("POST", "/orgs/acme/jobs/runs/run-gone/cancel", 404)
         logged_in.fail("POST", "/orgs/acme/jobs/runs/run-done/cancel", 409)
         logged_in.set(
@@ -1187,59 +1134,41 @@ class TestRunCancel:
 
     def test_a_wait_timeout_points_at_cancel(self, logged_in, run_cloud):
         TestRunWait()._progress(logged_in, "running")
-        result = run_cloud(
-            "runs", "wait", "run-1", "--timeout", "0", "--poll-seconds", "0"
-        )
+        result = run_cloud("runs", "wait", "run-1", "--timeout", "0", "--poll-seconds", "0")
         assert "trilogy cloud runs cancel run-1" in result.output
 
 
 class TestTokenEnvVarEndToEnd:
-    def test_a_ci_runner_authenticates_with_no_credentials_file(
-        self, cloud_api, run_cloud, monkeypatch
-    ):
+    def test_a_ci_runner_authenticates_with_no_credentials_file(self, cloud_api, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_ci")
         assert not cloud_mod.CREDENTIALS_PATH.exists()
         result = run_cloud("whoami")
         assert result.exit_code == 0
-        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == (
-            "Bearer tri_ci"
-        )
+        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == ("Bearer tri_ci")
 
     def test_the_flag_still_beats_the_env_var(self, cloud_api, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_ci")
         assert run_cloud("--token", "tri_flag", "whoami").exit_code == 0
-        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == (
-            "Bearer tri_flag"
-        )
+        assert cloud_api.call_for("GET", "/auth/me").headers["authorization"] == ("Bearer tri_flag")
 
-    def test_the_env_var_beats_stored_credentials(
-        self, logged_in, run_cloud, monkeypatch
-    ):
+    def test_the_env_var_beats_stored_credentials(self, logged_in, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_ci")
         assert run_cloud("whoami").exit_code == 0
-        assert logged_in.call_for("GET", "/auth/me").headers["authorization"] == (
-            "Bearer tri_ci"
-        )
+        assert logged_in.call_for("GET", "/auth/me").headers["authorization"] == ("Bearer tri_ci")
 
-    def test_login_warns_that_the_env_var_shadows_what_it_stored(
-        self, cloud_api, run_cloud, monkeypatch
-    ):
+    def test_login_warns_that_the_env_var_shadows_what_it_stored(self, cloud_api, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_ci")
         result = run_cloud("login", "--token", "tri_mine")
         assert result.exit_code == 0
         assert stored_token(cloud_api.url) == "tri_mine"
         assert "takes precedence" in result.output
 
-    def test_login_with_the_same_token_does_not_warn(
-        self, cloud_api, run_cloud, monkeypatch
-    ):
+    def test_login_with_the_same_token_does_not_warn(self, cloud_api, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_same")
         result = run_cloud("login", "--token", "tri_same")
         assert "takes precedence" not in result.output
 
-    def test_logout_warns_that_the_env_var_still_authenticates(
-        self, logged_in, run_cloud, monkeypatch
-    ):
+    def test_logout_warns_that_the_env_var_still_authenticates(self, logged_in, run_cloud, monkeypatch):
         monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_ci")
         result = run_cloud("logout")
         assert "Logged out" in result.output
@@ -1304,9 +1233,7 @@ class TestDeployTokenCommands:
 
         def fake(directory: Path) -> SourceOrigin:
             asked.append(directory)
-            return SourceOrigin(
-                kind="git", location="github.com/acme/models", subpath=subpath
-            )
+            return SourceOrigin(kind="git", location="github.com/acme/models", subpath=subpath)
 
         monkeypatch.setattr(cloud_mod, "resolve_origin", fake)
         return asked
@@ -1339,9 +1266,7 @@ class TestDeployTokenCommands:
         assert self._body(logged_in)["capabilities"] == ["jobs:read", "jobs:run"]
 
     def test_explicit_verbs_union_with_a_preset(self, logged_in, run_cloud):
-        run_cloud(
-            "tokens", "create-deploy", "ci", "--preset", "sync", "-c", "jobs:admin"
-        )
+        run_cloud("tokens", "create-deploy", "ci", "--preset", "sync", "-c", "jobs:admin")
         assert self._body(logged_in)["capabilities"] == [
             "jobs:read",
             "jobs:write",
@@ -1360,9 +1285,7 @@ class TestDeployTokenCommands:
 
     # -- source pinning ------------------------------------------------
 
-    def test_a_bare_source_pins_to_this_checkout(
-        self, logged_in, run_cloud, monkeypatch
-    ):
+    def test_a_bare_source_pins_to_this_checkout(self, logged_in, run_cloud, monkeypatch):
         """The same key `sync` records on what it deploys from this directory,
         so the token reaches exactly that."""
         asked = self._pin_checkout(monkeypatch)
@@ -1371,29 +1294,21 @@ class TestDeployTokenCommands:
         assert self._body(logged_in)["source_key"] == "github.com/acme/models#etl"
         assert asked == [Path.cwd().resolve()]
 
-    def test_a_dot_source_is_the_bare_source_spelled_out(
-        self, logged_in, run_cloud, monkeypatch
-    ):
+    def test_a_dot_source_is_the_bare_source_spelled_out(self, logged_in, run_cloud, monkeypatch):
         """Needed because a bare `--source` ahead of NAME would swallow the
         name as its value."""
         self._pin_checkout(monkeypatch, subpath=".")
         run_cloud("tokens", "create-deploy", "--source", ".", "ci")
         assert self._body(logged_in)["source_key"] == "github.com/acme/models#."
 
-    def test_an_explicit_source_is_sent_verbatim(
-        self, logged_in, run_cloud, monkeypatch
-    ):
+    def test_an_explicit_source_is_sent_verbatim(self, logged_in, run_cloud, monkeypatch):
         """A repository alone is a prefix the server matches every directory
         of it against; the checkout is not consulted."""
-        monkeypatch.setattr(
-            cloud_mod, "resolve_origin", lambda d: pytest.fail("consulted git")
-        )
+        monkeypatch.setattr(cloud_mod, "resolve_origin", lambda d: pytest.fail("consulted git"))
         run_cloud("tokens", "create-deploy", "ci", "--source", "github.com/acme/models")
         assert self._body(logged_in)["source_key"] == "github.com/acme/models"
 
-    def test_a_checkout_outside_git_warns_and_pins_to_its_path_key(
-        self, logged_in, run_cloud
-    ):
+    def test_a_checkout_outside_git_warns_and_pins_to_its_path_key(self, logged_in, run_cloud):
         """tmp_path is not a repository. The token still pins — to a key only
         this checkout produces — and says so, since a CI runner elsewhere
         will never derive it."""
@@ -1408,9 +1323,7 @@ class TestDeployTokenCommands:
 
     # -- bind workspaces -----------------------------------------------
 
-    def test_bind_workspaces_resolve_by_name_in_the_order_given(
-        self, logged_in, run_cloud
-    ):
+    def test_bind_workspaces_resolve_by_name_in_the_order_given(self, logged_in, run_cloud):
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/workspaces",
@@ -1437,9 +1350,7 @@ class TestDeployTokenCommands:
         assert "space" in result.output, "the known names are listed"
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/tokens")
 
-    def test_no_bind_list_sends_no_field_and_reads_no_workspaces(
-        self, logged_in, run_cloud
-    ):
+    def test_no_bind_list_sends_no_field_and_reads_no_workspaces(self, logged_in, run_cloud):
         run_cloud("tokens", "create-deploy", "ci")
         assert "bind_workspace_ids" not in self._body(logged_in)
         assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/workspaces")
@@ -1457,9 +1368,7 @@ class TestDeployTokenCommands:
         assert body["no_expiry"] is True and "expires_in_days" not in body
 
     def test_an_expiry_and_no_expiry_contradict(self, logged_in, run_cloud):
-        result = run_cloud(
-            "tokens", "create-deploy", "ci", "--expires-in-days", "30", "--no-expiry"
-        )
+        result = run_cloud("tokens", "create-deploy", "ci", "--expires-in-days", "30", "--no-expiry")
         assert result.exit_code != 0
         assert "contradict" in result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/tokens")
@@ -1509,9 +1418,7 @@ class TestDeployTokenCommands:
         assert logged_in.call_for("POST", "/orgs/other/tokens")
 
     def test_it_prints_the_value_once_with_its_scope(self, logged_in, run_cloud):
-        output = run_cloud(
-            "tokens", "create-deploy", "ci", "--bind-workspace", "space"
-        ).output
+        output = run_cloud("tokens", "create-deploy", "ci", "--bind-workspace", "space").output
         assert "tri_deploy_value" in output
         assert "jobs:write" in output
         assert "github.com/acme/models#etl" in output
@@ -1539,9 +1446,7 @@ class TestBootstrap:
         """One deployable single-job project under ROOT/etl."""
         directory = tmp_path / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "run"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return tmp_path
 
@@ -1600,9 +1505,7 @@ class TestBootstrap:
 
     # -- the sync half ---------------------------------------------------
 
-    def test_it_syncs_root_to_production_then_mints(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_it_syncs_root_to_production_then_mints(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """Production, spelled the way `sync --production` spells it (the
         empty explicit environment), against the ROOT given — not the working
         directory, which is where the command was typed."""
@@ -1623,9 +1526,7 @@ class TestBootstrap:
         assert "Synced 1 project(s) to production" in result.output
         assert self._token_body(logged_in)["name"] == "ci-deploy (acme/models)"
 
-    def test_the_real_sync_deploys_and_the_token_follows(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_real_sync_deploys_and_the_token_follows(self, logged_in, run_cloud, tmp_path):
         """End to end through the real sync: the job is created with its
         source recorded, and the token is pinned to that same source. Outside
         git, so `--allow-local`, and ROOT is the project directory itself: a
@@ -1644,9 +1545,7 @@ class TestBootstrap:
         assert job["source_key"].startswith(token["source_key"])
         assert "outside the token's source prefix" not in result.output
 
-    def test_a_project_outside_the_prefix_is_named(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_project_outside_the_prefix_is_named(self, logged_in, run_cloud, tmp_path):
         """The same sync from one directory up: ROOT's path key is not a
         prefix of the project's, so the token would reach nothing — which is
         said, while `tokens create-deploy --source KEY` can still fix it."""
@@ -1654,16 +1553,12 @@ class TestBootstrap:
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         result = run_cloud("bootstrap", str(root), "--allow-local")
         assert result.exit_code == 0, result.output
-        assert "1 synced project(s) sit outside the token's source prefix" in (
-            result.output
-        )
+        assert "1 synced project(s) sit outside the token's source prefix" in (result.output)
         assert "etl" in result.output
 
     def test_no_sync_skips_the_sync(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
-        monkeypatch.setattr(
-            cloud_mod, "_sync_tree", lambda *a, **k: pytest.fail("synced")
-        )
+        monkeypatch.setattr(cloud_mod, "_sync_tree", lambda *a, **k: pytest.fail("synced"))
         result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--no-sync")
         assert result.exit_code == 0, result.output
         assert "Synced" not in result.output
@@ -1671,9 +1566,7 @@ class TestBootstrap:
 
     # -- the token half --------------------------------------------------
 
-    def test_the_token_is_pinned_to_the_checkout_with_the_sync_preset(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_the_token_is_pinned_to_the_checkout_with_the_sync_preset(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         run_cloud("bootstrap", str(self._repo(tmp_path)))
@@ -1683,9 +1576,7 @@ class TestBootstrap:
             "source_key": "github.com/acme/models#etl",
         }
 
-    def test_a_repository_root_pins_to_the_whole_repository(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_a_repository_root_pins_to_the_whole_repository(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """`#.` is the root directory's own key, not a prefix of the `#etl`
         keys the projects under it carry — so a bootstrap from the root pins
         to the location, which prefixes every directory of it."""
@@ -1694,9 +1585,7 @@ class TestBootstrap:
         run_cloud("bootstrap", str(self._repo(tmp_path)))
         assert self._token_body(logged_in)["source_key"] == "github.com/acme/models"
 
-    def test_prune_adds_jobs_delete_and_prunes_the_sync(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_prune_adds_jobs_delete_and_prunes_the_sync(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         calls = self._stub_sync(monkeypatch)
         result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--prune")
@@ -1705,9 +1594,7 @@ class TestBootstrap:
         assert "jobs:delete" in self._token_body(logged_in)["capabilities"]
         assert "sync etl --prune" in result.output
 
-    def test_bind_names_resolve_and_the_rest_passes_through(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_bind_names_resolve_and_the_rest_passes_through(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         result = run_cloud(
@@ -1729,22 +1616,16 @@ class TestBootstrap:
             "expires_in_days": 365,
         }
 
-    def test_an_unknown_bind_name_stops_before_anything_is_synced(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_an_unknown_bind_name_stops_before_anything_is_synced(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         calls = self._stub_sync(monkeypatch)
-        result = run_cloud(
-            "bootstrap", str(self._repo(tmp_path)), "--bind-workspace", "nope"
-        )
+        result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--bind-workspace", "nope")
         assert result.exit_code != 0
         assert "No workspace named 'nope'" in result.output
         assert calls == []
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/tokens")
 
-    def test_a_local_key_is_refused_without_allow_local(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_a_local_key_is_refused_without_allow_local(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """tmp_path is not a repository. A CI token pinned to this machine's
         path reaches nothing a runner syncs, so nothing is synced or minted."""
         calls = self._stub_sync(monkeypatch)
@@ -1755,9 +1636,7 @@ class TestBootstrap:
         assert calls == []
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/tokens")
 
-    def test_the_token_value_is_printed_once_after_the_sync_summary(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_the_token_value_is_printed_once_after_the_sync_summary(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         output = run_cloud("bootstrap", str(self._repo(tmp_path))).output
@@ -1770,9 +1649,7 @@ class TestBootstrap:
 
     # -- dry run ---------------------------------------------------------
 
-    def test_a_dry_run_syncs_dry_and_mints_nothing(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_a_dry_run_syncs_dry_and_mints_nothing(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch)
         calls = self._stub_sync(monkeypatch)
         workflow = tmp_path / "wf.yml"
@@ -1793,23 +1670,16 @@ class TestBootstrap:
 
     # -- the workflow ----------------------------------------------------
 
-    def test_the_printed_step_runs_the_same_sync_under_the_token(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_the_printed_step_runs_the_same_sync_under_the_token(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """`--org` and `--api` before the subcommand, where the group parses
         them; the token from the secret, never argv."""
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         output = run_cloud("bootstrap", str(self._repo(tmp_path))).output
-        assert (
-            f"run: trilogy cloud --org {logged_in.org} --api {logged_in.url} sync etl"
-            in output
-        )
+        assert f"run: trilogy cloud --org {logged_in.org} --api {logged_in.url} sync etl" in output
         assert "TRILOGY_CLOUD_TOKEN: ${{ secrets.TRILOGY_CLOUD_TOKEN }}" in output
 
-    def test_write_workflow_writes_a_complete_workflow(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_write_workflow_writes_a_complete_workflow(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch, branch="feature/x")
         self._stub_sync(monkeypatch)
         result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--write-workflow")
@@ -1821,15 +1691,10 @@ class TestBootstrap:
         assert '    paths:\n      - "etl/**"\n' in text, "filtered to the subtree"
         assert "uses: actions/checkout@v4" in text
         assert "TRILOGY_CLOUD_TOKEN: ${{ secrets.TRILOGY_CLOUD_TOKEN }}" in text
-        assert (
-            f"run: trilogy cloud --org {logged_in.org} --api {logged_in.url} sync etl"
-            in text
-        )
+        assert f"run: trilogy cloud --org {logged_in.org} --api {logged_in.url} sync etl" in text
         assert f"Wrote {cloud_mod.DEFAULT_WORKFLOW_PATH}" in result.output
 
-    def test_a_repository_root_workflow_has_no_path_filter(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_a_repository_root_workflow_has_no_path_filter(self, logged_in, run_cloud, tmp_path, monkeypatch):
         self._git(monkeypatch, subpath=".")
         self._stub_sync(monkeypatch)
         run_cloud("bootstrap", str(self._repo(tmp_path)), "--write-workflow")
@@ -1837,18 +1702,14 @@ class TestBootstrap:
         assert "paths:" not in text
         assert "sync . " in text or text.rstrip().endswith("sync .")
 
-    def test_write_workflow_refuses_to_clobber_unless_forced(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_write_workflow_refuses_to_clobber_unless_forced(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """Refused before the sync and the mint, so a bootstrap that stops
         here has changed nothing and can simply be re-run."""
         self._git(monkeypatch)
         calls = self._stub_sync(monkeypatch)
         path = tmp_path / "ci.yml"
         path.write_text("hands off\n", encoding="utf-8")
-        result = run_cloud(
-            "bootstrap", str(self._repo(tmp_path)), "--write-workflow", str(path)
-        )
+        result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--write-workflow", str(path))
         assert result.exit_code != 0
         assert "--force" in result.output
         assert path.read_text(encoding="utf-8") == "hands off\n"
@@ -1867,9 +1728,7 @@ class TestBootstrap:
 
     # -- json ------------------------------------------------------------
 
-    def test_it_emits_one_bootstrap_event(
-        self, logged_in, run_cloud, tmp_path, monkeypatch, json_mode
-    ):
+    def test_it_emits_one_bootstrap_event(self, logged_in, run_cloud, tmp_path, monkeypatch, json_mode):
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         result = run_cloud("bootstrap", str(self._repo(tmp_path)))
@@ -1884,15 +1743,11 @@ class TestBootstrap:
         assert "sync etl" in event["workflow_step"]
         assert "workflow_path" not in event, "None-valued fields are dropped"
 
-    def test_a_dry_run_event_carries_no_token(
-        self, logged_in, run_cloud, tmp_path, monkeypatch, json_mode
-    ):
+    def test_a_dry_run_event_carries_no_token(self, logged_in, run_cloud, tmp_path, monkeypatch, json_mode):
         self._git(monkeypatch)
         self._stub_sync(monkeypatch)
         result = run_cloud("bootstrap", str(self._repo(tmp_path)), "--dry-run")
-        event = next(
-            e for e in _json_stream(result.output) if e["event"] == "bootstrap"
-        )
+        event = next(e for e in _json_stream(result.output) if e["event"] == "bootstrap")
         assert event["dry_run"] is True and "token" not in event
         assert event["token_name"] == "ci-deploy (acme/models)"
         assert event["capabilities"] == self.SYNC
@@ -1949,9 +1804,7 @@ class TestJobCommands:
         source = tmp_path / "project"
         (source / "nested").mkdir(parents=True)
         (source / "trilogy.toml").write_text("[trilogy]\n", encoding="utf-8")
-        (source / "model.preql").write_text(
-            "datasource x (id:id) address gs://old/x;", encoding="utf-8"
-        )
+        (source / "model.preql").write_text("datasource x (id:id) address gs://old/x;", encoding="utf-8")
         (source / "nested" / "helper.py").write_text("URL = 'gs://old/y'", "utf-8")
         return source
 
@@ -1962,15 +1815,11 @@ class TestJobCommands:
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         assert "No jobs in org 'acme'." in run_cloud("jobs", "list").output
 
-    def test_list_emits_a_json_event_tagged_with_the_org(
-        self, logged_in, run_cloud, json_mode
-    ):
+    def test_list_emits_a_json_event_tagged_with_the_org(self, logged_in, run_cloud, json_mode):
         payload = json.loads(run_cloud("jobs", "list").output)
         assert payload["event"] == "jobs" and payload["org"] == "acme"
 
-    def test_push_bundles_the_directory_and_sends_what_it_measured(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_bundles_the_directory_and_sends_what_it_measured(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         result = run_cloud("jobs", "push", "--source", str(source), "--name", "fresh")
         assert result.exit_code == 0, result.output
@@ -1981,9 +1830,7 @@ class TestJobCommands:
         assert call.body["config"] == "[trilogy]\n"
         assert "Created job 'fresh'" in result.output
 
-    def test_push_forwards_the_optional_job_settings(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_forwards_the_optional_job_settings(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         run_cloud(
             "jobs",
@@ -2057,9 +1904,7 @@ class TestJobCommands:
         body = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert "labels" not in body
 
-    def test_push_applies_rewrites_to_contents_and_the_config(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_applies_rewrites_to_contents_and_the_config(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         (source / "trilogy.toml").write_text("root = 'gs://old'\n", encoding="utf-8")
         result = run_cloud(
@@ -2077,9 +1922,7 @@ class TestJobCommands:
         assert all("gs://new" in f["content"] for f in body["files"])
         assert "Applied rewrites to 2 file(s)" in result.output
 
-    def test_a_rewrite_glob_narrows_which_files_are_touched(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_rewrite_glob_narrows_which_files_are_touched(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         run_cloud(
             "jobs",
@@ -2093,10 +1936,7 @@ class TestJobCommands:
             "--rewrite-glob",
             "*.preql",
         )
-        files = {
-            f["name"]: f["content"]
-            for f in logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")["files"]
-        }
+        files = {f["name"]: f["content"] for f in logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")["files"]}
         assert "gs://new" in files["model.preql"]
         assert "gs://old" in files["nested/helper.py"]
 
@@ -2130,9 +1970,7 @@ class TestJobCommands:
         body = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert [f["name"] for f in body["files"]] == ["model.preql"]
 
-    def test_push_accepts_a_config_outside_the_source(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_accepts_a_config_outside_the_source(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         (source / "trilogy.toml").unlink()
         external = tmp_path / "other.toml"
@@ -2158,9 +1996,7 @@ class TestJobCommands:
         assert result.exit_code != 0
         assert "pass --config" in result.output
 
-    def test_push_with_no_matching_files_is_refused(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_with_no_matching_files_is_refused(self, logged_in, run_cloud, tmp_path):
         source = tmp_path / "docs_only"
         source.mkdir()
         (source / "README.md").write_text("nothing to bundle", encoding="utf-8")
@@ -2179,9 +2015,7 @@ class TestJobCommands:
         assert result.exit_code != 0
         assert "No files matched" in result.output
 
-    def test_push_updates_an_existing_job_in_place(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_updates_an_existing_job_in_place(self, logged_in, run_cloud, tmp_path):
         """The whole point of the upsert: a POST here would mint a second
         'nightly' and leave every schedule bound to the first."""
         source = self._project(tmp_path)
@@ -2189,15 +2023,10 @@ class TestJobCommands:
         assert result.exit_code == 0, result.output
         put = logged_in.call_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
         assert put.body["config"] == "[trilogy]\n"
-        assert not any(
-            c.method == "POST" and c.path == f"/orgs/{logged_in.org}/jobs"
-            for c in logged_in.calls
-        )
+        assert not any(c.method == "POST" and c.path == f"/orgs/{logged_in.org}/jobs" for c in logged_in.calls)
         assert "Updated job 'nightly'" in result.output
 
-    def test_push_keeps_settings_it_was_not_told_to_change(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_keeps_settings_it_was_not_told_to_change(self, logged_in, run_cloud, tmp_path):
         """PUT clears what it omits, so a push that only ships an edited file
         must carry the job's operation, timeouts and secrets back with it."""
         source = self._project(tmp_path)
@@ -2219,9 +2048,7 @@ class TestJobCommands:
         assert body["parameters"] == {"site": "example"}
         assert body["vm_class"] == "shared"
 
-    def test_push_flags_override_what_the_job_holds(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_flags_override_what_the_job_holds(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         configured = {
             **logged_in.routes[("GET", f"/orgs/{logged_in.org}/jobs")][0],
@@ -2244,18 +2071,14 @@ class TestJobCommands:
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
         assert body["operation"] == "run" and body["timeout_seconds"] == 60
 
-    def test_a_new_job_gets_the_platform_default_operation(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_new_job_gets_the_platform_default_operation(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         run_cloud("jobs", "push", "--source", str(source), "--name", "fresh")
         body = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert body["operation"] == "run"
         assert "timeout_seconds" not in body and "secret_env" not in body
 
-    def test_push_reports_matching_content_as_a_no_op(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_reports_matching_content_as_a_no_op(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         # A PUT whose content matched mints nothing, so the job comes back on
         # the version it already held.
@@ -2264,9 +2087,7 @@ class TestJobCommands:
         result = run_cloud("jobs", "push", "--source", str(source), "--name", "nightly")
         assert "already matches this content" in result.output
 
-    def test_push_refuses_to_guess_between_duplicate_names(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_refuses_to_guess_between_duplicate_names(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         listed = logged_in.routes[("GET", f"/orgs/{logged_in.org}/jobs")]
         logged_in.set(
@@ -2281,30 +2102,20 @@ class TestJobCommands:
 
     def test_push_create_forces_a_second_job(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "nightly", "--create"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "nightly", "--create")
         assert result.exit_code == 0, result.output
         assert logged_in.call_for("POST", f"/orgs/{logged_in.org}/jobs")
 
-    def test_push_create_still_warns_that_the_name_is_taken(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_create_still_warns_that_the_name_is_taken(self, logged_in, run_cloud, tmp_path):
         """Creating the duplicate is the point of the flag; that the org's
         schedules keep naming the *other* job is the part worth saying."""
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "nightly", "--create"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "nightly", "--create")
         assert "already named 'nightly'" in result.output
 
-    def test_push_create_is_silent_for_an_unused_name(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_create_is_silent_for_an_unused_name(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "fresh", "--create"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "fresh", "--create")
         assert "already named" not in result.output
 
     def test_push_carries_a_source_fingerprint(self, logged_in, run_cloud, tmp_path):
@@ -2323,9 +2134,7 @@ class TestJobCommands:
         assert fingerprint["origin"].startswith("local:project-")
         assert str(source) not in json.dumps(sent)
 
-    def test_the_fingerprint_follows_rewrites_not_the_files_on_disk(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_fingerprint_follows_rewrites_not_the_files_on_disk(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         plain = run_cloud("jobs", "push", "--source", str(source), "--name", "fresh")
         before = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
@@ -2341,14 +2150,9 @@ class TestJobCommands:
         )
         after = logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert plain.exit_code == 0 and rewritten.exit_code == 0
-        assert (
-            before["source_fingerprint"]["content"]
-            != after["source_fingerprint"]["content"]
-        )
+        assert before["source_fingerprint"]["content"] != after["source_fingerprint"]["content"]
 
-    def test_push_with_a_cron_also_creates_a_schedule(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_with_a_cron_also_creates_a_schedule(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         result = run_cloud(
             "jobs",
@@ -2368,48 +2172,30 @@ class TestJobCommands:
         }
         assert "Scheduled 'nightly-schedule'" in result.output
 
-    def test_push_dry_run_sends_nothing_but_still_size_checks(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_dry_run_sends_nothing_but_still_size_checks(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "fresh", "--dry-run"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "fresh", "--dry-run")
         assert result.exit_code == 0, result.output
         assert "Bundled 2 files" in result.output
         assert "would create job 'fresh'" in result.output
-        assert not any(
-            c.method in ("POST", "PUT") and "/jobs" in c.path for c in logged_in.calls
-        )
+        assert not any(c.method in ("POST", "PUT") and "/jobs" in c.path for c in logged_in.calls)
 
-    def test_push_dry_run_emits_a_json_event_not_a_success_line(
-        self, logged_in, run_cloud, tmp_path, json_mode
-    ):
+    def test_push_dry_run_emits_a_json_event_not_a_success_line(self, logged_in, run_cloud, tmp_path, json_mode):
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "fresh", "--dry-run"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "fresh", "--dry-run")
         assert result.exit_code == 0, result.output
-        payload = next(
-            e for e in parse_events(result.output) if e["event"] == "job_dry_run"
-        )
+        payload = next(e for e in parse_events(result.output) if e["event"] == "job_dry_run")
         assert payload["action"] == "create"
         assert payload["files"] == 2
         assert payload["dry_run"] is True
 
-    def test_push_dry_run_reports_an_update_for_an_existing_name(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_dry_run_reports_an_update_for_an_existing_name(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
-        result = run_cloud(
-            "jobs", "push", "--source", str(source), "--name", "nightly", "-n"
-        )
+        result = run_cloud("jobs", "push", "--source", str(source), "--name", "nightly", "-n")
         assert result.exit_code == 0, result.output
         assert "would update job 'nightly'" in result.output
 
-    def test_push_dry_run_does_not_create_the_cron_schedule(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_dry_run_does_not_create_the_cron_schedule(self, logged_in, run_cloud, tmp_path):
         source = self._project(tmp_path)
         result = run_cloud(
             "jobs",
@@ -2455,9 +2241,7 @@ class TestJobCommands:
         output = run_cloud("jobs", "versions", "nightly").output
         assert "github.com/acme/models" in output
 
-    def test_versions_says_so_when_a_job_predates_versioning(
-        self, logged_in, run_cloud
-    ):
+    def test_versions_says_so_when_a_job_predates_versioning(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs/*/versions", [])
         assert "predates versioning" in run_cloud("jobs", "versions", "nightly").output
 
@@ -2484,10 +2268,7 @@ class TestJobCommands:
         logged_in.set("GET", f"/orgs/{logged_in.org}/schedules", [])
         result = run_cloud("jobs", "delete", "nightly", "job-1", "publish", "--yes")
         assert result.exit_code == 0, result.output
-        assert (
-            len(logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-1"))
-            == 1
-        )
+        assert len(logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-1")) == 1
         assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-2")
 
     def test_delete_of_an_ambiguous_name_names_the_ids(self, logged_in, run_cloud):
@@ -2502,9 +2283,7 @@ class TestJobCommands:
         assert "job-1" in result.output and "job-2" in result.output
         assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-1")
 
-    def test_delete_removes_a_schedule_left_bound_to_nothing(
-        self, logged_in, run_cloud
-    ):
+    def test_delete_removes_a_schedule_left_bound_to_nothing(self, logged_in, run_cloud):
         logged_in.set("DELETE", f"/orgs/{logged_in.org}/jobs/*", {})
         logged_in.set(
             "GET",
@@ -2513,27 +2292,17 @@ class TestJobCommands:
         )
         result = run_cloud("jobs", "delete", "nightly", "--yes")
         assert result.exit_code == 0, result.output
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
-    def test_delete_leaves_a_schedule_that_still_binds_a_live_job(
-        self, logged_in, run_cloud
-    ):
+    def test_delete_leaves_a_schedule_that_still_binds_a_live_job(self, logged_in, run_cloud):
         logged_in.set("DELETE", f"/orgs/{logged_in.org}/jobs/*", {})
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
-            [
-                _schedule_payload(
-                    "nightly-schedule", "0 3 * * *", job_ids=["job-1", "job-2"]
-                )
-            ],
+            [_schedule_payload("nightly-schedule", "0 3 * * *", job_ids=["job-1", "job-2"])],
         )
         assert run_cloud("jobs", "delete", "nightly", "--yes").exit_code == 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
     def test_run_triggers_by_name(self, logged_in, run_cloud):
         result = run_cloud("jobs", "run", "nightly")
@@ -2573,9 +2342,7 @@ class TestJobCommands:
 
     def test_run_sends_no_body_without_force(self, logged_in, run_cloud):
         run_cloud("jobs", "run", "nightly")
-        assert (
-            logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") is None
-        )
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") is None
 
     def test_run_forces_named_datasources(self, logged_in, run_cloud):
         result = run_cloud(
@@ -2588,9 +2355,7 @@ class TestJobCommands:
             "height_fit_sample",
         )
         assert result.exit_code == 0
-        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
-            "force": ["age_class_fits", "age_genus_fits", "height_fit_sample"]
-        }
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {"force": ["age_class_fits", "age_genus_fits", "height_fit_sample"]}
 
     def test_run_skips_validation_on_named_datasources(self, logged_in, run_cloud):
         result = run_cloud(
@@ -2621,20 +2386,14 @@ class TestJobCommands:
             "include-imports",
         )
         assert result.exit_code == 0
-        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
-            "flags": {"skip-validation": ["a", "b"], "include-imports": []}
-        }
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {"flags": {"skip-validation": ["a", "b"], "include-imports": []}}
 
     def test_run_refuses_a_flag_with_no_name(self, logged_in, run_cloud):
         result = run_cloud("jobs", "run", "nightly", "--flag", "=x")
         assert result.exit_code != 0
-        assert not logged_in.requests_for(
-            "POST", f"/orgs/{logged_in.org}/jobs/job-1/run"
-        )
+        assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run")
 
-    def test_run_rejects_an_unknown_job_before_calling_the_api(
-        self, logged_in, run_cloud
-    ):
+    def test_run_rejects_an_unknown_job_before_calling_the_api(self, logged_in, run_cloud):
         result = run_cloud("jobs", "run", "missing")
         assert result.exit_code != 0
         assert "No job named 'missing'" in result.output
@@ -2683,9 +2442,7 @@ class TestRunCommands:
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs/runs", [])
         assert "No runs in org 'acme'." in run_cloud("runs", "list").output
 
-    def test_an_empty_filtered_list_says_what_it_filtered_on(
-        self, logged_in, run_cloud
-    ):
+    def test_an_empty_filtered_list_says_what_it_filtered_on(self, logged_in, run_cloud):
         """'no runs at all' and 'none that match' are different answers, and
         only one of them should worry anyone."""
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs/runs", [])
@@ -2750,28 +2507,20 @@ class TestRunLogs:
     def test_the_signed_download_carries_no_bearer_token(self, logged_in, run_cloud):
         _grant_artifact(logged_in, "stderr", b"boom")
         run_cloud("runs", "logs", "run-1")
-        grant = logged_in.call_for(
-            "GET", f"/orgs/{logged_in.org}/jobs/runs/run-1/artifacts/stderr"
-        )
+        grant = logged_in.call_for("GET", f"/orgs/{logged_in.org}/jobs/runs/run-1/artifacts/stderr")
         assert grant.headers["authorization"] == "Bearer tri_stored"
-        assert (
-            "authorization" not in logged_in.call_for("GET", "/signed/stderr").headers
-        )
+        assert "authorization" not in logged_in.call_for("GET", "/signed/stderr").headers
 
     def test_stream_and_attempt_are_forwarded(self, logged_in, run_cloud):
         _grant_artifact(logged_in, "exec_log", b"{}\n")
         run_cloud("runs", "logs", "run-1", "--stream", "exec_log", "--attempt", "2")
-        call = logged_in.call_for(
-            "GET", f"/orgs/{logged_in.org}/jobs/runs/run-1/artifacts/exec_log"
-        )
+        call = logged_in.call_for("GET", f"/orgs/{logged_in.org}/jobs/runs/run-1/artifacts/exec_log")
         assert call.query == {"attempt": ["2"]}
 
     def test_output_writes_the_file(self, logged_in, run_cloud, tmp_path):
         _grant_artifact(logged_in, "stdout", b"\xffbinary-safe")
         target = tmp_path / "out.log"
-        result = run_cloud(
-            "runs", "logs", "run-1", "--stream", "stdout", "-o", str(target)
-        )
+        result = run_cloud("runs", "logs", "run-1", "--stream", "stdout", "-o", str(target))
         assert result.exit_code == 0, result.output
         assert target.read_bytes() == b"\xffbinary-safe"
         assert "Wrote 12 bytes of stdout" in result.output
@@ -2814,9 +2563,7 @@ class TestScheduleCommands:
         logged_in.set("GET", f"/orgs/{logged_in.org}/schedules", [])
         assert "No schedules in org 'acme'." in run_cloud("schedules", "list").output
 
-    def test_create_resolves_every_job_reference_from_one_fetch(
-        self, logged_in, run_cloud
-    ):
+    def test_create_resolves_every_job_reference_from_one_fetch(self, logged_in, run_cloud):
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/jobs",
@@ -2855,9 +2602,7 @@ class TestScheduleCommands:
         assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs")
         assert "Created schedule" in result.output
 
-    def test_create_lists_an_older_api_once_for_every_reference(
-        self, logged_in, run_cloud
-    ):
+    def test_create_lists_an_older_api_once_for_every_reference(self, logged_in, run_cloud):
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/jobs",
@@ -2880,24 +2625,16 @@ class TestScheduleCommands:
         assert len(logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs")) == 1
 
     def test_create_rejects_an_unknown_job(self, logged_in, run_cloud):
-        result = run_cloud(
-            "schedules", "create", "missing", "--name", "n", "--cron", "0 * * * *"
-        )
+        result = run_cloud("schedules", "create", "missing", "--name", "n", "--cron", "0 * * * *")
         assert result.exit_code != 0
         assert "No job named 'missing'" in result.output
 
     def test_create_emits_a_json_event(self, logged_in, run_cloud, json_mode):
-        payload = json.loads(
-            run_cloud(
-                "schedules", "create", "nightly", "--name", "n", "--cron", "0 * * * *"
-            ).output
-        )
+        payload = json.loads(run_cloud("schedules", "create", "nightly", "--name", "n", "--cron", "0 * * * *").output)
         assert payload["event"] == "schedule_created"
 
     def test_delete_removes_by_id(self, logged_in, run_cloud):
-        assert "Deleted schedule sched-1" in (
-            run_cloud("schedules", "delete", "sched-1").output
-        )
+        assert "Deleted schedule sched-1" in (run_cloud("schedules", "delete", "sched-1").output)
         assert logged_in.call_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
 
@@ -2925,9 +2662,7 @@ class TestSecretCommands:
         assert "hunter2" not in result.output
 
     def test_delete_removes_by_name(self, logged_in, run_cloud):
-        assert "Deleted secret 'PGPASSWORD'" in (
-            run_cloud("secrets", "delete", "PGPASSWORD").output
-        )
+        assert "Deleted secret 'PGPASSWORD'" in (run_cloud("secrets", "delete", "PGPASSWORD").output)
         assert logged_in.call_for("DELETE", f"/orgs/{logged_in.org}/secrets/PGPASSWORD")
 
 
@@ -3070,9 +2805,7 @@ class TestJobFetch:
         dest = tmp_path / "out"
         result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest))
         assert result.exit_code == 0, result.output
-        assert (
-            (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
-        )
+        assert (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
         assert (dest / "model.preql").read_text(encoding="utf-8") == "key id int;"
         assert (dest / "nested" / "helper.py").read_text(encoding="utf-8") == "x = 1"
 
@@ -3087,9 +2820,7 @@ class TestJobFetch:
             "\\\\server\\share\\escaped.preql",
         ],
     )
-    def test_a_name_that_escapes_the_destination_is_refused(
-        self, logged_in, run_cloud, tmp_path, name
-    ):
+    def test_a_name_that_escapes_the_destination_is_refused(self, logged_in, run_cloud, tmp_path, name):
         """A stored bundle is data, not a promise. Writing these would turn a
         fetch into an arbitrary file write."""
         self._seed(logged_in, [{"name": name, "content": "pwned"}])
@@ -3099,9 +2830,7 @@ class TestJobFetch:
         assert "escapes" in result.output
         assert not (tmp_path / "escaped.preql").exists()
 
-    def test_a_refused_bundle_leaves_nothing_behind(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_refused_bundle_leaves_nothing_behind(self, logged_in, run_cloud, tmp_path):
         """Names are all resolved before anything is written, so the refusal is
         something to act on rather than something to clean up after."""
         self._seed(
@@ -3115,9 +2844,7 @@ class TestJobFetch:
         assert run_cloud("jobs", "fetch", "nightly", "--dest", str(dest)).exit_code != 0
         assert not dest.exists()
 
-    def test_a_non_empty_destination_is_refused_without_force(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_non_empty_destination_is_refused_without_force(self, logged_in, run_cloud, tmp_path):
         """Fetching over a checkout would silently revert local edits."""
         self._seed(logged_in, [])
         dest = tmp_path / "out"
@@ -3127,9 +2854,7 @@ class TestJobFetch:
         assert result.exit_code != 0 and "--force" in result.output
         assert (dest / "mine.preql").read_text(encoding="utf-8") == "local work"
 
-    def test_force_writes_into_a_non_empty_destination(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_force_writes_into_a_non_empty_destination(self, logged_in, run_cloud, tmp_path):
         self._seed(logged_in, [{"name": "model.preql", "content": "new"}])
         dest = tmp_path / "out"
         dest.mkdir()
@@ -3138,9 +2863,7 @@ class TestJobFetch:
         assert result.exit_code == 0, result.output
         assert (dest / "model.preql").read_text(encoding="utf-8") == "new"
 
-    def test_the_fetched_job_reports_where_it_came_from(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_fetched_job_reports_where_it_came_from(self, logged_in, run_cloud, tmp_path):
         """The point of fetching: knowing whether the cloud's copy is the one
         your checkout claims to have pushed."""
         logged_in.set(
@@ -3175,9 +2898,7 @@ class TestJobFetch:
         self._seed(logged_in, [{"name": "model.preql", "content": "key id int;"}])
         dest = tmp_path / "out"
         result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest))
-        event = [e for e in _json_stream(result.output) if e["event"] == "job_fetched"][
-            -1
-        ]
+        event = [e for e in _json_stream(result.output) if e["event"] == "job_fetched"][-1]
         assert event["files"] == 1 and event["dest"] == str(dest)
 
     def test_stored_bytes_land_verbatim(self, logged_in, run_cloud, tmp_path):
@@ -3191,9 +2912,7 @@ class TestJobFetch:
         assert run_cloud("jobs", "fetch", "nightly", "--dest", str(dest)).exit_code == 0
         assert (dest / "model.preql").read_bytes() == b"key id int;\n"
 
-    def test_an_object_config_is_written_as_readable_toml_text(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_object_config_is_written_as_readable_toml_text(self, logged_in, run_cloud, tmp_path):
         """The column is JSON; a server that stored an object must not produce
         a trilogy.toml holding a Python-repr dict."""
         logged_in.set(
@@ -3246,14 +2965,10 @@ class TestWorkspaceListing:
         )
         assert "extends: ws-base" in run_cloud("workspaces", "list").output
 
-    def test_a_row_without_files_counts_zero_rather_than_failing(
-        self, logged_in, run_cloud
-    ):
+    def test_a_row_without_files_counts_zero_rather_than_failing(self, logged_in, run_cloud):
         """`files` is an untyped blob on both sides of the wire, so a workspace
         holding `null` — or an object — has to render a count, not a traceback."""
-        logged_in.set(
-            "GET", f"/orgs/{logged_in.org}/workspaces", [_workspace(files=None)]
-        )
+        logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces", [_workspace(files=None)])
         result = run_cloud("workspaces", "list")
         assert result.exit_code == 0, result.output
         assert "files: 0" in result.output
@@ -3262,9 +2977,7 @@ class TestWorkspaceListing:
         logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces", [])
         assert "No workspaces in org 'acme'." in run_cloud("workspaces", "list").output
 
-    def test_list_emits_a_json_event_tagged_with_the_org(
-        self, logged_in, run_cloud, json_mode
-    ):
+    def test_list_emits_a_json_event_tagged_with_the_org(self, logged_in, run_cloud, json_mode):
         payload = json.loads(run_cloud("workspaces", "list").output)
         assert payload["event"] == "workspaces" and payload["org"] == "acme"
 
@@ -3289,22 +3002,14 @@ class TestWorkspaceListing:
                 }
             ],
         )
-        assert (
-            "entrypoint: whole directory"
-            in run_cloud("workspaces", "jobs", "space").output
-        )
+        assert "entrypoint: whole directory" in run_cloud("workspaces", "jobs", "space").output
 
-    def test_jobs_resolves_the_workspace_by_id_as_well_as_name(
-        self, logged_in, run_cloud
-    ):
+    def test_jobs_resolves_the_workspace_by_id_as_well_as_name(self, logged_in, run_cloud):
         assert run_cloud("workspaces", "jobs", "ws-1").exit_code == 0
 
     def test_jobs_has_a_dedicated_empty_message(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces/ws-1/jobs", [])
-        assert (
-            "No jobs use workspace 'space'."
-            in run_cloud("workspaces", "jobs", "space").output
-        )
+        assert "No jobs use workspace 'space'." in run_cloud("workspaces", "jobs", "space").output
 
     def test_an_unknown_workspace_is_named_in_the_error(self, logged_in, run_cloud):
         result = run_cloud("workspaces", "jobs", "ghost")
@@ -3335,39 +3040,25 @@ class TestWorkspaceFetch:
         assert (dest / "model.preql").read_text(encoding="utf-8") == "key id int;"
         assert (dest / "nested" / "helper.py").read_text(encoding="utf-8") == "x = 1"
 
-    def test_a_workspace_without_a_config_writes_no_trilogy_toml(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_workspace_without_a_config_writes_no_trilogy_toml(self, logged_in, run_cloud, tmp_path):
         """Which is every workspace `cloud sync` deploys: config layering needs
         pytrilogy's --config-overlay, so config stays on the jobs. A file
         holding the four bytes `null` is not something anyone can push back."""
         dest = tmp_path / "out"
-        assert (
-            run_cloud("workspaces", "fetch", "space", "--dest", str(dest)).exit_code
-            == 0
-        )
+        assert run_cloud("workspaces", "fetch", "space", "--dest", str(dest)).exit_code == 0
         assert not (dest / "trilogy.toml").exists()
 
-    def test_a_workspace_config_is_written_when_it_has_one(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_workspace_config_is_written_when_it_has_one(self, logged_in, run_cloud, tmp_path):
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/workspaces",
             [_workspace(config="[engine]\ndialect = 'duck_db'\n")],
         )
         dest = tmp_path / "out"
-        assert (
-            run_cloud("workspaces", "fetch", "space", "--dest", str(dest)).exit_code
-            == 0
-        )
-        assert (
-            (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
-        )
+        assert run_cloud("workspaces", "fetch", "space", "--dest", str(dest)).exit_code == 0
+        assert (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
 
-    def test_the_jobs_that_run_out_of_it_are_reported(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_jobs_that_run_out_of_it_are_reported(self, logged_in, run_cloud, tmp_path):
         """The tree on disk is shared, so what each job does with it is the
         entrypoint it names and nothing else."""
         dest = tmp_path / "out"
@@ -3375,9 +3066,7 @@ class TestWorkspaceFetch:
         assert result.exit_code == 0, result.output
         assert "nightly" in result.output and "a.preql" in result.output
 
-    def test_a_non_empty_destination_is_refused_without_force(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_non_empty_destination_is_refused_without_force(self, logged_in, run_cloud, tmp_path):
         dest = tmp_path / "out"
         dest.mkdir()
         (dest / "mine.preql").write_text("local work", encoding="utf-8")
@@ -3402,9 +3091,7 @@ class TestWorkspaceFetch:
         result = run_cloud("workspaces", "fetch", "ghost", "--dest", "out")
         assert result.exit_code != 0 and "ghost" in result.output
 
-    def test_resolved_adds_the_parent_tree_and_the_child_wins(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_resolved_adds_the_parent_tree_and_the_child_wins(self, logged_in, run_cloud, tmp_path):
         """Nearest to the job wins on a collision — the platform's own
         resolution rule, so the merged directory is what an executor sees."""
         logged_in.set(
@@ -3426,16 +3113,12 @@ class TestWorkspaceFetch:
             ],
         )
         dest = tmp_path / "out"
-        result = run_cloud(
-            "workspaces", "fetch", "space", "--dest", str(dest), "--resolved"
-        )
+        result = run_cloud("workspaces", "fetch", "space", "--dest", str(dest), "--resolved")
         assert result.exit_code == 0, result.output
         assert (dest / "model.preql").read_text(encoding="utf-8") == "child"
         assert (dest / "shared.preql").read_text(encoding="utf-8") == "from the parent"
 
-    def test_without_resolved_only_its_own_files_are_written(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_without_resolved_only_its_own_files_are_written(self, logged_in, run_cloud, tmp_path):
         """A fetch writes what a push would send back, so an unedited round
         trip mints nothing. Inheriting the parent's files here would push them
         into the child on the way back."""
@@ -3469,17 +3152,13 @@ class TestWorkspaceFetch:
             ],
         )
         dest = tmp_path / "out"
-        result = run_cloud(
-            "workspaces", "fetch", "space", "--dest", str(dest), "--resolved"
-        )
+        result = run_cloud("workspaces", "fetch", "space", "--dest", str(dest), "--resolved")
         assert result.exit_code == 0, result.output
 
     def test_fetch_emits_a_json_event(self, logged_in, run_cloud, tmp_path, json_mode):
         dest = tmp_path / "out"
         result = run_cloud("workspaces", "fetch", "space", "--dest", str(dest))
-        event = [
-            e for e in _json_stream(result.output) if e["event"] == "workspace_fetched"
-        ][-1]
+        event = [e for e in _json_stream(result.output) if e["event"] == "workspace_fetched"][-1]
         assert event["files"] == 1 and event["dest"] == str(dest)
         assert [j["name"] for j in event["jobs"]] == ["nightly"]
 
@@ -3510,9 +3189,7 @@ class TestJobFetchWithWorkspace:
         )
         api.set("GET", f"/orgs/{api.org}/workspaces", [_workspace(**workspace_over)])
 
-    def test_an_unresolved_fetch_says_where_the_files_are(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_unresolved_fetch_says_where_the_files_are(self, logged_in, run_cloud, tmp_path):
         self._seed(logged_in)
         dest = tmp_path / "out"
         result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest))
@@ -3520,46 +3197,30 @@ class TestJobFetchWithWorkspace:
         assert not (dest / "model.preql").exists()
         assert "space" in result.output and "--resolved" in result.output
 
-    def test_resolved_materializes_the_workspace_tree(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_resolved_materializes_the_workspace_tree(self, logged_in, run_cloud, tmp_path):
         self._seed(logged_in)
         dest = tmp_path / "out"
-        result = run_cloud(
-            "jobs", "fetch", "nightly", "--dest", str(dest), "--resolved"
-        )
+        result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest), "--resolved")
         assert result.exit_code == 0, result.output
         assert (dest / "model.preql").read_text(encoding="utf-8") == "key id int;"
-        assert (
-            (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
-        )
+        assert (dest / "trilogy.toml").read_text(encoding="utf-8").startswith("[engine]")
 
-    def test_the_jobs_own_file_shadows_the_workspaces(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_jobs_own_file_shadows_the_workspaces(self, logged_in, run_cloud, tmp_path):
         self._seed(logged_in, job_files=[{"name": "model.preql", "content": "mine"}])
         dest = tmp_path / "out"
-        result = run_cloud(
-            "jobs", "fetch", "nightly", "--dest", str(dest), "--resolved"
-        )
+        result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest), "--resolved")
         assert result.exit_code == 0, result.output
         assert (dest / "model.preql").read_text(encoding="utf-8") == "mine"
 
-    def test_a_resolved_fetch_warns_that_it_is_not_a_bundle_to_push_back(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_resolved_fetch_warns_that_it_is_not_a_bundle_to_push_back(self, logged_in, run_cloud, tmp_path):
         """Pushing it as the job would install a private copy of the shared
         tree: the edit lands, the siblings never see it, and the two drift."""
         self._seed(logged_in)
         dest = tmp_path / "out"
-        result = run_cloud(
-            "jobs", "fetch", "nightly", "--dest", str(dest), "--resolved"
-        )
+        result = run_cloud("jobs", "fetch", "nightly", "--dest", str(dest), "--resolved")
         assert "workspaces push" in result.output
 
-    def test_a_self_contained_job_asks_the_workspace_route_nothing(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_self_contained_job_asks_the_workspace_route_nothing(self, logged_in, run_cloud, tmp_path):
         """The chain read is worth one request, and only when there is a chain."""
         dest = tmp_path / "out"
         logged_in.set(
@@ -3589,7 +3250,9 @@ class TestWorkspacePush:
     def _source(self, tmp_path: Path, **files: str) -> Path:
         source = tmp_path / "src"
         source.mkdir()
-        for name, content in (files or {"model.preql": "key id int;"}).items():
+        # The stored workspace holds `key id int;`, so by default this is an
+        # edit: identical files change nothing and send nothing.
+        for name, content in (files or {"model.preql": "key id string;"}).items():
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
@@ -3616,18 +3279,12 @@ class TestWorkspacePush:
         the server keeps whatever it holds — sending null would clear it."""
         source = str(self._source(tmp_path))
         run_cloud("workspaces", "push", "--source", source, "--name", "space")
-        assert "source_key" not in logged_in.body_for(
-            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
-        )
+        assert "source_key" not in logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces", [])
         run_cloud("workspaces", "push", "--source", source, "--name", "fresh")
-        assert "source_key" not in logged_in.body_for(
-            "POST", f"/orgs/{logged_in.org}/workspaces"
-        )
+        assert "source_key" not in logged_in.body_for("POST", f"/orgs/{logged_in.org}/workspaces")
 
-    def test_an_existing_workspace_is_replaced_in_place(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_existing_workspace_is_replaced_in_place(self, logged_in, run_cloud, tmp_path):
         """By name, which the platform makes unique per org — the same key
         `cloud sync` deploys against, so the two write one row."""
         result = run_cloud(
@@ -3656,9 +3313,7 @@ class TestWorkspacePush:
             ("description", "the shared tree"),
         ],
     )
-    def test_an_unnamed_setting_survives_the_push(
-        self, logged_in, run_cloud, tmp_path, field, value
-    ):
+    def test_an_unnamed_setting_survives_the_push(self, logged_in, run_cloud, tmp_path, field, value):
         """A PUT replaces a workspace wholesale, so anything the caller was not
         told about has to be read off the workspace and resent."""
         logged_in.set(
@@ -3678,9 +3333,7 @@ class TestWorkspacePush:
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert body[field] == value
 
-    def test_a_named_setting_wins_over_the_carried_one(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_named_setting_wins_over_the_carried_one(self, logged_in, run_cloud, tmp_path):
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/workspaces",
@@ -3717,9 +3370,7 @@ class TestWorkspacePush:
         }
         assert content_fields == set(cloud_mod.WORKSPACE_CARRIED_FIELDS)
         # And the reader that supplies them, so neither half can drift alone.
-        assert content_fields == set(
-            cloud_mod._carried_workspace_settings(Workspace(**_workspace()))
-        )
+        assert content_fields == set(cloud_mod._carried_workspace_settings(Workspace(**_workspace())))
 
     def test_a_content_no_op_is_reported_as_one(self, logged_in, run_cloud, tmp_path):
         """Re-pushing an unedited fetch must not claim to have changed
@@ -3736,39 +3387,25 @@ class TestWorkspacePush:
         assert result.exit_code == 0, result.output
         assert "no new version" in result.output
 
-    def test_a_trilogy_toml_in_the_tree_is_not_bundled_as_a_file(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_trilogy_toml_in_the_tree_is_not_bundled_as_a_file(self, logged_in, run_cloud, tmp_path):
         """A copy in the tree would shadow the config in the executor's
         workdir — the same reason `jobs push` keeps it out of the file list."""
-        source = self._source(
-            tmp_path, **{"model.preql": "key id int;", "trilogy.toml": "[engine]\n"}
-        )
-        result = run_cloud(
-            "workspaces", "push", "--source", str(source), "--name", "space"
-        )
+        source = self._source(tmp_path, **{"model.preql": "key id string;", "trilogy.toml": "[engine]\n"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
         assert result.exit_code == 0, result.output
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert [f["name"] for f in body["files"]] == ["model.preql"]
 
-    def test_a_config_is_not_invented_for_a_workspace_that_has_none(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_config_is_not_invented_for_a_workspace_that_has_none(self, logged_in, run_cloud, tmp_path):
         """Storing one would break every job under it on today's CLI, which
         fails on the unknown --config-overlay flag."""
-        source = self._source(
-            tmp_path, **{"model.preql": "key id int;", "trilogy.toml": "[engine]\n"}
-        )
-        result = run_cloud(
-            "workspaces", "push", "--source", str(source), "--name", "space"
-        )
+        source = self._source(tmp_path, **{"model.preql": "key id string;", "trilogy.toml": "[engine]\n"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert "config" not in body
         assert "Ignoring trilogy.toml" in result.output
 
-    def test_an_edited_config_round_trips_when_the_workspace_has_one(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_edited_config_round_trips_when_the_workspace_has_one(self, logged_in, run_cloud, tmp_path):
         """It is the file a fetch wrote, so dropping the edit would break the
         loop this command exists to close."""
         logged_in.set(
@@ -3778,15 +3415,13 @@ class TestWorkspacePush:
         )
         source = self._source(
             tmp_path,
-            **{"model.preql": "key id int;", "trilogy.toml": "[engine]\nedited = 1\n"},
+            **{"model.preql": "key id string;", "trilogy.toml": "[engine]\nedited = 1\n"},
         )
         run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert body["config"] == "[engine]\nedited = 1\n"
 
-    def test_an_explicit_config_is_stored_even_without_one_already(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_explicit_config_is_stored_even_without_one_already(self, logged_in, run_cloud, tmp_path):
         source = self._source(tmp_path)
         config = tmp_path / "other.toml"
         config.write_text("[engine]\ndeliberate = 1\n", encoding="utf-8")
@@ -3805,22 +3440,15 @@ class TestWorkspacePush:
 
     def test_push_dry_run_sends_nothing(self, logged_in, run_cloud, tmp_path):
         source = self._source(tmp_path, **{"model.preql": "key id int;"})
-        result = run_cloud(
-            "workspaces", "push", "--source", str(source), "--name", "space", "-n"
-        )
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space", "-n")
         assert result.exit_code == 0, result.output
         assert "would update workspace 'space'" in result.output
-        assert not any(
-            c.method in ("POST", "PUT") and "/workspaces" in c.path
-            for c in logged_in.calls
-        )
+        assert not any(c.method in ("POST", "PUT") and "/workspaces" in c.path for c in logged_in.calls)
 
     def test_an_empty_source_is_refused(self, logged_in, run_cloud, tmp_path):
         empty = tmp_path / "empty"
         empty.mkdir()
-        result = run_cloud(
-            "workspaces", "push", "--source", str(empty), "--name", "space"
-        )
+        result = run_cloud("workspaces", "push", "--source", str(empty), "--name", "space")
         assert result.exit_code != 0 and "No files matched" in result.output
 
     def test_rewrites_apply_to_the_tree(self, logged_in, run_cloud, tmp_path):
@@ -3847,18 +3475,12 @@ class TestWorkspacePush:
             "--name",
             "space",
         )
-        event = [
-            e
-            for e in _json_stream(result.output)
-            if e["event"].startswith("workspace_")
-        ][-1]
+        event = [e for e in _json_stream(result.output) if e["event"].startswith("workspace_")][-1]
         assert event["outcome"] == "updated"
 
 
 class TestPushingATreeIntoAWorkspaceBoundJob:
-    def test_it_warns_and_names_the_command_that_accepts_it(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_it_warns_and_names_the_command_that_accepts_it(self, logged_in, run_cloud, tmp_path):
         """The natural way to reach here is `jobs fetch --resolved` followed by
         a push: the job gets a private copy of the shared tree, so the edit
         lands, the siblings never see it, and the two copies drift."""
@@ -3893,10 +3515,7 @@ class TestDeriveJobName:
         root = tmp_path / "models"
         directory = root / "duckdb" / "covid19_open_data" / "data"
         directory.mkdir(parents=True)
-        assert (
-            cloud_mod.derive_job_name(root, directory)
-            == "duckdb-covid19_open_data-data"
-        )
+        assert cloud_mod.derive_job_name(root, directory) == "duckdb-covid19_open_data-data"
 
     def test_leaf_names_alone_would_collide_and_the_full_path_does_not(self, tmp_path):
         """Half the directories in a models repo are called `data`."""
@@ -3905,9 +3524,7 @@ class TestDeriveJobName:
         right = root / "gcat" / "data"
         left.mkdir(parents=True)
         right.mkdir(parents=True)
-        assert cloud_mod.derive_job_name(root, left) != cloud_mod.derive_job_name(
-            root, right
-        )
+        assert cloud_mod.derive_job_name(root, left) != cloud_mod.derive_job_name(root, right)
 
     def test_the_root_itself_is_named_for_the_root(self, tmp_path):
         root = tmp_path / "etl"
@@ -4079,12 +3696,8 @@ include = ["only.preql"]
         (directory / "debug.preql").write_text("key x int;", encoding="utf-8")
         (directory / "only.preql").write_text("key y int;", encoding="utf-8")
         a, b = cloud_mod.discover_projects(tmp_path)
-        names_a = {
-            f["name"] for f in cloud_mod.collect_files(directory, a.include, a.exclude)
-        }
-        names_b = {
-            f["name"] for f in cloud_mod.collect_files(directory, b.include, b.exclude)
-        }
+        names_a = {f["name"] for f in cloud_mod.collect_files(directory, a.include, a.exclude)}
+        names_b = {f["name"] for f in cloud_mod.collect_files(directory, b.include, b.exclude)}
         assert "debug.preql" not in names_a and "model.preql" in names_a
         assert names_b == {"only.preql"}
 
@@ -4109,10 +3722,7 @@ include = ["only.preql"]
     def test_two_entries_sharing_a_key_are_refused(self, tmp_path):
         self._project(
             tmp_path / "data",
-            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n'
-            'entrypoint = "m.preql"\noperation = "run"\n'
-            '\n[[cloud.job]]\nkey = "x"\nname = "b"\n'
-            'entrypoint = "m.preql"\noperation = "run"\n',
+            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\nentrypoint = "m.preql"\noperation = "run"\n\n[[cloud.job]]\nkey = "x"\nname = "b"\nentrypoint = "m.preql"\noperation = "run"\n',
         )
         with pytest.raises(CloudError, match="reuses key"):
             cloud_mod.discover_projects(tmp_path)
@@ -4130,17 +3740,14 @@ include = ["only.preql"]
         key + name + entrypoint: what it is, what to call it, what it runs."""
         self._project(
             tmp_path / "data",
-            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n'
-            'entrypoint = "model.preql"\n',
+            '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\nentrypoint = "model.preql"\n',
         )
         assert [p.name for p in cloud_mod.discover_projects(tmp_path)] == ["a"]
 
     def test_an_entry_without_an_entrypoint_is_refused(self, tmp_path):
         """Jobs sharing a workspace are distinguished by the script they run
         and nothing else, so an entry that does not say is not a job."""
-        self._project(
-            tmp_path / "data", '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n'
-        )
+        self._project(tmp_path / "data", '[cloud]\n\n[[cloud.job]]\nkey = "x"\nname = "a"\n')
         with pytest.raises(CloudError, match="must declare an entrypoint"):
             cloud_mod.discover_projects(tmp_path)
 
@@ -4204,9 +3811,7 @@ include = ["only.preql"]
         second one."""
         directory = self._project(tmp_path / "data", '[cloud]\noperation = "run"\n')
         before = cloud_mod.discover_projects(tmp_path)[0]
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\nname = "urban-tree-data"\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\nname = "urban-tree-data"\noperation = "run"\n', encoding="utf-8")
         after = cloud_mod.discover_projects(tmp_path)[0]
         assert (before.name, after.name) == ("data", "urban-tree-data")
         assert before.source_key == after.source_key
@@ -4248,9 +3853,7 @@ class TestCloudSync:
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return tmp_path
 
-    def test_a_new_project_is_created_in_production_on_a_default_branch(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_new_project_is_created_in_production_on_a_default_branch(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"refresh"')
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         result = run_cloud("sync", str(root))
@@ -4270,9 +3873,7 @@ class TestCloudSync:
         assert "Would sync" in result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
 
-    def test_a_matching_source_key_updates_rather_than_duplicating(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_matching_source_key_updates_rather_than_duplicating(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"run"')
         key = cloud_mod.discover_projects(root)[0].source_key
         logged_in.set(
@@ -4285,9 +3886,7 @@ class TestCloudSync:
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
 
-    def test_it_matches_on_the_paged_list_and_reads_only_its_own_job_whole(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_it_matches_on_the_paged_list_and_reads_only_its_own_job_whole(self, logged_in, run_cloud, tmp_path):
         """The whole-job list carries every job's content; a sync needs it for
         the jobs it updates and nothing else."""
         root = self._repo(tmp_path, operation='"run"')
@@ -4331,9 +3930,7 @@ class TestCloudSync:
             {"items": list(rows), "next_cursor": None},
         )
 
-    def test_an_unchanged_job_costs_no_request_of_its_own(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_unchanged_job_costs_no_request_of_its_own(self, logged_in, run_cloud, tmp_path):
         root, key = self._bare_project(tmp_path)
         self._serve_rows(logged_in, self._content_row(key))
         result = run_cloud("sync", str(root))
@@ -4354,23 +3951,17 @@ class TestCloudSync:
             {"current_version_id": None},
         ],
     )
-    def test_a_job_that_differs_is_still_written(
-        self, logged_in, run_cloud, tmp_path, stored
-    ):
+    def test_a_job_that_differs_is_still_written(self, logged_in, run_cloud, tmp_path, stored):
         root, key = self._bare_project(tmp_path)
         row = self._content_row(key, **stored)
         self._serve_rows(logged_in, row)
-        logged_in.set(
-            "PUT", f"/orgs/{logged_in.org}/jobs/job-1", {**row, "name": "etl"}
-        )
+        logged_in.set("PUT", f"/orgs/{logged_in.org}/jobs/job-1", {**row, "name": "etl"})
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
         path = f"/orgs/{logged_in.org}/jobs/job-1"
         assert logged_in.requests_for("PUT", path)
 
-    def test_a_row_without_content_or_with_files_is_read_whole(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_row_without_content_or_with_files_is_read_whole(self, logged_in, run_cloud, tmp_path):
         root, key = self._bare_project(tmp_path)
         path = f"/orgs/{logged_in.org}/jobs/job-1"
         for has_files in (None, True):
@@ -4390,9 +3981,7 @@ class TestCloudSync:
                 raise CloudError("no")
             return i * 2
 
-        assert list(cloud_mod._concurrently(lambda i: i * 2, range(50))) == [
-            i * 2 for i in range(50)
-        ]
+        assert list(cloud_mod._concurrently(lambda i: i * 2, range(50))) == [i * 2 for i in range(50)]
         with pytest.raises(CloudError):
             list(cloud_mod._concurrently(work, range(5000)))
         assert len(started) < 5000
@@ -4413,9 +4002,7 @@ class TestCloudSync:
         # The three before the failure each let one more start.
         assert len(started) <= 3 + cloud_mod.SYNC_CONCURRENCY
 
-    def test_it_follows_the_cursor_to_a_match_on_a_later_page(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_it_follows_the_cursor_to_a_match_on_a_later_page(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"run"')
         key = cloud_mod.discover_projects(root)[0].source_key
         job = _job_payload("job-9", "etl", source_key=key)
@@ -4429,18 +4016,12 @@ class TestCloudSync:
         )
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs/job-9", job)
         assert run_cloud("sync", str(root)).exit_code == 0
-        pages = [
-            c
-            for c in logged_in.calls
-            if c.method == "GET" and c.path == f"/v2/orgs/{logged_in.org}/jobs"
-        ]
+        pages = [c for c in logged_in.calls if c.method == "GET" and c.path == f"/v2/orgs/{logged_in.org}/jobs"]
         assert [c.query.get("cursor") for c in pages] == [None, ["c1"]]
         assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-9")
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
 
-    def test_an_api_without_the_paged_list_falls_back_to_the_whole_list(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_api_without_the_paged_list_falls_back_to_the_whole_list(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"run"')
         key = cloud_mod.discover_projects(root)[0].source_key
         logged_in.set(
@@ -4453,9 +4034,7 @@ class TestCloudSync:
         assert logged_in.requests_for("GET", f"/orgs/{logged_in.org}/jobs")
         assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/jobs/job-1")
 
-    def test_a_declared_name_renames_the_job_it_already_deployed(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_declared_name_renames_the_job_it_already_deployed(self, logged_in, run_cloud, tmp_path):
         """The rename path end to end: matched by `source_key`, so it is a PUT
         on the existing job carrying the new name — not a second job, and not a
         payload the server has to guess at."""
@@ -4484,15 +4063,11 @@ class TestCloudSync:
         assert result.exit_code == 0, result.output
         assert "not renamed" in result.output
 
-    def test_a_job_without_a_source_key_is_not_adopted(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_job_without_a_source_key_is_not_adopted(self, logged_in, run_cloud, tmp_path):
         """Hand-created jobs are moved deliberately, not matched by name — an
         automatic one-shot migration is debt that runs once."""
         root = self._repo(tmp_path, operation='"run"')
-        logged_in.set(
-            "GET", f"/orgs/{logged_in.org}/jobs", [_job_payload("job-1", "etl")]
-        )
+        logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [_job_payload("job-1", "etl")])
         assert run_cloud("sync", str(root)).exit_code == 0
         assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
 
@@ -4511,9 +4086,7 @@ class TestCloudSync:
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         # The schedule is named after the job the *server* answered with, which
         # is authoritative on the name — so the seed has to agree with it.
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-new", "etl")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-new", "etl"))
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
@@ -4521,13 +4094,9 @@ class TestCloudSync:
         )
         assert run_cloud("sync", str(root)).exit_code == 0
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
-    def test_an_explicit_environment_is_created_and_used(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_explicit_environment_is_created_and_used(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"run"')
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [])
@@ -4538,9 +4107,7 @@ class TestCloudSync:
         created = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0]
         assert created["environment_id"] == "env-1"
 
-    def test_an_explicit_environment_that_exists_is_targeted_not_recreated(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_explicit_environment_that_exists_is_targeted_not_recreated(self, logged_in, run_cloud, tmp_path):
         """The create route is idempotent, so an existing environment comes
         back as itself and its jobs are what the sync upserts against."""
         root = self._repo(tmp_path, operation='"run"')
@@ -4557,9 +4124,7 @@ class TestCloudSync:
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
 
     @pytest.mark.parametrize("flag", [("--production",), ("--environment", "")])
-    def test_production_updates_productions_own_jobs(
-        self, logged_in, run_cloud, tmp_path, flag
-    ):
+    def test_production_updates_productions_own_jobs(self, logged_in, run_cloud, tmp_path, flag):
         """Both spellings of production, from a checkout whose branch would
         otherwise derive an environment of its own."""
         root = self._repo(tmp_path, operation='"run"')
@@ -4576,19 +4141,13 @@ class TestCloudSync:
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")
 
-    def test_production_and_an_environment_are_not_both_a_target(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_production_and_an_environment_are_not_both_a_target(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, operation='"run"')
-        result = run_cloud(
-            "sync", str(root), "--production", "--environment", "feature_x_a1b2c3"
-        )
+        result = run_cloud("sync", str(root), "--production", "--environment", "feature_x_a1b2c3")
         assert result.exit_code != 0
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")
 
-    def test_a_dry_run_against_production_reports_updates_not_creates(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_dry_run_against_production_reports_updates_not_creates(self, logged_in, run_cloud, tmp_path):
         """The dry run reports the same target the write path resolves."""
         root = self._repo(tmp_path, operation='"run"')
         key = cloud_mod.discover_projects(root)[0].source_key
@@ -4602,9 +4161,7 @@ class TestCloudSync:
         assert "0 to create, 1 to update" in result.output
 
     @pytest.mark.parametrize("name", ["prod", "production"])
-    def test_a_name_that_reads_like_production_is_just_a_name(
-        self, logged_in, run_cloud, tmp_path, name
-    ):
+    def test_a_name_that_reads_like_production_is_just_a_name(self, logged_in, run_cloud, tmp_path, name):
         """No reserved words: every name `--environment` takes is an ordinary
         environment of that name."""
         root = self._repo(tmp_path, operation='"run"')
@@ -4613,18 +4170,11 @@ class TestCloudSync:
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         result = run_cloud("sync", str(root), "--environment", name)
         assert result.exit_code == 0, result.output
-        assert (
-            logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")[0][
-                "name"
-            ]
-            == name
-        )
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")[0]["name"] == name
         created = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0]
         assert created["environment_id"] == "env-1"
 
-    def test_an_unusable_environment_name_is_refused_not_created(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_unusable_environment_name_is_refused_not_created(self, logged_in, run_cloud, tmp_path):
         """The name prefixes managed tables and suffixes managed files, so it
         has to be an identifier."""
         root = self._repo(tmp_path, operation='"run"')
@@ -4634,9 +4184,7 @@ class TestCloudSync:
         assert "env label" in result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")
 
-    def test_nothing_deployable_is_an_error_not_a_silent_success(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_nothing_deployable_is_an_error_not_a_silent_success(self, logged_in, run_cloud, tmp_path):
         (tmp_path / "trilogy.toml").write_text("[engine]\n", encoding="utf-8")
         result = run_cloud("sync", str(tmp_path))
         assert result.exit_code != 0
@@ -4677,9 +4225,7 @@ def _schedule_payload(
         "created_at": TS,
         "updated_at": TS,
         "job_ids": job_ids or [],
-        "job_names": (
-            job_names if job_names is not None else [name.removesuffix("-schedule")]
-        ),
+        "job_names": (job_names if job_names is not None else [name.removesuffix("-schedule")]),
     }
 
 
@@ -4694,9 +4240,7 @@ class TestNonGitProjects:
     def _repo(self, tmp_path: Path) -> Path:
         directory = tmp_path / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "run"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return tmp_path
 
@@ -4705,9 +4249,7 @@ class TestNonGitProjects:
         assert project.origin.kind == "path"
         assert project.source_key.startswith("local:")
 
-    def test_it_syncs_to_production_with_no_environment(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_it_syncs_to_production_with_no_environment(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         result = run_cloud("sync", str(root))
@@ -4715,16 +4257,9 @@ class TestNonGitProjects:
         assert "production" in result.output
         # No environment was created: there is no branch to derive one from.
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")
-        assert (
-            logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0][
-                "environment_id"
-            ]
-            is None
-        )
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0]["environment_id"] is None
 
-    def test_an_explicit_environment_works_without_any_repository(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_explicit_environment_works_without_any_repository(self, logged_in, run_cloud, tmp_path):
         """The manual override: a parallel namespace with no branch behind it."""
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
@@ -4742,23 +4277,14 @@ class TestNonGitProjects:
         )
         result = run_cloud("sync", str(root), "--environment", "scratch")
         assert result.exit_code == 0, result.output
-        created = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")[
-            0
-        ]
+        created = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")[0]
         # The origin is a path, and that is what gets recorded — not a fake
         # git identity.
         assert created["source_kind"] == "path"
         assert created["source_ref"] is None
-        assert (
-            logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0][
-                "environment_id"
-            ]
-            == "env-9"
-        )
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")[0]["environment_id"] == "env-9"
 
-    def test_the_label_command_is_silent_outside_a_repository(
-        self, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_the_label_command_is_silent_outside_a_repository(self, run_cloud, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         result = run_cloud("env", "label")
         assert result.exit_code == 0
@@ -4803,17 +4329,13 @@ class TestScheduleReconciliation:
             payload["job_ids"] = job_ids
         return payload
 
-    def test_a_renamed_job_does_not_gain_a_second_schedule(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_renamed_job_does_not_gain_a_second_schedule(self, logged_in, run_cloud, tmp_path):
         """Moving a directory renames the job. Matching schedules by name would
         leave the old one bound to the same job and create another beside it —
         the job would then fire twice a day."""
         root = self._repo(tmp_path, "renamed")
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "renamed")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "renamed"))
         # The schedule still carries the job's OLD name, but is bound to the job
         # — which the API reports under its current name.
         logged_in.set(
@@ -4824,9 +4346,7 @@ class TestScheduleReconciliation:
         assert run_cloud("sync", str(root)).exit_code == 0
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
 
-    def test_the_sync_that_renames_a_job_keeps_its_one_schedule(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_sync_that_renames_a_job_keeps_its_one_schedule(self, logged_in, run_cloud, tmp_path):
         """The rename case the binding match exists for. Schedules are listed
         *before* the job is PUT, so on this sync the API still reports the old
         name — matching on it would create a second schedule and fire the job
@@ -4834,8 +4354,7 @@ class TestScheduleReconciliation:
         directory = tmp_path / "data"
         directory.mkdir(parents=True)
         (directory / "trilogy.toml").write_text(
-            '[cloud]\nname = "urban-tree-data"\noperation = "refresh"\n'
-            'schedule = "0 0 7 * * *"\n',
+            '[cloud]\nname = "urban-tree-data"\noperation = "refresh"\nschedule = "0 0 7 * * *"\n',
             encoding="utf-8",
         )
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
@@ -4853,55 +4372,39 @@ class TestScheduleReconciliation:
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
-            [
-                self._bound(
-                    "sched-1", "data-schedule", "0 0 7 * * *", ["data"], ["job-1"]
-                )
-            ],
+            [self._bound("sched-1", "data-schedule", "0 0 7 * * *", ["data"], ["job-1"])],
         )
         assert run_cloud("sync", str(tmp_path)).exit_code == 0
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
-    def test_a_schedule_bound_to_another_job_is_not_claimed(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_schedule_bound_to_another_job_is_not_claimed(self, logged_in, run_cloud, tmp_path):
         """The binding is the whole test of ownership: a same-named schedule on
         someone else's job must not be deleted and replaced."""
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl"))
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
             [self._bound("sched-1", "etl-schedule", "0 0 7 * * *", ["etl"], ["job-2"])],
         )
         assert run_cloud("sync", str(root)).exit_code == 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
         assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
 
     def test_a_changed_cron_replaces_the_schedule(self, logged_in, run_cloud, tmp_path):
         """There is no schedule update route, so delete+create is the edit."""
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl"))
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
             [self._bound("sched-1", "etl-schedule", "0 0 3 * * *", ["etl"])],
         )
         assert run_cloud("sync", str(root)).exit_code == 0
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert posted[0]["cron_expr"] == "0 0 7 * * *"
 
@@ -4910,24 +4413,18 @@ class TestScheduleReconciliation:
         per-directory config owns."""
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl"))
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
             [self._bound("sched-1", "nightly", "0 0 3 * * *", ["etl", "other"])],
         )
         assert run_cloud("sync", str(root)).exit_code == 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
         # It still gets its own schedule, since the grouping is not it.
         assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
 
-    def test_a_branch_environment_gets_no_schedule(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_branch_environment_gets_no_schedule(self, logged_in, run_cloud, tmp_path):
         """Otherwise every open branch runs — and bills — on production's
         cadence from the moment it is created."""
         root = self._repo(tmp_path)
@@ -4950,28 +4447,20 @@ class TestScheduleReconciliation:
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert "trigger it by hand" in result.output
 
-    def test_removing_the_schedule_from_config_unschedules_the_job(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_removing_the_schedule_from_config_unschedules_the_job(self, logged_in, run_cloud, tmp_path):
         directory = tmp_path / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "refresh"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "refresh"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
-        logged_in.set(
-            "POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl")
-        )
+        logged_in.set("POST", f"/orgs/{logged_in.org}/jobs", _job_payload("job-1", "etl"))
         logged_in.set(
             "GET",
             f"/orgs/{logged_in.org}/schedules",
             [self._bound("sched-1", "etl-schedule", "0 0 7 * * *", ["etl"])],
         )
         assert run_cloud("sync", str(tmp_path)).exit_code == 0
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
 
 
@@ -4982,9 +4471,7 @@ class TestSyncPrune:
     def _repo(self, root: Path) -> Path:
         directory = root / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "run"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return root
 
@@ -5000,9 +4487,7 @@ class TestSyncPrune:
         live = cloud_mod.discover_projects(root)[0].source_key
         return f"{live.split('#', 1)[0]}#gone"
 
-    def test_a_job_whose_directory_is_gone_is_deleted(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_job_whose_directory_is_gone_is_deleted(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         self._seed(
             logged_in,
@@ -5013,28 +4498,20 @@ class TestSyncPrune:
         assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-gone")
         assert "1 pruned" in result.output
 
-    def test_another_repositorys_jobs_are_not_pruned(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_another_repositorys_jobs_are_not_pruned(self, logged_in, run_cloud, tmp_path):
         """An org routinely holds jobs synced from several repositories into one
         environment. Pruning on "not in this root" alone deletes all of them."""
         root = self._repo(tmp_path)
         self._seed(
             logged_in,
-            _job_payload(
-                "job-other", "other", source_key="github.com/acme/other-repo#etl"
-            ),
+            _job_payload("job-other", "other", source_key="github.com/acme/other-repo#etl"),
         )
         result = run_cloud("sync", str(root), "--prune")
         assert result.exit_code == 0, result.output
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/jobs/job-other"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-other")
         assert "0 pruned" in result.output
 
-    def test_a_job_in_another_environment_is_not_pruned(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_job_in_another_environment_is_not_pruned(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         self._seed(
             logged_in,
@@ -5046,9 +4523,7 @@ class TestSyncPrune:
             ),
         )
         assert run_cloud("sync", str(root), "--prune").exit_code == 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/jobs/job-branch"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-branch")
 
     def test_nothing_is_pruned_without_the_flag(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
@@ -5057,13 +4532,9 @@ class TestSyncPrune:
             _job_payload("job-gone", "gone", source_key=self._stale_key(root)),
         )
         assert run_cloud("sync", str(root)).exit_code == 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/jobs/job-gone"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-gone")
 
-    def test_a_dry_run_reports_a_prune_without_doing_it(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_dry_run_reports_a_prune_without_doing_it(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         self._seed(
             logged_in,
@@ -5072,9 +4543,7 @@ class TestSyncPrune:
         result = run_cloud("sync", str(root), "--prune", "--dry-run")
         assert result.exit_code == 0, result.output
         assert "would prune" in result.output
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/jobs/job-gone"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-gone")
 
 
 class TestSyncSchedulesDeclaredJobsTogether:
@@ -5148,9 +4617,7 @@ schedule = "0 0 6 * * *"
         )
         api.set("DELETE", f"/orgs/{api.org}/schedules/*", {})
 
-    def test_the_workspace_holds_the_tree_and_the_jobs_hold_an_entrypoint(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_workspace_holds_the_tree_and_the_jobs_hold_an_entrypoint(self, logged_in, run_cloud, tmp_path):
         """The whole point of the arrangement.
 
         Before entrypoints a job executed its entire workdir, so each one had
@@ -5175,9 +4642,7 @@ schedule = "0 0 6 * * *"
         }
         assert all(job["workspace_id"] == "ws-1" for job in jobs)
 
-    def test_the_workspace_records_the_directory_source(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_workspace_records_the_directory_source(self, logged_in, run_cloud, tmp_path):
         """The first sync from a repository is what makes it a *source* a
         deploy token can be pinned to (`tokens create-deploy --source`), so
         the workspace carries the directory's own key — the one every job
@@ -5197,42 +4662,26 @@ schedule = "0 0 6 * * *"
             f"{directory_key}::publish",
         }
 
-    def test_an_existing_workspace_is_restamped_with_its_source(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_existing_workspace_is_restamped_with_its_source(self, logged_in, run_cloud, tmp_path):
         """A workspace deployed before sources were recorded gets its key on
         the next sync, through the PUT that replaces its tree."""
         root = self._repo(tmp_path)
         self._seed(logged_in)
-        logged_in.set(
-            "GET", f"/orgs/{logged_in.org}/workspaces", [_workspace("ws-1", "data")]
-        )
+        logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces", [_workspace("ws-1", "data")])
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
-        assert (
-            logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")[
-                "source_key"
-            ]
-            == cloud_mod.resolve_origin((root / "data").resolve()).source_key()
-        )
+        assert logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")["source_key"] == cloud_mod.resolve_origin((root / "data").resolve()).source_key()
 
-    def test_an_explicit_production_does_not_namespace_the_workspace(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_explicit_production_does_not_namespace_the_workspace(self, logged_in, run_cloud, tmp_path):
         """A branch environment suffixes the workspace name so it cannot build
         over production's shared tree. Production takes no suffix."""
         root = self._repo(tmp_path)
         self._seed(logged_in)
         result = run_cloud("sync", str(root), "--production")
         assert result.exit_code == 0, result.output
-        assert (
-            logged_in.body_for("POST", f"/orgs/{logged_in.org}/workspaces")["name"]
-            == "data"
-        )
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/workspaces")["name"] == "data"
 
-    def test_an_existing_job_is_rebound_into_the_workspace(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_existing_job_is_rebound_into_the_workspace(self, logged_in, run_cloud, tmp_path):
         """A job's workspace is identity, so a content PUT leaves it alone —
         which means migrating a project deployed the old way needs an explicit
         rebind, or its jobs stay self-contained beside an unread workspace."""
@@ -5248,13 +4697,9 @@ schedule = "0 0 6 * * *"
 
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
-        assert logged_in.requests_for(
-            "PATCH", f"/orgs/{logged_in.org}/jobs/job-refresh"
-        )
+        assert logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/jobs/job-refresh")
 
-    def test_a_sync_carries_what_the_workspace_already_holds(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_sync_carries_what_the_workspace_already_holds(self, logged_in, run_cloud, tmp_path):
         """A workspace PUT replaces its content wholesale, and this body names
         only the tree — sending it bare cleared the parameters, secrets and
         resource defaults of every workspace a sync touched, silently, on
@@ -5282,9 +4727,7 @@ schedule = "0 0 6 * * *"
         assert body["secret_env"] == ["SNOWFLAKE_PASSWORD"]
         assert body["timeout_seconds"] == 1800
 
-    def test_a_single_job_project_still_deploys_self_contained(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_single_job_project_still_deploys_self_contained(self, logged_in, run_cloud, tmp_path):
         """No siblings to share a tree with, so a workspace would be ceremony
         with no reader — and this is every project deployed before now."""
         root = self._repo(tmp_path, '[cloud]\noperation = "run"\n')
@@ -5296,9 +4739,7 @@ schedule = "0 0 6 * * *"
         assert job.get("entrypoint") is None
         assert {f["name"] for f in job["files"]} == {"model.preql"}
 
-    def test_two_jobs_on_one_cron_get_one_schedule_binding_both(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_two_jobs_on_one_cron_get_one_schedule_binding_both(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         self._seed(logged_in)
         result = run_cloud("sync", str(root))
@@ -5307,9 +4748,7 @@ schedule = "0 0 6 * * *"
         assert len(posted) == 1, f"one tick, one schedule row: {posted}"
         assert len(posted[0]["job_ids"]) == 2
 
-    def test_different_crons_stay_different_schedules(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_different_crons_stay_different_schedules(self, logged_in, run_cloud, tmp_path):
         """Grouping is by declared cadence, not by file: two jobs that asked to
         run at different times are not one tick and must not be forced into
         one."""
@@ -5340,9 +4779,7 @@ schedule = "0 0 7 * * *"
         assert len(posted) == 2
         assert all(len(p["job_ids"]) == 1 for p in posted)
 
-    def test_adding_a_job_replaces_the_schedule_instead_of_duplicating_it(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_adding_a_job_replaces_the_schedule_instead_of_duplicating_it(self, logged_in, run_cloud, tmp_path):
         """The failure this test exists for was live on dev: yesterday's
         two-job schedule does not match today's three-job group, so with
         exact-set ownership it goes unrecognized, a second schedule is created
@@ -5352,17 +4789,13 @@ schedule = "0 0 7 * * *"
         recognizes the older row and replaces it.
         """
         root = self._repo(tmp_path)
-        yesterday = _schedule_payload(
-            "space-refresh-schedule", "0 0 6 * * *", job_names=["space-refresh"]
-        )
+        yesterday = _schedule_payload("space-refresh-schedule", "0 0 6 * * *", job_names=["space-refresh"])
         yesterday["job_ids"] = ["job-refresh"]
         self._seed(logged_in, schedules=[yesterday])
 
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        ), "the superseded schedule must be removed, not left firing"
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"), "the superseded schedule must be removed, not left firing"
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
 
@@ -5389,16 +4822,12 @@ operation = "run"
 schedule = "0 0 7 * * *"
 """,
         )
-        shared = _schedule_payload(
-            "shared", "0 0 5 * * *", job_names=["space-refresh", "space-publish"]
-        )
+        shared = _schedule_payload("shared", "0 0 5 * * *", job_names=["space-refresh", "space-publish"])
         shared["job_ids"] = ["job-refresh", "job-publish"]
         self._seed(api, schedules=[shared])
         return root
 
-    def test_a_schedule_split_across_two_crons_is_deleted_once(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_schedule_split_across_two_crons_is_deleted_once(self, logged_in, run_cloud, tmp_path):
         """Superseded for both groups, so each used to delete it, and the
         second delete's 404 ended the sync with schedules still unmade."""
         root = self._split_schedule(logged_in, tmp_path)
@@ -5409,9 +4838,7 @@ schedule = "0 0 7 * * *"
         assert len(logged_in.requests_for("POST", path)) == 2
 
     @pytest.mark.parametrize("delete_fails", [False, True])
-    def test_no_replacement_is_created_before_the_old_schedule_is_gone(
-        self, logged_in, run_cloud, tmp_path, monkeypatch, delete_fails
-    ):
+    def test_no_replacement_is_created_before_the_old_schedule_is_gone(self, logged_in, run_cloud, tmp_path, monkeypatch, delete_fails):
         """Both groups wait for the one delete: a replacement created beside a
         live old row fires its jobs twice."""
         root = self._split_schedule(logged_in, tmp_path)
@@ -5441,27 +4868,19 @@ schedule = "0 0 7 * * *"
         expected = 0 if delete_fails else 2
         assert len(logged_in.requests_for("POST", path)) == expected
 
-    def test_another_groups_schedule_is_left_alone(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_another_groups_schedule_is_left_alone(self, logged_in, run_cloud, tmp_path):
         """Ownership stops at the toml: a schedule binding a job this project
         does not declare is somebody else's grouping."""
         root = self._repo(tmp_path)
-        theirs = _schedule_payload(
-            "ops-nightly", "0 0 6 * * *", job_names=["space-refresh", "somebody-else"]
-        )
+        theirs = _schedule_payload("ops-nightly", "0 0 6 * * *", job_names=["space-refresh", "somebody-else"])
         theirs["job_ids"] = ["job-refresh", "job-stranger"]
         self._seed(logged_in, schedules=[theirs])
 
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
-    def test_an_unchanged_group_schedule_is_left_alone(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_unchanged_group_schedule_is_left_alone(self, logged_in, run_cloud, tmp_path):
         """A sync that re-posts an identical schedule churns `next_run_at` and
         can skip a tick — the reason the single-job path checks first."""
         root = self._repo(tmp_path)
@@ -5475,9 +4894,7 @@ schedule = "0 0 7 * * *"
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/schedules/sched-1")
 
 
 class TestSyncCarriesUndeclaredSettings:
@@ -5521,9 +4938,7 @@ class TestSyncCarriesUndeclaredSettings:
             ("parameters", {"region": "eu"}),
         ],
     )
-    def test_an_undeclared_setting_survives(
-        self, logged_in, run_cloud, tmp_path, field, value
-    ):
+    def test_an_undeclared_setting_survives(self, logged_in, run_cloud, tmp_path, field, value):
         root = self._repo(tmp_path, '[cloud]\noperation = "run"\n')
         body = self._sync_over(logged_in, run_cloud, root, **{field: value})
         assert body[field] == value
@@ -5535,9 +4950,7 @@ class TestSyncCarriesUndeclaredSettings:
         body = self._sync_over(logged_in, run_cloud, root, operation="refresh")
         assert body["operation"] == "refresh"
 
-    def test_a_declared_setting_wins_over_the_carried_one(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_declared_setting_wins_over_the_carried_one(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path, "[cloud]\ntimeout_seconds = 60\n")
         body = self._sync_over(logged_in, run_cloud, root, timeout_seconds=1800)
         assert body["timeout_seconds"] == 60
@@ -5563,9 +4976,7 @@ class TestSyncCarriesUndeclaredSettings:
             "source_key",
             "labels",
         }
-        assert content_fields == set(
-            cloud_mod._carried_settings(_job("job-1", "nightly"))
-        )
+        assert content_fields == set(cloud_mod._carried_settings(_job("job-1", "nightly")))
 
 
 class TestSyncReporting:
@@ -5574,15 +4985,11 @@ class TestSyncReporting:
     def _repo(self, root: Path) -> Path:
         directory = root / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "run"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return root
 
-    def test_a_dry_run_counts_creates_rather_than_calling_them_unchanged(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_dry_run_counts_creates_rather_than_calling_them_unchanged(self, logged_in, run_cloud, tmp_path):
         """A dry run never sends a PUT, so it cannot know whether one would mint
         a version. Reporting every project as "unchanged" was worse than not
         counting at all."""
@@ -5592,9 +4999,7 @@ class TestSyncReporting:
         assert "1 to create, 0 to update" in result.output
         assert "unchanged" not in result.output
 
-    def test_a_dry_run_counts_an_existing_job_as_an_update(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_dry_run_counts_an_existing_job_as_an_update(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         key = cloud_mod.discover_projects(root)[0].source_key
         logged_in.set(
@@ -5605,9 +5010,7 @@ class TestSyncReporting:
         result = run_cloud("sync", str(root), "--dry-run")
         assert "0 to create, 1 to update" in result.output
 
-    def test_an_unchanged_put_is_reported_as_unchanged(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_unchanged_put_is_reported_as_unchanged(self, logged_in, run_cloud, tmp_path):
         """The server keeps `current_version_id` when the content matches."""
         root = self._repo(tmp_path)
         key = cloud_mod.discover_projects(root)[0].source_key
@@ -5616,31 +5019,23 @@ class TestSyncReporting:
             f"/orgs/{logged_in.org}/jobs",
             [_job_payload("job-1", "etl", source_key=key)],
         )
-        logged_in.set(
-            "PUT", f"/orgs/{logged_in.org}/jobs/job-1", _job_payload("job-1", "etl")
-        )
+        logged_in.set("PUT", f"/orgs/{logged_in.org}/jobs/job-1", _job_payload("job-1", "etl"))
         logged_in.set("GET", f"/orgs/{logged_in.org}/schedules", [])
         result = run_cloud("sync", str(root))
         assert "0 created, 0 updated, 1 unchanged" in result.output
 
-    def test_a_dry_run_still_refuses_an_oversized_bundle(
-        self, logged_in, run_cloud, tmp_path, monkeypatch
-    ):
+    def test_a_dry_run_still_refuses_an_oversized_bundle(self, logged_in, run_cloud, tmp_path, monkeypatch):
         """Exactly what a dry run is for. Skipping the check would let one pass
         cleanly and then fail the sync it was rehearsing."""
         root = self._repo(tmp_path)
-        (root / "etl" / "big.preql").write_text(
-            _incompressible(1)[:5000], encoding="utf-8"
-        )
+        (root / "etl" / "big.preql").write_text(_incompressible(1)[:5000], encoding="utf-8")
         monkeypatch.setattr(cloud_mod, "PUBSUB_MAX_BYTES", 1000)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         result = run_cloud("sync", str(root), "--dry-run")
         assert result.exit_code != 0
         assert "over the" in result.output
 
-    def test_json_mode_emits_one_sync_event(
-        self, logged_in, run_cloud, tmp_path, json_mode
-    ):
+    def test_json_mode_emits_one_sync_event(self, logged_in, run_cloud, tmp_path, json_mode):
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         logged_in.set("GET", f"/orgs/{logged_in.org}/schedules", [])
@@ -5673,9 +5068,7 @@ class TestEnvironmentCommands:
         assert "feature_x" in result.output and "jobs: 2" in result.output
         assert "feature/x" in result.output
 
-    def test_list_says_where_things_build_when_there_are_none(
-        self, logged_in, run_cloud
-    ):
+    def test_list_says_where_things_build_when_there_are_none(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [])
         assert "production" in run_cloud("env", "list").output
 
@@ -5687,9 +5080,7 @@ class TestEnvironmentCommands:
         )
         assert "(default)" in run_cloud("env", "list").output
 
-    def test_create_is_idempotent_and_reports_what_came_back(
-        self, logged_in, run_cloud
-    ):
+    def test_create_is_idempotent_and_reports_what_came_back(self, logged_in, run_cloud):
         logged_in.set("POST", f"/orgs/{logged_in.org}/environments", self.ENV)
         result = run_cloud("env", "create", "feature_x", "--source-ref", "feature/x")
         assert result.exit_code == 0, result.output
@@ -5720,19 +5111,13 @@ class TestEnvironmentCommands:
         assert "4 job(s) copied" in result.output
 
     def test_delete_resolves_a_name_to_an_id(self, logged_in, run_cloud):
-        logged_in.set(
-            "GET", f"/orgs/{logged_in.org}/environments", [{**self.ENV, "job_count": 0}]
-        )
+        logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [{**self.ENV, "job_count": 0}])
         logged_in.set("DELETE", f"/orgs/{logged_in.org}/environments/env-1", {})
         result = run_cloud("env", "delete", "feature_x")
         assert result.exit_code == 0, result.output
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        )
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1")
 
-    def test_delete_of_a_non_empty_environment_needs_a_choice(
-        self, logged_in, run_cloud
-    ):
+    def test_delete_of_a_non_empty_environment_needs_a_choice(self, logged_in, run_cloud):
         """Deleting the record reparents its jobs into production with their
         schedules, so a non-empty environment asks which is wanted."""
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
@@ -5740,35 +5125,23 @@ class TestEnvironmentCommands:
         result = run_cloud("env", "delete", "feature_x")
         assert result.exit_code != 0
         assert "--with-jobs" in result.output and "--keep-jobs" in result.output
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1")
 
     def test_delete_refuses_both_flags_at_once(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
-        result = run_cloud(
-            "env", "delete", "feature_x", "--with-jobs", "--keep-jobs", "--yes"
-        )
+        result = run_cloud("env", "delete", "feature_x", "--with-jobs", "--keep-jobs", "--yes")
         assert result.exit_code != 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1")
 
-    def test_keep_jobs_confirms_before_moving_them_into_production(
-        self, logged_in, run_cloud
-    ):
+    def test_keep_jobs_confirms_before_moving_them_into_production(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
         logged_in.set("DELETE", f"/orgs/{logged_in.org}/environments/env-1", {})
         result = run_cloud("env", "delete", "feature_x", "--keep-jobs", input="n\n")
         assert result.exit_code != 0
         assert "production" in result.output
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1")
 
-    def test_keep_jobs_names_the_jobs_it_left_running_in_production(
-        self, logged_in, run_cloud
-    ):
+    def test_keep_jobs_names_the_jobs_it_left_running_in_production(self, logged_in, run_cloud):
         """The names collide with the production jobs they were branched from,
         so the report carries ids."""
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
@@ -5786,32 +5159,21 @@ class TestEnvironmentCommands:
         assert "2 job(s) left in production" in result.output
         assert "etl (job-a)" in result.output
         assert "publish" not in result.output
-        assert (
-            logged_in.call_for(
-                "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-            ).query
-            == {}
-        )
+        assert logged_in.call_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1").query == {}
 
     def test_delete_with_jobs_confirms_first(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
         logged_in.set("DELETE", f"/orgs/{logged_in.org}/environments/env-1", {})
         result = run_cloud("env", "delete", "feature_x", "--with-jobs", input="n\n")
         assert result.exit_code != 0
-        assert not logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        )
+        assert not logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1")
 
     def test_delete_with_jobs_and_yes_cascades(self, logged_in, run_cloud):
         logged_in.set("GET", f"/orgs/{logged_in.org}/environments", [self.ENV])
-        logged_in.set(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1", {"jobs_deleted": 2}
-        )
+        logged_in.set("DELETE", f"/orgs/{logged_in.org}/environments/env-1", {"jobs_deleted": 2})
         result = run_cloud("env", "delete", "feature_x", "--with-jobs", "--yes")
         assert result.exit_code == 0, result.output
-        assert logged_in.call_for(
-            "DELETE", f"/orgs/{logged_in.org}/environments/env-1"
-        ).query == {"cascade": ["jobs"]}
+        assert logged_in.call_for("DELETE", f"/orgs/{logged_in.org}/environments/env-1").query == {"cascade": ["jobs"]}
         assert "and 2 job(s)" in result.output
 
     def test_an_unknown_environment_lists_the_known_ones(self, logged_in, run_cloud):
@@ -5842,9 +5204,7 @@ class TestDeployKeysArePinned:
         setting makes a valid trilogy.toml audit as an unknown key."""
         from trilogy.execution.config import _KNOWN_SECTIONS
 
-        assert _KNOWN_SECTIONS["cloud"] == {"api_url", "org", JOB_ARRAY_KEY} | set(
-            DEPLOY_KEYS
-        )
+        assert _KNOWN_SECTIONS["cloud"] == {"api_url", "org", JOB_ARRAY_KEY} | set(DEPLOY_KEYS)
 
     def test_a_job_entry_accepts_every_deployment_key_and_no_deployment_key(self):
         """An entry of the `[[cloud.job]]` array is a `[cloud]` block minus the
@@ -5854,14 +5214,10 @@ class TestDeployKeysArePinned:
         # `workspace` is block-level: there is one per toml, holding the tree
         # its jobs share, so an entry declaring its own would be declaring a
         # workspace nobody else is in.
-        assert _KNOWN_SECTIONS[f"cloud.{JOB_ARRAY_KEY}"] == set(DEPLOY_KEYS) - {
-            "workspace"
-        }
+        assert _KNOWN_SECTIONS[f"cloud.{JOB_ARRAY_KEY}"] == set(DEPLOY_KEYS) - {"workspace"}
 
     def test_the_keys_are_the_settings(self):
-        assert set(DEPLOY_KEYS) == set(
-            DeploySettings(schedule="x", operation="run").__dataclass_fields__
-        )
+        assert set(DEPLOY_KEYS) == set(DeploySettings(schedule="x", operation="run").__dataclass_fields__)
 
 
 class TestDryRunWritesNothing:
@@ -5872,9 +5228,7 @@ class TestDryRunWritesNothing:
     def _repo(self, tmp_path: Path) -> Path:
         directory = tmp_path / "etl"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(
-            '[cloud]\noperation = "run"\n', encoding="utf-8"
-        )
+        (directory / "trilogy.toml").write_text('[cloud]\noperation = "run"\n', encoding="utf-8")
         (directory / "model.preql").write_text("key id int;", encoding="utf-8")
         return tmp_path
 
@@ -5886,9 +5240,7 @@ class TestDryRunWritesNothing:
         assert result.exit_code == 0, result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/environments")
 
-    def test_an_absent_environment_is_not_compared_against_production(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_absent_environment_is_not_compared_against_production(self, logged_in, run_cloud, tmp_path):
         """Falling back to `environment_id is None` would diff the branch's
         projects against production's jobs and report updates it would never
         make."""
@@ -5949,33 +5301,22 @@ operation = "refresh"
         api.set("POST", f"/orgs/{api.org}/jobs", _job_payload("job-1", "space-refresh"))
         api.set("GET", f"/orgs/{api.org}/schedules", [])
 
-    def test_sync_asks_the_server_for_the_one_workspace_by_name(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_sync_asks_the_server_for_the_one_workspace_by_name(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         self._seed(logged_in)
         assert run_cloud("sync", str(root)).exit_code == 0
         call = logged_in.call_for("GET", f"/orgs/{logged_in.org}/workspaces")
         assert call.query.get("name") == ["data"]
 
-    def test_push_asks_the_server_for_the_one_workspace_by_name(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_push_asks_the_server_for_the_one_workspace_by_name(self, logged_in, run_cloud, tmp_path):
         source = tmp_path / "src"
         source.mkdir()
         (source / "model.preql").write_text("key id int;", encoding="utf-8")
-        assert (
-            run_cloud(
-                "workspaces", "push", "--source", str(source), "--name", "space"
-            ).exit_code
-            == 0
-        )
+        assert run_cloud("workspaces", "push", "--source", str(source), "--name", "space").exit_code == 0
         call = logged_in.call_for("GET", f"/orgs/{logged_in.org}/workspaces")
         assert call.query.get("name") == ["space"]
 
-    def test_an_api_that_ignores_the_filter_still_resolves_correctly(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_api_that_ignores_the_filter_still_resolves_correctly(self, logged_in, run_cloud, tmp_path):
         """An older API ignores the parameter and answers with everything, so
         the filter saves bandwidth but cannot be relied on for correctness.
         Without the client-side match this would pick the first row back."""
@@ -5991,16 +5332,10 @@ operation = "refresh"
         )
         assert run_cloud("sync", str(root)).exit_code == 0
         # Updated the workspace actually named `data`, not the first row back.
-        assert logged_in.requests_for(
-            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-data"
-        )
-        assert not logged_in.requests_for(
-            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-other"
-        )
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-data")
+        assert not logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-other")
 
-    def test_a_name_with_url_characters_is_encoded(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_a_name_with_url_characters_is_encoded(self, logged_in, run_cloud, tmp_path):
         source = tmp_path / "src"
         source.mkdir()
         (source / "model.preql").write_text("key id int;", encoding="utf-8")
@@ -6043,9 +5378,7 @@ operation = "refresh"
         api.set("GET", f"/orgs/{api.org}/jobs", [])
         api.set("GET", f"/orgs/{api.org}/schedules", [])
 
-    def test_an_oversized_tree_is_refused_before_it_is_sent(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_an_oversized_tree_is_refused_before_it_is_sent(self, logged_in, run_cloud, tmp_path):
         root = self._oversized_repo(tmp_path)
         self._seed(logged_in)
         result = run_cloud("sync", str(root))
@@ -6053,9 +5386,7 @@ operation = "refresh"
         assert "budget" in result.output
         assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/workspaces")
 
-    def test_the_refusal_names_the_file_to_exclude(
-        self, logged_in, run_cloud, tmp_path
-    ):
+    def test_the_refusal_names_the_file_to_exclude(self, logged_in, run_cloud, tmp_path):
         root = self._oversized_repo(tmp_path)
         self._seed(logged_in)
         assert "raw_dump.json" in run_cloud("sync", str(root)).output
@@ -6092,9 +5423,7 @@ operation = "refresh"
         )
 
     @pytest.mark.parametrize("dry_run", [False, True])
-    def test_a_workspace_that_does_not_exist_yet_is_measured_too(
-        self, logged_in, dry_run
-    ):
+    def test_a_workspace_that_does_not_exist_yet_is_measured_too(self, logged_in, dry_run):
         """The size check runs before the create/update branch and before the
         dry-run return, so a workspace that does not exist yet is refused the
         same way one that does.
@@ -6132,3 +5461,194 @@ operation = "refresh"
         call = logged_in.call_for("POST", f"/orgs/{logged_in.org}/workspaces")
         assert call.headers["content-encoding"] == "gzip"
         assert json.loads(gzip.decompress(call.data))["files"] == files
+
+
+def _digest(content: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+class TestSyncSendsOnlyChangedFiles:
+    """A sync updating a shared tree sends the files that differ from the
+    workspace's manifest, so neither direction carries the whole tree."""
+
+    shape = TestSyncSchedulesDeclaredJobsTogether()
+
+    def _existing(self, api, root: Path, stored: dict[str, str], **over) -> None:
+        source_key = cloud_mod.resolve_origin((root / "data").resolve()).source_key()
+        summary = {
+            "id": "ws-1",
+            "name": "data",
+            "description": "Shared project tree for data",
+            "source_key": source_key,
+            "current_version_id": "ws-1-v1",
+            **over,
+        }
+        api.set(
+            "GET",
+            f"/v2/orgs/{api.org}/workspaces",
+            {"items": [summary], "next_cursor": None, "total": 1, "total_exact": True},
+        )
+        api.set(
+            "GET",
+            f"/orgs/{api.org}/workspaces/ws-1/manifest",
+            {
+                **summary,
+                "files": [{"name": n, "sha256": _digest(c), "size": len(c)} for n, c in stored.items()],
+            },
+        )
+        api.set(
+            "PATCH",
+            f"/orgs/{api.org}/workspaces/ws-1/files",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "changed": True,
+                "file_count": 1,
+                "total_bytes": 11,
+            },
+        )
+
+    def test_only_the_difference_is_sent(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "key id string;", "gone.preql": "x"})
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+
+        body = logged_in.body_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+        assert body == {
+            "base_version_id": "ws-1-v1",
+            "put": [{"name": "model.preql", "content": "key id int;"}],
+            "delete": ["gone.preql"],
+        }
+        assert not logged_in.requests_for("GET", f"/orgs/{logged_in.org}/workspaces")
+        assert not logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert all(job["workspace_id"] == "ws-1" for job in logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs"))
+
+    def test_a_matching_tree_sends_nothing(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "key id int;"})
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert "unchanged  workspace data" in result.output
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+        assert not logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+
+    def test_a_different_identity_takes_the_whole_tree_write(self, logged_in, run_cloud, tmp_path):
+        """The PATCH moves files only, so a workspace whose source or
+        description the sync would also change is written whole."""
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"}, source_key=None)
+        logged_in.set("GET", f"/orgs/{logged_in.org}/workspaces", [_workspace(name="data")])
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+        body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert body["source_key"]
+
+
+class TestWorkspacePushSendsOnlyChangedFiles:
+    def _source(self, tmp_path: Path, **files: str) -> Path:
+        source = tmp_path / "src"
+        source.mkdir()
+        for name, content in files.items():
+            (source / name).write_text(content, encoding="utf-8")
+        return source
+
+    def _route_patch(self, api) -> None:
+        api.set(
+            "PATCH",
+            f"/orgs/{api.org}/workspaces/ws-1/files",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "changed": True,
+                "file_count": 1,
+                "total_bytes": 4,
+            },
+        )
+
+    def test_a_files_only_change_is_a_patch(self, logged_in, run_cloud, tmp_path):
+        self._route_patch(logged_in)
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces",
+            [
+                _workspace(
+                    files=[
+                        {"name": "model.preql", "content": "key id int;"},
+                        {"name": "old.preql", "content": "x"},
+                    ]
+                )
+            ],
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
+        assert result.exit_code == 0, result.output
+        assert logged_in.body_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files") == {
+            "base_version_id": "ws-1-v1",
+            "put": [{"name": "model.preql", "content": "edit"}],
+            "delete": ["old.preql"],
+        }
+        assert not logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert "Updated workspace 'space'" in result.output
+
+    def test_a_changed_setting_takes_the_whole_tree_write(self, logged_in, run_cloud, tmp_path):
+        self._route_patch(logged_in)
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "space",
+            "--timeout-seconds",
+            "1800",
+        )
+        assert result.exit_code == 0, result.output
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+        body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
+        assert body["timeout_seconds"] == 1800
+
+    def test_a_conflict_that_already_holds_this_tree_is_the_update(self, logged_in, run_cloud, tmp_path):
+        """A retried PATCH whose first attempt landed finds the base moved; the
+        manifest showing this exact tree means the update happened."""
+        logged_in.set(
+            "PATCH",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/files",
+            logged_in.failure(409, "the workspace changed since version ws-1-v1"),
+        )
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            {
+                "id": "ws-1",
+                "current_version_id": "ws-1-v2",
+                "files": [{"name": "model.preql", "sha256": _digest("edit"), "size": 4}],
+            },
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
+        assert result.exit_code == 0, result.output
+        assert "Updated workspace 'space'" in result.output
+
+    def test_a_conflict_with_other_content_fails(self, logged_in, run_cloud, tmp_path):
+        logged_in.set(
+            "PATCH",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/files",
+            logged_in.failure(409, "the workspace changed since version ws-1-v1"),
+        )
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            {"id": "ws-1", "current_version_id": "ws-1-v3", "files": []},
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
+        assert result.exit_code != 0
+        assert "changed since" in result.output
