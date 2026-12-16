@@ -34,6 +34,7 @@ What it does not do, and you must:
 
 - **Patches.** A `HAND` line is a `setattr` patch, or an attribute read
   through a module alias, in a test or script. A patch must name every
-  module that now calls the name (the line lists them). A census plugin that
+  module that now calls the name (the line lists them). A patch whose module
+  is passed in as a value or bound by a loop is not listed: run the suite. A census plugin that
   rebinds a name in a list of modules needs the new modules added.
 - **Prose.** Comments and docs that say `module.name` need the new module.

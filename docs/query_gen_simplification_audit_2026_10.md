@@ -9500,7 +9500,28 @@ election, not the padded fallback.
      `plan_trace_model` (1,358) is records. Seam 1 is still the one open
      redesign.
 
-     **Gate** (seams 172 to 184, on `0dd90cb`): GATE_PLACEHOLDER
+     **Gate** (seams 172 to 184, on `0dd90cb`):
+     - **Definitions:** every top-level definition of the thirteen modules
+       (654) is AST-identical before and after (`verify.py`).
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `0dd90cb`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models, each tree run with `run` and compared with `diff`.
+       36,000 queries a side: 0 wrong, 0 broken, 0 SQL changed. Summary
+       reads, scans, joins and CTEs are identical.
+     - **Suite** (`-n 4`, the branch): 62,409 passed. Three modules (77
+       tests) failed to import; they pass after the tool fix below. The 17
+       failures are the credential-bound BigQuery, Snowflake and GCS tests
+       seams 161 to 171 recorded on both sides.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as on `0dd90cb` (pre-existing `EXE001` and `ISC004`).
+     - **The tool:** `apply.py` now resolves a split module's relative
+       re-imports when it rewrites an importer (it wrote `from models
+       import DomainKind` for one re-exported through `region_domains`).
+       Its `HAND` list misses a patch whose module is passed in as a value
+       or bound by a loop: the statement-scope and join-plan spies were
+       found by the suite and by a scan of every patch's target.
 
 ## Gate used
 
