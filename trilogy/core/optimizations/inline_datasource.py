@@ -4,7 +4,8 @@ from collections.abc import Sequence
 
 from trilogy.constants import CONFIG
 from trilogy.core.enums import Derivation, JoinType
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildFilterItem
+from trilogy.core.models.build import BuildConcept, BuildFilterItem
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import RawColumnExpr
 from trilogy.core.models.execute import (
     CTE,

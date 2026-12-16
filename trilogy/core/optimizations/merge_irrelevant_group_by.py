@@ -2,11 +2,8 @@ from collections import Counter
 from typing import TypeGuard
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    handle_content,
-)
+from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute import (
     CTE,
     Join,

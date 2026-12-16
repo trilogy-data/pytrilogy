@@ -20,12 +20,12 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildFunction,
     BuildParenthetical,
     BuildSubselectComparison,
     is_grain_pinned,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.datasource import RawColumnExpr
 from trilogy.core.models.execute import QueryDatasource

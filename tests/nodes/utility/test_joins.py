@@ -3,7 +3,8 @@ from collections import defaultdict
 import pytest
 
 from trilogy import parse
-from trilogy.core.domain_graph import DomainGraph, FDEdge
+from trilogy.core.domain_edges import FDEdge
+from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import JoinType, Modifier
 from trilogy.core.models.build import BuildFunction, BuildGrain
 from trilogy.core.models.execute import (

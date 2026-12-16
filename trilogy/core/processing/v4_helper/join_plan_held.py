@@ -10,9 +10,9 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildFilterItem,
     get_concept_row_arguments,
-    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     strict_fd_closure,

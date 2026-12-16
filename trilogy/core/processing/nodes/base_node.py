@@ -13,15 +13,15 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildGrain,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderBy,
     LooseBuildConceptList,
-    handle_content,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute import Join, QueryDatasource, UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import drop_proven_non_null

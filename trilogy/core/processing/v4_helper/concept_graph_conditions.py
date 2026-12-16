@@ -6,7 +6,8 @@ from collections.abc import Sequence
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildWhereClause
+from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import filter_finer_row_args
 from trilogy.core.processing.condition_atoms import decompose_condition

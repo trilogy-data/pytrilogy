@@ -13,12 +13,8 @@ from trilogy.core.enums import (
     JoinType,
     SourceType,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildDatasource,
-    BuildUnionDatasource,
-    get_grouped_aggregate_wrapper,
-)
+from trilogy.core.models.build import BoolExpr, get_grouped_aggregate_wrapper
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
     SpanScope,

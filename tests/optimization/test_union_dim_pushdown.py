@@ -2,14 +2,13 @@ from trilogy import Dialects
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, SourceType
 from trilogy.core.models.build import (
-    BuildColumnAssignment,
     BuildComparison,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
     ConceptPair,

@@ -20,10 +20,10 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildParamaterizedConceptReference,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType, NumericType, base_type
 from trilogy.core.models.execute import (
     CTE,

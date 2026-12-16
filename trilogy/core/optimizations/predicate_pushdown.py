@@ -5,10 +5,10 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
     BuildParenthetical,
     and_atoms,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, DatasourceCTE, Join, RecursiveCTE, UnionCTE
 from trilogy.core.optimizations.atom_contract import register_remover, removable
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule

@@ -19,9 +19,7 @@ deletes anyway when it null-rejects any member of the key's equivalence family.
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType, Modifier
-from trilogy.core.models.build import (
-    BuildConcept,
-)
+from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.execute import CTE, Join, UnionCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import null_padded_nodes

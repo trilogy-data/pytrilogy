@@ -6,13 +6,8 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Purpose
 from trilogy.core.graph_models import datasource_to_node
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,

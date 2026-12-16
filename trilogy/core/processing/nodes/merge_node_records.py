@@ -3,7 +3,8 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildGrain
+from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import QueryDatasource, SourceJoin, UnnestJoin
 from trilogy.core.processing.nodes.base_node import NodeJoin
 

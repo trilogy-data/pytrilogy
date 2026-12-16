@@ -11,13 +11,9 @@ from trilogy.core.graph_models import (
     is_concept_node,
     is_datasource_node,
 )
-from trilogy.core.models.build import (
-    Address,
-    BuildConcept,
-    BuildDatasource,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.datasource import Address
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.condition_utility import condition_required_addresses

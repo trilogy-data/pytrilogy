@@ -11,11 +11,11 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildRowsetItem,
     BuildWhereClause,
-    handle_content,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.processing.condition_utility import (
     is_scalar_condition,
     membership_set_addresses,

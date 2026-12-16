@@ -10,7 +10,6 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildParenthetical,
     BuildRowsetItem,
     BuildRowsetLineage,
@@ -18,9 +17,10 @@ from trilogy.core.models.build import (
     BuildWhereClause,
     get_concept_arguments,
     get_concept_row_arguments,
-    rowsets_read_by,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import rowsets_read_by
 from trilogy.core.models.datasource import Address
 from trilogy.core.processing.disconnected_components import (
     _component_map,

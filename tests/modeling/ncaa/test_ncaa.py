@@ -6,7 +6,8 @@ from pytest import raises
 from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects, Executor
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.build import BuildUnionDatasource, Factory
+from trilogy.core.models.build_datasource import BuildUnionDatasource
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.node_generators.select_helpers.datasource_injection import (
     get_union_sources,

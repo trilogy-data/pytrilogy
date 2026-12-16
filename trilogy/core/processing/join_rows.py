@@ -12,7 +12,8 @@ from dataclasses import replace
 from trilogy.constants import (
     RECURSIVE_GATING_CONCEPT,
 )
-from trilogy.core.domain_graph import DomainGraph, ResolvedRelation
+from trilogy.core.domain_edges import ResolvedRelation
+from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import (
     Derivation,
     JoinType,
@@ -21,12 +22,8 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.graph_models import address_node, datasource_node, node_address
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildComparison,
-    BuildConcept,
-    BuildDatasource,
-)
+from trilogy.core.models.build import BoolExpr, BuildComparison, BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )

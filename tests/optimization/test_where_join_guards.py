@@ -8,14 +8,13 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
-    BuildColumnAssignment,
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
 )
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
     CTE,

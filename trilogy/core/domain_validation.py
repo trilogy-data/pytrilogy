@@ -21,13 +21,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from trilogy.core.domain_graph import (
-    DomainGraph,
-    tag_scoped_joins,
-)
-from trilogy.core.domain_graph import (
-    DomainRelation as DomainRelationKind,
-)
+from trilogy.core.domain_edges import DomainRelation as DomainRelationKind
+from trilogy.core.domain_edges import tag_scoped_joins
+from trilogy.core.domain_graph import DomainGraph
 
 if TYPE_CHECKING:
     from trilogy.core.models.environment import Environment

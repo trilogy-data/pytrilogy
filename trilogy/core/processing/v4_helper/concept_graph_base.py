@@ -7,16 +7,13 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from trilogy.core import graph as nx
-from trilogy.core.domain_graph import DomainEdge
+from trilogy.core.domain_edges import DomainEdge
 from trilogy.core.enums import (
     Derivation,
     FunctionType,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildFunction,
-)
+from trilogy.core.models.build import BuildConcept, BuildFunction
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 
 from .edges import (

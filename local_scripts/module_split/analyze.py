@@ -167,7 +167,7 @@ def external_users(path: Path) -> dict[str, set[str]]:
         fp = ROOT / f
         if fp == path:
             continue
-        tree = ast.parse(fp.read_text())
+        tree = ast.parse(fp.read_text(encoding="utf-8-sig"))
         for n in ast.walk(tree):
             if isinstance(n, ast.ImportFrom) and abs_module(fp, n) == mod:
                 for a in n.names:

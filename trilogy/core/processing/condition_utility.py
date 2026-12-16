@@ -22,7 +22,6 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
@@ -30,6 +29,7 @@ from trilogy.core.models.build import (
     BuildWhereClause,
     BuildWindowItem,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import (
     ArrayType,
     DataType,

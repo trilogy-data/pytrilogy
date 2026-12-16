@@ -17,9 +17,9 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildParenthetical,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin, UnnestJoin
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import CONDITION_TYPES, decompose_condition

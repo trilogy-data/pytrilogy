@@ -4,7 +4,7 @@ partial datasources, as binding `~key` on each arm does (issue 1298)."""
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.build import (
+from trilogy.core.models.build_datasource import (
     BuildDatasource,
     union_unhealed_partial_addresses,
 )

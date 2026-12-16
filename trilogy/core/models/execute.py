@@ -37,7 +37,6 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConceptArgs,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildGrain,
@@ -46,13 +45,13 @@ from trilogy.core.models.build import (
     BuildOrderBy,
     BuildParamaterizedConceptReference,
     BuildRowsetItem,
-    DataType,
     LooseBuildConceptList,
-    RawColumnExpr,
     and_atoms,
     get_concept_row_arguments,
 )
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.core import DataType
+from trilogy.core.models.datasource import Address, RawColumnExpr
 from trilogy.core.utility import safe_quote
 from trilogy.utility import UniqueList, assume_unique, string_to_hash, unique
 

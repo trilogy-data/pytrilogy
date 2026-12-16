@@ -41,11 +41,11 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     ConceptPair,
     Join,

@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 from trilogy.constants import logger
 from trilogy.core.enums import Purpose
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildGrain
+from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX

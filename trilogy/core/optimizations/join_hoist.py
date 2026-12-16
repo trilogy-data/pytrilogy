@@ -25,12 +25,8 @@ from dataclasses import dataclass
 from typing import cast
 
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConditional,
-    BuildDatasource,
-    BuildWindowItem,
-)
+from trilogy.core.models.build import BoolExpr, BuildConditional, BuildWindowItem
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
     ConceptPair,

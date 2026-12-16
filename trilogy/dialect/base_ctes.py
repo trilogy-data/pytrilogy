@@ -16,12 +16,9 @@ from trilogy.core.address_inputs import (
 from trilogy.core.constants import UNNEST_NAME
 from trilogy.core.enums import AddressType, Derivation, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildDatasource,
-    body_column,
-)
+from trilogy.core.models.build import BoolExpr, BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_rowsets import body_column
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.execute import (
     CTE,

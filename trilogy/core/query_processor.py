@@ -3,7 +3,9 @@ from typing import NamedTuple
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.address_inputs import attach_input_providers
 from trilogy.core.constants import ROLLUP_NAMESPACE_PREFIX
-from trilogy.core.domain_graph import DomainGraph, assemble_full_graph, tag_scoped_joins
+from trilogy.core.domain_edges import tag_scoped_joins
+from trilogy.core.domain_graph import DomainGraph
+from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import FunctionType, JoinType
 from trilogy.core.models.author import (
     ConceptRef,
@@ -13,11 +15,8 @@ from trilogy.core.models.author import (
     SelectLineage,
     compute_safe_address,
 )
-from trilogy.core.models.build import (
-    BuildDatasource,
-    BuildMultiSelectLineage,
-    BuildSelectLineage,
-)
+from trilogy.core.models.build import BuildMultiSelectLineage, BuildSelectLineage
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute import CTE, DatasourceCTE, QueryDatasource, UnionCTE
 from trilogy.core.optimization import optimize_ctes

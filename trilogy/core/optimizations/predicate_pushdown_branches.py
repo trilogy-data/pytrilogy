@@ -4,10 +4,10 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
     BuildParenthetical,
     BuildWindowItem,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.optimizations.predicate_pushdown_safety import (
     _predicate_safe_past_grouping,

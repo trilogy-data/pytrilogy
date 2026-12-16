@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 if TYPE_CHECKING:
     from trilogy.core import graph as nx
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BoolExpr, BuildConcept, BuildDatasource
+    from trilogy.core.models.build import BoolExpr, BuildConcept
+    from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
     from trilogy.core.models.execute import (
         CTE,
@@ -1168,7 +1169,7 @@ def query_datasource(qds: QueryDatasource, root: StrategyNode) -> QdsTrace:
 
 
 def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
-    from trilogy.core.models.build import BuildDatasource
+    from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.execute import Join
 
     if isinstance(source, BuildDatasource):

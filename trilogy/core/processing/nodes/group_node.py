@@ -8,13 +8,13 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildGroupingSets,
     BuildOrderBy,
     BuildRowsetItem,
-    counted_key,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import counted_key
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import condition_proves_non_null

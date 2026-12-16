@@ -36,7 +36,8 @@ from __future__ import annotations
 from typing import Any
 
 from trilogy.core.enums import Derivation, JoinType, Modifier
-from trilogy.core.models.build import BuildConcept, BuildDatasource, and_atoms
+from trilogy.core.models.build import BuildConcept, and_atoms
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
     Join,

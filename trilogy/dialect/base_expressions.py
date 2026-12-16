@@ -42,8 +42,8 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildSubselectItem,
     BuildWindowItem,
-    body_column,
 )
+from trilogy.core.models.build_rowsets import body_column
 from trilogy.core.models.core import (
     ArrayType,
     DataType,

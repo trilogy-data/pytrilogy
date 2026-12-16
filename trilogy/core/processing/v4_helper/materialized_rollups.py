@@ -7,13 +7,12 @@ from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildGrain,
-    BuildUnionDatasource,
     BuildWhereClause,
     get_concept_row_arguments,
 )
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _concepts_reachable,

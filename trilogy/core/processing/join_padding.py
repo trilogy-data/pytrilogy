@@ -22,11 +22,7 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.graph_models import datasource_node
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildConcept, BuildFunction, BuildGrain
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )

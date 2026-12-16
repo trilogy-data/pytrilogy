@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from trilogy.constants import logger
-from trilogy.core.models.build import BuildDatasource
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
     QueryDatasource,

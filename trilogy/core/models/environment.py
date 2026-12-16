@@ -25,7 +25,7 @@ from trilogy.core.constants import (
     WORKING_PATH_CONCEPT,
     rowset_alias_prefix,
 )
-from trilogy.core.domain_graph import derived_key_inputs
+from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import (
     ConceptSource,
     Derivation,
@@ -64,7 +64,8 @@ from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BuildConcept, BuildEnvironment
+    from trilogy.core.models.build import BuildConcept
+    from trilogy.core.models.build_environment import BuildEnvironment
     from trilogy.parsing.helpers import Meta
 
 
@@ -1146,7 +1147,7 @@ class Environment:
         """The exact factory `materialize_for_select` builds (env merges folded
         into the scoped joins) — one construction for the full, baseline and
         delta materializations so the three cannot diverge."""
-        from trilogy.core.models.build import Factory
+        from trilogy.core.models.build_factory import Factory
 
         return Factory(
             self,
@@ -1369,13 +1370,13 @@ class Environment:
         against prior merge declarations plus the two endpoints' own
         structural derivation edges. Deliberately shallow — the full graph is
         a build-time artifact; this only needs the facts already in hand."""
-        from trilogy.core.domain_graph import (
-            DomainGraph,
+        from trilogy.core.domain_edges import (
             EdgeScope,
             declared_edge_from_join,
             structural_domain_edge,
             tag_scoped_joins,
         )
+        from trilogy.core.domain_graph import DomainGraph
 
         edge = declared_edge_from_join(*pair, scope=EdgeScope.GLOBAL)
         if edge is None:

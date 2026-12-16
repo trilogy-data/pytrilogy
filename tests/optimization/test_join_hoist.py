@@ -4,10 +4,10 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType, So
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConditional,
-    BuildDatasource,
     BuildGrain,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
     ConceptPair,

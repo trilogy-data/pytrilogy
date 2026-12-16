@@ -11,11 +11,8 @@ once per repeat (`Cover.repeated_element_counts_once`)."""
 from collections.abc import Iterable
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import holds_unique_elements
 from trilogy.core.processing.aggregate_rollup import (

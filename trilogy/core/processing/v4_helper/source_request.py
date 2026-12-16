@@ -7,13 +7,8 @@ from dataclasses import dataclass, field
 
 from trilogy.core.enums import Granularity
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildDatasource,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import and_optional
 from trilogy.core.processing.node_generators.select_helpers.datasource_nodes import (

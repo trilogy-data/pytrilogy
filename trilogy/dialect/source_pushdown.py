@@ -65,7 +65,7 @@ ASCENDING_ORDERS = frozenset({Ordering.ASCENDING})
 DESCENDING_ORDERS = frozenset({Ordering.DESCENDING})
 
 if TYPE_CHECKING:
-    from trilogy.core.models.build import BuildDatasource
+    from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.execute import CTE
 
 # The operators a plain ``--filter`` can spell. A plain filter is rendered

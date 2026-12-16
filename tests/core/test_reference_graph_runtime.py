@@ -9,10 +9,10 @@ from trilogy.core.graph_models import (
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
-    BuildDatasource,
     BuildGrain,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 
 
@@ -29,7 +29,7 @@ def make_concept(name: str, *, purpose: Purpose = Purpose.KEY) -> BuildConcept:
 
 
 def make_datasource(name: str, concepts: list[BuildConcept]) -> BuildDatasource:
-    from trilogy.core.models.build import BuildColumnAssignment
+    from trilogy.core.models.build_datasource import BuildColumnAssignment
 
     return BuildDatasource(
         name=name,

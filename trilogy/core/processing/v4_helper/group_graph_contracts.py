@@ -8,17 +8,11 @@ from dataclasses import replace
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.author import UnionSelectLineage
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildGrain,
-    BuildRowsetItem,
-    handle_content,
-    rowset_of,
-    rowsets_read_by,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildRowsetItem
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build_rowsets import handle_content, rowset_of, rowsets_read_by
 from trilogy.core.processing.functional_dependency import (
     strict_fd_determines,
 )

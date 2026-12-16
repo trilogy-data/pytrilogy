@@ -3,7 +3,7 @@ from collections import Counter
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
 
 MODEL = """
 key ws_id int;

@@ -26,12 +26,12 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildGrain,
     BuildParamaterizedConceptReference,
     BuildParenthetical,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address, AddressArgument
 from trilogy.core.models.execute import (
     CTE,

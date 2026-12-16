@@ -24,14 +24,13 @@ from trilogy.core.enums import (
 )
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import (
-    BuildColumnAssignment,
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildGrain,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment

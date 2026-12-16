@@ -12,10 +12,7 @@ from trilogy.core.graph_models import (
     concept_to_node,
     is_datasource_node,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import (
     AuthoredJoinPair,

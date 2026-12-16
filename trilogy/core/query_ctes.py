@@ -10,7 +10,8 @@ from trilogy.constants import CONFIG
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import SourceType
 from trilogy.core.ergonomics import generate_cte_names
-from trilogy.core.models.build import BuildConcept, BuildDatasource
+from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.execute import (
     CTE,

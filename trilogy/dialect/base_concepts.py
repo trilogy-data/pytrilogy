@@ -10,7 +10,6 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildComparison,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildMultiSelectLineage,
@@ -19,6 +18,7 @@ from trilogy.core.models.build import (
     BuildWindowItem,
     rollup_reaggregate,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     DataType,

@@ -99,11 +99,18 @@ def header(tree: ast.Module, lines: list[str]) -> tuple[str, str]:
         elif isinstance(st, ast.If) and "TYPE_CHECKING" in ast.unparse(st.test):
             guarded.append(text)
         elif (
-            not isinstance(st, (*DEF, ast.Assign, ast.AnnAssign))
+            not isinstance(st, (*DEF, ast.Assign, ast.AnnAssign, ast.Expr))
             and st is not docstring
         ):
             raise SystemExit(f"cannot place statement: {ast.unparse(st)[:80]}")
     return "\n".join(plain), "\n".join(guarded)
+
+
+def tail_statements(tree: ast.Module) -> list[ast.Expr]:
+    """Module-level calls after the definitions (a registry filled once its
+    classes exist): they stay at the end of MODULE."""
+    doc = tree.body[0] if ast.get_docstring(tree) else None
+    return [st for st in tree.body if isinstance(st, ast.Expr) and st is not doc]
 
 
 def module_deps(g: Graph, home: dict[str, str]) -> dict[str, dict[str, set[str]]]:
@@ -205,13 +212,19 @@ def build(plan_path: str, dry: bool) -> None:
     report_hands(ext, g, home)
     lines = g.src.splitlines()
     plain, guarded = header(g.tree, lines)
+    deps = module_deps(g, home)
     body: dict[str, list[str]] = defaultdict(list)
     for st in dict.fromkeys(g.defs.values()):
         a, b = stmt_span(lines, st)
         body[next(home[n] for n, s in g.defs.items() if s is st)].append(
             "\n".join(lines[a - 1 : b])
         )
-    deps = module_deps(g, home)
+    for st in tail_statements(g.tree):
+        a, b = stmt_span(lines, st)
+        body[path.stem].append("\n".join(lines[a - 1 : b]))
+        for n in refs(st) & set(g.defs):
+            if home[n] != path.stem:
+                deps[path.stem][home[n]].add(n)
     refuse_cycles(stems, deps)
     relative = "\nfrom ." in "\n" + plain
     files = {}
@@ -326,7 +339,7 @@ def rewrite_importers(path: Path, home: dict[str, str], tree: ast.Module) -> Non
         fp = ROOT / f
         if fp in ours:
             continue
-        lines = fp.read_text().splitlines()
+        lines = fp.read_text(encoding="utf-8-sig").splitlines()
         edits = [
             (
                 n.lineno,

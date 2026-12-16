@@ -6,9 +6,9 @@ from trilogy.core.models.build import (
     BuildFunction,
     BuildGrain,
     BuildWhereClause,
-    DataType,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.core import DataType
 from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import MergeNode, RecursiveNode, StrategyNode

@@ -5,7 +5,8 @@ from trilogy import Dialects, Environment, Executor
 from trilogy.core.enums import Derivation, Granularity, JoinType, Purpose
 from trilogy.core.exceptions import ModelValidationError
 from trilogy.core.models.author import Grain
-from trilogy.core.models.build import BuildDatasource, BuildGrain
+from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import Join, QueryDatasource
 from trilogy.core.query_node import get_query_datasources

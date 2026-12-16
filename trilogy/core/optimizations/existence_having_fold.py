@@ -41,13 +41,13 @@ from trilogy.core.models.build import (
     BuildCaseWhen,
     BuildComparison,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildParamaterizedConceptReference,
     BuildParenthetical,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
     CTE,
