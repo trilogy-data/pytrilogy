@@ -4458,7 +4458,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   FD closure reads an empty grain as a constant. Rows joined to `r` were not
   deduped to the select's grain under a rank, which counted each Acer tree
   once per city. A multi-row rowset column with no grain claims nothing
-  (`_grainless_rowset_column`).
+  (`_grainless_rowset_column`), unless the rowset is `limit 1`: one row, so
+  every column is a constant (`rowsets` 4063 took a join more without that).
 - **Harness: a SQLite float text past 15 digits** (0.3.588).
   `test_volatile_operand_drawn_once[SQLITE]` held a text to `repr` when the
   double it reads back as has a short one; SQLite's last digit can land on

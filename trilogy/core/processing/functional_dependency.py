@@ -66,11 +66,14 @@ def _reads_select_grain_row(
 def _grainless_rowset_column(concept: BuildConcept) -> bool:
     """A rowset column left without a grain because it is a component of its
     rowset's own (a filtered key, `city ? c as v0`): it varies per row, so it
-    claims nothing, where an empty grain reads as a constant (57199)."""
+    claims nothing, where an empty grain reads as a constant (57199). Under a
+    `limit 1` the rowset is one row, and every column a constant (4063)."""
+    lineage = concept.lineage
     return (
-        concept.derivation == Derivation.ROWSET
+        isinstance(lineage, BuildRowsetItem)
         and not concept.grain.components
         and concept.granularity != Granularity.SINGLE_ROW
+        and not (lineage.rowset.select.limit or 2) <= 1
     )
 
 
