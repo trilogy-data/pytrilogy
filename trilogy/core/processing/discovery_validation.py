@@ -9,10 +9,8 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    condition_implies,
-    decompose_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.nodes import (
     StrategyNode,
 )

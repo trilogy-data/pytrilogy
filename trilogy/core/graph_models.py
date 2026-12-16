@@ -12,12 +12,14 @@ from trilogy.core.models.build import (
     BuildUnionDatasource,
     BuildWhereClause,
 )
-from trilogy.core.processing.condition_utility import (
-    ExcludedEnumValues,
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_domains import ExcludedEnumValues
+from trilogy.core.processing.condition_implication import (
     condition_implies,
     condition_implies_with_extras,
+)
+from trilogy.core.processing.condition_utility import (
     condition_required_addresses,
-    decompose_condition,
     is_scalar_condition,
 )
 
@@ -584,7 +586,7 @@ class ScopeDatasources:
     follows the nodes kept, including the covering unions minted when the
     graph is generated (`union_sources`). The
     binding facts a plan's keyspace reads are cached per object
-    (`keyspace.scope_facts`), so a heal that changes nothing hands its
+    (`keyspace_facts.scope_facts`), so a heal that changes nothing hands its
     authored bindings, facts and all, to the plan. ``excluded_enum_values``
     is the discriminator domain the statement's row gate rules out
     (`partial_bridging.gate_excluded_values`): partition-family proofs

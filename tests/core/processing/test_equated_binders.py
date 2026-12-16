@@ -25,7 +25,8 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     UnnestJoin,
 )
-from trilogy.core.processing.join_key_cover import (
+from trilogy.core.processing.join_key_carries import key_providers
+from trilogy.core.processing.join_key_twins import (
     _determined_within,
     _equated_on,
     _group_rows,
@@ -35,7 +36,6 @@ from trilogy.core.processing.join_key_cover import (
     _null_rejecting,
     _one_value_set,
     _regroups_own_rows,
-    key_providers,
 )
 from trilogy.core.processing.join_sides import (
     _row_tables,

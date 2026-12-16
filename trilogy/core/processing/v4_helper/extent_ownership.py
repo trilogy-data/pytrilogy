@@ -41,7 +41,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
-from trilogy.core.processing.condition_utility import concepts_implied_non_null
+from trilogy.core.processing.condition_null_proofs import concepts_implied_non_null
 
 from .constants import FINAL_NODE_ID, ROW_STREAM_DERIVATIONS
 from .models import ExtentOwnership, GroupAttrs, RootReason

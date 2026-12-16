@@ -8,7 +8,7 @@ from trilogy.core.processing.v4_helper.existence_wiring import _deep_copy_node
 from trilogy.core.processing.v4_helper.final_merge_bridges import (
     _plan_moved_contributor,
 )
-from trilogy.core.processing.v4_helper.group_parents import _slice_scope
+from trilogy.core.processing.v4_helper.group_parent_slices import _slice_scope
 from trilogy.core.processing.v4_helper.join_plan_model import (
     JoinPlan,
     Pairing,

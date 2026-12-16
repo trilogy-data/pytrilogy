@@ -386,7 +386,7 @@ def _same_model(left: tuple[tuple, ...], right: tuple[tuple, ...]) -> bool:
 class DuplicateOrigin:
     """Where a duplicated environment came from and what both held then:
     enough to say later which of its concepts are still its parent's, so the
-    parent's built baseline serves them (`query_processor._inherited_caches`).
+    parent's built baseline serves them (`query_build_caches._inherited_caches`).
     Every object named here is held, so an identity check cannot false-hit on
     a recycled id."""
 
@@ -1401,7 +1401,7 @@ class Environment:
 
     def build_stamp(self) -> tuple:
         """Identifies one content state for everything a build reads; see
-        `query_processor._session_build_caches` for what each part covers."""
+        `query_build_caches._session_build_caches` for what each part covers."""
         return (
             self.concepts.structure_version,
             self.datasources.content_version,
@@ -1895,7 +1895,7 @@ class Environment:
         self, input: str, namespace: str | None = None, persist: bool = False
     ) -> tuple[Environment, list]:
         from trilogy import parse
-        from trilogy.core.query_processor import process_persist
+        from trilogy.core.query_persist import process_persist
         from trilogy.core.statements.author import (
             MultiSelectStatement,
             PersistStatement,

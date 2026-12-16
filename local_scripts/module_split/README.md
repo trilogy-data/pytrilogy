@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 171 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 184 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash

@@ -14,10 +14,8 @@ from trilogy.core.models.build import (
     get_concept_row_arguments,
     rollup_operator,
 )
-from trilogy.core.processing.condition_utility import (
-    condition_implies,
-    decompose_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_implication import condition_implies
 
 
 def _aggregate_inputs(concept: BuildConcept) -> list[BuildConcept]:

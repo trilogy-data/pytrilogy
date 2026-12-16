@@ -26,12 +26,12 @@ from trilogy.core.models.execute import (
     UnnestJoin,
 )
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_absence import holds_on_absent_group
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import (
     condition_proves_non_null,
-    decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
-    holds_on_absent_group,
     non_null_proofs,
     side_padding_proofs,
 )

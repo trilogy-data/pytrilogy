@@ -27,7 +27,7 @@ _current: list[str] = [""]
 def _layer(concept, cte) -> str | None:
     from trilogy.core.models.execute import CTE, UnionCTE
     from trilogy.core.optimizations.null_safe_join import proven_non_null
-    from trilogy.core.processing.condition_utility import condition_proves_non_null
+    from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
     from trilogy.core.processing.utility import equivalent_addresses
 
     if not proven_non_null(concept, cte):
@@ -45,7 +45,7 @@ def _layer(concept, cte) -> str | None:
 
 
 def _planned_local(cte, pair) -> bool:
-    from trilogy.core.processing.condition_utility import condition_proves_non_null
+    from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 
     condition = cte.source.condition
     if condition is None:
@@ -77,7 +77,7 @@ def pytest_configure(config) -> None:
     path = f"{out}.{worker}.jsonl" if worker else out
     from trilogy.core.models.execute import CTE, Join
     from trilogy.core.optimizations import null_safe_join as m
-    from trilogy.core.processing.condition_utility import condition_proves_non_null
+    from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 
     original = m.SimplifyNullSafeJoins.optimize
 

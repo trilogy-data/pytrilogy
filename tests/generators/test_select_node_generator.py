@@ -13,14 +13,14 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
+from trilogy.core.processing.node_generators.select_graph_sources import SourcedScans
 from trilogy.core.processing.node_generators.select_merge_node import (
     SearchCriteria,
-    SourcedScans,
-    _joint_plan,
     create_datasource_node,
     get_graph_partial_nodes,
     resolve_subgraphs,
 )
+from trilogy.core.processing.node_generators.select_merge_parents import _joint_plan
 from trilogy.core.processing.node_generators.select_node import gen_select_node
 from trilogy.core.processing.nodes import ConstantNode, MergeNode, SelectNode
 from trilogy.core.statements.author import PersistStatement

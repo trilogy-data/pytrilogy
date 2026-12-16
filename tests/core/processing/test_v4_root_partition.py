@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from models import DomainKind
 
 from tests.helpers.planning import built_groups, recorded
 from tests.helpers.rows import executor_for, fetch_rows
@@ -12,7 +13,6 @@ from trilogy import Dialects, Environment
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.v4_helper.models import RootReason
-from trilogy.core.processing.v4_helper.region_domains import DomainKind
 
 _MODEL = """
 key user_id int;

@@ -123,11 +123,11 @@ from trilogy.core.models.execute import (
     filter_case_elided,
 )
 from trilogy.core.processing.utility import sort_select_output_processed
+from trilogy.core.query_persist import process_persist
 from trilogy.core.query_processor import (
     process_call,
     process_chart,
     process_copy,
-    process_persist,
     process_query,
 )
 from trilogy.core.statements.author import (

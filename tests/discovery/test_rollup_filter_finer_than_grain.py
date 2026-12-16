@@ -10,7 +10,7 @@ the plan then inner-joins it to a filtered, non-distinct fact scan and re-sums
 -- dropping the filter and fanning the aggregate out at the same time
 (west 6, east 2 against a five-row table).
 
-`network_build.rollup_concepts_by_node` therefore withholds the rollup binding
+`network_inputs.rollup_concepts_by_node` therefore withholds the rollup binding
 whenever a filter finer than the target grain is in play, including one this
 request has deferred to a caller (`SourceRequest.deferred_conditions`) -- which
 is how it arrives here, since gen_root re-plans the row scan unconditioned and

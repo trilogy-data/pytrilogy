@@ -11,13 +11,13 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.utility import walk_lineage
 
 from .constants import EdgeKind
 from .edges import EdgeMap, edge_kind
 from .models import ConceptAttrs
-from .region_domains import RegionDomain
+from .region_domain_base import RegionDomain
 from .root_dimension_clusters import _split_root_dimension_clusters
 from .root_partition_base import _grouping_keys, _RootDemand
 

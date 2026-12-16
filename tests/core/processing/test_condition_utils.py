@@ -14,17 +14,19 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.core import DataType, EnumType
-from trilogy.core.processing.condition_utility import (
-    _is_tautology as _is_taut_impl,
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_domains import (
+    conditions_partition_covers,
+    conditions_partition_domain,
 )
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_implication import (
     condition_implies,
     condition_implies_with_extras,
     condition_value_implies,
     conditions_mutually_exclusive,
-    conditions_partition_covers,
-    conditions_partition_domain,
-    decompose_condition,
+)
+from trilogy.core.processing.condition_utility import _is_tautology as _is_taut_impl
+from trilogy.core.processing.condition_utility import (
     filter_union_children,
     flatten_conditions,
     merge_conditions,

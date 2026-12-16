@@ -16,7 +16,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import QueryDatasource, UnnestJoin
-from trilogy.core.processing.condition_utility import condition_proves_non_null
+from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.nodes.base_node import (
     StrategyNode,
     resolve_concept_map,

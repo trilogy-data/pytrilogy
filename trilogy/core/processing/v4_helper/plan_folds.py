@@ -19,9 +19,7 @@ from trilogy.core.models.build import (
     BuildGrain,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    where_of,
-)
+from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.grain_utility import grain_claim_unheld
 from trilogy.utility import unique
 

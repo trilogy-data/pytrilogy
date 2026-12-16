@@ -1,7 +1,7 @@
 # Partial keys, value NULLs, and pin-healing
 
 Implementation: `trilogy/core/processing/partial_bridging.py` (pin-healing),
-invoked once per single-stage SELECT in `query_processor.get_query_node`,
+invoked once per single-stage SELECT in `query_node.get_query_node`,
 after the build environment materializes and before `generate_graph`; join
 licensing in `trilogy/core/processing/join_resolution.py`
 (`get_join_type`, `get_modifiers`, `ensure_content_preservation`). Tests:

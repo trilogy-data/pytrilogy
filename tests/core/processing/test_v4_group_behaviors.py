@@ -93,12 +93,10 @@ from trilogy.core.processing.v4_helper.group_graph_contracts import (
     _refresh_input_contracts,
     _refresh_shapes_rows,
 )
-from trilogy.core.processing.v4_helper.group_merge import (
-    _apply_input_contracts,
-    _pre_merge_parents,
-)
-from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
+from trilogy.core.processing.v4_helper.group_merge import _apply_input_contracts
+from trilogy.core.processing.v4_helper.group_parent_reads import _parent_nodes_for
 from trilogy.core.processing.v4_helper.group_parts import ParentBuild
+from trilogy.core.processing.v4_helper.group_premerge import _pre_merge_parents
 from trilogy.core.processing.v4_helper.group_rule_aggregates import partition_aggregates
 from trilogy.core.processing.v4_helper.group_rule_roots import partition_roots
 from trilogy.core.processing.v4_helper.group_rule_signatures import (
@@ -117,7 +115,7 @@ from trilogy.core.processing.v4_helper.models import (
     InputChannel,
 )
 from trilogy.core.processing.v4_helper.parent_folds import _fold_passthrough_parents
-from trilogy.core.processing.v4_helper.planned_keys import (
+from trilogy.core.processing.v4_helper.planned_key_sides import (
     _join_elected_bridges,
     _region_reads_by_side,
     side_members,

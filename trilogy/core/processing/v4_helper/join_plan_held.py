@@ -18,7 +18,7 @@ from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )
 
-from .concept_graph import _memberships
+from .concept_graph_relations import _memberships
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .join_plan_identity import _concept_or_origin, _group_parents, lineage_pinned_grain
 from .join_plan_model import JoinPlan, Pairing, PairingKind, _FinalSides

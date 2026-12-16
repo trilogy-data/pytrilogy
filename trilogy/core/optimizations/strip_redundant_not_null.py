@@ -46,9 +46,9 @@ from trilogy.core.models.execute import (
 from trilogy.core.optimizations.atom_contract import register_remover
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import null_padded_nodes
+from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.condition_utility import (
     combine_condition_atoms,
-    gather_non_null_proofs,
     is_scalar_condition,
     not_null_concept,
 )

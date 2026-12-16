@@ -28,15 +28,15 @@ from trilogy.core.processing.basic_graph import (
     build_basic_concept_graph,
     get_derivable_concepts,
 )
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_domains import (
     NULL_MEMBER,
     ExcludedEnumValues,
     conditions_partition_covers,
     conditions_partition_domain,
-    decompose_condition,
     effective_enum_domain,
-    merge_conditions,
 )
+from trilogy.core.processing.condition_utility import merge_conditions
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )

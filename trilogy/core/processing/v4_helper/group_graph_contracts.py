@@ -63,9 +63,7 @@ from .models import (
 from .projection import (
     iter_row_lineage,
 )
-from .region_domains import (
-    key_aggregates_apart,
-)
+from .region_domain_streams import key_aggregates_apart
 
 
 def _color_phases(

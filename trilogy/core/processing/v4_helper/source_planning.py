@@ -23,7 +23,7 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import condition_implies
+from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.functional_dependency import strict_fd_closure
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.select_helpers.datasource_nodes import (

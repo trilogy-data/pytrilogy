@@ -10,10 +10,8 @@ from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import address_node
 from trilogy.core.models.build import BoolExpr
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import (
-    args_holding_on_absent,
-    non_null_proofs,
-)
+from trilogy.core.processing.condition_absence import args_holding_on_absent
+from trilogy.core.processing.condition_null_proofs import non_null_proofs
 
 from .join_facts import JoinFacts, SideFacts
 from .join_rows import _full_keys, _pads_for_different_members, _passed_all

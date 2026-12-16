@@ -65,7 +65,7 @@ from .labels import (
     label_scope,
 )
 from .models import ConceptAttrs
-from .network_build import null_sensitive
+from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
     lineage_existence_only,

@@ -15,7 +15,7 @@ import pytest
 
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper.planned_keys import _carry_needs_own_node
+from trilogy.core.processing.v4_helper.planned_key_widening import _carry_needs_own_node
 from trilogy.executor import Executor
 
 TEMPLATE = """

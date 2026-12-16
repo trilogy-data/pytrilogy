@@ -13,7 +13,7 @@ from trilogy.core.models.build import (
     rowset_of,
 )
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import padding_disjuncts
+from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.utility import PADS_LEFT_JOIN_TYPES, PADS_RIGHT_JOIN_TYPES
 
 from .join_facts import JoinFacts, JoinOrderOutput, SideFacts

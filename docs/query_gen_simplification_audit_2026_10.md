@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -9375,6 +9375,132 @@ election, not the padded fallback.
      - `local_scripts/sql_ab/join_census.py` raises a `KeyError` on
        `_regraft_candidate` on `d77ee0f` too: it wraps a name `group_graph`
        no longer holds. It is left as found.
+
+172. **A query's processing in owned modules (landed).**
+     `query_processor.py` was 2,019 lines, in the audit's scope from the
+     start. It keeps `process_query` and its steps (501 lines). Its parts:
+     - `query_node`: a statement's planned node (discovery, the
+       connectivity and unresolved-output checks, the HAVING wrap, the
+       ORDER BY carry);
+     - `query_build_caches`: the build caches a session shares and the
+       baseline they fork from;
+     - `query_ctes`: a planned node's CTEs (its source map, base name and
+       alias, joins and class);
+     - `query_persist`: a persist statement.
+
+     The 71 definitions are AST-identical. The duplicate-baseline tests
+     read `_session_build_caches`, `BuildCaches` and `dependents` through
+     `query_build_caches`; the keyspace and statement-scope spies patch
+     `search_concepts_v4` and `generate_scope_graph` in `query_node`.
+
+173. **Condition reads in owned modules (landed).**
+     `condition_utility.py` (1,786 lines, a flat library 79 modules
+     import) had no stage to split by. It splits by the question asked. It
+     keeps the conjunction reads (`merge_conditions`, `flatten_conditions`,
+     `is_scalar_condition`, ...; 523 lines) over:
+     - `condition_atoms`: a condition's atoms and literals
+       (`decompose_condition`, the allowed-value map);
+     - `condition_domains`: the domains conditions cover, partitions and
+       `simplify_conditions`;
+     - `condition_implication`: whether one condition implies another;
+     - `condition_null_proofs`: what a condition proves non-null (the
+       forced-true component kept whole), and `condition_absence` above
+       it: what holds on an absent group, at zero.
+
+     The 110 definitions are AST-identical.
+
+174. **The keyspace in owned modules (landed).** `keyspace.py` was
+     1,344 lines. It keeps `build_keyspace` (301 lines). Its steps are
+     `keyspace_regions` (a region's peers, emptiers and reach),
+     `keyspace_region_reads` and `keyspace_witness` (a rowset's witness),
+     over `keyspace_entities` and `keyspace_facts` (a scope's model facts
+     and their cache). The 68 definitions are AST-identical. The rollup
+     width test counts `_entity_keys` through one spy in each of its
+     three callers.
+
+175. **A group's parents in owned modules (landed).**
+     `group_parents.py` was 1,327 lines. It keeps `_shaped_parents` and
+     `_group_inputs` (136 lines). Its steps are `group_parent_dedup` (an
+     aggregate's input at the grain it reads), `group_parent_shapes`
+     (windows at a grain, first-row reads) and `group_parent_reads` (the
+     parents a group reads), over `group_parent_slices` (a consumer's
+     slice). The 42 definitions are AST-identical.
+
+176. **Planned keys in owned modules (landed).** `planned_keys.py` was
+     1,194 lines. It keeps the subtree pins and the planned-key carry (216
+     lines). Its steps are `planned_key_lookups` (keys projected through
+     lookups), `planned_key_sides` (a planned join's sides),
+     `planned_join_keys` (the join keys a node carries) and
+     `planned_key_widening` (a scan chain widened for a key). The 50
+     definitions are AST-identical.
+
+177. **An atom's placement in owned modules (landed).**
+     `placement_atom.py` was 1,190 lines. It keeps `_place_atom` (58
+     lines). Its steps are `placement_upstream`, `placement_region_domain`,
+     `placement_candidates`, `placement_elected_hosts` and
+     `placement_host_filters`. The 43 definitions are AST-identical.
+
+178. **Stage 1's passes in owned modules (landed).** `concept_graph.py`
+     (1,124 lines, what seam 160 left) keeps `build_concept_graph` (197
+     lines). Its passes are `concept_graph_aggregates`,
+     `concept_graph_relations`, `concept_graph_conditions` and
+     `concept_graph_existence`. The 29 definitions are AST-identical.
+
+179. **Region domains in owned modules (landed).** `region_domains.py`
+     was 1,087 lines. It keeps `decide_region_domains` (103 lines). Its
+     steps are `region_domain_scope` (a region's domain),
+     `region_domain_feeds` (domains fed to present scalars) and
+     `region_domain_streams` (the row streams and producers a domain
+     splits or detaches), over `region_domain_base`. The 42 definitions are
+     AST-identical. Seam 1's plumbing is unchanged: this only moves it.
+
+180. **The source network's build in owned modules (landed).**
+     `network_build.py` was 1,065 lines. It keeps `build_source_network`
+     (303 lines). Its steps are `network_candidates`, `network_inputs` and
+     `network_nulls`; with them it is still the network stack's only
+     build-model reader. The 36 definitions are AST-identical.
+
+181. **A group's merge in owned modules (landed).** `group_merge.py` was
+     1,057 lines. It keeps `_merge_parents` (227 lines). Its steps are
+     `group_premerge` (the pre-merge parents and their plan),
+     `group_merge_aggregates` and `group_merge_passengers`. The 32
+     definitions are AST-identical. The `_merge_plan` spies patch
+     `group_premerge`, and the FINAL join-plan spy patches
+     `plan_final_join` there in place of `group_merge`.
+
+182. **A join's key cover in owned modules (landed).**
+     `join_key_cover.py` was 1,182 lines. It keeps `_join_facts` (124
+     lines). Its steps are `join_key_pairs` (a join's covered key pairs)
+     and `join_key_twins` (a twin's cover), over `join_key_carries`. The 41
+     definitions are AST-identical. `twins_census_plugin` reads each name
+     from its new module.
+
+183. **A select merge in owned modules (landed).**
+     `select_merge_node.py` was 1,269 lines. It keeps
+     `gen_select_merge_node` (278 lines). Its steps are
+     `select_root_searches`, `select_merge_parents` and
+     `select_graph_sources`, over `select_pruned_graph`. The 47 definitions
+     are AST-identical.
+
+184. **Predicate pushdown in owned modules (landed).**
+     `predicate_pushdown.py` was 1,310 lines. It keeps the two rules (868
+     lines, most of it `PredicatePushdown` itself). Its steps are
+     `predicate_pushdown_removal`, `predicate_pushdown_branches` and
+     `predicate_pushdown_safety`. The 43 definitions are AST-identical.
+
+     **Status.** Seams 172 to 184 split 13 modules (16,954 lines) into 64,
+     none over 868 lines. Every definition (654) is AST-identical. No
+     planner or optimizer module is over 1,000 lines. The audit's scope
+     has two long modules left:
+     - `dialect/base.py` (4,320 lines): 2,949 of them are one class,
+       `BaseDialect`. Splitting it needs mixins, which changes the class's
+       MRO, so it is not a pure move.
+     - `merge_node` (1,643): one class.
+
+     `plan_trace_model` (1,358) is records. Seam 1 is still the one open
+     redesign.
+
+     **Gate** (seams 172 to 184, on `0dd90cb`): GATE_PLACEHOLDER
 
 ## Gate used
 

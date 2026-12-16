@@ -54,8 +54,8 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     strip_condition_atom,
 )
+from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.condition_utility import (
-    gather_non_null_proofs,
     is_scalar_condition,
     membership_set_addresses,
 )

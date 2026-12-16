@@ -24,10 +24,8 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import Join, QueryDatasource, UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_utility import (
-    drop_proven_non_null,
-    merge_conditions_and_dedup,
-)
+from trilogy.core.processing.condition_null_proofs import drop_proven_non_null
+from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 

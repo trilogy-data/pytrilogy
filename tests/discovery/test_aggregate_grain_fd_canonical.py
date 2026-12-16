@@ -13,7 +13,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.models.environment import Environment
-from trilogy.core.query_processor import get_query_node
+from trilogy.core.query_node import get_query_node
 
 _MODEL = """
 key order_id int;

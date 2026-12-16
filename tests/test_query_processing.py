@@ -1,4 +1,5 @@
-from trilogy.core.query_processor import get_query_datasources, process_query
+from trilogy.core.query_node import get_query_datasources
+from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 
 

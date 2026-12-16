@@ -21,7 +21,7 @@ from .group_parts import RootRequest
 from .history import V4History
 from .join_plan_model import JoinPlan, PairingKind
 from .models import GroupAttrs
-from .planned_keys import _join_elected_bridges, _planned_side, side_members
+from .planned_key_sides import _join_elected_bridges, _planned_side, side_members
 from .strategy_common import _concepts_at, _iter_strategy_nodes, _leaf_datasources
 
 

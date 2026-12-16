@@ -56,14 +56,14 @@ from trilogy.core.models.execute import (
     pair_matches_nulls,
 )
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_absence import zero_rejections
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import (
     concepts_implied_non_null,
-    decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
     non_null_proofs,
     opaque_binding_addresses,
-    zero_rejections,
 )
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.core.processing.join_rows import preserved_sources

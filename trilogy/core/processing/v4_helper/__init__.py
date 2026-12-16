@@ -11,7 +11,13 @@ Each stage of discovery lives in its own module:
     front_build       : one discovery's build from its concept graph
     concept_graph     : stage 1: build the concept-lineage DAG
                         (steps: concept_graph_walk, _grains, _backfill,
-                        _alternatives, over concept_graph_base)
+                        _alternatives, _aggregates, _relations,
+                        _conditions, _existence, over concept_graph_base)
+    keyspace          : the plan's row universe (keyspace_regions,
+                        _region_reads, _witness, over keyspace_entities
+                        and keyspace_facts)
+    region_domains    : a region's own rows as a domain (region_domain_scope,
+                        _feeds, _streams, over region_domain_base)
     group_graph       : stage 2: collapse concepts into co-projectable groups
                         (steps: group_graph_sets, _reads, _contracts,
                         _buckets, _conditions, over group_graph_base;
@@ -22,7 +28,10 @@ Each stage of discovery lives in its own module:
                         group_rule_base)
     condition_placement : stage 2: place the WHERE's atoms on groups
                         (steps: placement_atom, placement_relation_hosts,
-                        placement_exposing, placement_scope, placement_base)
+                        placement_exposing, placement_scope, placement_base;
+                        the atom's steps: placement_upstream,
+                        _region_domain, _candidates, _elected_hosts,
+                        _host_filters)
     root_partition    : stage 2: split the root demand by reader
                         (root_peel, root_dimension_clusters,
                         root_condition_scans, over root_partition_base)
@@ -32,6 +41,12 @@ Each stage of discovery lives in its own module:
                         planned_keys, grain_contract, existence_wiring,
                         parent_folds, group_demand, group_parts and
                         strategy_common)
+    group_build       : stage 3: one group's node, over group_parents
+                        (group_parent_reads, _slices, _dedup, _shapes) and
+                        group_merge (group_premerge, group_merge_aggregates,
+                        _passengers)
+    planned_keys      : the keys a plan carries (planned_key_sides,
+                        _widening, _lookups, planned_join_keys)
     final_assembly    : stage 4: FINAL (final_sole_contributor and
                         final_facts, over final_assembly_records)
     final_merge       : stage 4: FINAL over several contributors
@@ -43,7 +58,9 @@ Source selection for one group is its own stack, layered so that only the
 bottom of it reads build models:
 
     network_model       : the vocabulary: candidates, covers, obligations, cost
-    network_build       : stage A: label the network (the ONLY build-model reader)
+    network_build       : stage A: label the network (with its steps
+                          network_candidates, network_inputs and
+                          network_nulls, the ONLY build-model reader)
     network_coalescing  : stage A: presence probes and union-join axis families
     network_topology    : how a cover hangs together; shared by the two stages
     network_obligations : what a partial cover still owes

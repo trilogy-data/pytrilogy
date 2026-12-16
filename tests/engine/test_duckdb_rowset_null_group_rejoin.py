@@ -65,7 +65,7 @@ def test_null_dimension_group_survives_branch_rejoin(query):
 # sale line, so it is absent there and the counts are 0, not 1 for a hash of
 # padding. Through the rowset too: the
 # body pads the item, and the plan reading it holds the same region
-# (`keyspace.RowsetWitness`), so the counts read the body's solid rows.
+# (`keyspace_witness.RowsetWitness`), so the counts read the body's solid rows.
 UNSOLD_MODEL = MODEL.replace(
     "union all select 30, cast(null as varchar)'''",
     "union all select 30, cast(null as varchar) union all select 40, 'gamma' '''",

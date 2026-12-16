@@ -3,7 +3,7 @@ is widened arm by arm, and never descends into its arms one at a time."""
 
 from trilogy import Environment
 from trilogy.core.processing.nodes import SelectNode, UnionNode
-from trilogy.core.processing.v4_helper.planned_keys import _widen_scan_chain
+from trilogy.core.processing.v4_helper.planned_key_widening import _widen_scan_chain
 from trilogy.core.processing.v4_helper.projection import (
     renderable_addresses,
     widen_projection,

@@ -209,10 +209,8 @@ def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
     (`_atom_holds`). One predicate may be held partly by the CTE's own WHERE
     and partly by parents, as when pushdown moves some atoms of the WHERE
     into a parent's HAVING."""
-    from trilogy.core.processing.condition_utility import (
-        condition_implies,
-        decompose_condition,
-    )
+    from trilogy.core.processing.condition_atoms import decompose_condition
+    from trilogy.core.processing.condition_implication import condition_implies
 
     where_cond = lineage.where.conditional
     own = cte.condition
@@ -229,7 +227,7 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
     CTE parents where it holds: a group parent's HAVING holding the filter's
     aggregate condition, or a projection passing that column through from
     one."""
-    from trilogy.core.processing.condition_utility import condition_implies
+    from trilogy.core.processing.condition_implication import condition_implies
 
     if not isinstance(cte, CTE):
         return False
@@ -958,9 +956,9 @@ class CTE:
 
     @property
     def condition_placement(self) -> ConditionPlacement:
+        from trilogy.core.processing.condition_atoms import decompose_condition
         from trilogy.core.processing.condition_utility import (
             contains_window,
-            decompose_condition,
             is_scalar_condition,
             references_any_concept,
         )
@@ -1903,7 +1901,7 @@ class QueryDatasource:
         own WHERE proves, so join planning and null-safe rendering see them
         uniformly."""
         from trilogy.core.functions import propagates_argument_nulls
-        from trilogy.core.processing.condition_utility import (
+        from trilogy.core.processing.condition_null_proofs import (
             condition_proves_non_null,
         )
 
