@@ -66,10 +66,8 @@ from .group_parts import (
     _GroupBuild,
     _project_basic_aggregate_inputs,
 )
-from .join_plan import (
-    JoinPlan,
-    plan_final_join,
-)
+from .join_plan import plan_final_join
+from .join_plan_model import JoinPlan
 from .models import (
     GroupAttrs,
     JoinedRows,

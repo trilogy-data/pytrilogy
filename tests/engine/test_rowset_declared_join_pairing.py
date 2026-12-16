@@ -13,7 +13,7 @@ import pytest
 from tests.helpers.rows import customer_twins, twin_rows
 from trilogy.core.enums import Derivation
 from trilogy.core.processing.v4_helper import group_graph_contracts
-from trilogy.core.processing.v4_helper.join_plan import carryable
+from trilogy.core.processing.v4_helper.join_plan_held import carryable
 from trilogy.core.processing.v4_helper.models import DepthLabel, GroupAttrs
 from trilogy.executor import Executor
 

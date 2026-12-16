@@ -20,10 +20,8 @@ from trilogy.core.processing.v4_helper.constants import DepthLabel
 from trilogy.core.processing.v4_helper.group_graph_contracts import (
     _source_asked_root_keys,
 )
-from trilogy.core.processing.v4_helper.join_plan import (
-    _paired_grain,
-    _relevant_carry_keys,
-)
+from trilogy.core.processing.v4_helper.join_plan_carries import _relevant_carry_keys
+from trilogy.core.processing.v4_helper.join_plan_held import _paired_grain
 from trilogy.core.processing.v4_helper.models import (
     GroupAttrs,
     GroupInputContract,

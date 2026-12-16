@@ -15,13 +15,15 @@ from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildWhereC
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.nodes import MergeNode
-from trilogy.core.processing.v4_helper.source_planning import (
-    SourceRequest,
+from trilogy.core.processing.v4_helper.source_finer_rollup import (
     _finer_filter_rollup_source,
     _plan_complete_where_source,
+)
+from trilogy.core.processing.v4_helper.source_planning import (
     _plan_finer_filter_rollup,
     plan_source,
 )
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
 from trilogy.parser import parse
 
 # Base orders fact + a per-customer summary (exact customer grain) + a

@@ -210,6 +210,10 @@ class Job(BaseModel):
     #: self-contained. Identity, not content: it is moved by `PATCH`, and a
     #: content `PUT` leaves it alone.
     workspace_id: str | None = None
+    #: Sorted labels, `None` for none. Identity, moved by `PATCH`. What a
+    #: label does is the org's label policy (by default `adhoc` deletes the
+    #: job once quiet).
+    labels: list[str] | None = None
     #: The one script this job executes, relative to the resolved workdir;
     #: `None` = the whole directory. Content, like `operation`: a `PUT` that
     #: omits it clears it, so an update has to resend what it means to keep.

@@ -19,10 +19,10 @@ from trilogy.core.processing.v4_helper.concept_graph import (
     computed_origin_relation_members,
 )
 from trilogy.core.processing.v4_helper.source_planning import (
-    SourceRequest,
     _network_source,
     plan_source,
 )
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
 
 ORIGINS = {
     "alias": "{raw}",

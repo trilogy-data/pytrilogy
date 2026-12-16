@@ -1606,7 +1606,7 @@ class Join(Generic[NodeT]):
     # widened it (`join_rows.restore_unpadded_joins`)
     own_type: JoinType | None = None
     # planning only: the sides every row of which has a partner, so the join
-    # drops none of their rows whatever its type (`join_order._narrow_covered`)
+    # drops none of their rows whatever its type (`join_narrowing._narrow_covered`)
     matched_left: bool = False
     matched_right: bool = False
     # planning only: (sub, sup) source identifiers, every row of `sub` having

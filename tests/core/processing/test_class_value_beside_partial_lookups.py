@@ -24,15 +24,10 @@ from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,
 )
-from trilogy.core.processing.join_order import (
-    _dimension_of,
-    get_join_type,
-)
+from trilogy.core.processing.join_typing import _dimension_of, get_join_type
 from trilogy.core.processing.v4_helper.group_behaviors import behavior_for
-from trilogy.core.processing.v4_helper.group_graph_sets import (
-    GroupFacts,
-    _offered_at_grain,
-)
+from trilogy.core.processing.v4_helper.group_graph_io import _offered_at_grain
+from trilogy.core.processing.v4_helper.group_graph_set_records import GroupFacts
 
 MODEL = """
 key tree_id string;

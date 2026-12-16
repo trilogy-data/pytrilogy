@@ -13,18 +13,19 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.nodes import MergeNode, RecursiveNode, UnionNode
-from trilogy.core.processing.v4_helper.source_planning import (
-    BridgePlan,
-    SourceRequest,
-    _bridge_plan,
+from trilogy.core.processing.v4_helper.source_bridge import _bridge_plan
+from trilogy.core.processing.v4_helper.source_bridge_scan import (
     _datasource_grain_concept_nodes,
-    _datasource_nodes_for_bridge,
-    _merged,
-    _network_source,
     _original_datasource_concept_nodes,
-    _search_concepts_for_bridge,
+)
+from trilogy.core.processing.v4_helper.source_planning import (
+    _datasource_nodes_for_bridge,
+    _network_source,
     plan_source,
 )
+from trilogy.core.processing.v4_helper.source_request import BridgePlan, SourceRequest
+from trilogy.core.processing.v4_helper.source_search import _search_concepts_for_bridge
+from trilogy.core.processing.v4_helper.source_summary_rows import _merged
 
 PARTIAL_UNION_MODEL = """
 key sales_channel enum<string>['WEB', 'CATALOG'];

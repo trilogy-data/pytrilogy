@@ -1,10 +1,8 @@
 from trilogy import Dialects, Environment
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.source_planning import (
-    SourceRequest,
-    scan_regroups,
-)
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
+from trilogy.core.processing.v4_helper.source_search import scan_regroups
 
 MODEL = """
 key order_id int;

@@ -14,6 +14,7 @@ from trilogy.core.processing.v4_helper import (
     group_graph_base,
     group_graph_conditions,
     group_graph_contracts,
+    group_graph_facts,
     group_graph_reads,
     group_graph_sets,
 )
@@ -129,7 +130,7 @@ def test_the_final_spine_reads_the_previous_statement(monkeypatch):
     spines: list[tuple[ConceptSets, ConceptSets | None]] = []
     concept_sets, merge_axes = (
         group_graph_sets._concept_sets,
-        group_graph_sets.merge_axes,
+        group_graph_facts.merge_axes,
     )
 
     def record_sets(*args, **kwargs):
@@ -143,7 +144,7 @@ def test_the_final_spine_reads_the_previous_statement(monkeypatch):
 
     for module in (group_graph_contracts, group_graph_reads):
         monkeypatch.setattr(module, "_concept_sets", record_sets)
-    for module in (group_graph_contracts, group_graph_sets):
+    for module in (group_graph_contracts, group_graph_facts):
         monkeypatch.setattr(module, "merge_axes", record_spine)
     model = MODEL.replace(
         "key src enum<string>['MUNI_A', 'OSM_A'];",

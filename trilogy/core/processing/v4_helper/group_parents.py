@@ -1001,7 +1001,7 @@ def _read_first_rows(
     its grain (`sum(case when <marker> = 1 then amount end)`), the marker a
     window over the shared stream. One pass reads two facts joined below it,
     so each fact's rows repeat per row of the other; this is the dedup a pass
-    of its own would have had (`group_rules._first_row_grains`)."""
+    of its own would have had (`group_rule_aggregates._first_row_grains`)."""
     available: dict[str, BuildConcept] = {}
     for parent in parents:
         for output in parent.output_concepts:

@@ -19,15 +19,12 @@ from trilogy.core.models.execute import (
     Join,
     QueryDatasource,
 )
-from trilogy.core.processing.grain_utility import narrow_subset_full_join
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,
 )
-from trilogy.core.processing.join_order import (
-    get_join_type,
-    resolve_join_order_v2,
-)
+from trilogy.core.processing.join_filter_narrowing import narrow_subset_full_join
+from trilogy.core.processing.join_order import resolve_join_order_v2
 from trilogy.core.processing.join_rows import (
     _pads_for_different_members,
     _span_padding_matrix,
@@ -35,6 +32,7 @@ from trilogy.core.processing.join_rows import (
     complete_key_domain,
     preserved_sources,
 )
+from trilogy.core.processing.join_typing import get_join_type
 from trilogy.core.processing.null_provenance import provenance
 
 KEY = "local.padded"

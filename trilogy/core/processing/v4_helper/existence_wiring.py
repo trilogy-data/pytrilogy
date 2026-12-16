@@ -18,9 +18,7 @@ from trilogy.core.models.build import (
     rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.discovery_utility import (
-    at_own_grain,
-)
+from trilogy.core.processing.discovery_utility import at_own_grain
 from trilogy.core.processing.nodes import (
     FilterNode,
     StrategyNode,
@@ -169,9 +167,9 @@ class _CleanFeederCache:
         self, group: tuple[BuildConcept, ...], kept: bool = False
     ) -> StrategyNode | None:
         # Imported lazily: `concept_strategies_v4` imports this module's package.
-        from trilogy.core.processing.concept_strategies_v4 import (
+        from trilogy.core.processing.concept_strategies_v4 import search_concepts
+        from trilogy.core.processing.v4_helper.materialized_scan import (
             lineage_sourceable,
-            search_concepts,
         )
 
         v4_history = self._history

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-import trilogy.core.processing.concept_strategies_v4 as cs
+import trilogy.core.processing.v4_helper.front_build as cs
 import trilogy.core.processing.v4_node_generators as generators
 from tests.engine.test_duckdb_union_arm_cast import MODEL
 from trilogy import Dialects, Environment

@@ -2,7 +2,7 @@
 
 `output_concepts` is what readers read off a group; its node renders a little
 more and a little less: the required grain its readers ask (each edge asks
-only what it can carry, `join_plan.carryable`), its row identity, the
+only what it can carry, `join_plan_held.carryable`), its row identity, the
 relation members a scan computes. The FINAL add passes read this instead of
 built nodes. See `docs/join_axis_audit_2026_10.md` §7.
 """
@@ -17,13 +17,8 @@ from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .edges import EdgeKind, EdgeMap, edge_kind
 from .final_cover import _single_valued, coalescing_mates, exposes
 from .group_graph_base import read_row_parents
-from .join_plan import (
-    _determined,
-    _is_handle,
-    _over_own_rows,
-    _renderable,
-    lineage_pinned_grain,
-)
+from .join_plan_held import _determined, _is_handle, _over_own_rows, _renderable
+from .join_plan_identity import lineage_pinned_grain
 from .models import GroupAttrs
 
 

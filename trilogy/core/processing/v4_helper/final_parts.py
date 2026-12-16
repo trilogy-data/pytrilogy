@@ -28,13 +28,11 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
 )
-from trilogy.core.processing.discovery_utility import (
-    check_if_group_required,
-)
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
     strict_fd_closure,
 )
+from trilogy.core.processing.group_required import check_if_group_required
 from trilogy.core.processing.nodes import (
     GroupNode,
     MergeNode,
@@ -55,11 +53,9 @@ from .group_parts import (
     RootRequest,
 )
 from .history import V4History
-from .join_plan import (
-    JoinPlan,
-    carryable,
-    plan_final_join,
-)
+from .join_plan import plan_final_join
+from .join_plan_held import carryable
+from .join_plan_model import JoinPlan
 from .models import (
     FinalAssemblyContract,
     GroupAttrs,

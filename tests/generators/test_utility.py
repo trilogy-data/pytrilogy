@@ -9,10 +9,8 @@ from trilogy.core.processing.join_facts import (
     JoinOrderOutput,
     SideFacts,
 )
-from trilogy.core.processing.join_order import (
-    ensure_content_preservation,
-    resolve_join_order_v2,
-)
+from trilogy.core.processing.join_order import resolve_join_order_v2
+from trilogy.core.processing.join_preservation import ensure_content_preservation
 from trilogy.core.processing.join_rows import restore_unpadded_joins
 from trilogy.core.processing.join_sides import _stated_order
 

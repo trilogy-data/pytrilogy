@@ -4,7 +4,7 @@ import pytest
 
 from tests.helpers.walk_order import flip_walk_spelling
 from trilogy.core.enums import JoinType
-from trilogy.core.processing import join_order
+from trilogy.core.processing import join_narrowing, join_preservation
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     JoinOrderOutput,
@@ -20,7 +20,11 @@ from trilogy.core.processing.join_sides import (
     _stated_order,
 )
 from trilogy.core.processing.nodes.merge_node import _forced_seed
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
+from trilogy.core.processing.v4_helper.join_plan_model import (
+    JoinPlan,
+    Pairing,
+    PairingKind,
+)
 
 
 def test_a_star_ranks_its_hub_first():
@@ -596,7 +600,7 @@ def _onto_two(pred_type: JoinType, matched: bool = True) -> list[JoinOrderOutput
 )
 def test_a_left_joined_onto_another_alone_is_read_as_it(pred_type, lead):
     pred, join = _onto_two(pred_type)
-    assert join_order._equated_lead(join, [pred]) == lead
+    assert join_preservation._equated_lead(join, [pred]) == lead
 
 
 @pytest.mark.parametrize(
@@ -610,13 +614,13 @@ def test_a_left_joined_onto_another_alone_is_read_as_it(pred_type, lead):
 )
 def test_a_matched_stream_keeps_its_padding_without_widening(pred_type, widened):
     joins = _onto_two(pred_type)
-    join_order.ensure_content_preservation(joins)
+    join_preservation.ensure_content_preservation(joins)
     assert joins[1].type == widened
 
 
 def test_an_unmatched_stream_keeps_its_padding_by_widening():
     joins = _onto_two(JoinType.LEFT_OUTER, matched=False)
-    join_order.ensure_content_preservation(joins)
+    join_preservation.ensure_content_preservation(joins)
     assert joins[1].type == JoinType.FULL
 
 
@@ -625,7 +629,7 @@ def test_a_matched_stream_whose_lead_was_padded_widens():
         JoinOrderOutput(right="web", type=JoinType.LEFT_OUTER, keys={"seed": {"j"}}),
         *_onto_two(JoinType.LEFT_OUTER),
     ]
-    join_order.ensure_content_preservation(joins)
+    join_preservation.ensure_content_preservation(joins)
     assert joins[2].type == JoinType.FULL
 
 
@@ -656,17 +660,21 @@ def _equated_lead_stream(
 
 def test_a_filtered_copy_is_within_its_intact_rows_through_an_equated_lead():
     walked, joins, facts = _equated_lead_stream()
-    assert join_order._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+    assert join_narrowing._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
 
 
 def test_a_filtered_copy_is_not_within_rows_a_join_thinned():
     walked, joins, facts = _equated_lead_stream(matched=False)
-    assert not join_order._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+    assert not join_narrowing._gated_within(
+        "scan", "filtered", {"k"}, walked, joins, facts
+    )
 
 
 def test_a_filtered_copy_nulling_the_key_is_not_within_its_rows():
     walked, joins, facts = _equated_lead_stream(nullables=frozenset({"k"}))
-    assert not join_order._gated_within("scan", "filtered", {"k"}, walked, joins, facts)
+    assert not join_narrowing._gated_within(
+        "scan", "filtered", {"k"}, walked, joins, facts
+    )
 
 
 @pytest.mark.parametrize(
@@ -678,7 +686,7 @@ def test_a_gated_join_onto_equated_lefts_narrows_on_their_lead(
     gated, expected, monkeypatch
 ):
     monkeypatch.setattr(
-        join_order,
+        join_narrowing,
         "_gated_keys",
         lambda left, right, keys, sub_is_left, *_: gated and sub_is_left,
     )
@@ -686,5 +694,5 @@ def test_a_gated_join_onto_equated_lefts_narrows_on_their_lead(
     join = JoinOrderOutput(
         right="filtered", type=JoinType.FULL, keys={"scan": {"k"}, "rows": {"k"}}
     )
-    join_order._narrow_gated(join, walked, joins, facts)
+    join_narrowing._narrow_gated(join, walked, joins, facts)
     assert join.type == expected
