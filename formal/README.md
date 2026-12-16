@@ -4368,6 +4368,48 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   rowset's literal drawn from it is the six-decimal value the query
   writes (`shown`), so the generated queries are byte-identical (checked
   over 100,000 seeds of each of the nine families).
+- **A rowset's FD read on the rows its join pads** (0.3.587,
+  `Rowsets.padded_determinant_splits_null_group`). `joins` 236662, reduced:
+  `with r as select species, tree_form, count(tree_id) as v1 where species
+  = 'zzz'; with t as select tree_form, city, max(height) as w0 where tag =
+  'x'; select r.species, r.tree_form, t.city, sum(t.w0) by r.species as p0
+  subset join r.tree_form = t.tree_form where r.v1 is null` showed `p0` 5,
+  2 and NULL where every row's is 7. Inside `r`, `species` fixes
+  `tree_form`, so the aggregate's capability (the concept graph's FD) held
+  `r.tree_form`, and FINAL read it off the aggregate
+  (`_held_off_joined_rows`) and paired on it. On the rows `r` pads that
+  column is `t`'s key beside a NULL species, so the NULL group split per
+  key. A group of the joined rows holds a shown column only where the
+  joined FD closure of its grain fixes it.
+- **A padded NULL group paired onto one side's own rows** (0.3.587,
+  `Rowsets.padded_group_pairs_onto_joined_rows`). `joins` 195572, reduced:
+  `with r as select tree_form, sum(height) as v0, count(tree_id) as v1;
+  with t as select tree_form, tag, max(height) as w0 where height > 2;
+  select t.tag, r.v1, sum(r.v1) by t.tag as p0, min(r.v0) by r.v1 as p1
+  subset join t.tree_form = r.tree_form` showed `(NULL, 1, NULL, 2)` beside
+  the right `(NULL, 1, 2, 2)`. `p0`'s NULL group is the rows `t` pads
+  (guest padding), and `t`'s own side holds no NULL tag, so the join typing
+  read the group as unpaired and preserved it (RIGHT). Beside the INNER
+  join to `p1` that preserved side reseeded the walk (`_preserved_past_inner`),
+  which then started from `p0`, joined `t`'s own rows on `t.tag =` and
+  FULL-joined `r` back. Joined after the side holding the scoped join, the
+  stream holds the padded rows that group stands for: it is a LEFT lookup
+  (`_guest_lookup`), null-safe on the key.
+- **A `by *` total dropped by an identity dedup** (0.3.587,
+  `Rowsets.total_rides_any_dedup`). `joins` 210839 raised `renders no column
+  for _r_v2`; reduced it needs no join: `with r as select city, tree_form as
+  fc, height as v0, tree_form ? max(height) by * != 10 as v1, min(height) by
+  * as v2; select r.city, r.v2`. FINAL read the total through the `fc`
+  stream as a passthrough, then deduplicated that stream to its declared
+  identity (`species`, `_at_declared_identity`) keeping only outputs in the
+  identity's FD closure, which names no `by *` value. A one-row output is a
+  function of any key and now stays.
+- **Harness: values rounded either side of a boundary** (0.3.587). Rows
+  were compared after rounding both sides to six decimals, so a value the
+  engine's double and the exact oracle put either side of a rounding
+  boundary read as wrong rows (1/128 rounds to 0.007812, the double one ulp
+  above to 0.007813). Rows now compare as bags with each number within
+  1e-9 of its partner (`same_rows`); `normalize` still prints them.
 
 ## Limits
 
