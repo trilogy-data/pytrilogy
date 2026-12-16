@@ -14,11 +14,8 @@ from trilogy.core.models.build import (
     BuildWindowItem,
     LooseBuildConceptList,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    RecursiveCTE,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     ROW_RESHAPING_SOURCE_TYPES,

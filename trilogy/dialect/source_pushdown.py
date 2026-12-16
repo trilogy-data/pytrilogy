@@ -217,7 +217,7 @@ def _conjuncts(condition: Any) -> list[Any] | None:
 
 
 def _column_for(datasource: BuildDatasource, concept: BuildConcept) -> str | None:
-    from trilogy.core.models.execute import _datasource_column_for_concept
+    from trilogy.core.models.execute_sources import _datasource_column_for_concept
 
     alias = _datasource_column_for_concept(datasource, concept)
     return alias if isinstance(alias, str) else None

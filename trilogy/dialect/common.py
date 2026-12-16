@@ -25,16 +25,15 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType, NumericType, base_type
-from trilogy.core.models.execute import (
-    CTE,
+from trilogy.core.models.execute import CTE, GuardTerm, Join, UnionCTE
+from trilogy.core.models.execute_pairs import (
     ConceptPair,
-    GuardTerm,
-    Join,
-    UnionCTE,
-    UnnestJoin,
-    _datasource_column_for_concept,
     coalesced_key_groups,
     pair_modifiers,
+)
+from trilogy.core.models.execute_sources import (
+    UnnestJoin,
+    _datasource_column_for_concept,
 )
 
 # Renders one join key. The join type is passed because dialects may restrict

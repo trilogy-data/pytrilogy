@@ -29,13 +29,13 @@ from trilogy.core.models.build import BoolExpr, BuildConditional, BuildWindowIte
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import (
     CTE,
-    ConceptPair,
     DatasourceCTE,
     Join,
     QueryDatasource,
     UnionCTE,
-    UnnestJoin,
 )
+from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,

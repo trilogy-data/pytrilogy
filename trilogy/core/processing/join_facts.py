@@ -15,9 +15,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import BoolExpr, BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import (
-    QueryDatasource,
-)
+from trilogy.core.models.execute import QueryDatasource
 
 DataSource = QueryDatasource | BuildDatasource
 

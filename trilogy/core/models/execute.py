@@ -3,38 +3,29 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic
 
 from trilogy.constants import (
     CONFIG,
     DEFAULT_NAMESPACE,
     RECURSIVE_GATING_CONCEPT,
-    MagicConstants,
     logger,
 )
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import (
-    ComparisonOperator,
     Derivation,
     FunctionClass,
     FunctionType,
-    Granularity,
     JoinType,
     Modifier,
     Purpose,
     SetOperator,
     SourceType,
 )
-from trilogy.core.exceptions import (
-    InvalidSyntaxException,
-    UnionOutputResolutionError,
-)
+from trilogy.core.exceptions import InvalidSyntaxException, UnionOutputResolutionError
 from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
-    BuildCaseElse,
-    BuildCaseWhen,
-    BuildComparison,
     BuildConcept,
     BuildConceptArgs,
     BuildFilterItem,
@@ -43,163 +34,51 @@ from trilogy.core.models.build import (
     BuildGroupingSets,
     BuildMultiSelectLineage,
     BuildOrderBy,
-    BuildParamaterizedConceptReference,
     BuildRowsetItem,
     LooseBuildConceptList,
-    and_atoms,
     get_concept_row_arguments,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address, RawColumnExpr
+from trilogy.core.models.execute_filters import (
+    _computed_over,
+    _reads_same_sets,
+    _same_conjunction,
+    _spells,
+    collapsed_filters,
+    zero_filled_counts,
+)
+from trilogy.core.models.execute_merges import (
+    _absorb_join,
+    _absorb_mirrored,
+    _merged_partials,
+    _merged_sources,
+    _null_extended_names,
+    _null_extended_sides,
+    _pair_norm,
+    merge_ctes,
+)
+from trilogy.core.models.execute_pairs import ConceptPair, NodeT, coalesced_key_groups
+from trilogy.core.models.execute_sources import (
+    ConditionPlacement,
+    SourceBinding,
+    _datasource_column_for_concept,
+)
 from trilogy.core.utility import safe_quote
 from trilogy.utility import UniqueList, assume_unique, string_to_hash, unique
 
+if TYPE_CHECKING:
+    from trilogy.core.models.execute_pairs import OtherNodeT
+    from trilogy.core.models.execute_sources import (
+        InputProvider,
+        SemiJoinFilter,
+        UnnestJoin,
+    )
+
 LOGGER_PREFIX = "[MODELS_EXECUTE]"
+
+
 INVALID_ALIAS_PREFIX = "INVALID_ALIAS"
-
-
-def _datasource_column_for_concept(
-    datasource: BuildDatasource,
-    concept: BuildConcept,
-) -> str | RawColumnExpr | BuildFunction | BuildAggregateWrapper | None:
-    canonical_match = None
-    for column in datasource.columns:
-        if (
-            column.concept == concept
-            or column.concept.equals_at_grain_of(concept)
-            or concept.address in column.concept.pseudonyms
-            or column.concept.address in concept.pseudonyms
-        ):
-            return column.alias
-        if column.concept.canonical_address == concept.canonical_address:
-            canonical_match = column.alias
-    if canonical_match is None:
-        # Last tier: a finer-grain aggregate this scan will roll up.
-        rollup = datasource.rollup_column_for(concept)
-        if rollup is not None:
-            return rollup.alias
-    return canonical_match
-
-
-@dataclass(frozen=True)
-class SourceBinding:
-    key: str
-    node: CTE | UnionCTE | None = None
-    datasource: BuildDatasource | QueryDatasource | None = None
-    emitted: bool = True
-    inlined: bool = False
-    branch: bool = False
-
-
-@dataclass
-class SemiJoinFilter:
-    """A generated ``key IN (SELECT key FROM <feeder>)`` restriction on an
-    aggregate CTE, mirroring an INNER join that a downstream consumer applies to
-    that CTE's group key.
-
-    Restricting the set of groups an aggregate produces can never change a
-    surviving group's value, so this is sound wherever the consuming join is an
-    INNER equi-join on (a subset of) the group key, unlike pushing the
-    consumer's predicate itself, which is only sound at the predicate's own
-    grain. Emitted as a plain uncorrelated ``IN (SELECT ...)`` rather than the
-    null-safe existence render: engines plan the semi-join form better, and the
-    mirrored INNER join already drops NULL keys, so null-safe identity
-    semantics are not what is being expressed."""
-
-    feeder: str
-    # (probe rendered in the hosting CTE, member exposed by ``feeder``)
-    keys: list[tuple[BuildConcept, BuildConcept]]
-    # The feeder itself, where it is no CTE of the query: rendered in place,
-    # its outputs the members in key order.
-    source: CTE | None = None
-
-    @property
-    def identity(self) -> tuple[str, tuple[tuple[str, str], ...]]:
-        return self.feeder, tuple(
-            (probe.address, member.address) for probe, member in self.keys
-        )
-
-
-@dataclass(frozen=True)
-class ConditionPlacement:
-    """Where a CTE's condition renders: atoms over the rows it reads go to
-    WHERE, atoms over values it aggregates to HAVING, atoms over window
-    functions it emits to QUALIFY."""
-
-    where: BoolExpr | None = None
-    having: BoolExpr | None = None
-    qualify: BoolExpr | None = None
-
-
-def _spells(side: BuildConcept, spellings: set[str]) -> bool:
-    return bool(({side.address} | set(side.pseudonyms)) & spellings)
-
-
-def _computed_over(
-    concept: BuildConcept, targets: set[str], materialized: set[str]
-) -> bool:
-    """`concept` is computed, through values no source column holds, off one
-    of `targets`."""
-    if not targets or concept.lineage is None:
-        return False
-    return any(
-        arg.address in targets
-        or (
-            arg.address not in materialized
-            and _computed_over(arg, targets, materialized)
-        )
-        for arg in concept.concept_arguments
-    )
-
-
-def _same_conjunction(left: object, right: object) -> bool:
-    """One AND of the same atoms, however it nests: two plans of one CTE can
-    group `a and b and c` differently."""
-    if left == right:
-        return True
-    a, b = and_atoms(left), and_atoms(right)
-    return len(a) == len(b) and all(x in b for x in a) and all(y in a for y in b)
-
-
-def zero_filled_counts(
-    outputs: Iterable[BuildConcept],
-    nullable: Iterable[BuildConcept],
-    rolled: Iterable[BuildConcept] | None,
-    stamped: frozenset[str],
-) -> frozenset[str]:
-    """Every COUNT a source renders coalesced to 0: one a merge padded onto a
-    region's rows (`stamped`), or one a join left NULL, which counts an empty
-    group, as the granular path says. A grouping source (`rolled` given)
-    computes its own counts, so only a pre-aggregated one it re-sums can be
-    padded. A multiselect align vetoes all of them: a NULL count there means
-    the entity is absent from that arm, not 0 facts."""
-    outputs = list(outputs)
-    if any(isinstance(o.lineage, BuildMultiSelectLineage) for o in outputs):
-        return frozenset()
-    nullable = list(nullable)
-    padded = {c.address for c in nullable}
-    if rolled is not None:
-        padded &= {c.address for c in rolled}
-    # either spelling of an address may be the COUNT: a rowset handle output
-    # over one, or a count only the WHERE reads
-    return stamped | {
-        c.address for c in nullable + outputs if c.zero_on_empty and c.address in padded
-    }
-
-
-def _reads_same_sets(
-    cte: CTE | UnionCTE, parent: CTE, lineage: BuildFilterItem
-) -> bool:
-    """A parent's WHERE guarantees a membership only against the set this CTE
-    reads: one text is two sets where a WHERE reads every row and a select
-    target the rows it kept (`Filters.kept_set_is_no_where_set`)."""
-    return all(
-        set(cte.existence_source_map.get(m.address, ()))
-        == set(parent.existence_source_map.get(m.address, ()))
-        for group in lineage.where.existence_arguments
-        for m in group
-    )
 
 
 def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
@@ -251,81 +130,6 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
         )
         for r in refs
     )
-
-
-def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
-    """A filter whose keys the grain holds but whose predicate reads outside
-    it is a property of the grain, not a grouping key: the per-row ``CASE
-    WHEN cond THEN content END`` fans a key out into ``{content, NULL}``, so
-    a GROUP BY on it breaks the stream's dedup to the grain. A keyless
-    one-value filter collapses only in a one-row group."""
-    if not isinstance(c.lineage, BuildFilterItem):
-        return False
-    keys = c.keys or set()
-    if keys:
-        if not keys <= grain:
-            return False
-    elif grain or c.granularity != Granularity.SINGLE_ROW:
-        return False
-    return not {a.address for a in c.lineage.where.row_arguments} <= grain
-
-
-def collapsed_filters(cte: CTE) -> frozenset[str]:
-    """The filters a grouping CTE renders (an output, or an argument of one
-    it computes) that collapse at its grain (`collapses_at`). An aggregate
-    it evaluates (or re-sums) is one value per group, like a grain key: a
-    predicate reading only those needs no collapse, and wrapped in one it
-    nests the aggregate inside the MAX."""
-    if not cte.group_to_grain:
-        return frozenset()
-    grain = set(cte.grain.components)
-    grain |= {c.address for c in cte.rollup_concepts}
-    grain |= {
-        c.address
-        for c in cte.output_columns
-        if c.derivation == Derivation.AGGREGATE and not cte.source_map.get(c.address)
-    }
-    found: set[str] = set()
-    seen: set[str] = set()
-    stack = list(cte.output_columns)
-    while stack:
-        c = stack.pop()
-        if c.address in seen:
-            continue
-        seen.add(c.address)
-        if collapses_at(c, grain):
-            found.add(c.address)
-        if not cte.source_map.get(c.address) and isinstance(
-            c.lineage, BuildConceptArgs
-        ):
-            stack.extend(c.lineage.concept_arguments)
-    return frozenset(found)
-
-
-@dataclass(frozen=True)
-class InputRestriction:
-    """A source inner-joined to an input provider (or to another restriction
-    of it) on ``keys`` (the outer source's concept, this one's): only an outer
-    row with a partner among the rows of ``datasource`` that pass
-    ``condition`` and ``restrictions`` reaches a row the query keeps."""
-
-    datasource: BuildDatasource
-    keys: tuple[tuple[BuildConcept, BuildConcept], ...]
-    condition: BoolExpr | None = None
-    restrictions: tuple[InputRestriction, ...] = ()
-
-
-@dataclass(frozen=True)
-class InputProvider:
-    """Where a source's unpinned column inputs come from (see
-    ``trilogy.core.address_inputs``): the distinct values of ``columns``
-    (input column, the provider's concept) over the rows of ``datasource``
-    that pass ``condition`` and have a partner in each of ``restrictions``."""
-
-    datasource: BuildDatasource
-    columns: tuple[tuple[str, BuildConcept], ...]
-    condition: BoolExpr | None = None
-    restrictions: tuple[InputRestriction, ...] = ()
 
 
 @dataclass
@@ -1404,10 +1208,6 @@ class CTE:
         return concept.safe_address
 
 
-NodeT = TypeVar("NodeT")
-OtherNodeT = TypeVar("OtherNodeT")
-
-
 def _node_name(node: object) -> str:
     if isinstance(node, (BuildDatasource, QueryDatasource, CTE, UnionCTE)):
         return node.name
@@ -1435,24 +1235,6 @@ def _bind_guard(
     )
 
 
-@dataclass
-class ConceptPair(Generic[NodeT]):
-    """`left`, read off `node`, equals `right` on the join's right side."""
-
-    left: BuildConcept
-    right: BuildConcept
-    node: NodeT
-    modifiers: list[Modifier] = field(default_factory=list)
-
-    @property
-    def is_partial(self):
-        return Modifier.PARTIAL in self.modifiers
-
-    @property
-    def is_nullable(self):
-        return Modifier.NULLABLE in self.modifiers
-
-
 @dataclass(frozen=True)
 class GuardTerm(Generic[NodeT]):
     """`concept` read off one side of a join, NOT NULL when `present`."""
@@ -1476,105 +1258,8 @@ def guard_text(guard: Sequence[Sequence[GuardTerm]]) -> str:
     )
 
 
-def pair_modifiers(
-    pair: ConceptPair, join_modifiers: list[Modifier] | None = None
-) -> list[Modifier]:
-    """Every modifier the rendered comparison of `pair` honours: the pair's,
-    each side concept's and the join's."""
-    return (
-        pair.modifiers
-        + (pair.left.modifiers or [])
-        + (pair.right.modifiers or [])
-        + (join_modifiers or [])
-    )
-
-
-def pair_matches_nulls(
-    pair: ConceptPair, join_modifiers: list[Modifier] | None = None
-) -> bool:
-    """`pair` renders null-safe: a NULL on one side can pair with one on the
-    other."""
-    return Modifier.NULLABLE in pair_modifiers(pair, join_modifiers)
-
-
-PairT = TypeVar("PairT", bound=ConceptPair)
-
-
 def _pair_side(pair: ConceptPair) -> str:
     return _node_name(pair.node)
-
-
-def coalesced_key_groups(
-    pairs: Iterable[PairT], side: Callable[[PairT], str]
-) -> list[list[PairT]]:
-    """Pairs by the key they equate: several left sides of one key render
-    `coalesce(a.k, b.k) = c.k`, any one of which may be the padded NULL. The
-    sides may spell it differently (`c.ck`, `w.wk` beside `s.sk`, members of
-    one `union` relation) when each side spells it once; a side equating two
-    of its columns to the key holds two keys."""
-    by_right: dict[str, dict[str, list[PairT]]] = {}
-    for pair in pairs:
-        by_right.setdefault(pair.right.address, {}).setdefault(
-            pair.left.address, []
-        ).append(pair)
-    groups: list[list[PairT]] = []
-    for by_left in by_right.values():
-        sides = [side(pair) for group in by_left.values() for pair in group]
-        if len(by_left) > 1 and len(sides) == len(set(sides)):
-            groups.append([pair for group in by_left.values() for pair in group])
-        else:
-            groups.extend(by_left.values())
-    return groups
-
-
-def preserved_key_pairs(
-    pairs: Iterable[PairT],
-    padded: set[str],
-    source: Callable[[PairT], str],
-    rank: Callable[[PairT], str] | None = None,
-) -> list[PairT]:
-    """Each coalesced key read off one side no earlier join pads, which equals
-    the key on every row; with every side padded the coalesce IS the key.
-    The side kept is the least by `rank`, by default its `source`."""
-    out: list[PairT] = []
-    for group in coalesced_key_groups(pairs, source):
-        preserved = [pair for pair in group if source(pair) not in padded]
-        if len(group) == 1 or not preserved:
-            out.extend(group)
-            continue
-        out.append(min(preserved, key=rank or source))
-    return out
-
-
-@dataclass
-class UnnestJoin:
-    concepts: list[BuildConcept]
-    parent: BuildFunction
-    alias: str = "unnest"
-
-    def __hash__(self):
-        return self.safe_identifier.__hash__()
-
-    def __eq__(self, other):
-        if type(other) is not UnnestJoin:
-            return NotImplemented
-        return self.safe_identifier == other.safe_identifier
-
-    @property
-    def safe_identifier(self) -> str:
-        return self.alias + "".join([str(s.address) for s in self.concepts])
-
-    @property
-    def object_to_unnest(
-        self,
-    ) -> BuildConcept | BuildParamaterizedConceptReference | BuildFunction:
-        target = self.parent.arguments[0]
-        if not isinstance(
-            target,
-            (BuildConcept | BuildParamaterizedConceptReference | BuildFunction),
-        ):
-            raise TypeError(f"Unnest join must be a concept; got {target}")
-        return target
 
 
 @dataclass
@@ -1793,32 +1478,6 @@ class Join(Generic[NodeT]):
         ):
             return f"{safe_quote(node.datasource.safe_location, q)} as {alias}"
         return alias
-
-
-def _reads_as_row(source: QueryDatasource, key: str) -> bool:
-    return any(
-        c.address == key for c in (*source.output_concepts, *source.input_concepts)
-    )
-
-
-def _merged_sources(
-    a: QueryDatasource, b: QueryDatasource, key: str
-) -> set[BuildDatasource | QueryDatasource | UnnestJoin]:
-    """Both sides' sources for `key`. Where one side reads it as a row value
-    and the other only by subselect (`count(x ? c)` beside `y ? id in (x ?
-    c)`), the subselect's feeder is no column of the merged rows
-    (`Filters.set_read_as_row_is_computed_on_the_row`)."""
-    found = [a.source_map.get(key, set()), b.source_map.get(key, set())]
-    if _reads_as_row(a, key) != _reads_as_row(b, key):
-        found = [
-            (
-                sources
-                if _reads_as_row(side, key)
-                else sources - side.existence_source_map.get(key, set())
-            )
-            for side, sources in zip((a, b), found)
-        ]
-    return found[0] | found[1]
 
 
 @dataclass
@@ -2361,203 +2020,6 @@ class QueryDatasource:
         )
 
 
-class RecursiveStepCTE(CTE):
-    """The recursive member of a ``RecursiveCTE``. Its join walks the cursor to
-    the next row: an edge, not a shared key, so the sides never coalesce."""
-
-    def outer_join_key_class(self, address: str) -> list[BuildConcept]:
-        return []
-
-
-class RecursiveCTE(CTE):
-
-    def generate_loop_functions(
-        self,
-        recursive_derived: BuildConcept,
-        left_recurse_concept: BuildConcept,
-        right_recurse_concept: BuildConcept,
-    ) -> tuple[BuildConcept, BuildConcept, BuildConcept]:
-
-        join_gate = BuildConcept(
-            name=RECURSIVE_GATING_CONCEPT,
-            canonical_name=RECURSIVE_GATING_CONCEPT,
-            namespace=DEFAULT_NAMESPACE,
-            grain=recursive_derived.grain,
-            build_is_aggregate=False,
-            datatype=DataType.BOOL,
-            purpose=Purpose.KEY,
-            derivation=Derivation.BASIC,
-            lineage=BuildFunction(
-                operator=FunctionType.CASE,
-                arguments=[
-                    BuildCaseWhen(
-                        comparison=BuildComparison(
-                            left=right_recurse_concept,
-                            right=MagicConstants.NULL,
-                            operator=ComparisonOperator.IS,
-                        ),
-                        expr=True,
-                    ),
-                    BuildCaseElse(expr=False),
-                ],
-                output_data_type=DataType.BOOL,
-                output_purpose=Purpose.KEY,
-            ),
-        )
-        bottom_join_gate = BuildConcept(
-            name=f"{RECURSIVE_GATING_CONCEPT}_two",
-            canonical_name=f"{RECURSIVE_GATING_CONCEPT}_two",
-            namespace=DEFAULT_NAMESPACE,
-            grain=recursive_derived.grain,
-            build_is_aggregate=False,
-            datatype=DataType.BOOL,
-            purpose=Purpose.KEY,
-            derivation=Derivation.BASIC,
-            lineage=BuildFunction(
-                operator=FunctionType.CASE,
-                arguments=[
-                    BuildCaseWhen(
-                        comparison=BuildComparison(
-                            left=right_recurse_concept,
-                            right=MagicConstants.NULL,
-                            operator=ComparisonOperator.IS,
-                        ),
-                        expr=True,
-                    ),
-                    BuildCaseElse(expr=False),
-                ],
-                output_data_type=DataType.BOOL,
-                output_purpose=Purpose.KEY,
-            ),
-        )
-        bottom_derivation = BuildConcept(
-            name=recursive_derived.name + "_bottom",
-            canonical_name=recursive_derived.canonical_name + "_bottom",
-            namespace=recursive_derived.namespace,
-            grain=recursive_derived.grain,
-            build_is_aggregate=False,
-            datatype=recursive_derived.datatype,
-            purpose=recursive_derived.purpose,
-            derivation=Derivation.RECURSIVE,
-            lineage=BuildFunction(
-                operator=FunctionType.CASE,
-                arguments=[
-                    BuildCaseWhen(
-                        comparison=BuildComparison(
-                            left=right_recurse_concept,
-                            right=MagicConstants.NULL,
-                            operator=ComparisonOperator.IS,
-                        ),
-                        expr=recursive_derived,
-                    ),
-                    BuildCaseElse(expr=right_recurse_concept),
-                ],
-                output_data_type=recursive_derived.datatype,
-                output_purpose=recursive_derived.purpose,
-            ),
-        )
-        return bottom_derivation, join_gate, bottom_join_gate
-
-    @property
-    def internal_ctes(self) -> list[CTE]:
-        filtered_output = [
-            x for x in self.output_columns if x.name != RECURSIVE_GATING_CONCEPT
-        ]
-        recursive_derived = next(
-            x for x in self.output_columns if x.derivation == Derivation.RECURSIVE
-        )
-        if not isinstance(recursive_derived.lineage, BuildFunction):
-            raise SyntaxError(  # noqa: TRY004
-                "Recursive CTEs must have a function lineage, found"
-                f" {recursive_derived.lineage}"
-            )
-        left_recurse_concept = recursive_derived.lineage.concept_arguments[0]
-        right_recurse_concept = recursive_derived.lineage.concept_arguments[1]
-        parent_ctes: list[CTE | UnionCTE]
-        if self.parent_ctes:
-            base = self.parent_ctes[0]
-            loop_input_cte = base
-            parent_ctes = [base]
-            parent_identifier = base.identifier
-        else:
-            raise SyntaxError("Recursive CTEs must have a parent CTE currently")
-        bottom_derivation, join_gate, bottom_join_gate = self.generate_loop_functions(
-            recursive_derived, left_recurse_concept, right_recurse_concept
-        )
-        base_output = [*filtered_output, join_gate]
-        bottom_output = []
-        for x in filtered_output:
-            if x.address == recursive_derived.address:
-                bottom_output.append(bottom_derivation)
-            else:
-                bottom_output.append(x)
-
-        bottom_output = [*bottom_output, bottom_join_gate]
-        top = CTE(
-            name=self.name,
-            source=self.source,
-            output_columns=unique(base_output, "address"),
-            source_map=self.source_map,
-            grain=self.grain,
-            existence_source_map=self.existence_source_map,
-            parent_ctes=self.parent_ctes,
-            joins=self.joins,
-            condition=self.condition,
-            partial_concepts=self.partial_concepts,
-            rollup_concepts=self.rollup_concepts,
-            hidden_concepts=self.hidden_concepts,
-            nullable_concepts=self.nullable_concepts,
-            join_derived_concepts=self.join_derived_concepts,
-            group_to_grain=self.group_to_grain,
-            order_by=self.order_by,
-            limit=self.limit,
-        )
-        top_cte_array: list[CTE | UnionCTE] = [top]
-        bottom_source_map = {
-            left_recurse_concept.address: [top.identifier],
-            right_recurse_concept.address: [parent_identifier],
-            join_gate.address: [top.identifier],
-            recursive_derived.address: [top.identifier],
-        }
-        bottom = RecursiveStepCTE(
-            name=self.name,
-            source=self.source,
-            output_columns=unique(bottom_output, "address"),
-            source_map=bottom_source_map,
-            grain=self.grain,
-            existence_source_map=self.existence_source_map,
-            parent_ctes=unique(top_cte_array + parent_ctes, "name"),
-            # LEFT: a next node with no row of its own ends the walk there, as a
-            # null edge does, so an orphan's walk stops at its missing parent.
-            joins=[
-                Join(
-                    right=loop_input_cte,
-                    join_type=JoinType.LEFT_OUTER,
-                    pairs=[
-                        ConceptPair(
-                            left=recursive_derived,
-                            right=left_recurse_concept,
-                            modifiers=[],
-                            node=top,
-                        )
-                    ],
-                )
-            ],
-            condition=BuildComparison(
-                left=join_gate, right=True, operator=ComparisonOperator.IS_NOT
-            ),
-            partial_concepts=self.partial_concepts,
-            rollup_concepts=self.rollup_concepts,
-            hidden_concepts=self.hidden_concepts,
-            nullable_concepts=self.nullable_concepts,
-            join_derived_concepts=self.join_derived_concepts,
-            group_to_grain=self.group_to_grain,
-            order_by=self.order_by,
-            limit=self.limit,
-        )
-        return [top, bottom]
-
-
 @dataclass
 class DatasourceCTE(CTE):
     """A CTE whose source is a single raw ``BuildDatasource``.
@@ -2772,45 +2234,6 @@ class UnionCTE:
         return self
 
 
-def _merged_partials(
-    left: QueryDatasource, right: QueryDatasource
-) -> list[BuildConcept]:
-    """One set of rows: a concept either side holds in full is full."""
-    full = {
-        c.address
-        for side in (left, right)
-        for c in side.output_concepts
-        if c.address not in {p.address for p in side.partial_concepts}
-    }
-    return [
-        c
-        for c in unique(left.partial_concepts + right.partial_concepts, "address")
-        if c.address not in full
-    ]
-
-
-def _null_extended_sides(join: SourceJoin) -> list[str]:
-    """The members a join may NULL-extend, whichever way it is written:
-    `a LEFT JOIN b` and `b RIGHT JOIN a` are one relation."""
-    left = {
-        ds.identifier
-        for ds in (join.left, *(pair.node for pair in join.pairs or []))
-        if ds is not None
-    }
-    return _padded_sides(join.join_type, join.right.identifier, left)
-
-
-def _padded_sides(join_type: JoinType, right: str, left: set[str]) -> list[str]:
-    if join_type == JoinType.LEFT_OUTER:
-        return [right]
-    if join_type == JoinType.RIGHT_OUTER:
-        return sorted(left)
-    if join_type == JoinType.FULL:
-        # pads both sides, so `a FULL JOIN b` and `b FULL JOIN a` are one
-        return sorted({*left, right})
-    return []
-
-
 def _is_cross_join(join: Join | UnnestJoin) -> bool:
     """A keyless INNER join between two named CTEs: `a JOIN b on 1=1` and
     `b JOIN a on 1=1` are one cross product."""
@@ -2974,53 +2397,6 @@ def _fold_pairs(
     return True
 
 
-def _null_extended_names(join: Join) -> list[str]:
-    """`_null_extended_sides` by CTE name: what a CTE-level join pads."""
-    left = {n.name for n in (join.left, *(p.node for p in join.pairs)) if n is not None}
-    return _padded_sides(join.join_type, join.right.name, left)
-
-
-def _pair_norm(right_name: str, p: ConceptPair) -> frozenset[tuple[str, str]]:
-    return frozenset({(p.node.name, p.left.address), (right_name, p.right.address)})
-
-
-def _absorb_mirrored(existing: Join, join: Join) -> bool:
-    """Fold `join` into `existing`, one relation over the same CTEs possibly
-    written from the other side. A pair present in both orientations keeps the
-    intersection of its modifiers: rendering both joins would AND both
-    conditions, and the conjunction of `=` with `is not distinct from` is `=`.
-    False when a pair of `join` cannot be oriented against `existing`."""
-    assert existing.pairs is not None
-    existing_right = existing.right.name
-    by_norm = {_pair_norm(existing_right, p): p for p in existing.pairs}
-    additions: list[ConceptPair] = []
-    for pair in join.pairs:
-        if _pair_norm(join.right.name, pair) in by_norm:
-            continue
-        if pair.node.name == existing_right:
-            additions.append(
-                ConceptPair(
-                    left=pair.right,
-                    right=pair.left,
-                    modifiers=pair.modifiers,
-                    node=join.right,
-                )
-            )
-        elif join.right.name == existing_right:
-            additions.append(pair)
-        else:
-            return False
-    for pair in join.pairs:
-        match = by_norm.get(_pair_norm(join.right.name, pair))
-        if match is not None:
-            match.modifiers = [m for m in match.modifiers if m in pair.modifiers]
-    for addition in additions:
-        existing.pairs.append(addition)
-        by_norm[_pair_norm(existing_right, addition)] = addition
-    _absorb_join(existing, join)
-    return True
-
-
 def _fold_rejoined_base(
     joins: list[Join | UnnestJoin], base: str
 ) -> list[Join | UnnestJoin]:
@@ -3058,29 +2434,6 @@ def _fold_pair(join: Join, pair: ConceptPair, joins: list[Join | UnnestJoin]) ->
     return False
 
 
-def _absorb_join(existing: Join, join: Join) -> None:
-    """The coalesced join's rows satisfy both copies: their modifiers and
-    their padding guards both hold."""
-    for modifier in join.modifiers:
-        if modifier not in existing.modifiers:
-            existing.modifiers.append(modifier)
-    held = {tuple(map(str, clause)) for clause in existing.guard}
-    existing.guard = existing.guard + tuple(
-        clause for clause in join.guard if tuple(map(str, clause)) not in held
-    )
-
-
-def merge_ctes(ctes: list[CTE | UnionCTE]) -> UniqueList[CTE | UnionCTE]:
-    final_ctes_dict: dict[str, CTE | UnionCTE] = {}
-    for cte in ctes:
-        if cte.name not in final_ctes_dict:
-            final_ctes_dict[cte.name] = cte
-        else:
-            final_ctes_dict[cte.name] = final_ctes_dict[cte.name] + cte
-
-    return assume_unique(list(final_ctes_dict.values()))
-
-
 @dataclass
 class CompiledCTE:
     name: str
@@ -3089,4 +2442,6 @@ class CompiledCTE:
 
 
 SourceJoin = Join[BuildDatasource | QueryDatasource]
+
+
 CTEJoin = Join[CTE | UnionCTE]

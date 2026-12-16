@@ -36,14 +36,16 @@ from trilogy.core.models.datasource import Address, AddressArgument
 from trilogy.core.models.execute import (
     CTE,
     DatasourceCTE,
-    InputProvider,
-    InputRestriction,
     Join,
     QueryDatasource,
-    SemiJoinFilter,
     UnionCTE,
+)
+from trilogy.core.models.execute_pairs import pair_matches_nulls
+from trilogy.core.models.execute_sources import (
+    InputProvider,
+    InputRestriction,
+    SemiJoinFilter,
     _datasource_column_for_concept,
-    pair_matches_nulls,
 )
 from trilogy.utility import UniqueList, unique
 

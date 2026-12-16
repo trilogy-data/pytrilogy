@@ -25,11 +25,8 @@ from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDat
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import (
-    Join,
-    QueryDatasource,
-    UnnestJoin,
-)
+from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.grain_utility import (
     _join_left_keys_covered_by_grain,
     _join_right_preserves_cardinality,

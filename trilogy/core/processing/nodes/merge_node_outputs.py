@@ -5,7 +5,8 @@ from trilogy.constants import logger
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin, UnnestJoin
+from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.grain_utility import rows_unique_at_outputs

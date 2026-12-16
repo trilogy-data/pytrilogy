@@ -3,25 +3,21 @@ from pathlib import Path
 from pytest import mark, raises
 
 from trilogy import Environment
-from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType
+from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BuildSubselectComparison
-from trilogy.core.models.build_datasource import BuildColumnAssignment
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildSubselectComparison
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
     CTE,
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-    ConceptPair,
     DatasourceCTE,
-    DataType,
     Join,
-    Purpose,
     QueryDatasource,
     UnionCTE,
-    UnnestJoin,
     _fold_rejoined_base,
 )
+from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.dialect.base import BaseDialect
 
 
@@ -530,7 +526,7 @@ def test_unnest_join_equality_and_hash():
     """``UnnestJoin`` equality/hash is keyed on ``safe_identifier`` (alias +
     concept addresses); non-UnnestJoin comparisons return ``NotImplemented``."""
     from trilogy.core.models.build import BuildFunction
-    from trilogy.core.models.execute import UnnestJoin
+    from trilogy.core.models.execute_sources import UnnestJoin
 
     parent = BuildFunction(
         operator=FunctionType.UNNEST,

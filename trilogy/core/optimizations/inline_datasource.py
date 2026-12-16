@@ -7,14 +7,9 @@ from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.models.build import BuildConcept, BuildFilterItem
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    RecursiveCTE,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
+from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     append_condition,

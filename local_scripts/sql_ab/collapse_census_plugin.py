@@ -23,7 +23,7 @@ _current: list[str] = [""]
 def _caller_module() -> str:
     frame = sys._getframe(2)
     while frame is not None and (
-        frame.f_code.co_filename.endswith("models/execute.py")
+        "/models/execute" in frame.f_code.co_filename
         or "sql_ab" in frame.f_code.co_filename
     ):
         frame = frame.f_back

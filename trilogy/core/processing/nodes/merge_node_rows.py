@@ -7,7 +7,8 @@ from trilogy.constants import logger
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build import BuildConcept, BuildConceptArgs, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import QueryDatasource, SourceJoin, UnnestJoin
+from trilogy.core.models.execute import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.grain_utility import (
     anti_join_preserved_grain,
     calculate_joined_pregrain,

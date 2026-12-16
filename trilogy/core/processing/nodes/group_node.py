@@ -15,7 +15,8 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_rowsets import counted_key
-from trilogy.core.models.execute import QueryDatasource, UnnestJoin
+from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.condition_utility import is_scalar_condition

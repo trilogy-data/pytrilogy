@@ -17,10 +17,7 @@ from weakref import ReferenceType, ref
 from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import (
-    QueryDatasource,
-    SourceJoin,
-)
+from trilogy.core.models.execute import QueryDatasource, SourceJoin
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,

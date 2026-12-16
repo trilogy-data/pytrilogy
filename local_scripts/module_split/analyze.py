@@ -1,7 +1,7 @@
 """Call graph, strongly connected components and dominator tree of one
 module's top-level definitions.
 
-usage: analyze.py <module path> [depth]
+usage: analyze.py <module path> [depth] [--runtime]
 
 A `*` marks an entry: a name another `trilogy` module imports, or one no
 definition calls. Each line is a definition (or a component, `+n` for its
@@ -33,6 +33,9 @@ class Graph:
     comp_of: dict[str, str]
     csucc: dict[str, set[str]]
     members: dict[str, list[str]]
+    # the edges a module import must load (annotations left out); equal to
+    # `edges` unless the graph was built `runtime`
+    loads: dict[str, set[str]]
 
 
 def top_defs(tree: ast.Module) -> dict[str, ast.stmt]:
@@ -108,6 +111,44 @@ def scoped_refs(
     if table is None:
         return refs(st)
     return _scope_globals(table) | {r for e in _module_scope_exprs(st) for r in refs(e)}
+
+
+class _Unannotated(ast.NodeTransformer):
+    """Drop annotations: under `from __future__ import annotations` they are
+    strings nothing evaluates at import or call time."""
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        node.returns = None
+        a = node.args
+        for arg in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]:
+            if arg:
+                arg.annotation = None
+        self.generic_visit(node)
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AST:
+        if node.value is None:
+            return ast.Pass()
+        return ast.Assign(targets=[node.target], value=node.value, lineno=node.lineno)
+
+
+def runtime_refs(st: ast.stmt) -> set[str]:
+    """Module names `st` reads when the module loads or its code runs."""
+    import copy
+
+    bare = ast.fix_missing_locations(_Unannotated().visit(copy.deepcopy(st)))
+    names = {
+        n.id
+        for e in _module_scope_exprs(bare)
+        for n in ast.walk(e)
+        if isinstance(n, ast.Name)
+    }
+    if not isinstance(bare, DEF):
+        return names | {n.id for n in ast.walk(bare) if isinstance(n, ast.Name)}
+    table = symtable.symtable(ast.unparse(bare), "<def>", "exec").get_children()[0]
+    return names | _scope_globals(table)
 
 
 def module_name(path: Path) -> str:
@@ -265,7 +306,10 @@ def dominators(root: str, succ: dict[str, set[str]]) -> dict[str, str]:
     return idom
 
 
-def condensed(path: Path) -> Graph:
+def condensed(path: Path, runtime: bool = False) -> Graph:
+    """The module's call graph. `runtime` builds its components from the
+    edges a load needs alone (`loads`), for a module whose annotations are
+    never evaluated: an annotation-only read becomes a TYPE_CHECKING import."""
     src = path.read_text()
     tree = ast.parse(src)
     defs = top_defs(tree)
@@ -277,17 +321,26 @@ def condensed(path: Path) -> Graph:
         name: {r for r in scoped_refs(st, tables) if r in defs and r != name}
         for name, st in defs.items()
     }
+    loads = (
+        {
+            name: {r for r in runtime_refs(st) if r in defs and r != name}
+            for name, st in defs.items()
+        }
+        if runtime
+        else edges
+    )
     by_stmt: dict[int, list[str]] = defaultdict(list)
     for name, st in defs.items():
         by_stmt[id(st)].append(name)
     for names in by_stmt.values():
         for n in names:
             edges[n] |= set(names) - {n}
+            loads[n] |= set(names) - {n}
     sizes = {
         n: st.end_lineno - st.lineno + 1 + len(decorators(st)) for n, st in defs.items()
     }
     comp_of = {}
-    for comp in sccs(list(defs), edges):
+    for comp in sccs(list(defs), loads):
         key = min(comp, key=lambda n: defs[n].lineno)
         comp_of |= dict.fromkeys(comp, key)
     csucc: dict[str, set[str]] = defaultdict(set)
@@ -295,7 +348,7 @@ def condensed(path: Path) -> Graph:
     for n in defs:
         members[comp_of[n]].append(n)
         csucc[comp_of[n]] |= {comp_of[m] for m in edges[n]} - {comp_of[n]}
-    return Graph(src, tree, defs, edges, sizes, comp_of, csucc, members)
+    return Graph(src, tree, defs, edges, sizes, comp_of, csucc, members, loads)
 
 
 def dominator_tree(
@@ -342,8 +395,8 @@ def show(
 
 def main() -> None:
     path = ROOT / sys.argv[1]
-    depth = int(sys.argv[2]) if len(sys.argv) > 2 else 3
-    g = condensed(path)
+    depth = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 3
+    g = condensed(path, "--runtime" in sys.argv)
     ext = external_users(path)
     children, entries = dominator_tree(g, ext)
     print(f"{path.name}: {len(g.src.splitlines())} lines, {len(g.defs)} defs")

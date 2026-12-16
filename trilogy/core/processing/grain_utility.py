@@ -14,14 +14,8 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_rowsets import handle_content
-from trilogy.core.models.execute import (
-    CTE,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.execute import CTE, Join, QueryDatasource, SourceJoin, UnionCTE
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_null_proofs import (
     non_null_proofs,

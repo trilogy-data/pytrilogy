@@ -5,14 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import (
+from trilogy.core.models.execute import Join, SourceJoin
+from trilogy.core.models.execute_pairs import (
     ConceptPair,
-    Join,
-    SourceJoin,
-    UnnestJoin,
     coalesced_key_groups,
     pair_matches_nulls,
 )
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_null_proofs import opaque_binding_addresses
 from trilogy.core.processing.grain_utility import GrainSource
 from trilogy.core.processing.join_filter_narrowing import (

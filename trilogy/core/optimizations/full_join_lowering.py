@@ -38,13 +38,13 @@ from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build import BuildConcept, BuildGrain
 from trilogy.core.models.execute import (
     CTE,
-    ConceptPair,
     DatasourceCTE,
     Join,
     QueryDatasource,
     UnionCTE,
-    UnnestJoin,
 )
+from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import optimization_log
 from trilogy.core.optimizations.null_safe_join import proven_non_null
 from trilogy.utility import UniqueList, assume_unique, unique

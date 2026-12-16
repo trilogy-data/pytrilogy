@@ -41,14 +41,8 @@ if TYPE_CHECKING:
     from trilogy.core.models.build import BoolExpr, BuildConcept
     from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-    from trilogy.core.models.execute import (
-        CTE,
-        InputProvider,
-        InputRestriction,
-        Join,
-        QueryDatasource,
-        UnionCTE,
-    )
+    from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
+    from trilogy.core.models.execute_sources import InputProvider, InputRestriction
     from trilogy.core.models.keyspace import Keyspace
     from trilogy.core.processing.join_resolution import PlannedPairs
     from trilogy.core.processing.nodes import StrategyNode

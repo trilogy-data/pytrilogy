@@ -29,6 +29,7 @@ def pytest_configure(config) -> None:
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     path = f"{out}.{worker}.jsonl" if worker else out
     from trilogy.core.models import execute as m
+    from trilogy.core.models.execute_filters import collapses_at
 
     original = m.CTE.filter_collapses_to_grain
     seen: set[tuple] = set()
@@ -36,7 +37,7 @@ def pytest_configure(config) -> None:
     def wrapper(self, c):
         result = original(self, c)
         stamped = c.address in self.collapsed
-        live = self.group_to_grain and m.collapses_at(c, set(self.grain.components))
+        live = self.group_to_grain and collapses_at(c, set(self.grain.components))
         key = (_current[0], self.name, c.address)
         if live != stamped and key not in seen:
             # the answer with the final grain in place of the stamp

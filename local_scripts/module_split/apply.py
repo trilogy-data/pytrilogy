@@ -2,7 +2,9 @@
 
 usage: apply.py <plan.py> [--dry]
 
-A plan defines MODULE (repo-relative path) and GROUPS: a list of
+A plan defines MODULE (repo-relative path), optionally RUNTIME (the module
+reads every annotation lazily: a name only an annotation reads is imported
+under TYPE_CHECKING and makes no cycle), and GROUPS: a list of
 (module stem, docstring, [head names]). A stem may name a subfolder
 (`v4_helper/front_build`). Each group takes its heads and every definition its
 heads dominate in the condensed call graph, unless another group names it.
@@ -113,10 +115,12 @@ def tail_statements(tree: ast.Module) -> list[ast.Expr]:
     return [st for st in tree.body if isinstance(st, ast.Expr) and st is not doc]
 
 
-def module_deps(g: Graph, home: dict[str, str]) -> dict[str, dict[str, set[str]]]:
+def module_deps(
+    g: Graph, home: dict[str, str], edges: dict[str, set[str]] | None = None
+) -> dict[str, dict[str, set[str]]]:
     deps: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for n in g.defs:
-        for m in g.edges[n]:
+        for m in (g.edges if edges is None else edges)[n]:
             if home[m] != home[n]:
                 deps[home[n]][home[m]].add(m)
     return deps
@@ -200,7 +204,7 @@ def build(plan_path: str, dry: bool) -> None:
     plan = runpy.run_path(plan_path)
     path = ROOT / plan["MODULE"]
     pkg = module_name(path).rsplit(".", 1)[0]
-    g = condensed(path)
+    g = condensed(path, plan.get("RUNTIME", False))
     ext = external_users(path)
     children, _ = dominator_tree(g, ext)
     owner = assign(plan, g, children)
@@ -213,6 +217,7 @@ def build(plan_path: str, dry: bool) -> None:
     lines = g.src.splitlines()
     plain, guarded = header(g.tree, lines)
     deps = module_deps(g, home)
+    loads = module_deps(g, home, g.loads)
     body: dict[str, list[str]] = defaultdict(list)
     for st in dict.fromkeys(g.defs.values()):
         a, b = stmt_span(lines, st)
@@ -225,15 +230,25 @@ def build(plan_path: str, dry: bool) -> None:
         for n in refs(st) & set(g.defs):
             if home[n] != path.stem:
                 deps[path.stem][home[n]].add(n)
-    refuse_cycles(stems, deps)
+                loads[path.stem][home[n]].add(n)
+    refuse_cycles(stems, loads)
     relative = "\nfrom ." in "\n" + plain
     files = {}
     for s in stems:
-        imports = [
-            f"from {'.' if relative and '/' not in t + s else pkg + '.'}{t.replace('/', '.')} import {', '.join(sorted(names))}"
-            for t, names in sorted(deps[s].items())
-        ]
-        files[s] = module_text(docs[s], plain, guarded, imports, body[s])
+        imports, typing_only = [], []
+        for t, names in sorted(deps[s].items()):
+            source = f"{'.' if relative and '/' not in t + s else pkg + '.'}{t.replace('/', '.')}"
+            if run_names := names & loads[s][t]:
+                imports.append(f"from {source} import {', '.join(sorted(run_names))}")
+            if rest := names - loads[s][t]:
+                typing_only.append(
+                    f"    from {source} import {', '.join(sorted(rest))}"
+                )
+        own_guarded = guarded
+        if typing_only:
+            imports.append("from typing import TYPE_CHECKING")
+            own_guarded += "\nif TYPE_CHECKING:\n" + "\n".join(typing_only)
+        files[s] = module_text(docs[s], plain, own_guarded, imports, body[s])
         print(f"  {s}: {len(body[s])} definitions, imports {sorted(deps[s])}")
     if dry:
         return

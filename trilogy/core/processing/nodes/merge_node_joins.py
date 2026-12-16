@@ -11,7 +11,8 @@ from trilogy.core.enums import JoinType, Modifier, SourceType
 from trilogy.core.models.build import BoolExpr, BuildConcept, BuildGrain, BuildOrderBy
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin, UnnestJoin
+from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_absence import holds_on_absent_group
 from trilogy.core.processing.condition_atoms import decompose_condition
