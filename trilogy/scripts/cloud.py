@@ -116,6 +116,7 @@ from __future__ import annotations
 
 import fnmatch
 import gzip
+import hashlib
 import hmac
 import json
 import os
@@ -1154,7 +1155,8 @@ def parse_rewrite(
 
 def _largest_files(payload: dict, limit: int = 5) -> list[tuple[str, int]]:
     """The biggest entries in a bundle, largest first, as (name, bytes)."""
-    files = payload.get("files")
+    # "put" is a files delta (`_patch_workspace_files`).
+    files = payload.get("files", payload.get("put"))
     if not isinstance(files, list):
         return []
     sized = [
@@ -3022,14 +3024,18 @@ def workspaces_push(
         },
         existing=existing,
     )
-    encoded = check_bundle_size(payload)
-    print_info(f"Bundled {len(files)} files ({len(encoded):,} bytes) from {source}")
-
-    if dry_run:
-        _report_push_dry_run("workspace", name, existing, files)
-        return
-
-    workspace, outcome = _upsert_workspace(client, org, encoded, existing)
+    if existing is not None and _files_only_change(payload, existing):
+        if dry_run:
+            _report_push_dry_run("workspace", name, existing, files)
+            return
+        outcome, workspace = _patch_existing_workspace(client, org, existing, files)
+    else:
+        encoded = check_bundle_size(payload)
+        print_info(f"Bundled {len(files)} files ({len(encoded):,} bytes) from {source}")
+        if dry_run:
+            _report_push_dry_run("workspace", name, existing, files)
+            return
+        workspace, outcome = _upsert_workspace(client, org, encoded, existing)
     if is_json_mode():
         emit_event(
             f"workspace_{outcome}",
@@ -3109,6 +3115,61 @@ def _workspace_payload(
         _carried_workspace_settings(existing),
     )
     return payload
+
+
+def _files_only_change(payload: dict, existing: Workspace | None) -> bool:
+    """Whether writing *payload* over *existing* would change only its files,
+    so the files PATCH can carry the change."""
+    if existing is None or not existing.current_version_id:
+        return False
+    baseline = _workspace_payload(
+        name=existing.name,
+        files=[],
+        config_text=None,
+        declared={},
+        existing=existing,
+    )
+    payload_rest = {k: v for k, v in payload.items() if k != "files"}
+    return payload_rest == {k: v for k, v in baseline.items() if k != "files"}
+
+
+def _patch_existing_workspace(
+    client: CloudClient, org: str, existing: Workspace, files: list[dict]
+) -> tuple[str, Workspace]:
+    """Push *files* to *existing* as a files PATCH, falling back to the whole
+    workspace on an API that has no such route."""
+    manifest = {
+        "id": existing.id,
+        "current_version_id": existing.current_version_id,
+        "files": [
+            {"name": f["name"], "sha256": _file_digest(f["content"])}
+            for f in existing.files or []
+            if isinstance(f, dict) and isinstance(f.get("content"), str)
+        ],
+    }
+    try:
+        outcome, version = _patch_workspace_files(
+            client, org, manifest, files, dry_run=False
+        )
+    except CloudError as exc:
+        if exc.status not in (404, 405):
+            raise
+        body = _workspace_payload(
+            name=existing.name,
+            files=files,
+            config_text=None,
+            declared={},
+            existing=existing,
+        )
+        workspace, outcome = _upsert_workspace(
+            client, org, check_bundle_size(body), existing
+        )
+        return outcome, workspace
+    # The PATCH answers slim; everything but the files and the version is
+    # what was just read.
+    return outcome, existing.model_copy(
+        update={"files": files, "current_version_id": version}
+    )
 
 
 def _upsert_workspace(
@@ -4466,6 +4527,88 @@ def _prune_stale(
     return pruned
 
 
+def _file_digest(content: str) -> str:
+    """What the API's workspace manifest reports for a file's content."""
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _files_delta(
+    stored: Mapping[str, str], files: Sequence[dict]
+) -> tuple[list[dict], list[str]]:
+    """The files to send and the names to delete to turn *stored* (name to
+    SHA-256) into *files*."""
+    put = [f for f in files if stored.get(f["name"]) != _file_digest(f["content"])]
+    local = {f["name"] for f in files}
+    return put, sorted(name for name in stored if name not in local)
+
+
+def _patch_workspace_files(
+    client: CloudClient,
+    org: str,
+    manifest: Mapping[str, Any],
+    files: Sequence[dict],
+    dry_run: bool,
+) -> tuple[str, str | None]:
+    """Send only the files that differ from *manifest*, and say what happened
+    and which version the workspace is at afterwards.
+
+    The request carries the change, not the tree, so a tree larger than one
+    request can carry still updates. A 409 means the workspace moved after the
+    manifest was read; when that move already is this tree (a retried request
+    whose first attempt landed), it is reported as the update it was.
+    """
+    stored = {f["name"]: f["sha256"] for f in manifest.get("files") or []}
+    put, delete = _files_delta(stored, files)
+    base = manifest["current_version_id"]
+    if not put and not delete:
+        return "unchanged", base
+    if dry_run:
+        return "would update", base
+    body = {
+        "base_version_id": base,
+        "put": put,
+        "delete": delete,
+    }
+    path = f"/orgs/{org}/workspaces/{manifest['id']}"
+    try:
+        result = client.patch(f"{path}/files", check_bundle_size(body))
+    except CloudError as exc:
+        if exc.status != 409:
+            raise
+        latest = client.get(f"{path}/manifest")
+        stored = {f["name"]: f["sha256"] for f in latest.get("files") or []}
+        if _files_delta(stored, files) == ([], []):
+            return "updated", latest.get("current_version_id")
+        raise
+    result = result or {}
+    version = result.get("current_version_id", base)
+    return ("updated" if result.get("changed", True) else "unchanged"), version
+
+
+def _workspace_manifest(
+    client: CloudClient, org: str, name: str
+) -> dict[str, Any] | None:
+    """The named workspace's manifest, or None when there is no such workspace
+    or the API is too old to serve one, in which case the caller sends the
+    whole tree instead."""
+    try:
+        page = client.get(
+            f"/v2/orgs/{org}/workspaces?{urlencode({'name': name, 'limit': 1})}"
+        )
+        found = next(
+            (w for w in (page or {}).get("items", []) if w.get("name") == name),
+            None,
+        )
+        if found is None or not found.get("current_version_id"):
+            return None
+        manifest = client.get(f"/orgs/{org}/workspaces/{found['id']}/manifest")
+    except CloudError as exc:
+        if exc.status in (404, 405):
+            return None
+        raise
+    return manifest if isinstance(manifest, dict) else None
+
+
 def _ensure_workspace(
     client: CloudClient,
     org: str,
@@ -4495,13 +4638,30 @@ def _ensure_workspace(
     Everything a sync does not declare is **carried** off the workspace being
     updated, through the payload builder `workspaces push` uses, since a `PUT`
     replaces a workspace wholesale and this body names only the tree.
+
+    **An existing workspace whose identity already matches gets only the
+    files that changed**, against its manifest: a sync then neither downloads
+    nor uploads the whole tree, and the tree may grow past what one request
+    can carry. Anything else, and an API without the manifest, takes the
+    whole-tree write.
     """
+    description = f"Shared project tree for {name}"
+    manifest = _workspace_manifest(client, org, name)
+    if (
+        manifest is not None
+        and manifest.get("description") == description
+        and manifest.get("source_key") == source_key
+    ):
+        outcome, _version = _patch_workspace_files(
+            client, org, manifest, files, dry_run
+        )
+        return manifest["id"], outcome
     existing = _workspace_by_name(client, org, name)
     body = _workspace_payload(
         name=name,
         files=files,
         config_text=None,
-        declared={"description": f"Shared project tree for {name}"},
+        declared={"description": description},
         existing=existing,
     )
     body["source_key"] = source_key
