@@ -5550,6 +5550,25 @@ class TestSyncSendsOnlyChangedFiles:
         body = logged_in.body_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert body["source_key"]
 
+    def test_a_dry_run_reports_the_patch_it_would_send(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        result = run_cloud("sync", str(root), "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert "would update  workspace data" in result.output
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+
+    def test_an_api_without_the_manifest_takes_the_whole_tree_write(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        del logged_in.routes[("GET", f"/orgs/{logged_in.org}/workspaces/ws-1/manifest")]
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/workspaces")
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
+
 
 class TestWorkspacePushSendsOnlyChangedFiles:
     def _source(self, tmp_path: Path, **files: str) -> Path:
@@ -5652,3 +5671,11 @@ class TestWorkspacePushSendsOnlyChangedFiles:
         result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space")
         assert result.exit_code != 0
         assert "changed since" in result.output
+
+    def test_a_dry_run_sends_nothing(self, logged_in, run_cloud, tmp_path):
+        self._route_patch(logged_in)
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud("workspaces", "push", "--source", str(source), "--name", "space", "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert "Dry run: would update workspace 'space'" in result.output
+        assert not logged_in.requests_for("PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files")
