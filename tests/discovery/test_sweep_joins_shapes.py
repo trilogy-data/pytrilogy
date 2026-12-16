@@ -174,8 +174,10 @@ through the joined FD closure (`padded_determinant_splits_null_group`):
 `r.species -> r.tree_form` holds on `r`'s rows, but on the rows `r` pads
 `r.tree_form` is `t`'s key beside a NULL species, so `sum(t.w0) by
 r.species` read off the WHERE host was grouped by the key and its NULL group
-split per key. An aggregate of the joined rows whose NULL group is padding
-is a lookup of the stream once the scoped join padded it
+split per key; one of the grain's own rowset's columns reads the same on
+any split of the rows that rowset pads, all NULL there, and keeps main's plan
+(`own_side_aggregate_ignores_split`). An aggregate of the joined rows whose
+NULL group is padding is a lookup of the stream once the scoped join padded it
 (`padded_group_pairs_onto_joined_rows`): typed as preserving, its join
 reseeded the walk off itself and paired its NULL group onto `t`'s own rows,
 which hold none. A stream deduplicated to its identity keeps a `by *` total
@@ -2032,3 +2034,43 @@ TOTALS_THROUGH_DEDUP = [
 @pytest.mark.parametrize("query, expected", TOTALS_THROUGH_DEDUP)
 def test_total_kept_through_identity_dedup(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+OWN_SIDE_SPLITS = [
+    (
+        "with r as select tree_form, tree_id, sum(height) as v0 where tag = 'x'; "
+        "rowset t <- select tree_form, count(tree_id) as w0 where city = 'B'; "
+        "select r.tree_id, r.tree_form, t.w0, avg(r.v0) by r.tree_id as p0, "
+        "count(r.tree_id) as p1 union join r.tree_form = t.tree_form where "
+        "max(r.v0) by * > 8;",
+        4,
+        [],
+    ),
+    (
+        "with r as select city, max(height) as v0; with t as select city, "
+        "tree_id, max(height) as w0, count(tree_id) as w1 where species != "
+        "'Acer'; select t.tree_id, t.city, r.v0, min(t.w1) by t.tree_id as p0, "
+        "max(t.w0) by t.tree_id as p1 union join r.city = t.city where t.w0 != 8 "
+        "or r.city = 'B';",
+        1,
+        [("a3", "A", 5, 1, 5), ("b2", "B", 7, 1, 2)],
+    ),
+    (
+        "rowset r <- select tag, max(height) as v0 where species != 'Acer'; with "
+        "t as select tag, tree_id, max(height) as w0; select r.tag, t.tree_id, "
+        "r.v0, min(r.v0) by t.tree_id as p0 union join r.tag = t.tag where t.tag "
+        "= 'x';",
+        1,
+        [("x", "a1", 5, 5), ("x", "a3", 5, 5), ("x", "a4", 5, 5), ("x", "b2", 5, 5)],
+    ),
+]
+
+
+@pytest.mark.parametrize("query, joins, expected", OWN_SIDE_SPLITS)
+def test_own_side_aggregate_keeps_held_columns(query: str, joins: int, expected: list):
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(query)[-1]
+    assert sql.count(" JOIN ") == joins
+    rows = exec.execute_raw_sql(sql).fetchall()
+    assert sorted(normalize(rows), key=repr) == sorted(normalize(expected), key=repr)

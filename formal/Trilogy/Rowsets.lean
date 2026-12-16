@@ -1276,6 +1276,20 @@ theorem padded_determinant_splits_null_group :
             allPadded) = [5, 2] := by
   decide
 
+/-- The split is harmless for an aggregate of the padded rowset's own
+columns: they are NULL on every row it pads, so each piece reads what the
+whole group does (`min(t.w1) by t.tree_id`: 183381, 213687 keep main's
+plan). -/
+def sumR (same : Joined → Joined → Bool) (xs : List Joined) (x : Joined) : Nat :=
+  ((xs.filter (same x)).map fun y => (rCol 1 y).getD 0).foldl (· + ·) 0
+
+theorem own_side_aggregate_ignores_split :
+    allPadded.map (sumR (fun a b => rCol 1 a == rCol 1 b) allPadded) =
+      allPadded.map
+        (sumR (fun a b => rCol 1 a == rCol 1 b && joinKey 0 0 a == joinKey 0 0 b)
+          allPadded) := by
+  decide
+
 /-- `sum(r.v) by t.g` beside `r`'s rows, `t` holding a `g` for only one of
 them: the group of the joined rows `t` pads is NULL, summing 1. Looked up on
 each joined row by `t.g`, NULL pairing NULL, every row reads its group's sum;

@@ -4380,7 +4380,14 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   (`_held_off_joined_rows`) and paired on it. On the rows `r` pads that
   column is `t`'s key beside a NULL species, so the NULL group split per
   key. A group of the joined rows holds a shown column only where the
-  joined FD closure of its grain fixes it.
+  joined FD closure of its grain fixes it, the WHERE's one-literal pins
+  included (`where t.tag = 'x'` fixes the coalesced key: 237129), and only
+  when it aggregates another rowset's columns
+  (`_split_null_group_changes_values`): the column can vary only across the
+  rows the grain's rowset pads, whose own columns are all NULL, so an
+  aggregate of them reads the same on any split
+  (`Rowsets.own_side_aggregate_ignores_split`; narrowed without that test,
+  183381, 213687 and 237129 each took a join more than main).
 - **A padded NULL group paired onto one side's own rows** (0.3.587,
   `Rowsets.padded_group_pairs_onto_joined_rows`). `joins` 195572, reduced:
   `with r as select tree_form, sum(height) as v0, count(tree_id) as v1;
