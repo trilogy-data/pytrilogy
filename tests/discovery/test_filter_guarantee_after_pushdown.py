@@ -11,7 +11,7 @@ import pytest
 
 from tests.discovery.test_oracle_compositions_laws import shape4
 from tests.discovery.test_oracle_filters_laws import shape6
-from tests.discovery.test_oracle_sweep_laws import executor, normalize
+from tests.discovery.test_oracle_sweep_laws import executor, same_rows
 from trilogy.constants import CONFIG
 
 
@@ -33,6 +33,4 @@ def test_a_guarantee_moved_by_pushdown_keeps_the_case_elided(shape, seed, monkey
     query, expected = shape(seed)
     sql = executor("base").generate_sql(query)[-1]
     assert "max(CASE" not in sql, sql
-    assert normalize(executor("base").execute_raw_sql(sql).fetchall()) == normalize(
-        expected
-    )
+    assert same_rows(executor("base").execute_raw_sql(sql).fetchall(), expected)

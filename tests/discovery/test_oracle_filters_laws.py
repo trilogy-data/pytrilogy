@@ -45,7 +45,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     REJECTED,
     THRESHOLDS,
     lit,
-    normalize,
+    same_rows,
 )
 from tests.discovery.test_oracle_windows_laws import (
     scoped_eval,
@@ -471,4 +471,4 @@ def test_filtered_select_matches_raw_row_oracle(seed: int, model: str):
         if (reason := OPEN.get((seed, model))) is not None and reason not in str(e):
             pytest.fail(f"{query}\n{e}", pytrace=False)
         raise
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"

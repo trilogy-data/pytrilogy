@@ -169,6 +169,21 @@ ranked `t`'s rows and FINAL dropped the rows `t` pads; hosted, the WHERE
 aggregate `by t.species` was grouped by the host's join key too, which
 split the NULL species group the padded rows share.
 
+0.3.587: a group of the joined rows holds a column its grain fixes only
+through the joined FD closure (`padded_determinant_splits_null_group`):
+`r.species -> r.tree_form` holds on `r`'s rows, but on the rows `r` pads
+`r.tree_form` is `t`'s key beside a NULL species, so `sum(t.w0) by
+r.species` read off the WHERE host was grouped by the key and its NULL group
+split per key; one of the grain's own rowset's columns reads the same on
+any split of the rows that rowset pads, all NULL there, and keeps main's plan
+(`own_side_aggregate_ignores_split`). An aggregate of the joined rows whose
+NULL group is padding is a lookup of the stream once the scoped join padded it
+(`padded_group_pairs_onto_joined_rows`): typed as preserving, its join
+reseeded the walk off itself and paired its NULL group onto `t`'s own rows,
+which hold none. A stream deduplicated to its identity keeps a `by *` total
+(`total_rides_any_dedup`); dropped, the total passed through it rendered
+nowhere.
+
 Rows checked by hand against `test_oracle_sweep_laws.ROWS`."""
 
 import pytest
@@ -1955,3 +1970,107 @@ WINDOWS_ON_JOINED_ROWS = [
 @pytest.mark.parametrize("query, expected", WINDOWS_ON_JOINED_ROWS)
 def test_window_ranks_hosted_joined_rows(model: str, query: str, expected: list):
     assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+TAG_SUMS = (
+    "with r as select tree_form, sum(height) as v0, count(tree_id) as v1; "
+    "with t as select tree_form, tag, max(height) as w0 where height > 2; "
+)
+TFORM_X = "with t as select tree_form, city, max(height) as w0 where tag = 'x'; "
+PADDED_GROUPS = [
+    (
+        "with r as select species, tree_form, count(tree_id) as v1 where species "
+        "= 'zzz'; " + TFORM_X + "select r.species, r.tree_form, t.city, sum(t.w0) "
+        "by r.species as p0 subset join r.tree_form = t.tree_form where r.v1 is null;",
+        [(None, "broadleaf", "A", 7), (None, "linden", "B", 7), (None, None, "A", 7)],
+    ),
+    (
+        "with r as select species, tree_form, count(tree_id) as v1 where species "
+        "= 'Tilia'; " + TFORM_X + "select r.species, r.tree_form, t.city, "
+        "sum(t.w0) by r.species as p0 subset join r.tree_form = t.tree_form "
+        "where r.v1 is null;",
+        [(None, "broadleaf", "A", 5), (None, None, "A", 5)],
+    ),
+    (
+        TAG_SUMS + "select t.tag, r.v1, sum(r.v1) by t.tag as p0, min(r.v0) by "
+        "r.v1 as p1 subset join t.tree_form = r.tree_form;",
+        [("x", 4, 4, 15), ("y", 4, 4, 15), (None, 1, 2, 2)],
+    ),
+    (
+        TAG_SUMS + "select t.tag, r.v1, sum(r.v1) by t.tag as p0 subset join "
+        "t.tree_form = r.tree_form;",
+        [("x", 4, 4), ("y", 4, 4), (None, 1, 2)],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", PADDED_GROUPS)
+def test_padded_null_group_read_off_joined_rows(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+TOTAL_BESIDE_GATE = (
+    "with r as select city, tree_form as fc, height as v0, tree_form ? "
+    "max(height) by * != 10 as v1, min(height) by * as v2; "
+)
+TOTALS_THROUGH_DEDUP = [
+    (TOTAL_BESIDE_GATE + "select r.city, r.v2;", [("A", 2), ("B", 2)]),
+    (
+        TOTAL_BESIDE_GATE + "with t as select city, species; select r.city, r.v2, "
+        "t.species union join r.city = t.city;",
+        [
+            ("A", 2, "Acer"),
+            ("A", 2, "Quercus"),
+            ("A", 2, "Ulmus"),
+            ("B", 2, "Acer"),
+            ("B", 2, "Tilia"),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("query, expected", TOTALS_THROUGH_DEDUP)
+def test_total_kept_through_identity_dedup(model: str, query: str, expected: list):
+    assert run(model, query) == sorted(normalize(expected), key=repr)
+
+
+OWN_SIDE_SPLITS = [
+    (
+        "with r as select tree_form, tree_id, sum(height) as v0 where tag = 'x'; "
+        "rowset t <- select tree_form, count(tree_id) as w0 where city = 'B'; "
+        "select r.tree_id, r.tree_form, t.w0, avg(r.v0) by r.tree_id as p0, "
+        "count(r.tree_id) as p1 union join r.tree_form = t.tree_form where "
+        "max(r.v0) by * > 8;",
+        4,
+        [],
+    ),
+    (
+        "with r as select city, max(height) as v0; with t as select city, "
+        "tree_id, max(height) as w0, count(tree_id) as w1 where species != "
+        "'Acer'; select t.tree_id, t.city, r.v0, min(t.w1) by t.tree_id as p0, "
+        "max(t.w0) by t.tree_id as p1 union join r.city = t.city where t.w0 != 8 "
+        "or r.city = 'B';",
+        1,
+        [("a3", "A", 5, 1, 5), ("b2", "B", 7, 1, 2)],
+    ),
+    (
+        "rowset r <- select tag, max(height) as v0 where species != 'Acer'; with "
+        "t as select tag, tree_id, max(height) as w0; select r.tag, t.tree_id, "
+        "r.v0, min(r.v0) by t.tree_id as p0 union join r.tag = t.tag where t.tag "
+        "= 'x';",
+        1,
+        [("x", "a1", 5, 5), ("x", "a3", 5, 5), ("x", "a4", 5, 5), ("x", "b2", 5, 5)],
+    ),
+]
+
+
+@pytest.mark.parametrize("query, joins, expected", OWN_SIDE_SPLITS)
+def test_own_side_aggregate_keeps_held_columns(query: str, joins: int, expected: list):
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(BASE)
+    sql = exec.generate_sql(query)[-1]
+    assert sql.count(" JOIN ") == joins
+    rows = exec.execute_raw_sql(sql).fetchall()
+    assert sorted(normalize(rows), key=repr) == sorted(normalize(expected), key=repr)

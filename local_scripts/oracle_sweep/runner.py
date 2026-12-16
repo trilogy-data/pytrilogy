@@ -152,7 +152,7 @@ def run_one(
     SQL hashing to `proven` already matched the oracle, so it is not run."""
     from copy import deepcopy
 
-    from tests.discovery.test_oracle_sweep_laws import REJECTED, normalize
+    from tests.discovery.test_oracle_sweep_laws import REJECTED, same_rows
 
     executor, pristine = _executor(model)
     if fresh:
@@ -172,7 +172,7 @@ def run_one(
         rows = [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()]
     except Exception as e:
         return {**record, "status": "invalid", "error": _error(e)}, sql, None
-    ok = normalize(rows) == normalize(expected)
+    ok = same_rows(rows, expected)
     return {**record, "status": "ok" if ok else "wrong"}, sql, rows
 
 

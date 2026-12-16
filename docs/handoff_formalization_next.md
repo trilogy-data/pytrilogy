@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.586.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.587.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,9 +23,10 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
-failing query, and 180,000-240,000 holds 3 failing seeds (area 4c). The
-oracle keeps an `avg` exact and rounds only in `normalize` (0.3.586), so the
-harness-rounding seeds are gone from every family.
+failing query, nor does 180,000-240,000 since 0.3.587 (area 4c). The
+oracle keeps an `avg` exact (0.3.586) and compares rows with each number
+within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
+sides, so no seed fails on harness rounding.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1100,22 +1101,11 @@ question of whether the inner select alone is right: run it bare.
     costlier. 0.3.585 fixed the raises 73345, 73510, 124972 and 160896
     (`formal/README.md`); 0.3.586's exact `avg` cleared the six rounding
     seeds, the last of 0-180,000.
-  - 180,000-240,000: 0.3.585 fixed 238518 and 229886, 0.3.586 fixed 206983
-    and 182774 (a presence probe computed off a grain's coalesced key),
-    208609 (a window beside a WHERE read through another rowset) and the six
-    rounding seeds. Left, each failing on main too:
-    - 195572, reduced: `with r as select tree_form, sum(height) as v0,
-      count(tree_id) as v1; with t as select tree_form, tag, max(height) as
-      w0 where height > 2; select t.tag, r.v1, sum(r.v1) by t.tag as p0,
-      min(r.v0) by r.v1 as p1 subset join t.tree_form = r.tree_form` shows
-      `(NULL, 1, NULL, 2)` beside the right `(NULL, 1, 2, 2)`. With `p0`
-      alone FINAL is `r LEFT JOIN t FULL JOIN p0` on `t.tag` null-safe and
-      is right; with `p1` too the walk starts from `p0`, LEFT-joins `t`'s
-      own rows on `t.tag =` (no row of `t` holds the padded NULL tag), then
-      FULL-joins `r`. `p0` groups the joined rows: it pairs onto them (or
-      onto `r` joined to `t` first), never onto `t` alone.
-    - 236662 (wrong), 210839 (raise: `renders no column` for a rowset
-      column under a `union` join).
+  - 180,000-240,000: none fails. 0.3.585 fixed 238518 and 229886, 0.3.586
+    206983, 182774, 208609 and the six rounding seeds, 0.3.587 236662 (a
+    rowset's FD read on the rows its join pads), 195572 (a padded NULL group
+    paired onto one side's own rows) and 210839 (a `by *` total dropped by
+    an identity dedup); see `formal/README.md`.
   - 238518 is fixed (0.3.585): a rowset's columns keep the FDs among its
     select's outputs (`functional_dependency._rowset_rows`). Where the `by`
     reduction (`_fd_minimal_lineage`, the domain graph) and
@@ -1147,6 +1137,12 @@ question of whether the inner select alone is right: run it bare.
     `by r.city` group's value is looked up onto `r`'s own rows), where
     `avg(t.w0) by r.city` alone gives 5. Not a generator shape (it always
     shows the column); decide what rows the select holds first.
+  - A group of the joined rows still advertises what the concept graph's FD
+    gives it (`can_preserve_grouping` in `_preserved_capability`): inside
+    `r`, `r.species` fixes `r.tree_form`, false on the rows `r` pads. 0.3.587
+    fixed the FINAL reader (`_held_off_joined_rows` reads the joined
+    closure, 236662); other readers of `io.capability` on a group of the
+    joined rows are leads of the same shape.
   - A padded side's NULL determinant: `joined_fd_closure` reduces a grain
     through `r.tree_form -> r.v2` on rows where `r` pads, which is unsound
     where `r` also has a real row with a NULL `r.tree_form` (that NULL group

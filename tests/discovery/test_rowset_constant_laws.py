@@ -17,7 +17,7 @@ from copy import deepcopy
 import pytest
 
 from tests.discovery.test_oracle_rowsets_laws import fresh
-from tests.discovery.test_oracle_sweep_laws import ROWS, normalize
+from tests.discovery.test_oracle_sweep_laws import ROWS, same_rows
 
 Row = dict
 # (text, its keys); `v0` is 1, or 2 where it is `1 + 1`
@@ -110,4 +110,4 @@ def test_constant_rowset_read_back(model: str, query: str, rows: list[tuple]):
     ex, pristine = fresh(model)
     ex.environment = deepcopy(pristine)
     sql = ex.generate_sql(query)[-1]
-    assert normalize(ex.execute_raw_sql(sql).fetchall()) == normalize(rows), sql
+    assert same_rows(ex.execute_raw_sql(sql).fetchall(), rows), sql
