@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 188 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 194 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -29,6 +29,14 @@ How it draws the boundaries:
   where it goes, below every module that reads it.
 - `apply.py` refuses a plan whose modules would import each other in a
   cycle, and names the edges.
+- A plan's `RUNTIME = True` (for a module under `from __future__ import
+  annotations`) builds the components from the edges a load needs: a name
+  only an annotation reads is imported under `TYPE_CHECKING` and makes no
+  cycle (`analyze.py --runtime` shows that graph). `execute.py` was one
+  33-name component by every read and is one of 19 by runtime reads.
+- A trailing module-level call (a registry filled once its classes exist)
+  stays at the end of the module. A star import of the module becomes one
+  per new module.
 
 What it does not do, and you must:
 
@@ -67,5 +75,13 @@ class subclasses the top one.
   `__init_subclass__` runs for each layer. `verify_class.py` imports every
   module of the package on both trees and checks that each subclass resolves
   each attribute to an AST-identical function or an equal value.
+- **A layer that names the class** (an annotation, a `-> Factory`) gets it
+  under `TYPE_CHECKING`. One that constructs the class cannot: keep the
+  method on the class, or construct `type(self)` where no subclass exists
+  (seam 191, its own commit, so the split verifies against it).
+- **What cannot move:** a `singledispatchmethod`'s registrations (the
+  decorator reads the dispatcher from the class body), a name-mangled
+  method and its callers, and a dataclass's fields (they must sit on the
+  decorated class).
 - **Patches on the class still work.** `patch.object(MergeNode, "x")` sets
   the attribute on the class, ahead of its layers.

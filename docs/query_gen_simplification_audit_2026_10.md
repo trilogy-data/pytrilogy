@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seams 189 to 194 took the query-generation models the planner reads (`domain_graph`, `build`, `execute`, `plan_trace_model`; 11,484 lines): `DomainGraph` and `Factory` became layer chains, the plan trace's records moved out, and a runtime-only call graph moved `execute`'s and `build`'s leaves, leaving each one runtime cycle (2,449 and 2,023 lines) that only a design change splits. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -9636,6 +9636,140 @@ election, not the padded fallback.
      - `mypy trilogy` and `black` are clean. `ruff check` reports the same
        findings as `39a6572` (pre-existing `EXE001` and `ISC004`).
 
+
+189. **The domain graph in owned modules (landed).** `domain_graph.py`
+     was 1,286 lines: 753 of them `DomainGraph`. Plan `domain_graph.py`
+     moved the edges and what declares them (`DomainEdge`, `BindingEdge`,
+     `FDEdge`, the relation enums, `declared_edge_from_join`,
+     `structural_domain_edge`, `tag_scoped_joins`) to `domain_edges` (260),
+     and minting and the assembled, cached build graph
+     (`assemble_full_graph`, `mint_*_edges`, `derived_key_inputs`) to
+     `domain_minting` (253). Plan `domain_graph_class.py` made `DomainGraph`
+     a chain of two layers, with no declaration:
+     - `DomainGraphKeys` (`domain_graph_keys`, 358): the edges, their
+       canonical collapse and the key sets read off them (subsets, relation
+       keys, bindings, sole grain keys);
+     - `DomainGraphProofs` (`domain_graph_proofs`, 384): equivalence,
+       subset and relation proofs, and what a set of concepts determines or
+       covers.
+
+     `DomainGraph` (94) keeps its three constructors (`from_scoped_joins`,
+     `with_conditions_met`, `with_overlay`).
+
+190. **`build.py`'s top-level names in owned modules (landed).**
+     `build.py` was 5,747 lines: 2,296 of them `Factory`. Plan `build.py`
+     moved five groups:
+     - `build_rowsets` (92): a handle's rowset and body column (`rowset_of`,
+       `handle_content`, `body_address`, `body_column`, `counted_key`,
+       `rowsets_read_by`), seams 99 and 102's owners;
+     - `build_datasource` (502): `BuildDatasource`, `BuildUnionDatasource`,
+       `BuildColumnAssignment`;
+     - `build_scope` (392): `JoinScope`, the environment units and
+       baselines, `rebase_locals`, the scoped joins and pseudonyms;
+     - `build_constants` (123): constant folding while building;
+     - `build_factory`: `Factory` and its four helpers (seam 191).
+
+     **A tool fix:** `apply.py` refused a module-level call. It now keeps a
+     trailing call (here, the registry `_CONCEPT_NAME_GENERATORS.update`
+     filled once its classes exist) at the end of the module and imports
+     what it reads.
+
+191. **`Factory` as a chain of layers (landed).** Plan
+     `build_factory_class.py` (and `build_factory.py` for the four helpers,
+     moved beside their layers first):
+
+     | layer | module (lines) | owns |
+     |---|---|---|
+     | `FactoryPins` | `factory_pins` (682) | the fields, `__init__`, the select's pins, a concept's resolution grain, keys and grain |
+     | `FactoryExpressions` | `factory_expressions` (536) | functions and their arguments, windows, conditions, presence probes, constants, `instantiate_concept` |
+     | `FactoryLineage` | `factory_lineage` (364) | a select's and a multi-select's lineage, a datasource |
+     | `FactoryEnvironment` | `factory_environment` (263) | an environment: whole, recorded, rebased, extended or as a delta |
+
+     `Factory` (`build_factory.py`, 872 lines) keeps what cannot move:
+     - the 40 `@_build_dispatch.register` handlers and `build`: a handler's
+       decorator reads `_build_dispatch` from the class body, and `build`
+       reads `Factory.__dict__["_build_dispatch"]`;
+     - `__build_concept`, with `_build_concept` and `_env_run_unit`, which
+       call it: a name-mangled method renamed by its class would change
+       every attribute name `verify_class.py` checks;
+     - `_rowset_factory` and `_build_grain_where`, which construct a
+       `Factory` and return one.
+
+     `FactoryPins` declares `build`, `_build_concept` and
+     `_build_grain_where`, and `FactoryEnvironment` `_env_run_unit`.
+
+     **The one edit.** The three lineage builders construct their scope
+     factories as `type(self)(...)` instead of `Factory(...)`. `Factory` has
+     no subclass, so they build what they did. It is its own commit, and
+     the split is verified against it: 98 methods each AST-identical in
+     exactly one layer, and `Factory` resolves every attribute as before.
+     `class_split.py` now adds the `TYPE_CHECKING` import and a guarded
+     import of the class, for a layer that names it in an annotation. The
+     multi-select build-cache spy reads its originals off `FactoryLineage`.
+
+192. **The plan trace's records in owned modules (landed).** #1324 called
+     this split not a pure move. Plan `plan_trace_model.py`:
+     `plan_trace_records` (297, the snapshots), `plan_trace_steps` (290,
+     each phase's `StepData`) and `plan_trace_snapshots` (609, the functions
+     that take them). `plan_trace_model` (220) keeps `PlanTrace`, `PHASES`,
+     `_origin` and `_TRACE_FILES`. `_origin` runs inside `PlanTrace.record`,
+     and no snapshot function is on the stack then, so `_TRACE_FILES` is
+     unchanged.
+
+     **The one edit.** `plan_trace.__getattr__` looks a name up in the four
+     modules instead of one, and the `TYPE_CHECKING` star import names
+     all four. Every name the old module bound resolves to the same
+     definition through `plan_trace.<name>`. The field-coverage test reads
+     its serializers off `plan_trace_snapshots`. `apply.py` now rewrites a
+     star import into one per new module.
+
+193. **`execute.py`'s leaves in owned modules (landed).** `execute.py` was
+     3,093 lines, and `apply.py` saw one 33-name component. Most of its
+     edges were annotations. The module reads annotations lazily
+     (`from __future__ import annotations`), so a plan's new `RUNTIME`
+     flag builds the components from the edges a load needs (`Graph.loads`,
+     annotations stripped). A name only an annotation reads is imported
+     under `TYPE_CHECKING` and makes no cycle. With that, plan `execute.py`
+     moved five groups:
+     - `execute_pairs` (100): `ConceptPair`, its modifiers, and the key
+       groups a join coalesces and preserves;
+     - `execute_sources` (151): source bindings, unnests, semi-join filters,
+       input restrictions and providers, condition placement;
+     - `execute_filters` (138): zero-filled counts and filter collapse;
+     - `execute_merges` (157): `merge_ctes` and the merge helpers;
+     - `recursive_cte` (229): `RecursiveCTE`, `RecursiveStepCTE`.
+
+     **What stays.** `execute.py` (2,449) is one runtime cycle of 19 names:
+     `CTE`, `DatasourceCTE`, `UnionCTE`, `QueryDatasource` and `Join` read
+     each other in `isinstance` tests, and the join folds
+     (`coalesce_duplicate_joins`, `_fold_*`) build `Join`s that `CTE.merge`
+     calls. A layer chain is not a pure move here either. `CTE` and
+     `QueryDatasource` are `@dataclass`es with their own `__eq__` and
+     `__hash__`. A dataclass's fields must stay on the decorated class, and
+     redecorating a class whose `__eq__` sits on a layer regenerates it.
+
+     The census plugins follow the move: `collapse_stamp_shadow` reads
+     `collapses_at` and `migb_census` `RecursiveCTE` from their modules, and
+     `collapse_census` skips every `models/execute*` frame.
+
+194. **`build.py`'s statement lineages in an owned module (landed).** Under
+     the runtime graph, plan `build_lineage.py` moved the select, union and
+     rollup lineages, align and derive clauses, order-by, rowsets,
+     subselects and grouping sets to `build_lineage` (255).
+     `BuildAggregateWrapper` and `BuildMultiSelectLineage` stay: the
+     concept classes test for them at runtime. `build.py` (2,023) is one
+     runtime cycle of 25 names: `BuildConcept`, the expression classes, the
+     grain, and the relevance test the grain reads.
+
+     **Status.** Every module of the query-generation models is now
+     owned. Two remain over 1,000 lines, and each is one runtime cycle that
+     no pure move splits: `execute.py` (2,449) and `build.py` (2,023).
+     Splitting either needs a design change, such as an `isinstance` test
+     over a protocol or a shared base, or the dataclass fields declared
+     once. The open redesign is still seam 1.
+
+     **Gate** (seams 189 to 194, on `9795c95`):
+GATE_PLACEHOLDER
 
 ## Gate used
 
