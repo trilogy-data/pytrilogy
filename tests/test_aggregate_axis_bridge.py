@@ -20,7 +20,7 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.v4_helper import build_cover, group_merge
 from trilogy.core.processing.v4_helper.edges import EdgeMap
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan
+from trilogy.core.processing.v4_helper.join_plan_model import JoinPlan
 from trilogy.core.processing.v4_helper.models import GroupAttrs
 from trilogy.executor import Executor
 

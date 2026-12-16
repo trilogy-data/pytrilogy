@@ -11,7 +11,7 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.processing.v4_helper.source_planning import (
+from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,
     _deferred_conditions,
 )

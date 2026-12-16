@@ -163,7 +163,7 @@ class FinalAssemblyContract:
     output_addresses: frozenset[str] = frozenset()
     required_grain: frozenset[str] = frozenset()
     # authored relation members hosted by different groups: the statement's
-    # sides recombine through them (`join_plan.authored_axes`)
+    # sides recombine through them (`join_plan_identity.authored_axes`)
     authored_axes: frozenset[str] = frozenset()
     deduplicate_to_grain: bool = True
 

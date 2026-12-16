@@ -28,9 +28,7 @@ from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_utility import (
     decompose_condition,
 )
-from trilogy.core.processing.discovery_utility import (
-    _scalar_rooted,
-)
+from trilogy.core.processing.discovery_utility import _scalar_rooted
 from trilogy.core.processing.functional_dependency import (
     strict_fd_determines_all,
 )

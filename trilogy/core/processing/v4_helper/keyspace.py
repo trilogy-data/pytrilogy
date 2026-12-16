@@ -84,7 +84,7 @@ from trilogy.core.processing.functional_dependency import (
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
 
-from .group_rules import overlap_components
+from .group_rule_base import overlap_components
 from .models import ConceptAttrs
 from .region_reads import arguments_within
 

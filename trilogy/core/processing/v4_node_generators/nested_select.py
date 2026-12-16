@@ -26,11 +26,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.discovery_utility import (
-    LOGGER_PREFIX,
-    depth_to_prefix,
-    raise_if_disconnected_for,
-)
+from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
+from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (
     having_presence_probes,
 )

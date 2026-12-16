@@ -58,12 +58,12 @@ from trilogy.core.processing.v4_helper.constants import (
     EdgeKind,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap, add_edge
-from trilogy.core.processing.v4_helper.final_assembly import (
-    _elide_passthrough_tree,
+from trilogy.core.processing.v4_helper.final_assembly import _elide_passthrough_tree
+from trilogy.core.processing.v4_helper.final_merge_sides import _final_parent_shaped
+from trilogy.core.processing.v4_helper.final_parts import _group_to_grain_if_required
+from trilogy.core.processing.v4_helper.final_sole_contributor import (
     _hide_final_only_grain_keys,
 )
-from trilogy.core.processing.v4_helper.final_merge import _final_parent_shaped
-from trilogy.core.processing.v4_helper.final_parts import _group_to_grain_if_required
 from trilogy.core.processing.v4_helper.grain_contract import (
     _input_contract_carry_demands,
     _input_contract_projection_grain,
@@ -99,14 +99,15 @@ from trilogy.core.processing.v4_helper.group_merge import (
 )
 from trilogy.core.processing.v4_helper.group_parents import _parent_nodes_for
 from trilogy.core.processing.v4_helper.group_parts import ParentBuild
-from trilogy.core.processing.v4_helper.group_rules import (
-    partition_aggregates,
+from trilogy.core.processing.v4_helper.group_rule_aggregates import partition_aggregates
+from trilogy.core.processing.v4_helper.group_rule_roots import partition_roots
+from trilogy.core.processing.v4_helper.group_rule_signatures import (
     partition_basics_by_signature,
-    partition_constants,
-    partition_roots,
 )
+from trilogy.core.processing.v4_helper.group_rules import partition_constants
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.join_plan import _joined_on, plan_final_join
+from trilogy.core.processing.v4_helper.join_plan import plan_final_join
+from trilogy.core.processing.v4_helper.join_plan_held import _joined_on
 from trilogy.core.processing.v4_helper.models import (
     ConceptAttrs,
     FinalAssemblyContract,

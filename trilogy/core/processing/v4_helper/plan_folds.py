@@ -58,7 +58,8 @@ from .projection import (
     satisfiable_from,
 )
 from .renders import renders
-from .source_planning import SourceRequest, scan_regroups
+from .source_request import SourceRequest
+from .source_search import scan_regroups
 from .strategy_common import (
     _aggregate_row_preserving_inputs,
     _concept_at,

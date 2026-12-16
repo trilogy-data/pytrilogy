@@ -15,7 +15,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import Derivation
-from trilogy.core.processing.v4_helper import final_merge
+from trilogy.core.processing.v4_helper import final_merge_roots
 
 FIXTURE = """
 key sk int;
@@ -97,10 +97,10 @@ def test_a_stream_dedups_to_its_identity_beside_rows_as_fine_as_its_own(
     monkeypatch,
 ):
     monkeypatch.setattr(
-        final_merge, "strict_fd_closure", lambda _, keys: keys | {"total"}
+        final_merge_roots, "strict_fd_closure", lambda _, keys: keys | {"total"}
     )
     monkeypatch.setattr(
-        final_merge, "_forced_dedup", lambda node, *_: ("deduped", node)
+        final_merge_roots, "_forced_dedup", lambda node, *_: ("deduped", node)
     )
     group = SimpleNamespace(
         derivation=Derivation.BASIC,
@@ -111,12 +111,12 @@ def test_a_stream_dedups_to_its_identity_beside_rows_as_fine_as_its_own(
     identity = frozenset({"cid"})
     # an alias of the row key, not the key: the rows are what pair
     aliased = _node({"cid", "order_tag"}, {"order_id"})
-    assert final_merge._at_declared_identity(
+    assert final_merge_roots._at_declared_identity(
         stream, [stream, aliased], group, identity, None
     ) == ("deduped", stream)
     keyed = _node({"cid", "order_id"}, {"cid"})
     assert (
-        final_merge._at_declared_identity(
+        final_merge_roots._at_declared_identity(
             stream, [stream, keyed], group, identity, None
         )
         is stream

@@ -19,7 +19,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.processing.v4_helper import group_merge
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan
+from trilogy.core.processing.v4_helper.join_plan_model import JoinPlan
 
 # users: 1 never orders. products: 1 never sold. items redundantly bind
 # ~user_id (the thelook order_items shape).

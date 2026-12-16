@@ -23,9 +23,7 @@ from trilogy.core.processing.condition_utility import (
     membership_set_addresses,
     padding_disjuncts,
 )
-from trilogy.core.processing.discovery_utility import (
-    _output_is_rootless,
-)
+from trilogy.core.processing.discovery_utility import _output_is_rootless
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
     strict_fd_closure,

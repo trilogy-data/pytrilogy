@@ -5,7 +5,7 @@ it is 1:1 by construction, so the FINAL merge must not regroup."""
 from decimal import Decimal
 
 from trilogy import Dialects, Environment
-from trilogy.core.processing.v4_helper.join_plan import lineage_pinned_grain
+from trilogy.core.processing.v4_helper.join_plan_identity import lineage_pinned_grain
 
 _MODEL = """
 key tree_id string;
@@ -239,7 +239,7 @@ address merged_trees;
 
 
 def test_group_check_uses_fd_closure_over_upstream_grain():
-    from trilogy.core.processing.discovery_utility import check_if_group_required
+    from trilogy.core.processing.group_required import check_if_group_required
 
     env = Environment()
     env.parse(_REDUNDANT_GRAIN_MODEL)

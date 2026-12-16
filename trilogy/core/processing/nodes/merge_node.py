@@ -39,18 +39,16 @@ from trilogy.core.processing.functional_dependency import (
     row_keys,
 )
 from trilogy.core.processing.grain_utility import (
-    JoinProofs,
     anti_join_preserved_grain,
     calculate_joined_pregrain,
     condition_key_grain,
     grain_satisfied_by_pregrain,
     has_condition_key_outside_grain,
     is_identity_group,
-    narrow_directional_join_types,
-    narrow_join_types,
     rows_unique_at_outputs,
 )
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
+from trilogy.core.processing.join_proofs import JoinProofs
 from trilogy.core.processing.join_resolution import (
     PlannedPairs,
     get_node_joins,
@@ -65,6 +63,10 @@ from trilogy.core.processing.join_rows import (
     restore_unpadded_joins,
 )
 from trilogy.core.processing.join_sides import held_region_spans
+from trilogy.core.processing.join_type_narrowing import (
+    narrow_directional_join_types,
+    narrow_join_types,
+)
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
     StrategyNode,
@@ -424,7 +426,7 @@ def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     group reads through a parent (`SpanScope.reads`) is extended only where a
     side reads the holder's node (`region_reads`), which source search plans
     in place of a re-scan of the holder's table
-    (`source_planning._read_holders`). Anywhere else the merge holds it."""
+    (`source_holders._read_holders`). Anywhere else the merge holds it."""
     if not scope.reads:
         return scope
     joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))

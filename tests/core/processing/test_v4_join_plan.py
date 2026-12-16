@@ -2,8 +2,17 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
-from trilogy.core.processing.v4_helper import final_assembly, final_parts, group_merge
-from trilogy.core.processing.v4_helper.join_plan import JoinPlan, Pairing, PairingKind
+from trilogy.core.processing.v4_helper import (
+    final_assembly,
+    final_facts,
+    final_parts,
+    group_merge,
+)
+from trilogy.core.processing.v4_helper.join_plan_model import (
+    JoinPlan,
+    Pairing,
+    PairingKind,
+)
 
 MODEL = """
 key order_id int;
@@ -145,12 +154,12 @@ def test_planned_keys_need_every_side_planned():
     )
     a, b = _Side(), _Side()
     origin = {id(a): "a", id(b): "b"}
-    planned = final_assembly._planned_across([a, b], origin, plan)
+    planned = final_facts._planned_across([a, b], origin, plan)
     pairs = planned["planned_pairs"]
     assert pairs.permitted == plan.permitted_keys == {"k"}
     assert pairs.sides == {id(a): {"a"}, id(b): {"b"}}
     assert pairs.between(frozenset({"a"}), frozenset({"b"})) == {"k"}
-    assert final_assembly._planned_across([a, _Side()], origin, plan) == {}
+    assert final_facts._planned_across([a, _Side()], origin, plan) == {}
 
 
 def test_pair_keys_are_per_pair_with_what_they_imply():

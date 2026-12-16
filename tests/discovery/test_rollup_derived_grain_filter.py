@@ -9,9 +9,9 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build import BuildConcept
-from trilogy.core.processing.v4_helper import source_planning
+from trilogy.core.processing.v4_helper import source_search
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
-from trilogy.core.processing.v4_helper.source_planning import SourceRequest
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
 
 TREES = """
 select 1 as tree_id, 'A' as city, 'Acer rubrum' as species, 37.771 as latitude
@@ -95,7 +95,7 @@ def test_summary_joined_to_finer_rows_does_not_fan_out(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        source_planning, "_condition_arg_lineage_roots", _every_derived_arg_root
+        source_search, "_condition_arg_lineage_roots", _every_derived_arg_root
     )
     query, expected, _ = CASES[name]
     executor = Dialects.DUCK_DB.default_executor()

@@ -9,8 +9,8 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import elect_partials
-from trilogy.core.processing.concept_strategies_v4 import _nested_row_grains
 from trilogy.core.processing.utility import walk_lineage
+from trilogy.core.processing.v4_helper.materialized_rollups import _nested_row_grains
 from trilogy.execution.state.isolation import hidden_datasources
 
 MODEL = """

@@ -1,0 +1,61 @@
+MODULE = "trilogy/core/processing/v4_helper/join_plan.py"
+GROUPS = [
+    (
+        "join_plan_model",
+        "The join plan and its pairings, and the small reads its steps share.",
+        [
+            "JoinPlan",
+            "Pairing",
+            "PairingKind",
+            "final_predecessors",
+            "subset_sides",
+            "_FinalSides",
+            "_keyed_on_held",
+            "_over_groups_only",
+            "_ROW_STREAMS",
+        ],
+    ),
+    (
+        "join_plan_identity",
+        "A contributor's row identity: its lineage-pinned grain and the axes its\nsides recombine through.",
+        [
+            "row_identity",
+            "lineage_pinned_grain",
+            "merge_axes",
+            "authored_axes",
+            "_concept_or_origin",
+            "_group_parents",
+            "_grouped",
+        ],
+    ),
+    (
+        "join_plan_held",
+        "What a contributor holds: its held spans, boundary columns and the columns\nit can carry.",
+        [
+            "_held",
+            "_domain_spans",
+            "_boundary_columns",
+            "carryable",
+            "_renderable",
+            "_determined",
+            "_over_own_rows",
+            "_joined_on",
+            "_is_handle",
+            "_filters_read_off",
+            "_blend_gaps",
+            "_held_by",
+            "_paired_grain",
+            "carries",
+        ],
+    ),
+    (
+        "join_plan_carries",
+        "FINAL's carries: the keys each contributor carries for its siblings and the\nidentity the plan settles on.",
+        ["_final_carry_demands", "_final_carries", "_settled_identity"],
+    ),
+    (
+        "join_plan_pairings",
+        "FINAL's pairings: how each pair of contributors joins.",
+        ["_final_pairings"],
+    ),
+]

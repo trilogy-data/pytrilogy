@@ -95,8 +95,8 @@ from trilogy.core.processing.concept_strategies_v4 import (
     search_concepts as search_concepts_v4,
 )
 from trilogy.core.processing.consumer_proofs import narrow_for_consumers
-from trilogy.core.processing.discovery_utility import (
-    connectivity_map,
+from trilogy.core.processing.disconnected_components import connectivity_map
+from trilogy.core.processing.disconnected_errors import (
     raise_if_disconnected_for,
     raise_if_filter_disconnected,
     raise_if_where_outside_partitions,

@@ -859,7 +859,7 @@ query '''select 1 r, 1 c union all select 2 r, 3 c''';
 def _captured_searches(monkeypatch, model: str, query: str):
     """Run a v4 build of `query` and capture every (network, result) pair the
     planner searched."""
-    import trilogy.core.processing.v4_helper.source_planning as sp
+    import trilogy.core.processing.v4_helper.source_search as ss
     from trilogy.core.processing.v4_helper.network_search import (
         search_sources as real_search,
     )
@@ -872,7 +872,7 @@ def _captured_searches(monkeypatch, model: str, query: str):
         captured.append((network, result))
         return result
 
-    monkeypatch.setattr(sp, "search_sources", capturing_search)
+    monkeypatch.setattr(ss, "search_sources", capturing_search)
     env = Environment()
     env.parse(model)
     DuckDBDialect().generate_queries(env, env.parse(query)[1])
@@ -1112,6 +1112,7 @@ def _captured_network_requests(monkeypatch, model: str, query: str):
     """Every `(concepts, environment, graph, conditions)` the planner labeled a
     network from, so a test can re-label a MODIFIED graph for the same request."""
     import trilogy.core.processing.v4_helper.source_planning as sp
+    import trilogy.core.processing.v4_helper.source_search as ss
     from trilogy.core.processing.v4_helper.network_build import (
         build_source_network as real_build,
     )
@@ -1138,6 +1139,7 @@ def _captured_network_requests(monkeypatch, model: str, query: str):
         )
 
     monkeypatch.setattr(sp, "build_source_network", capturing_build)
+    monkeypatch.setattr(ss, "build_source_network", capturing_build)
     env = Environment()
     env.parse(model)
     DuckDBDialect().generate_queries(env, env.parse(query)[1])

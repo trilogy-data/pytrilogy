@@ -49,13 +49,9 @@ from .group_graph_base import (
     trace_group_graph,
 )
 from .group_graph_sets import _concept_sets
-from .join_plan import (
-    authored_axes,
-    carryable,
-    final_predecessors,
-    merge_axes,
-    row_identity,
-)
+from .join_plan_held import carryable
+from .join_plan_identity import authored_axes, merge_axes, row_identity
+from .join_plan_model import final_predecessors
 from .models import (
     ConceptSets,
     FinalAssemblyContract,

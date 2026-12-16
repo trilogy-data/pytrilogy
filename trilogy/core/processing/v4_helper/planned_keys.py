@@ -55,7 +55,7 @@ from .constants import (
     GROUPING_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
 )
-from .join_plan import JoinPlan
+from .join_plan_model import JoinPlan
 from .models import GroupAttrs
 from .network_build import null_sensitive
 from .placement_base import feeder_conditions_implied
