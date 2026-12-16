@@ -6270,6 +6270,34 @@ class TestSyncSendsOnlyChangedFiles:
             "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
         )
 
+    def test_a_workspace_not_yet_there_is_created_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        logged_in.set(
+            "GET",
+            f"/v2/orgs/{logged_in.org}/workspaces",
+            {"items": [], "next_cursor": None, "total": 0, "total_exact": True},
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/workspaces")
+
+    def test_a_refused_manifest_read_is_the_error(self, logged_in, run_cloud, tmp_path):
+        """Only a missing route means an older API; a refusal is reported."""
+        root = self.shape._repo(tmp_path)
+        self.shape._seed(logged_in)
+        self._existing(logged_in, root, {"model.preql": "old"})
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces/ws-1/manifest",
+            logged_in.failure(403, "this API token does not hold workspaces:read"),
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code != 0
+        assert "workspaces:read" in result.output
+
 
 class TestWorkspacePushSendsOnlyChangedFiles:
     def _source(self, tmp_path: Path, **files: str) -> Path:
@@ -6405,6 +6433,47 @@ class TestWorkspacePushSendsOnlyChangedFiles:
         )
         assert result.exit_code == 0, result.output
         assert "Dry run: would update workspace 'space'" in result.output
+        assert not logged_in.requests_for(
+            "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
+        )
+
+    def test_a_dry_run_of_a_whole_tree_write_sends_nothing(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces",
+            "push",
+            "--source",
+            str(source),
+            "--name",
+            "space",
+            "--timeout-seconds",
+            "1800",
+            "--dry-run",
+        )
+        assert result.exit_code == 0, result.output
+        assert "Dry run: would update workspace 'space'" in result.output
+        assert not logged_in.requests_for(
+            "PUT", f"/orgs/{logged_in.org}/workspaces/ws-1"
+        )
+
+    def test_a_workspace_with_no_version_is_written_whole(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """A row from before versioning has no base for a PATCH to name."""
+        self._route_patch(logged_in)
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/workspaces",
+            [_workspace(current_version_id=None)],
+        )
+        source = self._source(tmp_path, **{"model.preql": "edit"})
+        result = run_cloud(
+            "workspaces", "push", "--source", str(source), "--name", "space"
+        )
+        assert result.exit_code == 0, result.output
+        assert logged_in.requests_for("PUT", f"/orgs/{logged_in.org}/workspaces/ws-1")
         assert not logged_in.requests_for(
             "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
         )
