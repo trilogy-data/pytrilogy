@@ -19,7 +19,7 @@ from trilogy.core.processing.utility import walk_lineage
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .models import GroupBucket, RootReason
-from .region_domains import RegionDomain
+from .region_domain_base import RegionDomain
 from .root_partition_base import _entity_key, _grouping_keys, _peel_into_entity_bucket
 
 

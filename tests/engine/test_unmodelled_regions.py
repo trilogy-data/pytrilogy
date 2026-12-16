@@ -421,18 +421,18 @@ def test_returns_meet_the_items_only_through_their_sales(
 
 
 def test_aggregate_over_a_region_pairs_its_merged_rows_on_the_span(monkeypatch):
-    from trilogy.core.processing.v4_helper import group_merge, planned_keys
+    from trilogy.core.processing.v4_helper import group_premerge, planned_key_sides
 
     planned = []
-    plan_merge = group_merge._merge_plan
+    plan_merge = group_premerge._merge_plan
 
     def capture(parents, attrs, origin, *args, **kwargs):
         plan = plan_merge(parents, attrs, origin, *args, **kwargs)
-        sides = [planned_keys.side_members(p, origin) for p in parents]
+        sides = [planned_key_sides.side_members(p, origin) for p in parents]
         planned.append((sides, plan and plan.across(sides)))
         return plan
 
-    monkeypatch.setattr(group_merge, "_merge_plan", capture)
+    monkeypatch.setattr(group_premerge, "_merge_plan", capture)
     assert sorted_rows(
         executor_for(ROLLUP_SUMMARY), "select name, count(order_id) as n, total_amount"
     ) == [("ann", 2, 30), ("bob", 1, 30), ("cat", 0, None)]

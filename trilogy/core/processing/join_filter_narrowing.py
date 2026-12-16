@@ -15,7 +15,7 @@ from trilogy.core.models.execute import (
     SourceJoin,
     UnnestJoin,
 )
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
 )

@@ -5,10 +5,15 @@ re-reached the others, so a per-path walk grew with the orderings of the
 dimensions: an 8-dimension rollup (q67) planned for minutes.
 """
 
+from contextlib import ExitStack
 from unittest import mock
 
 from trilogy import Dialects, Environment
-from trilogy.core.processing.v4_helper import keyspace
+from trilogy.core.processing.v4_helper import (
+    keyspace,
+    keyspace_entities,
+    keyspace_regions,
+)
 
 
 def _walks(width: int) -> int:
@@ -29,9 +34,10 @@ def _walks(width: int) -> int:
     executor = Dialects.DUCK_DB.default_executor(environment=env)
     listed = ", ".join(dims)
     query = f"select *rollup((select {listed}, sum(amount) as total), {listed});"
-    with mock.patch.object(
-        keyspace, "_entity_keys", wraps=keyspace._entity_keys
-    ) as walk:
+    walk = mock.Mock(wraps=keyspace_entities._entity_keys)
+    with ExitStack() as stack:
+        for module in (keyspace, keyspace_entities, keyspace_regions):
+            stack.enter_context(mock.patch.object(module, "_entity_keys", walk))
         rows = executor.execute_query(query).fetchall()
     assert len(rows) == width + 1
     return walk.call_count

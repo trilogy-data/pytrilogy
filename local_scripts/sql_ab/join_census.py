@@ -43,12 +43,24 @@ from trilogy.core.processing.v4_helper import (
     grain_contract,
     group_build,
     group_merge,
+    group_merge_aggregates,
+    group_merge_passengers,
+    group_parent_dedup,
+    group_parent_reads,
+    group_parent_shapes,
+    group_parent_slices,
     group_parents,
+    group_premerge,
+    planned_join_keys,
+    planned_key_lookups,
+    planned_key_sides,
+    planned_key_widening,
     planned_keys,
 )
 from trilogy.core.processing.v4_helper import group_graph as gg
 
-# The stage-3/4 modules split out of `strategy_builder` (and `final_merge`, `final_assembly`); a wrapped name is
+# The stage-3/4 modules split out of `strategy_builder` (and `final_merge`, `final_assembly`,
+# `group_merge`, `group_parents`, `planned_keys`); a wrapped name is
 # rebound in each that defines or imports it.
 STRATEGY_MODULES = (
     build_cover,
@@ -64,7 +76,18 @@ STRATEGY_MODULES = (
     grain_contract,
     group_build,
     group_merge,
+    group_merge_aggregates,
+    group_merge_passengers,
+    group_parent_dedup,
+    group_parent_reads,
+    group_parent_shapes,
+    group_parent_slices,
     group_parents,
+    group_premerge,
+    planned_join_keys,
+    planned_key_lookups,
+    planned_key_sides,
+    planned_key_widening,
     planned_keys,
 )
 from trilogy.core.query_processor import process_query

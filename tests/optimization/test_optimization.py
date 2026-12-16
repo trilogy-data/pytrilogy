@@ -36,13 +36,13 @@ from trilogy.core.optimization import (
     canonicalize_graph,
     filter_irrelevant_ctes,
 )
-from trilogy.core.optimizations.predicate_pushdown import (
-    _consumer_outer_joins_union,
+from trilogy.core.optimizations.predicate_pushdown import _consumer_outer_joins_union
+from trilogy.core.optimizations.predicate_pushdown_removal import (
     _parent_covers_condition,
-    _parent_nullable_in_cte,
 )
+from trilogy.core.optimizations.predicate_pushdown_safety import _parent_nullable_in_cte
 from trilogy.core.optimizations.utils import condition_contains_atom, null_padded_nodes
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_atoms import decompose_condition
 
 
 def _simple_cte(

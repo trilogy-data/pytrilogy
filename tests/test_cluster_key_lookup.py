@@ -25,7 +25,7 @@ import pytest
 from tests.helpers.rows import executor_for, fetch_rows, normalize_numbers
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.query_processor import get_query_datasources
+from trilogy.core.query_node import get_query_datasources
 from trilogy.executor import Executor
 
 TEMPLATE = """

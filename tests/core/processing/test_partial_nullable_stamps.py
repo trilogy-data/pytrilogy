@@ -14,7 +14,7 @@ from trilogy.core.processing.join_rows import (
     merge_partial_addresses,
     preserved_sources,
 )
-from trilogy.core.query_processor import get_query_datasources
+from trilogy.core.query_node import get_query_datasources
 from trilogy.parser import parse_text
 
 MODEL = """

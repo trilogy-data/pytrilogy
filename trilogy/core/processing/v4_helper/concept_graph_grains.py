@@ -54,7 +54,7 @@ from .constants import (
     REPEAT_BLIND_AGGREGATES,
     ROW_SHAPE_BARRIER_DERIVATIONS,
 )
-from .network_build import null_sensitive
+from .network_nulls import null_sensitive
 from .projection import (
     lineage_existence_parts,
 )

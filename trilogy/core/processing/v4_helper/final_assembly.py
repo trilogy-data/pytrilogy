@@ -11,7 +11,7 @@ from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 
 from .constants import FINAL_NODE_ID
@@ -34,7 +34,7 @@ from .history import V4History
 from .join_plan import elect_bridges, plan_final_join
 from .models import ExtentOwnership, GroupAttrs, pairing_keys
 from .parent_folds import _elide_single_parent_passthrough
-from .planned_keys import _group_region_reads, _planned_side
+from .planned_key_sides import _group_region_reads, _planned_side
 from .projection import literal_producible, parent_output_addresses, widen_projection
 from .strategy_common import (
     _bridge_candidates,

@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 171 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 184 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -34,6 +34,8 @@ What it does not do, and you must:
 
 - **Patches.** A `HAND` line is a `setattr` patch, or an attribute read
   through a module alias, in a test or script. A patch must name every
-  module that now calls the name (the line lists them). A census plugin that
-  rebinds a name in a list of modules needs the new modules added.
+  module that now calls the name (the line lists them). A patch whose
+  module is passed in as a value or bound by a loop is not listed: run the
+  suite. A census plugin that rebinds a name in a list of modules needs the
+  new modules added.
 - **Prose.** Comments and docs that say `module.name` need the new module.

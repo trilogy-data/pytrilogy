@@ -14,9 +14,7 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.nodes import (
     FilterNode,
     MergeNode,

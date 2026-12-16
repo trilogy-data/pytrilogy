@@ -71,7 +71,7 @@ columns, and every query returns the same rows on both.
   expression's reads: not when a complete table of the anchor (or of the output
   column) carries the reads on each row, nor when the reads' rows hold every
   anchor value, nor when every anchor row carries the reads.
-- The keyspace keys a pin on its anchors (`keyspace._entity_keys`), so it is
+- The keyspace keys a pin on its anchors (`keyspace_entities._entity_keys`), so it is
   defined on the extension region and the region domain feeds it, as it feeds an
   aggregate by the span.
 - A pinned value planned in a group of its own (its reads reach the anchor only

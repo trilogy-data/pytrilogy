@@ -12,9 +12,9 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_utility import (
     and_optional,
-    decompose_condition,
     split_where,
     where_of,
 )

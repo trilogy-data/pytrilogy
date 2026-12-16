@@ -21,7 +21,7 @@ from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import BuildCaches, StrategyNode
 
 from .constants import NO_WITNESS_FLOOR
-from .keyspace import RowsetWitness
+from .keyspace_witness import RowsetWitness
 from .models import BuildInfo, PlanFront, PlanFrontKey
 from .network_model import SearchResult
 
@@ -79,7 +79,7 @@ class V4History:
     # construct being defined. Managed by `plan_nested_select`.
     nested_exclusions: frozenset[str] = frozenset()
     # Each rowset the statement reads, as a source of the plans reading it
-    # (`keyspace.rowset_witness`): a fact of the rowset, computed once.
+    # (`keyspace_witness.rowset_witness`): a fact of the rowset, computed once.
     rowset_witnesses: dict[str, RowsetWitness] = field(default_factory=dict)
     # Witnesses mid-computation (`rowset_witnesses()`), each by its depth,
     # standing in the cache as an empty placeholder.

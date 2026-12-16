@@ -10,12 +10,11 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    and_optional,
+from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
-    split_where,
 )
+from trilogy.core.processing.condition_utility import and_optional, split_where
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import region_reads

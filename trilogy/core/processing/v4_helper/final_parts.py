@@ -60,15 +60,15 @@ from .models import (
     FinalAssemblyContract,
     GroupAttrs,
 )
-from .planned_keys import (
-    _carry_planned_keys,
+from .planned_key_lookups import _project_planned_keys
+from .planned_key_sides import (
     _held_groups,
     _origin_singleton,
     _planned_region_reads,
     _planned_side,
-    _project_planned_keys,
     _side_columns,
 )
+from .planned_keys import _carry_planned_keys
 from .source_planning import SourceRequest, plan_source
 from .strategy_common import (
     _FinalCover,

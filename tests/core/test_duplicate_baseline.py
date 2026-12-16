@@ -4,7 +4,7 @@ import weakref
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core import query_processor
+from trilogy.core import query_build_caches
 from trilogy.core.models.build import Factory
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.reference_index import dependents, strings_in
@@ -128,7 +128,7 @@ def test_a_moved_parent_or_datasource_is_built_in_full(edit, recorded):
 def test_an_inherited_bundle_leaves_the_parents_alone():
     env = _env()
     _sql(env.duplicate(), REBINDING, active_zone=3)
-    held = query_processor._session_build_caches(env, None)
+    held = query_build_caches._session_build_caches(env, None)
     assert "local.n" not in held.env_baselines[()].end_locals
     assert _sql(env, QUERY) == _sql(_alone(env), QUERY)
 
@@ -182,7 +182,7 @@ def test_strings_in_reads_slots():
 def test_a_mostly_dirty_duplicate_is_built_in_full(recorded, monkeypatch):
     env = _env()
     everything = set(env.concepts.data)
-    monkeypatch.setattr(query_processor, "dependents", lambda *args: everything)
+    monkeypatch.setattr(query_build_caches, "dependents", lambda *args: everything)
     duplicate = env.duplicate()
     expected = _sql(_alone(env), REBINDING, active_zone=3)
     recorded.clear()
@@ -195,7 +195,7 @@ def test_a_parent_planning_on_another_thread_is_not_read(recorded, monkeypatch):
         raise RuntimeError("dictionary changed size during iteration")
 
     env = _env()
-    monkeypatch.setattr(query_processor.BuildCaches, "fork", busy)
+    monkeypatch.setattr(query_build_caches.BuildCaches, "fork", busy)
     duplicate = env.duplicate()
     assert _sql(duplicate, QUERY) == _sql(_alone(env), QUERY)
     assert duplicate in recorded

@@ -4,7 +4,8 @@ from pytest import raises
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.models.author import Function
-from trilogy.core.query_processor import get_query_datasources, process_query
+from trilogy.core.query_node import get_query_datasources
+from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement, WindowItem
 from trilogy.dialect.bigquery import BigqueryDialect
 from trilogy.parser import parse

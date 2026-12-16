@@ -15,7 +15,7 @@ from trilogy.core.env_processor import generate_graph
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
-from trilogy.core.processing.v4_helper.concept_graph import (
+from trilogy.core.processing.v4_helper.concept_graph_relations import (
     computed_origin_relation_members,
 )
 from trilogy.core.processing.v4_helper.source_planning import (

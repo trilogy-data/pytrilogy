@@ -52,14 +52,8 @@ from .edges import (
     feeds_existence,
 )
 from .existence_wiring import _wire_existence
-from .group_merge import (
-    _merge_parents,
-    _pre_merge_parents,
-)
-from .group_parents import (
-    _group_inputs,
-    _shaped_parents,
-)
+from .group_merge import _merge_parents
+from .group_parents import _group_inputs, _shaped_parents
 from .group_parts import (
     ParentBuild,
     RootRequest,
@@ -68,12 +62,13 @@ from .group_parts import (
     _GroupInputs,
     _unnested_addresses,
 )
+from .group_premerge import _pre_merge_parents
 from .models import (
     ExtentOwnership,
     GroupAttrs,
 )
 from .parent_folds import _elide_single_parent_passthrough
-from .planned_keys import _region_reads_by_side
+from .planned_key_sides import _region_reads_by_side
 from .projection import (
     satisfiable_outputs,
     widen_projection,

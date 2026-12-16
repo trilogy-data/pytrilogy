@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from trilogy.constants import logger
 from trilogy.core.models.build import BoolExpr
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import condition_implies
+from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.functional_dependency import strict_fd_closure
 from trilogy.core.processing.nodes import StrategyNode
 
@@ -21,15 +21,15 @@ from .grain_contract import (
 from .join_plan_model import JoinPlan
 from .models import GroupAttrs
 from .parent_folds import _fold_constant_parents, _fold_passthrough_parents
-from .planned_keys import (
-    _carry_planned_keys,
+from .planned_key_sides import (
     _held_columns,
     _origin_group,
     _region_reads_by_side,
-    _row_source_parents,
     _side_columns,
     side_groups,
 )
+from .planned_key_widening import _row_source_parents
+from .planned_keys import _carry_planned_keys
 from .strategy_common import _final_gate_keys, _iter_strategy_nodes
 
 

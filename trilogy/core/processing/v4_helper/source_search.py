@@ -31,10 +31,8 @@ from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.network_build import (
-    build_source_network,
-    terminal_addresses,
-)
+from trilogy.core.processing.v4_helper.network_build import build_source_network
+from trilogy.core.processing.v4_helper.network_inputs import terminal_addresses
 from trilogy.core.processing.v4_helper.network_model import SearchResult, SourceNetwork
 from trilogy.core.processing.v4_helper.network_search import search_sources
 from trilogy.core.processing.v4_helper.source_request import (

@@ -505,7 +505,7 @@ NULL_STRICT_FUNCTIONS: frozenset[FunctionType] = frozenset(
         # a value grouped by its anchors exists on their rows only
         FunctionType.GROUP,
         # strict in its expression; its anchors say where it is evaluated
-        # (`condition_utility._strict_arguments`)
+        # (`condition_null_proofs._strict_arguments`)
         FunctionType.GRAIN_PIN,
         FunctionType.CAST,
         FunctionType.CONCAT_STRICT,

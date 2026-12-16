@@ -18,7 +18,7 @@ from trilogy import Dialects
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.v4_helper import build_cover, group_merge
+from trilogy.core.processing.v4_helper import build_cover, group_premerge
 from trilogy.core.processing.v4_helper.edges import EdgeMap
 from trilogy.core.processing.v4_helper.join_plan_model import JoinPlan
 from trilogy.core.processing.v4_helper.models import GroupAttrs
@@ -89,7 +89,7 @@ def test_row_gate_on_the_derived_cluster(executor: Executor):
 
 def _capture_merge_plans(monkeypatch) -> list[JoinPlan]:
     planned: list[JoinPlan] = []
-    plan_merge = group_merge._merge_plan
+    plan_merge = group_premerge._merge_plan
 
     def capture(*args, **kwargs) -> JoinPlan | None:
         plan = plan_merge(*args, **kwargs)
@@ -97,7 +97,7 @@ def _capture_merge_plans(monkeypatch) -> list[JoinPlan]:
             planned.append(plan)
         return plan
 
-    monkeypatch.setattr(group_merge, "_merge_plan", capture)
+    monkeypatch.setattr(group_premerge, "_merge_plan", capture)
     return planned
 
 

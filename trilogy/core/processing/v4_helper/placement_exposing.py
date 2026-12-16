@@ -13,10 +13,8 @@ from trilogy.core.models.build import (
     BuildFilterItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    holds_on_absent_group,
-    padding_disjuncts,
-)
+from trilogy.core.processing.condition_absence import holds_on_absent_group
+from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )

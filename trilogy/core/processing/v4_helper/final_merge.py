@@ -42,7 +42,7 @@ from .final_parts import (
     _group_to_grain_if_required,
 )
 from .grain_contract import _forced_dedup, _resolved_grain
-from .planned_keys import (
+from .planned_key_sides import (
     _origin_singleton,
     _planned_join,
     _planned_side,

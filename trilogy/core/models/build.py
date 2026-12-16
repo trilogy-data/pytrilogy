@@ -2783,10 +2783,8 @@ def union_unhealed_partial_addresses(
 def _complete_where_pins(datasource: BuildDatasource) -> dict[str, frozenset]:
     """The literals each column a datasource's `complete where` pins with a
     top-level `x = a` / `x in (...)` atom."""
-    from trilogy.core.processing.condition_utility import (
-        _pinned_values,
-        decompose_condition,
-    )
+    from trilogy.core.processing.condition_atoms import decompose_condition
+    from trilogy.core.processing.condition_implication import _pinned_values
 
     if datasource.non_partial_for is None:
         return {}

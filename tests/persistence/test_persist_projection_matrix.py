@@ -24,11 +24,9 @@ from trilogy import Dialects
 from trilogy.core.enums import DatasourceState
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.environment import Environment
-from trilogy.core.query_processor import (
-    _validate_persist_projection,
-    get_query_node,
-    process_query,
-)
+from trilogy.core.query_node import get_query_node
+from trilogy.core.query_persist import _validate_persist_projection
+from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import PersistStatement
 from trilogy.executor import Executor
 from trilogy.parser import parse

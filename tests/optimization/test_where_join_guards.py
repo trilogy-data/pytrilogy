@@ -21,12 +21,12 @@ from trilogy.core.models.execute import (
     CTE,
     QueryDatasource,
 )
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_null_proofs import (
     _atom_proves_non_null,
     concepts_implied_non_null,
     gather_non_null_proofs,
-    partial_addresses,
 )
+from trilogy.core.processing.condition_utility import partial_addresses
 
 
 def _persist_setup(executor):

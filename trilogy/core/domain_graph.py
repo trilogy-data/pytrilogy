@@ -765,7 +765,7 @@ class DomainGraph:
             return ResolvedRelation.SUBSET
         if left_condition is None:
             return ResolvedRelation.SUPERSET
-        from trilogy.core.processing.condition_utility import condition_implies
+        from trilogy.core.processing.condition_implication import condition_implies
 
         forward = condition_implies(left_condition, right_condition)
         backward = condition_implies(right_condition, left_condition)

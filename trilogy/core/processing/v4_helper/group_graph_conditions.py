@@ -37,9 +37,7 @@ from .models import (
     GroupBucket,
 )
 from .placement_base import PlacementReason
-from .region_domains import (
-    detach_final_span_domain_producers,
-)
+from .region_domain_streams import detach_final_span_domain_producers
 
 
 def _inject_conditions(

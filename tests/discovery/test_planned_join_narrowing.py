@@ -43,7 +43,7 @@ from tests.test_three_source_scoped_outer_join import (
 from trilogy import Dialects, Environment
 from trilogy.core.enums import JoinType
 from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.query_processor import get_query_datasources
+from trilogy.core.query_node import get_query_datasources
 
 TPC_DS = Path(__file__).parents[1] / "modeling" / "tpc_ds_duckdb"
 THREE_SOURCE_MODELS = {
