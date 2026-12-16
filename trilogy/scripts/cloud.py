@@ -339,7 +339,9 @@ def _setting_error(source: Path, key: str, detail: str) -> CloudError:
     return CloudError(f"{source}: [cloud].{key} {detail}")
 
 
-def _typed_setting(table: Mapping[str, Any], source: Path, key: str, kind: type, label: str) -> Any:
+def _typed_setting(
+    table: Mapping[str, Any], source: Path, key: str, kind: type, label: str
+) -> Any:
     value = table.get(key)
     if value is None:
         return None
@@ -350,21 +352,27 @@ def _typed_setting(table: Mapping[str, Any], source: Path, key: str, kind: type,
     return value
 
 
-def _positive_int_setting(table: Mapping[str, Any], source: Path, key: str) -> int | None:
+def _positive_int_setting(
+    table: Mapping[str, Any], source: Path, key: str
+) -> int | None:
     value = _typed_setting(table, source, key, int, "an integer")
     if value is not None and value <= 0:
         raise _setting_error(source, key, "must be positive")
     return value
 
 
-def _choice_setting(table: Mapping[str, Any], source: Path, key: str, allowed: tuple[str, ...]) -> str | None:
+def _choice_setting(
+    table: Mapping[str, Any], source: Path, key: str, allowed: tuple[str, ...]
+) -> str | None:
     value = _typed_setting(table, source, key, str, "a string")
     if value is not None and value not in allowed:
         raise _setting_error(source, key, f"must be one of {', '.join(allowed)}")
     return value
 
 
-def _secret_env_setting(table: Mapping[str, Any], source: Path) -> tuple[str, ...] | None:
+def _secret_env_setting(
+    table: Mapping[str, Any], source: Path
+) -> tuple[str, ...] | None:
     value = table.get("secret_env")
     if value is None:
         return None
@@ -373,7 +381,9 @@ def _secret_env_setting(table: Mapping[str, Any], source: Path) -> tuple[str, ..
     return tuple(value)
 
 
-def _glob_setting(table: Mapping[str, Any], source: Path, key: str) -> tuple[str, ...] | None:
+def _glob_setting(
+    table: Mapping[str, Any], source: Path, key: str
+) -> tuple[str, ...] | None:
     value = table.get(key)
     if value is None:
         return None
@@ -468,7 +478,9 @@ class DeploySettings:
         """Parse and validate, naming *source* in every error."""
         priority = _typed_setting(table, source, "priority", int, "an integer")
         if priority is not None and not 0 <= priority <= MAX_PRIORITY:
-            raise _setting_error(source, "priority", f"must be between 0 and {MAX_PRIORITY}")
+            raise _setting_error(
+                source, "priority", f"must be between 0 and {MAX_PRIORITY}"
+            )
         name = _typed_setting(table, source, "name", str, "a string")
         if name is not None and not name.strip():
             raise _setting_error(source, "name", "must not be empty")
@@ -553,7 +565,9 @@ _NON_DECLARING_KEYS = ("name", "key", "include", "exclude", "workspace")
 #: The subset that makes a directory a job. Split out so the "nothing
 #: deployable" error lists what would actually have helped: a toml declaring
 #: only a name still describes nothing to run.
-JOB_DECLARING_KEYS: tuple[str, ...] = tuple(k for k in DEPLOY_KEYS if k not in _NON_DECLARING_KEYS)
+JOB_DECLARING_KEYS: tuple[str, ...] = tuple(
+    k for k in DEPLOY_KEYS if k not in _NON_DECLARING_KEYS
+)
 
 #: The key that turns one directory into several jobs. Its entries are
 #: `DeploySettings` tables in their own right, merged over the block they sit
@@ -644,7 +658,9 @@ def resolve_request_timeout(explicit: float | None) -> float:
     except ValueError:
         value = 0.0
     if value <= 0:
-        raise CloudError(f"${ENV_REQUEST_TIMEOUT} must be a positive number of seconds, got {env!r}.")
+        raise CloudError(
+            f"${ENV_REQUEST_TIMEOUT} must be a positive number of seconds, got {env!r}."
+        )
     return value
 
 
@@ -658,7 +674,9 @@ def _retry_after(exc: HTTPError) -> float | None:
 
 
 def _is_timeout(exc: BaseException) -> bool:
-    return isinstance(exc, TimeoutError) or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
+    )
 
 
 # Indirected so tests can retry without waiting.
@@ -669,7 +687,9 @@ _sleep = time.sleep
 class CloudClient:
     api_url: str
     token: str | None
-    timeout: float = dataclass_field(default_factory=lambda: resolve_request_timeout(None))
+    timeout: float = dataclass_field(
+        default_factory=lambda: resolve_request_timeout(None)
+    )
     attempts: int = REQUEST_ATTEMPTS
 
     def request(
@@ -721,17 +741,28 @@ class CloudClient:
                     # An earlier attempt landed; only its answer was lost.
                     return None
                 if exc.code not in RETRYABLE_STATUSES or attempt >= attempts:
-                    raise self._http_error(method, path, exc, attempt, compressed) from exc
+                    raise self._http_error(
+                        method, path, exc, attempt, compressed
+                    ) from exc
                 wait = _retry_after(exc) or pause
                 failure = f"{exc.code} {exc.reason}"
             except (URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
                 # IncompleteRead: the connection closed part-way through the
                 # body, the same blip as a drop before it.
                 if attempt >= attempts:
-                    raise self._transport_error(method, path, exc, timeout, attempt) from exc
-                failure = f"no answer within {timeout:.0f}s" if _is_timeout(exc) else str(exc.reason if isinstance(exc, URLError) else exc)
+                    raise self._transport_error(
+                        method, path, exc, timeout, attempt
+                    ) from exc
+                failure = (
+                    f"no answer within {timeout:.0f}s"
+                    if _is_timeout(exc)
+                    else str(exc.reason if isinstance(exc, URLError) else exc)
+                )
             wait = min(wait, RETRY_MAX_PAUSE_SECONDS)
-            print_warning(f"{method} {path}: {failure}; retrying in {wait:.0f}s (attempt {attempt + 1} of {attempts})")
+            print_warning(
+                f"{method} {path}: {failure}; retrying in {wait:.0f}s "
+                f"(attempt {attempt + 1} of {attempts})"
+            )
             _sleep(wait)
             pause *= 2
         if not raw:
@@ -779,7 +810,9 @@ class CloudClient:
         tries = f" after {attempt} attempts" if attempt > 1 else ""
         if _is_timeout(exc):
             return CloudError(
-                f"{method} {path} got no answer within {timeout:.0f}s{tries}. Raise the limit with --request-timeout or ${ENV_REQUEST_TIMEOUT}; a sync that stopped part-way is safe to re-run."
+                f"{method} {path} got no answer within {timeout:.0f}s{tries}. "
+                f"Raise the limit with --request-timeout or ${ENV_REQUEST_TIMEOUT}; "
+                "a sync that stopped part-way is safe to re-run."
             )
         return CloudError(f"Could not reach {self.api_url}{tries}: {exc}")
 
@@ -807,25 +840,38 @@ class CloudClient:
             raise CloudError(f"GET {path}: expected a list from {self.api_url}.")
         return [self._validate("GET", path, model, item) for item in payload]
 
-    def post_one(self, path: str, model: type[M], body: dict | list | bytes | None = None) -> M:
+    def post_one(
+        self, path: str, model: type[M], body: dict | list | bytes | None = None
+    ) -> M:
         return self._validate("POST", path, model, self.post(path, body))
 
-    def put_one(self, path: str, model: type[M], body: dict | list | bytes | None = None) -> M:
+    def put_one(
+        self, path: str, model: type[M], body: dict | list | bytes | None = None
+    ) -> M:
         return self._validate("PUT", path, model, self.put(path, body))
 
     def _validate(self, method: str, path: str, model: type[M], payload: Any) -> M:
         try:
             return model.model_validate(payload)
         except ValidationError as exc:
-            detail = "; ".join(f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}" for err in exc.errors()[:3])
-            raise CloudError(f"{method} {path}: unexpected response from {self.api_url} ({detail}). This CLI may be older than the API.") from exc
+            detail = "; ".join(
+                f"{'.'.join(str(p) for p in err['loc']) or '<root>'}: {err['msg']}"
+                for err in exc.errors()[:3]
+            )
+            raise CloudError(
+                f"{method} {path}: unexpected response from {self.api_url} "
+                f"({detail}). This CLI may be older than the API."
+            ) from exc
 
 
 def _client(ctx: click.Context, require_auth: bool = True) -> CloudClient:
     api_url = resolve_api_url(ctx.obj.get("CLOUD_API"))
     token = resolve_token(ctx.obj.get("CLOUD_TOKEN"), api_url)
     if require_auth and not token:
-        raise CloudError(f"Not logged in to {api_url}. Run `trilogy cloud login` (or pass --token, or set {ENV_TOKEN}).")
+        raise CloudError(
+            f"Not logged in to {api_url}. Run `trilogy cloud login` "
+            f"(or pass --token, or set {ENV_TOKEN})."
+        )
     return CloudClient(
         api_url=api_url,
         token=token,
@@ -851,7 +897,11 @@ def _resolve_org(ctx: click.Context, client: CloudClient) -> str:
     # subcommand -- spell the position out. Trailing it (`jobs run x --org y`)
     # gets "No such option: --org", and click then suggests a same-prefix flag
     # from the subcommand, which reads as if the org flag never existed.
-    raise CloudError(f"Multiple orgs ({slugs}); pass --org before the subcommand (trilogy cloud --org {me.orgs[0].slug} ...), or set org under [cloud] in trilogy.toml.")
+    raise CloudError(
+        f"Multiple orgs ({slugs}); pass --org before the subcommand"
+        f" (trilogy cloud --org {me.orgs[0].slug} ...), or set org under"
+        " [cloud] in trilogy.toml."
+    )
 
 
 def _org_client(ctx: click.Context) -> tuple[CloudClient, str]:
@@ -898,11 +948,18 @@ def _fmt_org(org: OrgSummary) -> str:
 
 
 def _fmt_token(token: TokenSummary) -> str:
-    return f"{token.id}  {token.token_prefix}…  {token.name!r}  expires: {_ts(token.expires_at, 'never')}  last used: {_ts(token.last_used_at, 'never')}"
+    return (
+        f"{token.id}  {token.token_prefix}…  {token.name!r}  "
+        f"expires: {_ts(token.expires_at, 'never')}  "
+        f"last used: {_ts(token.last_used_at, 'never')}"
+    )
 
 
 def _fmt_job(job: Job) -> str:
-    return f"{job.id}  {job.name!r}  op: {job.operation}  timeout: {job.timeout_seconds or 'default'}"
+    return (
+        f"{job.id}  {job.name!r}  op: {job.operation}  "
+        f"timeout: {job.timeout_seconds or 'default'}"
+    )
 
 
 def _fmt_version(version: JobVersion, current: bool) -> str:
@@ -910,17 +967,28 @@ def _fmt_version(version: JobVersion, current: bool) -> str:
     # Only ever populated by a server that records push provenance; the field
     # is dropped by every one that does not.
     origin = f"  from: {source.origin}" if source else ""
-    return f"v{version.version_number}{'  (current)' if current else ''}  {_ts(version.created_at)}  op: {version.operation}  timeout: {version.timeout_seconds or 'default'}{origin}"
+    return (
+        f"v{version.version_number}{'  (current)' if current else ''}  "
+        f"{_ts(version.created_at)}  op: {version.operation}  "
+        f"timeout: {version.timeout_seconds or 'default'}{origin}"
+    )
 
 
 def _fmt_run(run: JobRunExt) -> str:
     version = f"  v{run.job_version_number}" if run.job_version_number else ""
-    return f"{run.id}  {run.job_name!r}{version}  {run.status}  created: {_ts(run.created_at)}  finished: {_ts(run.finished_at)}"
+    return (
+        f"{run.id}  {run.job_name!r}{version}  {run.status}  "
+        f"created: {_ts(run.created_at)}  finished: {_ts(run.finished_at)}"
+    )
 
 
 def _fmt_schedule(schedule: ScheduleExt) -> str:
     active = "active" if schedule.is_active else "paused"
-    return f"{schedule.id}  {schedule.name!r}  {schedule.cron_expr!r}  {active}  next: {_ts(schedule.next_run_at)}  jobs: {', '.join(schedule.job_names) or '-'}"
+    return (
+        f"{schedule.id}  {schedule.name!r}  {schedule.cron_expr!r}  {active}  "
+        f"next: {_ts(schedule.next_run_at)}  "
+        f"jobs: {', '.join(schedule.job_names) or '-'}"
+    )
 
 
 def _file_count(files: Any) -> int:
@@ -933,8 +1001,15 @@ def _file_count(files: Any) -> int:
 
 
 def _fmt_workspace(workspace: Workspace) -> str:
-    parent = f"  extends: {workspace.parent_workspace_id}" if workspace.parent_workspace_id else ""
-    return f"{workspace.id}  {workspace.name!r}  files: {_file_count(workspace.files)}{parent}"
+    parent = (
+        f"  extends: {workspace.parent_workspace_id}"
+        if workspace.parent_workspace_id
+        else ""
+    )
+    return (
+        f"{workspace.id}  {workspace.name!r}  "
+        f"files: {_file_count(workspace.files)}{parent}"
+    )
 
 
 def _fmt_secret(secret: SecretMeta) -> str:
@@ -943,9 +1018,14 @@ def _fmt_secret(secret: SecretMeta) -> str:
 
 def _report_schedule(org: str, schedule: Schedule, prefix: str) -> None:
     if is_json_mode():
-        emit_event("schedule_created", org=org, schedule=schedule.model_dump(mode="json"))
+        emit_event(
+            "schedule_created", org=org, schedule=schedule.model_dump(mode="json")
+        )
         return
-    print_success(f"{prefix} {schedule.name!r} at {schedule.cron_expr!r} (next run {_ts(schedule.next_run_at)})")
+    print_success(
+        f"{prefix} {schedule.name!r} at {schedule.cron_expr!r} "
+        f"(next run {_ts(schedule.next_run_at)})"
+    )
 
 
 # ============================================================================
@@ -1059,7 +1139,9 @@ def apply_rewrites(text: str, rewrites: list[tuple[str, str]]) -> str:
     return text
 
 
-def parse_rewrite(_ctx: click.Context, _param: click.Parameter, values: tuple[str, ...]) -> list[tuple[str, str]]:
+def parse_rewrite(
+    _ctx: click.Context, _param: click.Parameter, values: tuple[str, ...]
+) -> list[tuple[str, str]]:
     parsed: list[tuple[str, str]] = []
     for raw in values:
         if "=" not in raw:
@@ -1077,7 +1159,11 @@ def _largest_files(payload: dict, limit: int = 5) -> list[tuple[str, int]]:
     files = payload.get("files", payload.get("put"))
     if not isinstance(files, list):
         return []
-    sized = [(f["name"], len(f.get("content") or "")) for f in files if isinstance(f, dict) and isinstance(f.get("name"), str)]
+    sized = [
+        (f["name"], len(f.get("content") or ""))
+        for f in files
+        if isinstance(f, dict) and isinstance(f.get("name"), str)
+    ]
     return sorted(sized, key=lambda pair: pair[1], reverse=True)[:limit]
 
 
@@ -1100,14 +1186,16 @@ def check_bundle_size(payload: dict) -> bytes:
     if len(encoded) > MAX_DECOMPRESSED_BYTES:
         raise _oversized_bundle(
             payload,
-            f"Bundle is {len(encoded):,}B, over the {MAX_DECOMPRESSED_BYTES:,}B budget.",
+            f"Bundle is {len(encoded):,}B, over the "
+            f"{MAX_DECOMPRESSED_BYTES:,}B budget.",
         )
     # mtime=0: the same bundle compresses to the same bytes.
     compressed = gzip.compress(encoded, compresslevel=6, mtime=0)
     if len(compressed) > budget:
         raise _oversized_bundle(
             payload,
-            f"Bundle is {len(encoded):,}B, {len(compressed):,}B compressed, over the {budget:,}B budget.",
+            f"Bundle is {len(encoded):,}B, {len(compressed):,}B "
+            f"compressed, over the {budget:,}B budget.",
         )
     return compressed
 
@@ -1122,7 +1210,11 @@ def _oversized_bundle(payload: dict, measured: str) -> CloudError:
         detail = f" Largest: {listed}."
     # Don't name where the budget comes from: the caller cannot see or
     # change it. The size and the file names are what they can act on.
-    return CloudError(f"{measured}{detail} Narrow --include, add --exclude, or split the project. Consider loading data files to an object store and referencing them in script rather than bundling.")
+    return CloudError(
+        f"{measured}{detail} Narrow --include, add --exclude, or split the "
+        "project. Consider loading data files to an object store and "
+        "referencing them in script rather than bundling."
+    )
 
 
 # ============================================================================
@@ -1138,7 +1230,9 @@ class _LoginResult:
         self.event = threading.Event()
 
 
-def _make_login_handler(result: _LoginResult, expected_state: str) -> type[BaseHTTPRequestHandler]:
+def _make_login_handler(
+    result: _LoginResult, expected_state: str
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -1161,13 +1255,20 @@ def _make_login_handler(result: _LoginResult, expected_state: str) -> type[BaseH
                 self.send_response(403)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
-                self.wfile.write(b"<html><body><h2>Sign-in rejected.</h2><p>Missing or mismatched login state.</p></body></html>")
+                self.wfile.write(
+                    b"<html><body><h2>Sign-in rejected.</h2>"
+                    b"<p>Missing or mismatched login state.</p></body></html>"
+                )
                 return
             result.token = token
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"<html><body><h2>Signed in.</h2><p>You can close this tab and return to your terminal.</p></body></html>")
+            self.wfile.write(
+                b"<html><body><h2>Signed in.</h2>"
+                b"<p>You can close this tab and return to your terminal.</p>"
+                b"</body></html>"
+            )
             result.event.set()
 
         def log_message(self, *args: Any) -> None:  # silence request logging
@@ -1190,7 +1291,9 @@ def browser_login(api_url: str) -> str:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        login_url = f"{api_url}/auth/google/login?redirect_to={quote(f'cli:{port}:{nonce}')}"
+        login_url = (
+            f"{api_url}/auth/google/login?redirect_to={quote(f'cli:{port}:{nonce}')}"
+        )
         print_info(f"Opening browser for sign-in: {login_url}")
         print_info("Complete the sign-in there; waiting for the redirect...")
         if not webbrowser.open(login_url):
@@ -1227,13 +1330,19 @@ def browser_login(api_url: str) -> str:
 @click.option(
     "--token",
     default=None,
-    help=("API token for this invocation, ahead of $TRILOGY_CLOUD_TOKEN and stored credentials. Prefer the env var in CI to keep it out of argv."),
+    help=(
+        "API token for this invocation, ahead of $TRILOGY_CLOUD_TOKEN and stored "
+        "credentials. Prefer the env var in CI to keep it out of argv."
+    ),
 )
 @click.option(
     "--request-timeout",
     type=click.FloatRange(min=0, min_open=True),
     default=None,
-    help=(f"Seconds to wait for each API request (default: $TRILOGY_CLOUD_TIMEOUT, or {DEFAULT_REQUEST_TIMEOUT_SECONDS:.0f})."),
+    help=(
+        "Seconds to wait for each API request (default: $TRILOGY_CLOUD_TIMEOUT, "
+        f"or {DEFAULT_REQUEST_TIMEOUT_SECONDS:.0f})."
+    ),
 )
 @click.pass_context
 def cloud(
@@ -1276,7 +1385,10 @@ def login(ctx: click.Context, token_value: str | None) -> None:
     # so leaving it set would make this sign-in a no-op for the next command.
     env_token = os.environ.get(ENV_TOKEN)
     if env_token and env_token != token:
-        print_warning(f"{ENV_TOKEN} is set and takes precedence over stored credentials — unset it to use this login.")
+        print_warning(
+            f"{ENV_TOKEN} is set and takes precedence over stored credentials — "
+            f"unset it to use this login."
+        )
 
     orgs = ", ".join(o.slug for o in me.orgs) or "none"
     if is_json_mode():
@@ -1401,7 +1513,9 @@ CAPABILITY_PRESETS: dict[str, tuple[str, ...]] = {
 SOURCE_HERE = "."
 
 
-def _deploy_capabilities(explicit: Sequence[str], preset: str | None, prune: bool) -> list[str]:
+def _deploy_capabilities(
+    explicit: Sequence[str], preset: str | None, prune: bool
+) -> list[str]:
     """The verb list a deploy token is minted with, in the API's order.
 
     Explicit verbs and a preset union; neither given means the sync preset,
@@ -1438,7 +1552,11 @@ def _resolve_source_key(source: str, directory: Path | None = None) -> str:
         return source.strip()
     origin = _checkout_origin(directory or Path.cwd())
     if not origin.is_git:
-        print_warning(f"This directory is not in a git repository with a remote, so the token is pinned to a path-derived key that only this checkout produces: {origin.source_key()}")
+        print_warning(
+            "This directory is not in a git repository with a remote, so the "
+            "token is pinned to a path-derived key that only this checkout "
+            f"produces: {origin.source_key()}"
+        )
     return origin.source_key()
 
 
@@ -1481,7 +1599,9 @@ def _mint_deploy_token(
     return client.post_one(f"/orgs/{org}/tokens", IssuedDeployToken, body)
 
 
-def _print_issued_deploy_token(issued: IssuedDeployToken, org: str, bind_names: Sequence[str]) -> None:
+def _print_issued_deploy_token(
+    issued: IssuedDeployToken, org: str, bind_names: Sequence[str]
+) -> None:
     """The token's scope, then its value — once."""
     print_success(f"Created deploy token {issued.name!r} ({issued.id}) for org {org}")
     print_info(f"Capabilities: {', '.join(issued.capabilities) or '-'}")
@@ -1493,15 +1613,21 @@ def _print_issued_deploy_token(issued: IssuedDeployToken, org: str, bind_names: 
     click.echo(issued.token)
 
 
-def _resolve_workspace_ids(client: CloudClient, org: str, names: Sequence[str]) -> list[str]:
+def _resolve_workspace_ids(
+    client: CloudClient, org: str, names: Sequence[str]
+) -> list[str]:
     """Workspace names → ids, refusing a name the org does not have. Names are
     unique per org, so each resolves to exactly one row."""
-    known = {w.name: w.id for w in client.get_many(f"/orgs/{org}/workspaces", Workspace)}
+    known = {
+        w.name: w.id for w in client.get_many(f"/orgs/{org}/workspaces", Workspace)
+    }
     ids: list[str] = []
     for name in names:
         if name not in known:
             listed = ", ".join(sorted(known)) or "none"
-            raise CloudError(f"No workspace named {name!r} in org {org!r} (known: {listed}).")
+            raise CloudError(
+                f"No workspace named {name!r} in org {org!r} (known: {listed})."
+            )
         if known[name] not in ids:
             ids.append(known[name])
     return ids
@@ -1515,13 +1641,15 @@ def _resolve_workspace_ids(client: CloudClient, org: str, names: Sequence[str]) 
     "capabilities",
     multiple=True,
     type=click.Choice(DEPLOY_CAPABILITIES),
-    help="A verb to grant; repeatable. Unions with --preset. Default: the `sync` preset.",
+    help="A verb to grant; repeatable. Unions with --preset. Default: the "
+    "`sync` preset.",
 )
 @click.option(
     "--preset",
     type=click.Choice(sorted(CAPABILITY_PRESETS)),
     default=None,
-    help="A named verb set: `sync` is what `trilogy cloud sync` needs (jobs, schedules and workspaces, read + write).",
+    help="A named verb set: `sync` is what `trilogy cloud sync` needs "
+    "(jobs, schedules and workspaces, read + write).",
 )
 @click.option(
     "--prune",
@@ -1544,7 +1672,8 @@ def _resolve_workspace_ids(client: CloudClient, org: str, names: Sequence[str]) 
     "bind_workspaces",
     multiple=True,
     metavar="NAME",
-    help="A workspace a pinned token may bind jobs into beyond its own tree's; repeatable. Resolved by name.",
+    help="A workspace a pinned token may bind jobs into beyond its own tree's; "
+    "repeatable. Resolved by name.",
 )
 @click.option(
     "--expires-in-days",
@@ -1589,7 +1718,11 @@ def tokens_create_deploy(
         name,
         _deploy_capabilities(capabilities, preset, prune),
         _resolve_source_key(source) if source is not None else None,
-        (_resolve_workspace_ids(client, org, bind_workspaces) if bind_workspaces else None),
+        (
+            _resolve_workspace_ids(client, org, bind_workspaces)
+            if bind_workspaces
+            else None
+        ),
         expires_in_days,
         no_expiry,
     )
@@ -1654,7 +1787,10 @@ def _find_job(jobs_: Sequence[Job], org: str, name_or_id: str) -> Job:
     if len(by_name) == 1:
         return by_name[0]
     if len(by_name) > 1:
-        raise CloudError(f"Multiple jobs named {name_or_id!r}; use an id: " + ", ".join(j.id for j in by_name))
+        raise CloudError(
+            f"Multiple jobs named {name_or_id!r}; use an id: "
+            + ", ".join(j.id for j in by_name)
+        )
     raise CloudError(f"No job named {name_or_id!r} in org {org!r}.")
 
 
@@ -1679,13 +1815,19 @@ def _jobs_named(client: CloudClient, org: str, name: str) -> list[str] | None:
             if exc.status == 404:
                 return None
             raise
-        ids.extend(item["id"] for item in page.get("items", []) if isinstance(item, dict) and item.get("name") == name)
+        ids.extend(
+            item["id"]
+            for item in page.get("items", [])
+            if isinstance(item, dict) and item.get("name") == name
+        )
         cursor = page.get("next_cursor")
         if not cursor:
             return ids
 
 
-def _job_summaries(client: CloudClient, org: str, content: bool = False) -> list[JobRow]:
+def _job_summaries(
+    client: CloudClient, org: str, content: bool = False
+) -> list[JobRow]:
     """Every job in the org as a row, paged off ``/v2``.
 
     A whole-job list carries every job's files, which for a large org is tens
@@ -1705,9 +1847,15 @@ def _job_summaries(client: CloudClient, org: str, content: bool = False) -> list
             page = client.get(path) or {}
         except CloudError as exc:
             if exc.status == 404:
-                return [JobRow.model_validate(job.model_dump()) for job in client.get_many(f"/orgs/{org}/jobs", Job)]
+                return [
+                    JobRow.model_validate(job.model_dump())
+                    for job in client.get_many(f"/orgs/{org}/jobs", Job)
+                ]
             raise
-        rows.extend(client._validate("GET", path, JobRow, item) for item in page.get("items", []))
+        rows.extend(
+            client._validate("GET", path, JobRow, item)
+            for item in page.get("items", [])
+        )
         cursor = page.get("next_cursor")
         if not cursor:
             return rows
@@ -1739,11 +1887,15 @@ def _lookup_jobs(client: CloudClient, org: str, refs: Sequence[str]) -> list[Job
     return found
 
 
-def _job_from_ids(client: CloudClient, org: str, name_or_id: str, ids: Sequence[str]) -> Job:
+def _job_from_ids(
+    client: CloudClient, org: str, name_or_id: str, ids: Sequence[str]
+) -> Job:
     """The job *name_or_id* names, given the ids of the jobs bearing it as a
     name; with none, it is tried as an id."""
     if len(ids) > 1:
-        raise CloudError(f"Multiple jobs named {name_or_id!r}; use an id: " + ", ".join(ids))
+        raise CloudError(
+            f"Multiple jobs named {name_or_id!r}; use an id: " + ", ".join(ids)
+        )
     job_id = ids[0] if ids else name_or_id
     try:
         return client.get_one(f"/orgs/{org}/jobs/{quote(job_id, safe='')}", Job)
@@ -1781,7 +1933,8 @@ def _job_from_ids(client: CloudClient, org: str, name_or_id: str, ids: Sequence[
 @click.option(
     "--secret-env",
     multiple=True,
-    help="Org secret names to inject as env vars (repeatable). Replaces the job's existing set; omit to keep it.",
+    help="Org secret names to inject as env vars (repeatable). Replaces the "
+    "job's existing set; omit to keep it.",
 )
 @click.option(
     "--include",
@@ -1803,13 +1956,15 @@ def _job_from_ids(client: CloudClient, org: str, name_or_id: str, ids: Sequence[
 @click.option(
     "--cron",
     default=None,
-    help="Also create a schedule with this cron expression (UTC). Ignored when updating an existing job, which keeps the schedules it already has.",
+    help="Also create a schedule with this cron expression (UTC). Ignored when "
+    "updating an existing job, which keeps the schedules it already has.",
 )
 @click.option(
     "--create",
     "force_create",
     is_flag=True,
-    help="Always create a new job, even if one of this name exists — leaving the existing job, its runs and its schedules untouched.",
+    help="Always create a new job, even if one of this name exists — leaving "
+    "the existing job, its runs and its schedules untouched.",
 )
 @click.option(
     "--label",
@@ -1819,7 +1974,10 @@ def _job_from_ids(client: CloudClient, org: str, name_or_id: str, ids: Sequence[
     "The org's label policies decide what a label does: by default `adhoc` "
     "deletes the job and its runs after a day without activity.",
 )
-@dry_run_option("Bundle and size-check the source, report whether the push would create or update the job, and send nothing.")
+@dry_run_option(
+    "Bundle and size-check the source, report whether the push would create or "
+    "update the job, and send nothing."
+)
 @click.pass_context
 def jobs_push(
     ctx: click.Context,
@@ -1854,7 +2012,10 @@ def jobs_push(
 
     config_file = config_path or (source / "trilogy.toml")
     if not config_file.is_file():
-        raise CloudError(f"No config at {config_file}; pass --config or add a trilogy.toml to the source directory.")
+        raise CloudError(
+            f"No config at {config_file}; pass --config or add a trilogy.toml "
+            "to the source directory."
+        )
 
     include_pats = tuple(include) if include else DEFAULT_INCLUDE
     exclude_pats = DEFAULT_EXCLUDE + tuple(exclude)
@@ -1920,7 +2081,9 @@ def jobs_push(
     print_info(f"Source: {origin.describe()} (content {fingerprint.content[:12]}…)")
 
     if dry_run:
-        schedule_note = f" and a schedule on {cron!r}" if cron and existing is None else ""
+        schedule_note = (
+            f" and a schedule on {cron!r}" if cron and existing is None else ""
+        )
         _report_push_dry_run("job", name, existing, files, schedule_note)
         return
 
@@ -1934,7 +2097,10 @@ def jobs_push(
 
     if cron:
         if existing is not None:
-            print_warning(f"--cron ignored: {name!r} already exists and keeps its schedules. Use `trilogy cloud schedules create` to add one.")
+            print_warning(
+                f"--cron ignored: {name!r} already exists and keeps its "
+                "schedules. Use `trilogy cloud schedules create` to add one."
+            )
         else:
             schedule = client.post_one(
                 f"/orgs/{org}/schedules",
@@ -2033,7 +2199,9 @@ def _job_payload(
         "config": config_text,
         "files": files,
         "source_fingerprint": fingerprint.model_dump(mode="json", exclude_none=True),
-        "operation": declared.get("operation") or carried.get("operation") or DEFAULT_OPERATION,
+        "operation": declared.get("operation")
+        or carried.get("operation")
+        or DEFAULT_OPERATION,
         **(extra or {}),
     }
     _apply_carried(payload, CARRIED_FIELDS, declared, carried)
@@ -2050,10 +2218,15 @@ def _write_changes_nothing(payload: Mapping[str, Any], existing: Job) -> bool:
     if existing.current_version_id is None:
         return False
     stored = existing.model_dump()
-    return all(payload.get(field) == stored[field] for field in ("name", "config", "files", "operation", *CARRIED_FIELDS))
+    return all(
+        payload.get(field) == stored[field]
+        for field in ("name", "config", "files", "operation", *CARRIED_FIELDS)
+    )
 
 
-def _upsert_job(client: CloudClient, org: str, encoded: bytes, existing: Job | None) -> tuple[Job, str]:
+def _upsert_job(
+    client: CloudClient, org: str, encoded: bytes, existing: Job | None
+) -> tuple[Job, str]:
     """Create or replace a job, and say which happened.
 
     ``PUT`` replaces the job's *content* under its existing id, so its
@@ -2062,11 +2235,17 @@ def _upsert_job(client: CloudClient, org: str, encoded: bytes, existing: Job | N
     if existing is None:
         return client.post_one(f"/orgs/{org}/jobs", Job, encoded), "created"
     job = client.put_one(f"/orgs/{org}/jobs/{existing.id}", Job, encoded)
-    outcome = "unchanged" if job.current_version_id == existing.current_version_id else "updated"
+    outcome = (
+        "unchanged"
+        if job.current_version_id == existing.current_version_id
+        else "updated"
+    )
     return job, outcome
 
 
-def _existing_job(client: CloudClient, org: str, name: str, force_create: bool) -> Job | None:
+def _existing_job(
+    client: CloudClient, org: str, name: str, force_create: bool
+) -> Job | None:
     """The one job of this name to update, or ``None`` to create a new one.
 
     Job names carry no unique constraint platform-side, so several matches is
@@ -2077,16 +2256,26 @@ def _existing_job(client: CloudClient, org: str, name: str, force_create: bool) 
     """
     ids = _jobs_named(client, org, name)
     if ids is None:
-        matches = [j for j in client.get_many(f"/orgs/{org}/jobs", Job) if j.name == name]
+        matches = [
+            j for j in client.get_many(f"/orgs/{org}/jobs", Job) if j.name == name
+        ]
     else:
-        matches = [client.get_one(f"/orgs/{org}/jobs/{quote(i, safe='')}", Job) for i in ids]
+        matches = [
+            client.get_one(f"/orgs/{org}/jobs/{quote(i, safe='')}", Job) for i in ids
+        ]
     if force_create:
         if matches:
-            print_warning(f"{len(matches)} job(s) in {org!r} are already named {name!r}; --create adds another. Existing schedules stay bound to the job they already name.")
+            print_warning(
+                f"{len(matches)} job(s) in {org!r} are already named {name!r}; "
+                "--create adds another. Existing schedules stay bound to the "
+                "job they already name."
+            )
         return None
     if len(matches) > 1:
         raise CloudError(
-            f"{len(matches)} jobs in {org!r} are named {name!r} ({', '.join(j.id for j in matches)}); this push cannot tell which to update. Delete the duplicates, or pass --create to add another."
+            f"{len(matches)} jobs in {org!r} are named {name!r} "
+            f"({', '.join(j.id for j in matches)}); this push cannot tell which "
+            "to update. Delete the duplicates, or pass --create to add another."
         )
     return matches[0] if matches else None
 
@@ -2115,10 +2304,15 @@ def _report_push_dry_run(
             dry_run=True,
         )
         return
-    print_success(f"Dry run: would {action} {kind} {name!r} with {len(files)} file(s){extra}; nothing was written.")
+    print_success(
+        f"Dry run: would {action} {kind} {name!r} with {len(files)} file(s)"
+        f"{extra}; nothing was written."
+    )
 
 
-def _report_push(org: str, job: Job, outcome: str, fingerprint: SourceFingerprint) -> None:
+def _report_push(
+    org: str, job: Job, outcome: str, fingerprint: SourceFingerprint
+) -> None:
     if is_json_mode():
         emit_event(
             f"job_{outcome}",
@@ -2129,7 +2323,10 @@ def _report_push(org: str, job: Job, outcome: str, fingerprint: SourceFingerprin
         )
         return
     if outcome == "unchanged":
-        print_success(f"Job {job.name!r} ({job.id}) already matches this content; no new version")
+        print_success(
+            f"Job {job.name!r} ({job.id}) already matches this content; "
+            "no new version"
+        )
         return
     verb = "Created" if outcome == "created" else "Updated"
     version = job.current_version_id
@@ -2168,7 +2365,10 @@ def _resolve_bundle_entries(dest: Path, files: Any) -> list[tuple[Path, str]]:
             continue
         target = (dest / name).resolve()
         if not _is_contained_name(name) or not target.is_relative_to(root):
-            raise CloudError(f"Refusing to write {name!r}: it escapes {dest}. The bundle is corrupt or hostile; fetch it somewhere isolated and inspect it.")
+            raise CloudError(
+                f"Refusing to write {name!r}: it escapes {dest}. The bundle is "
+                "corrupt or hostile; fetch it somewhere isolated and inspect it."
+            )
         resolved.append((target, str(entry.get("content") or "")))
     return resolved
 
@@ -2207,10 +2407,15 @@ def _guard_destination(dest: Path, force: bool) -> None:
     """Refuse a non-empty destination unless *force*, so a fetch does not
     revert local edits. Shared by both fetch commands."""
     if dest.exists() and any(dest.iterdir()) and not force:
-        raise CloudError(f"{dest} is not empty; pass --force to write into it. (Fetching over a checkout replaces its files with the stored copy.)")
+        raise CloudError(
+            f"{dest} is not empty; pass --force to write into it. (Fetching over "
+            "a checkout replaces its files with the stored copy.)"
+        )
 
 
-def _find_workspace(workspaces_: Sequence[Workspace], org: str, name_or_id: str) -> Workspace:
+def _find_workspace(
+    workspaces_: Sequence[Workspace], org: str, name_or_id: str
+) -> Workspace:
     """Resolve a workspace reference against an already-fetched list.
 
     Workspace names are unique per org, so there is no ambiguity to refuse.
@@ -2232,11 +2437,15 @@ def _workspace_by_name(client: CloudClient, org: str, name: str) -> Workspace | 
     answers with everything; without it, this would pick whichever workspace
     came back first.
     """
-    matches = client.get_many(f"/orgs/{org}/workspaces?{urlencode({'name': name})}", Workspace)
+    matches = client.get_many(
+        f"/orgs/{org}/workspaces?{urlencode({'name': name})}", Workspace
+    )
     return next((w for w in matches if w.name == name), None)
 
 
-def _workspace_chain(workspaces_: Sequence[Workspace], workspace_id: str | None) -> list[Workspace]:
+def _workspace_chain(
+    workspaces_: Sequence[Workspace], workspace_id: str | None
+) -> list[Workspace]:
     """The chain above a job or workspace, **nearest first**.
 
     Resolved against one already-fetched list, so a chain costs one request
@@ -2295,7 +2504,9 @@ def _merge_chain_files(layers: Sequence[Any]) -> list[dict]:
     "job — edits to inherited files belong to the workspace.",
 )
 @click.pass_context
-def jobs_fetch(ctx: click.Context, job: str, dest: Path, force: bool, resolved: bool) -> None:
+def jobs_fetch(
+    ctx: click.Context, job: str, dest: Path, force: bool, resolved: bool
+) -> None:
     """Write a cloud job's project to a local directory.
 
     The inverse of ``jobs push``: the job's ``trilogy.toml`` and every inline
@@ -2318,10 +2529,16 @@ def jobs_fetch(ctx: click.Context, job: str, dest: Path, force: bool, resolved: 
 
     chain: list[Workspace] = []
     if found.workspace_id:
-        chain = _workspace_chain(client.get_many(f"/orgs/{org}/workspaces", Workspace), found.workspace_id)
+        chain = _workspace_chain(
+            client.get_many(f"/orgs/{org}/workspaces", Workspace), found.workspace_id
+        )
     # Layers nearest-first: the job's own files shadow its workspace's, which
     # shadow its parent's — the platform's rule, not this command's.
-    files = _merge_chain_files([found.files, *(w.files for w in chain)]) if resolved else found.files
+    files = (
+        _merge_chain_files([found.files, *(w.files for w in chain)])
+        if resolved
+        else found.files
+    )
 
     written, config_path = _write_bundle(dest, found.config, files)
     if is_json_mode():
@@ -2363,7 +2580,10 @@ def _report_chain(chain: Sequence[Workspace], resolved: bool) -> None:
         )
         return
     inherited = sum(_file_count(w.files) for w in chain)
-    print_info(f"  Inherits {inherited} file(s) from {names}; pass --resolved to write them too, or `trilogy cloud workspaces fetch {chain[0].name}`.")
+    print_info(
+        f"  Inherits {inherited} file(s) from {names}; pass --resolved to write "
+        f"them too, or `trilogy cloud workspaces fetch {chain[0].name}`."
+    )
 
 
 def _split_names(entries: tuple[str, ...]) -> list[str]:
@@ -2372,7 +2592,9 @@ def _split_names(entries: tuple[str, ...]) -> list[str]:
     return [name for name in names if name]
 
 
-def _run_flags(skip_validation: tuple[str, ...], flags: tuple[str, ...]) -> dict[str, list[str]]:
+def _run_flags(
+    skip_validation: tuple[str, ...], flags: tuple[str, ...]
+) -> dict[str, list[str]]:
     """The run's ``flags`` body: flag name (no ``--``) to values. ``--flag
     NAME`` without a value is a bare flag (an empty list); the API decides
     which flags and values it accepts."""
@@ -2419,7 +2641,9 @@ def _run_flags(skip_validation: tuple[str, ...], flags: tuple[str, ...]) -> dict
     "--force",
     "force",
     multiple=True,
-    help="Rebuild these datasources (by name, repeatable or comma-separated) whether or not they look stale: `trilogy refresh --force` on the worker. Refresh jobs only.",
+    help="Rebuild these datasources (by name, repeatable or comma-separated)"
+    " whether or not they look stale: `trilogy refresh --force` on the worker."
+    " Refresh jobs only.",
 )
 @click.option(
     "--skip-validation",
@@ -2468,7 +2692,9 @@ def jobs_run(
     if is_json_mode():
         emit_event("run_triggered", org=org, run=run.model_dump(mode="json"))
     else:
-        print_success(f"Triggered run {run.id} of {found.name!r} (status: {run.status})")
+        print_success(
+            f"Triggered run {run.id} of {found.name!r} (status: {run.status})"
+        )
     if wait:
         finished = _wait_for_run(client, org, run.id, timeout, poll_seconds)
         _report_finished_run(org, finished, logs=logs)
@@ -2490,10 +2716,14 @@ def jobs_delete(ctx: click.Context, jobs_args: tuple[str, ...], yes: bool) -> No
     client, org = _org_client(ctx)
     # By id, so naming one job twice deletes it once rather than 404ing on the
     # second pass.
-    targets = {job.id: job for job in _lookup_jobs(client, org, list(dict.fromkeys(jobs_args)))}
+    targets = {
+        job.id: job for job in _lookup_jobs(client, org, list(dict.fromkeys(jobs_args)))
+    }
     if not yes:
         click.confirm(
-            f"Delete {len(targets)} job(s): " + ", ".join(sorted(job.name for job in targets.values())) + "?",
+            f"Delete {len(targets)} job(s): "
+            + ", ".join(sorted(job.name for job in targets.values()))
+            + "?",
             abort=True,
         )
     for job in targets.values():
@@ -2502,7 +2732,9 @@ def jobs_delete(ctx: click.Context, jobs_args: tuple[str, ...], yes: bool) -> No
     _delete_emptied_schedules(client, org, set(targets))
 
 
-def _delete_emptied_schedules(client: CloudClient, org: str, deleted_ids: set[str]) -> None:
+def _delete_emptied_schedules(
+    client: CloudClient, org: str, deleted_ids: set[str]
+) -> None:
     """Delete every schedule whose bound jobs were all just deleted.
 
     Matched on ``job_ids`` only, so a schedule whose bindings came back empty —
@@ -2512,12 +2744,17 @@ def _delete_emptied_schedules(client: CloudClient, org: str, deleted_ids: set[st
     for schedule in client.get_many(f"/orgs/{org}/schedules", ScheduleExt):
         if schedule.job_ids and set(schedule.job_ids) <= deleted_ids:
             client.delete(f"/orgs/{org}/schedules/{schedule.id}")
-            print_info(f"  removed schedule {schedule.name!r}, which bound only deleted jobs")
+            print_info(
+                f"  removed schedule {schedule.name!r}, which bound only "
+                "deleted jobs"
+            )
 
 
 @jobs.command("versions")
 @click.argument("job")
-@click.option("--limit", type=int, default=10, help="How many versions to show, newest first.")
+@click.option(
+    "--limit", type=int, default=10, help="How many versions to show, newest first."
+)
 @click.pass_context
 def jobs_versions(ctx: click.Context, job: str, limit: int) -> None:
     """Version history of a job (by name or id), newest first.
@@ -2565,7 +2802,9 @@ def workspaces_jobs(ctx: click.Context, workspace: str) -> None:
     """List the jobs that run out of a workspace, with the entrypoint each
     one executes."""
     client, org = _org_client(ctx)
-    found = _find_workspace(client.get_many(f"/orgs/{org}/workspaces", Workspace), org, workspace)
+    found = _find_workspace(
+        client.get_many(f"/orgs/{org}/workspaces", Workspace), org, workspace
+    )
     _show_rows(
         "workspace_jobs",
         "jobs",
@@ -2592,10 +2831,14 @@ def workspaces_jobs(ctx: click.Context, workspace: str) -> None:
 @click.option(
     "--resolved",
     is_flag=True,
-    help="Also write the files this workspace inherits from the one it extends. The result is then not a bundle to push back — pushing it would copy the parent's tree into the child.",
+    help="Also write the files this workspace inherits from the one it extends. "
+    "The result is then not a bundle to push back — pushing it would copy the "
+    "parent's tree into the child.",
 )
 @click.pass_context
-def workspaces_fetch(ctx: click.Context, workspace: str, dest: Path, force: bool, resolved: bool) -> None:
+def workspaces_fetch(
+    ctx: click.Context, workspace: str, dest: Path, force: bool, resolved: bool
+) -> None:
     """Write a workspace's shared tree to a local directory.
 
     The inverse of ``workspaces push``, and the read half of editing a
@@ -2616,7 +2859,11 @@ def workspaces_fetch(ctx: click.Context, workspace: str, dest: Path, force: bool
     _guard_destination(dest, force)
 
     parents = _workspace_chain(all_workspaces, found.parent_workspace_id)
-    files = _merge_chain_files([found.files, *(w.files for w in parents)]) if resolved else found.files
+    files = (
+        _merge_chain_files([found.files, *(w.files for w in parents)])
+        if resolved
+        else found.files
+    )
 
     written, config_path = _write_bundle(dest, found.config, files)
     bound = client.get_many(f"/orgs/{org}/workspaces/{found.id}/jobs", Job)
@@ -2654,7 +2901,8 @@ def workspaces_fetch(ctx: click.Context, workspace: str, dest: Path, force: bool
 @click.option(
     "--secret-env",
     multiple=True,
-    help="Org secret names its jobs inherit (repeatable). Replaces the workspace's existing set; omit to keep it.",
+    help="Org secret names its jobs inherit (repeatable). Replaces the "
+    "workspace's existing set; omit to keep it.",
 )
 @click.option("--timeout-seconds", type=int, default=None)
 @click.option("--memory-mb", type=int, default=None)
@@ -2665,7 +2913,8 @@ def workspaces_fetch(ctx: click.Context, workspace: str, dest: Path, force: bool
     "config_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
-    help="Store this trilogy.toml as the workspace's config. Rarely wanted: workspace config is not layered onto its jobs yet.",
+    help="Store this trilogy.toml as the workspace's config. Rarely wanted: "
+    "workspace config is not layered onto its jobs yet.",
 )
 @click.option(
     "--include",
@@ -2684,7 +2933,10 @@ def workspaces_fetch(ctx: click.Context, workspace: str, dest: Path, force: bool
     multiple=True,
     help="Restrict --rewrite to files matching these globs (default: all).",
 )
-@dry_run_option("Bundle and size-check the tree, report whether the push would create or update the workspace, and send nothing.")
+@dry_run_option(
+    "Bundle and size-check the tree, report whether the push would create or "
+    "update the workspace, and send nothing."
+)
 @click.pass_context
 def workspaces_push(
     ctx: click.Context,
@@ -2750,7 +3002,11 @@ def workspaces_push(
     elif local_config is not None and existing is not None and existing.config:
         config_text = local_config["content"]
     elif local_config is not None:
-        print_info("Ignoring trilogy.toml: a workspace's config is not layered onto its jobs yet, so storing one would break them. Pass --config to store it anyway.")
+        print_info(
+            "Ignoring trilogy.toml: a workspace's config is not layered onto "
+            "its jobs yet, so storing one would break them. Pass --config to "
+            "store it anyway."
+        )
     if config_text is not None and rewrite:
         config_text = apply_rewrites(config_text, rewrite)
 
@@ -2789,7 +3045,10 @@ def workspaces_push(
         )
         return
     if outcome == "unchanged":
-        print_success(f"Workspace {workspace.name!r} ({workspace.id}) already matches this content; no new version")
+        print_success(
+            f"Workspace {workspace.name!r} ({workspace.id}) already matches this "
+            "content; no new version"
+        )
         return
     verb = "Created" if outcome == "created" else "Updated"
     print_success(f"{verb} workspace {workspace.name!r} ({workspace.id}) in {org!r}")
@@ -2874,16 +3133,24 @@ def _files_only_change(payload: dict, existing: Workspace | None) -> bool:
     return payload_rest == {k: v for k, v in baseline.items() if k != "files"}
 
 
-def _patch_existing_workspace(client: CloudClient, org: str, existing: Workspace, files: list[dict]) -> tuple[str, Workspace]:
+def _patch_existing_workspace(
+    client: CloudClient, org: str, existing: Workspace, files: list[dict]
+) -> tuple[str, Workspace]:
     """Push *files* to *existing* as a files PATCH, falling back to the whole
     workspace on an API that has no such route."""
     manifest = {
         "id": existing.id,
         "current_version_id": existing.current_version_id,
-        "files": [{"name": f["name"], "sha256": _file_digest(f["content"])} for f in existing.files or [] if isinstance(f, dict) and isinstance(f.get("content"), str)],
+        "files": [
+            {"name": f["name"], "sha256": _file_digest(f["content"])}
+            for f in existing.files or []
+            if isinstance(f, dict) and isinstance(f.get("content"), str)
+        ],
     }
     try:
-        outcome, version = _patch_workspace_files(client, org, manifest, files, dry_run=False)
+        outcome, version = _patch_workspace_files(
+            client, org, manifest, files, dry_run=False
+        )
     except CloudError as exc:
         if exc.status not in (404, 405):
             raise
@@ -2894,14 +3161,20 @@ def _patch_existing_workspace(client: CloudClient, org: str, existing: Workspace
             declared={},
             existing=existing,
         )
-        workspace, outcome = _upsert_workspace(client, org, check_bundle_size(body), existing)
+        workspace, outcome = _upsert_workspace(
+            client, org, check_bundle_size(body), existing
+        )
         return outcome, workspace
     # The PATCH answers slim; everything but the files and the version is
     # what was just read.
-    return outcome, existing.model_copy(update={"files": files, "current_version_id": version})
+    return outcome, existing.model_copy(
+        update={"files": files, "current_version_id": version}
+    )
 
 
-def _upsert_workspace(client: CloudClient, org: str, encoded: bytes, existing: Workspace | None) -> tuple[Workspace, str]:
+def _upsert_workspace(
+    client: CloudClient, org: str, encoded: bytes, existing: Workspace | None
+) -> tuple[Workspace, str]:
     """Create or replace a workspace, and say which happened.
 
     ``current_version_id`` moving is what distinguishes a real update from a
@@ -2914,8 +3187,13 @@ def _upsert_workspace(client: CloudClient, org: str, encoded: bytes, existing: W
             client.post_one(f"/orgs/{org}/workspaces", Workspace, encoded),
             "created",
         )
-    workspace = client.put_one(f"/orgs/{org}/workspaces/{existing.id}", Workspace, encoded)
-    unchanged = workspace.current_version_id is not None and workspace.current_version_id == existing.current_version_id
+    workspace = client.put_one(
+        f"/orgs/{org}/workspaces/{existing.id}", Workspace, encoded
+    )
+    unchanged = (
+        workspace.current_version_id is not None
+        and workspace.current_version_id == existing.current_version_id
+    )
     return workspace, "unchanged" if unchanged else "updated"
 
 
@@ -2934,7 +3212,8 @@ def runs() -> None:
 @click.option(
     "--status",
     default=None,
-    help="Comma-separated run statuses to keep, e.g. 'failed' or 'queued,dispatched,running'.",
+    help="Comma-separated run statuses to keep, e.g. 'failed' or "
+    "'queued,dispatched,running'.",
 )
 @click.option(
     "--source",
@@ -2944,7 +3223,9 @@ def runs() -> None:
     help="Only runs triggered by hand, or only ones born from a schedule tick.",
 )
 @click.pass_context
-def runs_list(ctx: click.Context, limit: int, status: str | None, source_filter: str | None) -> None:
+def runs_list(
+    ctx: click.Context, limit: int, status: str | None, source_filter: str | None
+) -> None:
     """Recent runs across the org's jobs.
 
     Filtered server-side: the route answers with the newest N runs, so a
@@ -2968,7 +3249,11 @@ def runs_list(ctx: click.Context, limit: int, status: str | None, source_filter:
         )
         if part
     )
-    empty = f"No runs in org {org!r} matching {applied}." if applied else f"No runs in org {org!r}."
+    empty = (
+        f"No runs in org {org!r} matching {applied}."
+        if applied
+        else f"No runs in org {org!r}."
+    )
     _show_rows("runs", "runs", rows, empty, _fmt_run, org=org)
 
 
@@ -2976,7 +3261,9 @@ def _run_is_over(run: JobRunExt) -> bool:
     return run.finished_at is not None or run.status in TERMINAL_RUN_STATUSES
 
 
-def _wait_for_run(client: CloudClient, org: str, run_id: str, timeout: int, poll: int) -> JobRunExt:
+def _wait_for_run(
+    client: CloudClient, org: str, run_id: str, timeout: int, poll: int
+) -> JobRunExt:
     """Poll a run until it is over, or raise naming the state it was stuck in.
 
     The timeout error is deliberately specific: "still queued after 30m" is a
@@ -2989,7 +3276,11 @@ def _wait_for_run(client: CloudClient, org: str, run_id: str, timeout: int, poll
         if _run_is_over(run):
             return run
         if time.monotonic() >= deadline:
-            raise CloudError(f"Run {run_id} was still {run.status!r} after {timeout}s. It is still going: `trilogy cloud runs show {run_id}` to look, `trilogy cloud runs cancel {run_id}` to stop it.")
+            raise CloudError(
+                f"Run {run_id} was still {run.status!r} after {timeout}s. "
+                f"It is still going: `trilogy cloud runs show {run_id}` to "
+                f"look, `trilogy cloud runs cancel {run_id}` to stop it."
+            )
         time.sleep(min(poll, max(0, deadline - time.monotonic())))
 
 
@@ -3038,7 +3329,10 @@ def _report_finished_run(org: str, run: JobRunExt, logs: bool = False) -> None:
         if failed or logs:
             _print_run_logs(run)
     if failed:
-        raise CloudError(f"Run {run.id} finished {run.status!r}. See `trilogy cloud runs show {run.id}`.")
+        raise CloudError(
+            f"Run {run.id} finished {run.status!r}. "
+            f"See `trilogy cloud runs show {run.id}`."
+        )
 
 
 @runs.command("wait")
@@ -3062,7 +3356,9 @@ def _report_finished_run(org: str, run: JobRunExt, logs: bool = False) -> None:
     help="Print the run's log tail even when it succeeded (a failure always does).",
 )
 @click.pass_context
-def runs_wait(ctx: click.Context, run_id: str, timeout: int, poll_seconds: int, logs: bool) -> None:
+def runs_wait(
+    ctx: click.Context, run_id: str, timeout: int, poll_seconds: int, logs: bool
+) -> None:
     """Block until a run finishes; exit non-zero unless it succeeded."""
     client, org = _org_client(ctx)
     run = _wait_for_run(client, org, run_id, timeout, poll_seconds)
@@ -3099,11 +3395,16 @@ def runs_cancel(ctx: click.Context, run_ids: tuple[str, ...]) -> None:
         if is_json_mode():
             emit_event("run_cancelled", org=org, run=run.model_dump(mode="json"))
         elif run.started_at is not None:
-            print_success(f"Cancelled run {run.id}; it was executing and stops within about 30 seconds.")
+            print_success(
+                f"Cancelled run {run.id}; it was executing and stops within "
+                "about 30 seconds."
+            )
         else:
             print_success(f"Cancelled run {run.id} before it started.")
     if failures:
-        raise CloudError(f"Could not cancel {len(failures)} run(s): {', '.join(failures)}")
+        raise CloudError(
+            f"Could not cancel {len(failures)} run(s): {', '.join(failures)}"
+        )
 
 
 def _report_uncancelled(org: str, run_id: str, run: JobRunExt | None) -> None:
@@ -3116,7 +3417,9 @@ def _report_uncancelled(org: str, run_id: str, run: JobRunExt | None) -> None:
     elif run is None:
         print_warning(f"Run {run_id} not found in org {org!r}.")
     else:
-        print_warning(f"Run {run_id} of {run.job_name!r} already finished: {run.status}.")
+        print_warning(
+            f"Run {run_id} of {run.job_name!r} already finished: {run.status}."
+        )
 
 
 @runs.command("show")
@@ -3158,13 +3461,15 @@ def runs_show(ctx: click.Context, run_id: str) -> None:
     type=click.Choice(RUN_LOG_STREAMS),
     default="stderr",
     show_default=True,
-    help="Which log: the job's stderr or stdout, or the per-statement execution log (exec_log, JSON lines).",
+    help="Which log: the job's stderr or stdout, or the per-statement "
+    "execution log (exec_log, JSON lines).",
 )
 @click.option(
     "--attempt",
     type=int,
     default=None,
-    help="A retried run's earlier attempt, by its sequence number in `runs show --json` (default: the current attempt).",
+    help="A retried run's earlier attempt, by its sequence number in "
+    "`runs show --json` (default: the current attempt).",
 )
 @click.option(
     "--output",
@@ -3237,7 +3542,9 @@ def schedules_list(ctx: click.Context) -> None:
 @click.option("--name", required=True, help="Schedule name.")
 @click.option("--cron", required=True, help="Cron expression (UTC; 5- or 6-field).")
 @click.pass_context
-def schedules_create(ctx: click.Context, jobs_args: tuple[str, ...], name: str, cron: str) -> None:
+def schedules_create(
+    ctx: click.Context, jobs_args: tuple[str, ...], name: str, cron: str
+) -> None:
     """Create a schedule binding one or more jobs (by name or id)."""
     client, org = _org_client(ctx)
     job_ids = [job.id for job in _lookup_jobs(client, org, jobs_args)]
@@ -3318,7 +3625,9 @@ def _excluded_from_discovery(root: Path, directory: Path) -> bool:
     """
     relative = directory.resolve().relative_to(root.resolve()).as_posix()
     # Leading-slash form so "*/tests/*" also catches tests/ at the root.
-    return _matches(f"/{relative}", DISCOVERY_EXCLUDE) or _matches(relative, DISCOVERY_EXCLUDE)
+    return _matches(f"/{relative}", DISCOVERY_EXCLUDE) or _matches(
+        relative, DISCOVERY_EXCLUDE
+    )
 
 
 def _reject_nested(found: Sequence[DeployableProject]) -> None:
@@ -3358,10 +3667,16 @@ def _reject_duplicate_names(found: Sequence[DeployableProject]) -> None:
     for name, projects in by_name.items():
         if len(projects) > 1:
             files = ", ".join(str(p.config_path) for p in projects)
-            raise CloudError(f"{len(projects)} projects would deploy as {name!r} ({files}). Job names are how a deploy is read; give each its own [cloud] name.")
+            raise CloudError(
+                f"{len(projects)} projects would deploy as {name!r} ({files}). "
+                "Job names are how a deploy is read; give each its own "
+                "[cloud] name."
+            )
 
 
-def _job_entries(table: Mapping[str, Any], defaults: DeploySettings, source: Path) -> list[DeploySettings]:
+def _job_entries(
+    table: Mapping[str, Any], defaults: DeploySettings, source: Path
+) -> list[DeploySettings]:
     """The ``[[cloud.job]]`` entries of one toml, each merged over *defaults*.
 
     Empty when the file declares none, which is the single-job form.
@@ -3375,9 +3690,13 @@ def _job_entries(table: Mapping[str, Any], defaults: DeploySettings, source: Pat
     if raw is None:
         return []
     if not isinstance(raw, list) or not all(isinstance(e, dict) for e in raw):
-        raise _setting_error(source, JOB_ARRAY_KEY, "must be an array of tables ([[cloud.job]])")
+        raise _setting_error(
+            source, JOB_ARRAY_KEY, "must be an array of tables ([[cloud.job]])"
+        )
     if not raw:
-        raise _setting_error(source, JOB_ARRAY_KEY, "declares no jobs; remove it or add an entry")
+        raise _setting_error(
+            source, JOB_ARRAY_KEY, "declares no jobs; remove it or add an entry"
+        )
 
     entries: list[DeploySettings] = []
     seen: dict[str, int] = {}
@@ -3387,7 +3706,8 @@ def _job_entries(table: Mapping[str, Any], defaults: DeploySettings, source: Pat
             raise _setting_error(
                 source,
                 f"{JOB_ARRAY_KEY}[{index}]",
-                "must declare a key — it is this job's identity, and a directory with several jobs has no path to derive one from",
+                "must declare a key — it is this job's identity, and a "
+                "directory with several jobs has no path to derive one from",
             )
         if not settings.name:
             raise _setting_error(
@@ -3408,7 +3728,8 @@ def _job_entries(table: Mapping[str, Any], defaults: DeploySettings, source: Pat
             raise _setting_error(
                 source,
                 f"{JOB_ARRAY_KEY}[{index}]",
-                f"reuses key {settings.key!r} from entry {seen[settings.key]}; keys are identities and two jobs sharing one would deploy as one",
+                f"reuses key {settings.key!r} from entry {seen[settings.key]}; "
+                "keys are identities and two jobs sharing one would deploy as one",
             )
         seen[settings.key] = index
         entries.append(settings)
@@ -3431,7 +3752,9 @@ def discover_projects(root: Path) -> list[DeployableProject]:
     for config_path in sorted(root.rglob("trilogy.toml")):
         directory = config_path.parent
         try:
-            table = tomllib.loads(config_path.read_text(encoding="utf-8")).get("cloud", {})
+            table = tomllib.loads(config_path.read_text(encoding="utf-8")).get(
+                "cloud", {}
+            )
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise CloudError(f"Could not parse {config_path}: {exc}") from exc
         if not isinstance(table, dict):
@@ -3444,10 +3767,15 @@ def discover_projects(root: Path) -> list[DeployableProject]:
             raise _setting_error(
                 config_path,
                 "key",
-                "is only meaningful inside a [[cloud.job]] entry; a directory declaring one job has its path for an identity",
+                "is only meaningful inside a [[cloud.job]] entry; a directory "
+                "declaring one job has its path for an identity",
             )
         if _excluded_from_discovery(root, directory):
-            print_warning(f"Skipping {config_path}: it is under an excluded path ({', '.join(DISCOVERY_EXCLUDE)}) but declares a [cloud] deployment. Move it to deploy it.")
+            print_warning(
+                f"Skipping {config_path}: it is under an excluded path "
+                f"({', '.join(DISCOVERY_EXCLUDE)}) but declares a [cloud] "
+                "deployment. Move it to deploy it."
+            )
             continue
         origin = resolve_origin(directory.resolve())
         for settings in entries or [defaults]:
@@ -3460,7 +3788,11 @@ def discover_projects(root: Path) -> list[DeployableProject]:
                     # `::{key}` rather than a deeper `#` segment: the location
                     # is split off `#` by the prune scope check, and a second
                     # one there would make a repository look like a path.
-                    source_key=(f"{origin.source_key()}::{settings.key}" if settings.key else origin.source_key()),
+                    source_key=(
+                        f"{origin.source_key()}::{settings.key}"
+                        if settings.key
+                        else origin.source_key()
+                    ),
                     origin=origin,
                 )
             )
@@ -3546,13 +3878,17 @@ def _resolve_sync_environment(
 @click.option(
     "--production",
     is_flag=True,
-    help="Sync into production from any checkout, updating production's own jobs. Production has no environment to name, so this is how a branch checkout targets it.",
+    help="Sync into production from any checkout, updating production's own "
+    "jobs. Production has no environment to name, so this is how a branch "
+    "checkout targets it.",
 )
 @dry_run_option("Report what would change and write nothing.")
 @click.option(
     "--prune",
     is_flag=True,
-    help="Delete jobs in the target environment whose source directory is gone. Limited to the repositories ROOT covers, so jobs synced from elsewhere into the same org are left alone.",
+    help="Delete jobs in the target environment whose source directory is gone. "
+    "Limited to the repositories ROOT covers, so jobs synced from elsewhere "
+    "into the same org are left alone.",
 )
 @click.pass_context
 def cloud_sync(
@@ -3626,7 +3962,9 @@ def cloud_sync(
     """
     client, org = _org_client(ctx)
     if production and environment_flag is not None:
-        raise CloudError("--production and --environment name different targets; pass one.")
+        raise CloudError(
+            "--production and --environment name different targets; pass one."
+        )
     # Resolved to the empty explicit rather than carried separately, so both
     # spellings take one path.
     if production:
@@ -3663,7 +4001,9 @@ class SyncReport:
         return self.environment or "production"
 
     def summary(self) -> str:
-        return _sync_summary(self.jobs, self.target, self.dry_run, self.pruned if self.prune else None)
+        return _sync_summary(
+            self.jobs, self.target, self.dry_run, self.pruned if self.prune else None
+        )
 
     def event_fields(self) -> dict[str, Any]:
         return {
@@ -3694,7 +4034,10 @@ def _sync_tree(
     """
     projects = discover_projects(root)
     if not projects:
-        raise CloudError(f"No deployable projects under {root}: no trilogy.toml declares a [cloud] block with any of {', '.join(JOB_DECLARING_KEYS)}.")
+        raise CloudError(
+            f"No deployable projects under {root}: no trilogy.toml declares a "
+            f"[cloud] block with any of {', '.join(JOB_DECLARING_KEYS)}."
+        )
 
     # The environment belongs to the checkout, so it is resolved from ROOT and
     # not from any one project — a root spanning a submodule would otherwise
@@ -3720,13 +4063,21 @@ def _sync_tree(
     if env_name is not None and not env_exists:
         by_key: dict[str, JobRow] = {}
     else:
-        by_key = {job.source_key: job for job in _job_summaries(client, org, content=True) if job.source_key and job.environment_id == env_id}
+        by_key = {
+            job.source_key: job
+            for job in _job_summaries(client, org, content=True)
+            if job.source_key and job.environment_id == env_id
+        }
     # Fetched once rather than per project: a sync of twenty directories should
     # not be twenty identical list calls. Going stale within the pass is fine —
     # each job owns a distinct binding, so no two projects contend for one row.
     # Only production reconciles schedules at all, so a branch sync skips the
     # call entirely.
-    schedules = client.get_many(f"/orgs/{org}/schedules", ScheduleExt) if env_name is None else []
+    schedules = (
+        client.get_many(f"/orgs/{org}/schedules", ScheduleExt)
+        if env_name is None
+        else []
+    )
 
     results: list[dict] = []
     workspaces: list[dict] = []
@@ -3754,7 +4105,9 @@ def _sync_tree(
             name = f"{name}-{env_name}"
         # The whole tree, filtered only by the block's own hygiene globs: in
         # workspace mode the per-job filters have nothing left to narrow.
-        files = collect_files(project.directory.resolve(), project.include, project.exclude)
+        files = collect_files(
+            project.directory.resolve(), project.include, project.exclude
+        )
         files = [f for f in files if f["name"] != "trilogy.toml"]
         ws_id, ws_outcome = _ensure_workspace(
             client,
@@ -3779,7 +4132,10 @@ def _sync_tree(
     declared_by_toml: dict[Path, list[Job]] = {}
     # Read and cut once per toml: it is parsed to be cut, and a multi-job
     # project's jobs all carry the same one.
-    config_texts = {path: job_config_text(path.read_text(encoding="utf-8")) for path in {project.config_path for project in projects}}
+    config_texts = {
+        path: job_config_text(path.read_text(encoding="utf-8"))
+        for path in {project.config_path for project in projects}
+    }
 
     def sync_one(project: DeployableProject) -> tuple[dict, Job | None]:
         return _sync_one(
@@ -3797,7 +4153,9 @@ def _sync_tree(
         results.append(outcome)
         print_info(f"  {outcome['outcome']:>12}  {project.name}")
         if job is not None and env_id is None:
-            groups.setdefault((project.config_path, project.settings.schedule), []).append(job)
+            groups.setdefault(
+                (project.config_path, project.settings.schedule), []
+            ).append(job)
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
     removals = _ScheduleRemovals(client, org)
@@ -3882,10 +4240,17 @@ def _sync_step(org: str, api_url: str, subpath: str, prune: bool) -> str:
     command = f"trilogy cloud --org {org} --api {api_url} sync {subpath}"
     if prune:
         command += " --prune"
-    return f"      - name: Sync to trilogy cloud\n        env:\n          TRILOGY_CLOUD_TOKEN: ${{{{ secrets.TRILOGY_CLOUD_TOKEN }}}}\n        run: {command}\n"
+    return (
+        "      - name: Sync to trilogy cloud\n"
+        "        env:\n"
+        "          TRILOGY_CLOUD_TOKEN: ${{ secrets.TRILOGY_CLOUD_TOKEN }}\n"
+        f"        run: {command}\n"
+    )
 
 
-def _sync_workflow(org: str, api_url: str, subpath: str, prune: bool, branch: str) -> str:
+def _sync_workflow(
+    org: str, api_url: str, subpath: str, prune: bool, branch: str
+) -> str:
     """A complete workflow around `_sync_step`: on push to the default branch,
     filtered to the synced subtree when there is one to filter to."""
     paths = "" if subpath == "." else f'    paths:\n      - "{subpath}/**"\n'
@@ -3903,7 +4268,8 @@ def _sync_workflow(org: str, api_url: str, subpath: str, prune: bool, branch: st
         "      - uses: actions/setup-python@v5\n"
         "        with:\n"
         '          python-version: "3.12"\n'
-        "      - run: pip install pytrilogy\n" + _sync_step(org, api_url, subpath, prune)
+        "      - run: pip install pytrilogy\n"
+        + _sync_step(org, api_url, subpath, prune)
     )
 
 
@@ -3927,7 +4293,8 @@ def _sync_workflow(org: str, api_url: str, subpath: str, prune: bool, branch: st
 @click.option(
     "--no-sync",
     is_flag=True,
-    help="Skip the sync: the tree is already deployed and only the token (and the workflow) are wanted.",
+    help="Skip the sync: the tree is already deployed and only the token "
+    "(and the workflow) are wanted.",
 )
 @click.option(
     "--allow-local",
@@ -3942,7 +4309,8 @@ def _sync_workflow(org: str, api_url: str, subpath: str, prune: bool, branch: st
     "bind_workspaces",
     multiple=True,
     metavar="NAME",
-    help="A workspace the token may bind jobs into beyond its own tree's; repeatable. Resolved by name.",
+    help="A workspace the token may bind jobs into beyond its own tree's; "
+    "repeatable. Resolved by name.",
 )
 @click.option(
     "--expires-in-days",
@@ -3957,7 +4325,9 @@ def _sync_workflow(org: str, api_url: str, subpath: str, prune: bool, branch: st
     flag_value=DEFAULT_WORKFLOW_PATH,
     default=None,
     metavar="[PATH]",
-    help=f"Write the printed step as a complete GitHub Actions workflow, at PATH (default {DEFAULT_WORKFLOW_PATH}, relative to the working directory). Refuses to overwrite without --force.",
+    help=f"Write the printed step as a complete GitHub Actions workflow, at "
+    f"PATH (default {DEFAULT_WORKFLOW_PATH}, relative to the working "
+    "directory). Refuses to overwrite without --force.",
 )
 @click.option("--force", is_flag=True, help="Overwrite an existing workflow file.")
 @dry_run_option("Sync dry, mint nothing, write nothing; say what would happen.")
@@ -4015,7 +4385,11 @@ def bootstrap(
     # Resolved before the sync so a mistyped name stops the bootstrap while
     # it has still done nothing; these are workspaces beyond the tree's own,
     # which exist already or are not what the flag is for.
-    bind_ids = _resolve_workspace_ids(client, org, bind_workspaces) if bind_workspaces else None
+    bind_ids = (
+        _resolve_workspace_ids(client, org, bind_workspaces)
+        if bind_workspaces
+        else None
+    )
     subpath = origin.subpath or "."
     step = _sync_step(org, client.api_url, subpath, prune)
 
@@ -4026,9 +4400,17 @@ def bootstrap(
     # it, so under --allow-local only the projects *at* ROOT share the
     # token's prefix; and a git tree can surprise too. Said here, while the
     # token can still be re-minted with `tokens create-deploy --source KEY`.
-    outside = [str(job["name"]) for job in (report.jobs if report else []) if not str(job["source_key"]).startswith(source_key)]
+    outside = [
+        str(job["name"])
+        for job in (report.jobs if report else [])
+        if not str(job["source_key"]).startswith(source_key)
+    ]
     if outside:
-        print_warning(f"{len(outside)} synced project(s) sit outside the token's source prefix {source_key} and will not be reachable by it: {', '.join(outside)}")
+        print_warning(
+            f"{len(outside)} synced project(s) sit outside the token's source "
+            f"prefix {source_key} and will not be reachable by it: "
+            f"{', '.join(outside)}"
+        )
 
     if dry_run:
         if is_json_mode():
@@ -4046,7 +4428,10 @@ def bootstrap(
                 workflow_path=write_workflow,
             )
             return
-        print_info(f"Would mint deploy token {name!r} pinned to {source_key} with {', '.join(capabilities)}")
+        print_info(
+            f"Would mint deploy token {name!r} pinned to {source_key} "
+            f"with {', '.join(capabilities)}"
+        )
         if workflow_path is not None:
             print_info(f"Would write {write_workflow}")
         return
@@ -4064,7 +4449,9 @@ def bootstrap(
     if workflow_path is not None:
         workflow_path.parent.mkdir(parents=True, exist_ok=True)
         workflow_path.write_text(
-            _sync_workflow(org, client.api_url, subpath, prune, _workflow_branch(origin)),
+            _sync_workflow(
+                org, client.api_url, subpath, prune, _workflow_branch(origin)
+            ),
             encoding="utf-8",
         )
     if is_json_mode():
@@ -4080,7 +4467,10 @@ def bootstrap(
         )
         return
     _print_issued_deploy_token(issued, org, bind_workspaces)
-    print_info("Add it to the repository's Actions secrets as TRILOGY_CLOUD_TOKEN; this step then syncs every push:")
+    print_info(
+        "Add it to the repository's Actions secrets as TRILOGY_CLOUD_TOKEN; "
+        "this step then syncs every push:"
+    )
     click.echo(step)
     if workflow_path is not None:
         print_success(f"Wrote {write_workflow}")
@@ -4101,8 +4491,14 @@ def _sync_summary(
     tally = Counter(str(r["action"] if dry_run else r["outcome"]) for r in results)
     suffix = f", {pruned} pruned" if pruned is not None else ""
     if dry_run:
-        return f"Would sync {len(results)} project(s) to {target}: {tally['create']} to create, {tally['update']} to update{suffix}"
-    return f"Synced {len(results)} project(s) to {target}: {tally['created']} created, {tally['updated']} updated, {tally['unchanged']} unchanged{suffix}"
+        return (
+            f"Would sync {len(results)} project(s) to {target}: "
+            f"{tally['create']} to create, {tally['update']} to update{suffix}"
+        )
+    return (
+        f"Synced {len(results)} project(s) to {target}: {tally['created']} created, "
+        f"{tally['updated']} updated, {tally['unchanged']} unchanged{suffix}"
+    )
 
 
 def _prune_stale(
@@ -4136,7 +4532,9 @@ def _file_digest(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def _files_delta(stored: Mapping[str, str], files: Sequence[dict]) -> tuple[list[dict], list[str]]:
+def _files_delta(
+    stored: Mapping[str, str], files: Sequence[dict]
+) -> tuple[list[dict], list[str]]:
     """The files to send and the names to delete to turn *stored* (name to
     SHA-256) into *files*."""
     put = [f for f in files if stored.get(f["name"]) != _file_digest(f["content"])]
@@ -4187,12 +4585,16 @@ def _patch_workspace_files(
     return ("updated" if result.get("changed", True) else "unchanged"), version
 
 
-def _workspace_manifest(client: CloudClient, org: str, name: str) -> dict[str, Any] | None:
+def _workspace_manifest(
+    client: CloudClient, org: str, name: str
+) -> dict[str, Any] | None:
     """The named workspace's manifest, or None when there is no such workspace
     or the API is too old to serve one, in which case the caller sends the
     whole tree instead."""
     try:
-        page = client.get(f"/v2/orgs/{org}/workspaces?{urlencode({'name': name, 'limit': 1})}")
+        page = client.get(
+            f"/v2/orgs/{org}/workspaces?{urlencode({'name': name, 'limit': 1})}"
+        )
         found = next(
             (w for w in (page or {}).get("items", []) if w.get("name") == name),
             None,
@@ -4245,8 +4647,14 @@ def _ensure_workspace(
     """
     description = f"Shared project tree for {name}"
     manifest = _workspace_manifest(client, org, name)
-    if manifest is not None and manifest.get("description") == description and manifest.get("source_key") == source_key:
-        outcome, _version = _patch_workspace_files(client, org, manifest, files, dry_run)
+    if (
+        manifest is not None
+        and manifest.get("description") == description
+        and manifest.get("source_key") == source_key
+    ):
+        outcome, _version = _patch_workspace_files(
+            client, org, manifest, files, dry_run
+        )
         return manifest["id"], outcome
     existing = _workspace_by_name(client, org, name)
     body = _workspace_payload(
@@ -4262,7 +4670,9 @@ def _ensure_workspace(
     # Measured before the dry-run return as well, so a dry run reports it.
     encoded = check_bundle_size(body)
     if dry_run:
-        return (existing.id if existing else None), ("would update" if existing else "would create")
+        return (existing.id if existing else None), (
+            "would update" if existing else "would create"
+        )
     if existing:
         client.put_one(f"/orgs/{org}/workspaces/{existing.id}", Workspace, encoded)
         return existing.id, "updated"
@@ -4295,7 +4705,9 @@ def _sync_one(
     if workspace_id is not None:
         files: list[dict] = []
     else:
-        files = collect_files(project.directory.resolve(), project.include, project.exclude)
+        files = collect_files(
+            project.directory.resolve(), project.include, project.exclude
+        )
         files = [f for f in files if f["name"] != "trilogy.toml"]
     # Digest over what identifies *this* job. In workspace mode its files live
     # elsewhere, so the entrypoint stands in for them: two jobs sharing a
@@ -4312,7 +4724,9 @@ def _sync_one(
     match = by_key.get(project.source_key)
     found: Job | None = None
     if match is not None:
-        found = match.as_job(org) or client.get_one(f"/orgs/{org}/jobs/{quote(match.id, safe='')}", Job)
+        found = match.as_job(org) or client.get_one(
+            f"/orgs/{org}/jobs/{quote(match.id, safe='')}", Job
+        )
     action = "update" if found else "create"
     payload = _job_payload(
         name=project.name,
@@ -4348,9 +4762,15 @@ def _sync_one(
     # **Before** the content write, not after: the API resolves the entrypoint
     # against the job's *current* chain, so an unbound job has no file the
     # entrypoint could name.
-    if found is not None and workspace_id is not None and found.workspace_id != workspace_id:
+    if (
+        found is not None
+        and workspace_id is not None
+        and found.workspace_id != workspace_id
+    ):
         if not dry_run:
-            client.request("PATCH", f"/orgs/{org}/jobs/{found.id}", {"workspace_id": workspace_id})
+            client.request(
+                "PATCH", f"/orgs/{org}/jobs/{found.id}", {"workspace_id": workspace_id}
+            )
         print_info(f"    {'bound':>12}  {project.name} to its project workspace")
 
     if found is not None and _write_changes_nothing(payload, found):
@@ -4363,13 +4783,19 @@ def _sync_one(
     # between "this deployment cannot do that yet" and a sync that reports
     # `updated` every time while the name never moves.
     if job.name != project.name:
-        print_warning(f"    {'not renamed':>12}  {project.name}: the API kept {job.name!r}. It is running a build from before job names could be declared.")
+        print_warning(
+            f"    {'not renamed':>12}  {project.name}: the API kept {job.name!r}. "
+            "It is running a build from before job names could be declared."
+        )
 
     # Schedules belong to production only; a branch job is triggered by hand
     # or by CI. It also keeps the binding match unambiguous, since derived
     # names are identical across environments.
     if env_id is not None and project.settings.schedule:
-        print_info(f"    {'unscheduled':>12}  {project.name} (branch build; trigger it by hand)")
+        print_info(
+            f"    {'unscheduled':>12}  {project.name} "
+            "(branch build; trigger it by hand)"
+        )
     return {
         "name": project.name,
         "id": job.id,
@@ -4458,7 +4884,11 @@ def _reconcile_schedule(
         bound_ids, bound_names = set(s.job_ids), set(s.job_names)
         if bound_ids:
             return bool(bound_ids) and bound_ids <= owned_ids and bool(bound_ids & ids)
-        return bool(bound_names) and bound_names <= owned_names and bool(bound_names & names)
+        return (
+            bool(bound_names)
+            and bound_names <= owned_names
+            and bool(bound_names & names)
+        )
 
     mine = [s for s in schedules if is_mine(s)]
     if cron is None:
@@ -4478,7 +4908,9 @@ def _reconcile_schedule(
     if current:
         for schedule in stale:
             if removals.remove(schedule.id):
-                print_info(f"    {'unscheduled':>12}  a superseded schedule for {label}")
+                print_info(
+                    f"    {'unscheduled':>12}  a superseded schedule for {label}"
+                )
         return
     for schedule in mine:
         removals.remove(schedule.id)
@@ -4487,7 +4919,9 @@ def _reconcile_schedule(
     # after the first one alphabetically would be a worse lie than a generic
     # name. Alphabetical so the name is stable across syncs.
     first = min(names)
-    name = f"{first}-schedule" if len(jobs) == 1 else f"{first}-+{len(jobs) - 1}-schedule"
+    name = (
+        f"{first}-schedule" if len(jobs) == 1 else f"{first}-+{len(jobs) - 1}-schedule"
+    )
     client.post_one(
         f"/orgs/{org}/schedules",
         Schedule,
@@ -4559,7 +4993,9 @@ def env_label(branch: str | None) -> None:
 @click.argument("name")
 @click.option("--description", default=None)
 @click.option("--source-ref", default=None, help="Branch this tracks, for display.")
-@click.option("--source-location", default=None, help="Repository this tracks, for display.")
+@click.option(
+    "--source-location", default=None, help="Repository this tracks, for display."
+)
 @click.pass_context
 def env_create(
     ctx: click.Context,
@@ -4590,7 +5026,9 @@ def env_create(
 @click.argument("name")
 @click.option("--source-ref", default=None, help="Branch the fork tracks.")
 @click.pass_context
-def env_fork(ctx: click.Context, source: str, name: str, source_ref: str | None) -> None:
+def env_fork(
+    ctx: click.Context, source: str, name: str, source_ref: str | None
+) -> None:
     """Fork SOURCE's jobs into a new environment NAME.
 
     SOURCE is an environment id, or ``default`` for production, which has no
@@ -4620,11 +5058,14 @@ def env_fork(ctx: click.Context, source: str, name: str, source_ref: str | None)
 @click.option(
     "--keep-jobs",
     is_flag=True,
-    help="Delete only the environment record. Its jobs fall back into production and keep firing on their own schedules — say so deliberately.",
+    help="Delete only the environment record. Its jobs fall back into "
+    "production and keep firing on their own schedules — say so deliberately.",
 )
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.pass_context
-def env_delete(ctx: click.Context, name: str, with_jobs: bool, keep_jobs: bool, yes: bool) -> None:
+def env_delete(
+    ctx: click.Context, name: str, with_jobs: bool, keep_jobs: bool, yes: bool
+) -> None:
     """Delete an environment by name — the teardown for a merged branch.
 
     **An environment that holds jobs needs ``--with-jobs`` or ``--keep-jobs``.**
@@ -4639,7 +5080,9 @@ def env_delete(ctx: click.Context, name: str, with_jobs: bool, keep_jobs: bool, 
     """
     client, org = _org_client(ctx)
     if with_jobs and keep_jobs:
-        raise CloudError("--with-jobs and --keep-jobs ask for opposite things; pass one.")
+        raise CloudError(
+            "--with-jobs and --keep-jobs ask for opposite things; pass one."
+        )
     env = _find_environment(client, org, name)
 
     if env.job_count and not (with_jobs or keep_jobs):
@@ -4652,24 +5095,41 @@ def env_delete(ctx: click.Context, name: str, with_jobs: bool, keep_jobs: bool, 
         )
     if env.job_count and not yes:
         prompt = (
-            f"Delete {env.job_count} job(s) in {env.name!r}, with their run history and schedules?"
+            f"Delete {env.job_count} job(s) in {env.name!r}, with their run "
+            "history and schedules?"
             if with_jobs
-            else f"Move {env.job_count} job(s) out of {env.name!r} into production, schedules included?"
+            else f"Move {env.job_count} job(s) out of {env.name!r} into "
+            "production, schedules included?"
         )
         click.confirm(prompt, abort=True)
 
     # Read before the delete: afterwards they are ordinary production jobs,
     # name-identical to the ones they were branched from.
-    moved = [job for job in _job_summaries(client, org) if job.environment_id == env.id] if keep_jobs and env.job_count else []
+    moved = (
+        [job for job in _job_summaries(client, org) if job.environment_id == env.id]
+        if keep_jobs and env.job_count
+        else []
+    )
 
     query = "?cascade=jobs" if with_jobs else ""
     result = client.request("DELETE", f"/orgs/{org}/environments/{env.id}{query}") or {}
     deleted = result.get("jobs_deleted", 0)
-    print_success(f"Deleted environment {env.name!r}" + (f" and {deleted} job(s)" if with_jobs else f" ({env.job_count} job(s) left in production)"))
+    print_success(
+        f"Deleted environment {env.name!r}"
+        + (
+            f" and {deleted} job(s)"
+            if with_jobs
+            else f" ({env.job_count} job(s) left in production)"
+        )
+    )
     if moved:
         print_warning(
             f"{len(moved)} job(s) now run in production on their existing "
-            "schedules: " + ", ".join(f"{job.name} ({job.id})" for job in sorted(moved, key=lambda j: j.name)) + ". Remove them with `trilogy cloud jobs delete <id>`."
+            "schedules: "
+            + ", ".join(
+                f"{job.name} ({job.id})" for job in sorted(moved, key=lambda j: j.name)
+            )
+            + ". Remove them with `trilogy cloud jobs delete <id>`."
         )
 
 
