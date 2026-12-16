@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.587.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.588.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,7 +23,8 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
-failing query, nor does 180,000-240,000 since 0.3.587 (area 4c). The
+failing query since 0.3.588 (31210, 57199 and 72242 were wrong on main's
+nightly records), nor does 180,000-240,000 since 0.3.587 (area 4c). The
 oracle keeps an `avg` exact (0.3.586) and compares rows with each number
 within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
 sides, so no seed fails on harness rounding.
@@ -1305,6 +1306,11 @@ question of whether the inner select alone is right: run it bare.
   - Read main's nightly `joins` records, not only the handoff: at 0dd90cb
     they held 31210, 57199 and 72242 wrong (each fixed in 0.3.588), none of
     them listed here. A records job never fails on a wrong seed.
+  - Efficiency: `joins` 20114 takes a join more than main (accepted). Main
+    computed `min(t.w0) by t.city` in a `(t.city, r.v0)` group off a false
+    rowset-window FD; it is right there only because `t.city` fixes `t.w0`
+    and `min` is idempotent. Planning that case (an idempotent aggregate of a
+    column its `by` grain fixes, in any finer group) wins the join back.
 
 ### 5. ClickHouse (`Padding.lean`)
 

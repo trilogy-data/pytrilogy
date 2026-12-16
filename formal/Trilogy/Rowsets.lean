@@ -1332,6 +1332,19 @@ theorem window_over_select_aggregate_claims_no_partition :
     ¬ runningCounts.all fun a => runningCounts.all fun b => a.1 != b.1 || a.2 == b.2 := by
   decide
 
+/-- A window that orders no rows reads its whole partition: `min(c) over
+(partition by city)` is one value per city, and keeps the FD (20114). Rows are
+`(city, c)`. -/
+def partitionRows : List (Nat × Nat) := [(0, 3), (0, 5), (1, 2)]
+
+def partitionMin (k : Nat) : Nat :=
+  ((partitionRows.filter (·.1 == k)).map (·.2)).foldl min 100
+
+theorem unordered_window_is_partition_value :
+    let out := partitionRows.map fun r => (r.1, partitionMin r.1)
+    out.all fun a => out.all fun b => a.1 != b.1 || a.2 == b.2 := by
+  decide
+
 /-- A rowset's filtered key (`city ? c as v0`) is a component of its grain
 and carries none of its own; an empty grain reads as a constant, which it is
 not: Acer has a row per city. Read as one, rows joined to the rowset were not

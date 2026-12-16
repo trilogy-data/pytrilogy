@@ -3,14 +3,17 @@
 - `windows` 34305 (`Windows.shared_producer_widened_fans_out`): a filter
   looked `v0` up off the node computing it and widened that node in place
   to `tree_id`; FINAL read the same node as one row per `(city, species)`,
-  and every Acer tree of city A came back twice.
+  and every Acer tree of city A came back twice. 20332 without its HAVING:
+  the final lookup on `(city, tree_form)` read the widened node per tree.
 - `windows` 40037 (`Windows.stored_order_window_counts_ungated_rows`): a rank
   ordered by an aggregate a summary stores numbers the summary's rows, which
   no group gates; it ranked groups the WHERE rejected.
 - `joins` 31210 and 72242 (`Rowsets.window_over_select_aggregate_claims_no_partition`):
   a window over a select-grain aggregate is one value per the select's
   rows, never per its partition. `city -> v0` dropped `v0` off a dedup that
-  still grouped by it.
+  still grouped by it. The same claim put a `by t.city` count in the
+  `(t.city, r.v0)` group: 20114's shape, where main's `min` was right only as
+  `t.city` fixes its argument.
 - `joins` 57199 (`Rowsets.grainless_rowset_column_is_no_constant`): a
   filtered key of a rowset is a component of its grain and carries none of
   its own; read as a constant, the rows under a rank were not deduped to
@@ -32,7 +35,17 @@ LIMITED_WINDOW = (
     "with t as select city, tree_id, sum(height) as w0 where height > 2; "
 )
 
+RUNNING_WINDOW = (
+    "with r as select city, tree_form, sum count(tree_id) over city order by "
+    "sum(height) desc nulls first as v0; with t as select city, max(height) as w0; "
+)
+
 CASES = [
+    (
+        RUNNING_WINDOW + "select t.city, r.v0, t.w0, min(t.w0) as p0, "
+        "count(r.tree_form) by t.city as p1 union join r.city = t.city;",
+        [("A", 1, 5, 5, 1), ("A", 4, 5, 5, 1), ("B", 1, 7, 7, 2), ("B", 2, 7, 7, 2)],
+    ),
     (
         (
             "select tree_id, sum(height) by city, tree_form + count(tree_id) by "
@@ -46,6 +59,23 @@ CASES = [
             ("a4", None, 1, None),
             ("b1", 10, 0, 7),
             ("b2", 3, 0, 2),
+        ],
+    ),
+    (
+        (
+            "select tree_id, sum(height ? count_distinct(tag) by species < "
+            "count(tree_id) by city, species and city = 'A') as v0, sum(height) by "
+            "tree_form / (max(height) by city - 5) as v1, count(tree_id ? tree_form in (tree_form ? avg(height) by city "
+            "> 0 and tag = 'x')) as v2 where city in (city ? count_distinct(tag) "
+            "by tree_form < 5);"
+        ),
+        [
+            ("a1", None, None, 1),
+            ("a2", None, None, 1),
+            ("a3", None, None, 1),
+            ("a4", None, None, 1),
+            ("b1", None, 7.5, 1),
+            ("b2", None, 1, 1),
         ],
     ),
     (

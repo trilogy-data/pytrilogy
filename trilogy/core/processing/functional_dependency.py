@@ -6,11 +6,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from trilogy.core.enums import Derivation, Granularity, Purpose
+from trilogy.core.enums import Derivation, Granularity, Purpose, WindowType
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildDatasource,
+    BuildNavigationWindowItem,
     BuildRowsetItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
@@ -54,13 +55,25 @@ def _reads_select_grain_row(
     """An expression, or a rowset's window, over a bare aggregate: one value
     per its select's row. A rowset's `count(min(h)) over (partition by city
     ...)` is no value of `city` (72242); a plain select's window keeps the
-    row its partition claims."""
-    if concept.derivation == Derivation.WINDOW and concept.address not in selected:
+    row its partition claims, as does one that orders no rows (20114)."""
+    if concept.derivation == Derivation.WINDOW and (
+        concept.address not in selected or _partition_value(concept)
+    ):
         return False
     return concept.derivation in (
         Derivation.BASIC,
         Derivation.WINDOW,
     ) and reads_select_grain(concept)
+
+
+def _partition_value(concept: BuildConcept) -> bool:
+    """`min(c) over (partition by city)`: one value over the whole partition."""
+    lineage = concept.lineage
+    return (
+        isinstance(lineage, BuildNavigationWindowItem)
+        and not lineage.order_by
+        and lineage.type not in (WindowType.LAG, WindowType.LEAD)
+    )
 
 
 def _grainless_rowset_column(concept: BuildConcept) -> bool:

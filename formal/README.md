@@ -4427,7 +4427,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   `tree_id` (`_key_lookup`), widening that node in place: its dedup was
   gone, and FINAL, reading the same node as one row per `(city, species)`,
   fanned out. A producer whose outputs do not hold its grain is widened as
-  a copy (`_lookup_carrier`).
+  a copy (`_lookup_carrier`). `windows` 20332 renders the original's dedup
+  as one CTE more than main, whose final lookup fanned out the same way: it
+  was right only under a HAVING that kept one tree per `(city, tree_form)`.
 - **A rank ordered by a stored aggregate** (0.3.588,
   `Windows.stored_order_window_counts_ungated_rows`). `windows` 40037 on the
   summary model, reduced: `select city, species, sum(count(tree_id)) over ()
@@ -4450,7 +4452,13 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   on the rest: every row twice. A rowset's window over a select-grain
   aggregate is one value per the select's row (`_reads_select_grain_row`,
   the 213062 rule for expressions). A plain select's window keeps its row:
-  dropping it there cost 421 queries of `windows` 0-20,000 a join.
+  dropping it there cost 421 queries of `windows` 0-20,000 a join. So does
+  one that orders no rows: `min(c) over (partition by city)` is one value
+  per city (`Rowsets.unordered_window_is_partition_value`). `joins` 20114
+  takes a join more than main, which read a running window's partition FD
+  to compute `min(t.w0) by t.city` in the `(t.city, r.v0)` group: right
+  there only as `t.city` fixes `t.w0`; a `count` in its place is wrong on
+  main.
 - **A rowset's filtered key read as a constant** (0.3.588,
   `Rowsets.grainless_rowset_column_is_no_constant`). `joins` 57199: `with r
   as select species, tree_form, city ? avg(height) by * <= 10 as v0` leaves
