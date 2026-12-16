@@ -1610,5 +1610,9 @@ def _at_declared_identity(
         outputs &= read
     if not finer & sibling_rows or not outputs <= closure:
         return node
-    kept = [o for o in node.usable_outputs if o.address in closure]
+    kept = [
+        o
+        for o in node.usable_outputs
+        if o.address in closure or o.granularity == Granularity.SINGLE_ROW
+    ]
     return _forced_dedup(node, kept, environment, closure)

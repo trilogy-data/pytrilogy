@@ -570,7 +570,8 @@ def _held_off_joined_rows(gid: str, ctx: _InputPass) -> set[str]:
     if host is None or not _groups_joined_rows(gid, ctx):
         return set()
     shown = ctx.io.capability[gid] & ctx.mandatory_alias_addresses
-    return shown & ctx.io.capability[host]
+    fixed = joined_fd_closure(ctx.demand.environment, ctx.facts[gid].grain)
+    return shown & ctx.io.capability[host] & fixed
 
 
 def _never_padded(rowsets: set[str], environment: BuildEnvironment) -> bool:

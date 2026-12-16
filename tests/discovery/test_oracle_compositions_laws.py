@@ -46,7 +46,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     executor,
     group_values,
     lit,
-    normalize,
+    same_rows,
 )
 
 MEMBER_COLUMNS = ["species", "city", "tag", "tree_form", "tree_id"]
@@ -402,4 +402,4 @@ def test_composition_matches_raw_row_oracle(seed: int, model: str):
         if (reason := OPEN.get((seed, model))) is not None and reason not in str(e):
             pytest.fail(f"{query}\n{e}", pytrace=False)
         raise
-    assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
+    assert same_rows(rows, expected), f"{query}\n{sql}"

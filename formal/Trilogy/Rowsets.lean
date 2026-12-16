@@ -1260,5 +1260,52 @@ theorem species_off_value_pairs_every_tree :
     byValue.length = 4 ∧ byKey = [(1, 10), (2, 11)] := by
   decide
 
+/-- `sum(t.w) by r.s` where `r` pads every row (its WHERE kept none): each
+joined row reads `r.s` NULL, one group summing every `w`. Inside `r` its
+`s` fixes its key, so the group was keyed by the join key too; on the padded
+rows that key is `t`'s, and the NULL group split per key (236662). -/
+def sumBy (same : Joined → Joined → Bool) (xs : List Joined) (x : Joined) : Nat :=
+  ((xs.filter (same x)).map fun y => (tCol 1 y).getD 0).foldl (· + ·) 0
+
+def allPadded : List Joined := fullJoin 0 0 [] [[some 1, some 5], [some 2, some 2]]
+
+theorem padded_determinant_splits_null_group :
+    allPadded.map (sumBy (fun a b => rCol 1 a == rCol 1 b) allPadded) = [7, 7] ∧
+      allPadded.map
+          (sumBy (fun a b => rCol 1 a == rCol 1 b && joinKey 0 0 a == joinKey 0 0 b)
+            allPadded) = [5, 2] := by
+  decide
+
+/-- `sum(r.v) by t.g` beside `r`'s rows, `t` holding a `g` for only one of
+them: the group of the joined rows `t` pads is NULL, summing 1. Looked up on
+each joined row by `t.g`, NULL pairing NULL, every row reads its group's sum;
+paired onto `t`'s own rows by `t.g =` first, the NULL group meets no row of
+`t` and the padded row reads none (195572). -/
+def tagSums : List (Option Nat × Nat) := [(some 1, 4), (none, 1)]
+
+def tagJoined : List Joined := fullJoin 0 0 [[some 1, some 4], [some 2, some 1]] [[some 1, some 1]]
+
+def lookupJoined (x : Joined) : Option Nat :=
+  (tagSums.find? (·.1 == tCol 1 x)).map (·.2)
+
+def lookupOwnRows (x : Joined) : Option Nat :=
+  (tCol 1 x).bind fun g => (tagSums.find? (·.1 == some g)).map (·.2)
+
+theorem padded_group_pairs_onto_joined_rows :
+    tagJoined.map lookupJoined = [some 4, some 1] ∧
+      tagJoined.map lookupOwnRows = [some 4, none] := by
+  decide
+
+/-- A `by *` total is one value on every row, so any key determines it: a
+stream deduplicated to its identity keeps it beside the key. Kept only where
+the key's FD closure named it, the total was dropped and its column rendered
+nowhere (210839). -/
+def dedupOn (rows : List (Nat × Nat)) : List (Nat × Nat) :=
+  rows.foldl (fun acc r => if acc.any (·.1 == r.1) then acc else acc ++ [r]) []
+
+theorem total_rides_any_dedup :
+    dedupOn [(1, 2), (1, 2), (2, 2)] = [(1, 2), (2, 2)] := by
+  decide
+
 end Rowsets
 end Trilogy
