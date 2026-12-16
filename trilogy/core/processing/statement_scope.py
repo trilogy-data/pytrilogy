@@ -15,9 +15,10 @@ from trilogy.core.models.author import (
     SelectLineage,
     WhereClause,
 )
-from trilogy.core.models.build import BuildMultiSelectLineage, BuildSelectLineage
+from trilogy.core.models.build import BuildMultiSelectLineage
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildSelectLineage
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.partial_bridging import (
     decide_exclusion,

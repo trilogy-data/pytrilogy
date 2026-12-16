@@ -31,15 +31,17 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildHavingClause,
     BuildMultiSelectLineage,
-    BuildOrderBy,
     BuildOrderItem,
     BuildParenthetical,
-    BuildRowsetItem,
-    BuildSelectLineage,
     BuildSubselectComparison,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import (
+    BuildOrderBy,
+    BuildRowsetItem,
+    BuildSelectLineage,
+)
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute import QueryDatasource

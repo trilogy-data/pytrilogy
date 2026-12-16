@@ -9,12 +9,12 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConceptArgs,
     BuildFilterItem,
-    BuildRowsetItem,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.processing.condition_utility import (
     is_scalar_condition,

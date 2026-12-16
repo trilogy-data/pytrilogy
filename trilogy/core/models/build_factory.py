@@ -62,8 +62,6 @@ from trilogy.core.models.author import (
 )
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
-    BuildAlignClause,
-    BuildAlignItem,
     BuildBetween,
     BuildCaseElse,
     BuildCaseSimpleWhen,
@@ -71,8 +69,6 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDeriveClause,
-    BuildDeriveItem,
     BuildExpr,
     BuildFilterItem,
     BuildFunction,
@@ -81,16 +77,9 @@ from trilogy.core.models.build import (
     BuildMultiSelectLineage,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
-    BuildOrderBy,
     BuildOrderItem,
     BuildParenthetical,
-    BuildRollupSelectLineage,
-    BuildRowsetItem,
-    BuildRowsetLineage,
-    BuildSelectLineage,
     BuildSubselectComparison,
-    BuildSubselectItem,
-    BuildUnionSelectLineage,
     BuildWhereClause,
     generate_concept_name,
 )
@@ -103,6 +92,19 @@ from trilogy.core.models.build_constants import (
     requires_concept_nesting,
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment
+from trilogy.core.models.build_lineage import (
+    BuildAlignClause,
+    BuildAlignItem,
+    BuildDeriveClause,
+    BuildDeriveItem,
+    BuildOrderBy,
+    BuildRollupSelectLineage,
+    BuildRowsetItem,
+    BuildRowsetLineage,
+    BuildSelectLineage,
+    BuildSubselectItem,
+    BuildUnionSelectLineage,
+)
 from trilogy.core.models.core import (
     ArrayType,
     DataType,

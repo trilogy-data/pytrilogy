@@ -9,11 +9,10 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildGrain,
     BuildMultiSelectLineage,
-    BuildRowsetItem,
-    BuildSelectLineage,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSelectLineage
 from trilogy.core.models.build_rowsets import body_address, handle_content, rowset_of
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (

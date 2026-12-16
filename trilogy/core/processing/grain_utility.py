@@ -9,10 +9,10 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildFunction,
     BuildGrain,
-    BuildRowsetItem,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute import CTE, Join, QueryDatasource, SourceJoin, UnionCTE
 from trilogy.core.models.execute_sources import UnnestJoin

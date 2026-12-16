@@ -13,12 +13,11 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildFunction,
     BuildMultiSelectLineage,
-    BuildRowsetItem,
-    BuildSubselectItem,
     BuildWindowItem,
     rollup_reaggregate,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSubselectItem
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     DataType,

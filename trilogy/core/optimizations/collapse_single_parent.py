@@ -10,10 +10,10 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildConceptArgs,
-    BuildRowsetItem,
     BuildWindowItem,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule

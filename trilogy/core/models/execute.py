@@ -31,14 +31,16 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildFunction,
     BuildGrain,
-    BuildGroupingSets,
     BuildMultiSelectLineage,
-    BuildOrderBy,
-    BuildRowsetItem,
     LooseBuildConceptList,
     get_concept_row_arguments,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_lineage import (
+    BuildGroupingSets,
+    BuildOrderBy,
+    BuildRowsetItem,
+)
 from trilogy.core.models.datasource import Address, RawColumnExpr
 from trilogy.core.models.execute_filters import (
     _computed_over,

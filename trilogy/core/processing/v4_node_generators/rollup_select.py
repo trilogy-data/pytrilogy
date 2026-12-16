@@ -16,15 +16,13 @@ from trilogy.core.models.author import (
     FunctionCallWrapper,
     SelectLineage,
 )
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
+from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept, BuildGrain
+from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import (
     BuildGroupingSets,
     BuildRollupSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.v4_helper.history import V4History

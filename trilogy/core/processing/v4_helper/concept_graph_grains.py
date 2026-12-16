@@ -19,11 +19,11 @@ from trilogy.core.models.build import (
     BuildConceptArgs,
     BuildFilterItem,
     BuildFunction,
-    BuildRowsetItem,
     get_concept_arguments,
     is_grouping_identity,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,

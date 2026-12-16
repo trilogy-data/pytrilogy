@@ -9,11 +9,11 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildFunction,
     BuildGrain,
-    BuildOrderBy,
     CanonicalBuildConceptList,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute import QueryDatasource
 from trilogy.core.models.execute_sources import UnnestJoin

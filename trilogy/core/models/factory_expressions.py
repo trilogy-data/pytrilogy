@@ -37,7 +37,6 @@ from trilogy.core.models.author import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildAlignItem,
     BuildBetween,
     BuildCaseElse,
     BuildCaseWhen,
@@ -46,7 +45,6 @@ from trilogy.core.models.build import (
     BuildFunction,
     BuildOrderItem,
     BuildParamaterizedConceptReference,
-    BuildRowsetLineage,
     BuildWhereClause,
 )
 from trilogy.core.models.build_constants import (
@@ -57,6 +55,7 @@ from trilogy.core.models.build_constants import (
     requires_concept_nesting,
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment
+from trilogy.core.models.build_lineage import BuildAlignItem, BuildRowsetLineage
 from trilogy.core.models.core import ListWrapper, MapWrapper
 from trilogy.core.models.datasource import ColumnAssignment
 from trilogy.core.models.factory_pins import FactoryPins

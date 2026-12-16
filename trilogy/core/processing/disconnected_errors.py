@@ -9,14 +9,9 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    BuildRowsetItem,
-    BuildRowsetLineage,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildFilterItem, BuildWhereClause
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
 from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
 from trilogy.core.processing.disconnected_components import (
     _aggregate_grain_only_parents,

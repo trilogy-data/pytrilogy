@@ -18,12 +18,11 @@ from trilogy.core.models.author import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build import (
     BuildConcept,
     BuildMultiSelectLineage,
-    BuildRowsetLineage,
-    BuildSelectLineage,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build_lineage import BuildRowsetLineage, BuildSelectLineage
 from trilogy.core.models.build_scope import scope_tagged_joins
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for

@@ -11,8 +11,6 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConditional,
     BuildParenthetical,
-    BuildRowsetItem,
-    BuildRowsetLineage,
     BuildSubselectComparison,
     BuildWhereClause,
     get_concept_arguments,
@@ -20,6 +18,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
 from trilogy.core.models.build_rowsets import rowsets_read_by
 from trilogy.core.models.datasource import Address
 from trilogy.core.processing.disconnected_components import (

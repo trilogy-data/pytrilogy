@@ -12,8 +12,8 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildFilterItem,
     BuildFunction,
-    BuildRowsetItem,
 )
+from trilogy.core.models.build_lineage import BuildRowsetItem
 
 
 def rowset_of(concept: Concept | BuildConcept | None) -> str | None:

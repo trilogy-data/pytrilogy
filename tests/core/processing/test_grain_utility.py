@@ -435,7 +435,7 @@ def test_grain_satisfied_by_pregrain_rowset_aggregate_handle_covers_its_grain():
     from typing import cast
 
     from trilogy.core.models.author import SelectLineage
-    from trilogy.core.models.build import BuildRowsetItem, BuildRowsetLineage
+    from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
     from trilogy.core.processing.grain_utility import grain_satisfied_by_pregrain
 
     key = _concept("rs.k")

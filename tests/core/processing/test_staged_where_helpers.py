@@ -6,8 +6,8 @@ be relied on to keep it honest.
 """
 
 from trilogy import Environment, parse
-from trilogy.core.models.build import BuildSelectLineage
 from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build_lineage import BuildSelectLineage
 from trilogy.core.processing.v4_helper.staged_where import (
     hosting_stage_index,
     stage_computes_cross_row,

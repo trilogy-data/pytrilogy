@@ -13,12 +13,13 @@ from trilogy.core.enums import (
     JoinType,
     SourceType,
 )
-from trilogy.core.models.build import BoolExpr, get_grouped_aggregate_wrapper
+from trilogy.core.models.build import BoolExpr
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import (
     BuildEnvironment,
     SpanScope,
 )
+from trilogy.core.models.build_lineage import get_grouped_aggregate_wrapper
 from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_utility import is_scalar_condition

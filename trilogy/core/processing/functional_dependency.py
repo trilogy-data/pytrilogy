@@ -7,13 +7,10 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildRowsetItem,
-)
+from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.models.build_lineage import BuildRowsetItem
 
 
 def _fd_rows(
