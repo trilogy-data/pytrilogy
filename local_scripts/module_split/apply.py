@@ -316,7 +316,12 @@ def rewritten_import(
     pkg = mod.rsplit(".", 1)[0]
     reexp, public = import_sources(tree, path), public_names(tree)
     by: dict[str, list[str]] = defaultdict(list)
+    if any(a.name == "*" for a in n.names):
+        for m in dict.fromkeys([mod, *(f"{pkg}.{h}" for h in home.values())]):
+            by[m].append("*")
     for a in n.names:
+        if a.name == "*":
+            continue
         by[placed(a.name, mod, pkg, home, reexp, public)].append(
             a.name + (f" as {a.asname}" if a.asname else "")
         )
