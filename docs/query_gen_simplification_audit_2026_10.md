@@ -9769,7 +9769,30 @@ election, not the padded fallback.
      once. The open redesign is still seam 1.
 
      **Gate** (seams 189 to 194, on `9795c95`):
-GATE_PLACEHOLDER
+     - **Definitions:** every top-level definition of the four modules
+       (domain graph 26, build 107 then 72, `build_factory` 7, execute 60,
+       plan trace 86) is AST-identical in exactly one module (`verify.py`),
+       but the two classes split into layers. Their 145 methods
+       (`DomainGraph` 47, `Factory` 98) are AST-identical in exactly one
+       layer, and each class resolves every attribute as before
+       (`verify_class.py`). `Factory` is checked against the `type(self)`
+       commit.
+     - **Corpus** (204 statements): 0 moved.
+     - **Suite capture** (`sqlcap`, `-n 4`, both sides): 164 of 62,776
+       statements moved, and each is run-to-run variance. Under xdist,
+       `@cache`d compiles land on whichever test a worker ran first (the
+       dashboard and validation tests). The rest are random temp-table
+       names and server ports, and `UNION` arm order in
+       `test_input_narrowing`: base against base moves 51 of those
+       statements with the same hash seed.
+     - **Oracle A/B** against `9795c95`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000,
+       both models: 0 broken, 0 still bad, 0 SQL changed. Summary reads,
+       scans, joins and CTEs are identical.
+     - **Suite** (`-n 4`, the branch): 62,521 passed, 0 failed.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as `9795c95` (157 `ISC004`, 71 `EXE001`).
 
 ## Gate used
 
