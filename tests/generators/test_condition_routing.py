@@ -43,7 +43,7 @@ from trilogy.core.processing.node_generators.select_root_searches import (
     _condition_source_concepts,
 )
 from trilogy.core.processing.nodes import StrategyNode
-from trilogy.core.processing.nodes.merge_node import (
+from trilogy.core.processing.nodes.merge_node_sides import (
     _credit_folded,
     _planned_source_pairs,
     deduplicate_nodes,

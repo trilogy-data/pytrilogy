@@ -59,7 +59,7 @@ def _read_holders(
 ) -> StrategyNode:
     """A scan binding a holder span the group reads whole re-reads the
     holder's table: the plan reads the holder's built node there instead, so
-    the merge joining it joins the holder's rows (`merge_node.joined_scope`)."""
+    the merge joining it joins the holder's rows (`merge_node_joins.joined_scope`)."""
     if (
         isinstance(node, SelectNode)
         and node.datasource is not None

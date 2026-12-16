@@ -7,7 +7,7 @@ from trilogy.core.models.core import (
     NumericType,
     TraitDataType,
 )
-from trilogy.dialect.base import union_arm_cast_target
+from trilogy.dialect.base_concepts import union_arm_cast_target
 
 MODEL = r"""
 key k1 int;

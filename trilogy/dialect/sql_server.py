@@ -8,9 +8,9 @@ from trilogy.core.statements.execute import (
     ProcessedQuery,
     ProcessedQueryPersist,
 )
-from trilogy.dialect.base import (
-    BaseDialect,
-    TableColumn,
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn
+from trilogy.dialect.base_functions import (
     render_ln_log,
     render_true_divide,
     render_unsupported,

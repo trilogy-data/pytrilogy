@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 184 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 188 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -39,3 +39,33 @@ What it does not do, and you must:
   suite. A census plugin that rebinds a name in a list of modules needs the
   new modules added.
 - **Prose.** Comments and docs that say `module.name` need the new module.
+
+## One class
+
+A module that is mostly one class (`dialect/base.py`, `nodes/merge_node.py`)
+splits in two steps. `apply.py` first moves the top-level names beside the
+layer that will read them; `class_split.py` then moves the class's members
+into a linear chain of layer classes, each subclassing the one below, and the
+class subclasses the top one.
+
+```bash
+.venv/bin/python local_scripts/module_split/apply.py local_scripts/module_split/plans/dialect_base.py
+.venv/bin/python local_scripts/module_split/class_split.py local_scripts/module_split/plans/dialect_base_class.py
+# every method moved once; every subclass resolves every attribute as before
+.venv/bin/python local_scripts/module_split/verify_class.py HEAD trilogy.dialect.base:BaseDialect trilogy trilogy/dialect/base.py trilogy/dialect/base_{settings,catalog,expressions,concepts,membership,group_by,ctes,partitions}.py
+```
+
+- **The chain is ordered by the calls.** A layer calls only itself and the
+  layers below it, so mypy sees every method it calls. A recursion across two
+  layers (an expression renders a concept, a concept renders its
+  expressions) names the upper layer's entry points in `DECLARE`; the lower
+  layer gets their signatures under `if TYPE_CHECKING:`, so they exist for
+  mypy alone.
+- **The fields and `__init__` go in the bottom layer** when a lower layer
+  reads them: mypy reads an attribute's type from where it is declared.
+- **A layered class is not a pure move by AST alone.** The MRO grows, and
+  `__init_subclass__` runs for each layer. `verify_class.py` imports every
+  module of the package on both trees and checks that each subclass resolves
+  each attribute to an AST-identical function or an equal value.
+- **Patches on the class still work.** `patch.object(MergeNode, "x")` sets
+  the attribute on the class, ahead of its layers.

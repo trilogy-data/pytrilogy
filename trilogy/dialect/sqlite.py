@@ -15,19 +15,16 @@ from trilogy.core.casts import (
 from trilogy.core.enums import ComparisonOperator, FunctionType, NullSort
 from trilogy.core.like_patterns import to_glob
 from trilogy.core.models.core import DataType, NumericType, base_type
-from trilogy.dialect.base import (
-    INLINE_SAFE_PARAM_DATATYPES,
-    BaseDialect,
-    TableColumn,
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES, TableColumn
+from trilogy.dialect.base_functions import (
     guard_divisor,
     offset_keeps_date,
     render_present_extreme,
     render_true_divide,
     render_unsupported,
 )
-from trilogy.dialect.base import (
-    render_mod as base_render_mod,
-)
+from trilogy.dialect.base_functions import render_mod as base_render_mod
 from trilogy.dialect.common import (
     bool_from_text,
     cast_kind,

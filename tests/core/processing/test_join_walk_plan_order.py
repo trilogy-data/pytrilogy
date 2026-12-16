@@ -19,7 +19,7 @@ from trilogy.core.processing.join_sides import (
     _shape_terms,
     _stated_order,
 )
-from trilogy.core.processing.nodes.merge_node import _forced_seed
+from trilogy.core.processing.nodes.merge_node_joins import _forced_seed
 from trilogy.core.processing.v4_helper.join_plan_model import (
     JoinPlan,
     Pairing,

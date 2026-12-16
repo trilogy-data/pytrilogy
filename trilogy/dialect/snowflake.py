@@ -3,9 +3,9 @@ from typing import ClassVar
 
 from trilogy.core.enums import FunctionType, NullSort, UnnestMode
 from trilogy.core.models.core import CONCRETE_TYPES, DataType
-from trilogy.dialect.base import (
-    BaseDialect,
-    TableColumn,
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn
+from trilogy.dialect.base_functions import (
     is_array_arg,
     render_ln_log,
     render_present_extreme,
