@@ -910,12 +910,30 @@ def _consumer_outputs(
         keep = fact.primary | fact.grain
         demanded -= _sibling_providable(gid, succ, ctx) - keep
     outs |= demanded
+    # an aggregate of the joined rows the host reads back is not grouped by
+    # a host key its grain lacks: a join key is the coalesced key there,
+    # which splits a NULL group the padded rows share (208609)
+    unpairable = _coalesced_keys_off_grain(gid, succ, fact, ctx)
     for sibling in row_parents(group_graph, group_edges, succ):
         if sibling != gid:
-            outs |= ctx.facts[sibling].grain & cap_gid
+            outs |= (ctx.facts[sibling].grain & cap_gid) - unpairable
     # a dimension peel is read by its key: the reader pairs it with the
     # rows it decorates on that axis, whatever else it demands
     outs |= ctx.attrs[gid].anchor_keys & cap_gid
+
+
+def _coalesced_keys_off_grain(
+    gid: str, succ: str, fact: GroupFacts, ctx: _InputPass
+) -> set[str]:
+    if (
+        succ != ctx.joined_rows
+        or fact.derivation not in GROUPING_DERIVATIONS
+        or len(ctx.populations.get(gid, frozenset())) < 2
+    ):
+        return set()
+    environment = ctx.demand.environment
+    held = joined_fd_closure(environment, fact.grain)
+    return {a for r in environment.scoped_join_relations() if not r & held for a in r}
 
 
 def _sibling_providable(gid: str, succ: str, ctx: _InputPass) -> set[str]:
@@ -984,7 +1002,14 @@ def _group_reads(
             ins |= demand.source_grain.get(leaf, frozenset()) - fact.primary
     for concept_addr in computed - fact.primary:
         parent_addrs = lineage_parents.get(concept_addr, set())
-        if is_grouping and parent_addrs and parent_addrs <= fact.grain:
+        # a presence probe reads its member's own side, never the coalesced
+        # key a grain holds (`Rowsets.presence_probe_reads_own_side`)
+        if (
+            is_grouping
+            and parent_addrs
+            and parent_addrs <= fact.grain
+            and not is_presence_probe(concept_addr)
+        ):
             ins |= parent_addrs
         else:
             ins.add(concept_addr)

@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.585.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.586.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -22,10 +22,10 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 (two rowsets under a query-scoped join) to 240,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
-80,000 (each the harness or a wrapped select's). `joins` is not spent: it
-holds 12 failing queries of 360,000 in 0-180,000, all six harness-rounding
-seeds, and 23 of 120,000 in 180,000-240,000, six of them rounding (area 4c).
-Rounding only at the comparison would clear 12 joins seeds at once.
+80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
+failing query, and 180,000-240,000 holds 3 failing seeds (area 4c). The
+oracle keeps an `avg` exact and rounds only in `normalize` (0.3.586), so the
+harness-rounding seeds are gone from every family.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1035,18 +1035,16 @@ question of whether the inner select alone is right: run it bare.
 
 - 54171, 68226 and 74039 fail in the select they wrap (54171:
   a keyless join under `filters`); run each bare and file it under its family.
-- 29554 is the harness, not the planner: the oracle averages inner rows
-  already rounded by `aggregate("avg")` (`test_oracle_sweep_laws.py`), so an
-  `avg` over a rowset's `avg` column differs at the 6th decimal. Round only
-  at the comparison; that changes every family's cached records, so re-sweep.
-  `joins` 31648, 69527, 106522, 108648, 141842 and 149219 are this too: 6 of
-  the 9 joins seeds left wrong at 0.3.584.
+- The oracle's `avg` is an exact `Fraction` (0.3.586): a value drawn from
+  oracle rows into a query's text goes through `shown` (six decimals), or the
+  generated queries change. Check a change to the oracle's values by hashing
+  every family's query text over 100,000 seeds before and after.
 - `filters` 96629 is still wrong on main's nightly records beside the leads
   in area 4b; reduce it first.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
   suite, not the generator); the generator still writes none.
-- `nested` (`test_oracle_nested_laws.py`) left after 0.3.563: 38152 is the
-  29554 harness rounding; 8628 (summary) and 1210 are the wrapped selects'.
+- `nested` (`test_oracle_nested_laws.py`) left after 0.3.563: 8628 (summary)
+  and 1210 are the wrapped selects'.
 - Redefining a rowset in one script (`with s as ...` twice) re-plans the
   statements before it against the later definition: `select count(s.species)`
   then `with s as select r.city, ...` raises `Could not resolve connections`
@@ -1100,13 +1098,24 @@ question of whether the inner select alone is right: run it bare.
     75995, 141693, 147230, 153323, 156990, 160927, 161608 and 178299
     (`formal/README.md`), with 11,840 fewer joins and no seed broken or
     costlier. 0.3.585 fixed the raises 73345, 73510, 124972 and 160896
-    (`formal/README.md`). The six harness-rounding seeds (29554 above) are
-    what is left of 0-180,000.
-  - 180,000-240,000 on main (79e31e2): 27 failing queries of 120,000. Six
-    seeds are the 29554 harness rounding (187310, 191023, 191982, 211562,
-    216440, 232976). 0.3.585 fixed 238518 and 229886. Left: wrong 182774,
-    195572, 206983, 208609, 236662; raise 210839 (`renders no column` for a
-    rowset column under a `union` join).
+    (`formal/README.md`); 0.3.586's exact `avg` cleared the six rounding
+    seeds, the last of 0-180,000.
+  - 180,000-240,000: 0.3.585 fixed 238518 and 229886, 0.3.586 fixed 206983
+    and 182774 (a presence probe computed off a grain's coalesced key),
+    208609 (a window beside a WHERE read through another rowset) and the six
+    rounding seeds. Left, each failing on main too:
+    - 195572, reduced: `with r as select tree_form, sum(height) as v0,
+      count(tree_id) as v1; with t as select tree_form, tag, max(height) as
+      w0 where height > 2; select t.tag, r.v1, sum(r.v1) by t.tag as p0,
+      min(r.v0) by r.v1 as p1 subset join t.tree_form = r.tree_form` shows
+      `(NULL, 1, NULL, 2)` beside the right `(NULL, 1, 2, 2)`. With `p0`
+      alone FINAL is `r LEFT JOIN t FULL JOIN p0` on `t.tag` null-safe and
+      is right; with `p1` too the walk starts from `p0`, LEFT-joins `t`'s
+      own rows on `t.tag =` (no row of `t` holds the padded NULL tag), then
+      FULL-joins `r`. `p0` groups the joined rows: it pairs onto them (or
+      onto `r` joined to `t` first), never onto `t` alone.
+    - 236662 (wrong), 210839 (raise: `renders no column` for a rowset
+      column under a `union` join).
   - 238518 is fixed (0.3.585): a rowset's columns keep the FDs among its
     select's outputs (`functional_dependency._rowset_rows`). Where the `by`
     reduction (`_fd_minimal_lineage`, the domain graph) and

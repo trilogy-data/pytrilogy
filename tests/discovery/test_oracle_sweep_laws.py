@@ -11,6 +11,7 @@ matches by identity; GROUP BY never emits an empty group, a total included."""
 
 import random
 from collections import defaultdict
+from fractions import Fraction
 from functools import cache
 
 import pytest
@@ -100,7 +101,7 @@ def aggregate(agg: str, values: list):
         "sum": sum,
         "min": min,
         "max": max,
-        "avg": lambda xs: round(sum(xs) / len(xs), 6),
+        "avg": lambda xs: sum(Fraction(x) for x in xs) / len(xs),
         "bool_or": any,
         "bool_and": all,
     }[agg](present)
@@ -302,6 +303,9 @@ def shape(seed: int) -> tuple[str, list[tuple]]:
 
 
 def normalize(rows) -> list[tuple]:
+    """Rounded here and only here: the oracle keeps exact values (an `avg` is
+    a `Fraction`), so an aggregate over them is not one of rounded inputs."""
+
     def fix(v):
         if isinstance(v, bool) or v is None or isinstance(v, str):
             return v
