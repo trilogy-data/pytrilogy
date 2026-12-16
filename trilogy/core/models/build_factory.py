@@ -1879,7 +1879,7 @@ class Factory:
         )
 
         materialized: dict[str, BuildConcept] = {}
-        factory = Factory(
+        factory = type(self)(
             grain=base.grain,
             environment=self.environment,
             local_concepts=materialized,
@@ -1914,7 +1914,7 @@ class Factory:
             if k in where_scope_twins:
                 continue
             materialized[k] = factory.build(v)
-        where_factory = Factory(
+        where_factory = type(self)(
             grain=Grain(),
             # Bare aggregates in WHERE co-grain to the SELECT grain (like HAVING)
             # instead of resolving to a global scalar; plain row predicates still
@@ -2111,7 +2111,7 @@ class Factory:
             # carries the grouping spec its aggregates and flags resolve under
             for built in all_input:
                 local_build_cache.setdefault(built.address, built)
-        factory = Factory(
+        factory = type(self)(
             grain=base.grain,
             environment=self.environment,
             local_concepts=local_build_cache,
@@ -2121,7 +2121,7 @@ class Factory:
             multi_select_build_cache=self.multi_select_build_cache,
             scoped_joins=env_scoped_joins,
         )
-        where_factory = Factory(
+        where_factory = type(self)(
             environment=self.environment,
             pseudonym_map=self.pseudonym_map,
             grain_build_cache=self.grain_build_cache,
@@ -2490,7 +2490,7 @@ class Factory:
             if cached_ds is not None:
                 return cached_ds
         local_cache = self._datasource_local_scope(base.grain)
-        factory = Factory(
+        factory = type(self)(
             grain=base.grain,
             environment=self.environment,
             local_concepts=local_cache,
