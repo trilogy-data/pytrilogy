@@ -145,9 +145,7 @@ def build(plan_path: str, dry: bool) -> None:
         if isinstance(st, ast.ClassDef) and st.name == plan["CLASS"]
     )
     parts, _ = class_parts(cls, lines)
-    methods = {
-        st.name: st for st in cls.body if isinstance(st, ast.FunctionDef)
-    }
+    methods = {st.name: st for st in cls.body if isinstance(st, ast.FunctionDef)}
     named: dict[str, str] = {}
     for _stem, layer, _doc, members in plan["LAYERS"]:
         for m in members:
@@ -161,12 +159,12 @@ def build(plan_path: str, dry: bool) -> None:
     below, below_stem = bases, None
     for stem, layer, doc, _members in plan["LAYERS"]:
         texts = [
-            "\n".join(lines[a - 1 : b]) for key, a, b in parts if named.get(key) == layer
+            "\n".join(lines[a - 1 : b])
+            for key, a, b in parts
+            if named.get(key) == layer
         ]
         decl = [signature(methods[m], lines) for m in declare.get(layer, [])]
-        sibling = (
-            f"from {pkg}.{below_stem} import {below}" if below_stem else ""
-        )
+        sibling = f"from {pkg}.{below_stem} import {below}" if below_stem else ""
         target = path.parent / f"{stem}.py"
         files[target] = layer_module(
             target,

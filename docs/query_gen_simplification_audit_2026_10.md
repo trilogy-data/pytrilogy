@@ -9618,6 +9618,24 @@ election, not the padded fallback.
        by file name.
      - Seam 1, the one open redesign.
 
+     **Gate** (seams 185 to 188, on `39a6572`):
+     - **Definitions:** every top-level definition other than the two classes
+       (126) is AST-identical in exactly one module (`verify.py`). Every
+       method of the two classes (162) is AST-identical in exactly one
+       layer, and the 14 classes below them (13 dialects and `MergeNode`)
+       resolve every attribute as before (`verify_class.py`).
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `39a6572`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 36,000 queries a side: 0 wrong, 0 broken, 0 SQL
+       changed. Summary reads, scans, joins and CTEs are identical.
+     - **Suite** (`-n 4`, the branch): 62,522 passed. The 17 failures are
+       the credential-bound BigQuery, Snowflake and GCS tests recorded on
+       both sides before.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as `39a6572` (pre-existing `EXE001` and `ISC004`).
+
 
 ## Gate used
 
