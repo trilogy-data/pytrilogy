@@ -24,9 +24,7 @@ LAYERS = [
             "_null_free_set",
             "_raw_select_grain",
             "_presence_probe_member",
-            "_rowset_factory",
             "_build_grain",
-            "_build_grain_where",
             "_normalize_grain_components",
             "_datasource_local_scope",
         ],
@@ -85,7 +83,6 @@ LAYERS = [
     ),
 ]
 DECLARE = {
-    "FactoryPins": ["build", "_build_concept"],
-    "FactoryExpressions": [],
+    "FactoryPins": ["build", "_build_concept", "_build_grain_where"],
     "FactoryEnvironment": ["_env_run_unit"],
 }
