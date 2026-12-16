@@ -6629,3 +6629,127 @@ class TestJobsLabel:
         assert result.exit_code != 0
         assert "the most is 16" in result.output
         assert self._patches(logged_in) == {}
+
+
+class TestSyncLabels:
+    """`labels` in `[cloud]` or a `[[cloud.job]]` entry sets a synced job's
+    labels. Labels are identity, so they move by PATCH after the content write,
+    and only when declared: a sync leaves alone labels added by hand."""
+
+    shape = TestSyncSchedulesDeclaredJobsTogether()
+
+    TOML = """
+[cloud]
+labels = ["adhoc"]
+
+[[cloud.job]]
+key = "refresh"
+name = "space-refresh"
+entrypoint = "refresh.preql"
+operation = "refresh"
+
+[[cloud.job]]
+key = "publish"
+name = "space-publish"
+entrypoint = "publish.preql"
+operation = "run"
+labels = []
+"""
+
+    def _label_patches(self, api) -> dict[str, list]:
+        prefix = f"/orgs/{api.org}/jobs/"
+        return {
+            c.path[len(prefix) :]: c.body["labels"]
+            for c in api.calls
+            if c.method == "PATCH"
+            and c.path.startswith(prefix)
+            and isinstance(c.body, dict)
+            and "labels" in c.body
+        }
+
+    def _existing_jobs(self, api, root: Path, labels: dict[str, list | None]) -> None:
+        source_key = cloud_mod.resolve_origin((root / "data").resolve()).source_key()
+        api.set(
+            "GET",
+            f"/orgs/{api.org}/jobs",
+            [
+                {
+                    **_job_payload(f"job-{key}", f"space-{key}"),
+                    "source_key": f"{source_key}::{key}",
+                    "workspace_id": "ws-1",
+                    "labels": held,
+                }
+                for key, held in labels.items()
+            ],
+        )
+
+    def test_new_jobs_take_the_declared_labels(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path, self.TOML)
+        self.shape._seed(logged_in)
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        # The entry's `labels = []` replaces the block's, so only the refresh
+        # is labelled; the publish declares none and holds none.
+        assert self._label_patches(logged_in) == {"job-refresh": ["adhoc"]}
+        assert "labelled" in result.output
+
+    def test_an_existing_job_is_relabelled_only_when_it_differs(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        root = self.shape._repo(tmp_path, self.TOML)
+        self.shape._seed(logged_in)
+        self._existing_jobs(logged_in, root, {"refresh": ["adhoc"], "publish": ["old"]})
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert self._label_patches(logged_in) == {"job-publish": []}
+
+    def test_undeclared_labels_are_left_alone(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(
+            tmp_path,
+            self.TOML.replace('labels = ["adhoc"]', "").replace("labels = []", ""),
+        )
+        self.shape._seed(logged_in)
+        self._existing_jobs(logged_in, root, {"refresh": ["keep"], "publish": None})
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        assert self._label_patches(logged_in) == {}
+
+    def test_a_dry_run_says_what_it_would_label(self, logged_in, run_cloud, tmp_path):
+        root = self.shape._repo(tmp_path, self.TOML)
+        self.shape._seed(logged_in)
+        self._existing_jobs(logged_in, root, {"refresh": None, "publish": None})
+        result = run_cloud("sync", str(root), "--dry-run")
+        assert result.exit_code == 0, result.output
+        assert (
+            "would label" in result.output and "space-refresh: adhoc" in result.output
+        )
+        assert "space-publish: (none)" not in result.output
+        assert self._label_patches(logged_in) == {}
+
+    @pytest.mark.parametrize(
+        "value, message",
+        [
+            ('"adhoc"', "must be a list of labels"),
+            ('["Bad Label"]', "lowercase letters"),
+            ("[" + ", ".join(f'"l{i:02d}"' for i in range(17)) + "]", "at most 16"),
+        ],
+    )
+    def test_a_bad_label_list_is_refused(
+        self, logged_in, run_cloud, tmp_path, value, message
+    ):
+        root = self.shape._repo(
+            tmp_path, self.TOML.replace('labels = ["adhoc"]', f"labels = {value}")
+        )
+        self.shape._seed(logged_in)
+        result = run_cloud("sync", str(root))
+        assert result.exit_code != 0
+        assert message in result.output
+        assert not logged_in.requests_for("POST", f"/orgs/{logged_in.org}/jobs")
+
+    def test_labels_alone_do_not_make_a_directory_deployable(self):
+        settings = cloud_mod.DeploySettings.from_table(
+            {"labels": ["adhoc"]}, Path("trilogy.toml")
+        )
+        assert settings.labels == ("adhoc",)
+        assert not settings.declared
+        assert "labels" in DEPLOY_KEYS and "labels" not in JOB_DECLARING_KEYS

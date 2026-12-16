@@ -381,6 +381,38 @@ def _secret_env_setting(
     return tuple(value)
 
 
+# Mirrors the API's `job_limits::validate_labels`, checked before any job is
+# touched so a bad label cannot leave half the targets relabelled.
+_LABEL_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*")
+MAX_LABELS = 16
+MAX_LABEL_LEN = 40
+
+
+def _check_labels(labels: Iterable[str]) -> None:
+    for label in labels:
+        if len(label) > MAX_LABEL_LEN or not _LABEL_RE.fullmatch(label):
+            raise CloudError(
+                f"Label {label!r} must be 1-{MAX_LABEL_LEN} lowercase letters, "
+                "digits, '-', '_', '.' or ':', starting with a letter or digit."
+            )
+
+
+def _labels_setting(table: Mapping[str, Any], source: Path) -> tuple[str, ...] | None:
+    value = table.get("labels")
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(e, str) for e in value):
+        raise _setting_error(source, "labels", "must be a list of labels")
+    labels = sorted(set(value))
+    if len(labels) > MAX_LABELS:
+        raise _setting_error(source, "labels", f"must hold at most {MAX_LABELS}")
+    try:
+        _check_labels(labels)
+    except CloudError as exc:
+        raise _setting_error(source, "labels", str(exc)) from exc
+    return tuple(labels)
+
+
 def _glob_setting(
     table: Mapping[str, Any], source: Path, key: str
 ) -> tuple[str, ...] | None:
@@ -461,6 +493,13 @@ class DeploySettings:
     priority: int | None = None
     deadline_seconds: int | None = None
 
+    #: The job's labels; what each does is the org's label policy (by default
+    #: `adhoc` deletes a job idle for a day). Identity, not content: set with
+    #: a `PATCH` after the content write, and only when declared, so a sync
+    #: leaves alone labels added by hand. `[]` clears them. An entry's list
+    #: replaces the block's rather than adding to it.
+    labels: tuple[str, ...] | None = None
+
     def merged_over(self, defaults: DeploySettings) -> DeploySettings:
         """This entry's settings with *defaults* filling every unset field.
 
@@ -471,6 +510,8 @@ class DeploySettings:
         merged = {name: value or fallback[name] for name, value in vars(self).items()}
         merged["name"] = self.name
         merged["key"] = self.key
+        # `labels = []` on an entry clears what the block declares.
+        merged["labels"] = self.labels if self.labels is not None else defaults.labels
         return DeploySettings(**merged)
 
     @classmethod
@@ -503,6 +544,7 @@ class DeploySettings:
             vm_class=_choice_setting(table, source, "vm_class", ALLOWED_VM_CLASSES),
             priority=priority,
             deadline_seconds=_positive_int_setting(table, source, "deadline_seconds"),
+            labels=_labels_setting(table, source),
         )
 
     def declared_fields(self) -> dict[str, Any]:
@@ -560,7 +602,7 @@ DEPLOY_KEYS: tuple[str, ...] = tuple(f.name for f in dataclass_fields(DeploySett
 #: Keys that say *which* job this is, or which files it gets, rather than how
 #: it runs. None of them reaches the job payload, and none of them makes a
 #: directory deployable on its own.
-_NON_DECLARING_KEYS = ("name", "key", "include", "exclude", "workspace")
+_NON_DECLARING_KEYS = ("name", "key", "include", "exclude", "workspace", "labels")
 
 #: The subset that makes a directory a job. Split out so the "nothing
 #: deployable" error lists what would actually have helped: a toml declaring
@@ -2750,22 +2792,6 @@ def _delete_emptied_schedules(
             )
 
 
-# Mirrors the API's `job_limits::validate_labels`, checked before any job is
-# touched so a bad label cannot leave half the targets relabelled.
-_LABEL_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*")
-MAX_LABELS = 16
-MAX_LABEL_LEN = 40
-
-
-def _check_labels(labels: Iterable[str]) -> None:
-    for label in labels:
-        if len(label) > MAX_LABEL_LEN or not _LABEL_RE.fullmatch(label):
-            raise CloudError(
-                f"Label {label!r} must be 1-{MAX_LABEL_LEN} lowercase letters, "
-                "digits, '-', '_', '.' or ':', starting with a letter or digit."
-            )
-
-
 def _relabelled(
     current: Sequence[str] | None, add: Iterable[str], remove: Iterable[str]
 ) -> list[str]:
@@ -4874,7 +4900,15 @@ def _sync_one(
     # let one pass cleanly and then fail the real sync.
     encoded = check_bundle_size(payload)
 
+    wanted_labels = project.settings.labels
     if dry_run:
+        if wanted_labels is not None and (
+            found is None or sorted(found.labels or ()) != list(wanted_labels)
+        ):
+            print_info(
+                f"    {'would label':>12}  {project.name}: "
+                f"{', '.join(wanted_labels) or '(none)'}"
+            )
         return {
             "name": project.name,
             "source_key": project.source_key,
@@ -4903,6 +4937,20 @@ def _sync_one(
         job, outcome = found, "unchanged"
     else:
         job, outcome = _upsert_job(client, org, encoded, found)
+
+    # Labels are identity, so they are not in the content write and an
+    # undeclared list leaves the job's own alone. Compared against what the
+    # job held before this sync: a content PUT does not move them.
+    held = found.labels if found is not None else job.labels
+    if wanted_labels is not None and sorted(held or ()) != list(wanted_labels):
+        # By the id written to, like the workspace rebind above.
+        target = found.id if found is not None else job.id
+        client.patch(f"/orgs/{org}/jobs/{target}", {"labels": list(wanted_labels)})
+        job = job.model_copy(update={"labels": list(wanted_labels) or None})
+        print_info(
+            f"    {'labelled':>12}  {project.name}: "
+            f"{', '.join(wanted_labels) or '(none)'}"
+        )
 
     # The server is authoritative on the name, and an API older than renameable
     # jobs answers with the one it already had. Saying so is the difference
