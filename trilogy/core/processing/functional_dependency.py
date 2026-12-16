@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from trilogy.core.enums import Derivation, Purpose
+from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -29,7 +29,9 @@ def _fd_rows(
     grain, which would read as constants (`Binding.grainless_determines_nothing`)."""
     selected = _select_copies(environment)
     for concept in environment.concepts.values():
-        if concept.derivation != Derivation.BASIC or not reads_select_grain(concept):
+        if _grainless_rowset_column(concept):
+            continue
+        if not _reads_select_grain_row(concept, selected):
             yield _row(concept, _concept_grain(concept))
         elif concept.address in selected:
             # an expression over a bare aggregate is one per its select's
@@ -44,6 +46,32 @@ def _fd_rows(
         for concept in datasource.output_concepts:
             components = _grain_of(concept)
             yield _row(concept, determinants if components == grain else components)
+
+
+def _reads_select_grain_row(
+    concept: BuildConcept, selected: dict[str, BuildConcept]
+) -> bool:
+    """An expression, or a rowset's window, over a bare aggregate: one value
+    per its select's row. A rowset's `count(min(h)) over (partition by city
+    ...)` is no value of `city` (72242); a plain select's window keeps the
+    row its partition claims."""
+    if concept.derivation == Derivation.WINDOW and concept.address not in selected:
+        return False
+    return concept.derivation in (
+        Derivation.BASIC,
+        Derivation.WINDOW,
+    ) and reads_select_grain(concept)
+
+
+def _grainless_rowset_column(concept: BuildConcept) -> bool:
+    """A rowset column left without a grain because it is a component of its
+    rowset's own (a filtered key, `city ? c as v0`): it varies per row, so it
+    claims nothing, where an empty grain reads as a constant (57199)."""
+    return (
+        concept.derivation == Derivation.ROWSET
+        and not concept.grain.components
+        and concept.granularity != Granularity.SINGLE_ROW
+    )
 
 
 def _select_copies(environment: BuildEnvironment) -> dict[str, BuildConcept]:

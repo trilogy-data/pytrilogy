@@ -72,6 +72,7 @@ from .placement_relation_hosts import (
     _never_padded_side,
     _relation_hosts,
     _relation_side_keys,
+    _reads_stored_aggregate,
     _window_over_rows,
     buckets_derivation,
 )
@@ -442,7 +443,7 @@ def _hosts_reading_unfiltered_rows(
                 buckets[gid].derivation in _EMITS_GROUP_BY
                 or _derives_atom_input(buckets[gid], row_inputs)
             )
-            or windows
+            or (windows or _reads_stored_aggregate(gid, scope))
             and _window_over_rows(gid, scope)
         )
     ]

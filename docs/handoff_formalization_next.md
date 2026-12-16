@@ -406,8 +406,10 @@ or fix their planning beyond keeping existing tests green.
   (`tests/engine/_clickhouse_cases.py`).
 - `tests/scripts/test_cli_consistency.py::test_ingest_output_passes_integration`
   validates TPC-DS against the `std` types; tightening one breaks there.
-- `test_volatile_operand_drawn_once[SQLITE]` is unseeded and can fail on a
-  rare draw (a 17-digit float text); a `Writings.lean` lead.
+- `test_volatile_operand_drawn_once` draws `random(1000000) / 7.0 * 10.0 **
+  (random(40) - 20)`, which renders `power(r / 7.0 * 10.0, e)`: `**` parses
+  at `*`'s precedence, left-associative (`2 * 3 ** 2` is 36, `2 ** 3 ** 2`
+  is 64). Decide the precedence for the language before changing it.
 - The Lean job restores `formal/.lake`, so it rebuilds only what a PR touched.
 
 ## Leads
@@ -584,16 +586,14 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   then 'b' else 'o' end as fc, row_number fc as v0 where min(height) by city
   > count(tree_id) by tree_form`, expected `('o', 1)`: the window's merge
   joins the condition aggregate by `city` onto a basic at `species` grain
-  holding no `city`, though the elected tree-rows bridge holds it); wrong
-  rows 34305 and, on the summary only, 40037.
+  holding no `city`, though the elected tree-rows bridge holds it). 0.3.588
+  fixed the wrong rows 34305 and 40037 (`formal/README.md`).
 
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
   `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
   groups too filtered another shape twice.
-- 40037 on the summary: a re-sum fans out beside a window or a `by`
-  denominator.
 - Two parents of one group with no pairing render as a cross join; the
   keyless-join guard does not fire (59727 before its fix).
 - Efficiency: a summary no longer answers `agg(x ? k in <set>)` (301 of
@@ -1302,6 +1302,9 @@ question of whether the inner select alone is right: run it bare.
     (per-side dedupe), not once per joined row; the oracle follows it
     (`agg_value` over `side_rows`).
   - `nested` past 40,000 is unswept.
+  - Read main's nightly `joins` records, not only the handoff: at 0dd90cb
+    they held 31210, 57199 and 72242 wrong (each fixed in 0.3.588), none of
+    them listed here. A records job never fails on a wrong seed.
 
 ### 5. ClickHouse (`Padding.lean`)
 

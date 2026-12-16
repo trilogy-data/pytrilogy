@@ -112,14 +112,32 @@ def _significant(text: str) -> int:
 
 
 def _shortest(dialect: Dialects, text: str | None) -> bool:
-    """`repr`'s text; SQLite's printf is exact to 15 digits only, so past 15
-    it is held to `repr`'s layout and 16 or 17 digits."""
+    """`repr`'s text; SQLite's printf is exact to 15 digits only, so a text
+    past 15 is held to `repr`'s layout and 16 or 17 digits. The text's own
+    digits say which: its last digit can land on a neighbour whose `repr` is
+    short (`0.10000000000000001` reads back as `0.1`), one draw all the same."""
     if text is None:
         return False
     expected = float_to_text(float(text))
-    if dialect != Dialects.SQLITE or _significant(expected) <= 15:
+    if dialect != Dialects.SQLITE or _significant(text) <= 15:
         return text == expected
     return _significant(text) <= 17 and ("e" in text) == ("e" in expected)
+
+
+@pytest.mark.parametrize(
+    "text, shortest",
+    [
+        ("0.10000000000000001", True),
+        ("0.30000000000000004", True),
+        ("1.2345678901234567e-07", True),
+        ("0.1000000000000000000", False),
+        ("0.100000000000000", False),
+        ("1.2345678901234567", True),
+        ("0.00000012345678901234567", False),
+    ],
+)
+def test_sqlite_text_past_fifteen_digits(text: str, shortest: bool) -> None:
+    assert _shortest(Dialects.SQLITE, text) is shortest
 
 
 @pytest.mark.parametrize("dialect", [Dialects.DUCK_DB, Dialects.SQLITE, *CHDB])

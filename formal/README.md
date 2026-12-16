@@ -4417,6 +4417,53 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   boundary read as wrong rows (1/128 rounds to 0.007812, the double one ulp
   above to 0.007813). Rows now compare as bags with each number within
   1e-9 of its partner (`same_rows`); `normalize` still prints them.
+- **A shared producer widened in place** (0.3.588,
+  `Windows.shared_producer_widened_fans_out`). `windows` 34305, reduced:
+  `select tree_id, sum(height) by city, tree_form + count(tree_id) by
+  species as v0, count(tree_id ? city in (city ? city = 'A')) as v1,
+  sum(height ? tree_id in (tree_id ? height < 8)) as v2` showed a1 and a2
+  twice. The node computing `v0` reads the tree rows and renders deduped
+  to its outputs `(city, species, v0)`. A filter looked `v0` up off it on
+  `tree_id` (`_key_lookup`), widening that node in place: its dedup was
+  gone, and FINAL, reading the same node as one row per `(city, species)`,
+  fanned out. A producer whose outputs do not hold its grain is widened as
+  a copy (`_lookup_carrier`).
+- **A rank ordered by a stored aggregate** (0.3.588,
+  `Windows.stored_order_window_counts_ungated_rows`). `windows` 40037 on the
+  summary model, reduced: `select city, species, sum(count(tree_id)) over ()
+  as v1, dense_rank() over (order by max(height) desc nulls last) as v2
+  where count(tree_id) by * != 6 or species = 'Tilia'` ranked Tilia 4th of
+  every group, not 1st of the one kept. A window ordered by an aggregate
+  numbers groups the aggregate's placement gates (187656), but where a scan
+  stores the aggregate (`_stored`) no group computes it, so the window reads
+  the scan's ungated rows: it hosts the gate itself, one reading a set
+  included (`_reads_stored_aggregate`; 240967 keeps sets off other windows).
+  A group at the window's grain excuses it only when the window reads
+  through that group.
+- **A rowset's window claimed its partition** (0.3.588,
+  `Rowsets.window_over_select_aggregate_claims_no_partition`). `joins` 72242
+  and 31210 (wrong on main's nightly records; neither was listed): `with r
+  as select city, height > 2 as big, count(min(height)) over (partition by
+  city order by sum(height) asc nulls first) as v0` claims `city -> v0`, but
+  `r` has a row per `(city, big)` and `v0` is 0 and 1 in city A. A dedup
+  grouped by `v0` and dropped it as determined, and FINAL paired the copies
+  on the rest: every row twice. A rowset's window over a select-grain
+  aggregate is one value per the select's row (`_reads_select_grain_row`,
+  the 213062 rule for expressions). A plain select's window keeps its row:
+  dropping it there cost 421 queries of `windows` 0-20,000 a join.
+- **A rowset's filtered key read as a constant** (0.3.588,
+  `Rowsets.grainless_rowset_column_is_no_constant`). `joins` 57199: `with r
+  as select species, tree_form, city ? avg(height) by * <= 10 as v0` leaves
+  `r.v0` without a grain (it is a component of `r`'s, the q05 rule), and the
+  FD closure reads an empty grain as a constant. Rows joined to `r` were not
+  deduped to the select's grain under a rank, which counted each Acer tree
+  once per city. A multi-row rowset column with no grain claims nothing
+  (`_grainless_rowset_column`).
+- **Harness: a SQLite float text past 15 digits** (0.3.588).
+  `test_volatile_operand_drawn_once[SQLITE]` held a text to `repr` when the
+  double it reads back as has a short one; SQLite's last digit can land on
+  such a neighbour (`0.10000000000000001`), one draw all the same. The text's
+  own digits now pick the check (`test_sqlite_text_past_fifteen_digits`).
 
 ## Limits
 
