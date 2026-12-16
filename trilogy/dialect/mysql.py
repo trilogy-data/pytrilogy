@@ -17,12 +17,9 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.core import DataType, NumericType
 from trilogy.core.statements.execute import CreateTableInfo
-from trilogy.dialect.base import (
-    BaseDialect,
-    TableColumn,
-    render_present_extreme,
-    render_unsupported,
-)
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn
+from trilogy.dialect.base_functions import render_present_extreme, render_unsupported
 from trilogy.dialect.common import (
     CONCAT_COALESCE_UPPER,
     bool_from_text,

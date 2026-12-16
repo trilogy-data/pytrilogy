@@ -85,7 +85,7 @@ Extent routing is now a decision, taken once, before any node is built.
    seam 88 of the audit). Domains sharing a span (`{tail_num}` and
    `{model_code, tail_num}`) each hold it, so a group reading either reads
    it (seam 86). Within a reader, only a merge joining the holder's rows
-   pads: a side reading the stamp (`merge_node.joined_scope`, seam 89).
+   pads: a side reading the stamp (`merge_node_joins.joined_scope`, seam 89).
    A ROOT that would re-scan the holder's table reads the holder's built
    node instead (seam 94): source search swaps the node in for a scan
    binding a span the group reads whole, where the node holds the same

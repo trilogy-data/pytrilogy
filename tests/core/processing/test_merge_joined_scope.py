@@ -6,7 +6,11 @@ from tests.helpers.models import CUSTOMER_ACTIVITY, CUSTOMERS_DERIVED
 from tests.helpers.planning import Spy
 from tests.helpers.rows import customer_twins, executor_for, sorted_rows, twin_rows
 from trilogy.core.models.build_environment import SpanScope
-from trilogy.core.processing.nodes import SelectNode, merge_node
+from trilogy.core.processing.nodes import (
+    SelectNode,
+    merge_node_joins,
+    merge_node_outputs,
+)
 from trilogy.core.processing.nodes.base_node import StrategyNode, region_reads
 
 _SETS = """auto up_name <- upper(name);
@@ -25,7 +29,7 @@ def _scans(node: StrategyNode) -> set[str]:
 
 def _joined(monkeypatch: pytest.MonkeyPatch) -> Spy:
     spy = Spy(
-        merge_node.joined_scope,
+        merge_node_joins.joined_scope,
         lambda out, scope, sides: (
             scope,
             out,
@@ -33,7 +37,8 @@ def _joined(monkeypatch: pytest.MonkeyPatch) -> Spy:
             [(region_reads(side), _scans(side)) for side in sides],
         ),
     )
-    monkeypatch.setattr(merge_node, "joined_scope", spy)
+    for module in (merge_node_joins, merge_node_outputs):
+        monkeypatch.setattr(module, "joined_scope", spy)
     return spy
 
 

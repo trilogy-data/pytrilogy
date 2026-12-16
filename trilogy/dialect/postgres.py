@@ -3,8 +3,8 @@ from typing import ClassVar
 
 from trilogy.core.enums import DatePart, FunctionType, NullSort
 from trilogy.core.models.core import DataType
-from trilogy.dialect.base import (
-    BaseDialect,
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_functions import (
     offset_keeps_date,
     render_true_divide,
     render_unsupported,

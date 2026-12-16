@@ -22,10 +22,10 @@ from trilogy.core.models.author import get_basic_type
 from trilogy.core.models.core import DataType, MapWrapper, NumericType, base_type
 from trilogy.core.models.execute import CTE, Join, UnionCTE
 from trilogy.core.statements.execute import ColumnInfo, CreateTableInfo
-from trilogy.dialect.base import (
-    INLINE_SAFE_PARAM_DATATYPES,
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES
+from trilogy.dialect.base_functions import (
     NAVIGATION_WINDOW_FUNCTION_MAP,
-    BaseDialect,
     array_element_type,
     guard_divisor,
     in_domain,
@@ -33,7 +33,7 @@ from trilogy.dialect.base import (
     navigation_window_factory,
     render_log,
 )
-from trilogy.dialect.base import render_divide as base_render_divide
+from trilogy.dialect.base_functions import render_divide as base_render_divide
 from trilogy.dialect.common import (
     CONCAT_COALESCE_LOWER,
     bool_from_text,

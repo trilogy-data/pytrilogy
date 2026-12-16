@@ -10,7 +10,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator
 from trilogy.core.models.build import BuildComparison, Factory
-from trilogy.dialect.base import zero_tested_count
+from trilogy.dialect.base_expressions import zero_tested_count
 
 LOOKUP_MODEL = """
 key day_sk int;

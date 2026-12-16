@@ -13,7 +13,7 @@ from trilogy.core.exceptions import (
 from trilogy.core.models.build import BuildAggregateWrapper
 from trilogy.core.models.core import DataType, base_type
 from trilogy.core.models.environment import Environment
-from trilogy.core.processing.nodes import merge_node
+from trilogy.core.processing.nodes import merge_node_sides
 from trilogy.core.query_processor import process_query
 from trilogy.parser import parse_text
 
@@ -875,14 +875,14 @@ having ws in ws_2001
 
 def test_membership_set_is_no_side_of_the_merge_hosting_it(monkeypatch):
     stated: list[list[frozenset[str] | None]] = []
-    planned_source_pairs = merge_node._planned_source_pairs
+    planned_source_pairs = merge_node_sides._planned_source_pairs
 
     def record(merged, held, planned):
         if planned is not None:
             stated.append([held[key] for key in merged])
         return planned_source_pairs(merged, held, planned)
 
-    monkeypatch.setattr(merge_node, "_planned_source_pairs", record)
+    monkeypatch.setattr(merge_node_sides, "_planned_source_pairs", record)
     _assert_having_membership_subselect_valid("""
 import all_sales as all_sales;
 

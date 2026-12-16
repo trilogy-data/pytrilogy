@@ -50,9 +50,9 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     UnionCTE,
 )
-from trilogy.dialect.base import (
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_functions import (
     CALENDAR_PARTS,
-    BaseDialect,
     is_array_arg,
     offset_keeps_date,
 )

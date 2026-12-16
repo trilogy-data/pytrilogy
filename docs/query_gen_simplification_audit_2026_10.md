@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -9522,6 +9522,120 @@ election, not the padded fallback.
        Its `HAND` list misses a patch whose module is passed in as a value
        or bound by a loop: the statement-scope and join-plan spies were
        found by the suite and by a scan of every patch's target.
+
+185. **A dialect's top-level names beside their readers (landed).**
+     `dialect/base.py` was 4,320 lines: 2,949 of them `BaseDialect`, the
+     rest 96 top-level names. `apply.py` moved 89 of them (plan
+     `dialect_base.py`) to the module of the layer that reads them first
+     (seam 186), and two below every layer:
+     - `base_functions`: `FUNCTION_MAP`, its grain-matching twin, the window
+       maps and the guards dialects reuse (`guard_divisor`, `in_domain`,
+       `offset_keeps_date`, ...);
+     - `base_datatypes`: the datatype maps and `TableColumn`.
+
+     `base.py` keeps the statement helpers (`_announce_statement`,
+     `_show_columns`, ...). Every importer imports a name from its new home.
+     The 96 definitions are AST-identical.
+
+     **A tool fix:** `analyze.py` missed the read in a class body's
+     `X: T = X`, which reads the module's `X` (symtable calls the name
+     local). `BaseDialect` declares eight class attributes that way.
+
+186. **`BaseDialect` as a chain of layers (landed).** #1323 called this
+     split not a pure move, since it changes the class's MRO. It is a move of
+     every method, checked by resolution instead of by AST alone.
+     `class_split.py` (plan `dialect_base_class.py`) moved the members into
+     eight layer classes. Each subclasses the one below it, and each calls
+     only itself and the layers below:
+
+     | layer | module (lines) | owns |
+     |---|---|---|
+     | `DialectSettings` | `base_settings` (330) | the class attributes, `__init__`, quoting, the templates |
+     | `DialectCatalog` | `base_catalog` (186) | schema, table and sample reads, checksums, source setup |
+     | `ExpressionRenderer` | `base_expressions` (755) | `render_expr` and its operators, literals, functions, windows, comparisons, ordering |
+     | `ConceptRenderer` | `base_concepts` (684) | `render_concept_sql`: a concept read from a source or computed from its lineage |
+     | `MembershipRenderer` | `base_membership` (585) | value lists, arrays, existence sources, composite keys |
+     | `GroupByRenderer` | `base_group_by` (145) | a CTE's GROUP BY and its grouping sets |
+     | `CTERenderer` | `base_ctes` (527) | a CTE's source, joins, columns, WHERE and HAVING; a query's CTE list |
+     | `PartitionWriter` | `base_partitions` (235) | partitioned inserts and staged builds |
+
+     `BaseDialect` (`base.py`, 616 lines) keeps the statements: queries,
+     SHOW, CREATE, persist and `compile_statement`.
+
+     **The one recursion across layers.** An expression renders a concept
+     reference and a membership test, and both render expressions. The
+     expression layer names the two upper entry points, `render_concept_sql`
+     and `_render_membership`, under `if TYPE_CHECKING:` (`DECLARE`), so
+     they exist for mypy alone. Every other call goes down the chain.
+
+     **Pure move, by resolution.** `verify_class.py` imports every module of
+     `trilogy` on both trees. It checks that each of the 133 methods is
+     AST-identical in exactly one layer, and that each of the 13 dialect
+     classes resolves every attribute to an AST-identical function or an
+     equal value. There are 0 differences. `__init_subclass__` now runs for
+     each layer too: it rebuilds `FUNCTION_GRAIN_MATCH_MAP` from the same
+     maps, so the value is equal.
+
+187. **A merge's top-level names beside their readers (landed).**
+     `merge_node.py` was 1,643 lines: 1,042 of them `MergeNode`, the rest 30
+     top-level names. They moved (plan `merge_node.py`) to the layer module
+     that reads them first (seam 188), and the resolve's records
+     (`_MergeSides`, `_JoinedRows`, ...) to `merge_node_records`. The 30
+     definitions are AST-identical. The spies follow their callers:
+     - `joined_scope` is patched in `merge_node_joins` and
+       `merge_node_outputs`;
+     - `_planned_source_pairs` is patched in `merge_node_sides`;
+     - `get_node_joins` is patched in `merge_node_joins`.
+
+188. **`MergeNode` as a chain of layers (landed).** Plan
+     `merge_node_class.py`. `_resolve` already ran four steps in order; each
+     is now a layer:
+     - `MergeNodeJoins` (`merge_node_joins`, 665): the fields, `__init__`
+       and the joins (given, inferred from the planned pairs, narrowed by
+       the merge's proofs, settled). The fields go at the bottom because
+       every layer reads them, and mypy reads a field's type where it is
+       declared.
+     - `MergeNodeSides` (400): parents deduplicated, existence-only parents
+       set aside, a merge of one side dropped.
+     - `MergeNodeRows` (239): the joined rows, whether they group, the
+       counts they zero-fill.
+     - `MergeNodeOutputs` (309): source maps, coalesced keys, grain, rollups,
+       declined partials.
+
+     `MergeNode` (`merge_node.py`, 71 lines) keeps `_resolve`,
+     `replace_parents` and `copy`. No layer needs a declaration. All 29
+     methods are AST-identical, and `MergeNode` resolves every attribute as
+     before. `join_census` patches `MergeNode.__init__` and
+     `generate_joins` on the class, which shadows its layers, so it is
+     unchanged.
+
+     **Status.** No module in the audit's scope is over 1,000 lines, and
+     no planner function is over 100. The largest modules are the layers
+     and steps, all under 932 lines. Two items remain:
+     - `plan_trace_model` (1,358): records. It is not a pure move.
+       `plan_trace` reaches its names through a module `__getattr__`, and
+       `_TRACE_FILES` keeps the recorder's own frames out of a step's origin
+       by file name.
+     - Seam 1, the one open redesign.
+
+     **Gate** (seams 185 to 188, on `39a6572`):
+     - **Definitions:** every top-level definition other than the two classes
+       (126) is AST-identical in exactly one module (`verify.py`). Every
+       method of the two classes (162) is AST-identical in exactly one
+       layer, and the 14 classes below them (13 dialects and `MergeNode`)
+       resolve every attribute as before (`verify_class.py`).
+     - **Corpus** (208 statements): 0 moved.
+     - **Oracle A/B** against `39a6572`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 3,000,
+       both models. 36,000 queries a side: 0 wrong, 0 broken, 0 SQL
+       changed. Summary reads, scans, joins and CTEs are identical.
+     - **Suite** (`-n 4`, the branch): 62,522 passed. The 17 failures are
+       the credential-bound BigQuery, Snowflake and GCS tests recorded on
+       both sides before.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as `39a6572` (pre-existing `EXE001` and `ISC004`).
+
 
 ## Gate used
 

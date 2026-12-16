@@ -29,7 +29,8 @@ from trilogy.core.models.author import (
 )
 from trilogy.core.models.core import EnumType, TraitDataType, ValidatedType
 from trilogy.core.models.datasource import ColumnAssignment, Datasource
-from trilogy.dialect.base import BaseDialect, TableColumn, nullable_from_str
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn, nullable_from_str
 from trilogy.dialect.duckdb import DUCKDB_SAMPLE_SEED
 from trilogy.dialect.enums import Dialects
 from trilogy.executor import Executor

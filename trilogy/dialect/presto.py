@@ -4,11 +4,8 @@ from typing import ClassVar
 from trilogy.core.enums import FunctionType, GroupMode, UnnestMode
 from trilogy.core.models.core import CONCRETE_TYPES, DataType
 from trilogy.core.statements.execute import CreateTableInfo
-from trilogy.dialect.base import (
-    BaseDialect,
-    render_present_extreme,
-    render_true_divide,
-)
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_functions import render_present_extreme, render_true_divide
 from trilogy.dialect.common import (
     CONCAT_COALESCE_LOWER,
     SQL_STANDARD_EXTRACT,

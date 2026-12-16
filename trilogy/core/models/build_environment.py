@@ -157,7 +157,7 @@ class SpanScope:
     # holds their rows
     unextended: frozenset[str] = frozenset()
     # holder spans the group reads through a parent it is built from: a merge
-    # extends one only where it joins the holder's rows (`merge_node.joined_scope`)
+    # extends one only where it joins the holder's rows (`merge_node_joins.joined_scope`)
     reads: frozenset[str] = frozenset()
 
     @property
