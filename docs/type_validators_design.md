@@ -68,7 +68,7 @@ with `ranges: tuple[ValueRange, ...]` or `pattern: str`. Like
 `EnumType`/`TraitDataType` it compares/hashes equal to its bare base type and
 is stripped by `is_compatible_datatype`, so all structural machinery treats it
 as the base; constraint checks read it explicitly. SQL rendering erases it to
-the base type (`dialect/base.py render_expr`).
+the base type (`dialect/base_expressions.py render_expr`).
 
 Both parser backends (lark + pest — pest changes require `maturin develop`)
 produce the shared `VALIDATED_TYPE`/`RANGE_SPEC` syntax nodes hydrated once in

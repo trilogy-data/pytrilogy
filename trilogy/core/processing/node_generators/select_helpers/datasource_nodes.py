@@ -28,11 +28,9 @@ from trilogy.core.processing.aggregate_rollup import (
     holds_every_kept_row,
     source_rollup_concepts,
 )
-from trilogy.core.processing.condition_utility import (
-    condition_implies,
-    condition_proves_non_null,
-    filter_union_children,
-)
+from trilogy.core.processing.condition_implication import condition_implies
+from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
+from trilogy.core.processing.condition_utility import filter_union_children
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.select_helpers.condition_routing import (
     absence_atoms,

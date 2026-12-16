@@ -21,6 +21,10 @@ from trilogy.core.models.build import (
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute import QueryDatasource
 from trilogy.core.processing.join_resolution import PlannedPairs
+from trilogy.core.processing.node_generators.select_graph_sources import (
+    _condition_can_apply_after_node_merge,
+    _conditions_can_be_sourced_by_components,
+)
 from trilogy.core.processing.node_generators.select_helpers.condition_routing import (
     absence_atoms,
     covered_conditions,
@@ -30,16 +34,16 @@ from trilogy.core.processing.node_generators.select_helpers.condition_routing im
 from trilogy.core.processing.node_generators.select_helpers.datasource_nodes import (
     create_union_datasource_candidate,
 )
-from trilogy.core.processing.node_generators.select_merge_node import (
-    _condition_can_apply_after_node_merge,
+from trilogy.core.processing.node_generators.select_merge_parents import (
     _condition_remaining_after_parents,
-    _condition_source_concepts,
-    _conditions_can_be_sourced_by_components,
     _merge_condition_routing,
     _parents_apply_condition_atoms,
 )
+from trilogy.core.processing.node_generators.select_root_searches import (
+    _condition_source_concepts,
+)
 from trilogy.core.processing.nodes import StrategyNode
-from trilogy.core.processing.nodes.merge_node import (
+from trilogy.core.processing.nodes.merge_node_sides import (
     _credit_folded,
     _planned_source_pairs,
     deduplicate_nodes,

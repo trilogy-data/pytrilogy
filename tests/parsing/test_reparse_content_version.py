@@ -9,7 +9,7 @@ import pytest
 
 from trilogy import Dialects, Environment, parse
 from trilogy.core.models.datasource import DatasourceState
-from trilogy.core.query_processor import _session_build_caches
+from trilogy.core.query_build_caches import _session_build_caches
 
 
 @pytest.fixture

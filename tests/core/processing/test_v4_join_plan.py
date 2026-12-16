@@ -6,7 +6,7 @@ from trilogy.core.processing.v4_helper import (
     final_assembly,
     final_facts,
     final_parts,
-    group_merge,
+    group_premerge,
 )
 from trilogy.core.processing.v4_helper.join_plan_model import (
     JoinPlan,
@@ -56,7 +56,7 @@ def plans(monkeypatch) -> list[JoinPlan]:
         captured.append(plan)
         return plan
 
-    for module in (final_assembly, final_parts, group_merge):
+    for module in (final_assembly, final_parts, group_premerge):
         monkeypatch.setattr(module, "plan_final_join", capture)
     return captured
 
@@ -104,14 +104,14 @@ def test_global_scalar_beside_rows_is_a_scalar_pairing(plans):
 
 def test_group_merge_pairs_on_its_plan(monkeypatch):
     planned: list[JoinPlan | None] = []
-    plan_merge = group_merge._merge_plan
+    plan_merge = group_premerge._merge_plan
 
     def capture(*args, **kwargs) -> JoinPlan | None:
         plan = plan_merge(*args, **kwargs)
         planned.append(plan)
         return plan
 
-    monkeypatch.setattr(group_merge, "_merge_plan", capture)
+    monkeypatch.setattr(group_premerge, "_merge_plan", capture)
     rows = _run(
         "select region, count(order_id) -> orders, "
         "sum(amount) by customer_id -> cust_total order by region;"

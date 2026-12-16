@@ -4,10 +4,8 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build import BoolExpr
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    _pinned_values,
-    args_holding_on_absent,
-)
+from trilogy.core.processing.condition_absence import args_holding_on_absent
+from trilogy.core.processing.condition_implication import _pinned_values
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     reads_select_grain,

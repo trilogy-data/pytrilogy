@@ -12,7 +12,7 @@ from trilogy.core.models.execute import (
     QueryDatasource,
     SourceJoin,
 )
-from trilogy.core.query_processor import get_query_datasources
+from trilogy.core.query_node import get_query_datasources
 from trilogy.parser import parse_text
 
 MODEL = """

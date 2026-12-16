@@ -13,7 +13,7 @@ from trilogy.core.models.execute import (
     coalesced_key_groups,
     pair_matches_nulls,
 )
-from trilogy.core.processing.condition_utility import opaque_binding_addresses
+from trilogy.core.processing.condition_null_proofs import opaque_binding_addresses
 from trilogy.core.processing.grain_utility import GrainSource
 from trilogy.core.processing.join_filter_narrowing import (
     narrow_subset_full_join,

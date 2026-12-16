@@ -21,9 +21,7 @@ from trilogy.core.processing import concept_strategies_v4 as v4
 from trilogy.core.processing.concept_strategies_v4 import V4History, search_concepts
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode
 from trilogy.core.processing.statement_scope import authored_datasources
-from trilogy.core.processing.v4_helper.concept_graph import (
-    build_concept_graph,
-)
+from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
 from trilogy.core.processing.v4_helper.concept_graph_grains import (
     _aggregate_input_grain,
 )

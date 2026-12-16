@@ -17,7 +17,7 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import conditions_mutually_exclusive
+from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
 from trilogy.core.processing.disconnected_components import (
     _aggregate_grain_only_parents,
     _bound_addresses,

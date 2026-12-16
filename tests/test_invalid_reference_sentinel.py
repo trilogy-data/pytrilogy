@@ -6,10 +6,10 @@ sentinel carries its reason and the guard surfaces it."""
 import pytest
 
 from trilogy.core.models.execute import INVALID_ALIAS_PREFIX
-from trilogy.dialect.base import (
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_concepts import (
     BASE_INVALID,
     INVALID_REFERENCE_STRING,
-    BaseDialect,
     extract_invalid_reference_reasons,
 )
 

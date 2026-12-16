@@ -1,0 +1,527 @@
+"""Rendering a CTE: its source, joins, columns, WHERE and HAVING, and the
+CTE list of a query (`CTERenderer`)."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from trilogy.constants import CONFIG, logger
+from trilogy.core.address_inputs import (
+    bind_address,
+    bound_calls,
+    cte_datasource,
+    provider_cte,
+)
+from trilogy.core.constants import UNNEST_NAME
+from trilogy.core.enums import AddressType, Derivation, UnnestMode
+from trilogy.core.exceptions import InvalidSyntaxException
+from trilogy.core.models.build import (
+    BoolExpr,
+    BuildConcept,
+    BuildDatasource,
+    body_column,
+)
+from trilogy.core.models.datasource import Address
+from trilogy.core.models.execute import (
+    CTE,
+    CompiledCTE,
+    Join,
+    RecursiveCTE,
+    SemiJoinFilter,
+    UnionCTE,
+    UnnestJoin,
+)
+from trilogy.core.processing.utility import sort_select_output_processed
+from trilogy.core.statements.execute import ProcessedQuery
+from trilogy.core.utility import safe_quote
+from trilogy.dialect.base_group_by import GroupByRenderer
+from trilogy.dialect.base_settings import LOGGER_PREFIX
+from trilogy.dialect.common import render_join as render_join_clause
+from trilogy.dialect.common import render_unnest
+from trilogy.utility import assume_unique, safe_open
+
+if TYPE_CHECKING:
+    from trilogy.io.contract import SourceRequest
+
+
+def _aggregates_rows(cte: Any) -> bool:
+    """A CTE computing an aggregate over the rows it reads, including a
+    summary column it re-sums to a coarser grain."""
+    if not (isinstance(cte, CTE) and cte.group_to_grain and cte.render_from_clause):
+        return False
+    rolled = {c.address for c in cte.rollup_concepts}
+    return any(
+        (
+            body_column(c).derivation == Derivation.AGGREGATE
+            and (c.address in rolled or not cte.source_map.get(c.address))
+        )
+        # a value over a partial this CTE re-sums (`count(id) - max(h)`)
+        or any(a.address in rolled for a in c.concept_arguments)
+        for c in cte.output_columns
+    )
+
+
+def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
+    """A group formed from no rows (a grand total, or the `()` set of a
+    rollup/cube) is no row, not one NULL (or 0) row."""
+    spec = cte.grouping_sets
+    return _aggregates_rows(cte) and (
+        not group_by or (spec is not None and spec.has_empty_set)
+    )
+
+
+def _align_union_arms(cte: UnionCTE) -> None:
+    position = {c.address: i for i, c in enumerate(cte.output_columns)}
+    for child in cte.internal_ctes:
+        child.output_columns = assume_unique(
+            sorted(
+                child.output_columns,
+                key=lambda c: position.get(c.address, len(position)),
+            )
+        )
+
+
+def _having_aliases(cte: "CTE | UnionCTE", select_columns: dict[str, str]) -> set[str]:
+    """Outputs a HAVING may reference by their SELECT alias. The dialect binds a
+    FROM column of the same name first, so `having c > 3` beside a table column
+    `c` filters on that column. A table, file or query may hold columns the
+    model never declares, so only a scope of CTEs, whose columns are their
+    outputs, is known to leave the alias free."""
+    if not isinstance(cte, CTE) or cte.inlined_parents:
+        return set()
+    if any(isinstance(ds, BuildDatasource) for ds in cte.source.datasources):
+        return set()
+    taken = {
+        c.safe_address for parent in cte.parent_ctes for c in parent.output_columns
+    }
+    return {
+        c.address
+        for c in cte.output_columns
+        if c.address in select_columns
+        and not cte.source_map.get(c.address)
+        and c.safe_address not in taken
+    }
+
+
+class CTERenderer(GroupByRenderer):
+    """Rendering a CTE (its source, joins, columns, WHERE and HAVING) and a
+    query's CTE list."""
+
+    def render_source(
+        self, address: Address, request: "SourceRequest | None" = None
+    ) -> str:
+        """``request`` is the contract pushdown for a script source (see
+        ``trilogy.dialect.source_pushdown``); dialects that cannot use it ignore
+        it, which is always safe because the caller keeps its own WHERE."""
+        if address.bound_columns:
+            # No CTE to pin the inputs from: report the first one.
+            return self.render_address(address)
+        if address.is_table_function:
+            return self._table_function_call(address)
+        if address.type == AddressType.QUERY:
+            return f"({address.location})"
+        if address.is_file:
+            if address.type == AddressType.SQL:
+                with safe_open(address.location) as f:
+                    return f"({f.read()})"
+            return f"'{address.location}'"
+        return self.safe_quote(address.location)
+
+    def source_pushdown(
+        self, cte: CTE | UnionCTE, address: Address
+    ) -> "SourceRequest | None":
+        """Predicates this CTE's WHERE lets a script source apply for itself.
+
+        Only script sources can act on a request, and only a CTE reading one
+        raw datasource can attribute its predicates to that datasource's own
+        columns. The rendered WHERE is unchanged either way, so returning None
+        only costs the optimization.
+        """
+        if not address.type.is_program or not isinstance(cte, CTE):
+            return None
+        from trilogy.dialect.python_source import speaks_request
+        from trilogy.dialect.source_pushdown import request_for_cte
+
+        datasource = cte_datasource(cte)
+        if datasource is None:
+            return None
+        return request_for_cte(
+            cte, datasource, speaks_request(address.location), set(address.inputs)
+        )
+
+    def render_address(
+        self, address: Address, cte: CTE | UnionCTE | None = None
+    ) -> str:
+        """One read of an address, each column input filled from ``cte``'s
+        condition and projected back as its column; an input a joined source
+        supplies calls it once per value (see ``trilogy.core.address_inputs``)."""
+        read = cte if isinstance(cte, CTE) else None
+        if read is None or not isinstance(address.arguments, list):
+            return self._render_call(bind_address(address, None), cte)
+        if read.input_provider and self.calls_laterally(address):
+            return self._lateral_call(bind_address(address, read), read)
+        calls = bound_calls(address, read)
+        if not calls:
+            return self._no_rows(read)
+        if len(calls) == 1:
+            return self._render_call(calls[0], cte)
+        union = " UNION ALL ".join(
+            f"SELECT * FROM {self._render_call(call, cte)}" for call in calls
+        )
+        return f"({union})"
+
+    def calls_laterally(self, address: Address) -> bool:
+        return address.is_table_function and self.LATERAL_TABLE_FUNCTIONS
+
+    def _render_call(self, bound: Address, cte: CTE | UnionCTE | None) -> str:
+        if bound.is_table_function:
+            source = self._table_function_call(bound)
+        elif cte is None:
+            source = self.render_source(bound)
+        else:
+            source = self.render_source(bound, self.source_pushdown(cte, bound))
+        if not bound.inputs:
+            return source
+        projected = ", ".join(
+            f"{self.render_expr(value, cte)} AS {self.quote(column)}"
+            for column, value in bound.inputs.items()
+        )
+        return f"(SELECT *, {projected} FROM {source})"
+
+    def _lateral_call(self, bound: Address, cte: CTE) -> str:
+        """One call per distinct input value the provider holds, in the query
+        itself: ``(distinct inputs), LATERAL fn(inputs.col, ...)``."""
+        provider = cte.input_provider
+        assert provider is not None
+        inputs, call = self.quote("__inputs"), self.quote("__call")
+        supplied = {
+            column: f"{inputs}.{self.quote(concept.safe_address)}"
+            for column, concept in provider.columns
+        }
+        args: list[str] = []
+        for arg in bound.arguments or []:
+            value = (
+                supplied[str(arg.value)] if arg.bound else self.render_expr(arg.value)
+            )
+            args.append(f"{arg.name} := {value}" if arg.name else value)
+        distinct = self.render_cte(provider_cte(provider, f"{cte.name}_inputs"))
+        projected = [
+            *(f"{ref} AS {self.quote(column)}" for column, ref in supplied.items()),
+            *(
+                f"{self.render_expr(value)} AS {self.quote(column)}"
+                for column, value in bound.inputs.items()
+            ),
+        ]
+        function = f"{self.safe_quote(bound.location)}({', '.join(args)})"
+        return (
+            f"(SELECT {', '.join(projected)}, {call}.* FROM ({distinct.statement})"
+            f" AS {inputs}, LATERAL {function} AS {call})"
+        )
+
+    def _no_rows(self, cte: CTE) -> str:
+        """The read when the provider holds no input value: no call, no rows."""
+        datasource = cte_datasource(cte)
+        assert datasource is not None
+        columns = ", ".join(
+            f"NULL AS {self.quote(c.alias)}"
+            for c in datasource.columns
+            if isinstance(c.alias, str)
+        )
+        return f"(SELECT {columns} WHERE 1 = 0)"
+
+    def _table_function_call(self, address: Address) -> str:
+        args: list[str] = []
+        for arg in address.arguments or []:
+            value = self.render_expr(arg.value)
+            args.append(f"{arg.name} := {value}" if arg.name else value)
+        return f"{self.safe_quote(address.location)}({', '.join(args)})"
+
+    def render_semi_join_filter(self, cte: CTE, semi: SemiJoinFilter) -> str:
+        """A generated semi-join restriction as ``probe IN (SELECT member FROM
+        feeder)``. The probe renders in ``cte``'s scope; the member is a plain
+        column of the feeder CTE, which is referenced by name, or rendered in
+        place when the filter carries it (``semi.source``)."""
+        q = self.QUOTE_CHARACTER
+        probes = [self.render_expr(probe, cte) for probe, _ in semi.keys]
+        members = [f"{q}{member.safe_address}{q}" for _, member in semi.keys]
+        left = probes[0] if len(probes) == 1 else f"({', '.join(probes)})"
+        if semi.source is not None:
+            inline = self.render_cte(semi.source, auto_sort=False).statement
+            return f"{left} in ({inline})"
+        self.used_map[semi.feeder].update(member.address for _, member in semi.keys)
+        return f"{left} in (select {', '.join(members)} from {q}{semi.feeder}{q})"
+
+    def render_join(self, join: Join | UnnestJoin, cte: CTE) -> str | None:
+        return render_join_clause(
+            join,
+            self.QUOTE_CHARACTER,
+            self.render_expr,
+            cte,
+            use_map=self.used_map,
+            unnest_mode=self.UNNEST_MODE,
+            null_wrapper=self.NULL_WRAPPER,
+            sort_key=self.stable_key,
+        )
+
+    def _name_ctes(self, ctes: Sequence[CTE | UnionCTE]) -> None:
+        self._cte_plans = {cte.name: cte.source.identifier for cte in ctes}
+        names = sorted(self._cte_plans, key=len, reverse=True)
+        self._cte_names = (
+            re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b")
+            if names
+            else None
+        )
+
+    def render_cte(self, cte: CTE | UnionCTE, auto_sort: bool = True) -> CompiledCTE:
+        if isinstance(cte, UnionCTE):
+            return self._render_union_cte(cte, auto_sort)
+        elif isinstance(cte, RecursiveCTE):
+            base_statement = "\nUNION ALL\n".join(
+                [self.render_cte(child, False).statement for child in cte.internal_ctes]
+            )
+            return CompiledCTE(name=cte.name, statement=base_statement)
+        select_columns = self._cte_select_columns(cte)
+        render_columns = self._cte_render_columns(select_columns, auto_sort)
+        lookups = {v: i for i, v in enumerate(render_columns)}
+        select_concept_index = {k: lookups[v] + 1 for k, v in select_columns.items()}
+        source = self._cte_source(cte)
+        final_joins = (cte.joins or []) if cte.render_from_clause else []
+        placement = cte.condition_placement
+        if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
+            raise InvalidSyntaxException(
+                "Window functions are not allowed in a `having` clause for this "
+                "dialect. Project the window as a column "
+                "(`--rank() over (...) as r`) and filter on it instead."
+            )
+        rendered_where = self._cte_where(cte, placement.where)
+        qualify = placement.qualify
+        rendered_qualify = self.render_expr(qualify, cte) if qualify else None
+        rendered_having = self._cte_having(cte, placement.having, select_columns)
+        group_by = self.render_cte_group_by(cte, select_concept_index)
+        if _drops_empty_groups(cte, group_by):
+            rendered_having = " and ".join(
+                ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
+            )
+        logger.debug(f"{LOGGER_PREFIX} {len(final_joins)} joins for cte {cte.name}")
+        return CompiledCTE(
+            name=cte.name,
+            statement=self.render_sql_template(
+                select_columns=render_columns,
+                base=f"{source}" if source else None,
+                limit=cte.limit,
+                comment=cte.comment if CONFIG.show_comments else None,
+                # some joins may not need to be rendered
+                joins=[
+                    j
+                    for j in [self.render_join(join, cte) for join in final_joins]
+                    if j
+                ],
+                where=rendered_where,
+                having=rendered_having,
+                qualify=rendered_qualify,
+                order_by=self.render_order_by(cte),
+                group_by=group_by,
+            ),
+        )
+
+    def _render_union_cte(self, cte: UnionCTE, auto_sort: bool) -> CompiledCTE:
+        operator = self.SET_OPERATOR_MAP.get(cte.operator, cte.operator)
+        # A set operation pairs columns by position: as the final select,
+        # every arm projects in the union's (output) order.
+        if not auto_sort:
+            _align_union_arms(cte)
+        base_statement = f"\n{operator}\n".join(
+            [
+                self.render_cte(child, auto_sort=False).statement
+                for child in cte.internal_ctes
+            ]
+        )
+        if ordering := self.render_order_by(cte):
+            base_statement += "\nORDER BY " + ",".join(ordering)
+        return CompiledCTE(name=cte.name, statement=base_statement)
+
+    def _cte_select_columns(self, cte: CTE) -> dict[str, str]:
+        if self.UNNEST_MODE not in (
+            UnnestMode.CROSS_APPLY,
+            UnnestMode.SNOWFLAKE,
+            UnnestMode.CROSS_JOIN_UNNEST,
+            UnnestMode.PRESTO,
+        ):
+            # otherwise, assume we are unnesting directly in the select
+            return {
+                c.address: self.render_concept_sql(c, cte)
+                for c in cte.output_columns
+                if c.address not in cte.hidden_concepts
+            }
+        # for a cross apply, derivation happens in the join
+        # so we only use the alias to select
+        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
+        select_columns = {
+            c.address: self.render_concept_sql(c, cte)
+            for c in cte.output_columns
+            if c.address not in join_derived_addresses
+            and c.address not in cte.hidden_concepts
+        }
+        derived_prefix = (
+            ""
+            if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
+            else f"{UNNEST_NAME} as "
+        )
+        select_columns.update(
+            {
+                c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
+                for c in cte.join_derived_concepts
+                if c.address not in cte.hidden_concepts
+            }
+        )
+        return select_columns
+
+    def _cte_render_columns(
+        self, select_columns: dict[str, str], auto_sort: bool
+    ) -> list[str]:
+        if auto_sort:
+            render_columns = sorted(select_columns.values(), key=self.stable_key)
+        else:
+            render_columns = list(select_columns.values())
+        # a sourceless constant grouping node (e.g. `count(1) by *`) has no
+        # output columns; emit a placeholder so the CTE is valid SQL.
+        return render_columns or ["1 as __constant"]
+
+    def _cte_source(self, cte: CTE) -> str | None:
+        if not cte.render_from_clause:
+            return self._unnest_source(cte) if cte.joins else None
+        # Inlined-datasource base is rendered via the consistent
+        # source_address / base_*_override path (set by inline), the same
+        # path a non-inlined leaf datasource uses for its own FROM.
+        addr = cte.source_address
+        if isinstance(addr, Address):
+            source = self.render_address(addr, cte)
+        elif cte.quote_address:
+            source = safe_quote(addr, self.QUOTE_CHARACTER)
+        else:
+            source = addr
+        if cte.base_name != cte.base_alias:
+            source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
+        return source
+
+    def _unnest_source(self, cte: CTE) -> str | None:
+        """The FROM of a CTE with joins but no FROM clause: its unnest."""
+        if not cte.join_derived_concepts:
+            raise SyntaxError("CTE has joins but no from clause")
+        derived = cte.join_derived_concepts[0]
+        q = self.QUOTE_CHARACTER
+        if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE):
+            return (
+                f"{render_unnest(self.UNNEST_MODE, q, derived, self.render_expr, cte)}"
+            )
+        elif self.UNNEST_MODE == UnnestMode.CROSS_JOIN_UNNEST:
+            return f"{self.render_expr(derived, cte)} as {q}{UNNEST_NAME}{q}"
+        elif self.UNNEST_MODE == UnnestMode.PRESTO:
+            return f"{self.render_expr(derived, cte)} as t({q}{UNNEST_NAME}{q})"
+        # direct - eg DUCK DB - can be directly selected inline
+        elif self.UNNEST_MODE == UnnestMode.DIRECT:
+            return None
+        raise SyntaxError("CTE has joins but no from clause")
+
+    def _cte_where(self, cte: CTE, where: BoolExpr | None) -> str | None:
+        rendered_where = self.render_expr(where, cte) if where else None
+        # Generated semi-join restrictions always belong in WHERE: they probe
+        # group keys, which are available before aggregation.
+        if not cte.semi_join_filters:
+            return rendered_where
+        rendered_semi = [
+            self.render_semi_join_filter(cte, semi) for semi in cte.semi_join_filters
+        ]
+        return " and ".join(
+            ([rendered_where] if rendered_where else []) + rendered_semi
+        )
+
+    def _cte_having(
+        self, cte: CTE, having: BoolExpr | None, select_columns: dict[str, str]
+    ) -> str | None:
+        if having is None or not self.SUPPORTS_ALIAS_IN_HAVING:
+            return self.render_expr(having, cte) if having else None
+        # reference the SELECT alias rather than re-inlining the aggregate.
+        # Only valid at the top of the HAVING tree: dialects resolve
+        # aliases against the projection only at the outermost comparison
+        # operands, not inside nested functions/aggregates/case/etc. A
+        # column passed through from a parent keeps its qualified source:
+        # its bare alias is also that parent's column name, and ambiguous
+        # beside a second parent holding it. A source column of the alias's
+        # name binds before the alias, so it is used only where every
+        # column in scope is known (`_having_aliases`).
+        return self.render_expr(
+            having,
+            cte,
+            materialized_addresses=_having_aliases(cte, select_columns),
+        )
+
+    def generate_ctes(
+        self,
+        query: ProcessedQuery,
+    ) -> list[CompiledCTE]:
+        self._name_ctes(query.ctes)
+        compiled = [
+            self.render_cte(self._expose_inline_unnests(cte)) for cte in query.ctes[:-1]
+        ]
+        # last CTE needs to respect the user output order
+        final = sort_select_output_processed(query.ctes[-1], query)
+        if self._hidden_inline_unnests(final):
+            assert isinstance(final, CTE)
+            return compiled + self._project_over_hidden_unnest(final)
+        return compiled + [self.render_cte(final, auto_sort=False)]
+
+    def _hidden_inline_unnests(self, cte: CTE | UnionCTE) -> set[str]:
+        """Unnests a DIRECT-mode dialect renders in the SELECT list itself: one
+        left off the projection would also drop the rows it expands into."""
+        if self.UNNEST_MODE != UnnestMode.DIRECT or not isinstance(cte, CTE):
+            return set()
+        return {c.address for c in cte.join_derived_concepts} & cte.hidden_concepts
+
+    def _expose_inline_unnests(self, cte: CTE | UnionCTE) -> CTE | UnionCTE:
+        hidden = self._hidden_inline_unnests(cte)
+        if not hidden:
+            return cte
+        assert isinstance(cte, CTE)
+        return replace(cte, hidden_concepts=cte.hidden_concepts - hidden)
+
+    def _project_over_hidden_unnest(self, cte: CTE) -> list[CompiledCTE]:
+        """Render the final CTE with its hidden unnest projected, then select
+        the visible columns from it, ordering and limiting by alias."""
+        q = self.QUOTE_CHARACTER
+        outputs = {c.address: c for c in cte.output_columns}
+        items = cte.order_by.items if cte.order_by else []
+        keys = [
+            (outputs[i.expr.address], i.order)
+            for i in items
+            if isinstance(i.expr, BuildConcept) and i.expr.address in outputs
+        ]
+        by_alias = len(keys) == len(items)
+        inner = replace(
+            cte,
+            hidden_concepts=cte.hidden_concepts
+            - self._hidden_inline_unnests(cte)
+            - ({c.address for c, _ in keys} if by_alias else set()),
+            order_by=None if by_alias else cte.order_by,
+            limit=None if by_alias else cte.limit,
+        )
+        name = f'"{cte.name}"' if self.QUOTE_CTE_NAMES else cte.name
+        outer = self.render_sql_template(
+            select_columns=[
+                f"{q}{c.safe_address}{q}"
+                for c in cte.output_columns
+                if c.address not in cte.hidden_concepts
+            ],
+            base=name,
+            order_by=(
+                [self.render_ordering(f"{q}{c.safe_address}{q}", o) for c, o in keys]
+                if by_alias and keys
+                else None
+            ),
+            limit=cte.limit if by_alias else None,
+        )
+        return [
+            self.render_cte(inner, auto_sort=False),
+            CompiledCTE(name="", statement=outer),
+        ]

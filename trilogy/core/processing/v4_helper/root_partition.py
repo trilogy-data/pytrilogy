@@ -34,9 +34,11 @@ from trilogy.core.processing import plan_trace
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .edges import EdgeMap
-from .keyspace import null_rejected
+from .keyspace_region_reads import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason
-from .region_domains import RegionDomain, carry_region_spans, decide_region_domains
+from .region_domain_base import RegionDomain
+from .region_domain_streams import carry_region_spans
+from .region_domains import decide_region_domains
 from .root_condition_scans import _condition_calc_roots
 from .root_partition_base import _entity_key, _peel_into_entity_bucket, _RootDemand
 from .root_peel import _peel_entity_clusters

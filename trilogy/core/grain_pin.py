@@ -177,7 +177,7 @@ def _entity_keys(
     graph: DomainGraph,
 ) -> set[str]:
     """The entities `concept` is a function of, as the keyspace reads them
-    (`keyspace._entity_keys`): a key is its own entity unless derived (`c` of
+    (`keyspace_entities._entity_keys`): a key is its own entity unless derived (`c` of
     `customer_id as c`, or a key a merge computes), and a derived grouping
     value (`count(..) by status`) stands for the rows it is keyed on, never as
     an input another pinned value could be derived beside. A single-row value

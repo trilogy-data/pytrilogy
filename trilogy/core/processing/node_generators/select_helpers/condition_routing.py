@@ -6,11 +6,11 @@ from trilogy.core.models.build import (
     BuildDatasource,
     BuildWhereClause,
 )
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.condition_utility import (
     combine_condition_atoms,
-    condition_implies,
     condition_required_addresses,
-    decompose_condition,
     flatten_conditions,
     is_null_concept,
     is_scalar_condition,

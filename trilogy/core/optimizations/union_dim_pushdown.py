@@ -59,12 +59,12 @@ from trilogy.core.optimizations.utils import (
     reaches,
     strip_condition_atom,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
-    is_scalar_condition,
 )
+from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.utility import append_new, assume_unique, unique
 

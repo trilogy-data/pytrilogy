@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.processing.nodes import StrategyNode
-from trilogy.core.processing.v4_helper.network_build import connector_join_keys
+from trilogy.core.processing.v4_helper.network_candidates import connector_join_keys
 from trilogy.core.processing.v4_helper.network_model import CONNECTOR_NODE_PREFIX
 from trilogy.core.processing.v4_helper.source_request import BridgePlan, SourceRequest
 from trilogy.core.processing.v4_helper.source_search import _search_node

@@ -41,10 +41,8 @@ from .models import (
     GroupAttrs,
     GroupBucket,
 )
-from .region_domains import (
-    feed_region_domains_to_present_scalars,
-    split_carried_only_row_streams,
-)
+from .region_domain_feeds import feed_region_domains_to_present_scalars
+from .region_domain_streams import split_carried_only_row_streams
 from .root_partition import RootPartition, partition_root_demand, trace_buckets
 
 

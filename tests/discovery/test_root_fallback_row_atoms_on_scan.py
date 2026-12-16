@@ -4,7 +4,7 @@ sourced row scan; only the gate rides the feeder merge."""
 
 from trilogy import Dialects, Environment
 from trilogy.core.processing.nodes import StrategyNode
-from trilogy.core.query_processor import get_query_node
+from trilogy.core.query_node import get_query_node
 from trilogy.core.statements.author import SelectStatement
 
 MODEL = """

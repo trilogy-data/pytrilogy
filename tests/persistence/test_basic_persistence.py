@@ -2,7 +2,8 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import ConceptSource, Derivation, Purpose
-from trilogy.core.query_processor import process_persist, process_query
+from trilogy.core.query_persist import process_persist
+from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import PersistStatement, SelectStatement
 from trilogy.core.statements.execute import ProcessedQueryPersist
 from trilogy.dialect.base import BaseDialect

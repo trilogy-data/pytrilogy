@@ -12,9 +12,7 @@ from trilogy.core.models.build import (
     BuildNumberingWindowItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    padding_disjuncts,
-)
+from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )

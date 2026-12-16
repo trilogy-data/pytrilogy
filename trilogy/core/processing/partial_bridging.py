@@ -47,21 +47,13 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_utility import (
-    NULL_MEMBER,
-    condition_proves_non_null,
-    conditions_mutually_exclusive,
-    gate_allowed_values,
-)
-from trilogy.core.processing.v4_helper.concept_graph import (
-    build_concept_graph,
-)
-from trilogy.core.processing.v4_helper.keyspace import (
-    ModelFacts,
-    build_keyspace,
-    null_rejected,
-    scope_facts,
-)
+from trilogy.core.processing.condition_domains import NULL_MEMBER, gate_allowed_values
+from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
+from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
+from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
+from trilogy.core.processing.v4_helper.keyspace import build_keyspace
+from trilogy.core.processing.v4_helper.keyspace_facts import ModelFacts, scope_facts
+from trilogy.core.processing.v4_helper.keyspace_region_reads import null_rejected
 
 
 def _bound_spellings(datasources: Iterable[BuildDatasource]) -> set[str]:

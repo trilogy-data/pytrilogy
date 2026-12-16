@@ -9,15 +9,13 @@ from trilogy.core.models.build import (
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
-    combine_condition_atoms,
-)
+from trilogy.core.processing.condition_utility import combine_condition_atoms
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
 )
 from trilogy.core.processing.grain_utility import rows_unique_at_outputs
 from trilogy.core.processing.nodes import FilterNode, StrategyNode
-from trilogy.core.processing.v4_helper.keyspace import entity_keys
+from trilogy.core.processing.v4_helper.keyspace_entities import entity_keys
 from trilogy.core.processing.v4_helper.projection import filter_row_predicate
 
 from .common import parent_outputs_needed

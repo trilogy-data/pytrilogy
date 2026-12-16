@@ -14,17 +14,19 @@ from trilogy.core.models.build import (
     BuildParenthetical,
 )
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
-from trilogy.core.processing.condition_utility import (
-    _atom_proves_non_null,
-    _coalesce_primary_proves_non_null,
+from trilogy.core.processing.condition_absence import zero_rejections
+from trilogy.core.processing.condition_atoms import (
     _eval_literal_comparison,
     _flip_op,
     _literal_value,
-    conditions_cover_domain,
-    holds_at_zero,
-    not_null_concept,
-    zero_rejections,
 )
+from trilogy.core.processing.condition_domains import conditions_cover_domain
+from trilogy.core.processing.condition_null_proofs import (
+    _atom_proves_non_null,
+    _coalesce_primary_proves_non_null,
+    holds_at_zero,
+)
+from trilogy.core.processing.condition_utility import not_null_concept
 
 
 def _concept(name: str, datatype: DataType = DataType.INTEGER) -> BuildConcept:

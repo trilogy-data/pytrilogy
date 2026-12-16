@@ -14,7 +14,7 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import args_holding_on_absent
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
     build_fd_determines_all,

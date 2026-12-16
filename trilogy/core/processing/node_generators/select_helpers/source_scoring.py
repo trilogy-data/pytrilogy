@@ -18,11 +18,9 @@ from trilogy.core.models.build import (
     BuildUnionDatasource,
     BuildWhereClause,
 )
-from trilogy.core.processing.condition_utility import (
-    condition_implies,
-    condition_required_addresses,
-    decompose_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_implication import condition_implies
+from trilogy.core.processing.condition_utility import condition_required_addresses
 from trilogy.core.processing.source_dominance import dominators
 from trilogy.core.processing.utility import padding
 

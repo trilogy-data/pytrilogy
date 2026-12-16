@@ -32,7 +32,7 @@ from trilogy.core.models.execute import (
     UnnestJoin,
 )
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
-from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.utility import unique

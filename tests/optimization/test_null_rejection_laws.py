@@ -16,7 +16,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.models.build import Factory
-from trilogy.core.processing.condition_utility import gather_non_null_proofs
+from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 
 TABLES = """
 CREATE TABLE lines AS

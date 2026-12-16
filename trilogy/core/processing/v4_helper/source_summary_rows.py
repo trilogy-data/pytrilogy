@@ -35,10 +35,8 @@ from trilogy.core.processing.relation_rollup import (
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from trilogy.core.processing.v4_helper.models import pairing_keys
-from trilogy.core.processing.v4_helper.network_build import (
-    absorbs_null,
-    rollup_concepts_by_node,
-)
+from trilogy.core.processing.v4_helper.network_inputs import rollup_concepts_by_node
+from trilogy.core.processing.v4_helper.network_nulls import absorbs_null
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,
     _scan,
@@ -54,7 +52,7 @@ def _inject_rollup_edges(
     request: SourceRequest,
     chosen: set[str],
 ) -> set[str]:
-    """A rollup binding (`network_build.rollup_concepts_by_node`) has no edge
+    """A rollup binding (`network_inputs.rollup_concepts_by_node`) has no edge
     in the reference graph, which relates a summary only to the metric at its
     declared grain. Draw the request-grain edge on the bridge's private graph
     so the emitter's neighbor walk attaches the aggregate to the chosen scan.

@@ -33,7 +33,7 @@ from .final_parts import _carry_asked_keys, _condition_join_plan, _filter_arg_pa
 from .join_plan_held import carries
 from .join_plan_model import JoinPlan
 from .models import GroupAttrs
-from .planned_keys import (
+from .planned_key_sides import (
     _gates_alone,
     _group_region_reads,
     _planned_join,

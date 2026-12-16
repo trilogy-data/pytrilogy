@@ -20,17 +20,17 @@ from trilogy.core.models.datasource import Address
 from trilogy.core.models.execute import CompiledCTE
 from trilogy.core.statements.execute import CreateTableInfo, ProcessedQueryPersist
 from trilogy.core.table_processor import datasource_to_create_table_info
-from trilogy.dialect.base import (
-    BaseDialect,
-    TableColumn,
+from trilogy.core.utility import safe_quote
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn
+from trilogy.dialect.base_functions import (
     array_element_type,
     guard_divisor,
     is_array_arg,
     render_present_extreme,
     render_unsupported,
-    safe_quote,
 )
-from trilogy.dialect.base import null_wrapper as base_null_wrapper
+from trilogy.dialect.base_settings import null_wrapper as base_null_wrapper
 from trilogy.dialect.bigquery_engine import BigQueryConnection
 from trilogy.dialect.bigquery_persist import expiration_option
 from trilogy.dialect.bigquery_staging import BigQueryPythonStaging

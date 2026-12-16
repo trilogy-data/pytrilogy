@@ -4,7 +4,7 @@ with a WHERE filter on city — mirrors the Boston tree reporting query shape.""
 from tests.helpers.planning import Spy
 from trilogy import Dialects, parse
 from trilogy.core.models.build import concept_is_relevant
-from trilogy.core.processing.nodes import merge_node
+from trilogy.core.processing.nodes import merge_node_joins
 
 _UNION_IMPUTE_QUERY = """
 key tree_id int;
@@ -136,8 +136,8 @@ def _host_grain(result, *args, host_grain=None, **kwargs):
 def test_host_grain_ignores_a_span_the_plan_has_no_region_for(monkeypatch):
     """`~city` is the partition discriminator: the union heals it, no source
     holds a city the partitions lack, so nothing hosts its extension rows."""
-    capture = Spy(merge_node.get_node_joins, _host_grain)
-    monkeypatch.setattr(merge_node, "get_node_joins", capture)
+    capture = Spy(merge_node_joins.get_node_joins, _host_grain)
+    monkeypatch.setattr(merge_node_joins, "get_node_joins", capture)
     Dialects.DUCK_DB.default_executor().generate_sql(
         _UNION_IMPUTE_QUERY
         + "select tree_id, city, diameter_at_breast_height, latitude, longitude;"

@@ -15,7 +15,7 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
 from trilogy.core.models.build import BuildComparison, BuildConditional
-from trilogy.dialect.base import _protect_conditional_child
+from trilogy.dialect.base_expressions import _protect_conditional_child
 
 _MODEL = """
 key sk int;

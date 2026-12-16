@@ -9,11 +9,11 @@ from tests.engine.test_partition_source_exclusion import THREE_WAY
 from tests.helpers.models import CUSTOMERS_DERIVED
 from tests.helpers.planning import Spy
 from trilogy import Dialects
-from trilogy.core import query_processor
+from trilogy.core import query_node
 from trilogy.core.enums import Modifier
 from trilogy.core.models.build import BuildUnionDatasource
 from trilogy.core.processing import statement_scope
-from trilogy.core.processing.v4_helper import keyspace
+from trilogy.core.processing.v4_helper import keyspace_facts
 from trilogy.core.processing.v4_node_generators import nested_select
 
 
@@ -62,7 +62,7 @@ def _plan(monkeypatch, module, model: str, query: str) -> _Graphs:
     ],
 )
 def test_planning_leaves_the_authored_bindings(monkeypatch, model, query):
-    graphs = _plan(monkeypatch, query_processor, model, query)
+    graphs = _plan(monkeypatch, query_node, model, query)
     ((environment, before, graph),) = graphs.seen
     after = {
         name: (ds, tuple(c.modifiers for c in ds.columns))
@@ -77,7 +77,7 @@ def test_planning_leaves_the_authored_bindings(monkeypatch, model, query):
 def test_exclusion_records_the_ruled_out_domain_on_the_scope(monkeypatch):
     graphs = _plan(
         monkeypatch,
-        query_processor,
+        query_node,
         THREE_WAY,
         "where channel in ('WEB', 'CATALOG') select sum(amount) as total;",
     )
@@ -90,7 +90,7 @@ def test_heal_changing_nothing_keeps_the_authored_scope_and_its_facts(monkeypatc
     heals = _spy_heals(monkeypatch)
     graphs = _plan(
         monkeypatch,
-        query_processor,
+        query_node,
         CUSTOMERS_DERIVED,
         "select name where name = 'ann';",
     )
@@ -98,7 +98,7 @@ def test_heal_changing_nothing_keeps_the_authored_scope_and_its_facts(monkeypatc
     ((_, _, graph),) = graphs.seen
     assert replacements == {}
     assert graph.scope is scope
-    assert scope in keyspace._FACTS_CACHE
+    assert scope in keyspace_facts._FACTS_CACHE
 
 
 def test_nested_select_graph_holds_the_partition_union(monkeypatch):

@@ -239,12 +239,12 @@ def build(plan_path: str, dry: bool) -> None:
         )
 
 
-def import_sources(tree: ast.Module) -> dict[str, str]:
-    """name -> the module the split module imported it from."""
+def import_sources(tree: ast.Module, path: Path) -> dict[str, str]:
+    """name -> the module the split module imported it from, made absolute."""
     return {
-        a.asname or a.name: st.module
+        a.asname or a.name: source
         for st in ast.walk(tree)
-        if isinstance(st, ast.ImportFrom) and st.module
+        if isinstance(st, ast.ImportFrom) and (source := abs_module(path, st))
         for a in st.names
     }
 
@@ -298,9 +298,10 @@ def rewritten_import(
     mod: str,
     home: dict[str, str],
     tree: ast.Module,
+    path: Path,
 ) -> list[str]:
     pkg = mod.rsplit(".", 1)[0]
-    reexp, public = import_sources(tree), public_names(tree)
+    reexp, public = import_sources(tree, path), public_names(tree)
     by: dict[str, list[str]] = defaultdict(list)
     for a in n.names:
         by[placed(a.name, mod, pkg, home, reexp, public)].append(
@@ -330,7 +331,7 @@ def rewrite_importers(path: Path, home: dict[str, str], tree: ast.Module) -> Non
             (
                 n.lineno,
                 n.end_lineno,
-                rewritten_import(n, lines[n.lineno - 1], fp, mod, home, tree),
+                rewritten_import(n, lines[n.lineno - 1], fp, mod, home, tree, path),
             )
             for n in ast.walk(ast.parse("\n".join(lines)))
             if isinstance(n, ast.ImportFrom) and abs_module(fp, n) == mod

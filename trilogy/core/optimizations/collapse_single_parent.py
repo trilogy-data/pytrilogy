@@ -35,10 +35,8 @@ from trilogy.core.optimizations.utils import (
     rename_reference,
     repoint_consumers,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-    gather_windows,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_utility import gather_windows
 from trilogy.utility import append_new, assume_unique, unique
 
 if TYPE_CHECKING:

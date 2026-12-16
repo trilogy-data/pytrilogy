@@ -1,5 +1,5 @@
 from trilogy.constants import CONFIG
-from trilogy.core.query_processor import generate_cte_name
+from trilogy.core.query_ctes import generate_cte_name
 
 
 def test_generate_cte_name():

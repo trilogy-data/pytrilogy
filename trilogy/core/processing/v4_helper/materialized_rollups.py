@@ -29,10 +29,8 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     total_gate_beside_rows,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-    is_scalar_condition,
-)
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,

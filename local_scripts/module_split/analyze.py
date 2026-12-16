@@ -90,10 +90,11 @@ def _scope_globals(table: symtable.SymbolTable) -> set[str]:
         s.get_name() for s in table.get_symbols() if s.is_global() and s.is_referenced()
     }
     if table.get_type() == "class":
+        # `X = X` in a class body reads the module's X: count every read
         out |= {
             s.get_name()
             for s in table.get_symbols()
-            if s.is_referenced() and not s.is_assigned() and not s.is_parameter()
+            if s.is_referenced() and not s.is_parameter()
         }
     for child in table.get_children():
         out |= _scope_globals(child)

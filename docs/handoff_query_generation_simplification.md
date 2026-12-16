@@ -156,7 +156,7 @@ node it is built from reads (`region_reads`). `ExtentOwnership.reads` and
 Seam 89 read the holder off a merge's own sides: a span the group reads is
 extended only by a merge joining a side that reads the holder's stamp or
 binds the span whole (a re-scan of the holder's table), and is held by
-every other merge in the group (`merge_node.joined_scope`). No plan moved.
+every other merge in the group (`merge_node_joins.joined_scope`). No plan moved.
 Re-measured after seam 89, every carrier still fails rows alone. Seam 87's
 `_side_facts` on the plan's half and seam 88's slice on `unextended` are
 row-green, but the suite capture moves 5 and 79 dimension-chain plans
@@ -289,7 +289,8 @@ Pipeline stages as used below:
   `join_resolution.py`) produces `QueryDatasource`s; `query_processor`
   turns them into CTEs.
 - OPTIMIZED: `core/optimization.py` rule phases over CTEs.
-- RENDER: `dialect/base.py` and per-backend subclasses.
+- RENDER: `dialect/base.py` (`BaseDialect`, over its layers from
+  `base_settings` up to `base_partitions`) and per-backend subclasses.
 
 House rules that shaped the verdicts: a provably-omittable join is a PLANNER
 fix; optimizer rules are for post-multi-node state only; a missing join key is
@@ -320,7 +321,7 @@ this gate.
 
 Filed as a RENDER decision that should be a planner decision. 2.3(a), the
 ORDER BY `min(leaf)` wrapping, landed: the planner emits it, and
-`query_processor._scalar_order_leaves` is the surviving owner. 2.3(c), the
+`query_node._scalar_order_leaves` is the surviving owner. 2.3(c), the
 passthrough-group gate, landed: `MergeNode._resolve` clears `force_group`
 when any output passes a ROLLUP/CUBE/GROUPING SETS row through.
 
@@ -832,7 +833,7 @@ What is left of seam 1:
   `group ... by` reads it, so seam 61's gate built no region, and FINAL
   paired the two aggregates' padded copies of the model's row on a
   `tail_num` both padded. A peer-bound region is now also built where the
-  aggregates split on it (`keyspace._split_aggregates`: one's arguments held
+  aggregates split on it (`keyspace_regions._split_aggregates`: one's arguments held
   on the row, another's not). Seam 62's FINAL definedness test was not
   needed, and the seed-220 pin seam 63 traced to a re-anchored row stream
   passes since seams 63-67. Seam 69 narrowed the gate to the defect's

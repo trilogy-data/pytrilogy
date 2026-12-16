@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from trilogy.dialect.base import BaseDialect, TableColumn
+from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_datatypes import TableColumn
 
 
 class FaultDialect(BaseDialect):

@@ -28,7 +28,7 @@ from tests.helpers.models import (
 )
 from tests.helpers.planning import Spy, plan
 from trilogy import Dialects
-from trilogy.core import query_processor
+from trilogy.core import query_node
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing import partial_bridging
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID
@@ -633,10 +633,10 @@ def test_aggregate_over_a_region_reads_its_domain():
 
 
 def _planned_info(monkeypatch, model: str, query: str) -> BuildInfo:
-    wrapped = query_processor.search_concepts_v4
-    return _spied(
-        monkeypatch, model, query, query_processor, "search_concepts_v4", wrapped
-    )[0]
+    wrapped = query_node.search_concepts_v4
+    return _spied(monkeypatch, model, query, query_node, "search_concepts_v4", wrapped)[
+        0
+    ]
 
 
 def test_where_over_a_carried_scalar_keeps_the_domain(monkeypatch):

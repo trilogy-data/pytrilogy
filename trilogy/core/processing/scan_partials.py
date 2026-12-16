@@ -1,5 +1,5 @@
 """What a scan binds only partially, decided once for its three readers: the
-network candidate (`network_build._candidate`), the scan node's stamp
+network candidate (`network_candidates._candidate`), the scan node's stamp
 (`select_node_v2.scan_stamps`) and the union node's
 (`datasource_nodes.create_union_datasource_candidate`)."""
 

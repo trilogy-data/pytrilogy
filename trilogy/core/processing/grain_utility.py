@@ -22,12 +22,14 @@ from trilogy.core.models.execute import (
     UnionCTE,
     UnnestJoin,
 )
-from trilogy.core.processing.condition_utility import (
-    decompose_condition,
-    is_null_concept,
-    is_scalar_condition,
+from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.processing.condition_null_proofs import (
     non_null_proofs,
     opaque_binding_addresses,
+)
+from trilogy.core.processing.condition_utility import (
+    is_null_concept,
+    is_scalar_condition,
 )
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,

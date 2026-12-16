@@ -18,7 +18,7 @@ from trilogy.core.models.build import (
     BuildGrain,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.processing.condition_domains import (
     MAX_EXACT_COVERS,
     conditions_partition_domain,
     domain_hits,
