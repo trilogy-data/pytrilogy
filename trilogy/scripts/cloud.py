@@ -2825,7 +2825,9 @@ def _label_policy_notes(client: CloudClient, org: str, labels: Iterable[str]) ->
 )
 @click.option("--add", "add", multiple=True, help="Label to add (repeatable).")
 @click.option("--remove", "remove", multiple=True, help="Label to remove (repeatable).")
-@click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
+@click.option(
+    "--dry-run", "-n", is_flag=True, help="Show what would change; change nothing."
+)
 @click.option(
     "--yes", is_flag=True, help="Skip the confirmation for more than one job."
 )
