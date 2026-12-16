@@ -6477,3 +6477,155 @@ class TestWorkspacePushSendsOnlyChangedFiles:
         assert not logged_in.requests_for(
             "PATCH", f"/orgs/{logged_in.org}/workspaces/ws-1/files"
         )
+
+
+class TestJobsLabel:
+    """`jobs label` adds and removes labels on existing jobs, by name, id or
+    name glob, leaving every other label in place."""
+
+    def _jobs(self, api, *jobs: dict) -> None:
+        api.set("GET", f"/orgs/{api.org}/jobs", list(jobs))
+        api.set("PATCH", f"/orgs/{api.org}/jobs/*", {})
+
+    def _patches(self, api) -> dict[str, list]:
+        prefix = f"/orgs/{api.org}/jobs/"
+        return {
+            c.path[len(prefix) :]: c.body["labels"]
+            for c in api.calls
+            if c.method == "PATCH" and c.path.startswith(prefix)
+        }
+
+    def test_adds_a_label_by_name(self, logged_in, run_cloud):
+        self._jobs(logged_in, _job_payload("job-1", "nightly"))
+        result = run_cloud("jobs", "label", "nightly", "--add", "adhoc")
+        assert result.exit_code == 0, result.output
+        assert self._patches(logged_in) == {"job-1": ["adhoc"]}
+        assert "(none) -> adhoc" in result.output
+
+    def test_keeps_the_labels_it_was_not_told_about(self, logged_in, run_cloud):
+        self._jobs(
+            logged_in,
+            {**_job_payload("job-1", "nightly"), "labels": ["keep", "old"]},
+        )
+        result = run_cloud("jobs", "label", "job-1", "--add", "new", "--remove", "old")
+        assert result.exit_code == 0, result.output
+        assert self._patches(logged_in) == {"job-1": ["keep", "new"]}
+
+    def test_a_glob_relabels_every_match_once_after_confirming(
+        self, logged_in, run_cloud
+    ):
+        self._jobs(
+            logged_in,
+            _job_payload("job-1", "adhoc-one"),
+            _job_payload("job-2", "adhoc-two"),
+            _job_payload("job-3", "nightly"),
+        )
+        result = run_cloud(
+            "jobs",
+            "label",
+            "adhoc-one",
+            "--match",
+            "adhoc-*",
+            "--add",
+            "adhoc",
+            input="y\n",
+        )
+        assert result.exit_code == 0, result.output
+        assert self._patches(logged_in) == {"job-1": ["adhoc"], "job-2": ["adhoc"]}
+        assert "Relabelled 2 job(s)" in result.output
+
+    def test_declining_the_confirmation_changes_nothing(self, logged_in, run_cloud):
+        self._jobs(
+            logged_in,
+            _job_payload("job-1", "adhoc-one"),
+            _job_payload("job-2", "adhoc-two"),
+        )
+        result = run_cloud(
+            "jobs", "label", "--match", "adhoc-*", "--add", "adhoc", input="n\n"
+        )
+        assert result.exit_code != 0
+        assert self._patches(logged_in) == {}
+
+    def test_yes_skips_the_confirmation(self, logged_in, run_cloud):
+        self._jobs(
+            logged_in,
+            _job_payload("job-1", "adhoc-one"),
+            _job_payload("job-2", "adhoc-two"),
+        )
+        result = run_cloud(
+            "jobs", "label", "--match", "adhoc-*", "--add", "adhoc", "--yes"
+        )
+        assert result.exit_code == 0, result.output
+        assert len(self._patches(logged_in)) == 2
+
+    def test_a_dry_run_changes_nothing(self, logged_in, run_cloud):
+        self._jobs(
+            logged_in,
+            _job_payload("job-1", "adhoc-one"),
+            {**_job_payload("job-2", "adhoc-two"), "labels": ["adhoc"]},
+        )
+        result = run_cloud(
+            "jobs", "label", "--match", "adhoc-*", "--add", "adhoc", "--dry-run"
+        )
+        assert result.exit_code == 0, result.output
+        assert self._patches(logged_in) == {}
+        assert "adhoc-one: (none) -> adhoc" in result.output
+        assert "1 more already labelled so" in result.output
+        assert "would relabel 1 job(s)" in result.output
+
+    def test_a_job_already_labelled_so_is_left_alone(self, logged_in, run_cloud):
+        self._jobs(logged_in, {**_job_payload("job-1", "nightly"), "labels": ["a"]})
+        result = run_cloud("jobs", "label", "nightly", "--add", "a", "--remove", "b")
+        assert result.exit_code == 0, result.output
+        assert self._patches(logged_in) == {}
+        assert "No change" in result.output
+
+    def test_says_when_a_label_deletes_jobs(self, logged_in, run_cloud):
+        self._jobs(logged_in, _job_payload("job-1", "nightly"))
+        logged_in.set(
+            "GET",
+            f"/orgs/{logged_in.org}/label-policies",
+            {"effective": {"adhoc": {"delete_after_hours": 24}, "keep": {}}},
+        )
+        result = run_cloud(
+            "jobs", "label", "nightly", "--add", "adhoc", "--add", "keep"
+        )
+        assert result.exit_code == 0, result.output
+        assert "deleted after 24 hours" in result.output
+        assert "'keep'" not in result.output
+
+    def test_a_glob_matching_nothing_is_an_error(self, logged_in, run_cloud):
+        self._jobs(logged_in, _job_payload("job-1", "nightly"))
+        result = run_cloud("jobs", "label", "--match", "adhoc-*", "--add", "adhoc")
+        assert result.exit_code != 0
+        assert "No job in org" in result.output
+
+    @pytest.mark.parametrize(
+        "args, message",
+        [
+            (["nightly"], "--add or --remove"),
+            (["--add", "adhoc"], "--match"),
+            (["nightly", "--add", "x", "--remove", "x"], "Both added and removed"),
+            (["nightly", "--add", "Bad Label"], "lowercase letters"),
+            (["nightly", "--add", "a" * 41], "lowercase letters"),
+        ],
+    )
+    def test_refuses_before_touching_any_job(self, logged_in, run_cloud, args, message):
+        self._jobs(logged_in, _job_payload("job-1", "nightly"))
+        result = run_cloud("jobs", "label", *args)
+        assert result.exit_code != 0
+        assert message in result.output
+        assert self._patches(logged_in) == {}
+
+    def test_refuses_more_labels_than_a_job_may_carry(self, logged_in, run_cloud):
+        self._jobs(
+            logged_in,
+            {
+                **_job_payload("job-1", "nightly"),
+                "labels": [f"l{i:02d}" for i in range(16)],
+            },
+        )
+        result = run_cloud("jobs", "label", "nightly", "--add", "one-more")
+        assert result.exit_code != 0
+        assert "the most is 16" in result.output
+        assert self._patches(logged_in) == {}

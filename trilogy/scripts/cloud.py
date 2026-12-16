@@ -127,7 +127,7 @@ import time
 import tomllib
 import webbrowser
 from collections import Counter, deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -2748,6 +2748,132 @@ def _delete_emptied_schedules(
                 f"  removed schedule {schedule.name!r}, which bound only "
                 "deleted jobs"
             )
+
+
+# Mirrors the API's `job_limits::validate_labels`, checked before any job is
+# touched so a bad label cannot leave half the targets relabelled.
+_LABEL_RE = re.compile(r"[a-z0-9][a-z0-9._:-]*")
+MAX_LABELS = 16
+MAX_LABEL_LEN = 40
+
+
+def _check_labels(labels: Iterable[str]) -> None:
+    for label in labels:
+        if len(label) > MAX_LABEL_LEN or not _LABEL_RE.fullmatch(label):
+            raise CloudError(
+                f"Label {label!r} must be 1-{MAX_LABEL_LEN} lowercase letters, "
+                "digits, '-', '_', '.' or ':', starting with a letter or digit."
+            )
+
+
+def _relabelled(
+    current: Sequence[str] | None, add: Iterable[str], remove: Iterable[str]
+) -> list[str]:
+    return sorted((set(current or ()) | set(add)) - set(remove))
+
+
+def _label_policy_notes(client: CloudClient, org: str, labels: Iterable[str]) -> None:
+    """Say which of *labels* delete the jobs carrying them. Best-effort: an
+    API without label policies says nothing."""
+    try:
+        answer = client.get(f"/orgs/{org}/label-policies") or {}
+    except CloudError:
+        return
+    effective = answer.get("effective") or {}
+    for label in sorted(set(labels)):
+        hours = (effective.get(label) or {}).get("delete_after_hours")
+        if isinstance(hours, int) and hours > 0:
+            print_warning(
+                f"Jobs labelled {label!r} are deleted after {hours} hours "
+                "without a change or a run."
+            )
+
+
+@jobs.command("label")
+@click.argument("jobs_args", metavar="[JOB...]", nargs=-1)
+@click.option(
+    "--match",
+    "patterns",
+    multiple=True,
+    help="Also every job whose name matches this glob, e.g. 'adhoc-*' " "(repeatable).",
+)
+@click.option("--add", "add", multiple=True, help="Label to add (repeatable).")
+@click.option("--remove", "remove", multiple=True, help="Label to remove (repeatable).")
+@click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
+@click.option(
+    "--yes", is_flag=True, help="Skip the confirmation for more than one job."
+)
+@click.pass_context
+def jobs_label(
+    ctx: click.Context,
+    jobs_args: tuple[str, ...],
+    patterns: tuple[str, ...],
+    add: tuple[str, ...],
+    remove: tuple[str, ...],
+    dry_run: bool,
+    yes: bool,
+) -> None:
+    """Add or remove labels on jobs, by name, id or name glob.
+
+    Each job keeps the labels not named here. Labels are not content, so no
+    job version is created. What a label does (such as deleting idle jobs) is
+    the org's label policy.
+    """
+    if not add and not remove:
+        raise click.UsageError("Give at least one --add or --remove.")
+    if not jobs_args and not patterns:
+        raise click.UsageError("Name at least one JOB or give --match.")
+    both = set(add) & set(remove)
+    if both:
+        raise click.UsageError("Both added and removed: " + ", ".join(sorted(both)))
+    _check_labels([*add, *remove])
+    client, org = _org_client(ctx)
+
+    # By id, so a job both named and matched is relabelled once.
+    targets: dict[str, tuple[str, list[str] | None]] = {}
+    for job in _lookup_jobs(client, org, list(dict.fromkeys(jobs_args))):
+        targets[job.id] = (job.name, job.labels)
+    if patterns:
+        matched = [
+            row
+            for row in _job_summaries(client, org)
+            if any(fnmatch.fnmatchcase(row.name, p) for p in patterns)
+        ]
+        if not matched:
+            raise CloudError(f"No job in org {org!r} matches {', '.join(patterns)}.")
+        for row in matched:
+            targets.setdefault(row.id, (row.name, row.labels))
+
+    changes = []
+    for job_id, (name, current) in sorted(targets.items(), key=lambda t: t[1][0]):
+        wanted = _relabelled(current, add, remove)
+        if len(wanted) > MAX_LABELS:
+            raise CloudError(
+                f"{name!r} would carry {len(wanted)} labels; the most is {MAX_LABELS}."
+            )
+        if wanted != sorted(current or ()):
+            changes.append((job_id, name, sorted(current or ()), wanted))
+
+    if not changes:
+        print_info(f"No change: {len(targets)} job(s) already labelled so.")
+        return
+    for _, name, current, wanted in changes:
+        print_info(
+            f"  {name}: {', '.join(current) or '(none)'} -> "
+            f"{', '.join(wanted) or '(none)'}"
+        )
+    unchanged = len(targets) - len(changes)
+    if unchanged:
+        print_info(f"  ({unchanged} more already labelled so)")
+    _label_policy_notes(client, org, add)
+    if dry_run:
+        print_info(f"Dry run: would relabel {len(changes)} job(s).")
+        return
+    if len(changes) > 1 and not yes:
+        click.confirm(f"Relabel {len(changes)} jobs?", abort=True)
+    for job_id, _, _, wanted in changes:
+        client.patch(f"/orgs/{org}/jobs/{job_id}", {"labels": wanted})
+    print_success(f"Relabelled {len(changes)} job(s).")
 
 
 @jobs.command("versions")

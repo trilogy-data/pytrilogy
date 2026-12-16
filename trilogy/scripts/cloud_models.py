@@ -260,6 +260,8 @@ class JobSummary(BaseModel):
     environment_id: str | None = None
     source_key: str | None = None
     current_version_id: str | None = None
+    #: Sorted labels, `None` for none (or from an API older than labels).
+    labels: list[str] | None = None
 
 
 class JobRow(JobSummary):
