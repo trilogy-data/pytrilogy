@@ -423,7 +423,9 @@ def _barrier_closure(
     """What the barriers' grain determines: every column of a group whose grain
     it holds, and each join key's other spellings. A column outside it splits a
     barrier's group, so a rejected row comes back as a row of its own (93431:
-    `r.v0` beside groups by `t.w0`)."""
+    `r.v0` beside groups by `t.w0`). A rowset boundary claiming no grain (its
+    filtered value `species ? c` alone) holds rows no grain determines
+    (`Rowsets.grainless_boundary_is_no_constant`)."""
     held = set(_held_join_keys(_barrier_columns(barriers, buckets, frozenset()), scope))
     held |= _barrier_columns(barriers, buckets, frozenset())
     grown = True
@@ -431,7 +433,11 @@ def _barrier_closure(
         grown = False
         for bucket in buckets.values():
             members = set(bucket.primary_members)
-            if set(bucket.grain_components) <= held and not members <= held:
+            if (
+                set(bucket.grain_components) <= held
+                and not members <= held
+                and (bucket.grain_components or bucket.derivation != Derivation.ROWSET)
+            ):
                 held |= members | _held_join_keys(members, scope)
                 grown = True
     return held

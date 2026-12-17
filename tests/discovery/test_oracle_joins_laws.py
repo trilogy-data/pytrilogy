@@ -645,6 +645,17 @@ FOUND_SEEDS: list[int] = [
     57199,
     72242,
     20114,
+    # 0.3.590: a stand-in beside its rowset's key; a grainless rowset column
+    # under a WHERE; a set's existence source past its CTE
+    277059,
+    250095,
+    255598,
+    275742,
+    # a join more under earlier drafts of 0.3.590
+    347,
+    251950,
+    257759,
+    259234,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

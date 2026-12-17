@@ -1771,4 +1771,21 @@ theorem split_keys_pair_on_the_row_stream :
       (0, 3) ∉ rows := by
   decide
 
+/-- `select city, count(tree_id ? height is not null) as v0 where tree_id in
+(tree_id ? height is not null)`: one address is read twice, as the set the
+WHERE tests and as the value the count reads on each kept row. Folding the
+count into the scan, the value was bound to the set's subselect, a table the
+scan never joins, and the SQL named a table that was not there
+(`set_and_value_of_one_address`, `joins` 255598 and 275742). The value is the
+CASE over the scan's own rows. Trees are `(id, city, height)`, 0 for NULL. -/
+theorem set_and_value_of_one_address :
+    let trees : List (Nat × Nat × Nat) :=
+      [(1, 0, 3), (2, 0, 0), (3, 0, 5), (4, 0, 0), (5, 1, 7), (6, 1, 2)]
+    let set := (trees.filter (·.2.2 != 0)).map (·.1)
+    let kept := trees.filter fun t => set.contains t.1
+    let counted (c : Nat) :=
+      (kept.filter fun t => t.2.1 == c && t.2.2 != 0).length
+    counted 0 = 2 ∧ counted 1 = 2 ∧ kept.length = 4 := by
+  decide
+
 end Trilogy.Filters

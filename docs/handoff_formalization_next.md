@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.589.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.590.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -25,10 +25,14 @@ queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
 failing query since 0.3.588 (31210, 57199 and 72242 were wrong on main's
 nightly records), nor does 180,000-240,000 since 0.3.587; 240,000-300,000
-holds 9 of 120,000 on main and the branch alike (area 4c). The
+holds one since 0.3.590 (259271, area 4c). The
 oracle keeps an `avg` exact (0.3.586) and compares rows with each number
 within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
-sides, so no seed fails on harness rounding.
+sides, so no seed fails on harness rounding: 0.3.590 looked again and found
+none (an exact-against-double `avg` oracle agrees on every expected row of
+`rowsets` and `nested` 0-20,000, and `test_volatile_operand_drawn_once`
+passes 330,000 fresh SQLite draws). A red night or CI run that reads like
+rounding is a planner bug until `show <seed>` says otherwise.
 
 The `Oracle sweep` workflow re-sweeps the `first` and `spellings` range on
 main every night (`.github/workflows/oracle_sweep.yml`; the `expressions`
@@ -1040,11 +1044,24 @@ question of whether the inner select alone is right: run it bare.
   oracle rows into a query's text goes through `shown` (six decimals), or the
   generated queries change. Check a change to the oracle's values by hashing
   every family's query text over 100,000 seeds before and after.
-- `joins` 240,000-300,000 (swept on main at 107ef46, unchanged by 0.3.589):
-  wrong 250095 and 277059 (both models); invalid 255598 and 275742 (both;
-  `Referenced table ... not found`); 259271 raises on base (`renders no
-  column for _virt_filter_species...`). None is reduced, and none is a
-  rounding mismatch. Raise the workflow's `RECORDS_SEEDS` once they are fixed.
+- `joins` 240,000-300,000: 0.3.590 fixed 250095, 277059, 255598 and 275742
+  (`formal/README.md`). 259271 still raises on base (`renders no column for
+  _virt_filter_species...`), and is 466642's shape (area 4b), not a join's:
+  `select tree_form, tag ? species in (species ? sum(height) by species > 4)
+  as v1 where species in (species ? sum(height) by species > 4) and
+  count(tree_id) by * <= 30`. The select's set is the WHERE's own concept and
+  its condition reads an aggregate, so under any WHERE aggregate the set is
+  built once ungated (the WHERE's) and once off the kept rows (the select's)
+  under one address, and the second reads itself. With `sum(height) by
+  species <= 30` as the gate it renders a FROM-less CTE read instead; with a
+  row condition in the set, or a `by city` gate, it plans. It needs the two
+  nodes 466642 asks for. Raise the workflow's `RECORDS_SEEDS` once it is
+  fixed.
+- A group standing in for a rowset (`_drops_relation_side`) is held to the
+  rowset's key only for a window beside a sibling it meets on a column short
+  of that sibling's key (277059). An aggregate consumer is excused because
+  259234's rolls the stand-in up at its grain; one that sums the paired rows
+  as they come would be 277059 again, and no seed shows it yet.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
   suite, not the generator); the generator still writes none.
 - `nested` (`test_oracle_nested_laws.py`) left after 0.3.563: 8628 (summary)
