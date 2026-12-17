@@ -247,11 +247,20 @@ jobs:
         # (and 0.15s) slower or a run 1.3x slower. A comparison that fails is
         # taken again and each query keeps its faster time, so a runner that
         # stalled once does not fail the build.
+        # The base run imports main's python, but the parser extension
+        # installed here is this branch's, whose tree main's python may not
+        # read. A branch that changes the crate gives the base run main's own
+        # build instead (one release compile, skipped otherwise).
         if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' && matrix.duckdb == '2.x'
         run: |
           git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
+          base="$RUNNER_TEMP/base"
+          if ! git diff --quiet FETCH_HEAD -- trilogy/scripts/dependency; then
+            python -m pip install --no-deps --target "$RUNNER_TEMP/base-build" "$RUNNER_TEMP/base"
+            base="$RUNNER_TEMP/base-build"
+          fi
           bench() {
-            python .scripts/generation_benchmark.py --repeat 2 --merge --out "$RUNNER_TEMP/base.json" --trilogy-root "$RUNNER_TEMP/base"
+            python .scripts/generation_benchmark.py --repeat 2 --merge --out "$RUNNER_TEMP/base.json" --trilogy-root "$base"
             python .scripts/generation_benchmark.py --repeat 2 --merge --out "$RUNNER_TEMP/head.json"
           }
           check() {
