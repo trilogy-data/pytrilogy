@@ -96,7 +96,7 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
     one."""
     from trilogy.core.processing.condition_implication import condition_implies
 
-    if not isinstance(cte, CTE):
+    if not isinstance(cte, CTEFields):
         return False
     if cte.condition is not None and (
         atom == cte.condition or condition_implies(cte.condition, atom)
@@ -112,7 +112,7 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
     return bool(refs) and all(
         (sources := cte.source_map.get(r.address))
         and all(
-            isinstance(parent := parents.get(source), CTE)
+            isinstance(parent := parents.get(source), CTEFields)
             and _reads_same_sets(cte, parent, lineage)
             and _atom_holds(parent, atom, lineage)
             for source in sources
@@ -122,7 +122,10 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
 
 
 @dataclass
-class CTE(NamedSource):
+class CTEFields(NamedSource):
+    """A CTE's fields. Every CTE is one (`CTE`, `DatasourceCTE`); a
+    `UnionCTE` is not."""
+
     name: str
     source: QueryDatasource
     output_columns: UniqueList[BuildConcept]
@@ -182,6 +185,8 @@ class CTE(NamedSource):
         if self.collapsed_filters is None:
             self.collapsed_filters = collapsed_filters(self)
 
+
+class CTE(CTEFields):
     @classmethod
     def from_datasource(cls, datasource: BuildDatasource) -> DatasourceCTE:
         qds = QueryDatasource.from_datasource(datasource)
