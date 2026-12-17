@@ -829,8 +829,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     windows' `OPEN` 40037 (summary), but loses the
     summary read in some 40 rollup-law cases: the binding has to be
     re-summed, not refused.
-  - 683500 and 689177 are fixed (0.3.589, `formal/README.md`). 689303
-    (raise, both): `renders no column for v2`, a `dense_rank` window.
+  - 683500 and 689177 are fixed (0.3.589, `formal/README.md`); 689303
+    answers on main.
   - The second fix first followed a filter's membership set to its
     grouping and projected the filter too (691038, caught by the range's
     A/B): read a parent's channel (`input_contracts`) before taking its
