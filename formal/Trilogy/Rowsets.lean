@@ -1321,5 +1321,43 @@ theorem total_rides_any_dedup :
     dedupOn [(1, 2), (1, 2), (2, 2)] = [(1, 2), (2, 2)] := by
   decide
 
+/-- A window over a select-grain aggregate is one value per the select's row,
+not per its partition: `count(min(h)) over (partition by city order by
+sum(h))` at `(city, big)` is 0 and 1 in city A, so `city` fixes no value of
+it. Claimed one per city, a dedup grouped by the value and dropped it, and
+FINAL paired the copies on the rest (72242, 31210). Rows are `(city, v0)`. -/
+def runningCounts : List (Nat × Nat) := [(0, 0), (0, 1), (1, 1), (1, 2)]
+
+theorem window_over_select_aggregate_claims_no_partition :
+    ¬ runningCounts.all fun a => runningCounts.all fun b => a.1 != b.1 || a.2 == b.2 := by
+  decide
+
+/-- A window that orders no rows reads its whole partition: `min(c) over
+(partition by city)` is one value per city, and keeps the FD (20114). Rows are
+`(city, c)`. -/
+def partitionRows : List (Nat × Nat) := [(0, 3), (0, 5), (1, 2)]
+
+def partitionMin (k : Nat) : Nat :=
+  ((partitionRows.filter (·.1 == k)).map (·.2)).foldl min 100
+
+theorem unordered_window_is_partition_value :
+    let out := partitionRows.map fun r => (r.1, partitionMin r.1)
+    out.all fun a => out.all fun b => a.1 != b.1 || a.2 == b.2 := by
+  decide
+
+/-- A rowset's filtered key (`city ? c as v0`) is a component of its grain
+and carries none of its own; an empty grain reads as a constant, which it is
+not: Acer has a row per city. Read as one, rows joined to the rowset were not
+deduped to the select's grain, and a rank over them counted each Acer tree
+once per row (57199). Rows are `(species, v0)`. -/
+def filteredKeyRows : List (Nat × Nat) := [(0, 0), (0, 1), (1, 0)]
+
+def rankAbove (xs : List Nat) (v : Nat) : Nat := (xs.filter (· < v)).length + 1
+
+theorem grainless_rowset_column_is_no_constant :
+    (filteredKeyRows.map (·.2)).eraseDups.length = 2 ∧
+      rankAbove [0, 0, 1] 1 = 3 ∧ rankAbove [0, 1] 1 = 2 := by
+  decide
+
 end Rowsets
 end Trilogy

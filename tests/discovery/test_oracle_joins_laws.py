@@ -639,6 +639,12 @@ FOUND_SEEDS: list[int] = [
     236662,
     195572,
     210839,
+    # 0.3.588: a rowset's ordered window claims no partition FD; a filtered
+    # key of a rowset no constant
+    31210,
+    57199,
+    72242,
+    20114,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

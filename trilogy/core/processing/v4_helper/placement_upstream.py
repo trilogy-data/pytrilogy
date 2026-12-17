@@ -27,7 +27,11 @@ from .placement_base import (
 )
 from .placement_elected_hosts import _upstream_most
 from .placement_exposing import _uncovered_exposing_output_contributor
-from .placement_relation_hosts import _at_final, _window_over_rows
+from .placement_relation_hosts import (
+    _at_final,
+    _reads_stored_aggregate,
+    _window_over_rows,
+)
 
 
 def _set_keyed_by_its_groups(gid: str, scope: "_PlacementScope") -> bool:
@@ -88,7 +92,7 @@ def _hosts_reading_unfiltered_rows(
                 buckets[gid].derivation in _EMITS_GROUP_BY
                 or _derives_atom_input(buckets[gid], row_inputs)
             )
-            or windows
+            or (windows or _reads_stored_aggregate(gid, scope))
             and _window_over_rows(gid, scope)
         )
     ]

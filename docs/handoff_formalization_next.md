@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.587.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.588.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -23,7 +23,8 @@ of those selects as `with r as <select>`, read back as a table) to 96,000,
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
-failing query, nor does 180,000-240,000 since 0.3.587 (area 4c). The
+failing query since 0.3.588 (31210, 57199 and 72242 were wrong on main's
+nightly records), nor does 180,000-240,000 since 0.3.587 (area 4c). The
 oracle keeps an `avg` exact (0.3.586) and compares rows with each number
 within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
 sides, so no seed fails on harness rounding.
@@ -406,8 +407,10 @@ or fix their planning beyond keeping existing tests green.
   (`tests/engine/_clickhouse_cases.py`).
 - `tests/scripts/test_cli_consistency.py::test_ingest_output_passes_integration`
   validates TPC-DS against the `std` types; tightening one breaks there.
-- `test_volatile_operand_drawn_once[SQLITE]` is unseeded and can fail on a
-  rare draw (a 17-digit float text); a `Writings.lean` lead.
+- `test_volatile_operand_drawn_once` draws `random(1000000) / 7.0 * 10.0 **
+  (random(40) - 20)`, which renders `power(r / 7.0 * 10.0, e)`: `**` parses
+  at `*`'s precedence, left-associative (`2 * 3 ** 2` is 36, `2 ** 3 ** 2`
+  is 64). Being changed separately; the draw relies on the current parse.
 - The Lean job restores `formal/.lake`, so it rebuilds only what a PR touched.
 
 ## Leads
@@ -584,16 +587,14 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   then 'b' else 'o' end as fc, row_number fc as v0 where min(height) by city
   > count(tree_id) by tree_form`, expected `('o', 1)`: the window's merge
   joins the condition aggregate by `city` onto a basic at `species` grain
-  holding no `city`, though the elected tree-rows bridge holds it); wrong
-  rows 34305 and, on the summary only, 40037.
+  holding no `city`, though the elected tree-rows bridge holds it). 0.3.588
+  fixed the wrong rows 34305 and 40037 (`formal/README.md`).
 
 - A filtered key under a WHERE gate reads rows the gate never filtered:
   `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
   max(height) by tree_form = sum(height) by tree_form` returns B (24973).
   `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
   groups too filtered another shape twice.
-- 40037 on the summary: a re-sum fans out beside a window or a `by`
-  denominator.
 - Two parents of one group with no pairing render as a cross join; the
   keyless-join guard does not fire (59727 before its fix).
 - Efficiency: a summary no longer answers `agg(x ? k in <set>)` (301 of
@@ -1302,6 +1303,25 @@ question of whether the inner select alone is right: run it bare.
     (per-side dedupe), not once per joined row; the oracle follows it
     (`agg_value` over `side_rows`).
   - `nested` past 40,000 is unswept.
+  - Read main's nightly `joins` records, not only the handoff: at 0dd90cb
+    they held 31210, 57199 and 72242 wrong (each fixed in 0.3.588), none of
+    them listed here. A records job never fails on a wrong seed.
+  - **Efficiency lead, `joins` 20114** (+1 join over main, in
+    `accepted_regressions.json`). `select t.city, r.v0, t.w0, min(t.w0) as
+    p0, min(t.w0) by t.city as p1 union join r.city = t.city` over a rowset
+    `r` with a running window `v0`: main grouped `p1` with `p0` at `(t.city,
+    r.v0, t.w0)`, because the false FD `r.city -> r.v0` minimized that grain
+    to `t.city`. 0.3.588 drops the FD, so `p1` gets its own GROUP BY and a
+    join back. Main's plan is right there only because `t.city` fixes `t.w0`
+    and `min` is idempotent; `count(r.tree_form) by t.city` in its place is
+    wrong on main (`test_sweep_open_seeds_shapes.py`). The optimization: a
+    `min`/`max` (or any idempotent aggregate) whose argument its `by` grain
+    determines is that argument, so it can ride any finer group holding the
+    grain, with no GROUP BY of its own. Start at the grain minimization in
+    `v4_helper/concept_graph_grains.py` (`_aggregate_input_grain`), prove it
+    in `Rowsets.lean` beside `unordered_window_is_partition_value`, and take
+    20114 out of `accepted_regressions.json` when `oracle_sweep ab` shows it
+    at main's join count.
 
 ### 5. ClickHouse (`Padding.lean`)
 
