@@ -551,7 +551,7 @@ def _build_plan_folds(
 ) -> tuple[list[str], _Plan, _FoldPlan]:
     """The build order, the plan before any fold, and the inline fold."""
     order = _topological_order(group_graph, group_edges)
-    record_twin_reuse(group_graph, order, attrs)
+    record_twin_reuse(group_graph, group_edges, order, attrs)
     readers = _Plan(
         group_graph.copy(),
         dict(group_edges),

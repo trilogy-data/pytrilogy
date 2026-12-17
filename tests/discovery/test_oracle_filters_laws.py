@@ -438,6 +438,9 @@ FOUND_SEEDS = [
     # open until 0.3.589: a FINAL gate beside a stored aggregate, a window
     # numbering rows a set gate rejects, keys split over two filters
     96629, 513155, 683500, 689177,
+    # open until 0.3.591: an elected column a sibling claimed, a total beside
+    # a set
+    409042, 534766,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last

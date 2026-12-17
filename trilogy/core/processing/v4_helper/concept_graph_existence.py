@@ -108,7 +108,7 @@ def _sink_ids(
 
 
 def _atom_uses(conditions: list[BuildWhereClause]) -> _AtomUses:
-    uses = _AtomUses(set(), set(), [], set(), defaultdict(frozenset), defaultdict(set))
+    uses = _AtomUses(set(), set(), [], defaultdict(frozenset), defaultdict(set))
     for clause in conditions:
         for atom in decompose_condition(clause.conditional):
             atom_row_addrs = [c.address for c in atom.row_arguments]
@@ -123,8 +123,6 @@ def _atom_uses(conditions: list[BuildWhereClause]) -> _AtomUses:
                 for address in atom_row_addrs:
                     uses.gate_grains[address] |= atom_grain
                     uses.gate_peers[address] |= set(atom_row_addrs) - {address}
-            if any(atom.existence_arguments):
-                uses.beside_sets.update(atom_row_addrs)
             for arg_group in atom.existence_arguments or ():
                 uses.existence_args.update(ec.address for ec in arg_group)
             uses.existence_pairs += _existence_row_pairs(atom, atom_row_addrs)

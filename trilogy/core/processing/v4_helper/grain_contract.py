@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import (
     Collection,
     Iterable,
+    Sequence,
 )
 from dataclasses import dataclass
 
@@ -170,6 +171,7 @@ def _satisfy_parent_projection_contract(
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
     supplied: list[set[str]],
+    kept: Sequence[set[str]] = (),
 ) -> list[StrategyNode]:
     """Physically satisfy a declared parent projection-grain contract.
 
@@ -180,6 +182,8 @@ def _satisfy_parent_projection_contract(
     shaped: it is never projected, and with none shaped nothing is.
     `supplied[i]` is what parent `i` supplies its siblings: in a per-group
     merge, what its group renders (`renders`), not what its node outputs.
+    `kept[i]` are columns a projection of parent `i` keeps whatever a
+    sibling claims.
     """
     if len(parents) <= 1 or not projection_grain_components:
         return parents
@@ -220,6 +224,8 @@ def _satisfy_parent_projection_contract(
             own if constants_only and not parent.parents else None,
             [held for j, held in enumerate(supplied) if j != idx],
         )
+        if decision is not None and kept:
+            decision = _keeping(decision, kept[idx], parent, environment)
         if decision is None:
             projected.append(parent)
         elif decision.regroup:
@@ -245,6 +251,26 @@ class _ParentProjection:
     concepts: list[BuildConcept]
     # group to the concepts themselves, keeping a bridge key, rather than wrap
     regroup: bool = False
+
+
+def _keeping(
+    decision: _ParentProjection,
+    kept: set[str],
+    parent: StrategyNode,
+    environment: BuildEnvironment,
+) -> _ParentProjection:
+    """`decision` carrying the `kept` columns it would drop that are values of
+    the columns it keeps (`Filters.elected_value_is_kept`). One keyed off a
+    column it drops, a sibling renders by that key."""
+    columns = {c.address for c in decision.concepts}
+    dropped = (kept & {o.address for o in parent.usable_outputs}) - columns
+    dropped = _fd_at_grain_addresses(dropped, frozenset(columns), environment)
+    if not dropped:
+        return decision
+    return _ParentProjection(
+        decision.concepts + _concepts_at(environment, sorted(dropped)),
+        decision.regroup,
+    )
 
 
 def _fd_at_grain_addresses(

@@ -51,21 +51,27 @@ def exposes(group: GroupAttrs, environment: BuildEnvironment) -> frozenset[str]:
 
 
 def record_twin_reuse(
-    group_graph: nx.DiGraph, order: Sequence[str], attrs: dict[str, GroupAttrs]
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    order: Sequence[str],
+    attrs: dict[str, GroupAttrs],
 ) -> None:
     """Set each aggregate's `twin_reused`: the values a grouping group at the
     SAME grain, built before it in `order` and upstream of it, already outputs
     (its pre-condition twin). Grain equality gates out a coarser
     re-aggregation (avg-of-sum), which genuinely recomputes. A twin it does
     not read is no source: a condition-phase copy built after its select-phase
-    twin reads only its own rows."""
+    twin reads only its own rows. Nor is a twin upstream only through a set:
+    a set feeds no rows, so its value never reaches the consumer
+    (`Filters.set_twin_feeds_no_value`)."""
+    row_graph = _row_graph(group_graph, group_edges)
     earlier: list[str] = []
     for gid in order:
         group = attrs.get(gid)
         if group is None or gid == FINAL_NODE_ID:
             continue
         if group.derivation in AGGREGATING_DERIVATIONS:
-            upstream = nx.ancestors(group_graph, gid)
+            upstream = nx.ancestors(row_graph, gid)
             group.twin_reused = frozenset(
                 address
                 for address in group.primary_members
