@@ -12,7 +12,7 @@ from trilogy.core.processing.functional_dependency import strict_fd_determines_a
 from trilogy.core.processing.join_key_groups import axis_scalar_reads
 from trilogy.core.processing.nodes import FilterNode, StrategyNode
 
-from .constants import GROUPING_DERIVATIONS
+from .constants import AGGREGATING_DERIVATIONS, GROUPING_DERIVATIONS
 from .edges import EdgeMap
 from .existence_wiring import _CleanFeederCache
 from .extent_ownership import takes_a_value_on_padding
@@ -66,6 +66,7 @@ def _drops_relation_side(
     node: StrategyNode,
     other_pgid: str,
     other: StrategyNode,
+    beside: list[tuple[set[str], StrategyNode]],
 ) -> bool:
     """A WHERE gate over a rowset boundary's rows stands in for it only
     holding the boundary's join keys: one keyed by `t.city` pairs with no
@@ -75,19 +76,38 @@ def _drops_relation_side(
     keyed by `t.k` holds `r.k` too; a `union` mate is NULL on the other
     side's rows. A key the gate carries beside its grain holds only where
     that grain determines the rowset's rows: `max(r.v0) by r.species` does
-    not hold `r.tree_form` over rows keyed by `r.v0` too (135559)."""
-    if (
-        attrs[pgid].derivation != Derivation.ROWSET
-        or not attrs[other_pgid].is_condition
-    ):
+    not hold `r.tree_form` over rows keyed by `r.v0` too (135559). Any other
+    group stands in the same way beside a sibling read for the key's mate
+    (`beside`, what each other parent supplies past the stand-in): an
+    aggregate at `r.species, t.w0` beside `t` met `t`'s rows on `t.w0` alone
+    (`Rowsets.stand_in_keeps_its_relation`). A sibling the stand-in meets on
+    its key (`by r.species, t.tree_id`) or on no column is paired right."""
+    if attrs[pgid].derivation != Derivation.ROWSET:
         return False
     names = environment.rowsets_of(c.address for c in node.output_concepts)
     keys = environment.rowset_relation_keys(names)
     grain = set(attrs[other_pgid].grain_components) | other.resolve().grain.components
+    if not attrs[other_pgid].is_condition and not any(
+        supplied & _held_keys(environment, keys)
+        and _fans_out(environment, grain, sibling)
+        for supplied, sibling in beside
+    ):
+        return False
     held = grain
     if strict_fd_determines_all(environment, grain, node.resolve().grain.components):
         held = grain | {c.address for c in other.output_concepts}
     return bool(keys) and not _held_keys(environment, keys) & held
+
+
+def _fans_out(
+    environment: BuildEnvironment, grain: set[str], node: StrategyNode
+) -> bool:
+    """A pairing with `node` on `grain`'s columns of it is many to one: with
+    none shared, the merge bridges the two on carried keys instead."""
+    shared = grain & {c.address for c in node.output_concepts}
+    return bool(shared) and not strict_fd_determines_all(
+        environment, shared, node.resolve().grain.components
+    )
 
 
 def _held_keys(environment: BuildEnvironment, keys: set[str]) -> set[str]:
@@ -154,6 +174,7 @@ def _covers(
     gid: str,
     covered: tuple[str, StrategyNode],
     cover: tuple[str, StrategyNode],
+    beside: list[tuple[set[str], StrategyNode]],
 ) -> bool:
     (pgid, node), (other_pgid, other_node) = covered, cover
     return (
@@ -168,7 +189,7 @@ def _covers(
         )
         and _provides(reads, pgid, node) <= _provides(reads, other_pgid, other_node)
         and not _drops_relation_side(
-            reads.attrs, reads.environment, pgid, node, other_pgid, other_node
+            reads.attrs, reads.environment, pgid, node, other_pgid, other_node, beside
         )
     )
 
@@ -185,13 +206,45 @@ def _covered_by_descendant(
     Dropped both, the consumer loses the columns they hold, so the lineage
     descendant stays (73510)."""
     return any(
-        _covers(reads, gid, (pgid, node), other)
+        _covers(
+            reads,
+            gid,
+            (pgid, node),
+            other,
+            _beside(reads, gid, candidates, pgid, other),
+        )
         and (
             pgid in nx.ancestors(reads.group_graph, other[0])
-            or not _covers(reads, gid, other, (pgid, node))
+            or not _covers(
+                reads,
+                gid,
+                other,
+                (pgid, node),
+                _beside(reads, gid, candidates, other[0], (pgid, node)),
+            )
         )
         for other in candidates
     )
+
+
+def _beside(
+    reads: _ParentReads,
+    gid: str,
+    candidates: list[tuple[str, StrategyNode]],
+    pgid: str,
+    cover: tuple[str, StrategyNode],
+) -> list[tuple[set[str], StrategyNode]]:
+    """Each parent beside a covered one, with what it supplies that the cover
+    does not. An aggregating consumer has none: it reads its inputs at their
+    grain, so a pairing that repeats a stand-in's rows is deduplicated."""
+    if reads.attrs[gid].derivation in AGGREGATING_DERIVATIONS:
+        return []
+    held = _provides(reads, *cover)
+    return [
+        (_provides(reads, sibling, node) - held, node)
+        for sibling, node in candidates
+        if sibling not in (pgid, cover[0])
+    ]
 
 
 def _parent_nodes_for(

@@ -415,6 +415,11 @@ def apply_child_merge(parent: CTE, cte: CTE, merge_mode: MergeMode) -> None:
                 or column.address in parent.existence_source_map
             ):
                 parent.source_map[column.address] = []
+    # so is an aggregate's input the child computes and no longer shows
+    # (`count(k ? c)` once its group folded into the child)
+    for address, sources in cte.source_map.items():
+        if not sources and address in parent.existence_source_map:
+            parent.source_map[address] = []
 
     carry_child_state(parent, cte)
     # a re-aggregate the child computed reads its partial where the parent does

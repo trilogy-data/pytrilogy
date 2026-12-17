@@ -1359,5 +1359,43 @@ theorem grainless_rowset_column_is_no_constant :
       rankAbove [0, 0, 1] 1 = 3 ∧ rankAbove [0, 1] 1 = 2 := by
   decide
 
+/-- `rank r.species over t.tree_form order by max(t.w0) by t.tree_form, t.w0,
+r.species` under `equal join r.tree_form = t.tree_form`: `r.species` fixes
+`t.tree_form` through the join, so the aggregate is grouped at `(r.species,
+t.w0)` and holds no `tree_form`. Standing in for `r` beside `t`, it met `t`'s
+rows on `t.w0` alone, and every form with that count came back for each
+species: eight rows for five. Any group stands in for a rowset only holding
+its join key beside the key's mate (277059). `r` is `(species, form)`, `t` is
+`(form, w0)`. -/
+def rSpeciesForm : List (Nat × Nat) := [(1, 1), (2, 1), (3, 2)]
+def tFormCount : List (Nat × Nat) := [(1, 3), (1, 1), (2, 1)]
+
+def joinedOnForm : List (Nat × Nat × Nat) :=
+  rSpeciesForm.flatMap fun r =>
+    (tFormCount.filter (·.1 == r.2)).map fun t => (r.1, t.1, t.2)
+
+theorem stand_in_keeps_its_relation :
+    let groups := (joinedOnForm.map fun x => (x.1, x.2.2)).eraseDups
+    let onCount := groups.flatMap fun g =>
+      (tFormCount.filter (·.2 == g.2)).map fun t => (g.1, t.1, g.2)
+    joinedOnForm.eraseDups.length = 5 ∧ onCount.eraseDups.length = 8 ∧
+      (3, 1, 1) ∈ onCount ∧ (3, 1, 1) ∉ joinedOnForm := by
+  decide
+
+/-- `with r as select city, species ? tree_form is null as v0` claims no
+grain of its own, yet holds a row per `(city, v0)`. Read as the one row an
+empty grain names, `r.v0` was a value of every barrier's keys: `max(t.w0) by
+t.city where r.v0 is null` kept cities A and B, FINAL joined `r` back on the
+city and skipped the WHERE, and A's Ulmus row returned (250095). `r` is
+`(city, v0)`, 0 for NULL. -/
+def rCityFiltered : List (Nat × Nat) := [(0, 4), (0, 0), (1, 0)]
+
+theorem grainless_boundary_is_no_constant :
+    let kept := rCityFiltered.filter (·.2 == 0)
+    let cities := (kept.map (·.1)).eraseDups
+    let rejoined := rCityFiltered.filter fun r => cities.contains r.1
+    kept.length = 2 ∧ rejoined.length = 3 ∧ (0, 4) ∈ rejoined ∧ (0, 4) ∉ kept := by
+  decide
+
 end Rowsets
 end Trilogy
