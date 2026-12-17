@@ -7,7 +7,7 @@ resulting ProcessedQuery.
 
 from trilogy import Dialects
 from trilogy.core.models.environment import Environment
-from trilogy.core.scope_diagnostics import (
+from trilogy.core.scope_diagnostics.extract import (
     DerivedValueScope,
     derived_value_warnings,
     render_derived_value_scopes,

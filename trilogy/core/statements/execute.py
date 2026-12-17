@@ -18,7 +18,7 @@ from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address, Datasource
 from trilogy.core.models.environment import EnvironmentConceptDict
 from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.scope_diagnostics import DerivedValueScope
+from trilogy.core.scope_diagnostics.extract import DerivedValueScope
 
 
 @dataclass

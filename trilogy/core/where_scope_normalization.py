@@ -32,7 +32,7 @@ from trilogy.core.enums import (
     FunctionType,
     Granularity,
 )
-from trilogy.core.having_normalization import _child_exprs
+from trilogy.core.having_normalization.normalize import _child_exprs
 from trilogy.core.models.author import (
     AggregateWrapper,
     Comparison,

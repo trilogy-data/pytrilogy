@@ -27,7 +27,7 @@ from trilogy.core.optimization import optimize_ctes
 from trilogy.core.processing import plan_trace
 from trilogy.core.query_ctes import datasource_to_cte
 from trilogy.core.query_node import LOGGER_PREFIX, get_query_datasources
-from trilogy.core.scope_diagnostics import (
+from trilogy.core.scope_diagnostics.extract import (
     DerivedValueScope,
     extract_derived_value_scopes,
     scoped_join_unused_side_warnings,

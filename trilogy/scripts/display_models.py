@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from trilogy.core.scope_diagnostics import DerivedValueScope
+    from trilogy.core.scope_diagnostics.extract import DerivedValueScope
 
 
 @dataclass

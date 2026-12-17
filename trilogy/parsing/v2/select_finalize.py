@@ -50,7 +50,7 @@ from trilogy.core.enums import (
     Modifier,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.having_normalization import (
+from trilogy.core.having_normalization.normalize import (
     _GROUPING_FNS,
     _aggregate_full_signature,
     _aggregate_node_has_nested_aggregate,
