@@ -29,7 +29,9 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, Join, QueryDatasource
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.statements.author import SelectStatement
 

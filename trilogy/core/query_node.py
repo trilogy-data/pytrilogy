@@ -44,7 +44,7 @@ from trilogy.core.models.build_lineage import (
 )
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials
 from trilogy.core.processing.concept_strategies_v4 import (

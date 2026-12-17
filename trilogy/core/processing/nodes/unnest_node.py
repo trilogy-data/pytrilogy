@@ -1,6 +1,6 @@
 from trilogy.core.enums import SourceType
 from trilogy.core.models.build import BuildConcept, BuildFunction
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.utility import unique

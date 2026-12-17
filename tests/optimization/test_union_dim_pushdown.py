@@ -9,7 +9,9 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
-from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.optimization import reorder_ctes
 from trilogy.core.optimizations.union_dim_pushdown import (

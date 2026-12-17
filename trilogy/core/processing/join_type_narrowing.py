@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join, SourceJoin
+from trilogy.core.models.execute_datasource import SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import (
     ConceptPair,
     coalesced_key_groups,

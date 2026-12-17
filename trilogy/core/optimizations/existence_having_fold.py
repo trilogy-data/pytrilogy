@@ -49,7 +49,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
+from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import pair_matches_nulls
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (

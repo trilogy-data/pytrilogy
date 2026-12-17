@@ -25,7 +25,8 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import CTE, Join, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,
 )

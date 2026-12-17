@@ -27,13 +27,8 @@ from trilogy.core.models.build_environment import (
     BuildEnvironment,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    GuardTerm,
-    Join,
-    JoinGuard,
-    QueryDatasource,
-    SourceJoin,
-)
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import GuardTerm, Join, JoinGuard
 from trilogy.core.models.execute_pairs import ConceptPair, coalesced_key_groups
 from trilogy.core.processing.null_provenance import (
     provenance,

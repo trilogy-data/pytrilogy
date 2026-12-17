@@ -9,7 +9,8 @@ from trilogy.core.models.build import (
     and_atoms,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
+from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.atom_contract import register_remover, removable
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule

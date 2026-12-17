@@ -23,7 +23,7 @@ from trilogy import Dialects, Environment
 from trilogy.core.enums import Purpose, SourceType
 from trilogy.core.models.build import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 
 _WORKING = Path(__file__).resolve().parents[3] / "tests" / "modeling" / "tpc_ds_duckdb"
 

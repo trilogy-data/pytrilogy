@@ -7,7 +7,7 @@ from trilogy.constants import logger
 from trilogy.core.models.build import BuildConcept, BuildFilterItem
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.nodes.base_node import NodeJoin, StrategyNode

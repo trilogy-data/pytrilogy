@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import SetOperator, SourceType
 from trilogy.core.models.build import BuildGrain
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 
 
 @dataclass

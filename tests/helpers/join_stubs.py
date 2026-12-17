@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join
+from trilogy.core.models.execute_joins import Join
 
 
 def stub_pair(side: str, address: str) -> SimpleNamespace:

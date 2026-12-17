@@ -16,7 +16,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, QueryDatasource
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.condition_null_proofs import (
     _atom_proves_non_null,
     concepts_implied_non_null,

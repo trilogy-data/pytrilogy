@@ -1,7 +1,8 @@
 from trilogy import Environment
 from trilogy.core.enums import SourceType
 from trilogy.core.models.build import BuildGrain
-from trilogy.core.models.execute import CTE, QueryDatasource
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_datasource import QueryDatasource
 
 
 def test_datasource_and_cte_own_their_concept_lists():

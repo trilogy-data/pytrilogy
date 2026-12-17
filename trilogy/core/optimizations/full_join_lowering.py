@@ -36,13 +36,9 @@ from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build import BuildConcept, BuildGrain
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import optimization_log
@@ -219,9 +215,7 @@ def _spine_participants(
         # Resolve to the consumer's own instance: a folded parent lives on
         # ``inlined_parents``, and only that instance carries the datasource
         # the spine arm has to read from.
-        record(
-            cte.parent_instance(ordered[0].node), [pair.left for pair in ordered]
-        )
+        record(cte.parent_instance(ordered[0].node), [pair.left for pair in ordered])
         record(cte.parent_instance(join.right), [pair.right for pair in ordered])
 
     if not any(

@@ -18,7 +18,8 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.join_key_carries import key_providers

@@ -12,13 +12,9 @@ from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.utility import UniqueList, assume_unique, unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import (
-        CTE,
-        Join,
-        QueryDatasource,
-        SourceJoin,
-        UnionCTE,
-    )
+    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+    from trilogy.core.models.execute_joins import Join
     from trilogy.core.models.execute_sources import UnnestJoin
 
 

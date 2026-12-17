@@ -20,7 +20,8 @@ from pathlib import Path
 
 from trilogy import Dialects
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, Join
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_joins import Join
 
 TPCDS = Path(__file__).parent.parent / "modeling" / "tpc_ds_duckdb"
 

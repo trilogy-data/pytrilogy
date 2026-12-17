@@ -23,7 +23,9 @@ from trilogy.core.models.build import (
     generate_concept_name,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, Join, QueryDatasource, SourceJoin, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
 from trilogy.core.processing.condition_atoms import decompose_condition

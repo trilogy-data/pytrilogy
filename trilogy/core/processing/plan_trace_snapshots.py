@@ -41,7 +41,9 @@ if TYPE_CHECKING:
     from trilogy.core.models.build import BoolExpr, BuildConcept
     from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-    from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
+    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.execute_joins import Join
     from trilogy.core.models.execute_sources import InputProvider, InputRestriction
     from trilogy.core.models.keyspace import Keyspace
     from trilogy.core.processing.join_resolution import PlannedPairs
@@ -420,7 +422,7 @@ def query_datasource(qds: QueryDatasource, root: StrategyNode) -> QdsTrace:
 
 def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
     from trilogy.core.models.build_datasource import BuildDatasource
-    from trilogy.core.models.execute import Join
+    from trilogy.core.models.execute_joins import Join
 
     if isinstance(source, BuildDatasource):
         return TableRef(source.identifier)
@@ -531,7 +533,8 @@ def _input_restrictions(restrictions: tuple[InputRestriction, ...]) -> str:
 
 
 def cte(c: CTE | UnionCTE) -> CteTrace:
-    from trilogy.core.models.execute import CTE, Join
+    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.execute_joins import Join
 
     out = CteTrace(
         name=c.name,

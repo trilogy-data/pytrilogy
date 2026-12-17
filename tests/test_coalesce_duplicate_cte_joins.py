@@ -7,7 +7,7 @@ with a redundant measure column as a join key; 25GiB OOM at sf=1)."""
 from types import SimpleNamespace
 
 from trilogy.core.enums import JoinType, Modifier
-from trilogy.core.models.execute import Join, coalesce_duplicate_joins
+from trilogy.core.models.execute_joins import Join, coalesce_duplicate_joins
 from trilogy.core.models.execute_pairs import coalesced_key_groups
 
 

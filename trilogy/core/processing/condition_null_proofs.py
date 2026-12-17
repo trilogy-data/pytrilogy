@@ -28,7 +28,7 @@ from trilogy.core.models.build import (
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.condition_atoms import (
     CONDITION_TYPES,
     _eval_literal_comparison,

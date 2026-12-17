@@ -40,7 +40,8 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
 )
-from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.condition_atoms import (
     CONDITION_TYPES,
     decompose_condition,

@@ -33,13 +33,9 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address, AddressArgument
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import pair_matches_nulls
 from trilogy.core.models.execute_sources import (
     InputProvider,

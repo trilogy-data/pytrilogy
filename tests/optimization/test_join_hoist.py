@@ -8,7 +8,9 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, Join, QueryDatasource
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.optimizations.join_hoist import JoinHoist, _datasource_matches
 

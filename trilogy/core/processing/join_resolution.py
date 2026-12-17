@@ -20,7 +20,8 @@ from trilogy.core.models.build_environment import (
     SpanScope,
 )
 from trilogy.core.models.build_lineage import get_grouped_aggregate_wrapper
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_utility import is_scalar_condition
 

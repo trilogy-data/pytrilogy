@@ -22,7 +22,9 @@ from trilogy.core.models.core import (
     DataType,
 )
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.optimization import (

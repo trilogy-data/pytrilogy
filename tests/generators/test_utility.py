@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     JoinOrderOutput,

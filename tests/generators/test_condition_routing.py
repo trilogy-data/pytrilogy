@@ -19,7 +19,7 @@ from trilogy.core.models.build import (
 )
 from trilogy.core.models.build_datasource import BuildUnionDatasource
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.select_graph_sources import (
     _condition_can_apply_after_node_merge,

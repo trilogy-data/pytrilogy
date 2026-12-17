@@ -1,5 +1,6 @@
 from trilogy.core.models.build import BuildGrain
-from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.optimizations.hide_unused_concept import HideUnusedConcepts
 
 

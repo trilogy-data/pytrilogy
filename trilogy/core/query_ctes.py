@@ -13,16 +13,9 @@ from trilogy.core.ergonomics import generate_cte_names
 from trilogy.core.models.build import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute import (
-    CTE,
-    CTEJoin,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnionCTE,
-    coalesce_duplicate_joins,
-)
+from trilogy.core.models.execute import CTE, CTEJoin, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join, coalesce_duplicate_joins
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.utility import assume_unique, unique

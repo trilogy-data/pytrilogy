@@ -18,7 +18,8 @@ from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import RawColumnExpr
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute_datasource import QueryDatasource
 
 
 def _datasource_column_for_concept(

@@ -1,7 +1,8 @@
 from trilogy.core.enums import ComparisonOperator, Derivation, SourceType
 from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, QueryDatasource
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.optimizations.merge_irrelevant_group_by import (
     MergeIrrelevantGroupBy,
     is_grouped_cte,

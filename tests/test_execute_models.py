@@ -8,14 +8,9 @@ from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build import BuildConcept, BuildGrain, BuildSubselectComparison
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-    _fold_rejoined_base,
-)
+from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join, _fold_rejoined_base
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.dialect.base import BaseDialect
@@ -184,7 +179,7 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
     """``QueryDatasource.effective_grain`` mirrors the BuildDatasource version
     but excludes the recursive-gating sentinel concept."""
     from trilogy.constants import RECURSIVE_GATING_CONCEPT
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute_datasource import QueryDatasource
 
     key = _key_concept("k")
     gating = BuildConcept(
@@ -212,7 +207,8 @@ def test_reference_of_inlined_datasource_renders_raw_table():
     """An inlined ``DatasourceCTE`` join target renders its raw table under
     the datasource alias; a materialized one is referenced by name."""
     from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE, QueryDatasource
+    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.execute_datasource import QueryDatasource
 
     key = _key_concept("k")
     base_ds = BuildDatasource(
@@ -469,7 +465,7 @@ def test_query_datasource_raises_on_missing_source_map():
     """``QueryDatasource.__post_init__`` raises when an output concept has no
     representation in ``source_map`` (and isn't covered by canonical/pseudonym
     fallbacks)."""
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute_datasource import QueryDatasource
 
     # Two unrelated concepts: one is in source_map, the other isn't and has no
     # canonical/pseudonym tie to it → triggers the SyntaxError raise.
@@ -498,7 +494,7 @@ def test_query_datasource_passes_when_address_in_source_map_but_canonical_differ
     """If a concept's address is in source_map but its canonical_address isn't
     in any other concept's mapped_canonical set (e.g., name != canonical_name),
     the explicit address-in-source_map check at line 681 keeps it valid."""
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute_datasource import QueryDatasource
 
     aliased = BuildConcept(
         name="alias_a",

@@ -38,7 +38,8 @@ from typing import Any
 from trilogy.core.enums import Derivation, JoinType, Modifier
 from trilogy.core.models.build import BuildConcept, and_atoms
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, Join, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import pair_matches_nulls
 from trilogy.core.optimizations.atom_contract import register_remover
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule

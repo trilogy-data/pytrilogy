@@ -7,7 +7,8 @@ from trilogy.core.models.build import (
     BuildFilterItem,
     BuildWhereClause,
 )
-from trilogy.core.models.execute import CTE, Join, UnionCTE
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import append_condition
 from trilogy.core.processing.condition_null_proofs import condition_proves_non_null

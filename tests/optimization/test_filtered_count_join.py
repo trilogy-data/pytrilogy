@@ -7,7 +7,7 @@ is the sole reader of that side — the TPC-H q13 shape.
 
 from tests.helpers.rows import executor_for, fetch_rows
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join
+from trilogy.core.models.execute_joins import Join
 from trilogy.executor import Executor
 
 _MODEL = """

@@ -22,7 +22,8 @@ from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.core.models.build_rowsets import handle_content
-from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import drop_proven_non_null

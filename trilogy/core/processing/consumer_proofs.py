@@ -46,7 +46,8 @@ from trilogy.core.models.build import (
     BuildParenthetical,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import (
     ConceptPair,
     coalesced_key_groups,

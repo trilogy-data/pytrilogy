@@ -29,14 +29,9 @@ from typing import cast
 from trilogy.core.enums import JoinType, SetOperator, SourceType
 from trilogy.core.models.build import BoolExpr, BuildConcept, BuildConceptArgs
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import (
-    CTE,
-    CTEJoin,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, CTEJoin, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.models.execute_sources import SourceBinding, UnnestJoin
 from trilogy.core.optimizations.base_optimization import (

@@ -1,7 +1,7 @@
 from trilogy.core.enums import SetOperator, SourceType
 from trilogy.core.models.build import BoolExpr, BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.nodes.base_node import StrategyNode
 
 

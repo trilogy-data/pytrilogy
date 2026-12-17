@@ -5,7 +5,7 @@ Its steps are the layers below it: `merge_node_joins` (its fields and joins),
 runs them in that order.
 """
 
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.core.processing.nodes.merge_node_outputs import MergeNodeOutputs
 

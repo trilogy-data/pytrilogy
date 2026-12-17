@@ -5,7 +5,8 @@ resolved join types."""
 
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.processing.join_rows import (
     merge_partial_addresses,
     preserved_sources,

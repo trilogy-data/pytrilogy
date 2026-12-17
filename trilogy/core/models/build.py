@@ -44,8 +44,6 @@ from trilogy.utility import string_to_hash
 
 if TYPE_CHECKING:
     from trilogy.core.models.build_environment import BuildEnvironment
-    from trilogy.core.models.execute import CTE, UnionCTE
-if TYPE_CHECKING:
     from trilogy.core.models.build_lineage import (
         BuildAlignClause,
         BuildDeriveClause,
@@ -53,6 +51,7 @@ if TYPE_CHECKING:
         BuildRowsetItem,
         BuildSubselectItem,
     )
+    from trilogy.core.models.execute import CTE, UnionCTE
 
 # Rollable aggregates re-aggregate their precomputed per-group values into the
 # coarser-grain value (`Rollup.lean`). Additive ones re-sum, so each base row

@@ -13,7 +13,7 @@ from trilogy.core.models.build_lineage import (
     BuildRowsetItem,
 )
 from trilogy.core.models.build_rowsets import counted_key
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_null_proofs import condition_proves_non_null

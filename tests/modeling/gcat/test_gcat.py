@@ -8,7 +8,8 @@ from trilogy.core.models.author import Grain
 from trilogy.core.models.build import BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.query_node import get_query_datasources
 from trilogy.parser import parse_text
 from trilogy.parsing.render import Renderer

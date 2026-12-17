@@ -20,7 +20,8 @@ from trilogy.core.models.build import (
     BuildParenthetical,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import CONDITION_TYPES, decompose_condition

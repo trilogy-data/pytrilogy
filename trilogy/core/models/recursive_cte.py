@@ -24,7 +24,8 @@ from trilogy.core.models.build import (
     BuildFunction,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, Join
+from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.utility import unique
 
