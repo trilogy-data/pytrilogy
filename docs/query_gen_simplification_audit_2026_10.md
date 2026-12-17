@@ -9982,6 +9982,20 @@ election, not the padded fallback.
      ignored the new package. `test_fixpoint_contract_laws` patches
      `concept_collection_equivalent_addresses` on `build.concept`.
 
+     **Gate** (seams 200 and 201):
+     - **Corpus** (208 statements): 0 moved after each seam.
+     - **Oracle A/B** against `4bd0c4a`, the last merge of main: 6
+       families (`first`, `spellings`, `joins`, `rowsets`, `filters`,
+       `compositions`), seeds 0 to 1,000. Results: 0 broken, 0 still bad,
+       0 SQL changed. Against `909526f`, `joins` seed 607 differs, and so
+       does `4bd0c4a`: the change came from main's #1327.
+     - **Suite** (`-n 4`): 62,559 passed. The 17 failures are the same
+       credential-less Google tests as `909526f`. After merging main,
+       `tests/modeling` and `tests/optimization` pass (4,626).
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` is at the
+       baseline (228).
+
 ## Gate used
 
 ```
