@@ -423,4 +423,21 @@ theorem running_max_null_first_row :
       ([(none : Option Int)].filter fun k => k == none).length = 1 := by
   decide
 
+/-! ## A widened producer, a stored order key (0.3.588) -/
+
+/-- A value at `(city, species)` read off a node a filter widened in place to
+its rows' `tree_id`: deduped, each tree meets one row of its group; widened,
+the two Acer trees of city A meet two each, and FINAL's lookup on the group
+fans out (34305). Group `0` is (A, Acer), `1` is (A, Quercus). -/
+theorem shared_producer_widened_fans_out :
+    (lookup [0, 0, 1] [(0, 11), (1, 9)]).length = 3 ∧
+      (lookup [0, 0, 1] [(0, 11), (0, 11), (1, 9)]).length = 5 := by decide
+
+/-- A rank ordered by an aggregate a summary stores numbers the summary's
+rows: no group computes the aggregate, so none gates them. Tilia's `max`, the
+lowest, ranks 4th among every group's and 1st among the one group the WHERE
+kept (40037; ordered by `10 - max`). -/
+theorem stored_order_window_counts_ungated_rows :
+    rankD 10 [3, 5, 7, 8] 8 = 4 ∧ rankD 10 [8] 8 = 1 := by decide
+
 end Trilogy.Windows

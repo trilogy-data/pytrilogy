@@ -409,13 +409,13 @@ FOUND_SEEDS = [
     1210,
     # open until 0.3.585: two parents covering each other were both dropped
     28981, 68226, 73510, 134516,
+    # open until 0.3.588: a widened producer copied, a stored order key gated;
+    # 20332 right on main only under its HAVING
+    34305, 40037, 20332,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
-    (34305, "base"): None,
-    (34305, "summary"): None,
-    (40037, "summary"): None,
     (150491, "base"): "global (by *) aggregate",
     (150491, "summary"): "global (by *) aggregate",
     (168674, "base"): "keyless join",

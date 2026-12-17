@@ -241,9 +241,29 @@ def _key_lookup(
             continue
         grain = frozenset(producer.resolve().grain.components)
         keys = _lookup_keys(parent, producer, grain, determined, environment)
-        if keys and _carry_lookup_keys(parent, producer, keys, environment):
-            return producer, keys
+        if not keys:
+            continue
+        carrier = _lookup_carrier(producer, grain, keys, environment)
+        if _carry_lookup_keys(parent, carrier, keys, environment):
+            return carrier, keys
     return None
+
+
+def _lookup_carrier(
+    producer: StrategyNode,
+    grain: frozenset[str],
+    keys: frozenset[str],
+    environment: BuildEnvironment,
+) -> StrategyNode:
+    """The producer to widen with the lookup's keys: a copy where its outputs
+    do not hold its grain, for it renders deduped to them and a key widened in
+    place would undo that dedup for every other reader of it (`v0` by `city,
+    species` over tree rows, carried on `tree_id` for a filter: FINAL's lookup
+    on `city, species` then fans out)."""
+    held = frozenset(c.address for c in producer.output_concepts)
+    if keys <= held or grain <= strict_fd_closure(environment, held):
+        return producer
+    return producer.copy()
 
 
 def _lookup_keys(
