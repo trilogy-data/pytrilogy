@@ -287,11 +287,15 @@ Pipeline stages as used below:
   `v4_helper/*`, `v4_node_generators/*`) builds the StrategyNode tree.
 - PHYSICAL: `StrategyNode.resolve()` (`processing/nodes/*`,
   `join_resolution.py`) produces `QueryDatasource`s; `query_processor`
-  turns them into CTEs (`models/execute.py`, its leaves in `execute_*` and
-  `recursive_cte`).
+  turns them into CTEs (`models/execute.py`: `CTE` over its layers
+  `execute_cte_sources`, `execute_cte_reads` and `execute_cte_grouping`,
+  above `execute_datasource`'s `QueryDatasource` and `execute_joins`' `Join`;
+  its leaves in `execute_*` and `recursive_cte`).
 - MODELS: `Factory` (`models/build_factory.py`, over its layers from
   `factory_pins` up to `factory_environment`) builds the author model into
-  `models/build.py`'s classes; `domain_graph` (over `domain_graph_keys` and
+  the built classes: `BuildConcept` and `BuildGrain` (`build_concept`), the
+  items an expression holds (`build_items`) and the expressions
+  (`models/build.py`); `domain_graph` (over `domain_graph_keys` and
   `domain_graph_proofs`) holds the value-set relations.
 - OPTIMIZED: `core/optimization.py` rule phases over CTEs.
 - RENDER: `dialect/base.py` (`BaseDialect`, over its layers from

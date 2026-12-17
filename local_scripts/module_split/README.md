@@ -80,8 +80,13 @@ class subclasses the top one.
   method on the class, or construct `type(self)` where no subclass exists
   (seam 191, its own commit, so the split verifies against it).
 - **What cannot move:** a `singledispatchmethod`'s registrations (the
-  decorator reads the dispatcher from the class body), a name-mangled
-  method and its callers, and a dataclass's fields (they must sit on the
-  decorated class).
+  decorator reads the dispatcher from the class body), and a name-mangled
+  method and its callers.
+- **A dataclass layers over its fields.** The fields must sit on the
+  decorated class, so first move them, and the decorator, to a bottom
+  dataclass of their own (`CTEFields`, seam 197, its own commit) and leave
+  the class undecorated: it inherits the generated `__init__`, `__eq__`,
+  `__repr__` and `__hash__` unchanged. Only do this for a class that
+  defines none of those itself. The layers then go between the two.
 - **Patches on the class still work.** `patch.object(MergeNode, "x")` sets
   the attribute on the class, ahead of its layers.
