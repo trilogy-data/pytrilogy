@@ -7,11 +7,9 @@ resulting ProcessedQuery.
 
 from trilogy import Dialects
 from trilogy.core.models.environment import Environment
-from trilogy.core.scope_diagnostics.extract import (
-    DerivedValueScope,
-    derived_value_warnings,
-    render_derived_value_scopes,
-)
+from trilogy.core.scope_diagnostics.render import render_derived_value_scopes
+from trilogy.core.scope_diagnostics.scopes import DerivedValueScope
+from trilogy.core.scope_diagnostics.value_warnings import derived_value_warnings
 from trilogy.core.statements.execute import ProcessedQuery
 
 MODEL = """

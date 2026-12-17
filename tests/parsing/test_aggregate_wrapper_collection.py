@@ -30,7 +30,7 @@ from trilogy.core.enums import (
     Purpose,
     WindowType,
 )
-from trilogy.core.having_normalization.normalize import (
+from trilogy.core.having_normalization.aggregates import (
     _child_exprs,
     _collect_aggregate_wrappers,
     _collect_standard_grouping_wrappers,

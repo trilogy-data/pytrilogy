@@ -23,55 +23,29 @@ raise into query processing (callers wrap it) and executes no queries.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import date, datetime
-from typing import Literal
+from dataclasses import dataclass
 
-from trilogy.constants import (
-    DEFAULT_NAMESPACE,
-    VIRTUAL_CONCEPT_PREFIX,
-    MagicConstants,
-)
+from trilogy.constants import VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
-from trilogy.core.enums import (
-    BooleanOperator,
-    Derivation,
-    FunctionClass,
-    FunctionType,
-    JoinType,
-)
+from trilogy.core.enums import BooleanOperator, Derivation, FunctionClass, FunctionType
 from trilogy.core.models.author import (
     AggregateWrapper,
-    Between,
-    Comparison,
     Concept,
     ConceptArgs,
     ConceptRef,
     Conditional,
-    FilterItem,
     Function,
     MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
     RowsetItem,
     SelectLineage,
     SubqueryItem,
-    SubselectItem,
-    WhereClause,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
-from trilogy.core.models.build.conditions import (
-    BuildBetween,
-    BuildComparison,
-    BuildConditional,
-    BuildParenthetical,
-    BuildWhereClause,
-)
+from trilogy.core.models.build.conditions import BuildConditional
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildCaseElse,
-    BuildCaseWhen,
     BuildFilterItem,
     BuildFunction,
     BuildNavigationWindowItem,
@@ -84,233 +58,23 @@ from trilogy.core.models.build.lineage import (
     BuildSelectLineage,
     BuildSubselectItem,
 )
-from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.environment import Environment
+from trilogy.core.scope_diagnostics.render import _render_scoped_join, render_scope_expr
+from trilogy.core.scope_diagnostics.scopes import (
+    DerivedValueScope,
+    Role,
+    ScopeOrder,
+    _short,
+)
 from trilogy.core.statements.author import SelectJoin
 from trilogy.core.where_scope_normalization import WHERE_SCOPE_SALT
 
 _WSCOPE_SUFFIX = f"_{WHERE_SCOPE_SALT}"
 
-_UNRESTRICTED = "NONE — unrestricted population"
-
-_INFIX_OPERATORS: dict[FunctionType, str] = {
-    FunctionType.ADD: "+",
-    FunctionType.SUBTRACT: "-",
-    FunctionType.MULTIPLY: "*",
-    FunctionType.DIVIDE: "/",
-}
 
 _CROSS_ROW_DERIVATIONS = frozenset(
     {Derivation.AGGREGATE, Derivation.WINDOW, Derivation.GROUP_TO}
 )
-
-Role = Literal["selected_output", "where_gate", "upstream"]
-
-
-@dataclass
-class ScopeOrder:
-    expression: str
-    direction: str
-
-    def render(self) -> str:
-        return f"{self.expression} {self.direction}"
-
-
-@dataclass
-class DerivedValueScope:
-    """Factual scope of one planned aggregate/window computation."""
-
-    name: str
-    kind: Literal["aggregate", "window"]
-    expression: str
-    role: Role = "selected_output"
-    input_row_filters: list[str] = field(default_factory=list)
-    # The planner's post-normalization spelling of `input_row_filters`, reported
-    # ONLY when it materially differs — e.g. a scoped-join equivalence group
-    # rewrites a WHERE endpoint to the group representative. Keeps the authored
-    # predicate authoritative while still showing the effective form.
-    normalized_input_row_filters: list[str] = field(default_factory=list)
-    # Scoped-join domain declarations in effect for this statement (`union join
-    # a = b`). Reported so a rewritten WHERE endpoint reads as a join equivalence,
-    # not a vanished/renamed business filter.
-    scoped_joins: list[str] = field(default_factory=list)
-    # Conditions admitting rows using an already-computed cross-row value
-    # (e.g. `total > 1.2 * benchmark` in WHERE). Kept apart from ordinary
-    # input row filters so a recursive aggregate gate never reads as a
-    # plain source-population restriction.
-    admitted_by: list[str] = field(default_factory=list)
-    input_grain: list[str] = field(default_factory=list)
-    # Identity of the counted argument itself (count/count-distinct only) —
-    # NOT the input relation's row grain, which discovery decides and lineage
-    # extraction cannot know. Named to keep the two from being conflated.
-    argument_grain: list[str] = field(default_factory=list)
-    group_by: list[str] = field(default_factory=list)
-    partition_by: list[str] = field(default_factory=list)
-    order_by: list[ScopeOrder] = field(default_factory=list)
-    output_row_filters: list[str] = field(default_factory=list)
-    input_values: list[str] = field(default_factory=list)
-    # Aggregate only: the author pinned no grain, so this value took the
-    # enclosing select's grain. Drives the "inherited select grain" warning;
-    # internal — never serialized into `to_dict`.
-    grain_inherited: bool = False
-    # Window only: salt-stripped addresses the statement's WHERE and HAVING
-    # constrain and the ones this window orders by. Drive the bookend
-    # suppression below; internal — never serialized into `to_dict`.
-    where_concepts: frozenset[str] = frozenset()
-    having_concepts: frozenset[str] = frozenset()
-    order_by_concepts: frozenset[str] = frozenset()
-
-    def to_dict(self) -> dict:
-        """JSON form. `input_row_filters`/`output_row_filters` are schema-stable
-        (serialized even when empty — an empty `input_row_filters` means the
-        unrestricted population); genuinely inapplicable fields are omitted.
-        `kind`/`order_by` are not serialized: the expression is
-        self-describing and ordering is deferred until grain + conditions
-        prove out."""
-        out: dict = {
-            "name": self.name,
-            "expression": self.expression,
-            "role": self.role,
-        }
-        if self.input_values:
-            out["input_values"] = self.input_values
-        out["input_row_filters"] = self.input_row_filters
-        if self.normalized_input_row_filters:
-            out["normalized_input_row_filters"] = self.normalized_input_row_filters
-        if self.scoped_joins:
-            out["scoped_joins"] = self.scoped_joins
-        if self.admitted_by:
-            out["admitted_by"] = self.admitted_by
-        if self.input_grain:
-            out["input_grain"] = self.input_grain
-        if self.argument_grain:
-            out["argument_grain"] = self.argument_grain
-        if self.kind == "aggregate":
-            out["group_by"] = self.group_by
-        if self.kind == "window":
-            out["partition_by"] = self.partition_by
-        out["output_row_filters"] = self.output_row_filters
-        return out
-
-
-def _short(address: str) -> str:
-    parts = address.split(".")
-    if parts and parts[0] == DEFAULT_NAMESPACE:
-        parts = parts[1:]
-    # anonymous inline-subquery namespaces are planner bookkeeping, not names
-    while len(parts) > 1 and parts[0].startswith("_subquery"):
-        parts = parts[1:]
-    return ".".join(parts)
-
-
-def render_scope_expr(expr: object, depth: int = 0) -> str:
-    """Compact, namespace-stripped rendering of author/build expressions for
-    diagnostics. Deliberately lossy (no grains, no datatypes); semantically
-    identical plans should render equivalently. Anonymous virtual concepts
-    (minted names) render through their lineage so internal names never leak.
-    ``depth`` guards against pathological lineage recursion."""
-    if depth > 24:
-        return "..."
-    sub = depth + 1
-    if expr is None:
-        return "null"
-    if isinstance(expr, MagicConstants):
-        return str(expr.value)
-    if isinstance(expr, bool):
-        return str(expr)
-    if isinstance(expr, str):
-        return f"'{expr}'"
-    if isinstance(expr, (int, float)):
-        return str(expr)
-    if isinstance(expr, (date, datetime)):
-        return expr.isoformat()
-    if isinstance(expr, BuildConcept):
-        if expr.name.startswith(VIRTUAL_CONCEPT_PREFIX) and expr.lineage is not None:
-            return render_scope_expr(expr.lineage, sub)
-        return _short(expr.address)
-    if isinstance(expr, (Concept, ConceptRef)):
-        return _short(expr.address)
-    if isinstance(expr, (BuildWhereClause, WhereClause)):
-        return render_scope_expr(expr.conditional, sub)
-    if isinstance(expr, (BuildComparison, Comparison, BuildConditional, Conditional)):
-        # comparison covers the subselect-comparison subclasses of both families
-        return (
-            f"{render_scope_expr(expr.left, sub)} {expr.operator.value}"
-            f" {render_scope_expr(expr.right, sub)}"
-        )
-    if isinstance(expr, (BuildBetween, Between)):
-        return (
-            f"{render_scope_expr(expr.left, sub)} between"
-            f" {render_scope_expr(expr.low, sub)} and"
-            f" {render_scope_expr(expr.high, sub)}"
-        )
-    if isinstance(expr, (BuildParenthetical, Parenthetical)):
-        return f"({render_scope_expr(expr.content, sub)})"
-    if isinstance(expr, (BuildFilterItem, FilterItem)):
-        return (
-            f"{render_scope_expr(expr.content, sub)}"
-            f" ? {render_scope_expr(expr.where.conditional, sub)}"
-        )
-    if isinstance(expr, (BuildSubselectItem, SubselectItem, SubqueryItem)):
-        return f"(select {render_scope_expr(expr.content, sub)})"
-    if isinstance(expr, (BuildRowsetItem, RowsetItem)):
-        return render_scope_expr(expr.content, sub)
-    if isinstance(expr, (BuildAggregateWrapper, AggregateWrapper)):
-        return render_scope_expr(expr.function, sub)
-    if isinstance(expr, (BuildNavigationWindowItem, NavigationWindowItem)):
-        inner = render_scope_expr(expr.content, sub)
-        if expr.offset is not None:
-            return f"{expr.type.value}({inner}, {expr.offset})"
-        return f"{expr.type.value}({inner})"
-    if isinstance(expr, (BuildNumberingWindowItem, NumberingWindowItem)):
-        args = ", ".join(render_scope_expr(a, sub) for a in expr.arguments)
-        return f"{expr.type.value}({args})"
-    if isinstance(expr, BuildCaseWhen):
-        return (
-            f"when {render_scope_expr(expr.comparison, sub)}"
-            f" then {render_scope_expr(expr.expr, sub)}"
-        )
-    if isinstance(expr, BuildCaseElse):
-        return f"else {render_scope_expr(expr.expr, sub)}"
-    if isinstance(expr, (BuildFunction, Function)):
-        operator = expr.operator
-        if operator in (FunctionType.CONSTANT, FunctionType.ALIAS) and expr.arguments:
-            return render_scope_expr(expr.arguments[0], sub)
-        rendered = [render_scope_expr(a, sub) for a in expr.arguments]
-        infix = _INFIX_OPERATORS.get(operator)
-        if infix and len(rendered) == 2:
-            return f"{rendered[0]} {infix} {rendered[1]}"
-        return f"{operator.value}({', '.join(rendered)})"
-    if isinstance(expr, (ListWrapper, list)):
-        return f"[{', '.join(render_scope_expr(a, sub) for a in expr)}]"
-    if isinstance(expr, (TupleWrapper, tuple)):
-        return f"({', '.join(render_scope_expr(a, sub) for a in expr)})"
-    return str(expr)
-
-
-_JOIN_LABELS: dict[JoinType, str] = {
-    JoinType.INNER: "inner",
-    JoinType.LEFT_OUTER: "left",
-    JoinType.RIGHT_OUTER: "right",
-    JoinType.FULL: "full",
-    JoinType.CROSS: "cross",
-    JoinType.SUBSET: "subset",
-    JoinType.UNION: "union",
-    JoinType.EQUAL: "equal",
-}
-
-
-def _render_scoped_join(join: SelectJoin) -> str:
-    """Render a scoped join in its AUTHORED surface form. A subset join is stored
-    with operands swapped onto the superset anchor; undo that so the displayed
-    equality matches what the author wrote."""
-    authored = join.authored or join.join_type
-    if authored is JoinType.SUBSET:
-        left, right = join.target_address, join.source_address
-    else:
-        left, right = join.source_address, join.target_address
-    label = _JOIN_LABELS.get(authored, authored.value)
-    return f"{label} join {_short(left)} = {_short(right)}"
 
 
 def _conjuncts(expr: object) -> list:
@@ -1001,171 +765,3 @@ def extract_derived_value_scopes(
     endpoint the planner rewrote to a join representative reads as a join
     equivalence rather than a changed filter."""
     return _Extractor(environment, scoped_joins).extract(statement)
-
-
-def render_derived_value_scopes(scopes: list[DerivedValueScope]) -> str:
-    """Stable line-oriented text block (no ANSI styling). Empty string when
-    there is nothing to report. An unrestricted input population renders
-    loudly rather than by omission."""
-    if not scopes:
-        return ""
-    lines: list[str] = ["Derived value scopes", ""]
-    for scope in scopes:
-        lines.append(scope.name)
-        lines.append(f"  expression: {scope.expression}")
-        if scope.input_values:
-            lines.append(f"  input values: {', '.join(scope.input_values)}")
-        if scope.input_row_filters:
-            lines.append(f"  input row filters: {'; '.join(scope.input_row_filters)}")
-        elif not scope.admitted_by:
-            lines.append(f"  input row filters: {_UNRESTRICTED}")
-        if scope.normalized_input_row_filters:
-            lines.append(
-                "  normalized input row filters: "
-                f"{'; '.join(scope.normalized_input_row_filters)}"
-            )
-        if scope.scoped_joins:
-            lines.append(f"  scoped joins: {'; '.join(scope.scoped_joins)}")
-        if scope.admitted_by:
-            lines.append(f"  admitted by: {'; '.join(scope.admitted_by)}")
-        if scope.input_grain:
-            lines.append(f"  input grain: {', '.join(scope.input_grain)}")
-        if scope.argument_grain:
-            lines.append(f"  argument grain: {', '.join(scope.argument_grain)}")
-        if scope.group_by:
-            lines.append(f"  group by: {', '.join(scope.group_by)}")
-        if scope.partition_by:
-            lines.append(f"  partition by: {', '.join(scope.partition_by)}")
-        if scope.output_row_filters:
-            lines.append(f"  output row filters: {'; '.join(scope.output_row_filters)}")
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _window_filter_is_deliberate(scope: DerivedValueScope) -> bool:
-    """The bookend shape: widen the window's navigation axis in the WHERE so
-    `lag`/`lead` have neighbours, then narrow back to the reporting range in the
-    HAVING. Either signal — the WHERE axis re-constrained post-window, or a
-    WHERE that only touches concepts the window orders by — means the author
-    already split the work between the two clauses, so telling them to use a
-    HAVING is noise."""
-    if not scope.where_concepts:
-        # filters came from filtered arguments or a consumed rowset, not from a
-        # statement WHERE — nothing here proves intent either way
-        return False
-    if scope.where_concepts & scope.having_concepts:
-        return True
-    return bool(scope.order_by_concepts) and scope.where_concepts.issubset(
-        scope.order_by_concepts
-    )
-
-
-def scoped_join_unused_side_warnings(
-    environment: Environment, join_clauses: list[SelectJoin], used_datasources: set[str]
-) -> list[dict]:
-    """A scoped join whose one side is referenced only as its join key plans
-    without that side: `subset join prem.k = pa.k` with nothing else from
-    `prem` scans `pa` alone, and a projected `prem.k` renders from `pa`. The
-    rows are right by the never-drop-a-row rule, but nothing tells the reader
-    the narrow side was dropped, so name it with the pin and the inversion.
-    Owners are the side's model as authored, whatever this plan's scope hid.
-    ``used_datasources`` are the identifiers the finished plan reads from."""
-    out: list[dict] = []
-    for join in join_clauses:
-        for side, other in (
-            (join.source_address, join.target_address),
-            (join.target_address, join.source_address),
-        ):
-            owners = sorted(
-                ds.identifier
-                for ds in environment.datasources.values()
-                if any(c.address == side for c in ds.output_concepts)
-            )
-            if not owners or set(owners) & used_datasources:
-                continue
-            short_side, short_other = _short(side), _short(other)
-            hints = [
-                (
-                    f"to keep only rows present in {owners[0]}, add "
-                    f"`where {short_side} is not null`"
-                )
-            ]
-            if (join.authored or join.join_type) is JoinType.SUBSET:
-                hints.append(
-                    f"to drive the query from {owners[0]}, write "
-                    f"`subset join {short_other} = {short_side}`"
-                )
-            out.append(
-                {
-                    "kind": "scoped_join_side_unused",
-                    "side": short_side,
-                    "join": _render_scoped_join(join),
-                    "message": (
-                        f"`{short_side}` is referenced only as a join key, so its "
-                        f"model ({', '.join(owners)}) contributed no rows: the key "
-                        f"was read from `{short_other}`'s side and no row was "
-                        f"dropped. {'; '.join(hints)}."
-                    ),
-                }
-            )
-    return out
-
-
-def derived_value_warnings(scopes: list[DerivedValueScope]) -> list[dict]:
-    """Actionable warnings distilled from the factual scope records: computation
-    shapes that usually mean a filter or grain was misapplied. Observational
-    only — each entry names the value, its computed form, and the fix.
-
-    Two patterns are flagged:
-
-    - a window value in the SELECT with a WHERE clause filtering its inputs —
-      WHERE removes rows BEFORE the window computes, so filtering the window
-      result needs a HAVING (suppressed for the deliberate bookend shape, see
-      `_window_filter_is_deliberate`);
-    - an aggregate in the WHERE that pinned no grain and so inherited the
-      SELECT grain instead of computing a single global value."""
-    out: list[dict] = []
-    for scope in scopes:
-        if (
-            scope.kind == "window"
-            and scope.role == "selected_output"
-            and scope.input_row_filters
-            and not _window_filter_is_deliberate(scope)
-        ):
-            out.append(
-                {
-                    "kind": "window_filter_needs_having",
-                    "name": scope.name,
-                    "expression": scope.expression,
-                    "input_row_filters": scope.input_row_filters,
-                    "message": (
-                        f"WHERE ({'; '.join(scope.input_row_filters)}) removes rows "
-                        f"BEFORE the window '{scope.expression}' is computed, so it "
-                        "cannot filter on the window result. To keep only rows by "
-                        "the post-window value (e.g. a rank cutoff), filter it in a "
-                        "HAVING clause instead."
-                    ),
-                }
-            )
-        if (
-            scope.kind == "aggregate"
-            and scope.role == "where_gate"
-            and scope.grain_inherited
-            and scope.group_by != ["*"]
-        ):
-            grain = ", ".join(scope.group_by)
-            out.append(
-                {
-                    "kind": "where_aggregate_inherited_grain",
-                    "name": scope.name,
-                    "expression": scope.expression,
-                    "group_by": scope.group_by,
-                    "message": (
-                        f"Aggregate '{scope.expression}' in the WHERE clause pinned "
-                        f"no grain, so it inherited the SELECT grain (group_by: "
-                        f"{grain}) rather than computing a single global value. If "
-                        "you meant a global comparison, pin it with `by *`."
-                    ),
-                }
-            )
-    return out
