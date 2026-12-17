@@ -494,7 +494,7 @@ def _group_of(source: Any) -> str | None:
 def _cte_ref(consumer: CTE, join: Join, node: CTE | UnionCTE) -> str:
     """The alias the SQL uses, and the CTE behind it when they differ (an
     inlined datasource renders under its table alias)."""
-    alias = join.name_for(consumer, node)
+    alias = consumer.alias_of(node)
     return alias if alias == node.name else f"{alias} ({node.name})"
 
 
@@ -584,8 +584,8 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                     right=_cte_ref(c, j, j.right),
                     type=j.join_type.value,
                     pairs=[
-                        f"{j.name_for(c, k.node)}.{k.left.address}"
-                        f" = {j.name_for(c, j.right)}.{k.right.address}"
+                        f"{c.alias_of(k.node)}.{k.left.address}"
+                        f" = {c.alias_of(j.right)}.{k.right.address}"
                         for k in j.pairs or []
                     ],
                     condition=expression(j.condition),

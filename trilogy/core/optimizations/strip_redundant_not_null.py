@@ -102,7 +102,7 @@ def _inner_join_rejected(cte: CTE) -> set[tuple[str, str]]:
             if pair_matches_nulls(pair):
                 continue
             for node, concept in ((pair.node, pair.left), (join.right, pair.right)):
-                alias = join.name_for(cte, join.authoritative(cte, node))
+                alias = cte.alias_of(cte.parent_instance(node))
                 out.update((alias, a) for a in concept.equivalent_addresses)
     return out
 

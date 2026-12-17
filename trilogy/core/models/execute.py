@@ -83,6 +83,29 @@ LOGGER_PREFIX = "[MODELS_EXECUTE]"
 INVALID_ALIAS_PREFIX = "INVALID_ALIAS"
 
 
+class NamedSource:
+    """A built row source a join names by its `name`: a CTE, or a resolved
+    source. Planning's strategy nodes are not one."""
+
+    if TYPE_CHECKING:
+
+        @property
+        def name(self) -> str: ...
+
+
+class ResolvedSource(NamedSource):
+    """A resolved row source: a join checks its keys against the outputs and
+    refuses it on both of its sides."""
+
+    if TYPE_CHECKING:
+
+        @property
+        def identifier(self) -> str: ...
+
+        @property
+        def output_concepts(self) -> Sequence[BuildConcept]: ...
+
+
 def filter_case_elided(cte: CTE | UnionCTE, lineage: BuildFilterItem) -> bool:
     """A filter's per-row CASE WHEN is redundant, and renders as bare content,
     when every AND-atom of its predicate holds on every row this CTE reads
@@ -135,7 +158,7 @@ def _atom_holds(cte: CTE | UnionCTE, atom: BoolExpr, lineage: BuildFilterItem) -
 
 
 @dataclass
-class CTE:
+class CTE(NamedSource):
     name: str
     source: QueryDatasource
     output_columns: UniqueList[BuildConcept]
@@ -611,7 +634,7 @@ class CTE:
         if len(self.joins) != 1 or not isinstance(self.joins[0], Join):
             return reads
         join = self.joins[0]
-        right = join.name_for(self, join.right)
+        right = self.alias_of(join.right)
         if join.join_type is JoinType.RIGHT_OUTER:
             preserved = {right}
         elif join.join_type is JoinType.LEFT_OUTER:
@@ -631,7 +654,7 @@ class CTE:
         for join in self.joins:
             if not isinstance(join, Join):
                 continue
-            scope.update(join.name_for(self, c) for c in join.participants())
+            scope.update(self.alias_of(c) for c in join.participants())
         return scope
 
     def get_alias(
@@ -1209,18 +1232,48 @@ class CTE:
             return node.consumer_column(concept)
         return concept.safe_address
 
+    def parent_instance(self, node: CTE | UnionCTE) -> CTE | UnionCTE:
+        """This CTE's own parent instance for ``node``.
+
+        Joins keep their own node references, which are *not* the same
+        objects inline moved into ``inlined_parents``. Resolve back to this
+        CTE's own instance so inlined state is read from a single source of
+        truth."""
+        for binding in self.source_bindings(include_inlined=True):
+            if binding.node is not None and binding.node.name == node.name:
+                return binding.node
+        return node
+
+    def alias_of(self, node: CTE | UnionCTE) -> str:
+        """Alias token this CTE references ``node``'s columns by."""
+        if isinstance(node, DatasourceCTE) and self.renders_inline(node):
+            return self.source_key_for(node)
+        return self.source_key_for(node.name)
+
+    def reference_of(self, node: CTE | UnionCTE, quote_character: str) -> str:
+        """FROM/JOIN source text for ``node`` as seen from this CTE.
+
+        A normal CTE is referenced by name; an inlined ``DatasourceCTE``
+        renders its raw table directly under the resolved alias."""
+        node = self.parent_instance(node)
+        q = quote_character
+        alias = f"{q}{self.alias_of(node)}{q}"
+        if isinstance(node, DatasourceCTE) and self.renders_inline(node):
+            return f"{safe_quote(node.datasource.safe_location, q)} as {alias}"
+        return alias
+
 
 def _node_name(node: object) -> str:
-    if isinstance(node, (BuildDatasource, QueryDatasource, CTE, UnionCTE)):
+    if isinstance(node, (BuildDatasource, NamedSource)):
         return node.name
     return str(node)
 
 
 def _node_key(node: object) -> object:
     """Identity for the self-join check; CTE joins are never checked."""
-    if isinstance(node, (BuildDatasource, QueryDatasource)):
+    if isinstance(node, (BuildDatasource, ResolvedSource)):
         return node.identifier
-    if isinstance(node, (CTE, UnionCTE)):
+    if isinstance(node, NamedSource):
         return None
     return id(node)
 
@@ -1307,7 +1360,7 @@ class Join(Generic[NodeT]):
         if self.pairs or not self.concepts:
             return
         for side in (self.left, self.right):
-            if not isinstance(side, (BuildDatasource, QueryDatasource)):
+            if not isinstance(side, (BuildDatasource, ResolvedSource)):
                 continue
             available = {c.address for c in side.output_concepts} | {
                 p for c in side.output_concepts for p in c.pseudonyms
@@ -1433,57 +1486,9 @@ class Join(Generic[NodeT]):
         ) or ",".join(c.address for c in self.concepts or [])
         return f"{self.join_type.value} join {self.right_name} on {keys}"
 
-    @staticmethod
-    def authoritative(consumer: CTE | UnionCTE, node: CTE | UnionCTE) -> CTE | UnionCTE:
-        """The consumer's own parent instance for ``node``.
-
-        Joins keep their own node references, which are *not* the same
-        objects inline moved into ``consumer.inlined_parents``. Resolve back
-        to the consumer's own instance so inlined state is read from a single
-        source of truth."""
-        if isinstance(consumer, CTE):
-            for binding in consumer.source_bindings(include_inlined=True):
-                if binding.node is not None and binding.node.name == node.name:
-                    return binding.node
-        return node
-
-    @staticmethod
-    def _resolve_alias(consumer: CTE | UnionCTE, node: CTE | UnionCTE) -> str:
-        if (
-            isinstance(consumer, CTE)
-            and isinstance(node, DatasourceCTE)
-            and consumer.renders_inline(node)
-        ):
-            return consumer.source_key_for(node)
-        if isinstance(consumer, CTE):
-            return consumer.source_key_for(node.name)
-        return node.name
-
-    def name_for(self, consumer: CTE | UnionCTE, node: CTE | UnionCTE) -> str:
-        """Alias token a consumer references ``node``'s columns by."""
-        return self._resolve_alias(consumer, node)
-
-    def reference_for(
-        self, consumer: CTE | UnionCTE, node: CTE | UnionCTE, quote_character: str
-    ) -> str:
-        """FROM/JOIN source text for ``node`` as seen from ``consumer``.
-
-        A normal CTE is referenced by name; an inlined ``DatasourceCTE``
-        renders its raw table directly under the resolved alias."""
-        node = self.authoritative(consumer, node)
-        q = quote_character
-        alias = f"{q}{self._resolve_alias(consumer, node)}{q}"
-        if (
-            isinstance(consumer, CTE)
-            and isinstance(node, DatasourceCTE)
-            and consumer.renders_inline(node)
-        ):
-            return f"{safe_quote(node.datasource.safe_location, q)} as {alias}"
-        return alias
-
 
 @dataclass
-class QueryDatasource:
+class QueryDatasource(ResolvedSource):
     input_concepts: UniqueList[BuildConcept]
     output_concepts: UniqueList[BuildConcept]
     datasources: list[BuildDatasource | QueryDatasource]
@@ -2062,7 +2067,7 @@ class DatasourceCTE(CTE):
 
 
 @dataclass
-class UnionCTE:
+class UnionCTE(NamedSource):
     name: str
     source: QueryDatasource
     parent_ctes: UniqueList[CTE | UnionCTE]
@@ -2216,6 +2221,15 @@ class UnionCTE:
         # Nothing to group by: see group_to_grain, deduping is the consumer's
         # obligation, never the union's.
         return []
+
+    def parent_instance(self, node: CTE | UnionCTE) -> CTE | UnionCTE:
+        return node
+
+    def alias_of(self, node: CTE | UnionCTE) -> str:
+        return node.name
+
+    def reference_of(self, node: CTE | UnionCTE, quote_character: str) -> str:
+        return f"{quote_character}{node.name}{quote_character}"
 
     def __add__(self, other):
         if not isinstance(other, UnionCTE) or not other.name == self.name:

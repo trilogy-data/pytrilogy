@@ -208,12 +208,11 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
     assert gating.address not in grain.components
 
 
-def test_join_reference_for_inlined_datasource_renders_raw_table():
+def test_reference_of_inlined_datasource_renders_raw_table():
     """An inlined ``DatasourceCTE`` join target renders its raw table under
     the datasource alias; a materialized one is referenced by name."""
-    from trilogy.core.enums import JoinType
     from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE, Join, QueryDatasource
+    from trilogy.core.models.execute import CTE, QueryDatasource
 
     key = _key_concept("k")
     base_ds = BuildDatasource(
@@ -239,25 +238,24 @@ def test_join_reference_for_inlined_datasource_renders_raw_table():
         source_map={key.address: [dim.name]},
         existence_source_map={},
     )
-    join = Join(right=dim, join_type=JoinType.INNER)
 
     # normal parent: referenced by CTE name
     assert consumer.renders_inline(dim) is False
-    assert join.name_for(consumer, dim) == dim.name
-    assert join.reference_for(consumer, dim, '"') == f'"{dim.name}"'
+    assert consumer.alias_of(dim) == dim.name
+    assert consumer.reference_of(dim, '"') == f'"{dim.name}"'
 
     # folded into the consumer (parked on inlined_parents): raw table under
     # the datasource alias
     consumer.parent_ctes = []
     consumer.inlined_parents = [dim]
     assert consumer.renders_inline(dim) is True
-    assert join.name_for(consumer, dim) == base_ds.safe_identifier
-    ref = join.reference_for(consumer, dim, '"')
+    assert consumer.alias_of(dim) == base_ds.safe_identifier
+    ref = consumer.reference_of(dim, '"')
     assert base_ds.safe_location in ref
     assert f'as "{base_ds.safe_identifier}"' in ref
 
 
-def test_join_reference_for_emitted_datasource_ignores_scanned_raw_source():
+def test_reference_of_emitted_datasource_ignores_scanned_raw_source():
     key = _key_concept("k")
     base_ds = BuildDatasource(
         name="base",
@@ -283,14 +281,13 @@ def test_join_reference_for_emitted_datasource_ignores_scanned_raw_source():
         source_map={key.address: [dim.name]},
         existence_source_map={},
     )
-    join = Join(right=dim, join_type=JoinType.INNER)
 
     assert consumer.renders_inline(dim) is False
-    assert join.name_for(consumer, dim) == dim.name
-    assert join.reference_for(consumer, dim, '"') == f'"{dim.name}"'
+    assert consumer.alias_of(dim) == dim.name
+    assert consumer.reference_of(dim, '"') == f'"{dim.name}"'
 
 
-def test_join_reference_for_union_consumer_uses_node_name():
+def test_reference_of_union_consumer_uses_node_name():
     key = _key_concept("k")
     branch = _query_cte("branch", key)
     union = UnionCTE(
@@ -314,8 +311,8 @@ def test_join_reference_for_union_consumer_uses_node_name():
     assert union.safe_identifier == union.name
     assert union.group_to_grain is False
     assert union.group_concepts == []
-    assert join.name_for(union, branch) == branch.name
-    assert join.reference_for(union, branch, '"') == f'"{branch.name}"'
+    assert union.alias_of(branch) == branch.name
+    assert union.reference_of(branch, '"') == f'"{branch.name}"'
     assert join.right_name == branch.name
 
 

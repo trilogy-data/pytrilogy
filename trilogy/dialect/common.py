@@ -122,9 +122,9 @@ def _renders_in_from(consumer: CTE, join: Join, node: CTE | UnionCTE) -> bool:
     scope to check against and is accepted as is."""
     if not any(j is join for j in consumer.joins):
         return True
-    alias = join.name_for(consumer, node)
+    alias = consumer.alias_of(node)
     return alias == consumer.base_alias or any(
-        isinstance(j, Join) and join.name_for(consumer, j.right) == alias
+        isinstance(j, Join) and consumer.alias_of(j.right) == alias
         for j in consumer.joins
     )
 
@@ -137,7 +137,7 @@ def _render_left_concept(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = join.authoritative(consumer, pair.node)
+    node = consumer.parent_instance(pair.node)
     if join.left_local is not None:
         # LHS key is the rendering branch's own base column (no self-alias).
         # If the key also resolves through a hoisted dim, the generic concept
@@ -170,7 +170,7 @@ def _render_left_concept(
         else pair.left.safe_address
     )
     return render_join_concept(
-        join.name_for(consumer, node),
+        consumer.alias_of(node),
         quote_character,
         node,
         pair.left,
@@ -188,14 +188,14 @@ def _render_right_concept(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = join.authoritative(consumer, join.right)
+    node = consumer.parent_instance(join.right)
     col = (
         consumer.column_for(node, pair.right)
         if isinstance(consumer, CTE)
         else pair.right.safe_address
     )
     return render_join_concept(
-        join.name_for(consumer, node),
+        consumer.alias_of(node),
         quote_character,
         node,
         pair.right,
@@ -213,7 +213,7 @@ def render_guard_term(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = join.authoritative(consumer, term.node)
+    node = consumer.parent_instance(term.node)
     col = (
         consumer.column_for(node, term.concept)
         if isinstance(consumer, CTE)
@@ -223,7 +223,7 @@ def render_guard_term(
         # inlined, the constant would test itself, not the side's row
         raise ValueError(f"Presence marker {term.concept.address} lost its column")
     column = render_join_concept(
-        join.name_for(consumer, node),
+        consumer.alias_of(node),
         quote_character,
         node,
         term.concept,
@@ -335,7 +335,7 @@ def render_join(
             key=sort_key,
         )
     )
-    right_ref = join.reference_for(cte, join.right, quote_character)
+    right_ref = cte.reference_of(join.right, quote_character)
     base = f"{join.join_type.value.upper()} JOIN {right_ref} on {joinkeys}"
     for clause in _render_guard(join, cte, quote_character, render_expr_func, use_map):
         base = f"{base} and {clause}"

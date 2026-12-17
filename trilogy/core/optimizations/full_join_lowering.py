@@ -220,9 +220,9 @@ def _spine_participants(
         # ``inlined_parents``, and only that instance carries the datasource
         # the spine arm has to read from.
         record(
-            Join.authoritative(cte, ordered[0].node), [pair.left for pair in ordered]
+            cte.parent_instance(ordered[0].node), [pair.left for pair in ordered]
         )
-        record(Join.authoritative(cte, join.right), [pair.right for pair in ordered])
+        record(cte.parent_instance(join.right), [pair.right for pair in ordered])
 
     if not any(
         render_alias(cte, node) == cte.base_alias for node, _ in providers.values()
