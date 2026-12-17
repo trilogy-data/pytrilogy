@@ -1,8 +1,8 @@
 from trilogy import Dialects
 from trilogy.constants import CONFIG
-from trilogy.core.models.build_concept import BuildGrain
-from trilogy.core.models.execute import CTE
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.optimizations.inline_datasource import (
     InlineDatasource,
     _raw_text_column_refs,

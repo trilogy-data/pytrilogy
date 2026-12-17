@@ -9876,8 +9876,8 @@ election, not the padded fallback.
      The 25 names split into two cycles: the concept and grain (4), and
      the expressions (11). No SQL moved.
 
-199. **`build.py`'s concept, grain and items in owned modules (landed).**
-     Plan `build_concept.py` moved:
+199. **`build.py`'s concept, grain and items in owned modules (landed,
+     then superseded by seam 201).** Plan `build_concept.py` moved:
      - `BuildConceptArgs`, `ConstantInlineable` and the address helpers to
        `build_args` (65);
      - `BuildConcept`, `BuildGrain`, the aggregate wrapper,
@@ -9890,17 +9890,9 @@ election, not the padded fallback.
      `test_fixpoint_contract_laws` patches
      `concept_collection_equivalent_addresses` on `build_concept`.
 
-     **Status.** Nothing in the query-generation models is over 1,000
-     lines. The largest are `build.py` (939) and `build_concept.py` (891),
-     and each holds one runtime cycle that is the model's own:
-     - in `build.py`, the boolean expressions (11 names): each one's
-       `__add__` builds a `BuildConditional`, and its `BoolExpr` union
-       names them all;
-     - in `build_concept.py`, the concept and its grain (4 names): a concept
-       defaults its grain, and a grain is built from concepts.
-
-     The module work this audit set out is done. The open redesign is
-     seam 1.
+     Review found the cut arbitrary: an `_args`, `_concept` and `_items`
+     prefix on one module named nothing a reader looks for. Seams 200 and
+     201 replace it with a cut by domain.
 
      **Gate** (seams 195 to 199, on `909526f`):
      - **Definitions:** `verify.py` finds every top-level definition
@@ -9921,6 +9913,74 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy` and `black` are clean. `ruff check` reports the same
        findings as `909526f` (157 `ISC004`, 71 `EXE001`).
+
+200. **The concept and the conditions read no expression (landed).** Seam
+     198 left five runtime reads that kept the expressions in one cycle
+     with the concept and the conditions. Each is now a question the
+     lineage answers, with the default on `BuildConceptArgs`:
+     - **`as_aggregate`.** The wrapper answers itself and everything else
+       `None`. `BuildConcept.aggregate_lineage` asks it, and it replaces the
+       concept's six `isinstance(lineage, BuildAggregateWrapper)` tests
+       (`zero_on_empty`, `rollup_signature`, `filtered_rollup`,
+       `is_grouping_identity`, `_concept_is_relevant`) and
+       `rollup_reaggregate`'s assert.
+     - **`concept_arguments_are_sources`.** A multiselect answers `False`.
+       It replaces `BuildConcept.sources`' two tests of
+       `BuildMultiSelectLineage`.
+     - **`canonical_str()`.** Each branch of `_canonical_str_for_hash` is
+       now its class's method, with the default `str(self)`. The concept
+       answers `canonical_address_grain`. `canonical_str_for_hash` keeps
+       only the `str()` fallback for a non-lineage value. Subclasses inherit
+       their parent's branch, as the `isinstance` chain gave them
+       (`BuildSubselectComparison`, `BuildHavingClause`).
+     - **`case_filter` and `concept_filter`.** These answer
+       `aggregate_filter`. `BuildFunction.case_filter` holds the CASE
+       branch logic. `BuildFilterItem.concept_filter` answers `x ? c`, and
+       only through a concept, as before.
+     - **`constant_value`.** The three `inline_constant`s read
+       `constant.constant_value`, not `assert isinstance(constant.lineage,
+       BuildFunction)`. `BuildFunction` answers `arguments[0]`. Any other
+       lineage raises a `TypeError`, where the assert raised an
+       `AssertionError`.
+
+     After this, `build.py` has no runtime cycle but the two that are the
+     model's own: the concept with its grain, and the boolean expressions.
+     No SQL moved.
+
+201. **The models are packages: `build/` and `execute/` (landed).** The
+     prefixed modules (`build_*`, `factory_*`, `execute_*`,
+     `recursive_cte`) move into two subpackages, with empty `__init__`s
+     and no re-exports:
+     - `models/build/`, plan `build_domains.py`, cut by domain:
+       - `concept` (800): `BuildConceptArgs`, `BuildConcept`,
+         `BuildGrain`, the concept lists, relevance, the argument readers
+         and `canonical_str_for_hash`;
+       - `conditions` (565): parentheses, AND/OR, comparisons, BETWEEN,
+         WHERE and HAVING, `and_atoms` and `BoolExpr`;
+       - `rollups` (76): the rollable operators, `rollup_operator`,
+         `rollup_reaggregate` and `aggregate_filter`;
+       - `functions` (524): `BuildFunction`, the aggregate wrapper, the
+         CASE, window, order-by and filter items, `is_grain_pinned` and
+         `BuildExpr`;
+       - `lineage` (397): the statement lineages, now with
+         `BuildMultiSelectLineage`, which `BuildUnionSelectLineage`
+         subclasses;
+       - `naming` (94): the name generators. Their registry is a literal,
+         because the module sits above every class it names.
+
+       `constants`, `datasource`, `environment`, `rowsets` and `scope`
+       keep their names under `build/`. `factory/` holds `factory` and its
+       layers `pins`, `expressions`, `lineage` and `environment`.
+     - `models/execute/`: `cte` (the old `execute.py`), `cte_sources`,
+       `cte_reads`, `cte_grouping`, `joins`, `datasource`, `pairs`,
+       `sources`, `filters`, `merges` and `recursive_cte`.
+
+     The runtime imports run one way: concept, then conditions, rollups,
+     functions, lineage and naming. Canonical hashing stays with the
+     concept, not in `naming`, because `BuildFunction`'s rollup signature
+     hashes too. `.gitignore`'s `build/` is anchored to the root, since it
+     ignored the new package. `test_fixpoint_contract_laws` patches
+     `concept_collection_equivalent_addresses` on `build.concept`.
 
 ## Gate used
 

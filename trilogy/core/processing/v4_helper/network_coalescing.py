@@ -15,10 +15,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import (
     coalescing_axis_group,
 )

@@ -3,7 +3,7 @@ with a WHERE filter on city — mirrors the Boston tree reporting query shape.""
 
 from tests.helpers.planning import Spy
 from trilogy import Dialects, parse
-from trilogy.core.models.build_concept import concept_is_relevant
+from trilogy.core.models.build.concept import concept_is_relevant
 from trilogy.core.processing.nodes import merge_node_joins
 
 _UNION_IMPUTE_QUERY = """

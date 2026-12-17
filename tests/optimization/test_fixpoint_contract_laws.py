@@ -9,7 +9,7 @@ import trilogy.core.processing.v4_helper.materialized_roots as roots
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
 from trilogy.core.exceptions import OptimizationNonConvergence
-from trilogy.core.models import build_concept
+from trilogy.core.models.build import concept as build_concept
 from trilogy.core.optimization import build_optimization_rule_plan
 from trilogy.core.optimizations import predicate_pushdown
 from trilogy.core.optimizations.atom_contract import FACT_REMOVERS, REMOVERS

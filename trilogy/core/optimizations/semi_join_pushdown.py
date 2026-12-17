@@ -39,12 +39,12 @@ an enrichment built over full joins is nullable there.
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.execute import CTE, UnionCTE
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import SemiJoinFilter
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.sources import SemiJoinFilter
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import is_grouped_cte, is_sole_consumer, reaches
 

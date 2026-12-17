@@ -11,8 +11,9 @@ from typing import Any
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType
-from trilogy.core.models.build import BoolExpr, BuildComparison, BuildFunction
-from trilogy.core.models.build_concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildComparison
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, EnumType, ValidatedType, ValueRange
 from trilogy.core.processing.condition_atoms import (
     _build_allowed_map,

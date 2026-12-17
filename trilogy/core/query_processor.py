@@ -15,12 +15,14 @@ from trilogy.core.models.author import (
     SelectLineage,
     compute_safe_address,
 )
-from trilogy.core.models.build_concept import BuildMultiSelectLineage
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_lineage import BuildSelectLineage
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
+    BuildSelectLineage,
+)
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.optimization import optimize_ctes
 from trilogy.core.processing import plan_trace
 from trilogy.core.query_ctes import datasource_to_cte

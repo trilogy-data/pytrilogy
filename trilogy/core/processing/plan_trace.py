@@ -30,7 +30,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
     from trilogy.core.processing.nodes import StrategyNode
     from trilogy.core.processing.plan_trace_model import *
     from trilogy.core.processing.plan_trace_model import PlanTrace

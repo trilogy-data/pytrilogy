@@ -5,12 +5,12 @@ from collections import defaultdict
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.utility import walk_lineage
 

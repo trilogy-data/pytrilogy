@@ -287,15 +287,15 @@ Pipeline stages as used below:
   `v4_helper/*`, `v4_node_generators/*`) builds the StrategyNode tree.
 - PHYSICAL: `StrategyNode.resolve()` (`processing/nodes/*`,
   `join_resolution.py`) produces `QueryDatasource`s; `query_processor`
-  turns them into CTEs (`models/execute.py`: `CTE` over its layers
-  `execute_cte_sources`, `execute_cte_reads` and `execute_cte_grouping`,
-  above `execute_datasource`'s `QueryDatasource` and `execute_joins`' `Join`;
-  its leaves in `execute_*` and `recursive_cte`).
-- MODELS: `Factory` (`models/build_factory.py`, over its layers from
-  `factory_pins` up to `factory_environment`) builds the author model into
-  the built classes: `BuildConcept` and `BuildGrain` (`build_concept`), the
-  items an expression holds (`build_items`) and the expressions
-  (`models/build.py`); `domain_graph` (over `domain_graph_keys` and
+  turns them into CTEs (`models/execute/`: `CTE` in `cte`, over its layers
+  `cte_sources`, `cte_reads` and `cte_grouping`, above `datasource`'s
+  `QueryDatasource` and `joins`' `Join`; its leaves beside them).
+- MODELS: `Factory` (`models/build/factory/`, over its layers from `pins`
+  up to `environment`) builds the author model into the built classes in
+  `models/build/`, layered by runtime import: `concept` (`BuildConcept`,
+  `BuildGrain`, what every lineage answers), `conditions`, `rollups`,
+  `functions` (the expressions and their items), `lineage` and `naming`;
+  `domain_graph` (over `domain_graph_keys` and
   `domain_graph_proofs`) holds the value-set relations.
 - OPTIMIZED: `core/optimization.py` rule phases over CTEs.
 - RENDER: `dialect/base.py` (`BaseDialect`, over its layers from

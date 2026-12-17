@@ -7,8 +7,8 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import SetOperator, SourceType
-from trilogy.core.models.build_concept import BuildGrain
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.execute.datasource import QueryDatasource
 
 MODEL = """
 key sale_id int;

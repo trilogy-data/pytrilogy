@@ -12,8 +12,8 @@ from trilogy.core.graph_models import (
     concept_to_node,
     is_datasource_node,
 )
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import (
     AuthoredJoinPair,
     authored_join_pair_candidates,

@@ -24,7 +24,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import PersistMode
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 from trilogy.core.statements.author import PersistStatement
 
 MODEL = """

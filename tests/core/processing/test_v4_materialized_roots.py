@@ -12,10 +12,10 @@ import pytest
 
 from trilogy import Environment
 from trilogy.core.enums import BooleanOperator, Derivation
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.statement_scope import authored_datasources
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph

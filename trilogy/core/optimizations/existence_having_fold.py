@@ -35,24 +35,27 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildComparison,
-    BuildFunction,
-    BuildParenthetical,
-    BuildSubselectComparison,
-)
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_items import BuildCaseWhen, BuildFilterItem
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildComparison,
+    BuildParenthetical,
+    BuildSubselectComparison,
+)
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildFunction,
+)
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import pair_matches_nulls
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import pair_matches_nulls
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     append_condition,

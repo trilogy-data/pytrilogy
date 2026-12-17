@@ -7,8 +7,8 @@ from collections.abc import Collection, Iterable
 
 from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 
 
 def scan_partial_addresses(

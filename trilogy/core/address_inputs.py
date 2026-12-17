@@ -20,7 +20,12 @@ from typing import Any
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType
 from trilogy.core.exceptions import MissingSourceArgumentException
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildGrain,
+    BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
     BuildComparison,
@@ -28,18 +33,13 @@ from trilogy.core.models.build import (
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build_concept import (
-    BuildConcept,
-    BuildGrain,
-    BuildParamaterizedConceptReference,
-)
-from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.datasource import Address, AddressArgument
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import pair_matches_nulls
-from trilogy.core.models.execute_sources import (
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import pair_matches_nulls
+from trilogy.core.models.execute.sources import (
     InputProvider,
     InputRestriction,
     SemiJoinFilter,

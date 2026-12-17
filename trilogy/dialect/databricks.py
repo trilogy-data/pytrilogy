@@ -4,7 +4,7 @@ from typing import Any, ClassVar
 
 from trilogy.core.enums import FunctionType, NullSort, UnnestMode
 from trilogy.core.models.core import DataType, MapWrapper
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES, TableColumn
 from trilogy.dialect.base_functions import (

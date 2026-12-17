@@ -11,10 +11,10 @@ from __future__ import annotations
 from trilogy import Environment
 from trilogy.core.enums import JoinType
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.nodes import MergeNode
 from trilogy.core.processing.v4_helper.source_finer_rollup import (
@@ -146,7 +146,7 @@ def _build(
 ) -> tuple[Environment, BuildEnvironment, list[BuildConcept], BuildWhereClause | None]:
     env = Environment()
     penv, stmts = parse(model + "\n" + select, env)
-    from trilogy.core.models.build_factory import Factory
+    from trilogy.core.models.build.factory.factory import Factory
 
     built = Factory(environment=penv).build(stmts[-1].as_lineage(penv))
     be = penv.materialize_for_select(built.local_concepts)

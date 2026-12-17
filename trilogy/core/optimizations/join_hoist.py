@@ -25,14 +25,14 @@ from dataclasses import dataclass
 from typing import cast
 
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.build import BoolExpr, BuildConditional
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_items import BuildWindowItem
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.conditions import BoolExpr, BuildConditional
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildWindowItem
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,

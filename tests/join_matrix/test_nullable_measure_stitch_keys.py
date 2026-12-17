@@ -24,7 +24,7 @@ from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
 from trilogy.core.enums import Modifier, Purpose
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute_joins import Join
+from trilogy.core.models.execute.joins import Join
 
 # (rid, store, week, year, dow, sales)
 # store 10: only dow=2 rows both years -> sun and mon sums NULL on both sides

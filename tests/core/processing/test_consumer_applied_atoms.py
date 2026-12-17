@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import cast
 
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing.consumer_proofs import ConsumerProofs
 
 

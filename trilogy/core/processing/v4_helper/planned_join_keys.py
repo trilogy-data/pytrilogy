@@ -2,9 +2,9 @@
 groups and unnests."""
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_rowsets import rowset_of
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.rowsets import rowset_of
 from trilogy.core.processing.nodes import GroupNode, StrategyNode, UnnestNode
 
 from .planned_key_widening import (

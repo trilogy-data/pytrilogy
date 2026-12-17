@@ -6,16 +6,13 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import BuildComparison, BuildConditional, BuildFunction
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
-)
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildComparison, BuildConditional
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.condition_null_proofs import (
     _atom_proves_non_null,
     concepts_implied_non_null,
@@ -419,7 +416,7 @@ def test_proves_non_null_helpers():
     )
 
     # BETWEEN proves every concept inside left/low/high non-null.
-    from trilogy.core.models.build import BuildBetween
+    from trilogy.core.models.build.conditions import BuildBetween
 
     assert _atom_proves_non_null(
         BuildBetween(left=x, low=1, high=10), between=True

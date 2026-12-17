@@ -14,7 +14,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.disconnected_errors import (
@@ -200,7 +200,7 @@ def test_filter_over_scoped_join_rowset_measure_not_islanded():
     # in its rowset's component; the only legitimate split here is cur vs nxt
     # (the cross-rowset relationship is the scoped join, not graph reachability).
     from trilogy.core.env_processor import generate_graph
-    from trilogy.core.models.build_items import BuildFilterItem
+    from trilogy.core.models.build.functions import BuildFilterItem
     from trilogy.core.processing.disconnected_components import disconnected_components
 
     env = Environment()

@@ -9,17 +9,17 @@ from trilogy.core.enums import (
     Modifier,
 )
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildComparison,
     BuildConditional,
-    BuildFunction,
     BuildParenthetical,
     BuildWhereClause,
 )
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.datasource import Address
 from trilogy.core.processing.basic_graph import (

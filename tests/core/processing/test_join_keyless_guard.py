@@ -13,10 +13,10 @@ import pytest
 
 from trilogy.core.enums import Granularity, JoinType, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.join_facts import JoinOrderOutput
 from trilogy.core.processing.join_sides import _raise_if_keyless_row_bearing_join
 

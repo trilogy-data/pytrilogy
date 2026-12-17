@@ -4,15 +4,14 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from types import MappingProxyType
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BoolExpr, BuildWhereClause
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
-from trilogy.core.models.build_items import BuildFilterItem
-from trilogy.core.models.build_lineage import BuildRowsetItem
-from trilogy.core.models.build_rowsets import handle_content
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.processing.condition_utility import (
     is_scalar_condition,
     membership_set_addresses,

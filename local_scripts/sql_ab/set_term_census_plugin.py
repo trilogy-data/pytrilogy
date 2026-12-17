@@ -38,7 +38,7 @@ DEFAULT_MODULES = (
     "trilogy.core.optimization",
     "trilogy.core.query_processor",
     "trilogy.core.models.keyspace",
-    "trilogy.core.models.build_environment",
+    "trilogy.core.models.build.environment",
 )
 _OPS: dict[type, str] = {ast.BitOr: "|", ast.Sub: "-", ast.BitAnd: "&"}
 

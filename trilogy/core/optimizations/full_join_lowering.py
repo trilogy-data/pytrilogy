@@ -35,12 +35,12 @@ from __future__ import annotations
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import optimization_log
 from trilogy.core.optimizations.null_safe_join import proven_non_null
 from trilogy.utility import UniqueList, assume_unique, unique

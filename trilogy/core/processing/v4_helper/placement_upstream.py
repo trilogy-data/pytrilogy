@@ -3,9 +3,9 @@ the set gates FINAL pairs."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_items import BuildFilterItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.condition_utility import membership_set_addresses
 from trilogy.core.processing.functional_dependency import (

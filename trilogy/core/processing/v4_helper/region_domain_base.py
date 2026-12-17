@@ -4,7 +4,7 @@ region is demanded, padded, mixed or split."""
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason

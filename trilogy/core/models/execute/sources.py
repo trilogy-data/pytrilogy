@@ -7,18 +7,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from trilogy.core.models.build import BoolExpr, BuildFunction
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.datasource import RawColumnExpr
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, UnionCTE
-    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
 
 def _datasource_column_for_concept(

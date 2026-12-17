@@ -9,7 +9,8 @@ from enum import Enum
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
     BuildComparison,
@@ -17,7 +18,6 @@ from trilogy.core.models.build import (
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 
 CONDITION_TYPES = (

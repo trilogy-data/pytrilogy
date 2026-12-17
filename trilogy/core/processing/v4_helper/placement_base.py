@@ -13,10 +13,11 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_items import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
 )

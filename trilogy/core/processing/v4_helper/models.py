@@ -11,7 +11,7 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.nodes import StrategyNode
 

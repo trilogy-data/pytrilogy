@@ -22,8 +22,8 @@ removes a CTE, so it can happen only finitely often and drive no cycle.
 from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
-from trilogy.core.models.build import and_atoms
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.build.conditions import and_atoms
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 
 AtomRemover = Callable[[CTE, Any], bool]
 

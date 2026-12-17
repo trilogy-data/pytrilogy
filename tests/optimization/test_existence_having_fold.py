@@ -6,7 +6,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
-from trilogy.core.models.execute import UnionCTE
+from trilogy.core.models.execute.cte import UnionCTE
 from trilogy.executor import Executor
 
 MODEL = """

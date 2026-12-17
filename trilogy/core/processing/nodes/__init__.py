@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.models.build_scope import get_canonical_pseudonyms
+from trilogy.core.models.build.scope import get_canonical_pseudonyms
 from trilogy.core.models.environment import Environment
 
 from .base_node import NodeJoin, StrategyNode

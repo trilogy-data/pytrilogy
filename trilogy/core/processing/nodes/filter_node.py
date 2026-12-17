@@ -1,8 +1,8 @@
 from trilogy.core.enums import (
     SourceType,
 )
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing.nodes.base_node import StrategyNode
 
 

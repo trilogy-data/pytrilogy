@@ -33,10 +33,13 @@ from __future__ import annotations
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildFunction, is_grain_pinned
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_items import BuildFilterItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
+    BuildFilterItem,
+    BuildFunction,
+    is_grain_pinned,
+)
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing.condition_null_proofs import concepts_implied_non_null
 

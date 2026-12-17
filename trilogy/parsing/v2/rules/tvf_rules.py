@@ -24,7 +24,7 @@ from trilogy.core.models.author import (
     RowsetItem,
     RowsetLineage,
 )
-from trilogy.core.models.build_args import GROUPING_IDENTITY_FUNCTIONS
+from trilogy.core.models.build.concept import GROUPING_IDENTITY_FUNCTIONS
 from trilogy.core.models.core import (
     DataType,
     EnumType,

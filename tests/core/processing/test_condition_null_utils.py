@@ -5,13 +5,13 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
-    BuildFunction,
     BuildParenthetical,
 )
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import (

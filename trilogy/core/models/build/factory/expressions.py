@@ -35,30 +35,34 @@ from trilogy.core.models.author import (
     WhereClause,
     WindowItem,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildBetween,
-    BuildExpr,
-    BuildFunction,
-    BuildWhereClause,
-)
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
-from trilogy.core.models.build_constants import (
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildBetween,
+    BuildWhereClause,
+)
+from trilogy.core.models.build.constants import (
     _bare_constant,
     _constant_bool_comparison,
     is_constant,
     materialize_constant,
     requires_concept_nesting,
 )
-from trilogy.core.models.build_datasource import BuildColumnAssignment
-from trilogy.core.models.build_items import BuildCaseElse, BuildCaseWhen, BuildOrderItem
-from trilogy.core.models.build_lineage import BuildAlignItem, BuildRowsetLineage
+from trilogy.core.models.build.datasource import BuildColumnAssignment
+from trilogy.core.models.build.factory.pins import FactoryPins
+from trilogy.core.models.build.functions import (
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildExpr,
+    BuildFunction,
+    BuildOrderItem,
+)
+from trilogy.core.models.build.lineage import BuildAlignItem, BuildRowsetLineage
 from trilogy.core.models.core import ListWrapper, MapWrapper
 from trilogy.core.models.datasource import ColumnAssignment
-from trilogy.core.models.factory_pins import FactoryPins
 from trilogy.utility import string_to_hash
 
 

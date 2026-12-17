@@ -5,9 +5,9 @@ the element filters joined beside them."""
 from collections.abc import Mapping, Sequence
 
 from trilogy.core.enums import Derivation, JoinType
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_null_proofs import non_null_proofs
 from trilogy.core.processing.condition_utility import where_of

@@ -17,7 +17,7 @@ from typing import Any
 
 from trilogy import Dialects, Environment, Executor
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.execution.config import RuntimeConfig

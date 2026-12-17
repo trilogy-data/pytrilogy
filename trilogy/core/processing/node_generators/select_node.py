@@ -4,13 +4,14 @@ from trilogy.constants import logger
 from trilogy.core.enums import Derivation, FunctionType
 from trilogy.core.exceptions import NoDatasourceException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildFunction, BuildWhereClause
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
     CanonicalBuildConceptList,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.processing.aggregate_rollup import (
     holds_every_kept_row,
     source_rollup_concepts,

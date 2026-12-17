@@ -1,6 +1,6 @@
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.nodes import StrategyNode, WindowNode
 from trilogy.utility import unique
 

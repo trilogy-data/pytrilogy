@@ -5,13 +5,11 @@ from dataclasses import replace as dc_replace
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, JoinType, Purpose
-from trilogy.core.models.build import BoolExpr, BuildFunction, generate_concept_name
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
+from trilogy.core.models.build.naming import generate_concept_name
 from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import EdgeKind

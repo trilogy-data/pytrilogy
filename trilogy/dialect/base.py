@@ -18,7 +18,7 @@ from trilogy.core.internal import DEFAULT_CONCEPTS
 from trilogy.core.models.author import ConceptRef
 from trilogy.core.models.datasource import Datasource
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.query_persist import process_persist
 from trilogy.core.query_processor import (
     process_call,

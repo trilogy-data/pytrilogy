@@ -3,12 +3,12 @@ both that clause and whatever the parent was already deferring: a summary may
 not roll up rows a grandparent will filter."""
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Purpose
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildWhereClause,
 )
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,

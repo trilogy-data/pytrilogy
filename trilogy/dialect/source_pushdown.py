@@ -39,13 +39,12 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Ordering
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import BuildConcept
 from trilogy.dialect.python_source import speaks_request
 from trilogy.io.contract import (
     OPERATORS,
@@ -65,8 +64,8 @@ ASCENDING_ORDERS = frozenset({Ordering.ASCENDING})
 DESCENDING_ORDERS = frozenset({Ordering.DESCENDING})
 
 if TYPE_CHECKING:
-    from trilogy.core.models.build_datasource import BuildDatasource
-    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.build.datasource import BuildDatasource
+    from trilogy.core.models.execute.cte import CTE
 
 # The operators a plain ``--filter`` can spell. A plain filter is rendered
 # unspaced (``state=CA``) so it survives shell splitting as a single token, which
@@ -217,7 +216,7 @@ def _conjuncts(condition: Any) -> list[Any] | None:
 
 
 def _column_for(datasource: BuildDatasource, concept: BuildConcept) -> str | None:
-    from trilogy.core.models.execute_sources import _datasource_column_for_concept
+    from trilogy.core.models.execute.sources import _datasource_column_for_concept
 
     alias = _datasource_column_for_concept(datasource, concept)
     return alias if isinstance(alias, str) else None

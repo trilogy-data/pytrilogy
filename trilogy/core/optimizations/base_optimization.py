@@ -1,7 +1,7 @@
 from abc import ABC
 
 from trilogy.constants import logger
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 
 # Maps old CTE name -> new CTE name for merged/replaced CTEs
 MergedCTEMap = dict[str, str]

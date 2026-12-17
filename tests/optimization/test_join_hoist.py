@@ -1,17 +1,17 @@
 from trilogy import Dialects
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType, SourceType
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build_concept import BuildGrain
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.optimizations.join_hoist import JoinHoist, _datasource_matches
 
 

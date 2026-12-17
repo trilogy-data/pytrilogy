@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.nodes import StrategyNode
 
 from .grain_contract import _rows_finer_than

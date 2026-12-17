@@ -3,8 +3,8 @@ aggregates, and aggregates constrained by root conditions."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import AggregateGroupingMode, Derivation
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
 
 from .concept_graph_alternatives import _lineage_ancestors
 from .concept_graph_base import _effective_label, _Walk, node_id

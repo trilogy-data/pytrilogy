@@ -60,28 +60,25 @@ from trilogy.core.models.author import (
     SubselectItem,
     WhereClause,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BuildBetween,
     BuildComparison,
     BuildConditional,
-    BuildFunction,
     BuildParenthetical,
     BuildWhereClause,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildConcept,
-    BuildMultiSelectLineage,
-)
-from trilogy.core.models.build_items import (
     BuildCaseElse,
     BuildCaseWhen,
     BuildFilterItem,
+    BuildFunction,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
 )
-from trilogy.core.models.build_lineage import (
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
     BuildRowsetItem,
     BuildRowsetLineage,
     BuildSelectLineage,

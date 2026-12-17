@@ -59,7 +59,7 @@ def pytest_configure(config) -> None:
         return
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     path = f"{out}.{worker}.jsonl" if worker else out
-    from trilogy.core.models import execute as m
+    from trilogy.core.models.execute import cte as m
     from trilogy.core.processing.nodes.base_node import StrategyNode
 
     resolve = StrategyNode.resolve

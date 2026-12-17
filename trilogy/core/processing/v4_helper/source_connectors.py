@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from trilogy.core.models.build_concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.v4_helper.network_candidates import connector_join_keys
 from trilogy.core.processing.v4_helper.network_model import CONNECTOR_NODE_PREFIX

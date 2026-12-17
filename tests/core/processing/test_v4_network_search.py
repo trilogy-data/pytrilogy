@@ -1,7 +1,7 @@
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
 from trilogy.core.processing.v4_helper import network_obligations as nob
 from trilogy.core.processing.v4_helper import network_search as ns
 from trilogy.core.processing.v4_helper import network_topology as nt

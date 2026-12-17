@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept
 
 
 @dataclass(slots=True)

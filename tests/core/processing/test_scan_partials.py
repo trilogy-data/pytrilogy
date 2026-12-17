@@ -2,7 +2,7 @@
 read by the network candidate, the scan node's stamp and the union node's."""
 
 from trilogy import Environment
-from trilogy.core.models.build_datasource import BuildUnionDatasource
+from trilogy.core.models.build.datasource import BuildUnionDatasource
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 
 MODEL = """

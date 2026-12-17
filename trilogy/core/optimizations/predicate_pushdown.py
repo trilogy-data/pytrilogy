@@ -1,17 +1,17 @@
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, JoinType, SetOperator, SourceType
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildParenthetical,
     and_atoms,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.atom_contract import register_remover, removable
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.predicate_pushdown_branches import (

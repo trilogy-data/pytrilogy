@@ -10,21 +10,21 @@ from typing import TYPE_CHECKING, Generic
 
 from trilogy.core.enums import JoinType, Modifier
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute_merges import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.merges import (
     _absorb_join,
     _absorb_mirrored,
     _null_extended_names,
     _pair_norm,
 )
-from trilogy.core.models.execute_pairs import ConceptPair, NodeT
+from trilogy.core.models.execute.pairs import ConceptPair, NodeT
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute_datasource import QueryDatasource
-    from trilogy.core.models.execute_pairs import OtherNodeT
-    from trilogy.core.models.execute_sources import UnnestJoin
+    from trilogy.core.models.execute.datasource import QueryDatasource
+    from trilogy.core.models.execute.pairs import OtherNodeT
+    from trilogy.core.models.execute.sources import UnnestJoin
 
 
 class NamedSource:

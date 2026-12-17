@@ -5,7 +5,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core import query_build_caches
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.reference_index import dependents, strings_in
 

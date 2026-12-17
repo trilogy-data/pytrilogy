@@ -1,8 +1,8 @@
 from trilogy.core.enums import SourceType
-from trilogy.core.models.build import BuildFunction
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.utility import unique
 

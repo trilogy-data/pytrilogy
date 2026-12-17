@@ -7,14 +7,14 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from trilogy.core.enums import Derivation, Granularity
-from trilogy.core.models.build import and_atoms
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import BuildConcept, BuildMultiSelectLineage
-from trilogy.core.models.build_items import BuildFilterItem
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import and_atoms
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import UnionCTE
-    from trilogy.core.models.execute_cte_sources import CTEFields
+    from trilogy.core.models.execute.cte import UnionCTE
+    from trilogy.core.models.execute.cte_sources import CTEFields
 
 
 def _spells(side: BuildConcept, spellings: set[str]) -> bool:

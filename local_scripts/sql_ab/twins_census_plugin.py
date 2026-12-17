@@ -232,8 +232,8 @@ def pytest_runtest_setup(item) -> None:
 def provider_blockers(ds, address: str) -> list[str]:
     """Why `key_providers(ds, address)` is empty: each join that dropped the
     last provider, named by its shape."""
-    from trilogy.core.models.execute_datasource import QueryDatasource
-    from trilogy.core.models.execute_joins import Join
+    from trilogy.core.models.execute.datasource import QueryDatasource
+    from trilogy.core.models.execute.joins import Join
     from trilogy.core.processing import join_key_carries, join_rows
 
     if not isinstance(ds, QueryDatasource):

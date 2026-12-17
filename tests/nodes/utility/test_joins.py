@@ -6,12 +6,12 @@ from trilogy import parse
 from trilogy.core.domain_edges import FDEdge
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import JoinType, Modifier
-from trilogy.core.models.build import BuildFunction
-from trilogy.core.models.build_concept import BuildGrain
-from trilogy.core.models.execute import CTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,

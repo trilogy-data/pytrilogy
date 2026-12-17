@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 from trilogy import Dialects
 from trilogy.core.enums import AggregateGroupingMode
-from trilogy.core.models.build_concept import BuildAggregateWrapper
-from trilogy.core.models.build_lineage import BuildGroupingSets
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.build.functions import BuildAggregateWrapper
+from trilogy.core.models.build.lineage import BuildGroupingSets
+from trilogy.core.models.execute.cte import CTE
 
 MODEL = """
 key eid int;

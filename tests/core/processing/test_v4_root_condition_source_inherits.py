@@ -23,7 +23,7 @@ from unittest.mock import Mock
 
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.processing import concept_strategies_v4
 from trilogy.core.processing.v4_node_generators import root as root_generator
 

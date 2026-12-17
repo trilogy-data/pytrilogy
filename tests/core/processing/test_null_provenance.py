@@ -3,9 +3,9 @@ answers, and restamped when one of its fields is written."""
 
 from tests.core.processing.test_join_padding_provenance import _concept, _qds
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.processing import null_provenance
 from trilogy.core.processing.null_provenance import provenance
 

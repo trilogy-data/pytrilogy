@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build.conditions import BuildComparison
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.condition_domains import simplify_conditions
 from trilogy.core.processing.node_generators.select_helpers.datasource_injection import (

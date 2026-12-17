@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from trilogy import Environment
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     row_keys,

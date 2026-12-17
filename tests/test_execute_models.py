@@ -5,15 +5,15 @@ from pytest import mark, raises
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BuildSubselectComparison
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildSubselectComparison
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join, _fold_rejoined_base
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join, _fold_rejoined_base
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.dialect.base import BaseDialect
 
 
@@ -123,7 +123,7 @@ def _query_cte(
 def test_build_datasource_effective_grain_includes_key_outputs():
     """``effective_grain`` unions the declared grain with any KEY-purpose
     outputs that aren't already in the grain."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
 
     key = _key_concept("k")
     prop = _property_concept("p")
@@ -180,7 +180,7 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
     """``QueryDatasource.effective_grain`` mirrors the BuildDatasource version
     but excludes the recursive-gating sentinel concept."""
     from trilogy.constants import RECURSIVE_GATING_CONCEPT
-    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     key = _key_concept("k")
     gating = BuildConcept(
@@ -207,9 +207,9 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
 def test_reference_of_inlined_datasource_renders_raw_table():
     """An inlined ``DatasourceCTE`` join target renders its raw table under
     the datasource alias; a materialized one is referenced by name."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE
-    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     key = _key_concept("k")
     base_ds = BuildDatasource(
@@ -466,7 +466,7 @@ def test_query_datasource_raises_on_missing_source_map():
     """``QueryDatasource.__post_init__`` raises when an output concept has no
     representation in ``source_map`` (and isn't covered by canonical/pseudonym
     fallbacks)."""
-    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     # Two unrelated concepts: one is in source_map, the other isn't and has no
     # canonical/pseudonym tie to it → triggers the SyntaxError raise.
@@ -495,7 +495,7 @@ def test_query_datasource_passes_when_address_in_source_map_but_canonical_differ
     """If a concept's address is in source_map but its canonical_address isn't
     in any other concept's mapped_canonical set (e.g., name != canonical_name),
     the explicit address-in-source_map check at line 681 keeps it valid."""
-    from trilogy.core.models.execute_datasource import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     aliased = BuildConcept(
         name="alias_a",
@@ -519,8 +519,8 @@ def test_query_datasource_passes_when_address_in_source_map_but_canonical_differ
 def test_unnest_join_equality_and_hash():
     """``UnnestJoin`` equality/hash is keyed on ``safe_identifier`` (alias +
     concept addresses); non-UnnestJoin comparisons return ``NotImplemented``."""
-    from trilogy.core.models.build import BuildFunction
-    from trilogy.core.models.execute_sources import UnnestJoin
+    from trilogy.core.models.build.functions import BuildFunction
+    from trilogy.core.models.execute.sources import UnnestJoin
 
     parent = BuildFunction(
         operator=FunctionType.UNNEST,
@@ -549,8 +549,8 @@ def test_inline_parent_datasource_folds_leaf_into_consumer():
     into the consumer (parent leaves ``parent_ctes``, source maps repoint to
     the datasource, the BD enters ``source.datasources``) and parks the
     CTE-shaped leaf on ``inlined_parents`` for uniform rendering."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE, DatasourceCTE
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE, DatasourceCTE
 
     key = _key_concept("k")
     parent_ds = BuildDatasource(
@@ -635,8 +635,8 @@ def test_cte_add_rejects_union_cte():
 def test_inline_parent_datasource_alias_collision_keeps_existing_source():
     """When a folded datasource would reuse an existing raw alias, render it
     under the parent CTE name without dropping the existing source."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE
 
     key = _key_concept("k")
     parent_ds = BuildDatasource(
@@ -888,7 +888,7 @@ def _consumer_cte(
 
 
 def test_group_concepts_dedups_aliases_of_one_column():
-    from trilogy.core.models.build import BuildFunction
+    from trilogy.core.models.build.functions import BuildFunction
 
     key = _key_concept("k")
     parent = _datasource_cte("orders", key)

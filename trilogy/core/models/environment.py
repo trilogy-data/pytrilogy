@@ -64,8 +64,8 @@ from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build_concept import BuildConcept
-    from trilogy.core.models.build_environment import BuildEnvironment
+    from trilogy.core.models.build.concept import BuildConcept
+    from trilogy.core.models.build.environment import BuildEnvironment
     from trilogy.parsing.helpers import Meta
 
 
@@ -1147,7 +1147,7 @@ class Environment:
         """The exact factory `materialize_for_select` builds (env merges folded
         into the scoped joins) — one construction for the full, baseline and
         delta materializations so the three cannot diverge."""
-        from trilogy.core.models.build_factory import Factory
+        from trilogy.core.models.build.factory.factory import Factory
 
         return Factory(
             self,

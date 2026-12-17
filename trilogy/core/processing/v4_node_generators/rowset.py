@@ -5,15 +5,15 @@ from dataclasses import dataclass, field
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.models.author import MultiSelectLineage, SelectLineage
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import (
-    BuildConcept,
-    BuildGrain,
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
+    BuildRowsetItem,
+    BuildSelectLineage,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSelectLineage
-from trilogy.core.models.build_rowsets import body_address, handle_content, rowset_of
+from trilogy.core.models.build.rowsets import body_address, handle_content, rowset_of
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,

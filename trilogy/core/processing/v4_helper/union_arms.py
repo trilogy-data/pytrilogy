@@ -16,9 +16,9 @@ arms are positional.
 """
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import BuildFunction
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.utility import unique
 
 ARM_SCOPE_PREFIX = "arm:"

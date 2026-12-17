@@ -52,7 +52,7 @@ from trilogy.core.models.author import (
 from trilogy.core.models.environment import Environment
 
 # Suffix for WHERE-scope (population-gate) virtual concept names. Shared with
-# the WHERE factory's ``virtual_scope_salt`` (factory_pins.py) so a minted twin and an
+# the WHERE factory's ``virtual_scope_salt`` (`build/factory/pins.py`) so a minted twin and an
 # anonymous cross-row virtual instantiated during a WHERE build land on the
 # same address for the same expression — while never colliding with the
 # unsalted select-scope instantiation of that expression.

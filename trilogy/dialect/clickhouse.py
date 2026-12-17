@@ -20,8 +20,8 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.author import get_basic_type
 from trilogy.core.models.core import DataType, MapWrapper, NumericType, base_type
-from trilogy.core.models.execute import CTE, UnionCTE
-from trilogy.core.models.execute_joins import Join
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.statements.execute import ColumnInfo, CreateTableInfo
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES

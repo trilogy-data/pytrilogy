@@ -1,9 +1,9 @@
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import BuildSubselectItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import BuildSubselectItem
 from trilogy.core.processing.nodes import GroupNode, StrategyNode, SubselectNode
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.utility import unique

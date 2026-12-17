@@ -3,8 +3,8 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build import generate_concept_name
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
+from trilogy.core.models.build.naming import generate_concept_name
 
 
 def setup_environment():

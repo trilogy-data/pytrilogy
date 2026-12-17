@@ -14,9 +14,9 @@ from trilogy.core.enums import (
     Derivation,
     Purpose,
 )
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-from trilogy.core.models.build_items import BuildFilterItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.functional_dependency import (

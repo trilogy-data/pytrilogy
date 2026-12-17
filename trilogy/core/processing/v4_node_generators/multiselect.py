@@ -10,10 +10,11 @@ from collections import defaultdict
 
 from trilogy.core.enums import JoinType, Modifier, Purpose
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept, BuildMultiSelectLineage
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.nodes import MergeNode, NodeJoin, StrategyNode
 from trilogy.core.processing.v4_helper.history import V4History

@@ -4,9 +4,9 @@ filters."""
 from collections.abc import Callable, Sequence
 
 from trilogy.core import graph as nx
-from trilogy.core.models.build import BoolExpr, BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.functional_dependency import strict_fd_closure

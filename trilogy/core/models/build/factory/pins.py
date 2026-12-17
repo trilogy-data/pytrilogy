@@ -46,30 +46,26 @@ from trilogy.core.models.author import (
     WhereClause,
     raw_select_grain,
 )
-from trilogy.core.models.build import (
-    BuildFunction,
-    BuildParenthetical,
-    BuildWhereClause,
-)
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
-    BuildMultiSelectLineage,
-)
-from trilogy.core.models.build_constants import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildParenthetical, BuildWhereClause
+from trilogy.core.models.build.constants import (
     _constant_value,
     requires_concept_nesting,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_items import BuildFilterItem
-from trilogy.core.models.build_rowsets import rowset_of
-from trilogy.core.models.build_scope import JoinScope
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildFilterItem,
+    BuildFunction,
+)
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage
+from trilogy.core.models.build.rowsets import rowset_of
+from trilogy.core.models.build.scope import JoinScope
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
 from trilogy.core.models.environment import Environment
 
 if TYPE_CHECKING:
-    from trilogy.core.models.build_factory import Factory
+    from trilogy.core.models.build.factory.factory import Factory
 
 
 def _rowset_determines(

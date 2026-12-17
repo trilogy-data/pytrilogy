@@ -4,14 +4,14 @@ from collections.abc import Sequence
 
 from trilogy.constants import CONFIG
 from trilogy.core.enums import Derivation, JoinType
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_items import BuildFilterItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_sources import UnnestJoin
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     append_condition,

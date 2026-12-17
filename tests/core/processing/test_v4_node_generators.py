@@ -19,13 +19,13 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import ComparisonOperator, Derivation
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build import (
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildHavingClause,
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History, search_concepts
 from trilogy.core.processing.nodes import (
     GroupNode,
@@ -931,7 +931,7 @@ class TestMultiGroupAssembly:
 
     def test_rollup_aliases_project_from_grouped_contributor(self):
         from trilogy.core.enums import AggregateGroupingMode
-        from trilogy.core.models.build_concept import BuildGrain
+        from trilogy.core.models.build.concept import BuildGrain
 
         env, benv = _build(ROLLUP_ALIAS_MODEL)
         # Rollup is a select-level clause; stamp it on the build concept directly

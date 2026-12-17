@@ -192,13 +192,13 @@ order by order_id;
 
 def test_inlined_parent_reads_its_table_not_its_narrowed_list():
     from trilogy.core.enums import Modifier, Purpose
-    from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-    from trilogy.core.models.build_datasource import (
+    from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+    from trilogy.core.models.build.datasource import (
         BuildColumnAssignment,
         BuildDatasource,
     )
     from trilogy.core.models.core import DataType
-    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.execute.cte import CTE
     from trilogy.core.optimizations.strip_redundant_not_null import (
         _nullable_before_own_filter,
     )

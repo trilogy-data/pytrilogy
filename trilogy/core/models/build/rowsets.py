@@ -7,10 +7,13 @@ from collections.abc import Iterable
 
 from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.models.author import Concept, RowsetItem
-from trilogy.core.models.build import BuildFunction
-from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
-from trilogy.core.models.build_items import BuildFilterItem
-from trilogy.core.models.build_lineage import BuildRowsetItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildFilterItem,
+    BuildFunction,
+)
+from trilogy.core.models.build.lineage import BuildRowsetItem
 
 
 def rowset_of(concept: Concept | BuildConcept | None) -> str | None:

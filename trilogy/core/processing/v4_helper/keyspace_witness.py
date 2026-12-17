@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_rowsets import handle_content
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.models.keyspace import Keyspace
 
 from .keyspace_entities import entity_keys

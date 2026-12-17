@@ -2,7 +2,7 @@
 them, a region domain's own placement and the relation hosts it reads
 through."""
 
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 
 from .placement_base import ConditionPlacement, PlacementReason, _PlacementScope
 from .placement_candidates import _atom_candidates

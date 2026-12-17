@@ -13,12 +13,16 @@ from trilogy.core.enums import (
     Modifier,
     SourceType,
 )
-from trilogy.core.models.build import BoolExpr, BuildConditional, BuildParenthetical
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildConditional,
+    BuildParenthetical,
+)
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import CONDITION_TYPES, decompose_condition
 from trilogy.core.processing.condition_null_proofs import non_null_proofs

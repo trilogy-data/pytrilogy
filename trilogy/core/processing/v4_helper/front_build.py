@@ -9,10 +9,11 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Granularity
 from trilogy.core.exceptions import UnbuiltGroupException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept, BuildMultiSelectLineage
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-from trilogy.core.models.build_lineage import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
     BuildRollupSelectLineage,
     BuildUnionSelectLineage,
 )

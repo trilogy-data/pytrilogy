@@ -4,14 +4,13 @@ arguments that hold, a value at zero and the zero rejections."""
 from __future__ import annotations
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     holds_at_zero,

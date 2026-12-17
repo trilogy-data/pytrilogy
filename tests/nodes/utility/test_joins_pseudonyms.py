@@ -9,7 +9,7 @@ import dataclasses
 
 from trilogy import Environment, parse
 from trilogy.core.enums import JoinType, Modifier
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
     BuildEnvironmentConceptDict,
 )

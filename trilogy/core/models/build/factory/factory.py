@@ -60,25 +60,17 @@ from trilogy.core.models.author import (
     WhereClause,
     WindowItem,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildBetween,
     BuildComparison,
     BuildConditional,
-    BuildExpr,
-    BuildFunction,
     BuildHavingClause,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
-    generate_concept_name,
 )
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
-    BuildMultiSelectLineage,
-)
-from trilogy.core.models.build_constants import (
+from trilogy.core.models.build.constants import (
     FOLDED_SCALARS,
     _constant_bool_comparison,
     _fold_literal_comparison,
@@ -86,21 +78,26 @@ from trilogy.core.models.build_constants import (
     materialize_constant,
     requires_concept_nesting,
 )
-from trilogy.core.models.build_datasource import BuildColumnAssignment
-from trilogy.core.models.build_items import (
+from trilogy.core.models.build.datasource import BuildColumnAssignment
+from trilogy.core.models.build.factory.environment import FactoryEnvironment
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
+    BuildExpr,
     BuildFilterItem,
+    BuildFunction,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderItem,
 )
-from trilogy.core.models.build_lineage import (
+from trilogy.core.models.build.lineage import (
     BuildAlignClause,
     BuildAlignItem,
     BuildDeriveClause,
     BuildDeriveItem,
+    BuildMultiSelectLineage,
     BuildOrderBy,
     BuildRollupSelectLineage,
     BuildRowsetItem,
@@ -109,6 +106,7 @@ from trilogy.core.models.build_lineage import (
     BuildSubselectItem,
     BuildUnionSelectLineage,
 )
+from trilogy.core.models.build.naming import generate_concept_name
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
@@ -125,7 +123,6 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.datasource import ColumnAssignment, Datasource
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.factory_environment import FactoryEnvironment
 
 
 def _is_row_array_membership(left: Any, right: Any) -> bool:

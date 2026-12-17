@@ -17,7 +17,7 @@ from trilogy.core.models.core import (
     DataType,
 )
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute import CompiledCTE
+from trilogy.core.models.execute.cte import CompiledCTE
 from trilogy.core.statements.execute import CreateTableInfo, ProcessedQueryPersist
 from trilogy.core.table_processor import datasource_to_create_table_info
 from trilogy.core.utility import safe_quote

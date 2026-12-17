@@ -1,14 +1,14 @@
 """Whether a predicate is safe past a CTE's grouping, windows and null
 extension, and the padding a child adds."""
 
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_items import BuildWindowItem
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.build.functions import BuildWindowItem
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.optimizations.utils import (
     null_padded_nodes,
     output_addresses,

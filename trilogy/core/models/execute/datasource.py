@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG, RECURSIVE_GATING_CONCEPT, logger
 from trilogy.core.enums import Purpose, SetOperator, SourceType
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_lineage import BuildGroupingSets, BuildOrderBy
-from trilogy.core.models.execute_filters import zero_filled_counts
-from trilogy.core.models.execute_joins import Join, ResolvedSource
-from trilogy.core.models.execute_merges import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
+from trilogy.core.models.execute.filters import zero_filled_counts
+from trilogy.core.models.execute.joins import Join, ResolvedSource
+from trilogy.core.models.execute.merges import (
     _merged_partials,
     _merged_sources,
     _null_extended_sides,
@@ -23,7 +23,7 @@ from trilogy.core.models.execute_merges import (
 from trilogy.utility import UniqueList, assume_unique, string_to_hash, unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute_sources import UnnestJoin
+    from trilogy.core.models.execute.sources import UnnestJoin
 
 LOGGER_PREFIX = "[MODELS_EXECUTE]"
 

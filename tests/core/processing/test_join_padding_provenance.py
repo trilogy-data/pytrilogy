@@ -7,13 +7,13 @@ from dataclasses import fields
 from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import JoinType, Modifier, Purpose, SourceType
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,

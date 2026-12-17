@@ -2,8 +2,8 @@ from decimal import Decimal
 
 from trilogy import Dialects, Environment
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build_factory import Factory
-from trilogy.core.models.build_scope import get_canonical_pseudonyms
+from trilogy.core.models.build.factory.factory import Factory
+from trilogy.core.models.build.scope import get_canonical_pseudonyms
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.concept_strategies_v4 import (
     search_concepts as search_concepts_v4,

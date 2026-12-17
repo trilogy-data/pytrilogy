@@ -1,8 +1,8 @@
 """Rendering a CTE's GROUP BY, its grouping sets included."""
 
 from trilogy.core.enums import AggregateGroupingMode, GroupMode
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_expressions import _constant_column
 from trilogy.dialect.base_membership import MembershipRenderer
 

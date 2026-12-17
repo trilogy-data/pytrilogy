@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from trilogy.core.enums import ComparisonOperator, Derivation, FunctionType
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
-    BuildFunction,
     BuildParenthetical,
 )
-from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
-from trilogy.core.models.build_items import (
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
+    BuildFunction,
 )
 
 

@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.functional_dependency import strict_fd_determines_all
 from trilogy.core.processing.join_key_groups import axis_scalar_reads
 from trilogy.core.processing.nodes import FilterNode, StrategyNode

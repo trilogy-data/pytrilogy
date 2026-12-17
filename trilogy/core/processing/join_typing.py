@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import address_node
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.condition_null_proofs import non_null_proofs

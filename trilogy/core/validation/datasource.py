@@ -29,17 +29,16 @@ from trilogy.core.exceptions import (
     DatasourceModelValidationError,
     render_datatype,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildBetween,
     BuildComparison,
     BuildConditional,
-    BuildFunction,
     BuildParenthetical,
 )
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     EnumType,

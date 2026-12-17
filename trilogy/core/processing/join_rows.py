@@ -22,16 +22,16 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.graph_models import address_node, datasource_node, node_address
-from trilogy.core.models.build import BoolExpr, BuildComparison
-from trilogy.core.models.build_concept import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildComparison
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
-from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_pairs import ConceptPair, preserved_key_pairs
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair, preserved_key_pairs
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
 )

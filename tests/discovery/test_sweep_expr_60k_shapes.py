@@ -29,7 +29,7 @@ from trilogy.core.models.author import (
     _reads_bare_aggregate,
     reads_bare_aggregate,
 )
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.parsing.parse_engine_v2 import parse_text
 
 FORM0 = "coalesce(tree_form, 'none') as form0"

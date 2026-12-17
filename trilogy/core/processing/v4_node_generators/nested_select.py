@@ -15,12 +15,16 @@ from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.author import MultiSelectLineage, SelectLineage
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import BuildConcept, BuildMultiSelectLineage
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_factory import Factory
-from trilogy.core.models.build_lineage import BuildRowsetLineage, BuildSelectLineage
-from trilogy.core.models.build_scope import scope_tagged_joins
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.factory.factory import Factory
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
+    BuildRowsetLineage,
+    BuildSelectLineage,
+)
+from trilogy.core.models.build.scope import scope_tagged_joins
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix

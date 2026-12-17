@@ -15,15 +15,16 @@ from trilogy.core.enums import (
     Purpose,
     SourceType,
 )
-from trilogy.core.models.build import BuildComparison, BuildFunction
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.grain_utility import (
     _join_left_keys_covered_by_grain,
     _join_right_preserves_cardinality,
@@ -432,7 +433,7 @@ def test_grain_satisfied_by_pregrain_rowset_aggregate_handle_covers_its_grain():
     from typing import cast
 
     from trilogy.core.models.author import SelectLineage
-    from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
+    from trilogy.core.models.build.lineage import BuildRowsetItem, BuildRowsetLineage
     from trilogy.core.processing.grain_utility import grain_satisfied_by_pregrain
 
     key = _concept("rs.k")

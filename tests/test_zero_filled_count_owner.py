@@ -1,8 +1,8 @@
 from trilogy import Environment
 from trilogy.core.enums import SourceType
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.execute import CTE
-from trilogy.core.models.execute_datasource import QueryDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 
 
 def _count() -> BuildConcept:

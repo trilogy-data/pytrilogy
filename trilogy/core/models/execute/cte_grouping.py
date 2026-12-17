@@ -14,29 +14,28 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.build import BoolExpr, BuildFunction
-from trilogy.core.models.build_args import BuildConceptArgs
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildMultiSelectLineage,
+    BuildConceptArgs,
     get_concept_row_arguments,
 )
-from trilogy.core.models.build_items import BuildFilterItem
-from trilogy.core.models.build_lineage import BuildRowsetItem
-from trilogy.core.models.execute_cte_reads import CTEReads
-from trilogy.core.models.execute_cte_sources import CTEFields
-from trilogy.core.models.execute_filters import (
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage, BuildRowsetItem
+from trilogy.core.models.execute.cte_reads import CTEReads
+from trilogy.core.models.execute.cte_sources import CTEFields
+from trilogy.core.models.execute.filters import (
     _computed_over,
     _reads_same_sets,
     collapsed_filters,
     zero_filled_counts,
 )
-from trilogy.core.models.execute_joins import Join
-from trilogy.core.models.execute_sources import ConditionPlacement
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import ConditionPlacement
 from trilogy.utility import unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import UnionCTE
+    from trilogy.core.models.execute.cte import UnionCTE
 
 
 def filter_case_elided(cte: CTEFields | UnionCTE, lineage: BuildFilterItem) -> bool:

@@ -6,15 +6,21 @@ from typing import Any
 from trilogy.constants import logger
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.build import BuildComparison, BuildFunction, rollup_reaggregate
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildConcept,
-    BuildMultiSelectLineage,
+    BuildFilterItem,
+    BuildFunction,
+    BuildWindowItem,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_items import BuildFilterItem, BuildWindowItem
-from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSubselectItem
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
+    BuildRowsetItem,
+    BuildSubselectItem,
+)
+from trilogy.core.models.build.rollups import rollup_reaggregate
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     DataType,
@@ -22,9 +28,9 @@ from trilogy.core.models.core import (
     TraitDataType,
 )
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import CTE, UnionCTE
-from trilogy.core.models.execute_cte_grouping import filter_case_elided
-from trilogy.core.models.execute_cte_reads import INVALID_ALIAS_PREFIX
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.cte_grouping import filter_case_elided
+from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.utility import safe_quote
 from trilogy.dialect.base_expressions import (
     AGGREGATE_ITEMS,

@@ -25,13 +25,13 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildWhereClause,
 )
-from trilogy.core.models.build_concept import BuildConcept, BuildGrain
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.discovery_validation import (
     ValidationResult,

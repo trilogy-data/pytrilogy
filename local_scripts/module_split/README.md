@@ -19,6 +19,13 @@ each seam's plan.
 
 How it draws the boundaries:
 
+- **Cut by domain, into a subpackage.** A module that splits into several
+  becomes a package of modules named for what they hold
+  (`models/build/concept.py`, `models/build/conditions.py`), not a set of
+  prefixed siblings (`build_concept.py`, `build_items.py`). Name each by the
+  domain, then fix the runtime reads that cross it, so that each domain
+  layers cleanly over the ones below it (seams 200 and 201).
+
 - The call graph comes from `symtable`, so a local variable or a field that
   shares a definition's name is never an edge. Names in annotations, defaults,
   decorators and bases count.

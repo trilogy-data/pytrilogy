@@ -8,21 +8,17 @@ from typing import TYPE_CHECKING
 
 from trilogy.core.enums import FunctionType, JoinType
 from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.build import BuildFunction
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildMultiSelectLineage,
-)
-from trilogy.core.models.build_lineage import BuildRowsetItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage, BuildRowsetItem
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute_cte_sources import CTESources
-from trilogy.core.models.execute_filters import _spells
-from trilogy.core.models.execute_joins import Join, _pair_side
-from trilogy.core.models.execute_pairs import coalesced_key_groups
+from trilogy.core.models.execute.cte_sources import CTESources
+from trilogy.core.models.execute.filters import _spells
+from trilogy.core.models.execute.joins import Join, _pair_side
+from trilogy.core.models.execute.pairs import coalesced_key_groups
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
 
 INVALID_ALIAS_PREFIX = "INVALID_ALIAS"
 

@@ -8,24 +8,24 @@ from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import CONFIG
 from trilogy.core.constants import CONSTANT_DATASET
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_concept import (
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
     LooseBuildConceptList,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_lineage import BuildGroupingSets, BuildOrderBy
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute_datasource import QueryDatasource
-from trilogy.core.models.execute_filters import collapsed_filters
-from trilogy.core.models.execute_joins import Join, NamedSource
-from trilogy.core.models.execute_sources import _datasource_column_for_concept
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.filters import collapsed_filters
+from trilogy.core.models.execute.joins import Join, NamedSource
+from trilogy.core.models.execute.sources import _datasource_column_for_concept
 from trilogy.utility import UniqueList, assume_unique, unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
-    from trilogy.core.models.execute_sources import (
+    from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+    from trilogy.core.models.execute.sources import (
         InputProvider,
         SemiJoinFilter,
         UnnestJoin,

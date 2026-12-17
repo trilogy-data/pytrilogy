@@ -1,14 +1,15 @@
-"""A built concept (`BuildConcept`), its grain (`BuildGrain`), the
-aggregate it may wrap, and the concept lists and arguments read off it."""
+"""A built concept (`BuildConcept`), its grain (`BuildGrain`), what every
+built lineage answers (`BuildConceptArgs`), and the concept lists and
+arguments read off them."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
-from trilogy.constants import DEFAULT_NAMESPACE
+from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
@@ -18,32 +19,115 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.author import Metadata, SelectLineage
-from trilogy.core.models.build_args import (
-    GROUPING_IDENTITY_FUNCTIONS,
-    BuildConceptArgs,
-    canonical_address_for,
-)
+from trilogy.core.models.author import Metadata
 from trilogy.core.models.core import CONCRETE_TYPES, Addressable, DataTyped
 
 if TYPE_CHECKING:
-    from trilogy.core.models.build import (
+    from trilogy.core.models.build.conditions import BuildWhereClause
+    from trilogy.core.models.build.environment import BuildEnvironment
+    from trilogy.core.models.build.functions import (
+        BuildAggregateWrapper,
+        BuildFilterItem,
         BuildFunction,
-        BuildHavingClause,
-        BuildWhereClause,
+        BuildWindowItem,
     )
-    from trilogy.core.models.build_environment import BuildEnvironment
-    from trilogy.core.models.build_items import BuildFilterItem, BuildWindowItem
-    from trilogy.core.models.build_lineage import (
-        BuildAlignClause,
-        BuildDeriveClause,
-        BuildOrderBy,
+    from trilogy.core.models.build.lineage import (
+        BuildMultiSelectLineage,
         BuildRowsetItem,
         BuildSubselectItem,
     )
-    from trilogy.core.models.execute import UnionCTE
-    from trilogy.core.models.execute_cte_sources import CTESources
+
+
+def canonical_address_for(namespace: str | None, canonical_name: str) -> str:
+    """Identity key for canonical-space matching.
+
+    A `_virt_*` canonical name is a hash of the concept's lineage in which every
+    concept argument is spelled as a fully-qualified `canonical_address_grain`,
+    so the hash is already globally unique. Prefixing it with the *authoring*
+    namespace makes one expression written in two namespaces — a query's inline
+    `sum(ss.price)` (namespace `local`) and a summary table's bound
+    `ss.total_price` (namespace `ss`) — look like two different concepts, which
+    hides every datasource-materialized aggregate from canonical-keyed matching.
+    Named/root concepts keep the namespace: there `canonical_name` is just the
+    concept name and is only unique within its namespace.
+    """
+    if canonical_name.startswith(VIRTUAL_CONCEPT_PREFIX):
+        return f"{DEFAULT_NAMESPACE}.{canonical_name}"
+    return f"{namespace}.{canonical_name}"
+
+
+class BuildConceptArgs:
+    @property
+    def concept_arguments(self) -> Sequence[BuildConcept]:
+        raise NotImplementedError
+
+    @property
+    def rendered_concept_arguments(self) -> Sequence[BuildConcept]:
+        return self.concept_arguments
+
+    @property
+    def existence_arguments(self) -> Sequence[tuple[BuildConcept, ...]]:
+        return []
+
+    @property
+    def row_arguments(self) -> Sequence[BuildConcept]:
+        return self.concept_arguments
+
+    @property
+    def alias_arguments(self) -> Sequence[BuildConcept]:
+        """The concepts a concept with this lineage is another name for."""
+        return []
+
+    @property
+    def as_aggregate(self) -> BuildAggregateWrapper | None:
+        """This lineage as an aggregate, if it is one."""
+        return None
+
+    @property
+    def concept_arguments_are_sources(self) -> bool:
+        """Whether a concept with this lineage derives from its concept
+        arguments (a multiselect's are its arms' outputs)."""
+        return True
+
+    @property
+    def case_filter(self) -> tuple[BuildConcept, BuildWhereClause] | None:
+        """`(x, c)` when this, inline, is `x` where `c` holds and NULL
+        elsewhere: `case when c then x [else null] end`."""
+        return None
+
+    @property
+    def concept_filter(self) -> tuple[BuildConcept, BuildWhereClause] | None:
+        """`case_filter` of a concept with this lineage, which `x ? c` also
+        answers."""
+        return self.case_filter
+
+    @property
+    def constant_value(self) -> Any:
+        """The value a constant concept with this lineage inlines as."""
+        raise TypeError(f"{type(self).__name__} is not a constant")
+
+    def canonical_str(self) -> str:
+        """`canonical_str_for_hash` of this."""
+        return str(self)
+
+
+def canonical_str_for_hash(arg: Any) -> str:
+    """Canonical string repr used for canonical_name hashing.
+
+    Substitutes BuildConcept references with `canonical_address_grain` so that
+    two concepts sharing the same canonical lineage (e.g. `year(x_date)` and
+    `x_date.year`) hash to the same name, and any virtual concept derived from
+    them (e.g. `count(id) by x_date.year` vs `count(id) by year_via_func`)
+    inherits that equivalence.
+    """
+    if isinstance(arg, BuildConceptArgs):
+        return arg.canonical_str()
+    return str(arg)
+
+
+GROUPING_IDENTITY_FUNCTIONS = frozenset(
+    {FunctionType.GROUPING, FunctionType.GROUPING_ID}
+)
 
 
 def is_grouping_identity(concept: BuildConcept) -> bool:
@@ -54,10 +138,10 @@ def is_grouping_identity(concept: BuildConcept) -> bool:
     leaf carrying a data NULL. It can only be produced inside the grouped CTE, so
     it must be threaded through as a pass-through rather than recovered by a
     join-back on the (nullable) dims — which would collide those rows."""
-    lineage = concept.lineage
+    aggregate = concept.aggregate_lineage
     return (
-        isinstance(lineage, BuildAggregateWrapper)
-        and lineage.function.operator in GROUPING_IDENTITY_FUNCTIONS
+        aggregate is not None
+        and aggregate.function.operator in GROUPING_IDENTITY_FUNCTIONS
     )
 
 
@@ -78,14 +162,10 @@ def _concept_is_relevant(
     # pass's row identity: NULL-padding makes the visible dims non-unique, and
     # only the flags disambiguate subtotal/total rows from genuine NULL-key
     # rows. Unlike ordinary aggregates it is never determined by its by-keys.
-    if (
-        isinstance(concept.lineage, BuildAggregateWrapper)
-        and concept.lineage.function.operator in GROUPING_IDENTITY_FUNCTIONS
-    ):
+    aggregate = concept.aggregate_lineage
+    if aggregate and aggregate.function.operator in GROUPING_IDENTITY_FUNCTIONS:
         return True
-    if concept.is_aggregate and not (
-        isinstance(concept.lineage, BuildAggregateWrapper) and concept.lineage.by
-    ):
+    if concept.is_aggregate and not (aggregate and aggregate.by):
 
         return False
     if (
@@ -114,12 +194,12 @@ def _concept_is_relevant(
         if all(c in other_addresses for c in concept.grain.components):
             return False
         if (
-            isinstance(concept.lineage, BuildAggregateWrapper)
-            and concept.lineage.by
+            aggregate
+            and aggregate.by
             and all(
                 c.address in other_addresses
                 or not _concept_is_relevant(c, other_addresses)
-                for c in concept.lineage.by
+                for c in aggregate.by
             )
         ):
             return False
@@ -481,9 +561,10 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
     def zero_on_empty(self) -> bool:
         """An aggregate whose value over no rows is 0, not NULL. A sum of such
         partials is too: a group it has no partial for is a group of no rows."""
-        if not isinstance(self.lineage, BuildAggregateWrapper):
+        aggregate = self.aggregate_lineage
+        if not aggregate:
             return False
-        function = self.lineage.function
+        function = aggregate.function
         if function.operator in ZERO_ON_EMPTY_AGGREGATES:
             return True
         return function.operator == FunctionType.SUM and any(
@@ -533,6 +614,18 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
     def canonical_address_grain(self) -> str:
         return f"{self.canonical_address}@{self.grain!s}"
 
+    def canonical_str(self) -> str:
+        return self.canonical_address_grain
+
+    @property
+    def aggregate_lineage(self) -> BuildAggregateWrapper | None:
+        return self.lineage.as_aggregate if self.lineage else None
+
+    @property
+    def constant_value(self) -> Any:
+        assert self.lineage is not None
+        return self.lineage.constant_value
+
     @cached_property
     def rollup_signature(
         self,
@@ -545,9 +638,8 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         column and the query aggregate it answers never match on it. Each
         argument is identified whole: `sum(x * 2)` is not `sum(x)`. ``None`` for
         anything that is not a rollable aggregate."""
-        if not isinstance(self.lineage, BuildAggregateWrapper):
-            return None
-        return self.lineage.function.aggregate_rollup_signature
+        aggregate = self.aggregate_lineage
+        return aggregate.function.aggregate_rollup_signature if aggregate else None
 
     @cached_property
     def filtered_rollup(
@@ -559,9 +651,8 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         aggregate wherever `c` is a function of the partial's grain
         (`Cover.filtered_sum_exact`). Matched only where the partials are
         re-aggregated, never as the column itself."""
-        if not isinstance(self.lineage, BuildAggregateWrapper):
-            return None
-        return self.lineage.function.aggregate_filtered_rollup
+        aggregate = self.aggregate_lineage
+        return aggregate.function.aggregate_filtered_rollup if aggregate else None
 
     def __str__(self):
         grain = str(self.grain) if self.grain else "Grain<>"
@@ -687,7 +778,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         several paths (`b <- a + a`, a regression's shared moments) is a DAG,
         and expanding it as a tree costs 2**depth.
         """
-        if not self.lineage or isinstance(self.lineage, BuildMultiSelectLineage):
+        if not self.lineage or not self.lineage.concept_arguments_are_sources:
             return []
         output: list[BuildConcept] = []
         seen: set[str] = set()
@@ -702,190 +793,10 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
                 continue
             seen.add(item.address)
             output.append(item)
-            if item.lineage and not isinstance(item.lineage, BuildMultiSelectLineage):
+            if item.lineage and item.lineage.concept_arguments_are_sources:
                 stack.extend(reversed(item.lineage.concept_arguments))
         return output
 
     @property
     def concept_arguments(self) -> list[BuildConcept]:
         return self.lineage.concept_arguments if self.lineage else []
-
-
-@dataclass(slots=True)
-class BuildAggregateWrapper(BuildConceptArgs, DataTyped):
-    function: BuildFunction
-    by: list[BuildConcept] = field(default_factory=list)
-    # True when the author pinned no grain (`sum(x)` not `sum(x) by ...`), so
-    # `by` was filled from the resolution grain — i.e. the value silently took
-    # the enclosing select's grain. Diagnostic metadata only, excluded from
-    # equality; diagnostics warn on this in WHERE position.
-    grain_inherited: bool = field(default=False, compare=False)
-
-    def __str__(self):
-        grain_str = [str(c) for c in self.by] if self.by else "abstract"
-        return f"{self.function!s}<{grain_str}>"
-
-    @property
-    def is_abstract(self):
-        if not self.by:
-            return True
-        return bool(all(x.address == ALL_ROWS_ADDRESS for x in self.by))
-
-    def with_abstract_by(self) -> BuildAggregateWrapper:
-        return BuildAggregateWrapper(function=self.function, by=[])
-
-    @property
-    def datatype(self):
-        return self.function.datatype
-
-    @cached_property
-    def concept_arguments(self) -> list[BuildConcept]:
-        return self.function.concept_arguments + self.by
-
-    @property
-    def output_datatype(self):
-        return self.function.output_datatype
-
-    @property
-    def output_purpose(self):
-        return self.function.output_purpose
-
-
-@dataclass(slots=True)
-class BuildMultiSelectLineage(BuildConceptArgs):
-    selects: list[SelectLineage]
-    grain: BuildGrain
-    align: BuildAlignClause
-    namespace: str
-    local_concepts: dict[str, BuildConcept]
-    build_concept_arguments: list[BuildConcept]
-    build_output_components: list[BuildConcept]
-    hidden_components: set[str]
-    order_by: BuildOrderBy | None = None
-    limit: int | None = None
-    where_clause: BuildWhereClause | None = field(default=None)
-    having_clause: BuildHavingClause | None = field(default=None)
-    derive: BuildDeriveClause | None = None
-
-    @property
-    def derived_concepts(self) -> set[str]:
-        output = set()
-        for item in self.align.items:
-            output.add(item.aligned_concept)
-        if self.derive:
-            for ditem in self.derive.items:
-                output.add(ditem.address)
-        return output
-
-    @property
-    def output_components(self) -> list[BuildConcept]:
-        return self.build_output_components
-
-    @property
-    def calculated_derivations(self) -> set[str]:
-        output: set[str] = set()
-        if not self.derive:
-            return output
-        for item in self.derive.items:
-            output.add(item.address)
-        return output
-
-    @property
-    def concept_arguments(self) -> list[BuildConcept]:
-        return self.build_concept_arguments
-
-    # these are needed to help disambiguate between parents
-    def get_merge_concept(self, check: BuildConcept) -> str | None:
-        for item in self.align.items:
-            if check in item.concepts_lcl:
-                return f"{item.namespace}.{item.alias}"
-        return None
-
-    def get_merge_concept_resolved(self, check: BuildConcept) -> str | None:
-        """`get_merge_concept`, but tolerant of a scoped-join partner or
-        pseudonym standing in for the authored align member. A subset/union
-        join inside an arm canonicalizes the authored key onto its partner's
-        address (`wr.order_number` emitted as `ws.order_number`), so the arm
-        node exposes the partner column; the pairing is the same merged key by
-        declaration. Mirrors `find_source`'s partner recovery on the planning
-        side, so the arm re-exposes its i-th column under the union output."""
-        direct = self.get_merge_concept(check)
-        if direct is not None:
-            return direct
-        joined: set[frozenset[str]] = {
-            frozenset((s, t))
-            for select in self.selects
-            for s, t, _ in select.scoped_joins
-        }
-        for item in self.align.items:
-            for c in item.concepts:
-                if (
-                    frozenset((c.address, check.address)) in joined
-                    or check.address in c.pseudonyms
-                    or c.address in check.pseudonyms
-                ):
-                    return f"{item.namespace}.{item.alias}"
-        return None
-
-    def find_source(
-        self, concept: BuildConcept, cte: CTESources | UnionCTE
-    ) -> BuildConcept:
-        for x in self.align.items:
-            if concept.name == x.alias:
-                # the CTE's own column: its lineage is what this CTE renders
-                # (a pass rewrites its aggregates' arguments in place)
-                for c in x.concepts:
-                    if c.address in cte.output_lcl:
-                        return next(
-                            (o for o in cte.output_columns if o.address == c.address),
-                            c,
-                        )
-                # A scoped join inside an arm can canonicalize an authored
-                # member onto its join partner's address (`wr.order_number`
-                # emitted as `ws.order_number`), so the arm CTE carries only
-                # the partner column. The pairing is the same merged key by
-                # declaration — accept a scoped-join partner (or pseudonym
-                # twin) among the CTE outputs.
-                joined: set[frozenset[str]] = {
-                    frozenset((s, t))
-                    for select in self.selects
-                    for s, t, _ in select.scoped_joins
-                }
-                for c in x.concepts:
-                    for out in cte.output_columns:
-                        if (
-                            frozenset((c.address, out.address)) in joined
-                            or out.address in c.pseudonyms
-                            or c.address in out.pseudonyms
-                        ):
-                            return out
-
-                # a consumer folded into this CTE reads the arm column off the
-                # parent it came from, where the CTE itself no longer projects it
-                for c in x.concepts:
-                    if cte.source_map.get(c.address):
-                        return c
-                # ... under its join partner's address there too
-                for c in x.concepts:
-                    for parent in cte.parent_ctes:
-                        for out in parent.output_columns:
-                            if cte.source_map.get(out.address) and (
-                                frozenset((c.address, out.address)) in joined
-                                or out.address in c.pseudonyms
-                                or c.address in out.pseudonyms
-                            ):
-                                return out
-
-        # Reaching here means this CTE can't source the column directly
-        # (typically an outer aggregate grouped it away before a projection
-        # re-referenced it, or a collapsed join kept it only as a pseudonym).
-        # The dedicated ValueError subclass lets the renderer's candidate
-        # probing recover via a pseudonym twin; unrecovered, it surfaces as an
-        # internal planner error, not a "Syntax error" blaming the query.
-        raise UnionOutputResolutionError(
-            f"Internal planner error: could not resolve union/multiselect output "
-            f"'{concept.address}' against CTE '{cte.name}' (it is not in that CTE's "
-            f"outputs {sorted(cte.output_lcl.addresses)}). If this came from an "
-            f"ORDER BY on a union column, order by the projected output column "
-            f"instead."
-        )

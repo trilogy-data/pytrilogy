@@ -1,10 +1,7 @@
-from trilogy.core.models.build import BuildWhereClause
-from trilogy.core.models.build_concept import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildGrain,
-)
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,

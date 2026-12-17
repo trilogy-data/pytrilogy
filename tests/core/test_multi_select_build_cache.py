@@ -3,8 +3,8 @@ from collections import Counter
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build_factory import Factory
-from trilogy.core.models.factory_lineage import FactoryLineage
+from trilogy.core.models.build.factory.factory import Factory
+from trilogy.core.models.build.factory.lineage import FactoryLineage
 
 MODEL = """
 key ws_id int;

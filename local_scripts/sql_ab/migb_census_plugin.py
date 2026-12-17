@@ -113,8 +113,8 @@ def pytest_configure(config) -> None:
     path = f"{out}.{worker}.jsonl" if worker else out
     config.__dict__["_migb_path"] = path
     import trilogy.core.optimization  # noqa: F401  every rule's carry_child_state
-    from trilogy.core.models import execute as m
-    from trilogy.core.models.recursive_cte import RecursiveCTE
+    from trilogy.core.models.execute import cte as m
+    from trilogy.core.models.execute.recursive_cte import RecursiveCTE
     from trilogy.core.optimizations import merge_irrelevant_group_by as migb
     from trilogy.core.processing.nodes.base_node import StrategyNode
 
