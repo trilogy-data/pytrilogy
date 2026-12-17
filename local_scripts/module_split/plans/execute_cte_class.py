@@ -1,0 +1,67 @@
+MODULE = "trilogy/core/models/execute.py"
+CLASS = "CTE"
+LAYERS = [
+    (
+        "execute_cte_sources",
+        "CTESources",
+        "A CTE's sources: its base and its alias, its parents, and the datasources\nfolded into it.",
+        [
+            "identifier",
+            "safe_identifier",
+            "output_lcl",
+            "comment",
+            "get_concept",
+            "relevant_base_ctes",
+            "is_root_datasource",
+            "source_address",
+            "base_name",
+            "quote_address",
+            "base_alias",
+            "inlined_alias_map",
+            "resolve_render_alias",
+            "dependency_nodes",
+            "add_dependency",
+            "add_inlined_datasource",
+            "inlined_parent_for_source",
+            "inlined_parent_providing",
+            "renders_inline",
+            "_plan_of",
+        ],
+    ),
+    (
+        "execute_cte_reads",
+        "CTEReads",
+        "Where a CTE reads a concept: the parent columns a join key coalesces,\nthe alias it reads a column under, and how it renders the binding.",
+        [
+            "outer_join_key_class",
+            "inner_join_key_sources",
+            "column_reads",
+            "_preserved_own_read",
+            "from_scope_aliases",
+            "get_alias",
+            "render_binding",
+        ],
+    ),
+    (
+        "execute_cte_grouping",
+        "CTEGrouping",
+        "A CTE's grouping: the concepts it groups by, the counts it zero-fills,\nthe filters it collapses to its grain, and where its condition is placed.",
+        [
+            "zero_fills_count",
+            "zero_filled_counts",
+            "regroup",
+            "collapsed",
+            "filter_collapses_to_grain",
+            "condition_placement",
+            "group_concepts",
+            "rowset_aggregates",
+            "_has_local_aggregate",
+            "_check_is_not_in_group",
+            "_read_values",
+        ],
+    ),
+]
+DECLARE = {
+    "CTESources": ["source_key_for"],
+    "CTEReads": ["source_key_for", "alias_of"],
+}

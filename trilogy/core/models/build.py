@@ -51,7 +51,8 @@ if TYPE_CHECKING:
         BuildRowsetItem,
         BuildSubselectItem,
     )
-    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute import UnionCTE
+    from trilogy.core.models.execute_cte_sources import CTESources
 
 # Rollable aggregates re-aggregate their precomputed per-group values into the
 # coarser-grain value (`Rollup.lean`). Additive ones re-sum, so each base row
@@ -1845,7 +1846,9 @@ class BuildMultiSelectLineage(BuildConceptArgs):
                     return f"{item.namespace}.{item.alias}"
         return None
 
-    def find_source(self, concept: BuildConcept, cte: CTE | UnionCTE) -> BuildConcept:
+    def find_source(
+        self, concept: BuildConcept, cte: CTESources | UnionCTE
+    ) -> BuildConcept:
         for x in self.align.items:
             if concept.name == x.alias:
                 # the CTE's own column: its lineage is what this CTE renders

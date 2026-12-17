@@ -25,12 +25,9 @@ from trilogy.core.models.core import (
     TraitDataType,
 )
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import (
-    CTE,
-    INVALID_ALIAS_PREFIX,
-    UnionCTE,
-    filter_case_elided,
-)
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute_cte_grouping import filter_case_elided
+from trilogy.core.models.execute_cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.utility import safe_quote
 from trilogy.dialect.base_expressions import (
     AGGREGATE_ITEMS,
