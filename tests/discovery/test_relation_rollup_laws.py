@@ -23,7 +23,8 @@ from tests.unnest.test_unnest_filter_laws import (
     without_repeats,
 )
 from trilogy import Dialects
-from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.processing import join_sides
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.core.query_node import get_query_datasources

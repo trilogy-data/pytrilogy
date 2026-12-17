@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import combinations
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.functional_dependency import build_fd_determines_all
 
 from .join_plan_held import _determined, _filters_read_off

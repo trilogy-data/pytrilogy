@@ -22,8 +22,9 @@ Why the reorder never changes results:
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import CTE, Join, UnionCTE
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 
 

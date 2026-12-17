@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trilogy.core.models.execute import CTE, UnionCTE
-from trilogy.core.models.execute_pairs import preserved_key_pairs
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.pairs import preserved_key_pairs
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import join_padded_ctes
 

@@ -10,7 +10,7 @@ import pytest
 
 from tests.helpers.models import PRODUCT_ORDERS
 from tests.helpers.rows import executor_for, sorted_rows
-from trilogy.core.models.execute import DatasourceCTE
+from trilogy.core.models.execute.cte import DatasourceCTE
 from trilogy.executor import Executor
 
 

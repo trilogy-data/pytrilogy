@@ -21,7 +21,7 @@ from trilogy.core.models.author import (
     RowsetItem,
     UndefinedConcept,
 )
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build.concept import BuildGrain
 from trilogy.core.models.core import (
     DataType,
     ListWrapper,
@@ -29,8 +29,10 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE, Join, QueryDatasource
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.statements.author import SelectStatement
 
 

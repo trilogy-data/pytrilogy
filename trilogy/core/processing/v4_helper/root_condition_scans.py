@@ -5,7 +5,7 @@ from collections.abc import Iterable, Sequence
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build.datasource import BuildDatasource
 
 from .constants import (
     GROUPING_DERIVATIONS,

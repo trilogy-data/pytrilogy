@@ -6,7 +6,7 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.enums import FunctionType, Purpose
 from trilogy.core.models.author import Function
-from trilogy.core.models.build import BuildAggregateWrapper
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.core import DataType
 from trilogy.executor import Executor
 from trilogy.parsing.common import function_to_concept

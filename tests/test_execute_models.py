@@ -5,19 +5,16 @@ from pytest import mark, raises
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildSubselectComparison
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildSubselectComparison
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-    _fold_rejoined_base,
-)
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join, _fold_rejoined_base
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.dialect.base import BaseDialect
 
 
@@ -127,7 +124,7 @@ def _query_cte(
 def test_build_datasource_effective_grain_includes_key_outputs():
     """``effective_grain`` unions the declared grain with any KEY-purpose
     outputs that aren't already in the grain."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
 
     key = _key_concept("k")
     prop = _property_concept("p")
@@ -184,7 +181,7 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
     """``QueryDatasource.effective_grain`` mirrors the BuildDatasource version
     but excludes the recursive-gating sentinel concept."""
     from trilogy.constants import RECURSIVE_GATING_CONCEPT
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     key = _key_concept("k")
     gating = BuildConcept(
@@ -208,12 +205,12 @@ def test_query_datasource_effective_grain_skips_recursive_gating():
     assert gating.address not in grain.components
 
 
-def test_join_reference_for_inlined_datasource_renders_raw_table():
+def test_reference_of_inlined_datasource_renders_raw_table():
     """An inlined ``DatasourceCTE`` join target renders its raw table under
     the datasource alias; a materialized one is referenced by name."""
-    from trilogy.core.enums import JoinType
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE, Join, QueryDatasource
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     key = _key_concept("k")
     base_ds = BuildDatasource(
@@ -239,25 +236,24 @@ def test_join_reference_for_inlined_datasource_renders_raw_table():
         source_map={key.address: [dim.name]},
         existence_source_map={},
     )
-    join = Join(right=dim, join_type=JoinType.INNER)
 
     # normal parent: referenced by CTE name
     assert consumer.renders_inline(dim) is False
-    assert join.name_for(consumer, dim) == dim.name
-    assert join.reference_for(consumer, dim, '"') == f'"{dim.name}"'
+    assert consumer.alias_of(dim) == dim.name
+    assert consumer.reference_of(dim, '"') == f'"{dim.name}"'
 
     # folded into the consumer (parked on inlined_parents): raw table under
     # the datasource alias
     consumer.parent_ctes = []
     consumer.inlined_parents = [dim]
     assert consumer.renders_inline(dim) is True
-    assert join.name_for(consumer, dim) == base_ds.safe_identifier
-    ref = join.reference_for(consumer, dim, '"')
+    assert consumer.alias_of(dim) == base_ds.safe_identifier
+    ref = consumer.reference_of(dim, '"')
     assert base_ds.safe_location in ref
     assert f'as "{base_ds.safe_identifier}"' in ref
 
 
-def test_join_reference_for_emitted_datasource_ignores_scanned_raw_source():
+def test_reference_of_emitted_datasource_ignores_scanned_raw_source():
     key = _key_concept("k")
     base_ds = BuildDatasource(
         name="base",
@@ -283,14 +279,13 @@ def test_join_reference_for_emitted_datasource_ignores_scanned_raw_source():
         source_map={key.address: [dim.name]},
         existence_source_map={},
     )
-    join = Join(right=dim, join_type=JoinType.INNER)
 
     assert consumer.renders_inline(dim) is False
-    assert join.name_for(consumer, dim) == dim.name
-    assert join.reference_for(consumer, dim, '"') == f'"{dim.name}"'
+    assert consumer.alias_of(dim) == dim.name
+    assert consumer.reference_of(dim, '"') == f'"{dim.name}"'
 
 
-def test_join_reference_for_union_consumer_uses_node_name():
+def test_reference_of_union_consumer_uses_node_name():
     key = _key_concept("k")
     branch = _query_cte("branch", key)
     union = UnionCTE(
@@ -314,8 +309,8 @@ def test_join_reference_for_union_consumer_uses_node_name():
     assert union.safe_identifier == union.name
     assert union.group_to_grain is False
     assert union.group_concepts == []
-    assert join.name_for(union, branch) == branch.name
-    assert join.reference_for(union, branch, '"') == f'"{branch.name}"'
+    assert union.alias_of(branch) == branch.name
+    assert union.reference_of(branch, '"') == f'"{branch.name}"'
     assert join.right_name == branch.name
 
 
@@ -468,11 +463,35 @@ def test_union_dependency_helpers_keep_branches_separate_from_parents():
     assert union.internal_ctes == [replacement]
 
 
+def test_union_cte_alias_and_concept_lookup():
+    key = _key_concept("k")
+    other = _key_concept("o")
+    parent = _datasource_cte("parent_ds", key)
+    branch = _query_cte("branch", key, [parent])
+    union = UnionCTE(
+        name="unioned",
+        source=branch.source,
+        parent_ctes=[parent],
+        internal_ctes=[branch],
+        output_columns=[key],
+        grain=BuildGrain(),
+    )
+
+    assert union.get_alias(key) == key.safe_address
+    assert union.get_alias(key, source="parent_ds") == key.safe_address
+    assert union.get_alias(key, source="elsewhere") == INVALID_ALIAS_PREFIX
+    assert union.get_alias(other) == INVALID_ALIAS_PREFIX
+    assert union.get_concept(key.address) is key
+    assert union.get_concept(other.address) is None
+    union.internal_ctes = []
+    assert union.get_concept(key.address) is key
+
+
 def test_query_datasource_raises_on_missing_source_map():
     """``QueryDatasource.__post_init__`` raises when an output concept has no
     representation in ``source_map`` (and isn't covered by canonical/pseudonym
     fallbacks)."""
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     # Two unrelated concepts: one is in source_map, the other isn't and has no
     # canonical/pseudonym tie to it → triggers the SyntaxError raise.
@@ -501,7 +520,7 @@ def test_query_datasource_passes_when_address_in_source_map_but_canonical_differ
     """If a concept's address is in source_map but its canonical_address isn't
     in any other concept's mapped_canonical set (e.g., name != canonical_name),
     the explicit address-in-source_map check at line 681 keeps it valid."""
-    from trilogy.core.models.execute import QueryDatasource
+    from trilogy.core.models.execute.datasource import QueryDatasource
 
     aliased = BuildConcept(
         name="alias_a",
@@ -525,8 +544,8 @@ def test_query_datasource_passes_when_address_in_source_map_but_canonical_differ
 def test_unnest_join_equality_and_hash():
     """``UnnestJoin`` equality/hash is keyed on ``safe_identifier`` (alias +
     concept addresses); non-UnnestJoin comparisons return ``NotImplemented``."""
-    from trilogy.core.models.build import BuildFunction
-    from trilogy.core.models.execute_sources import UnnestJoin
+    from trilogy.core.models.build.functions import BuildFunction
+    from trilogy.core.models.execute.sources import UnnestJoin
 
     parent = BuildFunction(
         operator=FunctionType.UNNEST,
@@ -555,8 +574,8 @@ def test_inline_parent_datasource_folds_leaf_into_consumer():
     into the consumer (parent leaves ``parent_ctes``, source maps repoint to
     the datasource, the BD enters ``source.datasources``) and parks the
     CTE-shaped leaf on ``inlined_parents`` for uniform rendering."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE, DatasourceCTE
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE, DatasourceCTE
 
     key = _key_concept("k")
     parent_ds = BuildDatasource(
@@ -641,8 +660,8 @@ def test_cte_add_rejects_union_cte():
 def test_inline_parent_datasource_alias_collision_keeps_existing_source():
     """When a folded datasource would reuse an existing raw alias, render it
     under the parent CTE name without dropping the existing source."""
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
-    from trilogy.core.models.execute import CTE
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
+    from trilogy.core.models.execute.cte import CTE
 
     key = _key_concept("k")
     parent_ds = BuildDatasource(
@@ -894,7 +913,7 @@ def _consumer_cte(
 
 
 def test_group_concepts_dedups_aliases_of_one_column():
-    from trilogy.core.models.build import BuildFunction
+    from trilogy.core.models.build.functions import BuildFunction
 
     key = _key_concept("k")
     parent = _datasource_cte("orders", key)

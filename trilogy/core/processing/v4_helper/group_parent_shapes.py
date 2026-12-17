@@ -14,19 +14,18 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildCaseWhen,
-    BuildComparison,
-    BuildConcept,
     BuildExpr,
     BuildFunction,
-    BuildGrain,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    generate_concept_name,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.naming import generate_concept_name
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.functional_dependency import (

@@ -19,6 +19,13 @@ each seam's plan.
 
 How it draws the boundaries:
 
+- **Cut by domain, into a subpackage.** A module that splits into several
+  becomes a package of modules named for what they hold
+  (`models/build/concept.py`, `models/build/conditions.py`), not a set of
+  prefixed siblings (`build_concept.py`, `build_items.py`). Name each by the
+  domain, then fix the runtime reads that cross it, so that each domain
+  layers cleanly over the ones below it (seams 200 and 201).
+
 - The call graph comes from `symtable`, so a local variable or a field that
   shares a definition's name is never an edge. Names in annotations, defaults,
   decorators and bases count.
@@ -80,8 +87,13 @@ class subclasses the top one.
   method on the class, or construct `type(self)` where no subclass exists
   (seam 191, its own commit, so the split verifies against it).
 - **What cannot move:** a `singledispatchmethod`'s registrations (the
-  decorator reads the dispatcher from the class body), a name-mangled
-  method and its callers, and a dataclass's fields (they must sit on the
-  decorated class).
+  decorator reads the dispatcher from the class body), and a name-mangled
+  method and its callers.
+- **A dataclass layers over its fields.** The fields must sit on the
+  decorated class, so first move them, and the decorator, to a bottom
+  dataclass of their own (`CTEFields`, seam 197, its own commit) and leave
+  the class undecorated: it inherits the generated `__init__`, `__eq__`,
+  `__repr__` and `__hash__` unchanged. Only do this for a class that
+  defines none of those itself. The layers then go between the two.
 - **Patches on the class still work.** `patch.object(MergeNode, "x")` sets
   the attribute on the class, ahead of its layers.

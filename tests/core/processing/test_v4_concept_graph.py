@@ -15,8 +15,8 @@ from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator, Derivation
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.exceptions import NoDatasourceException
-from trilogy.core.models.build import BuildComparison, BuildWhereClause
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing import concept_strategies_v4 as v4
 from trilogy.core.processing.concept_strategies_v4 import V4History, search_concepts
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode

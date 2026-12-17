@@ -7,7 +7,8 @@ from pathlib import Path
 
 from trilogy import Environment
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.query_node import get_query_datasources
 
 QUERY = """import all_sales as s;

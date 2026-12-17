@@ -12,8 +12,8 @@ from unittest.mock import Mock
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build_lineage import BuildRowsetItem
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.execute.cte import CTE
 from trilogy.core.optimization import _optimization_visit_order
 from trilogy.core.optimizations.collapse_single_parent import (
     CollapseSingleParent,

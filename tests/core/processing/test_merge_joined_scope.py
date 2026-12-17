@@ -5,7 +5,7 @@ import pytest
 from tests.helpers.models import CUSTOMER_ACTIVITY, CUSTOMERS_DERIVED
 from tests.helpers.planning import Spy
 from tests.helpers.rows import customer_twins, executor_for, sorted_rows, twin_rows
-from trilogy.core.models.build_environment import SpanScope
+from trilogy.core.models.build.environment import SpanScope
 from trilogy.core.processing.nodes import (
     SelectNode,
     merge_node_joins,

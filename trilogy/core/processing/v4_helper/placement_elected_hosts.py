@@ -3,7 +3,7 @@ row-stream hosts."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build.conditions import BoolExpr
 
 from .constants import NESTED_DEPTHS
 from .edges import feeds_only_sets

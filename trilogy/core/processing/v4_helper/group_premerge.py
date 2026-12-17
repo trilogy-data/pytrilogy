@@ -8,8 +8,10 @@ from typing import Any
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, JoinType
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildFilterItem
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_utility import membership_set_addresses
 from trilogy.core.processing.functional_dependency import (
     build_fd_closure,

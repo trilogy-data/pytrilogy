@@ -16,13 +16,15 @@ from trilogy.core.address_inputs import (
 from trilogy.core.constants import UNNEST_NAME
 from trilogy.core.enums import AddressType, Derivation, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BoolExpr, BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_rowsets import body_column
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.rowsets import body_column
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute import CTE, CompiledCTE, Join, UnionCTE
-from trilogy.core.models.execute_sources import SemiJoinFilter, UnnestJoin
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
+from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.core.utility import safe_quote

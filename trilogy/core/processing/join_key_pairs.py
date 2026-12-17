@@ -7,10 +7,11 @@ from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.condition_null_proofs import (
     lineage_reads_any,
     padding_disjuncts,

@@ -17,9 +17,10 @@ set feeders are its parents); it rebases the same way and keeps its sets.
 from __future__ import annotations
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.models.build import BoolExpr, BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import repoint_consumers
 from trilogy.utility import append_new, assume_unique

@@ -16,7 +16,7 @@ from trilogy.core.models.author import (
     Conditional,
     SubselectComparison,
 )
-from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build.conditions import BuildComparison
 from trilogy.core.models.core import (
     DataType,
     TupleWrapper,

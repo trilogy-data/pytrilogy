@@ -16,12 +16,12 @@ from trilogy.core.models.author import (
     Function,
     WindowItem,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildFunction,
     BuildParamaterizedConceptReference,
 )
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.functions import BuildFunction
 
 
 def _constant_bool_comparison(value: bool) -> BuildComparison:

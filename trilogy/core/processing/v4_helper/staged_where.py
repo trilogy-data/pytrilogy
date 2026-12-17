@@ -14,7 +14,8 @@ from collections.abc import Sequence
 from itertools import takewhile
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.processing.condition_utility import combine_where_clauses
 
 # The derivations that read across rows, and so are what a stage bound has to

@@ -8,8 +8,8 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.nodes import SelectNode, StrategyNode

@@ -5,9 +5,9 @@ from collections import defaultdict
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildConcept,
     BuildSubselectComparison,
     BuildWhereClause,
 )

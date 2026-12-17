@@ -6,8 +6,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildWhereClause, is_grain_pinned
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import is_grain_pinned
 from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.join_key_groups import axis_member_keys
 

@@ -1,7 +1,7 @@
 import duckdb
 
 from trilogy import Dialects
-from trilogy.core.models.build import BuildAggregateWrapper
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 
 ROWS = """
 select 1 id, 'a' g1, 'x' g2, 10 v

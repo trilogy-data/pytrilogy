@@ -7,19 +7,21 @@ from typing import TYPE_CHECKING
 from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import SUBQUERY_NAMESPACE_PREFIX
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import (
     BuildConcept,
+    get_concept_arguments,
+    get_concept_row_arguments,
+)
+from trilogy.core.models.build.conditions import (
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
-    get_concept_arguments,
-    get_concept_row_arguments,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
-from trilogy.core.models.build_rowsets import rowsets_read_by
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.lineage import BuildRowsetItem, BuildRowsetLineage
+from trilogy.core.models.build.rowsets import rowsets_read_by
 from trilogy.core.models.datasource import Address
 from trilogy.core.processing.disconnected_components import (
     _component_map,

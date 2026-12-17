@@ -1,8 +1,9 @@
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.graph_models import ReferenceGraph, SearchCriteria
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.discovery_validation import (
     ValidationResult,
     validate_stack,

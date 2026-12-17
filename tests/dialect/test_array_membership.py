@@ -227,7 +227,7 @@ def test_membership_in_a_derived_list_is_row_scoped(query, expected):
 
 
 def _built_where(model: str, query: str):
-    from trilogy.core.models.build_factory import Factory
+    from trilogy.core.models.build.factory.factory import Factory
 
     env = Environment()
     env.parse(model)
@@ -236,7 +236,10 @@ def _built_where(model: str, query: str):
 
 
 def test_list_membership_builds_as_a_row_comparison():
-    from trilogy.core.models.build import BuildComparison, BuildSubselectComparison
+    from trilogy.core.models.build.conditions import (
+        BuildComparison,
+        BuildSubselectComparison,
+    )
 
     built = _built_where(LIST_PROPERTY, "select tree_id where 4 in bloom_months;")
     assert type(built) is BuildComparison

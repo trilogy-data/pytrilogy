@@ -2,11 +2,13 @@ from collections import Counter
 from typing import TypeGuard
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept
-from trilogy.core.models.build_rowsets import handle_content
-from trilogy.core.models.execute import CTE, Join, UnionCTE
-from trilogy.core.models.execute_filters import collapses_at
-from trilogy.core.models.recursive_cte import RecursiveCTE
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.functions import BuildAggregateWrapper
+from trilogy.core.models.build.rowsets import handle_content
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.filters import collapses_at
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     SENSITIVE_DERIVATIONS,

@@ -9794,6 +9794,208 @@ election, not the padded fallback.
      - `mypy trilogy` and `black` are clean. `ruff check` reports the same
        findings as `9795c95` (157 `ISC004`, 71 `EXE001`).
 
+195. **`Join` reads no CTE (landed).** Seam 193 left `execute.py` one
+     runtime cycle of 19 names, and `Join` closed it. Two things read the
+     CTE classes from it:
+     - **Four alias helpers** (`authoritative`, `_resolve_alias`,
+       `name_for`, `reference_for`). None reads the join. They answer how a
+       consumer names a parent, so they move to the consumer:
+       `CTE.parent_instance`, `alias_of` and `reference_of`, each with a
+       one-line `UnionCTE` twin in place of the `isinstance(consumer, CTE)`
+       branch.
+     - **The self-join check and the key check.** `_node_name`, `_node_key`
+       and `Join.__post_init__` tested `CTE`, `UnionCTE` and
+       `QueryDatasource`. They now test two nominal bases: `NamedSource`
+       (every CTE and resolved source; a strategy node is not one) and
+       `ResolvedSource` (a `QueryDatasource`). The bases declare no fields
+       and declare their attributes for mypy alone, so no dataclass
+       changes.
+
+     The cycle falls to `CTE`, `DatasourceCTE`, `UnionCTE` and
+     `filter_case_elided`. No SQL moved.
+
+196. **`execute.py`'s joins and query datasource in owned modules
+     (landed).** Plan `execute_joins.py` moved `Join`, its guard, the two
+     bases, the identity helpers and the duplicate-join folds to
+     `execute_joins` (474), and `QueryDatasource` with `SourceJoin` to
+     `execute_datasource` (571). `execute_joins` reads `QueryDatasource` only
+     in annotations.
+
+197. **`CTE` as a chain of layers over its fields (landed).** Seam 193
+     said a dataclass cannot be layered: its fields must sit on the
+     decorated class. They do, but that class need not be `CTE`.
+     - **The edit** (its own commit). The fields and `__post_init__` move
+       to `CTEFields`, the one `@dataclass` under `CTE`. `CTE` is left
+       undecorated and inherits the generated `__init__`, `__eq__`,
+       `__repr__` and `__hash__ = None` unchanged. `CTE` defines none of
+       them itself, which is what makes this safe.
+       - `DatasourceCTE` still collects the same fields in the same order.
+       - `dataclasses.replace` and `fields` see what they saw.
+       - `filter_case_elided` and `_atom_holds` test `CTEFields` in place
+         of `CTE`. Every CTE is one and a `UnionCTE` is not.
+     - **The layers.** Plan `execute_cte.py` moved `CTEFields` and the
+       filter-elision functions beside their readers. Plan
+       `execute_cte_class.py` made `CTE` a chain of three layers:
+       - `CTESources` (`execute_cte_sources`, 287 with `CTEFields`): the
+         base and alias, parents and folded datasources;
+       - `CTEReads` (`execute_cte_reads`, 278): join-key coalescing, the
+         alias a column is read under, the binding's render;
+       - `CTEGrouping` (`execute_cte_grouping`, 365): the group-by
+         concepts, zero-filled counts, filter collapse and condition
+         placement.
+     - **What stays on `CTE`.** It keeps the 14 methods that test
+       `DatasourceCTE`, `UnionCTE` or `CTE` at runtime: construction,
+       inlining, merging, source bindings and keys, dependency
+       replacement, aliasing, and the one-row tests. `source_key_for` and
+       `alias_of` are declared to the layers below.
+     - **Other changes.** `INVALID_ALIAS_PREFIX` moves to its reader,
+       `execute_cte_reads`. Three annotations widen to the lowest layer
+       holding what the function reads: `collapsed_filters` and
+       `filter_case_elided` take `CTEFields`, and `find_source` takes
+       `CTESources`. `execute.py` is 625 lines.
+
+198. **`BuildConcept` reads no expression class (landed).** `build.py` was
+     one runtime cycle of 25 names because the concept read the
+     expressions back in three places. Each is now a question the lineage
+     answers:
+     - **ALIAS pseudonyms.** These are `lineage.alias_arguments`. The
+       default on `BuildConceptArgs` is empty, and `BuildFunction` answers
+       for `ALIAS`.
+     - **`rollup_signature` and `filtered_rollup`.** These are the
+       aggregate function's `BuildFunction.aggregate_rollup_signature` and
+       `aggregate_filtered_rollup`. The bodies are unchanged but for
+       `self.lineage.function` read as `self`. The concept keeps the cached
+       properties and its `isinstance(lineage, BuildAggregateWrapper)`
+       test. The wrapper reads no expression at runtime, so it sits beside
+       the concept.
+     - **`BuildGrain.__add__`.** It ANDs two where clauses through
+       `BuildWhereClause.conjoined`, the same construction. The
+       conditionals' own `__add__` is not used, because it short-circuits on
+       string equality.
+
+     The 25 names split into two cycles: the concept and grain (4), and
+     the expressions (11). No SQL moved.
+
+199. **`build.py`'s concept, grain and items in owned modules (landed,
+     then superseded by seam 201).** Plan `build_concept.py` moved:
+     - `BuildConceptArgs`, `ConstantInlineable` and the address helpers to
+       `build_args` (65);
+     - `BuildConcept`, `BuildGrain`, the aggregate wrapper,
+       `BuildMultiSelectLineage`, the concept lists, the relevance test and
+       the argument readers to `build_concept` (891);
+     - the CASE, window, order-by and filter items to `build_items` (239).
+
+     `build.py` (939) keeps the expressions, the rollup operators and the
+     name generators whose registry it fills last.
+     `test_fixpoint_contract_laws` patches
+     `concept_collection_equivalent_addresses` on `build_concept`.
+
+     Review found the cut arbitrary: an `_args`, `_concept` and `_items`
+     prefix on one module named nothing a reader looks for. Seams 200 and
+     201 replace it with a cut by domain.
+
+     **Gate** (seams 195 to 199, on `909526f`):
+     - **Definitions:** `verify.py` finds every top-level definition
+       AST-identical in exactly one module (execute 28 and 9, build 59),
+       except the split `CTE` and the two functions whose annotation widened.
+       `CTE`'s 52 methods each resolve, on all four classes, to the same
+       definition as before (`verify_class.py`, against the `CTEFields`
+       commit).
+     - **Corpus** (208 statements, the summary-table aggregates included):
+       0 moved after each of the five seams.
+     - **Oracle A/B** against `909526f`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       Results: 0 broken, 0 still bad, 0 SQL changed. Joins and CTEs are
+       identical.
+     - **Suite** (`-n 4`): 62,522 passed. The 17 failures are BigQuery,
+       Snowflake-on-GCS and GCS persistence tests with no Google credentials
+       in this container, and the same 17 fail on `909526f`.
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` reports the same
+       findings as `909526f` (157 `ISC004`, 71 `EXE001`).
+
+200. **The concept and the conditions read no expression (landed).** Seam
+     198 left five runtime reads that kept the expressions in one cycle
+     with the concept and the conditions. Each is now a question the
+     lineage answers, with the default on `BuildConceptArgs`:
+     - **`as_aggregate`.** The wrapper answers itself and everything else
+       `None`. `BuildConcept.aggregate_lineage` asks it, and it replaces the
+       concept's six `isinstance(lineage, BuildAggregateWrapper)` tests
+       (`zero_on_empty`, `rollup_signature`, `filtered_rollup`,
+       `is_grouping_identity`, `_concept_is_relevant`) and
+       `rollup_reaggregate`'s assert.
+     - **`concept_arguments_are_sources`.** A multiselect answers `False`.
+       It replaces `BuildConcept.sources`' two tests of
+       `BuildMultiSelectLineage`.
+     - **`canonical_str()`.** Each branch of `_canonical_str_for_hash` is
+       now its class's method, with the default `str(self)`. The concept
+       answers `canonical_address_grain`. `canonical_str_for_hash` keeps
+       only the `str()` fallback for a non-lineage value. Subclasses inherit
+       their parent's branch, as the `isinstance` chain gave them
+       (`BuildSubselectComparison`, `BuildHavingClause`).
+     - **`case_filter` and `concept_filter`.** These answer
+       `aggregate_filter`. `BuildFunction.case_filter` holds the CASE
+       branch logic. `BuildFilterItem.concept_filter` answers `x ? c`, and
+       only through a concept, as before.
+     - **`constant_value`.** The three `inline_constant`s read
+       `constant.constant_value`, not `assert isinstance(constant.lineage,
+       BuildFunction)`. `BuildFunction` answers `arguments[0]`. Any other
+       lineage raises a `TypeError`, where the assert raised an
+       `AssertionError`.
+
+     After this, `build.py` has no runtime cycle but the two that are the
+     model's own: the concept with its grain, and the boolean expressions.
+     No SQL moved.
+
+201. **The models are packages: `build/` and `execute/` (landed).** The
+     prefixed modules (`build_*`, `factory_*`, `execute_*`,
+     `recursive_cte`) move into two subpackages, with empty `__init__`s
+     and no re-exports:
+     - `models/build/`, plan `build_domains.py`, cut by domain:
+       - `concept` (800): `BuildConceptArgs`, `BuildConcept`,
+         `BuildGrain`, the concept lists, relevance, the argument readers
+         and `canonical_str_for_hash`;
+       - `conditions` (565): parentheses, AND/OR, comparisons, BETWEEN,
+         WHERE and HAVING, `and_atoms` and `BoolExpr`;
+       - `rollups` (76): the rollable operators, `rollup_operator`,
+         `rollup_reaggregate` and `aggregate_filter`;
+       - `functions` (524): `BuildFunction`, the aggregate wrapper, the
+         CASE, window, order-by and filter items, `is_grain_pinned` and
+         `BuildExpr`;
+       - `lineage` (397): the statement lineages, now with
+         `BuildMultiSelectLineage`, which `BuildUnionSelectLineage`
+         subclasses;
+       - `naming` (94): the name generators. Their registry is a literal,
+         because the module sits above every class it names.
+
+       `constants`, `datasource`, `environment`, `rowsets` and `scope`
+       keep their names under `build/`. `factory/` holds `factory` and its
+       layers `pins`, `expressions`, `lineage` and `environment`.
+     - `models/execute/`: `cte` (the old `execute.py`), `cte_sources`,
+       `cte_reads`, `cte_grouping`, `joins`, `datasource`, `pairs`,
+       `sources`, `filters`, `merges` and `recursive_cte`.
+
+     The runtime imports run one way: concept, then conditions, rollups,
+     functions, lineage and naming. Canonical hashing stays with the
+     concept, not in `naming`, because `BuildFunction`'s rollup signature
+     hashes too. `.gitignore`'s `build/` is anchored to the root, since it
+     ignored the new package. `test_fixpoint_contract_laws` patches
+     `concept_collection_equivalent_addresses` on `build.concept`.
+
+     **Gate** (seams 200 and 201):
+     - **Corpus** (208 statements): 0 moved after each seam.
+     - **Oracle A/B** against `4bd0c4a`, the last merge of main: 6
+       families (`first`, `spellings`, `joins`, `rowsets`, `filters`,
+       `compositions`), seeds 0 to 1,000. Results: 0 broken, 0 still bad,
+       0 SQL changed. Against `909526f`, `joins` seed 607 differs, and so
+       does `4bd0c4a`: the change came from main's #1327.
+     - **Suite** (`-n 4`): 62,559 passed. The 17 failures are the same
+       credential-less Google tests as `909526f`. After merging main,
+       `tests/modeling` and `tests/optimization` pass (4,626).
+     - **Fuzzer:** 540/540.
+     - `mypy trilogy` and `black` are clean. `ruff check` is at the
+       baseline (228).
+
 ## Gate used
 
 ```

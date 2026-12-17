@@ -6,8 +6,8 @@ from collections.abc import Callable, Sequence
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.functional_dependency import build_fd_determines_all
 from trilogy.core.processing.join_resolution import PlannedPairs

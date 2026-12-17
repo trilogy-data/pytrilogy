@@ -76,7 +76,7 @@ def _row_determinants(datasource: Any) -> frozenset[str]:
 
 def _is_alias(lineage: Any) -> bool:
     from trilogy.core.models.author import Function
-    from trilogy.core.models.build import BuildFunction
+    from trilogy.core.models.build.functions import BuildFunction
 
     return (
         isinstance(lineage, (Function, BuildFunction))

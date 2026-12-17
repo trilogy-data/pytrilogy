@@ -11,9 +11,10 @@ from trilogy.core.graph_models import (
     ReferenceGraph,
     datasource_has_filter_sensitive_aggregate,
 )
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.functional_dependency import origin_relation_stored
 from trilogy.core.processing.node_generators.presence_probe import (

@@ -7,10 +7,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import BoolExpr, BuildConceptArgs
-from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
-from trilogy.core.models.execute_pairs import ConceptPair
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,

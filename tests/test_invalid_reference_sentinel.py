@@ -5,7 +5,7 @@ sentinel carries its reason and the guard surfaces it."""
 
 import pytest
 
-from trilogy.core.models.execute import INVALID_ALIAS_PREFIX
+from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_concepts import (
     BASE_INVALID,

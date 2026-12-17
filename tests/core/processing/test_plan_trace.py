@@ -8,9 +8,11 @@ import pytest
 
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import BuildComparison, BuildGrain
-from trilogy.core.models.build_environment import SpanScope
-from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.environment import SpanScope
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing import plan_trace, plan_trace_snapshots
 from trilogy.core.processing.nodes import MergeNode

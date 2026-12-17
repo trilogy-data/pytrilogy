@@ -5,7 +5,7 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 
 from .constants import (
     EdgeKind,

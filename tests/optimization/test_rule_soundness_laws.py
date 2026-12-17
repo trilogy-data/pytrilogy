@@ -23,8 +23,8 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
-from trilogy.core.models.build import and_atoms
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.build.conditions import and_atoms
+from trilogy.core.models.execute.cte import CTE
 from trilogy.core.optimizations.base_optimization import OptimizationRule
 from trilogy.core.optimizations.existence_having_fold import FoldExistenceIntoAggregate
 from trilogy.core.optimizations.semi_join_pushdown import PushSemiJoinIntoAggregate

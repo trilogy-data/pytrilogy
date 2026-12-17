@@ -5,7 +5,7 @@ from trilogy import Dialects, parse
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.functions import FunctionFactory
 from trilogy.core.models.author import Concept
-from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     DataType,
 )

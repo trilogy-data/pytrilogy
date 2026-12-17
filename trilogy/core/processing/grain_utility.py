@@ -3,19 +3,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose, SourceType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildFilterItem,
-    BuildFunction,
-    BuildGrain,
-)
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import BuildRowsetItem
-from trilogy.core.models.build_rowsets import handle_content
-from trilogy.core.models.execute import CTE, Join, QueryDatasource, SourceJoin, UnionCTE
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.build.rowsets import handle_content
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_null_proofs import (
     non_null_proofs,

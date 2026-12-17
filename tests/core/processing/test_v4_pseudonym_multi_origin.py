@@ -8,7 +8,7 @@ naive "first origin" pick lands on the dead-end arm.
 
 from trilogy import Environment
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History, search_concepts
 from trilogy.core.processing.statement_scope import authored_datasources
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph

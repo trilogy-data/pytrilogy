@@ -20,29 +20,36 @@ from trilogy.core.enums import (
 )
 from trilogy.core.like_patterns import ESCAPE, canonical
 from trilogy.core.models.author import ArgBinding, arg_to_datatype
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build.conditions import (
     BuildBetween,
+    BuildComparison,
+    BuildConditional,
+    BuildParenthetical,
+    BuildSubselectComparison,
+)
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
-    BuildComparison,
-    BuildConcept,
-    BuildConditional,
     BuildExpr,
     BuildFilterItem,
     BuildFunction,
-    BuildMultiSelectLineage,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    BuildParamaterizedConceptReference,
-    BuildParenthetical,
-    BuildSubselectComparison,
     BuildWindowItem,
 )
-from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSubselectItem
-from trilogy.core.models.build_rowsets import body_column
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
+    BuildRowsetItem,
+    BuildSubselectItem,
+)
+from trilogy.core.models.build.rowsets import body_column
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
@@ -56,7 +63,7 @@ from trilogy.core.models.core import (
     TupleWrapper,
     ValidatedType,
 )
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_catalog import DialectCatalog
 
 LIKE_OPERATORS = (

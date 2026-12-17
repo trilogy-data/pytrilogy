@@ -25,7 +25,7 @@ _current: list[str] = [""]
 
 
 def _layer(concept, cte) -> str | None:
-    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
     from trilogy.core.optimizations.null_safe_join import proven_non_null
     from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
     from trilogy.core.processing.utility import equivalent_addresses
@@ -60,7 +60,7 @@ def _planned_local(cte, pair) -> bool:
 def _planned_type(cte, join) -> str | None:
     """The planned type of the join `join` was built from, if the CTE's
     planned source still holds it."""
-    from trilogy.core.models.execute import Join
+    from trilogy.core.models.execute.joins import Join
 
     target = join.right.source
     for planned in cte.source.joins:
@@ -75,7 +75,8 @@ def pytest_configure(config) -> None:
         return
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     path = f"{out}.{worker}.jsonl" if worker else out
-    from trilogy.core.models.execute import CTE, Join
+    from trilogy.core.models.execute.cte import CTE
+    from trilogy.core.models.execute.joins import Join
     from trilogy.core.optimizations import null_safe_join as m
     from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 

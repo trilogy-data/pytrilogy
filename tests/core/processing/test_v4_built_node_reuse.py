@@ -1,7 +1,7 @@
 from trilogy import parse
 from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import BuildComparison, BuildWhereClause
-from trilogy.core.models.build_environment import SpanScope
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.environment import SpanScope
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.v4_helper.existence_wiring import _existence_parents_for
 from trilogy.core.processing.v4_helper.group_parts import RootRequest

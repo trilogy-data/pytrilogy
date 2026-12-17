@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from tests.helpers.join_stubs import stub_join
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 
 KEY = "local.k"
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 from trilogy.core.processing.v4_helper import existence_wiring
 from trilogy.executor import Executor
 

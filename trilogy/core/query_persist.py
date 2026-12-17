@@ -18,11 +18,12 @@ from trilogy.core.models.author import (
     combine_staged_wheres,
     prepend_where_stage,
 )
-from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept, BuildFunction
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address, Datasource
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import UnionCTE
+from trilogy.core.models.execute.cte import UnionCTE
 from trilogy.core.processing.utility import unrenderable_outputs
 from trilogy.core.processing.v4_helper.staged_where import CROSS_ROW_DERIVATIONS
 from trilogy.core.query_processor import process_query

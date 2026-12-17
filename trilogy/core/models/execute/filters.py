@@ -7,16 +7,14 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from trilogy.core.enums import Derivation, Granularity
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildMultiSelectLineage,
-    and_atoms,
-)
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import and_atoms
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.lineage import BuildMultiSelectLineage
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import CTE, UnionCTE
+    from trilogy.core.models.execute.cte import UnionCTE
+    from trilogy.core.models.execute.cte_sources import CTEFields
 
 
 def _spells(side: BuildConcept, spellings: set[str]) -> bool:
@@ -76,7 +74,7 @@ def zero_filled_counts(
 
 
 def _reads_same_sets(
-    cte: CTE | UnionCTE, parent: CTE, lineage: BuildFilterItem
+    cte: CTEFields | UnionCTE, parent: CTEFields, lineage: BuildFilterItem
 ) -> bool:
     """A parent's WHERE guarantees a membership only against the set this CTE
     reads: one text is two sets where a WHERE reads every row and a select
@@ -106,7 +104,7 @@ def collapses_at(c: BuildConcept, grain: set[str]) -> bool:
     return not {a.address for a in c.lineage.where.row_arguments} <= grain
 
 
-def collapsed_filters(cte: CTE) -> frozenset[str]:
+def collapsed_filters(cte: CTEFields) -> frozenset[str]:
     """The filters a grouping CTE renders (an output, or an argument of one
     it computes) that collapse at its grain (`collapses_at`). An aggregate
     it evaluates (or re-sums) is one value per group, like a grain key: a

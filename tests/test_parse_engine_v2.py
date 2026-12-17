@@ -1134,7 +1134,7 @@ with combined as union(
         env, _ = parse_text(_TVF_UNION_PRELUDE + body, Environment())
 
     build_env = env.materialize_for_select()
-    from trilogy.core.models.build import BuildGrain
+    from trilogy.core.models.build.concept import BuildGrain
 
     outputs = [
         build_env.concepts[_tvf_union_output(env, name).address]

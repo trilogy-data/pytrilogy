@@ -16,20 +16,21 @@ from trilogy.core.enums import (
     JoinType,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.functions import (
     BuildCaseElse,
     BuildCaseWhen,
-    BuildComparison,
-    BuildConcept,
     BuildFunction,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import CTE, Join
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute.cte import CTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.utility import unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import UnionCTE
+    from trilogy.core.models.execute.cte import UnionCTE
 
 
 class RecursiveStepCTE(CTE):

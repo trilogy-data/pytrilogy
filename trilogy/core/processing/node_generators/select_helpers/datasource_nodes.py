@@ -10,15 +10,14 @@ from trilogy.core.graph_models import (
     is_concept_node,
     node_address,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
-    BuildWhereClause,
     CanonicalBuildConceptList,
 )
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _datasource_has_matching_rollup_aggregate,
     _is_rollable_aggregate,

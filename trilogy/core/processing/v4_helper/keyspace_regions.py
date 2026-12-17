@@ -4,8 +4,8 @@ own reach and spans."""
 from __future__ import annotations
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildAggregateWrapper
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Completion, Region
 
 from .group_rule_base import overlap_components

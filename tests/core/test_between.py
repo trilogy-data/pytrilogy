@@ -8,12 +8,11 @@ from trilogy.core.models.author import (
     Conditional,
     Parenthetical,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
     BuildOperandArgs,
     BuildParenthetical,
 )

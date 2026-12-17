@@ -9,11 +9,11 @@ from enum import Enum
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,

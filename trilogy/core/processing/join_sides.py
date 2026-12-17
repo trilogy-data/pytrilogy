@@ -18,13 +18,14 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import datasource_node
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
-from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.models.execute_sources import UnnestJoin
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.functional_dependency import (
     row_keys,

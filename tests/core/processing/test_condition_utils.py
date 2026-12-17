@@ -4,15 +4,14 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildFunction,
-    BuildGrain,
     BuildParenthetical,
     BuildWhereClause,
 )
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, EnumType
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_domains import (

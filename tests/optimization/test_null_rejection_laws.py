@@ -15,7 +15,7 @@ import random
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 
 TABLES = """

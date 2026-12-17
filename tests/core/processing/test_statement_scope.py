@@ -11,7 +11,7 @@ from tests.helpers.planning import Spy
 from trilogy import Dialects
 from trilogy.core import query_node
 from trilogy.core.enums import Modifier
-from trilogy.core.models.build_datasource import BuildUnionDatasource
+from trilogy.core.models.build.datasource import BuildUnionDatasource
 from trilogy.core.processing import statement_scope
 from trilogy.core.processing.v4_helper import keyspace_facts
 from trilogy.core.processing.v4_node_generators import nested_select

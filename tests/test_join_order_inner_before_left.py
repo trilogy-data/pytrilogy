@@ -11,7 +11,7 @@ a join it depends on.
 from types import SimpleNamespace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.optimizations.order_inner_joins import order_inner_joins_before_left
 
 

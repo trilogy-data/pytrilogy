@@ -10,7 +10,7 @@ threading) and the generator body both run on a genuine plan.
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Derivation
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History, search_concepts
 from trilogy.core.processing.nodes import SubselectNode
 

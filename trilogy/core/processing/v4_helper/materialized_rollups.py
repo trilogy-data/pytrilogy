@@ -4,16 +4,15 @@ finer-filter rollups."""
 from collections.abc import Collection, Sequence
 
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildFilterItem,
     BuildGrain,
-    BuildWhereClause,
     get_concept_row_arguments,
 )
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     _concepts_reachable,
     _datasource_has_matching_rollup_aggregate,

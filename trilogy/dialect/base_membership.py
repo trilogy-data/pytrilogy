@@ -8,13 +8,15 @@ from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier
 from trilogy.core.exceptions import UnsupportedDialectFeature
 from trilogy.core.models.author import arg_to_datatype
-from trilogy.core.models.build import (
-    BuildComparison,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildFunction,
     BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build.conditions import (
+    BuildComparison,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     ArrayType,
@@ -22,7 +24,7 @@ from trilogy.core.models.core import (
     TupleWrapper,
 )
 from trilogy.core.models.datasource import RawColumnExpr
-from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_concepts import (
     BASE_INVALID,
     INVALID_REFERENCE_STRING,

@@ -23,9 +23,10 @@ reads in `group_graph_base`."""
 from collections.abc import Sequence
 
 from trilogy.core import graph as nx
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import (
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
 from trilogy.core.models.keyspace import Keyspace

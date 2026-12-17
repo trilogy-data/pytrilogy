@@ -18,33 +18,33 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.author import MultiSelectLineage, SelectLineage
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildBetween,
-    BuildCaseElse,
-    BuildCaseSimpleWhen,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildFunction,
-    BuildGrain,
     BuildHavingClause,
-    BuildMultiSelectLineage,
-    BuildOrderItem,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import (
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import (
+    BuildCaseElse,
+    BuildCaseSimpleWhen,
+    BuildCaseWhen,
+    BuildFunction,
+    BuildOrderItem,
+)
+from trilogy.core.models.build.lineage import (
+    BuildMultiSelectLineage,
     BuildOrderBy,
     BuildRowsetItem,
     BuildSelectLineage,
 )
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import QueryDatasource
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials
 from trilogy.core.processing.concept_strategies_v4 import (

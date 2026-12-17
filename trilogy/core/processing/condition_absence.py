@@ -4,10 +4,9 @@ arguments that hold, a value at zero and the zero rejections."""
 from __future__ import annotations
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,

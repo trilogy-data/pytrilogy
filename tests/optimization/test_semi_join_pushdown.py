@@ -15,7 +15,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.constants import CONFIG
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 
 TPCH = Path(__file__).parent.parent / "modeling" / "tpc_h"
 TPCDS = Path(__file__).parent.parent / "modeling" / "tpc_ds_duckdb"

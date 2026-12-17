@@ -8,9 +8,10 @@ from datetime import date, datetime
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import ComparisonOperator, Derivation, JoinType
-from trilogy.core.models.build import BoolExpr, BuildComparison, BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.execute import Join
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildComparison
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.nodes import (
     FilterNode,

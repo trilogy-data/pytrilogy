@@ -8,7 +8,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
 from trilogy.core.processing.partial_bridging import (
     decide_exclusion,
     gate_excluded_values,

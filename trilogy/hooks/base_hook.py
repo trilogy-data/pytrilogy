@@ -1,4 +1,5 @@
-from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.statements.author import (
     MultiSelectStatement,

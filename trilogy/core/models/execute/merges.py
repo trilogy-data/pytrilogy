@@ -6,20 +6,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.utility import UniqueList, assume_unique, unique
 
 if TYPE_CHECKING:
-    from trilogy.core.models.execute import (
-        CTE,
-        Join,
-        QueryDatasource,
-        SourceJoin,
-        UnionCTE,
-    )
-    from trilogy.core.models.execute_sources import UnnestJoin
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
+    from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+    from trilogy.core.models.execute.joins import Join
+    from trilogy.core.models.execute.sources import UnnestJoin
 
 
 def _reads_as_row(source: QueryDatasource, key: str) -> bool:

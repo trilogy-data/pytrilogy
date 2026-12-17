@@ -6,13 +6,9 @@ from trilogy.core.graph_models import (
     datasource_to_node,
     get_graph_exact_match,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildGrain,
-    BuildWhereClause,
-)
-from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 
 
@@ -29,7 +25,7 @@ def make_concept(name: str, *, purpose: Purpose = Purpose.KEY) -> BuildConcept:
 
 
 def make_datasource(name: str, concepts: list[BuildConcept]) -> BuildDatasource:
-    from trilogy.core.models.build_datasource import BuildColumnAssignment
+    from trilogy.core.models.build.datasource import BuildColumnAssignment
 
     return BuildDatasource(
         name=name,

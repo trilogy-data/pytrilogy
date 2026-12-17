@@ -16,15 +16,14 @@ from trilogy.core.graph_models import (
     SearchCriteria,
     concept_to_node,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
     BuildParenthetical,
     BuildWhereClause,
 )
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType, EnumType
 from trilogy.core.models.datasource import Address
 from trilogy.core.processing.node_generators.select_helpers.datasource_injection import (

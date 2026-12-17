@@ -1,16 +1,17 @@
 from trilogy import Dialects
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, SourceType
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import (
     BuildComparison,
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
-from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.optimization import reorder_ctes
 from trilogy.core.optimizations.union_dim_pushdown import (
     UnionDimPushdown,

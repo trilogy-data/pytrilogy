@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import DatasourceState
-from trilogy.core.models.build_scope import EnvBaseline, EnvUnit
+from trilogy.core.models.build.factory.lineage import FactoryLineage
+from trilogy.core.models.build.scope import EnvBaseline, EnvUnit
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.factory_lineage import FactoryLineage
 
 
 class FactoryEnvironment(FactoryLineage):
@@ -30,7 +30,7 @@ class FactoryEnvironment(FactoryLineage):
         return self._env_finish(new)
 
     def _env_shell(self, base: Environment):
-        from trilogy.core.models.build_environment import BuildEnvironment
+        from trilogy.core.models.build.environment import BuildEnvironment
 
         return BuildEnvironment(
             namespace=base.namespace,
@@ -212,7 +212,7 @@ class FactoryEnvironment(FactoryLineage):
         lookup — the footprint records exactly those — and because an
         end-state read is deterministic: any name a unit would have built on
         demand resolves to the same value the baseline recorded for it."""
-        from trilogy.core.models.build_environment import BuildEnvironment
+        from trilogy.core.models.build.environment import BuildEnvironment
 
         overlay = dict(self.local_concepts)
         end = baseline.end_locals

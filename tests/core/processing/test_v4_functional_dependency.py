@@ -1,6 +1,6 @@
 from trilogy import Environment
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build.concept import BuildGrain
 from trilogy.core.processing import functional_dependency as fd
 from trilogy.core.processing.v4_helper import functional_dependency as attr_fd
 from trilogy.core.processing.v4_helper.constants import DepthLabel

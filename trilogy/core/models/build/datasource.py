@@ -9,15 +9,14 @@ from functools import reduce
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Modifier, Purpose
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import (
     DEFAULT_GRAIN,
-    BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildGrain,
-    BuildWhereClause,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.datasource import Address, DatasourceMetadata, RawColumnExpr
 
 LOGGER_PREFIX = "[MODELS_BUILD]"

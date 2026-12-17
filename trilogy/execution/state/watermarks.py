@@ -10,7 +10,7 @@ from trilogy import Executor
 from trilogy.constants import REMOTE_PREFIXES, logger
 from trilogy.core.enums import AddressType, Purpose
 from trilogy.core.models.author import ConceptRef
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import (
     Address,
@@ -22,7 +22,7 @@ from trilogy.core.models.datasource import (
     UpdateKeys,
     UpdateKeyType,
 )
-from trilogy.core.models.execute import CTE
+from trilogy.core.models.execute.cte import CTE
 from trilogy.execution.state.cache import ColumnStatsCache
 from trilogy.execution.state.exceptions import (
     UNRESOLVABLE_ERRORS,

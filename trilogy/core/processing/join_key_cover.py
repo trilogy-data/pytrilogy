@@ -7,8 +7,8 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 
 from trilogy.core.graph_models import datasource_node
-from trilogy.core.models.build import BoolExpr
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.join_key_groups import (
     authored_join_pair_candidates,

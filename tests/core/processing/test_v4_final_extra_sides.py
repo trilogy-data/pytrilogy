@@ -7,8 +7,8 @@ from trilogy import Environment
 from trilogy.core import graph as nx
 from trilogy.core.enums import AggregateGroupingMode, ComparisonOperator, Derivation
 from trilogy.core.exceptions import UnbuiltGroupException
-from trilogy.core.models.build import BuildComparison, BuildWhereClause
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.conditions import BuildComparison, BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.nodes import GroupNode
 from trilogy.core.processing.nodes.select_node_v2 import SelectNode
 from trilogy.core.processing.v4_helper.constants import FINAL_NODE_ID

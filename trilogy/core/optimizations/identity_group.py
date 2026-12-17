@@ -14,7 +14,8 @@ filtered projection of one that keeps that grain, or a grouped CTE's keys.
 from __future__ import annotations
 
 from trilogy.core.enums import Derivation, JoinType, Purpose, SourceType
-from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
+from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import output_addresses
 from trilogy.core.processing.condition_utility import membership_set_addresses

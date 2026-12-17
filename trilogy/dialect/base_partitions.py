@@ -5,7 +5,7 @@ import re
 
 from trilogy.constants import logger
 from trilogy.core.enums import PersistMode
-from trilogy.core.models.execute import CompiledCTE
+from trilogy.core.models.execute.cte import CompiledCTE
 from trilogy.core.statements.execute import ProcessedQueryPersist
 from trilogy.core.table_processor import CreateTableInfo
 from trilogy.dialect.base_ctes import CTERenderer

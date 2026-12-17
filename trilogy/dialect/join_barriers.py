@@ -12,7 +12,8 @@ Materialized, the side is one relation again and the join keeps every key.
 
 from collections.abc import Sequence
 
-from trilogy.core.models.execute import CTE, Join, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
 
 # A relation is one reference to a table, not the table: a CTE read twice is
 # two relations to a join order, so an origin is the path of names down to it.

@@ -6,8 +6,8 @@ from collections import defaultdict
 
 from trilogy.core.constants import parent_axis_keys
 from trilogy.core.graph_models import ReferenceGraph, is_concept_node, node_address
-from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
     at_own_grain,

@@ -12,24 +12,25 @@ from trilogy.core.enums import (
     Derivation,
     FunctionClass,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildAggregateWrapper,
     BuildBetween,
-    BuildCaseElse,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildFilterItem,
-    BuildFunction,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
+)
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildFunction,
     BuildWindowItem,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
@@ -40,7 +41,8 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
 )
-from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.condition_atoms import (
     CONDITION_TYPES,
     decompose_condition,

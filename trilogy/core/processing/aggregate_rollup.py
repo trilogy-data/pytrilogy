@@ -2,17 +2,15 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
+from trilogy.core.models.build.concept import (
     BuildConcept,
-    BuildFunction,
     BuildGrain,
-    BuildWhereClause,
-    aggregate_filter,
     get_concept_row_arguments,
-    rollup_operator,
 )
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
+from trilogy.core.models.build.rollups import aggregate_filter, rollup_operator
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_implication import condition_implies
 

@@ -9,10 +9,11 @@ from trilogy.core.graph_models import (
     datasource_to_node,
     union_to_node,
 )
-from trilogy.core.models.build import BuildConcept, BuildFilterItem
-from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build_environment import BuildEnvironment
-from trilogy.core.models.build_lineage import BuildRowsetItem
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
     source_rollup_concepts,

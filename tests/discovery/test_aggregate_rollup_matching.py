@@ -12,7 +12,7 @@ from pytest import fixture, mark
 from trilogy import Dialects, Environment
 from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.build import canonical_address_for
+from trilogy.core.models.build.concept import canonical_address_for
 
 BASE = """
 key id int;

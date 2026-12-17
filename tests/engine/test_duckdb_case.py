@@ -2,7 +2,7 @@ from pathlib import Path
 
 from trilogy import Dialects
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
 from trilogy.core.query_processor import process_query

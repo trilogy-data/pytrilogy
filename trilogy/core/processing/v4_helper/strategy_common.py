@@ -19,15 +19,15 @@ from trilogy.core.enums import (
     FunctionType,
 )
 from trilogy.core.exceptions import UnbuiltGroupException
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildConcept,
     BuildFilterItem,
     BuildFunction,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
-from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )

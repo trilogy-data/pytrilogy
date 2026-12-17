@@ -38,11 +38,14 @@ from trilogy.utility import field_values
 if TYPE_CHECKING:
     from trilogy.core import graph as nx
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BoolExpr, BuildConcept
-    from trilogy.core.models.build_datasource import BuildDatasource
-    from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
-    from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
-    from trilogy.core.models.execute_sources import InputProvider, InputRestriction
+    from trilogy.core.models.build.concept import BuildConcept
+    from trilogy.core.models.build.conditions import BoolExpr
+    from trilogy.core.models.build.datasource import BuildDatasource
+    from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
+    from trilogy.core.models.execute.datasource import QueryDatasource
+    from trilogy.core.models.execute.joins import Join
+    from trilogy.core.models.execute.sources import InputProvider, InputRestriction
     from trilogy.core.models.keyspace import Keyspace
     from trilogy.core.processing.join_resolution import PlannedPairs
     from trilogy.core.processing.nodes import StrategyNode
@@ -94,7 +97,7 @@ def expression(e: Any) -> str | None:
     unqualified columns. None when no trace is recording, so eager call sites
     cost nothing. Rowsets, unions and subselects have no SQL outside their
     CTE; those keep their own spelling."""
-    from trilogy.core.models.build import BuildWhereClause
+    from trilogy.core.models.build.conditions import BuildWhereClause
 
     trace = _ACTIVE.get()
     if e is None or trace is None:
@@ -112,7 +115,7 @@ def jsonable(value: Any) -> Any:
     """A JSON value for any planner object: concepts by address, expressions
     as rendered, dataclasses by field, enums by value, sets sorted, and
     anything else by ``str``."""
-    from trilogy.core.models.build import BuildConcept, BuildConceptArgs
+    from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -139,7 +142,7 @@ def addresses(concepts: list[BuildConcept] | tuple[BuildConcept, ...]) -> list[s
 
 
 def _lineage(c: BuildConcept) -> str | None:
-    from trilogy.core.models.build import BuildAggregateWrapper
+    from trilogy.core.models.build.functions import BuildAggregateWrapper
 
     rendered = expression(c.lineage)
     if isinstance(c.lineage, BuildAggregateWrapper) and c.lineage.by:
@@ -419,8 +422,8 @@ def query_datasource(qds: QueryDatasource, root: StrategyNode) -> QdsTrace:
 
 
 def _qds(source: Any, seen: dict[int, str]) -> QdsTrace | QdsRef | TableRef:
-    from trilogy.core.models.build_datasource import BuildDatasource
-    from trilogy.core.models.execute import Join
+    from trilogy.core.models.build.datasource import BuildDatasource
+    from trilogy.core.models.execute.joins import Join
 
     if isinstance(source, BuildDatasource):
         return TableRef(source.identifier)
@@ -494,7 +497,7 @@ def _group_of(source: Any) -> str | None:
 def _cte_ref(consumer: CTE, join: Join, node: CTE | UnionCTE) -> str:
     """The alias the SQL uses, and the CTE behind it when they differ (an
     inlined datasource renders under its table alias)."""
-    alias = join.name_for(consumer, node)
+    alias = consumer.alias_of(node)
     return alias if alias == node.name else f"{alias} ({node.name})"
 
 
@@ -531,7 +534,8 @@ def _input_restrictions(restrictions: tuple[InputRestriction, ...]) -> str:
 
 
 def cte(c: CTE | UnionCTE) -> CteTrace:
-    from trilogy.core.models.execute import CTE, Join
+    from trilogy.core.models.execute.cte import CTE
+    from trilogy.core.models.execute.joins import Join
 
     out = CteTrace(
         name=c.name,
@@ -584,8 +588,8 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                     right=_cte_ref(c, j, j.right),
                     type=j.join_type.value,
                     pairs=[
-                        f"{j.name_for(c, k.node)}.{k.left.address}"
-                        f" = {j.name_for(c, j.right)}.{k.right.address}"
+                        f"{c.alias_of(k.node)}.{k.left.address}"
+                        f" = {c.alias_of(j.right)}.{k.right.address}"
                         for k in j.pairs or []
                     ],
                     condition=expression(j.condition),

@@ -3,9 +3,10 @@ from trilogy.core.enums import (
     JoinType,
     Modifier,
 )
-from trilogy.core.models.build import BuildGrain
-from trilogy.core.models.execute import Join, QueryDatasource
-from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.build.concept import BuildGrain
+from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.processing.utility import find_nullable_concepts
 
 

@@ -9,7 +9,7 @@ concept's `keys`, and every table that binds a key contributes its own.
 from pathlib import Path
 
 from trilogy import Environment, parse
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build.concept import BuildGrain
 
 FACT_MODEL = (
     "key order_id int;\n"

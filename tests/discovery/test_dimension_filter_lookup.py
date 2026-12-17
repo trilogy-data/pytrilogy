@@ -9,8 +9,8 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import BuildComparison
-from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.dialect.base_expressions import zero_tested_count
 
 LOOKUP_MODEL = """

@@ -30,7 +30,7 @@ def pytest_configure(config) -> None:
     _out = open(path, "w", encoding="utf-8", newline="\n")  # noqa: SIM115
     import join_census as jc
 
-    from trilogy.core.models.execute import Join
+    from trilogy.core.models.execute.joins import Join
 
     jc.install()
     resolved = jc.mn.get_node_joins
