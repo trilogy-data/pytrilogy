@@ -79,18 +79,60 @@ _SHOW_PASSED_OUTPUT = frozenset("PAa")
 
 
 #: Set by CI where no Google Cloud credentials are available (a fork's pull
-#: request). Explicit rather than detected, so a run that should have them and
-#: lost them fails instead of skipping.
+#: request).
 _SKIP_GCP_CREDENTIAL_TESTS = bool(os.environ.get("TRILOGY_SKIP_GCP_CREDENTIAL_TESTS"))
+#: CI must have the credentials it was given: a run that lost them fails there
+#: instead of skipping. Elsewhere missing credentials skip.
+_DETECT_GCP_CREDENTIALS = not os.environ.get("CI")
+
+
+def _has_application_default_credentials() -> bool:
+    try:
+        import google.auth
+
+        google.auth.default()
+    except Exception:
+        return False
+    return True
+
+
+def _has_gcs_hmac_credentials() -> bool:
+    return bool(load_secret("GOOGLE_HMAC_KEY") and load_secret("GOOGLE_HMAC_SECRET"))
+
+
+def _missing_gcp_credentials(items) -> dict[bool, bool]:
+    """Per kind (hmac or not) of gcp_credentials test, whether its credentials are missing."""
+    kinds = {
+        bool(marker.kwargs.get("hmac"))
+        for item in items
+        for marker in item.iter_markers("gcp_credentials")
+    }
+    if _SKIP_GCP_CREDENTIAL_TESTS:
+        return {kind: True for kind in kinds}
+    if not _DETECT_GCP_CREDENTIALS:
+        return {}
+    checks = {
+        True: _has_gcs_hmac_credentials,
+        False: _has_application_default_credentials,
+    }
+    return {kind: not checks[kind]() for kind in kinds}
 
 
 def pytest_collection_modifyitems(config, items):
-    if not _SKIP_GCP_CREDENTIAL_TESTS:
+    missing = _missing_gcp_credentials(items)
+    if not any(missing.values()):
         return
-    skip = pytest.mark.skip(reason="no Google Cloud credentials in this CI run")
+    reasons = {
+        True: "no GCS HMAC credentials (GOOGLE_HMAC_KEY/GOOGLE_HMAC_SECRET)",
+        False: "no Google Cloud application default credentials",
+    }
     for item in items:
-        if "gcp_credentials" in item.keywords:
-            item.add_marker(skip)
+        marker = item.get_closest_marker("gcp_credentials")
+        if marker is None:
+            continue
+        kind = bool(marker.kwargs.get("hmac"))
+        if missing.get(kind):
+            item.add_marker(pytest.mark.skip(reason=reasons[kind]))
 
 
 @fixture(autouse=True)

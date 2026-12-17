@@ -455,8 +455,12 @@ sum_operator = { UNARY_MINUS? ~ product_operator ~ (PLUS_OR_MINUS ~ product_oper
 // `-` not glued to a number (`-sum`, `- 1`, `-(x)`) and not the `->` arrow.
 UNARY_MINUS = @{ "-" ~ !(ASCII_DIGIT | "." | ">") }
 
-// ?product_chain: atom (MULTIPLY_DIVIDE_PERCENT atom)*
-product_operator = { access_chain ~ (MULTIPLY_DIVIDE_PERCENT ~ access_chain)* }
+// ?product_chain: power_chain (MULTIPLY_DIVIDE_PERCENT power_chain)*
+product_operator = { power_operator ~ (MULTIPLY_DIVIDE_PERCENT ~ power_operator)* }
+// ?power_chain: atom (POWER_OPERATOR power_chain)?
+// `**` binds tighter than `*` and groups right to left. The adapter unwraps a
+// power_operator with no `**`, as lark's `?` does.
+power_operator = { access_chain ~ (POWER_OPERATOR ~ power_operator)? }
 
 // Access expressions and the `?` filter are post-atom wrappings. Parsed as a
 // single chain so an atom is parsed exactly once per position: an alternation
@@ -543,7 +547,8 @@ COMPARISON_OPERATOR = @{
 }
 
 PLUS_OR_MINUS = @{ "+" | ("-" ~ !">") | "||" | (^"not" ~ WHITESPACE+ ~ ^"ilike") | (^"not" ~ WHITESPACE+ ~ ^"like") | ^"ilike" | ^"like" }
-MULTIPLY_DIVIDE_PERCENT = @{ "**" | "*" | "/" | "%" }
+MULTIPLY_DIVIDE_PERCENT = @{ "*" | "/" | "%" }
+POWER_OPERATOR = @{ "**" }
 
 _UNNEST    = _{ ^"unnest(" }
 unnest     = { _UNNEST ~ expr ~ ")" }

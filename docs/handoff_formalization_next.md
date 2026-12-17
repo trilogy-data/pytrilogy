@@ -13,18 +13,19 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.588.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.589.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 96,000,
 `nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 240,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 300,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
 failing query since 0.3.588 (31210, 57199 and 72242 were wrong on main's
-nightly records), nor does 180,000-240,000 since 0.3.587 (area 4c). The
+nightly records), nor does 180,000-240,000 since 0.3.587; 240,000-300,000
+holds 9 of 120,000 on main and the branch alike (area 4c). The
 oracle keeps an `avg` exact (0.3.586) and compares rows with each number
 within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
 sides, so no seed fails on harness rounding.
@@ -381,6 +382,13 @@ or fix their planning beyond keeping existing tests green.
 - Efficiency: "summary reads lost" is a cost only where the base scans grew.
   Attribute cost per change and per lost seed, and gate a planner-wide
   efficiency change with a full A/B before narrowing it.
+
+- What a group `rendered` is a claim, not its node's outputs: a FILTER
+  built off aggregates claims the select's grain and holds none of its
+  source columns (`group_merge._supplied`). Stripping the claim for every
+  derivation costs joins (a ROOT group renders inline folds).
+- Siblings pair on unfiltered columns only: a projected parent that shares
+  a column with one sibling is no bridge to the rest (`_unbridged`).
 
 ### Dialects
 
@@ -821,15 +829,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     windows' `OPEN` 40037 (summary), but loses the
     summary read in some 40 rollup-law cases: the binding has to be
     re-summed, not refused.
-  - 683500 (wrong, summary): `select tree_id, tree_id ? count(tree_id) by *
-    <= count_distinct(tag) by * as v0 where (city in (city ?
-    coalesce(tree_form,'none') = 'none') or sum(height) by city, species -
-    count(tree_id) by * = 2)`. The WHERE gates only the totals' CTE; the
-    rows are joined to it on `1=1` ungated, so b1 and b2 show. Dropping
-    either OR arm plans right.
-  - 689177 (wrong, base): a `row_number`/`count` window beside filters; not
-    reduced. 689303 (raise, both): `renders no column for v2`, a
-    `dense_rank` window.
+  - 683500 and 689177 are fixed (0.3.589, `formal/README.md`); 689303
+    answers on main.
   - The second fix first followed a filter's membership set to its
     grouping and projected the filter too (691038, caught by the range's
     A/B): read a parent's channel (`input_contracts`) before taking its
@@ -855,8 +856,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   the rest, each failing on main too):
   - 613847 (raise, keyless join), 593893 (invalid, both models), 587999
     (invalid, summary).
-  - Still wrong from older ranges: 466642, 472860, 508385, 513155,
-    534766; 549799 raises (summary).
+  - Still wrong from older ranges: 466642, 472860, 508385, 534766; 549799
+    raises (summary).
 - **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
   wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
   raise and the invalid one, each failing on main too):
@@ -873,10 +874,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     yet `fc` and a filter over a set with an OR of aggregates at three
     grains show two rows. It needs the subtraction, the OR and the set; not
     reduced further.
-  - 508385 (a HAVING on a filtered aggregate under an OR gate, limited),
-    513155 (`row_number() over (partition by v0)` numbers rows the WHERE
-    drops, base only), 538864 (summary only, fixed in 0.3.555; a `by fc` filter beside a
-    filtered height reads Quercus's 5).
+  - 508385 (a HAVING on a filtered aggregate under an OR gate, limited).
+    513155 (a window numbering rows a set gate drops) is fixed in 0.3.589.
   - Raises: 502563, 529058 (summary), 530670 (keyless joins).
   - Efficiency: a host a window regroups no longer excuses a filter
     (`regrouped_host_pins_no_row`), so the gate is restated at FINAL where an
@@ -1041,8 +1040,11 @@ question of whether the inner select alone is right: run it bare.
   oracle rows into a query's text goes through `shown` (six decimals), or the
   generated queries change. Check a change to the oracle's values by hashing
   every family's query text over 100,000 seeds before and after.
-- `filters` 96629 is still wrong on main's nightly records beside the leads
-  in area 4b; reduce it first.
+- `joins` 240,000-300,000 (swept on main at 107ef46, unchanged by 0.3.589):
+  wrong 250095 and 277059 (both models); invalid 255598 and 275742 (both;
+  `Referenced table ... not found`); 259271 raises on base (`renders no
+  column for _virt_filter_species...`). None is reduced, and none is a
+  rounding mismatch. Raise the workflow's `RECORDS_SEEDS` once they are fixed.
 - Constant bodies are covered by `test_rowset_constant_laws.py` (a crossed
   suite, not the generator); the generator still writes none.
 - `nested` (`test_oracle_nested_laws.py`) left after 0.3.563: 8628 (summary)

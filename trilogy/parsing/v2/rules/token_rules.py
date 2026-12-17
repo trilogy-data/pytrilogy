@@ -85,6 +85,10 @@ def MULTIPLY_DIVIDE_PERCENT(token: SyntaxToken, context: RuleContext) -> str:
     return token.value
 
 
+def POWER_OPERATOR(token: SyntaxToken, context: RuleContext) -> str:
+    return token.value
+
+
 def CONCEPTS(token: SyntaxToken, context: RuleContext) -> str:
     return token.value
 
@@ -256,6 +260,7 @@ TOKEN_HYDRATORS: dict[SyntaxTokenKind, TokenHydrator] = {
     SyntaxTokenKind.COMPARISON_OPERATOR: COMPARISON_OPERATOR,
     SyntaxTokenKind.PLUS_OR_MINUS: PLUS_OR_MINUS,
     SyntaxTokenKind.MULTIPLY_DIVIDE_PERCENT: MULTIPLY_DIVIDE_PERCENT,
+    SyntaxTokenKind.POWER_OPERATOR: POWER_OPERATOR,
     SyntaxTokenKind.CONCEPTS: CONCEPTS,
     SyntaxTokenKind.DATASOURCES: DATASOURCES,
     SyntaxTokenKind.LOGICAL_AND: LOGICAL_AND,

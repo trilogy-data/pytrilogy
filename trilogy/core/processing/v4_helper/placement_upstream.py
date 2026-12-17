@@ -110,6 +110,16 @@ def _hosts_reading_unfiltered_rows(
         if IN_SET_PLAN.get()
         else []
     )
+    # a set is no input filter of a window: the rows it numbers are gated on
+    # the scan it reads (`Filters.window_numbers_rows_a_set_gate_rejects`)
+    if not windows:
+        set_filters += [
+            gid
+            for gid in buckets
+            if gid in scope.main_lineage
+            and gid not in pool
+            and _window_over_rows(gid, scope)
+        ]
     hosts = tuple(chosen)
     # an added host filters only what reads through it: re-check the rest
     while True:
@@ -173,7 +183,7 @@ def _final_pairs_set_gates(atom: BoolExpr, scope: "_PlacementScope") -> bool:
         set(pairing_keys(c.grain.components))
         <= (held if c.address in absent else looked_up)
         for c in atom.row_arguments
-        if c.is_aggregate
+        if c.is_aggregate and c.address not in held
     )
 
 

@@ -41,6 +41,7 @@ class SyntaxNodeKind(str, Enum):
     MAP_LITERAL = "map_literal"
     LITERAL = "literal"
     PRODUCT_OPERATOR = "product_operator"
+    POWER_OPERATOR = "power_operator"
     SUM_OPERATOR = "sum_operator"
     COMPARISON = "comparison"
     BETWEEN_COMPARISON = "between_comparison"
@@ -333,6 +334,7 @@ class SyntaxTokenKind(str, Enum):
     PLUS_OR_MINUS = "plus_or_minus"
     UNARY_MINUS = "unary_minus"
     MULTIPLY_DIVIDE_PERCENT = "multiply_divide_percent"
+    POWER_OPERATOR = "power_operator"
     CONCEPTS = "concepts"
     DATASOURCES = "datasources"
     LINE_SEPARATOR = "line_separator"
@@ -413,6 +415,7 @@ LARK_NODE_KIND: dict[str, SyntaxNodeKind] = {
     "map_lit": SyntaxNodeKind.MAP_LITERAL,
     "literal": SyntaxNodeKind.LITERAL,
     "product_operator": SyntaxNodeKind.PRODUCT_OPERATOR,
+    "power_operator": SyntaxNodeKind.POWER_OPERATOR,
     "sum_operator": SyntaxNodeKind.SUM_OPERATOR,
     "comparison": SyntaxNodeKind.COMPARISON,
     "between_comparison": SyntaxNodeKind.BETWEEN_COMPARISON,
@@ -705,6 +708,7 @@ LARK_TOKEN_KIND: dict[str, SyntaxTokenKind] = {
     "PLUS_OR_MINUS": SyntaxTokenKind.PLUS_OR_MINUS,
     "UNARY_MINUS": SyntaxTokenKind.UNARY_MINUS,
     "MULTIPLY_DIVIDE_PERCENT": SyntaxTokenKind.MULTIPLY_DIVIDE_PERCENT,
+    "POWER_OPERATOR": SyntaxTokenKind.POWER_OPERATOR,
     "CONCEPTS": SyntaxTokenKind.CONCEPTS,
     "DATASOURCES": SyntaxTokenKind.DATASOURCES,
     "LINE_SEPARATOR": SyntaxTokenKind.LINE_SEPARATOR,

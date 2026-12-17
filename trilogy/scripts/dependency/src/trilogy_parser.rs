@@ -617,6 +617,18 @@ fn convert_aggregate_functions<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>,
     b.node(py, intern_static(py, "window_item"), vec![windowed], span)
 }
 
+// power_operator = access_chain ~ (POWER_OPERATOR ~ power_operator)?
+// Without the `**` tail it is its operand, as lark's `?power_chain` inlines.
+fn convert_power_operator<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
+    let span = span_positions(&pair, idx);
+    let mut children = visible_children(pair);
+    if children.len() == 1 {
+        return convert_pair(py, children.pop().unwrap(), idx, b);
+    }
+    let items = convert_children(py, children, idx, b)?;
+    b.node(py, intern_static(py, "power_operator"), items, span)
+}
+
 fn convert_pair<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
     match pair.as_rule() {
         Rule::access_chain => return convert_access_chain(py, pair, idx, b),
@@ -624,6 +636,7 @@ fn convert_pair<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineInde
         Rule::select_chain => return convert_select_chain(py, pair, idx, b),
         Rule::aggregate_functions => return convert_aggregate_functions(py, pair, idx, b),
         Rule::paren_group => return convert_paren_group(py, pair, idx, b),
+        Rule::power_operator => return convert_power_operator(py, pair, idx, b),
         _ => {}
     }
 

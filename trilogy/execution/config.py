@@ -304,6 +304,7 @@ _KNOWN_SECTIONS: dict[str, set[str] | None] = {
         "vm_class",
         "priority",
         "deadline_seconds",
+        "labels",
     },
     "cloud.job": {
         "name",
@@ -320,6 +321,7 @@ _KNOWN_SECTIONS: dict[str, set[str] | None] = {
         "vm_class",
         "priority",
         "deadline_seconds",
+        "labels",
     },
     "agent": {
         "provider",

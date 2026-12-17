@@ -218,7 +218,7 @@ def _satisfy_parent_projection_contract(
             projection_grain_components,
             environment,
             own if constants_only and not parent.parents else None,
-            set().union(*(held for j, held in enumerate(supplied) if j != idx)),
+            [held for j, held in enumerate(supplied) if j != idx],
         )
         if decision is None:
             projected.append(parent)
@@ -258,17 +258,44 @@ def _fd_at_grain_addresses(
     }
 
 
+def _unbridged(
+    projected: set[str], siblings: list[set[str]], environment: BuildEnvironment
+) -> list[set[str]]:
+    """The siblings a parent projected to `projected` does not meet: neither
+    sharing a column with it nor paired with a sibling that does. Siblings
+    pair on unfiltered columns: a filtered value is NULL on the rows it
+    rejects."""
+    pairing = [
+        {
+            a
+            for a in held
+            if (c := _concept_at(environment, a)) is None
+            or c.derivation != Derivation.FILTER
+        }
+        for held in siblings
+    ]
+    reached: set[str] = set().union(
+        *(pairs for held, pairs in zip(siblings, pairing) if held & projected)
+    )
+    pending = [held for held in siblings if not held & projected]
+    while met := [held for held in pending if held & reached]:
+        pending = [held for held in pending if not held & reached]
+        reached = reached.union(*met)
+    return pending
+
+
 def _bridge_projection(
     parent: StrategyNode,
     fd_needed: set[str],
     carry: set[str],
     available: set[str],
-    other_outputs: set[str],
+    siblings: list[set[str]],
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
 ) -> _ParentProjection | None:
     """The parent regrouped to keep its bridge to a barrier sibling it
-    shares no projected key with, or None when it shares one."""
+    shares no projected key with, or None when it shares one with each."""
+    other_outputs: set[str] = set().union(*siblings)
     # When the dimension's projected grain (fd_needed) shares NO key with the
     # barrier sibling, the post-projection merge has nothing to join on and
     # cross-joins ON 1=1: the bridge between the two is a projection-grain
@@ -288,7 +315,12 @@ def _bridge_projection(
         and (c := _concept_at(environment, addr)) is not None
         and concept_satisfiable(c, available)
     }
-    if not join_keys or not fd_needed.isdisjoint(other_outputs):
+    # a key shared with one sibling pairs only the siblings that one meets:
+    # one holding `city` beside one holding `species` and `tree_form` meets
+    # the parent's `tree_form` on nothing
+    # (`Filters.split_keys_pair_on_the_row_stream`)
+    unbridged = _unbridged(fd_needed, siblings, environment)
+    if not any(join_keys & held for held in unbridged):
         return None
     # The GroupNode reads from `parent`, so its grain may only include
     # concepts the parent actually outputs. `fd_needed` is derived from
@@ -312,12 +344,13 @@ def _projection_for(
     projection_grain_components: frozenset[str],
     environment: BuildEnvironment,
     available: set[str] | None,
-    other_outputs: set[str],
+    siblings: list[set[str]],
 ) -> _ParentProjection | None:
     """How one unshaped parent is projected to the contract grain beside
-    siblings supplying `other_outputs`; None keeps it as built. `available`
-    overrides what the parent's own parents offer it."""
+    `siblings`, each given as what it supplies; None keeps it as built.
+    `available` overrides what the parent's own parents offer it."""
     grain = projection_grain_components
+    other_outputs: set[str] = set().union(*siblings)
     own_outputs = {output.address for output in parent.usable_outputs}
     if available is None:
         available = parent_output_addresses(parent)
@@ -364,7 +397,7 @@ def _projection_for(
         return None
     concepts.extend(_concepts_at(environment, sorted(carry)))
     bridged = _bridge_projection(
-        parent, fd_needed, carry, available, other_outputs, grain, environment
+        parent, fd_needed, carry, available, siblings, grain, environment
     )
     return bridged or _ParentProjection(concepts)
 
