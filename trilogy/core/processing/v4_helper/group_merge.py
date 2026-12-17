@@ -82,8 +82,33 @@ def _apply_input_contracts(
         needed,
         projection_grain_components,
         environment,
-        [set(rendered.get(parent.group_id, frozenset())) for parent in parent_builds],
+        [
+            _supplied(parent, attrs[parent.group_id], rendered, environment)
+            for parent in parent_builds
+        ],
     )
+
+
+def _supplied(
+    parent: ParentBuild,
+    group: GroupAttrs,
+    rendered: Mapping[str, frozenset[str]],
+    environment: BuildEnvironment,
+) -> set[str]:
+    """What a parent supplies its siblings: what its group renders. A filter
+    renders a key of the grain it claims only off a row parent: built over
+    aggregates alone it holds no source column its node lacks
+    (`Filters.claimed_key_is_no_column`)."""
+    held = set(rendered.get(parent.group_id, frozenset()))
+    if group.derivation != Derivation.FILTER:
+        return held
+    built = {o.address for o in parent.node.usable_outputs}
+    concepts = environment.concepts
+    return {
+        a
+        for a in held
+        if a in built or a not in concepts or concepts[a].derivation != Derivation.ROOT
+    }
 
 
 def _element_filters(
