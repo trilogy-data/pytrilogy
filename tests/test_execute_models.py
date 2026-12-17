@@ -3,24 +3,21 @@ from pathlib import Path
 from pytest import mark, raises
 
 from trilogy import Environment
-from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType
+from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BuildColumnAssignment, BuildSubselectComparison
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildSubselectComparison
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
+from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import (
     CTE,
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-    ConceptPair,
     DatasourceCTE,
-    DataType,
     Join,
-    Purpose,
     QueryDatasource,
     UnionCTE,
-    UnnestJoin,
     _fold_rejoined_base,
 )
+from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.dialect.base import BaseDialect
 
 
@@ -130,7 +127,7 @@ def _query_cte(
 def test_build_datasource_effective_grain_includes_key_outputs():
     """``effective_grain`` unions the declared grain with any KEY-purpose
     outputs that aren't already in the grain."""
-    from trilogy.core.models.build import BuildColumnAssignment
+    from trilogy.core.models.build_datasource import BuildColumnAssignment
 
     key = _key_concept("k")
     prop = _property_concept("p")
@@ -215,7 +212,7 @@ def test_join_reference_for_inlined_datasource_renders_raw_table():
     """An inlined ``DatasourceCTE`` join target renders its raw table under
     the datasource alias; a materialized one is referenced by name."""
     from trilogy.core.enums import JoinType
-    from trilogy.core.models.build import BuildColumnAssignment
+    from trilogy.core.models.build_datasource import BuildColumnAssignment
     from trilogy.core.models.execute import CTE, Join, QueryDatasource
 
     key = _key_concept("k")
@@ -529,7 +526,7 @@ def test_unnest_join_equality_and_hash():
     """``UnnestJoin`` equality/hash is keyed on ``safe_identifier`` (alias +
     concept addresses); non-UnnestJoin comparisons return ``NotImplemented``."""
     from trilogy.core.models.build import BuildFunction
-    from trilogy.core.models.execute import UnnestJoin
+    from trilogy.core.models.execute_sources import UnnestJoin
 
     parent = BuildFunction(
         operator=FunctionType.UNNEST,
@@ -558,7 +555,7 @@ def test_inline_parent_datasource_folds_leaf_into_consumer():
     into the consumer (parent leaves ``parent_ctes``, source maps repoint to
     the datasource, the BD enters ``source.datasources``) and parks the
     CTE-shaped leaf on ``inlined_parents`` for uniform rendering."""
-    from trilogy.core.models.build import BuildColumnAssignment
+    from trilogy.core.models.build_datasource import BuildColumnAssignment
     from trilogy.core.models.execute import CTE, DatasourceCTE
 
     key = _key_concept("k")
@@ -644,7 +641,7 @@ def test_cte_add_rejects_union_cte():
 def test_inline_parent_datasource_alias_collision_keeps_existing_source():
     """When a folded datasource would reuse an existing raw alias, render it
     under the parent CTE name without dropping the existing source."""
-    from trilogy.core.models.build import BuildColumnAssignment
+    from trilogy.core.models.build_datasource import BuildColumnAssignment
     from trilogy.core.models.execute import CTE
 
     key = _key_concept("k")

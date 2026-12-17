@@ -18,8 +18,9 @@ from collections.abc import Mapping
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildRowsetItem, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.processing.functional_dependency import (
     joined_fd_closure,
     strict_fd_closure,

@@ -8,10 +8,9 @@ from trilogy.core.graph import DiGraph
 from trilogy.core.models.build import (
     ROLLUP_REAGGREGATES,
     BuildConcept,
-    BuildDatasource,
-    BuildUnionDatasource,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_domains import ExcludedEnumValues
 from trilogy.core.processing.condition_implication import (

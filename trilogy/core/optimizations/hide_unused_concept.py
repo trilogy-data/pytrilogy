@@ -1,8 +1,7 @@
 from trilogy.core.enums import SetOperator
-from trilogy.core.models.build import (
-    BuildConcept,
-)
-from trilogy.core.models.execute import CTE, RecursiveCTE, UnionCTE
+from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.execute import CTE, UnionCTE
+from trilogy.core.models.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import output_addresses, render_cte_used_map
 

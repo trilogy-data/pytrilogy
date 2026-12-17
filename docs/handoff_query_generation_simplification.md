@@ -209,7 +209,7 @@ cannot see; nine were removed. Four clauses of the extent code were left,
 each pinned to a row or a plan size: `fed_gate`, `_lookup_spans`,
 `_slice_scope` and `relation_only` (retired by seam 115).
 
-Seam 99 gave a rowset handle's rowset one owner (`build.rowset_of`,
+Seam 99 gave a rowset handle's rowset one owner (`build_rowsets.rowset_of`,
 `rowsets_read_by`, `BuildEnvironment.rowset_of`, `rowsets_of`,
 `rowset_relation_keys`) in place of ten private helpers and eleven inline
 copies. Seam 100 closed the grouping-set TVF's last lead (section 4): the
@@ -219,7 +219,7 @@ call; it also measured moving `relation_only` into the keyspace (a domain
 still holds the span, so it stays the election's).
 
 Seams 102 and 103 closed seam 9 of the audit (the boundary tag): a handle's
-body column has one owner (`build.handle_content`, `body_column`,
+body column has one owner (`build_rowsets.handle_content`, `body_column`,
 `body_address`) in place of 44 inline unwraps, and a rowset boundary is a
 field decided once, for a concept node (`ConceptAttrs.boundary`,
 `concept_graph._node_boundary`) and for a group (`GroupBucket.boundary`),
@@ -287,7 +287,12 @@ Pipeline stages as used below:
   `v4_helper/*`, `v4_node_generators/*`) builds the StrategyNode tree.
 - PHYSICAL: `StrategyNode.resolve()` (`processing/nodes/*`,
   `join_resolution.py`) produces `QueryDatasource`s; `query_processor`
-  turns them into CTEs.
+  turns them into CTEs (`models/execute.py`, its leaves in `execute_*` and
+  `recursive_cte`).
+- MODELS: `Factory` (`models/build_factory.py`, over its layers from
+  `factory_pins` up to `factory_environment`) builds the author model into
+  `models/build.py`'s classes; `domain_graph` (over `domain_graph_keys` and
+  `domain_graph_proofs`) holds the value-set relations.
 - OPTIMIZED: `core/optimization.py` rule phases over CTEs.
 - RENDER: `dialect/base.py` (`BaseDialect`, over its layers from
   `base_settings` up to `base_partitions`) and per-backend subclasses.

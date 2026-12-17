@@ -41,7 +41,7 @@ from trilogy.core.models.author import (
     SubselectComparison,
     WhereClause,
 )
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.core import DataType, ListWrapper
 from trilogy.core.models.datasource import (
     ColumnAssignment,

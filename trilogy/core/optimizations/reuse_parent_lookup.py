@@ -22,14 +22,9 @@ from __future__ import annotations
 
 from trilogy.core.enums import JoinType, Modifier
 from trilogy.core.models.build import BuildConcept
-from trilogy.core.models.execute import (
-    CTE,
-    DatasourceCTE,
-    Join,
-    UnionCTE,
-    UnnestJoin,
-    pair_matches_nulls,
-)
+from trilogy.core.models.execute import CTE, DatasourceCTE, Join, UnionCTE
+from trilogy.core.models.execute_pairs import pair_matches_nulls
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import (
     is_grouped_cte,

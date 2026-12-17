@@ -1,10 +1,6 @@
 from trilogy.core.enums import SourceType, WindowType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildNavigationWindowItem,
-    BuildOrderBy,
-)
+from trilogy.core.models.build import BoolExpr, BuildConcept, BuildNavigationWindowItem
+from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.core.processing.nodes.group_node import null_on_null_group
 

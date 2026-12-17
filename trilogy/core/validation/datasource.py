@@ -35,11 +35,11 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
     BuildParenthetical,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import (
     CONCRETE_TYPES,

@@ -7,7 +7,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import Join, SourceJoin, UnnestJoin
+from trilogy.core.models.execute import Join, SourceJoin
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.grain_utility import (
     GrainSource,
     _coalesced_beside,

@@ -2,7 +2,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.build import BuildUnionDatasource
+from trilogy.core.models.build_datasource import BuildUnionDatasource
 from trilogy.core.models.core import EnumType
 from trilogy.core.processing.node_generators.select_helpers.datasource_injection import (
     describe_incomplete_partitions,

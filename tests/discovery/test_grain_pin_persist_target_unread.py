@@ -7,7 +7,8 @@ join feeding `modified_missing`: `Missing source reference`.
 """
 
 from trilogy import Dialects
-from trilogy.core.domain_graph import DomainGraph, assemble_full_graph
+from trilogy.core.domain_graph import DomainGraph
+from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import DatasourceState
 from trilogy.core.grain_pin import statement_graph
 from trilogy.core.models.environment import Environment

@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from trilogy.core.domain_graph import DomainGraph
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildDatasource
+from trilogy.core.models.build import BoolExpr, BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.processing.utility import applied_atoms, padded_sources
 
 from .join_facts import DataSource

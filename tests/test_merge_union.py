@@ -10,11 +10,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.domain_graph import (
-    DomainRelation,
-    EdgeScope,
-    declared_edge_from_join,
-)
+from trilogy.core.domain_edges import DomainRelation, EdgeScope, declared_edge_from_join
 from trilogy.core.enums import JoinType
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.fingerprint import build_environment_fingerprint

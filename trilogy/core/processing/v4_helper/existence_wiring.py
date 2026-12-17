@@ -15,9 +15,9 @@ from trilogy.core.models.build import (
     BuildConceptArgs,
     BuildFilterItem,
     BuildWhereClause,
-    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing.discovery_utility import at_own_grain
 from trilogy.core.processing.nodes import (
     FilterNode,

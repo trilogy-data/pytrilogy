@@ -4,12 +4,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from trilogy.constants import logger
-from trilogy.core.models.build import BuildDatasource
-from trilogy.core.models.execute import (
-    CTE,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.statements.author import SelectStatement
 from trilogy.hooks.base_hook import BaseHook

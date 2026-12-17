@@ -14,10 +14,7 @@ from trilogy.core.enums import (
     Derivation,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-)
+from trilogy.core.models.build import BuildConcept, BuildFilterItem
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.processing.condition_utility import where_of

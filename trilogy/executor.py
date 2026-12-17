@@ -26,7 +26,8 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import ConfigurationException, QueryTimeoutException
 from trilogy.core.models.author import Comment, Comparison, Concept, Function
-from trilogy.core.models.build import BuildDatasource, BuildFunction
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper
 from trilogy.core.models.datasource import (
     Address,

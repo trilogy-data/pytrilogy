@@ -13,10 +13,10 @@ from trilogy.core.models.author import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build import (
     BuildConcept,
     BuildMultiSelectLineage,
-    BuildSelectLineage,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildSelectLineage
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import BuildCaches, StrategyNode
 

@@ -5,8 +5,9 @@ from pytest import raises
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
 from trilogy.core.exceptions import NoDatasourceException
-from trilogy.core.models.build import BuildColumnAssignment, BuildDatasource, Factory
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.discovery_validation import validate_stack
 from trilogy.core.processing.nodes import StrategyNode

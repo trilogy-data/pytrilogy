@@ -12,19 +12,13 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConceptArgs,
     BuildConditional,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
-    BuildRollupSelectLineage,
-    BuildRowsetItem,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_lineage import BuildRollupSelectLineage, BuildRowsetItem
+from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
 from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,

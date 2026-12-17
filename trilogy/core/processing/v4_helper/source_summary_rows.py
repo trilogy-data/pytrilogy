@@ -13,10 +13,10 @@ from trilogy.core.graph_models import (
 from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
-    BuildDatasource,
     BuildGrain,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     _datasource_has_matching_rollup_aggregate,

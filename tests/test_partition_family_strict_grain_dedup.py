@@ -1,5 +1,5 @@
 from trilogy import Dialects, Environment
-from trilogy.core.models.build import BuildUnionDatasource
+from trilogy.core.models.build_datasource import BuildUnionDatasource
 
 # The shape of tree_reporting's cross-source dedup (#836): partitions split by
 # a source key, so the union's grain is (tree_id, src), clustered through an

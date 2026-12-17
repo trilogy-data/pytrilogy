@@ -17,7 +17,8 @@ import pytest
 from trilogy import Dialects, Environment, Executor
 from trilogy.core import address_inputs
 from trilogy.core.address_inputs import MissingSourceArgumentException
-from trilogy.core.models.execute import CTE, InputProvider, Join
+from trilogy.core.models.execute import CTE, Join
+from trilogy.core.models.execute_sources import InputProvider
 
 MODEL = """
 key latitude float;

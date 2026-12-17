@@ -41,20 +41,18 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
 )
-from trilogy.core.models.execute import (
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_pairs import (
     ConceptPair,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnnestJoin,
     coalesced_key_groups,
     pair_matches_nulls,
 )
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import decompose_condition

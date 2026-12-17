@@ -1,20 +1,10 @@
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, JoinType, Modifier, Purpose
-from trilogy.core.models.build import (
-    BuildColumnAssignment,
-    BuildComparison,
-    BuildConcept,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    CTE,
-    BuildDatasource,
-    ConceptPair,
-    Join,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, Join, QueryDatasource, UnionCTE
+from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.optimizations.null_safe_join import (
     SimplifyNullSafeJoins,
     proven_non_null,

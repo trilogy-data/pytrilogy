@@ -75,11 +75,13 @@ from trilogy.core.models.build import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildParenthetical,
+    BuildWhereClause,
+)
+from trilogy.core.models.build_lineage import (
     BuildRowsetItem,
     BuildRowsetLineage,
     BuildSelectLineage,
     BuildSubselectItem,
-    BuildWhereClause,
 )
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.environment import Environment

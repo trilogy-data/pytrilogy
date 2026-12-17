@@ -1,7 +1,7 @@
 from tests.helpers.planning import recorded
 from trilogy import Dialects, Environment
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.plan_trace_model import JoinTypeStep
+from trilogy.core.processing.plan_trace_steps import JoinTypeStep
 
 MODEL = """
 key a_id int;

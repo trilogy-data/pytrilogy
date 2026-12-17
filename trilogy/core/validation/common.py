@@ -8,15 +8,12 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildGrain,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import EnvironmentConceptDict
-from trilogy.core.models.execute import (
-    CTE,
-    QueryDatasource,
-)
+from trilogy.core.models.execute import CTE, QueryDatasource
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.utility import UniqueList, assume_unique, unique
 

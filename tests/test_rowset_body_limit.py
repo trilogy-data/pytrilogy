@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.domain_graph import DomainRelation, structural_domain_edge
+from trilogy.core.domain_edges import DomainRelation, structural_domain_edge
 from trilogy.core.models.author import RowsetItem
 from trilogy.core.models.environment import Environment
 from trilogy.parsing.parse_engine_v2 import clear_parse_cache

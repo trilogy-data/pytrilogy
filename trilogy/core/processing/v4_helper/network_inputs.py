@@ -7,13 +7,8 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Granularity
 from trilogy.core.graph_models import ReferenceGraph, is_concept_node, node_address
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
     filter_finer_row_args,

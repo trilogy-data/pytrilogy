@@ -23,10 +23,10 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,

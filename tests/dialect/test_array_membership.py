@@ -227,7 +227,7 @@ def test_membership_in_a_derived_list_is_row_scoped(query, expected):
 
 
 def _built_where(model: str, query: str):
-    from trilogy.core.models.build import Factory
+    from trilogy.core.models.build_factory import Factory
 
     env = Environment()
     env.parse(model)

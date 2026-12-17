@@ -7,11 +7,7 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildFilterItem,
-)
+from trilogy.core.models.build import BoolExpr, BuildConcept, BuildFilterItem
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_absence import holds_on_absent_group
 from trilogy.core.processing.condition_null_proofs import padding_disjuncts

@@ -2,7 +2,8 @@ from types import SimpleNamespace
 
 from trilogy import Dialects
 from trilogy.core.enums import AggregateGroupingMode
-from trilogy.core.models.build import BuildAggregateWrapper, BuildGroupingSets
+from trilogy.core.models.build import BuildAggregateWrapper
+from trilogy.core.models.build_lineage import BuildGroupingSets
 from trilogy.core.models.execute import CTE
 
 MODEL = """

@@ -44,12 +44,7 @@ from trilogy.core.models.core import (
     arg_to_datatype,
 )
 from trilogy.core.models.datasource import Address
-from trilogy.core.models.execute import (
-    CTE,
-    CompiledCTE,
-    QueryDatasource,
-    UnionCTE,
-)
+from trilogy.core.models.execute import CTE, CompiledCTE, QueryDatasource, UnionCTE
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_functions import (
     CALENDAR_PARTS,

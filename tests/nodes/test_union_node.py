@@ -1,13 +1,8 @@
 from datetime import date, datetime
 
-from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildGrain,
-    DataType,
-    Purpose,
-)
+from trilogy.core.enums import ComparisonOperator, Purpose
+from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
+from trilogy.core.models.core import DataType
 from trilogy.core.processing.condition_domains import simplify_conditions
 
 test_concept = BuildConcept(

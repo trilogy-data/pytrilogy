@@ -10,11 +10,11 @@ from trilogy.core.enums import Derivation, Granularity, Purpose, WindowType
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildNavigationWindowItem,
-    BuildRowsetItem,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.models.build_lineage import BuildRowsetItem
 
 
 def _fd_rows(

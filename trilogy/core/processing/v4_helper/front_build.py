@@ -12,11 +12,13 @@ from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build import (
     BuildConcept,
     BuildMultiSelectLineage,
-    BuildRollupSelectLineage,
-    BuildUnionSelectLineage,
     BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build_lineage import (
+    BuildRollupSelectLineage,
+    BuildUnionSelectLineage,
+)
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.nodes import StrategyNode

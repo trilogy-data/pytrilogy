@@ -1,15 +1,17 @@
 from trilogy import parse
-from trilogy.core.domain_graph import (
+from trilogy.core.domain_edges import (
     BindingEdge,
     DomainEdge,
-    DomainGraph,
     DomainRelation,
     EdgeProvenance,
     EdgeScope,
     FDEdge,
     ResolvedRelation,
-    assemble_full_graph,
     declared_edge_from_join,
+)
+from trilogy.core.domain_graph import DomainGraph
+from trilogy.core.domain_minting import (
+    assemble_full_graph,
     mint_binding_edges,
     mint_fd_edges,
     mint_structural_edges,
