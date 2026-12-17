@@ -115,6 +115,7 @@ def test_signed_constants(backend_config, expr: str, expected) -> None:
     "text",
     [
         "key k int[-5..-1];",
+        "key k float[-1.5..2.5];",
         "key k enum<int>[-1, 2];",
         "const m <- {-1: 2, 3: -4};",
     ],
