@@ -5,13 +5,10 @@ network candidate (`network_candidates._candidate`), the scan node's stamp
 
 from collections.abc import Collection, Iterable
 
-from trilogy.core.domain_graph import derived_key_inputs
+from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildUnionDatasource,
-)
+from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 
 
 def scan_partial_addresses(

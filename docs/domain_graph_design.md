@@ -1,6 +1,8 @@
 # Concept domain graph
 
-`trilogy/core/domain_graph.py`, `tests/core/test_domain_graph.py`.
+`trilogy/core/domain_graph.py` (over its layers `domain_graph_keys` and
+`domain_graph_proofs`), `trilogy/core/domain_edges.py`,
+`trilogy/core/domain_minting.py`, `tests/core/test_domain_graph.py`.
 
 One environment-level directed graph over concepts, carrying TWO edge
 families:

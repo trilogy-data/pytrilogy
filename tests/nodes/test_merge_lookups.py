@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.execute import ConceptPair, Join
+from trilogy.core.models.execute import Join
+from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.processing.nodes.merge_node_joins import _cap_lookup_joins
 
 

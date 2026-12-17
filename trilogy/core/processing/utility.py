@@ -18,19 +18,13 @@ from trilogy.core.models.author import ConceptRef
 from trilogy.core.models.build import (
     BoolExpr,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
     generate_concept_name,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnionCTE,
-    UnnestJoin,
-)
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.execute import CTE, Join, QueryDatasource, SourceJoin, UnionCTE
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement

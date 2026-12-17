@@ -8,7 +8,7 @@ from functools import partial
 from trilogy.constants import CONFIG, Optimizations, logger
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.exceptions import OptimizationNonConvergence
-from trilogy.core.models.build import BuildRollupSelectLineage
+from trilogy.core.models.build_lineage import BuildRollupSelectLineage
 from trilogy.core.models.execute import CTE, Join, UnionCTE
 from trilogy.core.optimizations import (
     CollapseSingleParent,

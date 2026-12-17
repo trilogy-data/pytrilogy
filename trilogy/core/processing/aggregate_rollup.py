@@ -5,15 +5,14 @@ from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
-    BuildUnionDatasource,
     BuildWhereClause,
     aggregate_filter,
     get_concept_row_arguments,
     rollup_operator,
 )
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_implication import condition_implies
 

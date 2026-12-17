@@ -15,7 +15,7 @@ from dataclasses import astuple, dataclass, field
 from enum import Enum
 from typing import Any
 
-from trilogy.core.models.build import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.union_find import find
 
 # Bounds the cover enumeration. A truncated search is reported, never silent.

@@ -155,6 +155,9 @@ def build(plan_path: str, dry: bool) -> None:
     declare = plan.get("DECLARE", {})
     bases = ", ".join(ast.unparse(b) for b in cls.bases)
     plain, guarded = header(tree, lines)
+    # a layer names CLASS in annotations; `tidy` drops what is unused
+    plain += "\nfrom typing import TYPE_CHECKING"
+    guarded += f"\nif TYPE_CHECKING:\n    from {module_name(path)} import {cls.name}"
     files: dict[Path, str] = {}
     below, below_stem = bases, None
     for stem, layer, doc, _members in plan["LAYERS"]:

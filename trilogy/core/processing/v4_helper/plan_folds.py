@@ -13,11 +13,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildConcept, BuildFilterItem, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.grain_utility import grain_claim_unheld

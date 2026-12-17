@@ -14,13 +14,12 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConcept,
     BuildConditional,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
     BuildParenthetical,
-    BuildUnionDatasource,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.datasource import Address

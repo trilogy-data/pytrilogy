@@ -7,11 +7,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.execute import (
-    Join,
-    QueryDatasource,
-    SourceJoin,
-)
+from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
 from trilogy.core.query_node import get_query_datasources
 from trilogy.parser import parse_text
 

@@ -3,7 +3,7 @@ import pytest
 from trilogy import Dialects, Executor, parse
 from trilogy.core.enums import Derivation
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import SelectStatement

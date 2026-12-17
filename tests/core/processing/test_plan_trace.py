@@ -12,7 +12,7 @@ from trilogy.core.models.build import BuildComparison, BuildGrain
 from trilogy.core.models.build_environment import SpanScope
 from trilogy.core.models.execute import CTE, QueryDatasource, UnionCTE
 from trilogy.core.models.keyspace import Keyspace, Region
-from trilogy.core.processing import plan_trace, plan_trace_model
+from trilogy.core.processing import plan_trace, plan_trace_snapshots
 from trilogy.core.processing.nodes import MergeNode
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
@@ -270,7 +270,7 @@ def _fields(cls: type) -> list[str]:
     ],
 )
 def test_serializers_cover_every_planner_field(cls, serializer, var):
-    source = inspect.getsource(vars(plan_trace_model)[serializer])
+    source = inspect.getsource(vars(plan_trace_snapshots)[serializer])
     missing = [
         f
         for f in _fields(cls)

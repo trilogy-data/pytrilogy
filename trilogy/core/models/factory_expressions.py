@@ -1,0 +1,536 @@
+"""Building an expression: a primitive, a function and its arguments,
+windows, conditions, presence probes and constants."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from trilogy.constants import PRESENCE_PROBE_PREFIX, MagicConstants
+from trilogy.core.domain_minting import assemble_full_graph
+from trilogy.core.enums import (
+    AggregateGroupingMode,
+    Derivation,
+    FunctionType,
+    Modifier,
+    Purpose,
+)
+from trilogy.core.grain_pin import by_anchors, inline_basic
+from trilogy.core.models.author import (
+    AggregateWrapper,
+    AlignItem,
+    Between,
+    Concept,
+    ConceptRef,
+    FilterItem,
+    FuncArgs,
+    Function,
+    FunctionCallWrapper,
+    Grain,
+    NavigationWindowItem,
+    NumberingWindowItem,
+    OrderItem,
+    RowsetLineage,
+    UndefinedConcept,
+    WhereClause,
+    WindowItem,
+)
+from trilogy.core.models.build import (
+    BoolExpr,
+    BuildBetween,
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildConcept,
+    BuildExpr,
+    BuildFunction,
+    BuildOrderItem,
+    BuildParamaterizedConceptReference,
+    BuildWhereClause,
+)
+from trilogy.core.models.build_constants import (
+    _bare_constant,
+    _constant_bool_comparison,
+    is_constant,
+    materialize_constant,
+    requires_concept_nesting,
+)
+from trilogy.core.models.build_datasource import BuildColumnAssignment
+from trilogy.core.models.build_lineage import BuildAlignItem, BuildRowsetLineage
+from trilogy.core.models.core import ListWrapper, MapWrapper
+from trilogy.core.models.datasource import ColumnAssignment
+from trilogy.core.models.factory_pins import FactoryPins
+from trilogy.utility import string_to_hash
+
+
+def _is_cross_row_instantiation(arg: Any) -> bool:
+    """True when the virtual concept minted for ``arg`` computes across the
+    visible row set (aggregate/window/group-to), so its value differs by scope
+    and must not share an address across the WHERE/select factories. Scalar
+    functions and filter items are row-invariant — shared addresses are fine."""
+    if isinstance(arg, FunctionCallWrapper):
+        return _is_cross_row_instantiation(arg.content)
+    if isinstance(arg, (AggregateWrapper, NumberingWindowItem, NavigationWindowItem)):
+        return True
+    return isinstance(arg, Function) and arg.operator == FunctionType.GROUP
+
+
+class FactoryExpressions(FactoryPins):
+    """Building an expression: a primitive, a function and its arguments,
+    windows, conditions, presence probes and constants."""
+
+    def instantiate_concept(
+        self,
+        arg: (
+            AggregateWrapper
+            | FunctionCallWrapper
+            | WindowItem
+            | FilterItem
+            | Function
+            | ListWrapper
+            | MapWrapper
+            | float
+            | str
+            | date
+        ),
+    ) -> tuple[Concept, BuildConcept]:
+        from trilogy.parsing.common import arbitrary_to_concept, generate_concept_name
+
+        name = generate_concept_name(arg)
+        salted = bool(self.virtual_scope_salt) and _is_cross_row_instantiation(arg)
+        if salted:
+            name = f"{name}_{self.virtual_scope_salt}"
+        if self._env_footprint is not None:
+            self._env_footprint.add(name)
+        if name in self.local_concepts and name in self.local_non_build_concepts:
+            # if we already have this concept, return it
+            return self.local_non_build_concepts[name], self.local_concepts[name]
+        new = arbitrary_to_concept(
+            arg,
+            environment=self.environment,
+            name=name if salted else None,
+        )
+        built = self._build_concept(new)
+        self.local_concepts[name] = built
+        if self._env_writes is not None:
+            self._env_writes.add(name)
+        self.local_non_build_concepts[name] = new
+        return new, built
+
+    def _build_primitive(self, base):
+        if isinstance(base, MapWrapper):
+            return MapWrapper(
+                {k: self.build(v) for k, v in base.items()},
+                key_type=base.key_type,
+                value_type=base.value_type,
+            )
+        if isinstance(base, ListWrapper):
+            return ListWrapper([self.build(v) for v in base], type=base.type)
+        return base
+
+    def _build_function(self, base: Function) -> Any:
+        raw_args: list[Concept | FuncArgs] = []
+        for arg in base.arguments:
+            if self._by_scoped and isinstance(arg, ConceptRef):
+                inlined = inline_basic(arg, self.environment)
+                if inlined is not arg and self._pins_inline_tree(inlined):
+                    arg = inlined
+            # to do proper discovery, we need to inject virtual intermediate concepts
+            # we don't use requires_concept_nesting here by design; a nested
+            # `group(x) by k` is a concept keyed on `k`, not a read of `x`
+            if (
+                isinstance(arg, (AggregateWrapper, FilterItem, WindowItem))
+                or (isinstance(arg, Function) and arg.operator == FunctionType.GROUP)
+                or (base.operator != FunctionType.GRAIN_PIN and self._pins_inline(arg))
+            ):
+                narg, _ = self.instantiate_concept(arg)
+                raw_args.append(narg)
+            else:
+                raw_args.append(arg)
+        if base.operator == FunctionType.GROUP:
+            group_base = raw_args[0]
+            final_args: list[Concept | ConceptRef] = []
+            if (
+                isinstance(group_base, ConceptRef)
+                and group_base.address in self.environment.concepts
+                and not isinstance(
+                    self.environment.concepts[group_base.address], UndefinedConcept
+                )
+            ):
+                group_base = self.environment.concepts[group_base.address]
+            if (
+                isinstance(group_base, Concept)
+                and isinstance(group_base.lineage, AggregateWrapper)
+                and not group_base.lineage.by
+            ):
+                arguments = raw_args[1:]
+                for x in arguments:
+                    if isinstance(x, (ConceptRef, Concept)):
+                        final_args.append(x)
+                    else:
+                        # constants, etc, can be ignored for group
+                        continue
+                _, rval = self.instantiate_concept(
+                    AggregateWrapper(
+                        function=group_base.lineage.function,
+                        by=final_args,
+                    )
+                )
+
+                return BuildFunction(
+                    operator=base.operator,
+                    arguments=[
+                        rval,
+                        *[self.handle_constant(self.build(c)) for c in raw_args[1:]],
+                    ],
+                    output_data_type=base.output_datatype,
+                    output_purpose=base.output_purpose,
+                    valid_inputs=base.valid_inputs,
+                    arg_count=base.arg_count,
+                )
+
+        if base.operator == FunctionType.GRAIN_PIN:
+            saved, self._in_grain_pin = self._in_grain_pin, True
+            try:
+                pin_args = [self.handle_constant(self.build(c)) for c in raw_args]
+            finally:
+                self._in_grain_pin = saved
+            return BuildFunction(
+                operator=base.operator,
+                arguments=pin_args,
+                output_data_type=base.output_datatype,
+                output_purpose=base.output_purpose,
+                valid_inputs=base.valid_inputs,
+                arg_count=base.arg_count,
+            )
+        farguments: list[Any] = [self.handle_constant(self.build(c)) for c in raw_args]
+        if base.operator == FunctionType.CASE:
+            case_args: list[Any] = []
+            for arg in farguments:
+                if isinstance(arg, BuildCaseWhen):
+                    if arg.comparison is True:
+                        return _bare_constant(arg.expr)
+                    if arg.comparison is False:
+                        continue
+                case_args.append(arg)
+            if len(case_args) == 1 and isinstance(case_args[0], BuildCaseElse):
+                return _bare_constant(case_args[0].expr)
+            if not case_args:
+                # every WHEN folded false and there is no ELSE
+                return MagicConstants.NULL
+            farguments = case_args
+
+        new = BuildFunction(
+            operator=base.operator,
+            arguments=farguments,
+            output_data_type=base.output_datatype,
+            output_purpose=base.output_purpose,
+            valid_inputs=base.valid_inputs,
+            arg_count=base.arg_count,
+        )
+        return new
+
+    def _build_concept_ref(self, base: ConceptRef) -> BuildConcept:
+        if base.address in self.local_concepts:
+            full = self.local_concepts[base.address]
+            if isinstance(full, BuildConcept):
+                return full
+        if base.address in self.environment.concepts:
+            raw = self.environment.concepts[base.address]
+            return self._build_concept(raw)
+        if base.address in self.environment.concepts.data:
+            return self._build_concept(self.environment.concepts[base.address])
+        # this will error by design - TODO - more helpful message?
+        return self._build_concept(self.environment.concepts[base.address])
+
+    def _build_aggregate_input(self, base: AggregateWrapper) -> BuildFunction:
+        """An aggregate with a `by` reads its own input rowset, keyed on that
+        `by`: a NULL-absorbing input pins to it, not to the outer select (a
+        bare aggregate's input stays on the select's grain)."""
+        if not base.by or not self.select_anchors:
+            return self._build_function(base.function)  # type: ignore
+        saved, scoped = self.select_anchors, self._by_scoped
+        self.select_anchors = by_anchors(
+            [b for b in base.by if isinstance(b, ConceptRef)],
+            self.environment,
+            assemble_full_graph(self.environment, self.domain_graph),
+        )
+        self._by_scoped = True
+        try:
+            return self._build_function(base.function)  # type: ignore
+        finally:
+            self.select_anchors, self._by_scoped = saved, scoped
+
+    def _build_column_assignment(
+        self, base: ColumnAssignment
+    ) -> BuildColumnAssignment | None:
+        address = base.concept.address
+        concept: Concept | None
+        if address in self.environment.alias_origin_lookup:
+            concept = self.environment.alias_origin_lookup[address]
+        else:
+            concept = self.environment.concepts.get(address)
+        # Skip columns referencing undefined concepts (e.g., at max import depth)
+        if concept is None:
+            return None
+        fetched = self._build_concept(concept).with_grain(self.build_grain)
+
+        # A concept declared nullable (`property x type?`) implicitly makes every
+        # binding to it nullable too — column-level NULLABLE is only needed to
+        # mark a non-nullable concept as having nulls in a specific source.
+        modifiers = set(base.modifiers)
+        if Modifier.NULLABLE in concept.modifiers:
+            modifiers.add(Modifier.NULLABLE)
+        # A LEFT in-query join merges this source key into its target only
+        # partially — mark the binding partial so it drives a LEFT-OUTER join.
+        if address in self.scoped_partial_sources:
+            modifiers.add(Modifier.PARTIAL)
+
+        return BuildColumnAssignment(
+            alias=(
+                self._build_function(base.alias)
+                if isinstance(base.alias, Function)
+                else base.alias
+            ),
+            concept=fetched,
+            modifiers=modifiers,
+            optional=Modifier.NULLABLE in base.modifiers,
+            # a scoped join/merge substituted this binding onto the relation's
+            # canonical address — thread the authored origin forward so
+            # same-address join-pair rulings can tell the sides apart.
+            origin_address=(
+                address
+                if address in self.scoped_merge_map and fetched.address != address
+                else None
+            ),
+        )
+
+    def _build_function_call_wrapper(self, base: FunctionCallWrapper) -> BuildExpr:
+        # function calls are kept around purely for the parse tree
+        # so discard at the build point
+        validation = requires_concept_nesting(base.content)
+        if validation:
+            _, built = self.instantiate_concept(validation)
+            return built
+        return self.build(base.content)
+
+    def _build_order_item(self, base: OrderItem) -> BuildOrderItem:
+        bexpr: Any
+        validation = requires_concept_nesting(base.expr)
+        if validation:
+            bexpr, _ = self.instantiate_concept(validation)
+        else:
+            bexpr = base.expr
+        return BuildOrderItem(
+            expr=(self.build(bexpr)),
+            order=base.order,
+        )
+
+    def _build_where_clause(self, base: WhereClause) -> BuildWhereClause:
+        from trilogy.core.processing.condition_utility import flatten_conditions
+
+        conditional = self.build(base.conditional)
+        if isinstance(conditional, bool):
+            return BuildWhereClause(conditional=_constant_bool_comparison(conditional))
+        if isinstance(
+            conditional,
+            BoolExpr,
+        ):
+            conditional = flatten_conditions(conditional)
+        return BuildWhereClause(conditional=conditional)
+
+    def _build_over_items(self, over: list) -> list[BuildConcept]:
+        # `over` may contain arbitrary expressions from `partition by expr, …`;
+        # materialize anything that isn't already a reference into a
+        # factory-local concept so we can treat partitioning columns uniformly.
+        out: list[BuildConcept] = []
+        for x in over:
+            if isinstance(x, ConceptRef):
+                out.append(self._build_concept_ref(x))
+            elif isinstance(x, Concept):
+                out.append(self._build_concept(x))
+            else:
+                _, built = self.instantiate_concept(x)
+                out.append(built)
+        return out
+
+    def _window_order_by_items(self, order_by: list) -> list:
+        """A bare (no ``by``) aggregate in a window's ORDER BY is at the
+        select's raw grain, like any other (`SelectGrain.bare_is_select_grain`),
+        so it is left bare to resolve there, unless the select grain holds a
+        key computed from such a window (`top_x_by_metric`): that key is read
+        as the window's own keys, or the aggregate would be grouped by itself.
+        Under the select's grouping spec it computes in that single
+        ROLLUP/CUBE/GROUPING SETS pass (inferred-key specs stay bare and pick
+        up the resolved select grain plus the mode in ``__build_concept``).
+        Always copy — the OrderItem may belong to a shared authored
+        definition, and an in-place ``by`` leaks across statements."""
+        spec = self.select_grouping
+        if spec is not None and not spec.by:
+            return list(order_by)
+        raw = self._raw_select_grain() if spec is None else None
+        if spec is None and raw is None:
+            return list(order_by)
+        out = []
+        for x in order_by:
+            expr = x.expr
+            if (
+                isinstance(expr, AggregateWrapper)
+                and not expr.by
+                and expr.grouping == AggregateGroupingMode.STANDARD
+            ):
+                pinned = (
+                    AggregateWrapper(
+                        function=expr.function,
+                        by=list(spec.by),
+                        grouping=spec.mode,
+                        grouping_sets=[list(g) for g in spec.grouping_sets],
+                    )
+                    if spec is not None
+                    else AggregateWrapper(function=expr.function, by=list(raw or []))
+                )
+                x = OrderItem(expr=pinned, order=x.order)
+            out.append(x)
+        return out
+
+    def _build_between(self, base: Between) -> BuildBetween | bool:
+        def _prep(value):
+            validation = requires_concept_nesting(value)
+            if validation:
+                vc, _ = self.instantiate_concept(validation)
+                value = vc
+            return self.handle_constant(self.build(value))
+
+        left = _prep(base.left)
+        low = _prep(base.low)
+        high = _prep(base.high)
+        if is_constant(left) and is_constant(low) and is_constant(high):
+            lval = materialize_constant(left)
+            loval = materialize_constant(low)
+            hival = materialize_constant(high)
+            return loval <= lval <= hival
+        return BuildBetween(left=left, low=low, high=high)
+
+    def _coalescing_presence_probe(self, ref: ConceptRef) -> Concept | None:
+        """Per-side probe for a null test on a coalescing join key member.
+
+        A `full`/`union` key group renders as the mandatory coalesce of every
+        member; a `subset` join renders row-preserving with its subset SOURCE
+        NULL-padded on anchor-only rows but the projected key coalesced. Either
+        way `member is [not] null` would read the fused/coalesced column and
+        never observe the member's own side being absent — full/union presence
+        counts collapse to (0, 0, N) (TPC-DS q97), and a subset-side null test
+        silently no-ops instead of expressing intersection (TPC-DS q59). The
+        null test asks a per-ROW question ("did this side match?"), not a
+        domain question, so rewrite its operand to a virt passthrough of the
+        member, materialized on the member's own side BEFORE the merge — its
+        rowset body for ROWSET members (gen_rowset), a scan pinned to its
+        own datasource for ROOT members (`_datasource_renders_probe`); it rides
+        through the join un-fused and is NULL exactly where the member's side
+        is absent. Projecting the member is untouched: that remains the
+        coalesced group axis. The superset/anchor side of a subset join is
+        trusted (the declaration says every subset value matches it), so it is
+        not eligible — a null test on it is a genuine no-op; a lying subset
+        declaration is an author error (docs/subset_union_join_design.md)."""
+        eligible = (
+            self.domain_graph.coalescing_relation_members()
+            | self.domain_graph.subset_sources()
+        )
+        address = self._presence_probe_member(ref.address, eligible)
+        if address is None:
+            return None
+        member = self.environment.concepts.get(address)
+        if member is None or member.derivation not in (
+            Derivation.ROWSET,
+            Derivation.ROOT,
+        ):
+            return None
+        from trilogy.parsing.common import arbitrary_to_concept
+
+        name = f"{PRESENCE_PROBE_PREFIX}{string_to_hash(address)}"
+        if name in self.local_non_build_concepts:
+            return self.local_non_build_concepts[name]
+        # single-arg COALESCE: value-identity but structurally opaque — an
+        # ALIAS would mint a structural ≡ edge and collapse the probe back
+        # onto the member (defeating it)
+        probe_fn = Function(
+            operator=FunctionType.COALESCE,
+            output_datatype=member.datatype,
+            output_purpose=Purpose.PROPERTY,
+            arguments=[member.reference],
+        )
+        new = arbitrary_to_concept(probe_fn, environment=self.environment, name=name)
+        built = self._build_concept(new)
+        # key by ADDRESS: local_concepts propagates through the statement's
+        # build products (materialize_for_select, sub-select rebuilds), and
+        # every consumer resolves by address — a bare-name key strands the
+        # probe when a fresh factory rebuilds a lineage embedding its ref
+        # (gcat multiselect env-cleanup shape)
+        self.local_concepts[new.address] = built
+        self.local_non_build_concepts[name] = new
+        return new
+
+    def _build_align_item(self, base: AlignItem) -> BuildAlignItem:
+        return BuildAlignItem(
+            alias=base.alias,
+            concepts=[self._build_concept_ref(x) for x in base.concepts],
+            namespace=base.namespace,
+            hidden=base.hidden,
+        )
+
+    def _build_rowset_lineage(self, base: RowsetLineage) -> BuildRowsetLineage:
+        out = BuildRowsetLineage(
+            name=base.name,
+            derived_concepts=[x.address for x in base.derived_concepts],
+            select=base.select,
+            scalar=base.scalar,
+        )
+        return out
+
+    def _build_filter_where(
+        self, where: WhereClause, content: BuildExpr
+    ) -> BuildWhereClause:
+        """Build a filter's `? <condition>` so a bare (no `by`) aggregate in it
+        co-grains to the FILTERED CONTENT — the rows being filtered — rather than
+        inheriting the outer consuming grain. Mirrors how a SELECT's WHERE
+        co-grains its aggregates to the select grain (HAVING semantics): the
+        content is the filter's implicit `SELECT`, so the aggregate groups by it.
+
+        Without this, `auto f <- p ? (count(x) > 4)` consumed in another model
+        groups the count by the consumer's key (e.g. a foreign `catalog.item.id`
+        for a `store`-derived count), producing a disconnected/unresolvable query;
+        consumed at its own grain it groups by `f` itself, recursing."""
+        # A non-concept content (e.g. a literal) has no grain to co-grain to.
+        if not isinstance(content, BuildConcept):
+            return self.build(where)
+        # Group by the content's OWN grain — i.e. the grain of `SELECT <content>`.
+        # For a scalar that is the content itself (`{content.address}`): `select sp`
+        # / `select name` dedupe to the value. NOT `content.grain`, which is the
+        # finer definitional/FD grain a property or derived scalar descends to
+        # (`sp`/`name` -> `s_item`) and would over-partition the count. An
+        # already-grouped content (aggregate/window) is the exception: there the
+        # declared grain IS its grouping identity, so keep it.
+        if content.derivation in (Derivation.AGGREGATE, Derivation.WINDOW):
+            content_grain = Grain(components=set(content.grain.components))
+        else:
+            content_grain = Grain(components={content.address})
+        if self.aggregate_grain == content_grain:
+            return self.build(where)
+        saved = self.aggregate_grain
+        self.aggregate_grain = content_grain
+        try:
+            return self.build(where)
+        finally:
+            self.aggregate_grain = saved
+
+    def handle_constant(self, base):
+        if (
+            isinstance(base, BuildConcept)
+            and isinstance(base.lineage, BuildFunction)
+            and base.lineage.operator == FunctionType.CONSTANT
+        ):
+            if base.lineage.arguments[0] is bool:
+                return base.lineage.arguments[0]
+            return BuildParamaterizedConceptReference(concept=base)
+        elif isinstance(base, ConceptRef):
+            return self.handle_constant(self.build(base))
+        return base

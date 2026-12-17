@@ -3,7 +3,8 @@ from collections import Counter
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
+from trilogy.core.models.factory_lineage import FactoryLineage
 
 MODEL = """
 key ws_id int;
@@ -38,7 +39,7 @@ order by both.cust asc;
 def builds(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     calls: Counter[str] = Counter()
     for name in ("_build_multi_select_lineage", "_build_multi_select_lineage_once"):
-        original = vars(Factory)[name]
+        original = vars(FactoryLineage)[name]
 
         def counted(self, *args, _name=name, _original=original, **kwargs):
             calls[_name] += 1

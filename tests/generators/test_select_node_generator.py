@@ -9,8 +9,8 @@ from trilogy.core.models.build import (
     BuildComparison,
     BuildConditional,
     BuildWhereClause,
-    Factory,
 )
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.select_graph_sources import SourcedScans

@@ -1,7 +1,7 @@
 """Row-level permutation matrix for scoped joins — the oracle for the
 substitution-vs-identity boundary.
 
-Two mechanisms relate scoped-join keys (see ``Factory.__init__`` in build.py):
+Two mechanisms relate scoped-join keys (see ``Factory.__init__`` in factory_pins.py):
 
 * **substitution** — used when the key equality holds on EVERY output row
   (global ``merge``, the FULL canonical-key registry, dependent-grain collapse).

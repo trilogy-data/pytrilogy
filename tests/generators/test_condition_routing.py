@@ -15,9 +15,9 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildParenthetical,
     BuildSubselectComparison,
-    BuildUnionDatasource,
     BuildWhereClause,
 )
+from trilogy.core.models.build_datasource import BuildUnionDatasource
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute import QueryDatasource
 from trilogy.core.processing.join_resolution import PlannedPairs

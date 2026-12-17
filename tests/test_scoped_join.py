@@ -139,7 +139,7 @@ def test_scoped_join_leaves_global_objects_untouched(models: Path):
 
 
 def test_scoped_join_not_visible_in_global_pseudonyms(models: Path):
-    from trilogy.core.models.build import get_canonical_pseudonyms
+    from trilogy.core.models.build_scope import get_canonical_pseudonyms
 
     env, parsed = parse_text(_select("LEFT"), root=models)
     process_query(env, parsed[-1])
@@ -366,7 +366,8 @@ datasource b_src (y: bid) grain (bid) address b_tbl;
 
 
 def test_scoped_join_canonical_collapse():
-    from trilogy.core.domain_graph import DomainGraph, EdgeScope
+    from trilogy.core.domain_edges import EdgeScope
+    from trilogy.core.domain_graph import DomainGraph
 
     def graph(*joins):
         return DomainGraph.from_scoped_joins([(j, EdgeScope.STATEMENT) for j in joins])
@@ -1478,7 +1479,7 @@ select e1.name, e2.name -> manager_name;
 
 def test_shared_grain_cache_normalizes_per_scoped_join():
     from trilogy.core.models.author import Grain
-    from trilogy.core.models.build import Factory
+    from trilogy.core.models.build_factory import Factory
     from trilogy.parser import parse
 
     env, _ = parse("""key aid int;

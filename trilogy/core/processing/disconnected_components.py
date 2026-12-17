@@ -11,9 +11,9 @@ from trilogy.core.models.build import (
     BuildConcept,
     BuildConceptArgs,
     BuildFilterItem,
-    BuildRowsetItem,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.processing.discovery_utility import _anchor_nodes, _reads_through
 from trilogy.core.union_find import find
 

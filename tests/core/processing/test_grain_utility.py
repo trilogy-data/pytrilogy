@@ -16,21 +16,17 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.models.build import (
-    BuildColumnAssignment,
     BuildComparison,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
 )
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
-from trilogy.core.models.execute import (
-    Join,
-    QueryDatasource,
-    UnnestJoin,
-)
+from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.grain_utility import (
     _join_left_keys_covered_by_grain,
     _join_right_preserves_cardinality,
@@ -193,7 +189,7 @@ def test_join_right_preserves_cardinality_fd_determined_grain():
     """The join key functionally determines the right grain component (FD
     edge in the domain graph) — at most one right row per key tuple, so
     cardinality is preserved even though the grain key is not a join key."""
-    from trilogy.core.domain_graph import FDEdge
+    from trilogy.core.domain_edges import FDEdge
 
     # `a` is a non-key attribute on the right side, so it neither enters the
     # effective grain nor overlaps it — only the FD can prove preservation
@@ -217,7 +213,7 @@ def test_grain_satisfied_by_pregrain_fd_reduces_group():
     """A pregrain component the grain functionally determines is constant
     within each group — {a, b} with a → b reduces to {a}, satisfied without
     a regroup."""
-    from trilogy.core.domain_graph import FDEdge
+    from trilogy.core.domain_edges import FDEdge
     from trilogy.core.processing.grain_utility import grain_satisfied_by_pregrain
 
     a = _concept("a")
@@ -439,7 +435,7 @@ def test_grain_satisfied_by_pregrain_rowset_aggregate_handle_covers_its_grain():
     from typing import cast
 
     from trilogy.core.models.author import SelectLineage
-    from trilogy.core.models.build import BuildRowsetItem, BuildRowsetLineage
+    from trilogy.core.models.build_lineage import BuildRowsetItem, BuildRowsetLineage
     from trilogy.core.processing.grain_utility import grain_satisfied_by_pregrain
 
     key = _concept("rs.k")

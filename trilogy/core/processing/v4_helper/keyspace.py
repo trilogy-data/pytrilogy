@@ -63,7 +63,8 @@ import dataclasses
 from collections.abc import Sequence
 
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.build import BuildConcept, BuildDatasource, BuildWhereClause
+from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region, spans_in_play
 

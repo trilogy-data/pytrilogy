@@ -4,21 +4,15 @@ and to the sides whose typing it decides."""
 from collections.abc import Collection
 from dataclasses import fields
 
-from trilogy.core.domain_graph import DomainGraph, EdgeScope
+from trilogy.core.domain_edges import EdgeScope
+from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import JoinType, Modifier, Purpose, SourceType
-from trilogy.core.models.build import (
-    BuildColumnAssignment,
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute import (
-    ConceptPair,
-    Join,
-    QueryDatasource,
-)
+from trilogy.core.models.execute import Join, QueryDatasource
+from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.processing.join_facts import (
     JoinFacts,
     SideFacts,

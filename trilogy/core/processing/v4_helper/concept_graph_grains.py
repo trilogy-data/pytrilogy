@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS, GRAIN_SEPARATOR
-from trilogy.core.domain_graph import derived_key_inputs
+from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import (
     Derivation,
     FunctionType,
@@ -19,13 +19,12 @@ from trilogy.core.models.build import (
     BuildConceptArgs,
     BuildFilterItem,
     BuildFunction,
-    BuildRowsetItem,
-    counted_key,
     get_concept_arguments,
     is_grouping_identity,
-    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildRowsetItem
+from trilogy.core.models.build_rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )

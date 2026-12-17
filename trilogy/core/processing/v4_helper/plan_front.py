@@ -5,13 +5,8 @@ from collections.abc import Sequence
 
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildGrain,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import filter_finer_row_args
 from trilogy.core.processing.condition_utility import combine_where_clauses

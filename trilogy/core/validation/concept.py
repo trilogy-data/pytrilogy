@@ -8,10 +8,10 @@ from trilogy.core.exceptions import (
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildDatasource,
     BuildFunction,
     BuildGrain,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import CompiledCTE
 from trilogy.core.validation.common import (

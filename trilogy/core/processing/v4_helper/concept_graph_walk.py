@@ -15,15 +15,13 @@ from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildConceptArgs,
-    BuildDatasource,
     BuildFilterItem,
     BuildFunction,
-    counted_key,
-    handle_content,
     rollup_reaggregate,
-    rowset_of,
 )
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import counted_key, handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,

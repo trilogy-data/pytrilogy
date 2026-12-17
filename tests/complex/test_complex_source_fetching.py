@@ -4,7 +4,7 @@
 # from trilogy.compiler import compile
 import re
 
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.environment import (
     Environment,
 )

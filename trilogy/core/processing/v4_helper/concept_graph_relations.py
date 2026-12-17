@@ -3,7 +3,7 @@ relation origins and rowset handle relations."""
 
 from collections.abc import Iterable
 
-from trilogy.core.domain_graph import EdgeScope
+from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build import (
     BuildConcept,
@@ -12,9 +12,9 @@ from trilogy.core.models.build import (
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
-    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing.functional_dependency import origin_relation_stored
 
 from .concept_graph_base import (

@@ -4,16 +4,12 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType, So
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConditional,
-    BuildDatasource,
     BuildGrain,
     BuildSubselectComparison,
 )
-from trilogy.core.models.execute import (
-    CTE,
-    ConceptPair,
-    Join,
-    QueryDatasource,
-)
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.execute import CTE, Join, QueryDatasource
+from trilogy.core.models.execute_pairs import ConceptPair
 from trilogy.core.optimizations.join_hoist import JoinHoist, _datasource_matches
 
 

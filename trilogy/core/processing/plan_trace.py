@@ -11,9 +11,11 @@ Each step carries the planner time since the previous step (``ms``), on a
 clock that stops while the recorder itself works (``off_clock``). A step that
 only records its inputs or result for the viewer (``TIMED = False``) has none.
 
-This module is what the planner calls on every statement. The step payloads
-and the snapshots inside them (``plan_trace_model``) load on first use, which
-is only while a recorder is active; ``plan_trace.<name>`` reaches them.
+This module is what the planner calls on every statement. The trace, the step
+payloads and the snapshots inside them (``plan_trace_model``,
+``plan_trace_steps``, ``plan_trace_records``, ``plan_trace_snapshots``) load
+on first use, which is only while a recorder is active; ``plan_trace.<name>``
+reaches them.
 """
 
 from __future__ import annotations
@@ -31,22 +33,32 @@ if TYPE_CHECKING:
     from trilogy.core.models.execute import CTE, UnionCTE
     from trilogy.core.processing.nodes import StrategyNode
     from trilogy.core.processing.plan_trace_model import *
-    from trilogy.core.processing.plan_trace_model import (
-        CteTombstone,
-        CteTrace,
-        PlanTrace,
-        StepData,
-    )
+    from trilogy.core.processing.plan_trace_model import PlanTrace
+    from trilogy.core.processing.plan_trace_records import *
+    from trilogy.core.processing.plan_trace_records import CteTombstone, CteTrace
+    from trilogy.core.processing.plan_trace_snapshots import *
+    from trilogy.core.processing.plan_trace_steps import *
+    from trilogy.core.processing.plan_trace_steps import StepData
     from trilogy.dialect.base import BaseDialect
 
 
 def __getattr__(name: str) -> Any:
-    from trilogy.core.processing import plan_trace_model
+    from trilogy.core.processing import (
+        plan_trace_model,
+        plan_trace_records,
+        plan_trace_snapshots,
+        plan_trace_steps,
+    )
 
-    try:
-        return vars(plan_trace_model)[name]
-    except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    for module in (
+        plan_trace_model,
+        plan_trace_records,
+        plan_trace_steps,
+        plan_trace_snapshots,
+    ):
+        if name in vars(module):
+            return vars(module)[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 TRACE_ENV = "TRILOGY_PLAN_TRACE"
@@ -169,7 +181,7 @@ def note_removed_ctes(
 ) -> None:
     trace = _ACTIVE.get()
     if trace is not None:
-        from trilogy.core.processing.plan_trace_model import CteTombstone
+        from trilogy.core.processing.plan_trace_records import CteTombstone
 
         trace._removed_ctes.extend(
             CteTombstone(name, phase, rule, merged.get(name)) for name in sorted(names)
@@ -181,7 +193,7 @@ def cte_snapshot(ctes: Sequence[CTE | UnionCTE]) -> dict[str, CteTrace]:
     """Every CTE by name, for `optimizer_step`; empty when not recording."""
     if _ACTIVE.get() is None:
         return {}
-    from trilogy.core.processing.plan_trace_model import cte
+    from trilogy.core.processing.plan_trace_snapshots import cte
 
     return {c.name: cte(c) for c in ctes}
 

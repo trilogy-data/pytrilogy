@@ -114,6 +114,7 @@ def pytest_configure(config) -> None:
     config.__dict__["_migb_path"] = path
     import trilogy.core.optimization  # noqa: F401  every rule's carry_child_state
     from trilogy.core.models import execute as m
+    from trilogy.core.models.recursive_cte import RecursiveCTE
     from trilogy.core.optimizations import merge_irrelevant_group_by as migb
     from trilogy.core.processing.nodes.base_node import StrategyNode
 
@@ -131,7 +132,7 @@ def pytest_configure(config) -> None:
 
     def watched(self, cte, inverse_map):
         before = None
-        if isinstance(cte, m.CTE) and not isinstance(cte, m.RecursiveCTE):
+        if isinstance(cte, m.CTE) and not isinstance(cte, RecursiveCTE):
             parents = migb._active_parent_ctes(cte)
             if len(parents) == 1 and isinstance(parents[0], m.CTE):
                 parent = parents[0]

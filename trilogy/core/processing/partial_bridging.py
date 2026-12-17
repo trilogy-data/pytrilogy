@@ -38,12 +38,8 @@ from functools import cached_property
 
 from trilogy.core.enums import Derivation, Modifier
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.build import (
-    BuildColumnAssignment,
-    BuildConcept,
-    BuildDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.keyspace import Keyspace

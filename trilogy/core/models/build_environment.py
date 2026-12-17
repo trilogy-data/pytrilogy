@@ -14,15 +14,10 @@ from trilogy.core.exceptions import (
     UndefinedConceptException,
 )
 from trilogy.core.models.author import UnionSelectLineage
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildFunction,
-    BuildGroupingSets,
-    BuildRowsetLineage,
-    body_address,
-    rowset_of,
-)
+from trilogy.core.models.build import BuildConcept, BuildFunction
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_lineage import BuildGroupingSets, BuildRowsetLineage
+from trilogy.core.models.build_rowsets import body_address, rowset_of
 from trilogy.core.models.core import DataType
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.union_find import find

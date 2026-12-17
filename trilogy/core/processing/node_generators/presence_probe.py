@@ -3,13 +3,10 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import PRESENCE_PROBE_PREFIX, logger
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildMultiSelectLineage,
-    BuildSelectLineage,
-)
+from trilogy.core.models.build import BuildConcept, BuildMultiSelectLineage
+from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_lineage import BuildSelectLineage
 from trilogy.core.processing.join_key_groups import (
     coalescing_axis_group,
 )

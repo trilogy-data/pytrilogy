@@ -11,11 +11,9 @@ from trilogy.core.enums import (
     ValidationScope,
 )
 from trilogy.core.models.author import ConceptRef, HavingClause, WhereClause
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildDatasource,
-    BuildOrderBy,
-)
+from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address, Datasource
 from trilogy.core.models.environment import EnvironmentConceptDict

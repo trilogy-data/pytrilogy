@@ -1661,10 +1661,12 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
             BuildFilterItem,
             BuildFunction,
             BuildMultiSelectLineage,
+            BuildWindowItem,
+        )
+        from trilogy.core.models.build_lineage import (
             BuildRowsetItem,
             BuildSubselectItem,
             BuildUnionSelectLineage,
-            BuildWindowItem,
         )
 
         # FunctionCallWrapper is a syntactic marker for `@fn(...)` — derivation
@@ -1777,11 +1779,8 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
 
     @classmethod
     def calculate_granularity(cls, derivation: Derivation, grain: Grain, lineage):
-        from trilogy.core.models.build import (
-            BuildFilterItem,
-            BuildFunction,
-            BuildRowsetItem,
-        )
+        from trilogy.core.models.build import BuildFilterItem, BuildFunction
+        from trilogy.core.models.build_lineage import BuildRowsetItem
 
         if derivation == Derivation.CONSTANT:
             return Granularity.SINGLE_ROW

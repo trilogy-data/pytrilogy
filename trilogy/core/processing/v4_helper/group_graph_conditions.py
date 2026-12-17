@@ -3,10 +3,7 @@ the D1 roots and the conditions injected at their groups."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 

@@ -25,11 +25,8 @@ the search's recursion; the materialized-root pre-pass is
 
 from trilogy.constants import logger
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.disconnected_errors import raise_if_filter_disconnected

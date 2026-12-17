@@ -5,11 +5,8 @@ import pytest
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildUnionDatasource,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build_datasource import BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.concept_strategies_v4 import V4History
 from trilogy.core.processing.nodes import MergeNode, RecursiveNode, UnionNode

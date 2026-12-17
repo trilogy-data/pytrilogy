@@ -10,7 +10,7 @@ from trilogy import Executor
 from trilogy.constants import REMOTE_PREFIXES, logger
 from trilogy.core.enums import AddressType, Purpose
 from trilogy.core.models.author import ConceptRef
-from trilogy.core.models.build import Factory
+from trilogy.core.models.build_factory import Factory
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import (
     Address,

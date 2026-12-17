@@ -10,10 +10,7 @@ from dataclasses import dataclass
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-)
+from trilogy.core.models.build import BoolExpr, BuildConcept
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.nodes import (
     FilterNode,

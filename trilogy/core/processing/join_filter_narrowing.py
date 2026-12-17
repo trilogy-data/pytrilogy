@@ -8,13 +8,9 @@ from dataclasses import dataclass, replace
 
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build import BoolExpr, BuildConceptArgs
-from trilogy.core.models.execute import (
-    ConceptPair,
-    Join,
-    QueryDatasource,
-    SourceJoin,
-    UnnestJoin,
-)
+from trilogy.core.models.execute import Join, QueryDatasource, SourceJoin
+from trilogy.core.models.execute_pairs import ConceptPair
+from trilogy.core.models.execute_sources import UnnestJoin
 from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
