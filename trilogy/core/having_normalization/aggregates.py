@@ -9,7 +9,6 @@ from typing import Any, cast
 
 from trilogy.core.enums import (
     AggregateGroupingMode,
-    BooleanOperator,
     FunctionClass,
     FunctionType,
 )
@@ -302,18 +301,6 @@ def _collect_aggregate_wrappers(
     for child in _child_exprs(node):
         found += _collect_aggregate_wrappers(child, predicate)
     return found
-
-
-def _and_atoms(node: Any) -> list[Any]:
-    if isinstance(node, Parenthetical):
-        return _and_atoms(node.content)
-    if isinstance(node, Conditional) and node.operator == BooleanOperator.AND:
-        return _and_atoms(node.left) + _and_atoms(node.right)
-    return [node]
-
-
-def _reads_set(node: Any) -> bool:
-    return any(arg for group in node.existence_arguments for arg in group)
 
 
 def _is_grouping_aggregate(node: Any) -> bool:

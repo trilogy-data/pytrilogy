@@ -17,8 +17,6 @@ GROUPS = [
             "_expression_contains_window",
             "_window_key_addresses",
             "_collect_aggregate_wrappers",
-            "_and_atoms",
-            "_reads_set",
             "_is_grouping_aggregate",
             "_is_standard_grouping_aggregate",
             "_collect_standard_grouping_wrappers",
