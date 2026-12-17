@@ -15,7 +15,7 @@ from trilogy.core.models.author import (
     SelectLineage,
     compute_safe_address,
 )
-from trilogy.core.models.build import BuildMultiSelectLineage
+from trilogy.core.models.build_concept import BuildMultiSelectLineage
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_lineage import BuildSelectLineage
 from trilogy.core.models.environment import Environment

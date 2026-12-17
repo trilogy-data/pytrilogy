@@ -13,12 +13,8 @@ from trilogy.core.enums import (
     Modifier,
     SourceType,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildConditional,
-    BuildParenthetical,
-)
+from trilogy.core.models.build import BoolExpr, BuildConditional, BuildParenthetical
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute_joins import Join

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import CONFIG
 from trilogy.core.constants import CONSTANT_DATASET
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import (
     BuildConcept,
     BuildGrain,
     LooseBuildConceptList,

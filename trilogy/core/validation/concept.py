@@ -5,10 +5,10 @@ from trilogy.core.exceptions import (
     DatasourceColumnBindingData,
     DatasourceColumnBindingError,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildGrain,
 )
 from trilogy.core.models.build_datasource import BuildDatasource

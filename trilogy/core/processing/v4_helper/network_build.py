@@ -20,7 +20,8 @@ from dataclasses import replace
 
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import is_join_key_group

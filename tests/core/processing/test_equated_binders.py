@@ -10,12 +10,8 @@ from trilogy.core.enums import (
     Purpose,
     SourceType,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildConditional,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildComparison, BuildConditional
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute_datasource import QueryDatasource

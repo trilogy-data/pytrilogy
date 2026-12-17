@@ -27,7 +27,8 @@ from dataclasses import dataclass
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace

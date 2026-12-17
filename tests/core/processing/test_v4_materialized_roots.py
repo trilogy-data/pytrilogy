@@ -12,7 +12,8 @@ import pytest
 
 from trilogy import Environment
 from trilogy.core.enums import BooleanOperator, Derivation
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_factory import Factory
 from trilogy.core.processing.condition_utility import combine_where_clauses

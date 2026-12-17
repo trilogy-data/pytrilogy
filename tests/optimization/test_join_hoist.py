@@ -4,9 +4,9 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator, JoinType, So
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConditional,
-    BuildGrain,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE
 from trilogy.core.models.execute_datasource import QueryDatasource

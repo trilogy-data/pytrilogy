@@ -10,12 +10,8 @@ from trilogy.core.graph_models import (
     concept_to_node,
     datasource_to_node,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (

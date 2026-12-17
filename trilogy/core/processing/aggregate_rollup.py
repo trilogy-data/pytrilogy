@@ -3,14 +3,16 @@ from typing import Any
 
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
     BuildFunction,
-    BuildGrain,
     BuildWhereClause,
     aggregate_filter,
-    get_concept_row_arguments,
     rollup_operator,
+)
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildGrain,
+    get_concept_row_arguments,
 )
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.processing.condition_atoms import decompose_condition

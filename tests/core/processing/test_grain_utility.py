@@ -15,12 +15,8 @@ from trilogy.core.enums import (
     Purpose,
     SourceType,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildComparison, BuildFunction
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType

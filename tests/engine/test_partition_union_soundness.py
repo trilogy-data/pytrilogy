@@ -11,12 +11,8 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator, FunctionType, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildComparison, BuildFunction
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.condition_domains import (
     MAX_EXACT_COVERS,

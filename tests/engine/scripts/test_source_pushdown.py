@@ -17,9 +17,9 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator, Ordering
 from trilogy.core.models.build import (
     BuildComparison,
     BuildConditional,
-    BuildOrderItem,
     BuildParenthetical,
 )
+from trilogy.core.models.build_items import BuildOrderItem
 from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.config import DuckDBConfig

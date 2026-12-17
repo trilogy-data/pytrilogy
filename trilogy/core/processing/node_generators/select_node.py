@@ -4,11 +4,10 @@ from trilogy.constants import logger
 from trilogy.core.enums import Derivation, FunctionType
 from trilogy.core.exceptions import NoDatasourceException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction, BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildConcept,
-    BuildFunction,
     BuildGrain,
-    BuildWhereClause,
     CanonicalBuildConceptList,
 )
 from trilogy.core.models.build_environment import BuildEnvironment

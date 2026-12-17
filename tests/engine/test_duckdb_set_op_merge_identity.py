@@ -7,7 +7,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import SetOperator, SourceType
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.execute_datasource import QueryDatasource
 
 MODEL = """

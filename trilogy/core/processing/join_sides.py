@@ -18,7 +18,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import datasource_node
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import (
     BuildEnvironment,

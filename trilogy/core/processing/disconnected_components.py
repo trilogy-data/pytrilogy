@@ -6,13 +6,10 @@ from typing import TYPE_CHECKING
 
 from trilogy.core import graph as gx
 from trilogy.core.enums import Derivation, Granularity
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-)
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.processing.discovery_utility import _anchor_nodes, _reads_through
 from trilogy.core.union_find import find

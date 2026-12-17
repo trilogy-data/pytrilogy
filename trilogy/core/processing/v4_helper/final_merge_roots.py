@@ -6,7 +6,8 @@ from collections.abc import Iterable
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import finer_than_grain
 from trilogy.core.processing.condition_implication import condition_implies

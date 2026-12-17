@@ -8,11 +8,13 @@ from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import SUBQUERY_NAMESPACE_PREFIX
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build import (
-    BuildConcept,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
+)
+from trilogy.core.models.build_concept import (
+    BuildConcept,
     get_concept_arguments,
     get_concept_row_arguments,
 )

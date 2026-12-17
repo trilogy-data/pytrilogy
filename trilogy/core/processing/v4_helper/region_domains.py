@@ -15,7 +15,7 @@ never counts a padded row; a COUNT the domain pads is 0, stamped by the merge
 that pads it (`CTE.zero_fills_count`).
 """
 
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 

@@ -10,7 +10,7 @@ column carries NULL as a VALUE, so that rejoin has to pair null-safely; a plain
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.build import concepts_to_build_grain_concepts
+from trilogy.core.models.build_concept import concepts_to_build_grain_concepts
 
 MODEL = """
 key item_sk int;

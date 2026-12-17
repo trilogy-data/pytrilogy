@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes.base_node import StrategyNode
 

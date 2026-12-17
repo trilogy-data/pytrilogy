@@ -5,12 +5,9 @@ decision (`region_domains`) and condition placement, which must agree."""
 from collections.abc import Callable, Iterable
 from typing import TypeGuard
 
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFunction,
-)
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 

@@ -3,12 +3,8 @@
 from dataclasses import dataclass, field
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,

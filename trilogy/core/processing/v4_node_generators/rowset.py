@@ -5,11 +5,11 @@ from dataclasses import dataclass, field
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.models.author import MultiSelectLineage, SelectLineage
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildConcept,
     BuildGrain,
     BuildMultiSelectLineage,
-    BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSelectLineage

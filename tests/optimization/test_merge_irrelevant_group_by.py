@@ -1,5 +1,6 @@
 from trilogy.core.enums import ComparisonOperator, Derivation, SourceType
-from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
+from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute import CTE
 from trilogy.core.models.execute_datasource import QueryDatasource

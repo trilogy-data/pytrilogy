@@ -3,11 +3,10 @@ from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, SourceType
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildFunction,
-    BuildGrain,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource

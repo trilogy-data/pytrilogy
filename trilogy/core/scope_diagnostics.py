@@ -61,21 +61,25 @@ from trilogy.core.models.author import (
     WhereClause,
 )
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
     BuildBetween,
-    BuildCaseElse,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildFilterItem,
     BuildFunction,
-    BuildMultiSelectLineage,
-    BuildNavigationWindowItem,
-    BuildNumberingWindowItem,
     BuildParenthetical,
     BuildWhereClause,
+)
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildMultiSelectLineage,
+)
+from trilogy.core.models.build_items import (
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildNavigationWindowItem,
+    BuildNumberingWindowItem,
 )
 from trilogy.core.models.build_lineage import (
     BuildRowsetItem,

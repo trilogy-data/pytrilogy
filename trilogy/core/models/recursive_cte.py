@@ -16,13 +16,9 @@ from trilogy.core.enums import (
     JoinType,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BuildCaseElse,
-    BuildCaseWhen,
-    BuildComparison,
-    BuildConcept,
-    BuildFunction,
-)
+from trilogy.core.models.build import BuildComparison, BuildFunction
+from trilogy.core.models.build_concept import BuildConcept
+from trilogy.core.models.build_items import BuildCaseElse, BuildCaseWhen
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import CTE
 from trilogy.core.models.execute_joins import Join

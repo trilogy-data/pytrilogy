@@ -2,14 +2,10 @@ import pytest
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import ComparisonOperator, Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildFilterItem,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.core import DataType
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.v4_helper.condition_placement import (

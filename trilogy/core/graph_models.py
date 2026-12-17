@@ -5,11 +5,8 @@ from typing import cast
 
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.graph import DiGraph
-from trilogy.core.models.build import (
-    ROLLUP_REAGGREGATES,
-    BuildConcept,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import ROLLUP_REAGGREGATES, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_domains import ExcludedEnumValues
@@ -26,7 +23,8 @@ from trilogy.core.processing.condition_utility import (
 def _aggregate_signature(
     concept: BuildConcept,
 ) -> tuple[FunctionType, tuple[str, ...]] | None:
-    from trilogy.core.models.build import BuildAggregateWrapper, rollup_operator
+    from trilogy.core.models.build import rollup_operator
+    from trilogy.core.models.build_concept import BuildAggregateWrapper
 
     if not isinstance(concept.lineage, BuildAggregateWrapper):
         return None

@@ -6,13 +6,12 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
-    BuildGrain,
     BuildParenthetical,
     BuildWhereClause,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType, EnumType
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_domains import (

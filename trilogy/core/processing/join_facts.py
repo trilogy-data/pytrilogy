@@ -13,7 +13,8 @@ from itertools import permutations
 from trilogy.core.enums import (
     JoinType,
 )
-from trilogy.core.models.build import BoolExpr, BuildConcept
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute_datasource import QueryDatasource
 

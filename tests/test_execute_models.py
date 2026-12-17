@@ -5,7 +5,8 @@ from pytest import mark, raises
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType, JoinType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildSubselectComparison
+from trilogy.core.models.build import BuildSubselectComparison
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE

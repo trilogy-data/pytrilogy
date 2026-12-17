@@ -15,13 +15,8 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.author import ConceptRef
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
-    generate_concept_name,
-)
+from trilogy.core.models.build import BoolExpr, BuildFunction, generate_concept_name
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin

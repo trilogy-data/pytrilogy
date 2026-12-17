@@ -17,14 +17,14 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFilterItem,
-    BuildWhereClause,
     LooseBuildConceptList,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
 )

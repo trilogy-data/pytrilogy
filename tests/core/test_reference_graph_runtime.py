@@ -6,12 +6,8 @@ from trilogy.core.graph_models import (
     datasource_to_node,
     get_graph_exact_match,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 

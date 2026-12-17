@@ -21,7 +21,7 @@ from trilogy.core.models.author import (
     RowsetItem,
     UndefinedConcept,
 )
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.core import (
     DataType,
     ListWrapper,

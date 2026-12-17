@@ -8,7 +8,11 @@ from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import Derivation
 from trilogy.core.grain_pin import statement_graph
 from trilogy.core.models.author import Grain, MultiSelectLineage, SelectLineage
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildMultiSelectLineage
+from trilogy.core.models.build_concept import (
+    BuildConcept,
+    BuildGrain,
+    BuildMultiSelectLineage,
+)
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_lineage import (
     BuildRollupSelectLineage,

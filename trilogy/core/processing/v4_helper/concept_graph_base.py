@@ -12,7 +12,8 @@ from trilogy.core.enums import (
     Derivation,
     FunctionType,
 )
-from trilogy.core.models.build import BuildConcept, BuildFunction
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 

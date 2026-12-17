@@ -17,12 +17,8 @@ from trilogy.core.enums import (
 from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.condition_atoms import decompose_condition

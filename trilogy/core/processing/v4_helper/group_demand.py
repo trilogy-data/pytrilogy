@@ -10,15 +10,14 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFilterItem,
-    BuildWhereClause,
     get_concept_arguments,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )

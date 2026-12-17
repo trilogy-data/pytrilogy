@@ -16,10 +16,9 @@ from trilogy.core.models.author import (
     Function,
     WindowItem,
 )
-from trilogy.core.models.build import (
-    BuildComparison,
+from trilogy.core.models.build import BuildComparison, BuildFunction
+from trilogy.core.models.build_concept import (
     BuildConcept,
-    BuildFunction,
     BuildParamaterizedConceptReference,
 )
 

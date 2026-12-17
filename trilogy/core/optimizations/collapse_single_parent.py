@@ -6,13 +6,13 @@ from trilogy.core.enums import (
     Derivation,
     SourceType,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildConceptArgs,
-    BuildWindowItem,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build_items import BuildWindowItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.recursive_cte import RecursiveCTE

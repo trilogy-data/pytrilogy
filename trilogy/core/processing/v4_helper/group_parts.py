@@ -9,7 +9,8 @@ from trilogy.core.enums import (
     Derivation,
 )
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import holds_unique_elements
 from trilogy.core.models.keyspace import Keyspace, Region

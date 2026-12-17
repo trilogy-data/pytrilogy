@@ -14,22 +14,23 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildAggregateWrapper,
     BuildBetween,
-    BuildCaseElse,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
+)
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import (
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildFilterItem,
     BuildWindowItem,
 )
-from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import (
     ArrayType,
     DataType,

@@ -1,5 +1,6 @@
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.nodes import SelectNode, StrategyNode, UnionNode
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args

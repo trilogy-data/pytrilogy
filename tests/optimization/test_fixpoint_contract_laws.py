@@ -9,7 +9,7 @@ import trilogy.core.processing.v4_helper.materialized_roots as roots
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
 from trilogy.core.exceptions import OptimizationNonConvergence
-from trilogy.core.models import build
+from trilogy.core.models import build_concept
 from trilogy.core.optimization import build_optimization_rule_plan
 from trilogy.core.optimizations import predicate_pushdown
 from trilogy.core.optimizations.atom_contract import FACT_REMOVERS, REMOVERS
@@ -120,13 +120,13 @@ def test_grain_reads_determinants_once(monkeypatch: pytest.MonkeyPatch):
         built.concepts[f"local.p{i}"] for i in range(40)
     ]
     calls: list[int] = []
-    collect = build.concept_collection_equivalent_addresses
+    collect = build_concept.concept_collection_equivalent_addresses
     monkeypatch.setattr(
-        build,
+        build_concept,
         "concept_collection_equivalent_addresses",
         lambda c: calls.append(1) or collect(c),
     )
-    assert build.BuildGrain.from_concepts(concepts).components == {"local.id"}
+    assert build_concept.BuildGrain.from_concepts(concepts).components == {"local.id"}
     assert len(calls) == 1
 
 

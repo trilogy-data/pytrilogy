@@ -5,13 +5,13 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildConcept
+from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,

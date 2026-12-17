@@ -7,7 +7,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import BoolExpr, BuildConceptArgs
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_args import BuildConceptArgs
 from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair

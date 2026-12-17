@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import address_node
-from trilogy.core.models.build import BoolExpr, BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing import plan_trace

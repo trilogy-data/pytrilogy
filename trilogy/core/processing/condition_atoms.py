@@ -13,11 +13,11 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 
 CONDITION_TYPES = (

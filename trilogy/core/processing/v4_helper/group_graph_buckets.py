@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 
 from .constants import (
     DEPENDENCY_EDGE_KINDS,

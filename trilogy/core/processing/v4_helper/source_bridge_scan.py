@@ -14,7 +14,7 @@ from trilogy.core.graph_models import (
     is_datasource_node,
     node_address,
 )
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (

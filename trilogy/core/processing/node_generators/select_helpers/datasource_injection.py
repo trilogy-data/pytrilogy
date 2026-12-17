@@ -12,13 +12,12 @@ from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build import (
     BoolExpr,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
-    BuildGrain,
     BuildParenthetical,
     BuildWhereClause,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import EnumType

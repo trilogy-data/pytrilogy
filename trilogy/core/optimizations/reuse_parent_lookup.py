@@ -21,7 +21,7 @@ NULL where the join misses), and ``Y`` must not group.
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType, Modifier
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import pair_matches_nulls

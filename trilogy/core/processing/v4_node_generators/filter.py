@@ -2,13 +2,10 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Granularity
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.processing.condition_utility import combine_condition_atoms
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines,

@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildConceptArgs, is_grain_pinned
+from trilogy.core.models.build import is_grain_pinned
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 

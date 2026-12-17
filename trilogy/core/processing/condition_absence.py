@@ -6,12 +6,12 @@ from __future__ import annotations
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_null_proofs import (
     gather_non_null_proofs,
     holds_at_zero,

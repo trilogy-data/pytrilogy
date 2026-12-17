@@ -27,7 +27,7 @@ from itertools import combinations
 
 from trilogy.core.enums import Purpose
 from trilogy.core.exceptions import AmbiguousRelationshipResolutionException
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.union_find import find
 

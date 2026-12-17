@@ -1,7 +1,8 @@
 from datetime import date, datetime
 
 from trilogy.core.enums import ComparisonOperator, Purpose
-from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
+from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.condition_domains import simplify_conditions
 

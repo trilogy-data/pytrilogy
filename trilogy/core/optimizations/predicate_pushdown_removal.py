@@ -3,7 +3,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from trilogy.core.models.build import BuildConceptArgs, and_atoms
+from trilogy.core.models.build import and_atoms
+from trilogy.core.models.build_args import BuildConceptArgs
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.optimizations.predicate_pushdown_branches import (

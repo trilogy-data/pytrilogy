@@ -931,7 +931,7 @@ class TestMultiGroupAssembly:
 
     def test_rollup_aliases_project_from_grouped_contributor(self):
         from trilogy.core.enums import AggregateGroupingMode
-        from trilogy.core.models.build import BuildGrain
+        from trilogy.core.models.build_concept import BuildGrain
 
         env, benv = _build(ROLLUP_ALIAS_MODEL)
         # Rollup is a select-level clause; stamp it on the build concept directly

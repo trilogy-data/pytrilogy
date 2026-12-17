@@ -1,6 +1,7 @@
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, JoinType, Modifier, Purpose
-from trilogy.core.models.build import BuildComparison, BuildConcept, BuildGrain
+from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import CTE, UnionCTE

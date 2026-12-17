@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity, Purpose
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.functional_dependency import (

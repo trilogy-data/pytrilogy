@@ -10,10 +10,12 @@ from trilogy.core.exceptions import UnsupportedDialectFeature
 from trilogy.core.models.author import arg_to_datatype
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildFunction,
-    BuildParamaterizedConceptReference,
     BuildSubselectComparison,
+)
+from trilogy.core.models.build_concept import (
+    BuildConcept,
+    BuildParamaterizedConceptReference,
 )
 from trilogy.core.models.core import (
     CONCRETE_TYPES,

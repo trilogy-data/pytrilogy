@@ -4,12 +4,9 @@ the parents already at that grain and the row-preserving test."""
 from collections.abc import Mapping
 
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
-)
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,

@@ -11,13 +11,12 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
-    BuildGrain,
     BuildSubselectComparison,
     BuildWhereClause,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import (
     DataType,
 )

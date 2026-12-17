@@ -10,7 +10,7 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
-from trilogy.core.models.build import BuildAggregateWrapper
+from trilogy.core.models.build_concept import BuildAggregateWrapper
 from trilogy.core.models.core import DataType, base_type
 from trilogy.core.models.environment import Environment
 from trilogy.core.processing.nodes import merge_node_sides

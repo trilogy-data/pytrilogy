@@ -38,7 +38,8 @@ from trilogy.utility import field_values
 if TYPE_CHECKING:
     from trilogy.core import graph as nx
     from trilogy.core.domain_graph import DomainGraph
-    from trilogy.core.models.build import BoolExpr, BuildConcept
+    from trilogy.core.models.build import BoolExpr
+    from trilogy.core.models.build_concept import BuildConcept
     from trilogy.core.models.build_datasource import BuildDatasource
     from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
     from trilogy.core.models.execute import CTE, UnionCTE
@@ -114,7 +115,8 @@ def jsonable(value: Any) -> Any:
     """A JSON value for any planner object: concepts by address, expressions
     as rendered, dataclasses by field, enums by value, sets sorted, and
     anything else by ``str``."""
-    from trilogy.core.models.build import BuildConcept, BuildConceptArgs
+    from trilogy.core.models.build_args import BuildConceptArgs
+    from trilogy.core.models.build_concept import BuildConcept
 
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -141,7 +143,7 @@ def addresses(concepts: list[BuildConcept] | tuple[BuildConcept, ...]) -> list[s
 
 
 def _lineage(c: BuildConcept) -> str | None:
-    from trilogy.core.models.build import BuildAggregateWrapper
+    from trilogy.core.models.build_concept import BuildAggregateWrapper
 
     rendered = expression(c.lineage)
     if isinstance(c.lineage, BuildAggregateWrapper) and c.lineage.by:

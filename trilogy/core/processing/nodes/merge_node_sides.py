@@ -4,9 +4,10 @@ aside, and a merge of one side dropped (`MergeNodeSides`)."""
 from collections.abc import Iterable
 
 from trilogy.constants import logger
-from trilogy.core.models.build import BuildConcept, BuildFilterItem
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.join_sides import held_region_spans

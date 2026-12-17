@@ -9,14 +9,11 @@ from collections.abc import (
 )
 
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing.discovery_utility import at_own_grain
 from trilogy.core.processing.nodes import (

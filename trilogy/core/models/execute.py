@@ -5,10 +5,10 @@ from dataclasses import dataclass, field, replace
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildGrain,
     LooseBuildConceptList,
 )

@@ -3,15 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose, SourceType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildFilterItem,
-    BuildFunction,
-    BuildGrain,
-)
+from trilogy.core.models.build import BoolExpr, BuildFunction
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute import CTE, UnionCTE

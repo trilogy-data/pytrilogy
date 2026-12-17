@@ -11,12 +11,11 @@ from trilogy.core.models.author import (
 from trilogy.core.models.build import (
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
     BuildOperandArgs,
     BuildParenthetical,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
 from trilogy.core.query_processor import process_query

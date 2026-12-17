@@ -18,7 +18,8 @@ search to grain keys, seed a correlation identity, and carry ancestor atoms.
 
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.discovery_utility import at_own_grain
 from trilogy.core.processing.join_resolution import PlannedPairs

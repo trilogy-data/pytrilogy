@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Generic
 
 from trilogy.core.enums import JoinType, Modifier
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.build import BoolExpr, BuildConcept
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute_merges import (
     _absorb_join,

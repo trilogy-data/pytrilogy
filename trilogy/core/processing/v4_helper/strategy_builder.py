@@ -19,7 +19,8 @@ below them in `planned_keys`, `grain_contract`, `existence_wiring`,
 
 from trilogy.core import graph as nx
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.nodes import (
     StrategyNode,

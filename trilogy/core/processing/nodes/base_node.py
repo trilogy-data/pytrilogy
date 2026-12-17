@@ -9,17 +9,19 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.functions import propagates_argument_nulls
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildGrain,
-    BuildNavigationWindowItem,
-    BuildNumberingWindowItem,
     LooseBuildConceptList,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import (
+    BuildNavigationWindowItem,
+    BuildNumberingWindowItem,
+)
 from trilogy.core.models.build_lineage import BuildOrderBy
 from trilogy.core.models.build_rowsets import handle_content
 from trilogy.core.models.execute_datasource import QueryDatasource

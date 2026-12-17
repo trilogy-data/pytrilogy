@@ -13,7 +13,8 @@ from trilogy.core.enums import (
     Derivation,
     JoinType,
 )
-from trilogy.core.models.build import BuildComparison, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildComparison, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.keyspace import Keyspace

@@ -18,12 +18,11 @@ from trilogy.core.graph_models import (
 )
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
     BuildParenthetical,
     BuildWhereClause,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType, EnumType
 from trilogy.core.models.datasource import Address

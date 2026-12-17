@@ -3,7 +3,8 @@ node chosen for each consumer, repeated aggregate inputs deduplicated at
 their grain, window rows at grain and first-row reads."""
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.nodes import StrategyNode
 

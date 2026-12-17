@@ -5,12 +5,8 @@ from typing import NamedTuple
 
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildConcept,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import merge_rollup_concepts
 from trilogy.core.processing.condition_atoms import decompose_condition

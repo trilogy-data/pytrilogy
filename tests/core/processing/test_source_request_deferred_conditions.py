@@ -5,11 +5,10 @@ not roll up rows a grandparent will filter."""
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Purpose
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
     BuildWhereClause,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,

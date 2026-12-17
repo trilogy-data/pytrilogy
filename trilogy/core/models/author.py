@@ -1654,15 +1654,16 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
     @classmethod
     def calculate_derivation(self, lineage, purpose: Purpose) -> Derivation:
         from trilogy.core.models.build import (
-            BuildAggregateWrapper,
             BuildBetween,
             BuildComparison,
             BuildConditional,
-            BuildFilterItem,
             BuildFunction,
-            BuildMultiSelectLineage,
-            BuildWindowItem,
         )
+        from trilogy.core.models.build_concept import (
+            BuildAggregateWrapper,
+            BuildMultiSelectLineage,
+        )
+        from trilogy.core.models.build_items import BuildFilterItem, BuildWindowItem
         from trilogy.core.models.build_lineage import (
             BuildRowsetItem,
             BuildSubselectItem,
@@ -1767,7 +1768,8 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
         # True if the lineage tree contains an aggregate anywhere (e.g. the inline
         # sums in `sum(x)/greatest(sum(1),1)`). Named concepts are NOT recursed
         # into — their granularity is already reflected via concept_arguments.
-        from trilogy.core.models.build import BuildAggregateWrapper, BuildFunction
+        from trilogy.core.models.build import BuildFunction
+        from trilogy.core.models.build_concept import BuildAggregateWrapper
 
         if isinstance(node, (AggregateWrapper, BuildAggregateWrapper)):
             return True
@@ -1779,7 +1781,8 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
 
     @classmethod
     def calculate_granularity(cls, derivation: Derivation, grain: Grain, lineage):
-        from trilogy.core.models.build import BuildFilterItem, BuildFunction
+        from trilogy.core.models.build import BuildFunction
+        from trilogy.core.models.build_items import BuildFilterItem
         from trilogy.core.models.build_lineage import BuildRowsetItem
 
         if derivation == Derivation.CONSTANT:
@@ -2342,7 +2345,7 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
     defaulted: int = dc_field(default=0, compare=False, repr=False)
 
     def __post_init__(self):
-        from trilogy.core.models.build import BuildConcept
+        from trilogy.core.models.build_concept import BuildConcept
 
         final = []
         for x in self.arguments:

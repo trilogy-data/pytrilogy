@@ -41,11 +41,11 @@ from typing import TYPE_CHECKING, Any
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Ordering
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.dialect.python_source import speaks_request
 from trilogy.io.contract import (
     OPERATORS,

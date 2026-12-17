@@ -7,13 +7,10 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from trilogy.core.enums import Derivation, Granularity
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildMultiSelectLineage,
-    and_atoms,
-)
+from trilogy.core.models.build import and_atoms
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept, BuildMultiSelectLineage
+from trilogy.core.models.build_items import BuildFilterItem
 
 if TYPE_CHECKING:
     from trilogy.core.models.execute import UnionCTE

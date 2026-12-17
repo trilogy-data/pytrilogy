@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from trilogy.core.enums import ComparisonOperator, Derivation, FunctionType
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildCaseElse,
-    BuildCaseSimpleWhen,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
     BuildParenthetical,
+)
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build_items import (
+    BuildCaseElse,
+    BuildCaseSimpleWhen,
+    BuildCaseWhen,
 )
 
 

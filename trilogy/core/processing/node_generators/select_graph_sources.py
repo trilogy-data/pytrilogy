@@ -6,7 +6,8 @@ from typing import NamedTuple
 
 from trilogy.constants import logger
 from trilogy.core.graph_models import ReferenceGraph, SearchCriteria
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_atoms import decompose_condition

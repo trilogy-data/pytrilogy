@@ -6,13 +6,13 @@ from collections.abc import Iterable
 from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build import (
-    BuildConcept,
-    BuildConceptArgs,
     BuildOperandArgs,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.processing.functional_dependency import origin_relation_stored

@@ -21,24 +21,28 @@ from trilogy.core.enums import (
 from trilogy.core.like_patterns import ESCAPE, canonical
 from trilogy.core.models.author import ArgBinding, arg_to_datatype
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
     BuildBetween,
+    BuildComparison,
+    BuildConditional,
+    BuildExpr,
+    BuildFunction,
+    BuildParenthetical,
+    BuildSubselectComparison,
+)
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildMultiSelectLineage,
+    BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build_items import (
     BuildCaseElse,
     BuildCaseSimpleWhen,
     BuildCaseWhen,
-    BuildComparison,
-    BuildConcept,
-    BuildConditional,
-    BuildExpr,
     BuildFilterItem,
-    BuildFunction,
-    BuildMultiSelectLineage,
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    BuildParamaterizedConceptReference,
-    BuildParenthetical,
-    BuildSubselectComparison,
     BuildWindowItem,
 )
 from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSubselectItem

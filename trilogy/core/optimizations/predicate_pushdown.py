@@ -3,11 +3,11 @@ from dataclasses import dataclass
 from trilogy.core.enums import Derivation, JoinType, SetOperator, SourceType
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
     and_atoms,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute_joins import Join

@@ -21,7 +21,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Purpose, SourceType
-from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute_datasource import QueryDatasource
 

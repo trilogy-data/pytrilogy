@@ -15,16 +15,15 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildAggregateWrapper,
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
     BuildParenthetical,
     BuildSubselectComparison,
     is_grain_pinned,
 )
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.datasource import RawColumnExpr

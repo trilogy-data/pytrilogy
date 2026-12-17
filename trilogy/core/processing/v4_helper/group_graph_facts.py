@@ -4,7 +4,7 @@ a window or a scalar spine widens it by."""
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build import BuildConcept, is_grouping_identity
+from trilogy.core.models.build_concept import BuildConcept, is_grouping_identity
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.functional_dependency import strict_fd_determines_all
 

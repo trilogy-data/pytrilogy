@@ -37,17 +37,18 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildAggregateWrapper,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
-    BuildFilterItem,
     BuildFunction,
-    BuildParamaterizedConceptReference,
     BuildParenthetical,
     BuildSubselectComparison,
 )
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildParamaterizedConceptReference,
+)
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildCaseWhen, BuildFilterItem
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute_joins import Join

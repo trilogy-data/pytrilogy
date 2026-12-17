@@ -3,7 +3,9 @@ constraint edges and atom uses."""
 
 from collections import defaultdict
 
-from trilogy.core.models.build import BuildConcept, BuildConceptArgs, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_atoms import decompose_condition
 
 from .concept_graph_backfill import _AtomUses, _constraint_crosses_rowset

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept, BuildFunction
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import axis_member_keys
 

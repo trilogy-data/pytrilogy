@@ -9,13 +9,12 @@ from functools import reduce
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Modifier, Purpose
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction, BuildWhereClause
+from trilogy.core.models.build_concept import (
     DEFAULT_GRAIN,
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildGrain,
-    BuildWhereClause,
     LooseBuildConceptList,
 )
 from trilogy.core.models.datasource import Address, DatasourceMetadata, RawColumnExpr

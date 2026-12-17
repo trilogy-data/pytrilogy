@@ -4,10 +4,9 @@ from trilogy.constants import logger
 from trilogy.core.constants import CONSTANT_DATASET
 from trilogy.core.enums import Derivation, Purpose, SourceType
 from trilogy.core.functions import propagates_argument_nulls
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr, BuildFunction
+from trilogy.core.models.build_concept import (
     BuildConcept,
-    BuildFunction,
     BuildGrain,
     CanonicalBuildConceptList,
 )

@@ -4,12 +4,8 @@ from enum import Enum
 from trilogy import Environment
 from trilogy.authoring import ConceptRef
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildConditional,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildComparison, BuildConditional
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import EnvironmentConceptDict

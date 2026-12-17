@@ -14,15 +14,14 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr, BuildFunction
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import (
     BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildFunction,
     BuildMultiSelectLineage,
     get_concept_row_arguments,
 )
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.execute_cte_reads import CTEReads
 from trilogy.core.models.execute_cte_sources import CTEFields

@@ -9,7 +9,7 @@ from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_rowsets import handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import pending_rollups

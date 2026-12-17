@@ -35,7 +35,7 @@ from __future__ import annotations
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.execute import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.models.execute_joins import Join

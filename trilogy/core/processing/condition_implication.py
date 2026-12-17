@@ -7,10 +7,10 @@ from trilogy.core.enums import BooleanOperator, ComparisonOperator
 from trilogy.core.models.build import (
     BoolExpr,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildParenthetical,
 )
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.processing.condition_atoms import (
     _build_allowed_map,
     _literal_values,

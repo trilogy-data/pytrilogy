@@ -1,8 +1,8 @@
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
     BuildGrain,
-    BuildWhereClause,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import sourced_function_arguments

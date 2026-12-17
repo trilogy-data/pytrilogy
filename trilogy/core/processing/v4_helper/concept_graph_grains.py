@@ -13,16 +13,16 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.author import SelectLineage
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildFunction,
     get_concept_arguments,
     is_grouping_identity,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 from trilogy.core.models.build_rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (

@@ -7,7 +7,7 @@ from dataclasses import fields
 from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import JoinType, Modifier, Purpose, SourceType
-from trilogy.core.models.build import BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType

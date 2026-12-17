@@ -37,15 +37,10 @@ from dataclasses import dataclass, field, replace
 
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import Derivation, FunctionType, JoinType
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
-    BuildFunction,
-    BuildParenthetical,
-)
+from trilogy.core.models.build import BoolExpr, BuildFunction, BuildParenthetical
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.execute_datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import (

@@ -15,18 +15,22 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
     BuildExpr,
     BuildFunction,
-    BuildGrain,
-    BuildNumberingWindowItem,
-    BuildOrderItem,
     generate_concept_name,
 )
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildGrain,
+)
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import (
+    BuildCaseWhen,
+    BuildNumberingWindowItem,
+    BuildOrderItem,
+)
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.functional_dependency import (

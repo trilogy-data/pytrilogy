@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG, RECURSIVE_GATING_CONCEPT, logger
 from trilogy.core.enums import Purpose, SetOperator, SourceType
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildGrain
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.execute_filters import zero_filled_counts

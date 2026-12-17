@@ -18,7 +18,8 @@ from trilogy.core.models.author import (
     combine_staged_wheres,
     prepend_where_stage,
 )
-from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept, BuildFunction
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address, Datasource
 from trilogy.core.models.environment import Environment

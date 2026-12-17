@@ -2,12 +2,12 @@
 
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConceptArgs,
     BuildConditional,
     BuildParenthetical,
-    BuildWindowItem,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildWindowItem
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.optimizations.predicate_pushdown_safety import (
     _predicate_safe_past_grouping,

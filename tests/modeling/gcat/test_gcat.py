@@ -5,7 +5,7 @@ from trilogy import Dialects, Environment, Executor
 from trilogy.core.enums import Derivation, Granularity, JoinType, Purpose
 from trilogy.core.exceptions import ModelValidationError
 from trilogy.core.models.author import Grain
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute_datasource import QueryDatasource
@@ -548,7 +548,7 @@ LIMIT 1
 
 
 def test_should_group(gcat_env: Executor):
-    from trilogy.core.models.build import BuildGrain
+    from trilogy.core.models.build_concept import BuildGrain
 
     base = gcat_env
     queries = base.parse_text("""import launch;

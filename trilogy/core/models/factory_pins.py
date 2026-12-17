@@ -47,20 +47,22 @@ from trilogy.core.models.author import (
     raw_select_grain,
 )
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
     BuildFunction,
-    BuildGrain,
-    BuildMultiSelectLineage,
     BuildParenthetical,
     BuildWhereClause,
+)
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildGrain,
+    BuildMultiSelectLineage,
 )
 from trilogy.core.models.build_constants import (
     _constant_value,
     requires_concept_nesting,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_rowsets import rowset_of
 from trilogy.core.models.build_scope import JoinScope
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper

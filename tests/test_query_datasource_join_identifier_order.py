@@ -15,7 +15,7 @@ Repro: evals/tpcds_agent/bug_q64_join_datasource_identifier_order.md
 from dataclasses import dataclass
 
 from trilogy.core.enums import SetOperator, SourceType
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.execute_datasource import QueryDatasource
 
 

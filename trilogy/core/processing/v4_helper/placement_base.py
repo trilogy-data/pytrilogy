@@ -13,14 +13,13 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
-    BuildAggregateWrapper,
-    BuildConcept,
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
 )
-from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,

@@ -4,7 +4,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode

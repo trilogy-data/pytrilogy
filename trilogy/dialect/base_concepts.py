@@ -6,17 +6,14 @@ from typing import Any
 from trilogy.constants import logger
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildComparison, BuildFunction, rollup_reaggregate
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
-    BuildComparison,
     BuildConcept,
-    BuildFilterItem,
-    BuildFunction,
     BuildMultiSelectLineage,
-    BuildWindowItem,
-    rollup_reaggregate,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildFilterItem, BuildWindowItem
 from trilogy.core.models.build_lineage import BuildRowsetItem, BuildSubselectItem
 from trilogy.core.models.core import (
     CONCRETE_TYPES,

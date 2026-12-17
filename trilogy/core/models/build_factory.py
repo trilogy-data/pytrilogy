@@ -61,27 +61,22 @@ from trilogy.core.models.author import (
     WindowItem,
 )
 from trilogy.core.models.build import (
-    BuildAggregateWrapper,
     BuildBetween,
-    BuildCaseElse,
-    BuildCaseSimpleWhen,
-    BuildCaseWhen,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildExpr,
-    BuildFilterItem,
     BuildFunction,
-    BuildGrain,
     BuildHavingClause,
-    BuildMultiSelectLineage,
-    BuildNavigationWindowItem,
-    BuildNumberingWindowItem,
-    BuildOrderItem,
     BuildParenthetical,
     BuildSubselectComparison,
     BuildWhereClause,
     generate_concept_name,
+)
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildGrain,
+    BuildMultiSelectLineage,
 )
 from trilogy.core.models.build_constants import (
     FOLDED_SCALARS,
@@ -92,6 +87,15 @@ from trilogy.core.models.build_constants import (
     requires_concept_nesting,
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment
+from trilogy.core.models.build_items import (
+    BuildCaseElse,
+    BuildCaseSimpleWhen,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildNavigationWindowItem,
+    BuildNumberingWindowItem,
+    BuildOrderItem,
+)
 from trilogy.core.models.build_lineage import (
     BuildAlignClause,
     BuildAlignItem,

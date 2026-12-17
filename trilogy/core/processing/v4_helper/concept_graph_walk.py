@@ -11,16 +11,12 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildConceptArgs,
-    BuildFilterItem,
-    BuildFunction,
-    rollup_reaggregate,
-)
+from trilogy.core.models.build import BuildFunction, rollup_reaggregate
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_rowsets import counted_key, handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,

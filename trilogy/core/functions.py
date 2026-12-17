@@ -44,12 +44,8 @@ from trilogy.core.models.author import (
     UndefinedConcept,
     WhereClause,
 )
-from trilogy.core.models.build import (
-    BuildBetween,
-    BuildComparison,
-    BuildConcept,
-    BuildFunction,
-)
+from trilogy.core.models.build import BuildBetween, BuildComparison, BuildFunction
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     ArrayType,

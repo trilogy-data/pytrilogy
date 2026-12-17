@@ -2,12 +2,9 @@ from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import Derivation, FunctionType, Granularity
 from trilogy.core.graph_models import concept_to_node
-from trilogy.core.models.build import (
-    BuildConcept,
-    BuildFilterItem,
-    BuildFunction,
-    BuildGrain,
-)
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.processing.constants import ROOT_DERIVATIONS
 
 

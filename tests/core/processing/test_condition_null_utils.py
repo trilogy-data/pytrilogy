@@ -7,12 +7,11 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BuildComparison,
-    BuildConcept,
     BuildConditional,
     BuildFunction,
-    BuildGrain,
     BuildParenthetical,
 )
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
 from trilogy.core.processing.condition_absence import zero_rejections
 from trilogy.core.processing.condition_atoms import (

@@ -6,7 +6,8 @@ column-positionally rather than joined on an alignment key. Intercepted in
 """
 
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_lineage import BuildUnionSelectLineage
 from trilogy.core.processing.nodes import SelectNode, StrategyNode, UnionNode

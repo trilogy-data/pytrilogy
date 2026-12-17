@@ -27,7 +27,9 @@ from dataclasses import dataclass, replace
 from typing import cast
 
 from trilogy.core.enums import JoinType, SetOperator, SourceType
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildConceptArgs
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.execute import CTE, CTEJoin, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource

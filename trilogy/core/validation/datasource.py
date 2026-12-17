@@ -32,13 +32,12 @@ from trilogy.core.exceptions import (
 from trilogy.core.models.build import (
     BuildBetween,
     BuildComparison,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
     BuildFunction,
-    BuildGrain,
     BuildParenthetical,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import (

@@ -16,11 +16,10 @@ from trilogy.core.casts import (
 )
 from trilogy.core.constants import UNNEST_NAME
 from trilogy.core.enums import FunctionType, JoinType, Modifier, UnnestMode
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr, BuildFunction
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildParamaterizedConceptReference,
 )
 from trilogy.core.models.build_datasource import BuildDatasource

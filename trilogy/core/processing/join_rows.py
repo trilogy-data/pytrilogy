@@ -22,7 +22,8 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.graph_models import address_node, datasource_node, node_address
-from trilogy.core.models.build import BoolExpr, BuildComparison, BuildConcept
+from trilogy.core.models.build import BoolExpr, BuildComparison
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import (
     BuildEnvironment,

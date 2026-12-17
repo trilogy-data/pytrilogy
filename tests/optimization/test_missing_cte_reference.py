@@ -25,7 +25,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import SourceType
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.optimization import filter_irrelevant_ctes, reorder_ctes

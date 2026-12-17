@@ -6,12 +6,10 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildComparison, BuildConditional, BuildFunction
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
-    BuildComparison,
     BuildConcept,
-    BuildConditional,
-    BuildFunction,
     BuildGrain,
 )
 from trilogy.core.models.build_datasource import BuildColumnAssignment, BuildDatasource

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import is_concept_node, node_address
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.join_key_groups import without_transits

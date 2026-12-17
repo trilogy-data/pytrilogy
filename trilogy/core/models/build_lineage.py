@@ -16,9 +16,9 @@ from trilogy.core.models.author import (
     SelectLineage,
     WhereClause,
 )
-from trilogy.core.models.build import (
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
-    BuildConceptArgs,
     BuildGrain,
     BuildMultiSelectLineage,
     LooseBuildConceptList,
@@ -26,13 +26,9 @@ from trilogy.core.models.build import (
 from trilogy.core.models.core import ArrayType, DataTyped
 
 if TYPE_CHECKING:
-    from trilogy.core.models.build import (
-        BuildConcept,
-        BuildExpr,
-        BuildHavingClause,
-        BuildOrderItem,
-        BuildWhereClause,
-    )
+    from trilogy.core.models.build import BuildExpr, BuildHavingClause, BuildWhereClause
+    from trilogy.core.models.build_concept import BuildConcept
+    from trilogy.core.models.build_items import BuildOrderItem
 
 
 @dataclass(slots=True)

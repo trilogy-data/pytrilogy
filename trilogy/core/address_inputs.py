@@ -24,12 +24,14 @@ from trilogy.core.models.build import (
     BoolExpr,
     BuildBetween,
     BuildComparison,
-    BuildConcept,
     BuildConditional,
-    BuildGrain,
-    BuildParamaterizedConceptReference,
     BuildParenthetical,
     BuildSubselectComparison,
+)
+from trilogy.core.models.build_concept import (
+    BuildConcept,
+    BuildGrain,
+    BuildParamaterizedConceptReference,
 )
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.datasource import Address, AddressArgument

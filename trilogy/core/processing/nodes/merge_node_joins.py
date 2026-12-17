@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildGrain
+from trilogy.core.models.build import BoolExpr
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.build_lineage import BuildOrderBy

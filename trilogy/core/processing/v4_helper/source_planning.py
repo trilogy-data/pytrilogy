@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.graph_models import datasource_to_node
-from trilogy.core.models.build import BuildConcept, BuildGrain, BuildWhereClause
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_implication import condition_implies

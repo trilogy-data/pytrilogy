@@ -1,12 +1,9 @@
 from dataclasses import replace
 
 from trilogy.core.enums import FunctionType, JoinType
-from trilogy.core.models.build import (
-    BuildAggregateWrapper,
-    BuildConcept,
-    BuildFilterItem,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildWhereClause
+from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule

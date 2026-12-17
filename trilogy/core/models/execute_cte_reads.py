@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 
 from trilogy.core.enums import FunctionType, JoinType
 from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.build import (
+from trilogy.core.models.build import BuildFunction
+from trilogy.core.models.build_concept import (
     BuildAggregateWrapper,
     BuildConcept,
-    BuildFunction,
     BuildMultiSelectLineage,
 )
 from trilogy.core.models.build_lineage import BuildRowsetItem

@@ -3,7 +3,7 @@ from trilogy.core.enums import (
     JoinType,
     Modifier,
 )
-from trilogy.core.models.build import BuildGrain
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.execute_datasource import QueryDatasource
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair

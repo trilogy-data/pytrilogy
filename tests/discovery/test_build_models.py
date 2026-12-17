@@ -1,5 +1,5 @@
 from trilogy.core.enums import Purpose
-from trilogy.core.models.build import (
+from trilogy.core.models.build_concept import (
     BuildConcept,
     BuildGrain,
     CanonicalBuildConceptList,

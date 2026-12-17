@@ -16,7 +16,11 @@ from trilogy.core.models.author import (
     FunctionCallWrapper,
     SelectLineage,
 )
-from trilogy.core.models.build import BuildAggregateWrapper, BuildConcept, BuildGrain
+from trilogy.core.models.build_concept import (
+    BuildAggregateWrapper,
+    BuildConcept,
+    BuildGrain,
+)
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.build_lineage import (
     BuildGroupingSets,

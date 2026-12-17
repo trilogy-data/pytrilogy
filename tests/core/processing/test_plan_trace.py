@@ -8,7 +8,8 @@ import pytest
 
 from trilogy import Environment
 from trilogy.core.enums import ComparisonOperator
-from trilogy.core.models.build import BuildComparison, BuildGrain
+from trilogy.core.models.build import BuildComparison
+from trilogy.core.models.build_concept import BuildGrain
 from trilogy.core.models.build_environment import SpanScope
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource

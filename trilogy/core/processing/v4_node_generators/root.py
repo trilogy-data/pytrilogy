@@ -6,7 +6,8 @@ from typing import NamedTuple, cast
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build import BoolExpr, BuildConcept, BuildWhereClause
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_utility import (

@@ -1,12 +1,7 @@
 from trilogy.constants import DEFAULT_NAMESPACE, RECURSIVE_GATING_CONCEPT
 from trilogy.core.enums import ComparisonOperator, Derivation, Purpose
-from trilogy.core.models.build import (
-    BuildComparison,
-    BuildConcept,
-    BuildFunction,
-    BuildGrain,
-    BuildWhereClause,
-)
+from trilogy.core.models.build import BuildComparison, BuildFunction, BuildWhereClause
+from trilogy.core.models.build_concept import BuildConcept, BuildGrain
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.condition_utility import merge_conditions_and_dedup

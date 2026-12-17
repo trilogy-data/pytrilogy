@@ -10,11 +10,10 @@ from trilogy.core.graph_models import (
     is_concept_node,
     node_address,
 )
-from trilogy.core.models.build import (
-    BoolExpr,
+from trilogy.core.models.build import BoolExpr, BuildWhereClause
+from trilogy.core.models.build_concept import (
     BuildConcept,
     BuildGrain,
-    BuildWhereClause,
     CanonicalBuildConceptList,
 )
 from trilogy.core.models.build_datasource import BuildDatasource, BuildUnionDatasource

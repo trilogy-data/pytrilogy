@@ -9,14 +9,14 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.build import (
     BoolExpr,
-    BuildConcept,
-    BuildConceptArgs,
     BuildConditional,
-    BuildFilterItem,
     BuildFunction,
     BuildParenthetical,
 )
+from trilogy.core.models.build_args import BuildConceptArgs
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.build_datasource import BuildDatasource
+from trilogy.core.models.build_items import BuildFilterItem
 from trilogy.core.models.build_lineage import BuildRollupSelectLineage, BuildRowsetItem
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_datasource import QueryDatasource

@@ -39,7 +39,7 @@ an enrichment built over full joins is nullable there.
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType, SourceType
-from trilogy.core.models.build import BuildConcept
+from trilogy.core.models.build_concept import BuildConcept
 from trilogy.core.models.execute import CTE, UnionCTE
 from trilogy.core.models.execute_joins import Join
 from trilogy.core.models.execute_pairs import ConceptPair
