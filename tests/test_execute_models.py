@@ -10,6 +10,7 @@ from trilogy.core.models.build.conditions import BuildSubselectComparison
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
+from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join, _fold_rejoined_base
 from trilogy.core.models.execute.pairs import ConceptPair
@@ -460,6 +461,30 @@ def test_union_dependency_helpers_keep_branches_separate_from_parents():
     union.replace_dependency(branch, replacement)
     assert union.parent_ctes == [parent]
     assert union.internal_ctes == [replacement]
+
+
+def test_union_cte_alias_and_concept_lookup():
+    key = _key_concept("k")
+    other = _key_concept("o")
+    parent = _datasource_cte("parent_ds", key)
+    branch = _query_cte("branch", key, [parent])
+    union = UnionCTE(
+        name="unioned",
+        source=branch.source,
+        parent_ctes=[parent],
+        internal_ctes=[branch],
+        output_columns=[key],
+        grain=BuildGrain(),
+    )
+
+    assert union.get_alias(key) == key.safe_address
+    assert union.get_alias(key, source="parent_ds") == key.safe_address
+    assert union.get_alias(key, source="elsewhere") == INVALID_ALIAS_PREFIX
+    assert union.get_alias(other) == INVALID_ALIAS_PREFIX
+    assert union.get_concept(key.address) is key
+    assert union.get_concept(other.address) is None
+    union.internal_ctes = []
+    assert union.get_concept(key.address) is key
 
 
 def test_query_datasource_raises_on_missing_source_map():
