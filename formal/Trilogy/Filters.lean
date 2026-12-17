@@ -71,6 +71,15 @@ a key regrafted beside a paired one keeps it (`regraft_keeps_paired_key`,
 open);
 and a chain of partials grouped by a reader of its head has no build order
 (`partial_chain_reads_itself`).
+
+FINAL re-applies a gate on the rows a contributor brings it, and a value the
+contributor already holds is paired on nothing
+(`stored_gate_value_needs_no_pairing`). A window numbers the rows the gate
+kept, a gate reading a set included
+(`window_numbers_rows_a_set_gate_rejects`). The grain a filter claims is no
+column of its rows (`claimed_key_is_no_column`), and keys held one each by
+two siblings are paired only by the row stream beside them
+(`split_keys_pair_on_the_row_stream`).
 -/
 
 namespace Trilogy.Filters
@@ -1686,6 +1695,80 @@ theorem filter_over_group_sum_is_per_group :
     let v0 (s : Nat) : Option Nat := filt (fun _ => sumOf s != 2) (fun _ => s) ()
     ((parts.filter (·.1 == 0)).map fun _ => v0 0).eraseDups = [some 0] ∧
       v0 2 = none := by
+  decide
+
+/-- `select tree_id, count(tree_id) by * as v0 where city in (city ? species =
+'Ulmus') or sum(height) by city, species - max(height) by * = 2`: only A holds
+an Ulmus and no pair sums to 9, so A's four trees show, each counting 4. The
+count's rows were gated, but FINAL read `tree_id` off a scan beside it and
+re-applies a gate reading a set only where it can pair the gate's aggregates.
+On a summary the `(city, species)` sum is a column of that very scan, and
+asking for `species` to pair it on left the scan ungated: six rows
+(`stored_gate_value_needs_no_pairing`, 683500). Trees are `(city, species,
+height)`: A 0, B 1; Acer 0, Quercus 1, Ulmus 2, Tilia 3; 0 for no height. -/
+theorem stored_gate_value_needs_no_pairing :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let stored (t : Nat × Nat × Nat) :=
+      ((trees.filter fun u => u.1 == t.1 && u.2.1 == t.2.1).map (·.2.2)).sum
+    let top := (trees.map (·.2.2)).foldl max 0
+    let inSet (c : Nat) := trees.any fun u => u.1 == c && u.2.1 == 2
+    let kept := trees.filter fun t => inSet t.1 || stored t == top + 2
+    kept.length = 4 ∧ trees.length = 6 ∧ kept.all (·.1 == 0) := by
+  decide
+
+/-- `select tree_id, city ? min(height) by city != 9 as v0, row_number() over
+(partition by v0 order by tree_id desc) as v1 where min(height) by city,
+species < 5 or species in (species ? tree_form is null)`: the WHERE keeps a1,
+a2, a4 and b2, so a1 is A's third tree from the top. A set is no input filter
+of a window, so the gate was hosted on the aggregate `v0` reads and the window
+numbered every row of the scan: a1 came fourth, behind a3
+(`window_numbers_rows_a_set_gate_rejects`, 513155; 96629). The gate is now
+hosted on the scan the window reads. Trees are `(id, city, species, height)`,
+coded as above. -/
+theorem window_numbers_rows_a_set_gate_rejects :
+    let trees : List (Nat × Nat × Nat × Nat) :=
+      [(1, 0, 0, 3), (2, 0, 0, 0), (3, 0, 1, 5), (4, 0, 2, 0), (5, 1, 0, 7),
+        (6, 1, 3, 2)]
+    let least (t : Nat × Nat × Nat × Nat) :=
+      (((trees.filter fun u => u.2.1 == t.2.1 && u.2.2.1 == t.2.2.1).map
+        (·.2.2.2)).filter (· != 0)).foldl min 100
+    let kept := trees.filter fun t => least t < 5 || t.2.2.1 == 2
+    let number (rows : List (Nat × Nat × Nat × Nat)) (t : Nat × Nat × Nat × Nat) :=
+      (rows.filter fun u => u.2.1 == t.2.1 && u.1 ≥ t.1).length
+    kept.map (·.1) = [1, 2, 4, 6] ∧ number kept (1, 0, 0, 3) = 3 ∧
+      number trees (1, 0, 0, 3) = 4 := by
+  decide
+
+/-- `select city, species, tree_form, (max(height) by tree_form) ? min(height)
+by species > 0 as v0, row_number() over (partition by species order by city
+desc) as v2`: the filter is built off its two aggregates, so its rows are the
+four species and hold no `city`, though the grain it claims is the select's.
+Taking the claim for a column, the window's row parent was projected without
+`city` and the window had no row to number (`claimed_key_is_no_column`, the
+raise in 689177's reduction). A filter supplies a source column only when its
+node holds it. Rows are `(city, species)`. -/
+theorem claimed_key_is_no_column :
+    let rows : List (Nat × Nat) := [(0, 0), (0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let filterRows := (rows.map (·.2)).eraseDups
+    let windowRows := rows.eraseDups
+    filterRows.length = 4 ∧ windowRows.length = 5 := by
+  decide
+
+/-- The same select with `(sum(height) by city) ? city = 'A' as v1` beside
+`v0`: one filter holds `species`, the other `city`, and only the trees hold
+the pairs. Each key being some sibling's, the row parent kept neither, and
+sharing `tree_form` with one filter was taken for a pairing with both: the
+two met on nothing, Tilia showed in A and Quercus in B, eight rows for five
+(`split_keys_pair_on_the_row_stream`, 689177). The row parent now keeps its
+bridge to each sibling it shares no key with. Rows are `(city, species)`. -/
+theorem split_keys_pair_on_the_row_stream :
+    let rows : List (Nat × Nat) := [(0, 0), (0, 0), (0, 1), (0, 2), (1, 0), (1, 3)]
+    let species := (rows.map (·.2)).eraseDups
+    let cities := (rows.map (·.1)).eraseDups
+    let crossed := cities.flatMap fun c => species.map fun s => (c, s)
+    crossed.length = 8 ∧ rows.eraseDups.length = 5 ∧ (0, 3) ∈ crossed ∧
+      (0, 3) ∉ rows := by
   decide
 
 end Trilogy.Filters
