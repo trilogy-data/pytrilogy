@@ -410,7 +410,7 @@ or fix their planning beyond keeping existing tests green.
 - `test_volatile_operand_drawn_once` draws `random(1000000) / 7.0 * 10.0 **
   (random(40) - 20)`, which renders `power(r / 7.0 * 10.0, e)`: `**` parses
   at `*`'s precedence, left-associative (`2 * 3 ** 2` is 36, `2 ** 3 ** 2`
-  is 64). Decide the precedence for the language before changing it.
+  is 64). Being changed separately; the draw relies on the current parse.
 - The Lean job restores `formal/.lake`, so it rebuilds only what a PR touched.
 
 ## Leads
@@ -1306,11 +1306,22 @@ question of whether the inner select alone is right: run it bare.
   - Read main's nightly `joins` records, not only the handoff: at 0dd90cb
     they held 31210, 57199 and 72242 wrong (each fixed in 0.3.588), none of
     them listed here. A records job never fails on a wrong seed.
-  - Efficiency: `joins` 20114 takes a join more than main (accepted). Main
-    computed `min(t.w0) by t.city` in a `(t.city, r.v0)` group off a false
-    rowset-window FD; it is right there only because `t.city` fixes `t.w0`
-    and `min` is idempotent. Planning that case (an idempotent aggregate of a
-    column its `by` grain fixes, in any finer group) wins the join back.
+  - **Efficiency lead, `joins` 20114** (+1 join over main, in
+    `accepted_regressions.json`). `select t.city, r.v0, t.w0, min(t.w0) as
+    p0, min(t.w0) by t.city as p1 union join r.city = t.city` over a rowset
+    `r` with a running window `v0`: main grouped `p1` with `p0` at `(t.city,
+    r.v0, t.w0)`, because the false FD `r.city -> r.v0` minimized that grain
+    to `t.city`. 0.3.588 drops the FD, so `p1` gets its own GROUP BY and a
+    join back. Main's plan is right there only because `t.city` fixes `t.w0`
+    and `min` is idempotent; `count(r.tree_form) by t.city` in its place is
+    wrong on main (`test_sweep_open_seeds_shapes.py`). The optimization: a
+    `min`/`max` (or any idempotent aggregate) whose argument its `by` grain
+    determines is that argument, so it can ride any finer group holding the
+    grain, with no GROUP BY of its own. Start at the grain minimization in
+    `v4_helper/concept_graph_grains.py` (`_aggregate_input_grain`), prove it
+    in `Rowsets.lean` beside `unordered_window_is_partition_value`, and take
+    20114 out of `accepted_regressions.json` when `oracle_sweep ab` shows it
+    at main's join count.
 
 ### 5. ClickHouse (`Padding.lean`)
 
