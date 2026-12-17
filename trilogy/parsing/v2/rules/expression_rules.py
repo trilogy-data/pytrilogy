@@ -156,7 +156,6 @@ def product_operator(
         right = values[i + 1]
         operator = {
             "*": FunctionType.MULTIPLY,
-            "**": FunctionType.POWER,
             "/": FunctionType.DIVIDE,
             "%": FunctionType.MOD,
         }.get(op)
@@ -166,6 +165,20 @@ def product_operator(
             [result, right], operator=operator
         )
     return result
+
+
+def power_operator(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> Any:
+    values = hydrated_children(node, hydrate)
+    if len(values) == 1:
+        return values[0]
+    base, _, exponent = values
+    return context.function_factory.create_function(
+        [base, exponent], operator=FunctionType.POWER
+    )
 
 
 def sum_operator(
@@ -285,6 +298,7 @@ EXPRESSION_NODE_HYDRATORS: dict[SyntaxNodeKind, NodeHydrator] = {
     SyntaxNodeKind.STRUCT_LITERAL: struct_lit,
     SyntaxNodeKind.LITERAL: literal,
     SyntaxNodeKind.PRODUCT_OPERATOR: product_operator,
+    SyntaxNodeKind.POWER_OPERATOR: power_operator,
     SyntaxNodeKind.SUM_OPERATOR: sum_operator,
     SyntaxNodeKind.COMPARISON: comparison,
     SyntaxNodeKind.BETWEEN_COMPARISON: between_comparison,
