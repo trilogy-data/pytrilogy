@@ -60,7 +60,7 @@ concept = {
     | properties_declaration
 }
 
-parameter_default      = { ^"default" ~ literal }
+parameter_default      = { ^"default" ~ _const_literal }
 parameter_declaration  = { (^"parameter" | ^"param") ~ IDENTIFIER ~ (validated_type | data_type) ~ concept_nullable_modifier? ~ parameter_default? ~ metadata? }
 concept_declaration    = { select_hide_modifier? ~ PURPOSE ~ IDENTIFIER ~ (validated_type | data_type) ~ concept_nullable_modifier? ~ metadata? }
 concept_property_declaration = { select_hide_modifier? ~ UNIQUE? ~ PROPERTY ~ (prop_ident | prop_ident_wildcard | IDENTIFIER) ~ (validated_type | data_type) ~ concept_nullable_modifier? ~ metadata? }
@@ -114,7 +114,7 @@ grain_clause       = { ^"grain" ~ "(" ~ column_list ~ ")" }
 
 address = { ^"address" ~ (F_QUOTED_ADDRESS | QUOTED_ADDRESS | ADDRESS) ~ address_arguments? }
 address_arguments = { "(" ~ address_argument ~ ("," ~ address_argument)* ~ ","? ~ ")" }
-address_argument  = { (IDENTIFIER ~ ":=")? ~ (string_lit | bool_lit | float_lit | int_lit | IDENTIFIER) }
+address_argument  = { (IDENTIFIER ~ ":=")? ~ (string_lit | bool_lit | signed_float_lit | signed_int_lit | IDENTIFIER) }
 query   = { ^"query" ~ MULTILINE_STRING }
 file_path_list = { "[" ~ (F_FILE_PATH | FILE_PATH) ~ ("," ~ (F_FILE_PATH | FILE_PATH))* ~ ","? ~ "]" }
 file_const_ref = { IDENTIFIER }
@@ -132,7 +132,7 @@ datasource_refresh_clause        = { ^"refresh" ~ FILE_PATH }
 datasource_partition_clause      = { ^"partition" ~ ^"by" ~ column_list }
 // Write options for the target's storage format, e.g. a parquet row-group size.
 datasource_storage_clause        = { ^"storage" ~ "(" ~ datasource_storage_arg ~ ("," ~ datasource_storage_arg)* ~ ","? ~ ")" }
-datasource_storage_arg           = { IDENTIFIER ~ "=" ~ (bool_lit | float_lit | int_lit | string_lit) }
+datasource_storage_arg           = { IDENTIFIER ~ "=" ~ (bool_lit | signed_float_lit | signed_int_lit | string_lit) }
 // A data-quality check on a build, evaluated against the staged write before
 // it replaces the asset; `prior(expr)` inside it reads the asset being replaced.
 datasource_assert_clause         = { ^"assert" ~ conditional }
@@ -256,7 +256,7 @@ validate_statement = {
 // successful alternative, and select_statement would consume `select natural`
 // as a one-item select list and strand the question string.
 natural_select_statement = { ^"select" ~ ^"natural" ~ string_lit }
-validate_query_option    = { IDENTIFIER ~ "=" ~ (literal | IDENTIFIER) }
+validate_query_option    = { IDENTIFIER ~ "=" ~ (_const_literal | IDENTIFIER) }
 validate_query_config    = { ^"with" ~ "(" ~ validate_query_option ~ ("," ~ validate_query_option)* ~ ","? ~ ")" }
 
 // !WITH_KW_LA: `with` opens the config, so it must not be eaten as a target name
@@ -273,7 +273,7 @@ CREATE_WITH_DATA       = @{ ^"with" ~ WHITESPACE+ ~ ^"data" }
 create_statement       = { ^"create" ~ create_modifier_clause? ~ VALIDATE_SCOPE ~ IDENTIFIER ~ CREATE_WITH_DATA? }
 
 COPY_TYPE       = @{ ^"csv" | ^"json" | ^"parquet" | ^"png" | ^"svg" | ^"html" | ^"pdf" }
-copy_option     = { IDENTIFIER ~ "=" ~ literal }
+copy_option     = { IDENTIFIER ~ "=" ~ _const_literal }
 copy_options    = { "(" ~ copy_option ~ ("," ~ copy_option)* ~ ","? ~ ")" }
 copy_statement  = { ^"copy" ~ ^"into" ~ COPY_TYPE ~ (FILE_PATH | string_lit) ~ copy_options? ~ ^"from" ~ (chart_statement | select_statement) }
 
@@ -292,7 +292,7 @@ chart_scale_setting  = { ^"set" ~ CHART_SCALE_FIELD ~ ":" ~ SCALE_TYPE }
 chart_layer_binding  = { IDENTIFIER ~ "<-" ~ expr ~ (^"as" ~ IDENTIFIER)? ~ (^"title" ~ string_lit)? }
 chart_layer_body     = { chart_layer_binding ~ ("," ~ chart_layer_binding)* ~ ","? }
 chart_layer          = { ^"layer" ~ CHART_TYPE ~ "(" ~ chart_layer_body ~ ")" ~ (^"from" ~ select_statement)? ~ order_by? ~ limit? }
-chart_place          = { ^"place" ~ CHART_PLACE_TYPE ~ ^"at" ~ literal ~ (^"as" ~ IDENTIFIER)? }
+chart_place          = { ^"place" ~ CHART_PLACE_TYPE ~ ^"at" ~ _const_literal ~ (^"as" ~ IDENTIFIER)? }
 chart_component     = { chart_layer | chart_place | chart_scale_setting | chart_bool_setting }
 chart_statement     = { ^"chart" ~ chart_component+ }
 
@@ -446,21 +446,22 @@ expr = { sum_operator ~ (_between_tail | _comparison_tail)? }
 _comparison_tail = _{ COMPARISON_OPERATOR ~ sum_operator }
 _between_tail    = _{ ^"between" ~ sum_operator ~ ^"and" ~ sum_operator }
 
-// ?sum_chain: UNARY_MINUS? product_chain (PLUS_OR_MINUS product_chain)*
-// A leading UNARY_MINUS is prefix negation on the first product_chain
-// (`-sum(x)`, `-col`, `-(a+b)`); it binds only the first operand so
-// `-a + b` is `(-a) + b`. UNARY_MINUS's negative lookahead excludes a `-`
-// glued to a number, so a negative literal (`-1`) stays a single literal.
-sum_operator = { UNARY_MINUS? ~ product_operator ~ (PLUS_OR_MINUS ~ product_operator)* }
-// `-` not glued to a number (`-sum`, `- 1`, `-(x)`) and not the `->` arrow.
-UNARY_MINUS = @{ "-" ~ !(ASCII_DIGIT | "." | ">") }
+// ?sum_chain: product_chain (PLUS_OR_MINUS product_chain)*
+sum_operator = { product_operator ~ (PLUS_OR_MINUS ~ product_operator)* }
+// `-` is never part of a number: `-2` is negation, which binds looser than
+// `**` on its left (`-2 ** 2` is -4) and nests on its right (`2 ** -x`).
+// Not the `->` arrow.
+UNARY_MINUS = @{ "-" ~ !">" }
 
-// ?product_chain: power_chain (MULTIPLY_DIVIDE_PERCENT power_chain)*
+// ?product_chain: unary_chain (MULTIPLY_DIVIDE_PERCENT unary_chain)*
 product_operator = { power_operator ~ (MULTIPLY_DIVIDE_PERCENT ~ power_operator)* }
-// ?power_chain: atom (POWER_OPERATOR power_chain)?
-// `**` binds tighter than `*` and groups right to left. The adapter unwraps a
-// power_operator with no `**`, as lark's `?` does.
-power_operator = { access_chain ~ (POWER_OPERATOR ~ power_operator)? }
+// ?unary_chain: UNARY_MINUS unary_chain -> unary_operator | power_chain
+// ?power_chain: atom (POWER_OPERATOR unary_chain)?
+// One rule, so negation costs no nesting depth. The adapter rebuilds lark's
+// tree: each leading `-` a unary_operator around the rest, and the rest a
+// power_operator only with a `**`. `**` binds tighter than the `-` on its
+// left and groups right to left.
+power_operator = { UNARY_MINUS* ~ access_chain ~ (POWER_OPERATOR ~ power_operator)? }
 
 // Access expressions and the `?` filter are post-atom wrappings. Parsed as a
 // single chain so an atom is parsed exactly once per position: an alternation
@@ -486,7 +487,7 @@ access_chain = {
 _unfilterable_atom = _{ filter_item | scalar_subquery | attr_access_paren }
 _access_tail = _{ dot_tail | bracket_tail | dcolon_tail }
 dot_tail      = { "." ~ (string_lit | ATTR_NAME) }
-bracket_tail  = { "[" ~ (int_lit | string_lit) ~ "]" }
+bracket_tail  = { "[" ~ (signed_int_lit | string_lit) ~ "]" }
 // Allow a bare IDENTIFIER so users can cast straight to a registered trait
 // (e.g. `x::percent` rather than `x::float::percent`). data_type is tried
 // first so `float::percent` keeps the composed-trait shape.
@@ -724,7 +725,7 @@ window_item_legacy = {
 // are equal-status grain keys. Empty args inherit the surrounding SELECT grain.
 window_item_sql_numbering  = { WINDOW_TYPE_SQL_NUMBERING ~ (expr ~ ("," ~ expr)*)? ~ ")" ~ window_sql_over? }
 // SQL-like navigation: lag(field) or lag(field, 2) over (...).
-window_item_sql_navigation = { WINDOW_TYPE_SQL_NAVIGATION ~ expr ~ ("," ~ int_lit)? ~ ")" ~ window_sql_over? }
+window_item_sql_navigation = { WINDOW_TYPE_SQL_NAVIGATION ~ expr ~ ("," ~ signed_int_lit)? ~ ")" ~ window_sql_over? }
 // SQL-like aggregate-as-window (sum(x) over (partition by y order by z)) is
 // the `window_sql_over` tail of `aggregate_functions`; see there.
 window_item                = { window_item_sql_numbering | window_item_sql_navigation | window_item_legacy }
@@ -807,7 +808,7 @@ fltrim   = { ^"ltrim" ~ "(" ~ expr ~ ")" }
 frtrim   = { ^"rtrim" ~ "(" ~ expr ~ ")" }
 freplace = { ^"replace" ~ "(" ~ expr ~ "," ~ expr ~ "," ~ expr ~ ")" }
 fsubstring = { ^"substring" ~ "(" ~ expr ~ "," ~ expr ~ "," ~ expr ~ ")" }
-fregexp_extract  = { ^"regexp_extract" ~ "(" ~ expr ~ "," ~ expr ~ ("," ~ int_lit)? ~ ")" }
+fregexp_extract  = { ^"regexp_extract" ~ "(" ~ expr ~ "," ~ expr ~ ("," ~ signed_int_lit)? ~ ")" }
 fregexp_contains = { ^"regexp_contains" ~ "(" ~ expr ~ "," ~ expr ~ ")" }
 fregexp_replace  = { ^"regexp_replace" ~ "(" ~ expr ~ "," ~ expr ~ "," ~ expr ~ ")" }
 HASH_TYPE = @{ ^"md5" | ^"sha1" | ^"sha256" | ^"sha512" }
@@ -823,7 +824,7 @@ fadd   = { ^"add" ~ "(" ~ expr ~ "," ~ expr ~ ")" }
 fsub   = { ^"subtract" ~ "(" ~ expr ~ "," ~ expr ~ ")" }
 fmul   = { ^"multiply" ~ "(" ~ expr ~ "," ~ expr ~ ")" }
 fdiv   = { ^"divide" ~ "(" ~ expr ~ "," ~ expr ~ ")" }
-fmod   = { ^"mod" ~ "(" ~ expr ~ "," ~ (int_lit | concept_lit) ~ ")" }
+fmod   = { ^"mod" ~ "(" ~ expr ~ "," ~ (signed_int_lit | concept_lit) ~ ")" }
 flog   = { ^"log" ~ "(" ~ expr ~ ("," ~ expr)? ~ ")" }
 fround = { ^"round" ~ "(" ~ expr ~ ("," ~ expr)? ~ ")" }
 ffloor = { ^"floor" ~ "(" ~ expr ~ ")" }
@@ -912,10 +913,18 @@ concept_lit = { IDENTIFIER }
 
 // int_lit / float_lit emit one nested token child so the v2 hydrator can
 // `int(str(child))` / `float(str(child))`. Atomic inner token carries the span.
-INT_LITERAL_PART   = @{ "-"? ~ ASCII_DIGIT+ }
-FLOAT_LITERAL_PART = @{ "-"? ~ ASCII_DIGIT* ~ "." ~ ASCII_DIGIT+ }
+INT_LITERAL_PART   = @{ ASCII_DIGIT+ }
+FLOAT_LITERAL_PART = @{ ASCII_DIGIT* ~ "." ~ ASCII_DIGIT+ }
 int_lit   = ${ INT_LITERAL_PART ~ !("." ~ ASCII_DIGIT) ~ !(ASCII_ALPHA | "_") }
 float_lit = ${ FLOAT_LITERAL_PART ~ !(ASCII_ALPHA | "_") }
+
+// A signed number where a value is fixed rather than computed (an index, a
+// range bound, a map key); in an expression the sign is negation. The adapter
+// names neg_literal `literal`, as lark's alias does.
+signed_int_lit   = { UNARY_MINUS? ~ int_lit }
+signed_float_lit = { UNARY_MINUS? ~ float_lit }
+neg_literal      = { UNARY_MINUS ~ (float_lit | int_lit) }
+_const_literal   = _{ literal | neg_literal }
 
 // Keyword word-boundary: "null", "true", "false" must not prefix-match identifiers.
 // Compound atomic `${}` captures inner named rules as pairs — the hydrator for
@@ -925,8 +934,10 @@ bool_lit = ${ BOOL_KW ~ !(ASCII_ALPHANUMERIC | "_") }
 null_lit = ${ ^"null" ~ !(ASCII_ALPHANUMERIC | "_") }
 
 array_lit = { "[" ~ (expr ~ ("," ~ expr)* ~ ","?)? ~ "]" }
-tuple_lit = { "(" ~ (literal ~ ",")+ ~ literal? ~ ","? ~ ")" }
-map_lit   = { "{" ~ literal ~ ":" ~ literal ~ ("," ~ literal ~ ":" ~ literal)* ~ ","? ~ "}" }
+// The first element is a plain literal: a leading `-` is an expression, so
+// `(-1, 2)` is an expr_tuple whose negation folds to the same constants.
+tuple_lit = { "(" ~ literal ~ "," ~ (_const_literal ~ ",")* ~ _const_literal? ~ ","? ~ ")" }
+map_lit   = { "{" ~ _const_literal ~ ":" ~ _const_literal ~ ("," ~ _const_literal ~ ":" ~ _const_literal)* ~ ","? ~ "}" }
 
 struct_lit = { ^"struct" ~ "(" ~ expr ~ "->" ~ IDENTIFIER ~ ("," ~ expr ~ "->" ~ IDENTIFIER)* ~ ","? ~ ")" }
 
@@ -1014,13 +1025,13 @@ map_type     = { ^"map" ~ "<" ~ (data_type | IDENTIFIER) ~ "," ~ (data_type | ID
 struct_component = { IDENTIFIER ~ ":" ~ (validated_type | data_type) ~ concept_nullable_modifier? ~ metadata? }
 struct_type  = { ^"struct" ~ "<" ~ (struct_component | IDENTIFIER) ~ ("," ~ (struct_component | IDENTIFIER))* ~ ","? ~ ">" }
 list_type    = { (^"list" | ^"array") ~ "<" ~ (data_type | IDENTIFIER) ~ ">" }
-enum_type    = { ^"enum" ~ "<" ~ data_type ~ ">" ~ "[" ~ (string_lit | int_lit) ~ ("," ~ (string_lit | int_lit))* ~ ","? ~ "]" }
+enum_type    = { ^"enum" ~ "<" ~ data_type ~ ">" ~ "[" ~ (string_lit | signed_int_lit) ~ ("," ~ (string_lit | signed_int_lit))* ~ ","? ~ "]" }
 
 // Declaration-only validator suffix: int[0..100], float[0..,..1.5], string['[A-Z]+'],
 // date['2020-01-01'..'2024-12-31']. Ranges are inclusive; comma = OR.
 // Ordered before data_type at declaration sites so the bracket binds to the type.
 RANGE_SEP  = @{ ".." }
-range_spec = { ((int_lit | float_lit | string_lit)? ~ RANGE_SEP ~ (int_lit | float_lit | string_lit)?) | (int_lit | float_lit | string_lit) }
+range_spec = { ((signed_float_lit | signed_int_lit | string_lit)? ~ RANGE_SEP ~ (signed_float_lit | signed_int_lit | string_lit)?) | (signed_float_lit | signed_int_lit | string_lit) }
 VALIDATED_TYPE_BASE = @{
       ^"string" | ^"numeric" | ^"decimal" | ^"number" | ^"int" | ^"bigint"
     | ^"datetime" | ^"timestamp" | ^"date" | ^"double" | ^"float"

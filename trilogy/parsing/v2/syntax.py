@@ -33,6 +33,8 @@ class SyntaxNodeKind(str, Enum):
     METADATA = "metadata"
     INT_LITERAL = "int_literal"
     FLOAT_LITERAL = "float_literal"
+    SIGNED_INT_LITERAL = "signed_int_literal"
+    SIGNED_FLOAT_LITERAL = "signed_float_literal"
     BOOL_LITERAL = "bool_literal"
     NULL_LITERAL = "null_literal"
     STRING_LITERAL = "string_literal"
@@ -42,6 +44,7 @@ class SyntaxNodeKind(str, Enum):
     LITERAL = "literal"
     PRODUCT_OPERATOR = "product_operator"
     POWER_OPERATOR = "power_operator"
+    UNARY_OPERATOR = "unary_operator"
     SUM_OPERATOR = "sum_operator"
     COMPARISON = "comparison"
     BETWEEN_COMPARISON = "between_comparison"
@@ -407,6 +410,8 @@ LARK_NODE_KIND: dict[str, SyntaxNodeKind] = {
     "metadata": SyntaxNodeKind.METADATA,
     "int_lit": SyntaxNodeKind.INT_LITERAL,
     "float_lit": SyntaxNodeKind.FLOAT_LITERAL,
+    "signed_int_lit": SyntaxNodeKind.SIGNED_INT_LITERAL,
+    "signed_float_lit": SyntaxNodeKind.SIGNED_FLOAT_LITERAL,
     "bool_lit": SyntaxNodeKind.BOOL_LITERAL,
     "null_lit": SyntaxNodeKind.NULL_LITERAL,
     "string_lit": SyntaxNodeKind.STRING_LITERAL,
@@ -416,6 +421,7 @@ LARK_NODE_KIND: dict[str, SyntaxNodeKind] = {
     "literal": SyntaxNodeKind.LITERAL,
     "product_operator": SyntaxNodeKind.PRODUCT_OPERATOR,
     "power_operator": SyntaxNodeKind.POWER_OPERATOR,
+    "unary_operator": SyntaxNodeKind.UNARY_OPERATOR,
     "sum_operator": SyntaxNodeKind.SUM_OPERATOR,
     "comparison": SyntaxNodeKind.COMPARISON,
     "between_comparison": SyntaxNodeKind.BETWEEN_COMPARISON,

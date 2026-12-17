@@ -223,6 +223,53 @@ _INFIX_OPERATORS = {
     FunctionType.CONCAT_STRICT,
 }
 
+_INFIX_SYMBOLS = {
+    FunctionType.ADD: "+",
+    FunctionType.SUBTRACT: "-",
+    FunctionType.CONCAT_STRICT: "||",
+    FunctionType.MULTIPLY: "*",
+    FunctionType.DIVIDE: "/",
+    FunctionType.MOD: "%",
+    FunctionType.POWER: "**",
+}
+
+_INFIX_PRECEDENCE = {
+    FunctionType.ADD: 1,
+    FunctionType.SUBTRACT: 1,
+    FunctionType.CONCAT_STRICT: 1,
+    FunctionType.MULTIPLY: 2,
+    FunctionType.DIVIDE: 2,
+    FunctionType.MOD: 2,
+    FunctionType.POWER: 3,
+}
+
+_ASSOCIATIVE_OPERATORS = {
+    FunctionType.ADD,
+    FunctionType.MULTIPLY,
+    FunctionType.CONCAT_STRICT,
+}
+
+
+def _needs_infix_parens(parent: FunctionType, operand: Any, position: int) -> bool:
+    """Whether `operand`, at `position` of an infix `parent`, would read back
+    as a different tree without parentheses."""
+    if isinstance(operand, (int, float)) and not isinstance(operand, bool):
+        # `-2 ** 2` is `-(2 ** 2)`
+        return operand < 0 and parent == FunctionType.POWER and position == 0
+    if not isinstance(operand, Function) or operand.operator not in _INFIX_PRECEDENCE:
+        return False
+    outer = _INFIX_PRECEDENCE[parent]
+    inner = _INFIX_PRECEDENCE[operand.operator]
+    if inner != outer:
+        return inner < outer
+    if parent == FunctionType.POWER:
+        # right-associative: only a left operand needs grouping
+        return position == 0
+    return position > 0 and not (
+        operand.operator == parent and parent in _ASSOCIATIVE_OPERATORS
+    )
+
+
 # rendered as something other than a call: not an atom on the left of `?`
 _NON_ATOM_OPERATORS = _INFIX_OPERATORS | {
     FunctionType.CAST,
@@ -1961,23 +2008,19 @@ class Renderer:
             return self.to_string(replace(arg, arguments=written, defaulted=0))
         args = [self.to_string(c) for c in arg.arguments]
 
-        if arg.operator == FunctionType.SUBTRACT:
-            return " - ".join(args)
-        if arg.operator == FunctionType.ADD:
-            return " + ".join(args)
-        if arg.operator == FunctionType.MULTIPLY:
-            return " * ".join(args)
-        if arg.operator == FunctionType.DIVIDE:
-            return " / ".join(args)
-        if arg.operator == FunctionType.MOD:
-            return f"{args[0]} % {args[1]}"
+        symbol = _INFIX_SYMBOLS.get(arg.operator)
+        if symbol is not None:
+            return f" {symbol} ".join(
+                (
+                    f"({rendered})"
+                    if _needs_infix_parens(arg.operator, raw, i)
+                    else rendered
+                )
+                for i, (raw, rendered) in enumerate(zip(arg.arguments, args))
+            )
         if arg.operator == FunctionType.IS_NULL:
             # only `not x` of a non-boolean makes one
             return self._render_negation(arg.arguments[0])
-        if arg.operator == FunctionType.POWER:
-            return " ** ".join(args)
-        if arg.operator == FunctionType.CONCAT_STRICT:
-            return " || ".join(args)
         if arg.operator == FunctionType.PARENTHETICAL:
             return f"({args[0]})"
         if arg.operator == FunctionType.ROW_TUPLE:

@@ -32,7 +32,7 @@
     LINE_SEPARATOR.1: /[ \t\r\f\v]*\n+/
     
     // property display_name string
-    parameter_default: "default"i literal
+    parameter_default: "default"i _const_literal
     parameter_declaration: ("parameter"i | "param"i) IDENTIFIER (data_type | validated_type) concept_nullable_modifier? parameter_default? metadata?
     concept_declaration: select_hide_modifier? PURPOSE IDENTIFIER (data_type | validated_type) concept_nullable_modifier? metadata?
     //customer_id.property first_name STRING;
@@ -87,7 +87,7 @@
 
     // Write options for the target's storage format, e.g. a parquet row-group size.
     datasource_storage_clause: "storage"i "(" datasource_storage_arg ("," datasource_storage_arg)* ","? ")"
-    datasource_storage_arg: IDENTIFIER "=" (bool_lit | float_lit | int_lit | string_lit)
+    datasource_storage_arg: IDENTIFIER "=" (bool_lit | signed_float_lit | signed_int_lit | string_lit)
 
     // A data-quality check on a build of this datasource, evaluated against
     // the staged write before it replaces the asset. `prior(expr)` inside it
@@ -127,7 +127,7 @@
     
     address: "address" (F_QUOTED_ADDRESS | QUOTED_ADDRESS | ADDRESS) address_arguments?
     address_arguments: "(" address_argument ("," address_argument)* ","? ")"
-    address_argument: (IDENTIFIER ":=")? (string_lit | float_lit | int_lit | bool_lit | IDENTIFIER)
+    address_argument: (IDENTIFIER ":=")? (string_lit | signed_float_lit | signed_int_lit | bool_lit | IDENTIFIER)
 
     query: "query" MULTILINE_STRING
 
@@ -238,7 +238,7 @@
     // valid concept name in ordinary select lists.
     NATURAL_KW.2: /natural(?=\s*['"])/i
     natural_select_statement: "select"i NATURAL_KW string_lit
-    validate_query_option: IDENTIFIER "=" (literal | IDENTIFIER)
+    validate_query_option: IDENTIFIER "=" (_const_literal | IDENTIFIER)
     validate_query_config: "with"i "(" validate_query_option ("," validate_query_option)* ","? ")"
 
     // mock statement
@@ -262,7 +262,7 @@
 
     COPY_TYPE: "csv"i | "json"i | "parquet"i | "png"i | "svg"i | "html"i | "pdf"i
 
-    copy_option: IDENTIFIER "=" literal
+    copy_option: IDENTIFIER "=" _const_literal
     copy_options: "(" copy_option ("," copy_option)* ","? ")"
     copy_statement: "copy"i "into"i COPY_TYPE (FILE_PATH | string_lit) copy_options? "from"i (select_statement | chart_statement)
 
@@ -280,7 +280,7 @@
     chart_layer_binding: IDENTIFIER "<-" expr ("as"i IDENTIFIER)? ("title"i string_lit)?
     chart_layer_body: chart_layer_binding ("," chart_layer_binding)* ","?
     chart_layer: "layer"i CHART_TYPE "(" chart_layer_body ")" ("from"i select_statement)? order_by? limit?
-    chart_place: "place"i CHART_PLACE_TYPE "at"i literal ("as"i IDENTIFIER)?
+    chart_place: "place"i CHART_PLACE_TYPE "at"i _const_literal ("as"i IDENTIFIER)?
 
     CHART_BOOL_FIELD: "hide_legend"i | "show_title"i
     CHART_SCALE_FIELD: "scale_x"i | "scale_y"i
@@ -356,7 +356,7 @@
     // inherit the surrounding SELECT grain during select finalization.
     window_item_sql_numbering: WINDOW_TYPE_SQL_NUMBERING (expr ("," expr)*)? ")" window_sql_over?
     // SQL-like navigation: lag(field) or lag(field, 2) over (...)
-    window_item_sql_navigation: WINDOW_TYPE_SQL_NAVIGATION expr ("," int_lit)? ")" window_sql_over?
+    window_item_sql_navigation: WINDOW_TYPE_SQL_NAVIGATION expr ("," signed_int_lit)? ")" window_sql_over?
 
     // SQL-like aggregate-as-window: sum(x) over (partition by y order by z)
     // Aggregate body is parsed via the existing aggregate_functions rule,
@@ -491,13 +491,13 @@
     tvf_statement: "select"i tvf_spread ("," tvf_spread)* _where_series_opt _having_opt _order_by_opt _limit_opt
 
     //indexing into an expression is a function
-    index_access: atom "[" int_lit "]"
+    index_access: atom "[" signed_int_lit "]"
     map_key_access: atom "[" string_lit "]"
     _ATTR_ACCESS.1 : "getattr("i
     ATTR_NAME: /[a-zA-Z_][a-zA-Z0-9_]*/
     attr_access: ( _ATTR_ACCESS atom "," string_lit ")") | (atom  "." (string_lit | ATTR_NAME))
     // chained access - allows map_struct['c'].a patterns
-    chained_access: _access_expr ( ("[" int_lit "]") | ("[" string_lit "]") | ("." (string_lit | ATTR_NAME)) )+
+    chained_access: _access_expr ( ("[" signed_int_lit "]") | ("[" string_lit "]") | ("." (string_lit | ATTR_NAME)) )+
 
     ?expr: comparison_root | between_root
 
@@ -506,21 +506,21 @@
 
     PLUS_OR_MINUS: ("+" | /-(?!>)/ | "||" | /not\s+ilike/i | /not\s+like/i | "ilike"i | "like"i )
 
-    // A leading UNARY_MINUS is prefix negation on the first product_chain
-    // (`-sum(x)`, `-col`, `-(a+b)`). It binds only the first operand, so
-    // `-a + b` is `(-a) + b`. UNARY_MINUS's negative lookahead excludes a `-`
-    // glued to a digit/dot, so a negative numeric literal (`-1`, `-1.5`) still
-    // lexes as a single number — there's no overlap to resolve by priority.
-    ?sum_chain: UNARY_MINUS? product_chain (PLUS_OR_MINUS product_chain)* -> sum_operator
-    // `-` not glued to a number (`-sum`, `- 1`, `-(x)`) and not the `->` arrow.
-    UNARY_MINUS: /-(?![0-9.>])/
-    
+    ?sum_chain: product_chain (PLUS_OR_MINUS product_chain)* -> sum_operator
+    // `-` is never part of a number: `-2` is negation, which binds looser than
+    // `**` on its left (`-2 ** 2` is -4) and nests on its right (`2 ** -x`).
+    // The contextual lexer reads it as UNARY_MINUS where an operand is due and
+    // PLUS_OR_MINUS after one, so whitespace never changes the meaning.
+    UNARY_MINUS: /-(?!>)/
+
     MULTIPLY_DIVIDE_PERCENT: ("*" | "/" | "%")
     POWER_OPERATOR.1: "**"
 
-    ?product_chain: power_chain ( MULTIPLY_DIVIDE_PERCENT power_chain)* -> product_operator
+    ?product_chain: unary_chain ( MULTIPLY_DIVIDE_PERCENT unary_chain)* -> product_operator
+    ?unary_chain: UNARY_MINUS unary_chain -> unary_operator
+     | power_chain
     // `**` binds tighter than `*` and groups right to left: `2 ** 3 ** 2` is `2 ** 9`.
-    ?power_chain: atom (POWER_OPERATOR power_chain)? -> power_operator
+    ?power_chain: atom (POWER_OPERATOR unary_chain)? -> power_operator
 
     ?atom: literal | concept_lit | scalar_subquery | parenthetical
      | expr_tuple
@@ -548,7 +548,7 @@
     fsub: ("subtract"i "(" expr "," expr ")" ) 
     fmul: ("multiply"i "(" expr "," expr ")" ) 
     fdiv: ( "divide"i "(" expr "," expr ")") 
-    fmod: ( "mod"i "(" expr "," (int_lit | concept_lit ) ")")  
+    fmod: ( "mod"i "(" expr "," (signed_int_lit | concept_lit ) ")")  
     _LOG.1: "log"i "("
     flog: _LOG expr ("," expr)? ")"
     _ROUND.1: "round"i "("
@@ -641,7 +641,7 @@
     _SUBSTRING.1: "substring("i
     fsubstring: _SUBSTRING expr "," expr "," expr ")"
     _REGEXP_EXTRACT.1: "regexp_extract("
-    fregexp_extract: _REGEXP_EXTRACT expr "," expr ("," int_lit)? ")"
+    fregexp_extract: _REGEXP_EXTRACT expr "," expr ("," signed_int_lit)? ")"
     _REGEXP_CONTAINS.1: "regexp_contains("
     fregexp_contains: _REGEXP_CONTAINS expr "," expr  ")"
     _REGEXP_REPLACE.1: "regexp_replace("
@@ -851,16 +851,25 @@
 
 
 
-    INT_LITERAL_PART: /\-?[0-9]+/
+    INT_LITERAL_PART: /[0-9]+/
     int_lit: INT_LITERAL_PART
 
-    float_lit: /\-?[0-9]*\.[0-9]+/
+    float_lit: /[0-9]*\.[0-9]+/
+
+    // A signed number where a value is fixed rather than computed (an index,
+    // a range bound, a map key); in an expression the sign is negation.
+    signed_int_lit: UNARY_MINUS? int_lit
+    signed_float_lit: UNARY_MINUS? float_lit
+    neg_literal: UNARY_MINUS (int_lit | float_lit) -> literal
+    _const_literal: literal | neg_literal
 
     array_lit: "[" (expr ("," expr)* ","?)? "]"()
 
-    tuple_lit: "(" (literal ",")* literal ","? ")"
+    // The first element is a plain literal: a leading `-` is an expression, so
+    // `(-1, 2)` is an expr_tuple whose negation folds to the same constants.
+    tuple_lit: "(" literal ("," _const_literal)* ","? ")"
 
-    map_lit: "{" literal ":" literal ("," literal ":" literal)* ","? "}"
+    map_lit: "{" _const_literal ":" _const_literal ("," _const_literal ":" _const_literal)* ","? "}"
 
     _STRUCT.1: "struct("i
     _BINDING.1: "->"
@@ -892,12 +901,12 @@
 
     map_type: "map"i "<" (data_type | IDENTIFIER) "," (data_type | IDENTIFIER) ">"
 
-    enum_type: "enum"i "<" data_type ">" "[" (string_lit | int_lit) ("," (string_lit | int_lit))* ","? "]"
+    enum_type: "enum"i "<" data_type ">" "[" (string_lit | signed_int_lit) ("," (string_lit | signed_int_lit))* ","? "]"
 
     // declaration-only validator suffix: int[0..100], float[0..,..1.5], string['[A-Z]+'],
     // date['2020-01-01'..'2024-12-31']. Ranges are inclusive; comma = OR.
     RANGE_SEP: ".."
-    range_spec: (int_lit | float_lit | string_lit)? RANGE_SEP (int_lit | float_lit | string_lit)? | (int_lit | float_lit | string_lit)
+    range_spec: (signed_int_lit | signed_float_lit | string_lit)? RANGE_SEP (signed_int_lit | signed_float_lit | string_lit)? | (signed_int_lit | signed_float_lit | string_lit)
     !validated_type: (numeric_type | "string"i | "numeric"i | "decimal"i | "number"i | "int"i | "bigint"i | "datetime"i | "timestamp"i | "date"i | "double"i | "float"i) "[" range_spec ("," range_spec)* ","? "]" ("::" IDENTIFIER)?
 
     !data_type:  ("string"i | "bytes"i | "geography"i | "number"i | "numeric"i | "decimal"i | "map"i | "list"i | "array"i | "any"i | "int"i | "bigint"i | "date"i | "datetime"i | "timestamp"i | "double"i | "float"i | "bool"i | numeric_type | map_type | struct_type | list_type | enum_type) ("::" IDENTIFIER)?

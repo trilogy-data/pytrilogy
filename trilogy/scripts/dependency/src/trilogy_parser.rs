@@ -126,6 +126,7 @@ fn rename_rule(name: &str) -> &str {
     match name {
         "attr_access_paren" => "attr_access",
         "_and_conditional" => "conditional",
+        "neg_literal" => "literal",
         other => other,
     }
 }
@@ -518,7 +519,7 @@ fn convert_access_chain<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &
         match kind {
             Rule::dot_tail => "attr_access",
             Rule::bracket_tail => match payload.as_rule() {
-                Rule::int_lit => "index_access",
+                Rule::signed_int_lit => "index_access",
                 _ => "map_key_access",
             },
             Rule::dcolon_tail => "fcast",
@@ -617,16 +618,28 @@ fn convert_aggregate_functions<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>,
     b.node(py, intern_static(py, "window_item"), vec![windowed], span)
 }
 
-// power_operator = access_chain ~ (POWER_OPERATOR ~ power_operator)?
-// Without the `**` tail it is its operand, as lark's `?power_chain` inlines.
+// power_operator = UNARY_MINUS* ~ access_chain ~ (POWER_OPERATOR ~ power_operator)?
+// is lark's `?unary_chain` and `?power_chain` in one rule: each leading `-`
+// becomes a unary_operator around the rest, and the rest is a power_operator
+// only when it has a `**`, else its operand.
 fn convert_power_operator<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
-    let span = span_positions(&pair, idx);
-    let mut children = visible_children(pair);
-    if children.len() == 1 {
-        return convert_pair(py, children.pop().unwrap(), idx, b);
+    let end = pair.as_span().end();
+    let mut minuses = visible_children(pair);
+    let signs = minuses.iter().take_while(|c| matches!(c.as_rule(), Rule::UNARY_MINUS)).count();
+    let mut rest = minuses.split_off(signs);
+    let mut node = if rest.len() == 1 {
+        convert_pair(py, rest.pop().unwrap(), idx, b)?
+    } else {
+        let span = span_from_to(rest[0].as_span().start(), end, idx);
+        let items = convert_children(py, rest, idx, b)?;
+        b.node(py, intern_static(py, "power_operator"), items, span)?
+    };
+    for minus in minuses.into_iter().rev() {
+        let span = span_from_to(minus.as_span().start(), end, idx);
+        let sign = convert_pair(py, minus, idx, b)?;
+        node = b.node(py, intern_static(py, "unary_operator"), vec![sign, node], span)?;
     }
-    let items = convert_children(py, children, idx, b)?;
-    b.node(py, intern_static(py, "power_operator"), items, span)
+    Ok(node)
 }
 
 fn convert_pair<B: TreeBuilder>(py: Python<'_>, pair: Pair<Rule>, idx: &LineIndex, b: &B) -> PyResult<Py<PyAny>> {
