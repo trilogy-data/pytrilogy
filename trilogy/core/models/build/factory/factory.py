@@ -272,133 +272,20 @@ class Factory(FactoryEnvironment):
 
         if base.address in self.local_concepts:
             return self.local_concepts[base.address]
-        # Fast path for grain-stable concepts: a concept with no lineage and
-        # an explicit grain produces a BuildConcept fully determined by the
-        # source Concept + env state (the factory's own grain is irrelevant —
-        # get_select_grain_and_keys would just return base.grain). Cache by
-        # address so every factory in this get_query_node call reuses one
-        # entry — there are typically O(thousands) of these across O(hundreds)
-        # of datasource factories.
         if base.lineage is None and base.grain.components:
-            canonical_key = (base.address, self._merge_token)
-            cached = self.canonical_build_cache.get(canonical_key)
-            if cached is not None:
-                self.local_concepts[base.address] = cached
-                return cached
-            new_grain = self._build_grain(base.grain)
-            derivation = Concept.calculate_derivation(None, base.purpose)
-            granularity = Concept.calculate_granularity(derivation, base.grain, None)
-            if (
-                base.granularity == Granularity.SINGLE_ROW
-                and base.purpose == Purpose.PROPERTY
-                and self._build_keys(base.keys)
-                == {
-                    ALL_ROWS_ADDRESS,
-                }
-            ):
-                granularity = Granularity.SINGLE_ROW
-            if base.address in self.environment.alias_origin_lookup:
-                lookup_address = self.environment.concepts[base.address].address
-                base_pseudonyms = {lookup_address}
-            else:
-                base_pseudonyms = {
-                    x
-                    for x in self.pseudonym_map.get(base.address, set())
-                    if x != base.address
-                }
-            rval = BuildConcept(
-                name=base.name,
-                canonical_name=base.name,
-                datatype=base.datatype,
-                purpose=base.purpose,
-                metadata=base.metadata,
-                lineage=None,
-                grain=new_grain,
-                namespace=base.namespace,
-                keys=self._build_keys(base.keys),
-                modifiers=base.modifiers,
-                pseudonyms=base_pseudonyms,
-                derivation=derivation,
-                granularity=granularity,
-                build_is_aggregate=False,
-            )
-            self.local_concepts[base.address] = rval
-            if self._env_writes is not None:
-                self._env_writes.add(base.address)
-            self.canonical_build_cache[canonical_key] = rval
-            return rval
+            return self._grain_stable_concept(base)
         base = self._grain_pinned(self._stored_average_of_parts(base))
-        resolution_grain = (
-            self._abstract_resolution_grain() if base.is_aggregate else self.grain
-        )
-        new_lineage, final_grain, _ = base.get_select_grain_and_keys(
-            resolution_grain, self.environment
-        )
-        stamped_lineage = self._apply_select_grouping_to_resolved(base, new_lineage)
-        if stamped_lineage is not new_lineage:
-            new_lineage = stamped_lineage
-            # the concept's grain is the pass's key set, not the co-grained
-            # resolution grain — e.g. a grouping() nested in a select dim would
-            # otherwise keep that dim as its grain, a circular dependency
-            final_grain = Grain(components={x.address for x in stamped_lineage.by})
-
+        new_lineage, final_grain = self._resolved_lineage(base)
+        build_lineage: Any = None
         if new_lineage:
             full_lineage = self.build(new_lineage)
             build_lineage = self._fd_minimal_lineage(full_lineage)
             if build_lineage is not full_lineage:
                 final_grain = Grain(components={x.address for x in build_lineage.by})
             if isinstance(build_lineage, BuildConcept):
-                merge_concepts = self.scoped_merge_sources_by_target.get(base.address)
-                if not merge_concepts:
-                    return dc_replace(
-                        build_lineage, name=base.name, namespace=base.namespace
-                    )
-                canonical_name = generate_concept_name(build_lineage, merge_concepts)
-                return dc_replace(
-                    build_lineage,
-                    name=base.name,
-                    namespace=base.namespace,
-                    canonical_name=canonical_name,
-                )
-            elif isinstance(build_lineage, bool):
-                build_lineage = BuildFunction(
-                    operator=FunctionType.CONSTANT,
-                    arguments=[build_lineage],
-                    output_data_type=DataType.BOOL,
-                    output_purpose=Purpose.CONSTANT,
-                )
-            elif isinstance(build_lineage, FOLDED_SCALARS):
-                # A constant CASE folds to its winning branch's bare value,
-                # rendered inline (see `_bare_constant`).
-                folded_type = arg_to_datatype(build_lineage)
-                folded_args: list[Any] = [build_lineage, folded_type]
-                build_lineage = BuildFunction(
-                    operator=FunctionType.TYPED_CONSTANT,
-                    arguments=folded_args,
-                    output_data_type=folded_type,
-                    output_purpose=Purpose.CONSTANT,
-                )
-
-        else:
-            build_lineage = None
-        # A presence probe's whole point is per-SIDE identity: two probes over
-        # the same key group get identical post-substitution lineages, so a
-        # lineage-hash canonical name would fuse them (and canonical-space
-        # planning would answer both from one side). Keep the probe's own name,
-        # which embeds the probed member's hash.
-        canonical_name = (
-            base.name
-            if PRESENCE_PROBE_PREFIX in base.name
-            else (
-                generate_concept_name(
-                    build_lineage,
-                    self.scoped_merge_sources_by_target.get(base.address),
-                    output=base.address,
-                )
-                if build_lineage
-                else base.name
-            )
-        )
+                return self._renamed_concept(base, build_lineage)
+            build_lineage = _constant_lineage(build_lineage)
+        canonical_name = self._canonical_name(base, build_lineage)
         cache_address = (
             f"{base.namespace}.{base.address}.{canonical_name}.{final_grain!s}"
         )
@@ -423,31 +310,7 @@ class Factory(FactoryEnvironment):
         ):
             granularity = Granularity.SINGLE_ROW
 
-        def calculate_is_aggregate(lineage):
-            ltype = type(lineage)
-            if (
-                ltype is BuildFunction
-                and lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-            ):
-                return True
-            return bool(
-                ltype is BuildAggregateWrapper
-                and lineage.function.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-            )
-
-        is_aggregate = calculate_is_aggregate(build_lineage) if build_lineage else False
-        # if this is a pseudonym, we need to look up the base address
-        if base.address in self.environment.alias_origin_lookup:
-            lookup_address = self.environment.concepts[base.address].address
-            # map only to the canonical concept, not to other merged concepts
-            base_pseudonyms = {lookup_address}
-        else:
-            base_pseudonyms = {
-                x
-                for x in self.pseudonym_map.get(base.address, set())
-                if x != base.address
-            }
-
+        is_aggregate = _is_aggregate_lineage(build_lineage) if build_lineage else False
         rval = BuildConcept(
             name=base.name,
             canonical_name=canonical_name,
@@ -459,7 +322,7 @@ class Factory(FactoryEnvironment):
             namespace=base.namespace,
             keys=self._build_keys(base.keys),
             modifiers=base.modifiers,
-            pseudonyms=base_pseudonyms,
+            pseudonyms=self._base_pseudonyms(base),
             ## instantiated values
             derivation=derivation,
             granularity=granularity,
@@ -474,6 +337,110 @@ class Factory(FactoryEnvironment):
         # this is a global cache that can be reused across Factory instances
         self.build_cache[cache_address] = rval
         return rval
+
+    def _grain_stable_concept(self, base: Concept) -> BuildConcept:
+        """Fast path for grain-stable concepts: a concept with no lineage and
+        an explicit grain produces a BuildConcept fully determined by the
+        source Concept + env state (the factory's own grain is irrelevant —
+        get_select_grain_and_keys would just return base.grain). Cache by
+        address so every factory in this get_query_node call reuses one
+        entry — there are typically O(thousands) of these across O(hundreds)
+        of datasource factories."""
+        canonical_key = (base.address, self._merge_token)
+        cached = self.canonical_build_cache.get(canonical_key)
+        if cached is not None:
+            self.local_concepts[base.address] = cached
+            return cached
+        new_grain = self._build_grain(base.grain)
+        derivation = Concept.calculate_derivation(None, base.purpose)
+        granularity = Concept.calculate_granularity(derivation, base.grain, None)
+        if (
+            base.granularity == Granularity.SINGLE_ROW
+            and base.purpose == Purpose.PROPERTY
+            and self._build_keys(base.keys)
+            == {
+                ALL_ROWS_ADDRESS,
+            }
+        ):
+            granularity = Granularity.SINGLE_ROW
+        rval = BuildConcept(
+            name=base.name,
+            canonical_name=base.name,
+            datatype=base.datatype,
+            purpose=base.purpose,
+            metadata=base.metadata,
+            lineage=None,
+            grain=new_grain,
+            namespace=base.namespace,
+            keys=self._build_keys(base.keys),
+            modifiers=base.modifiers,
+            pseudonyms=self._base_pseudonyms(base),
+            derivation=derivation,
+            granularity=granularity,
+            build_is_aggregate=False,
+        )
+        self.local_concepts[base.address] = rval
+        if self._env_writes is not None:
+            self._env_writes.add(base.address)
+        self.canonical_build_cache[canonical_key] = rval
+        return rval
+
+    def _base_pseudonyms(self, base: Concept) -> set[str]:
+        """A pseudonym maps only to its canonical concept, not to other merged
+        concepts; any other concept takes its merged pseudonyms."""
+        if base.address in self.environment.alias_origin_lookup:
+            return {self.environment.concepts[base.address].address}
+        return {
+            x for x in self.pseudonym_map.get(base.address, set()) if x != base.address
+        }
+
+    def _resolved_lineage(self, base: Concept) -> tuple[Any, Grain]:
+        """The concept's lineage resolved at the factory's grain (an aggregate's
+        abstract resolution grain), and the grain it lands at."""
+        resolution_grain = (
+            self._abstract_resolution_grain() if base.is_aggregate else self.grain
+        )
+        new_lineage, final_grain, _ = base.get_select_grain_and_keys(
+            resolution_grain, self.environment
+        )
+        stamped_lineage = self._apply_select_grouping_to_resolved(base, new_lineage)
+        if stamped_lineage is not new_lineage:
+            new_lineage = stamped_lineage
+            # the concept's grain is the pass's key set, not the co-grained
+            # resolution grain — e.g. a grouping() nested in a select dim would
+            # otherwise keep that dim as its grain, a circular dependency
+            final_grain = Grain(components={x.address for x in stamped_lineage.by})
+        return new_lineage, final_grain
+
+    def _renamed_concept(
+        self, base: Concept, build_lineage: BuildConcept
+    ) -> BuildConcept:
+        """A concept whose lineage builds to another concept: that concept,
+        under this one's name."""
+        merge_concepts = self.scoped_merge_sources_by_target.get(base.address)
+        if not merge_concepts:
+            return dc_replace(build_lineage, name=base.name, namespace=base.namespace)
+        canonical_name = generate_concept_name(build_lineage, merge_concepts)
+        return dc_replace(
+            build_lineage,
+            name=base.name,
+            namespace=base.namespace,
+            canonical_name=canonical_name,
+        )
+
+    def _canonical_name(self, base: Concept, build_lineage: Any) -> str:
+        """A presence probe's whole point is per-SIDE identity: two probes over
+        the same key group get identical post-substitution lineages, so a
+        lineage-hash canonical name would fuse them (and canonical-space
+        planning would answer both from one side). Keep the probe's own name,
+        which embeds the probed member's hash."""
+        if PRESENCE_PROBE_PREFIX in base.name or not build_lineage:
+            return base.name
+        return generate_concept_name(
+            build_lineage,
+            self.scoped_merge_sources_by_target.get(base.address),
+            output=base.address,
+        )
 
     @_build_dispatch.register
     def _(self, base: AggregateWrapper) -> BuildAggregateWrapper:
@@ -871,3 +838,39 @@ class Factory(FactoryEnvironment):
     @_build_dispatch.register
     def _(self, base: Datasource):
         return self._build_datasource(base)
+
+
+def _constant_lineage(build_lineage: Any) -> Any:
+    """A lineage that built to a bare value, as the constant function that
+    renders it: a boolean, or a constant CASE folded to its winning branch's
+    value (rendered inline, see `_bare_constant`)."""
+    if isinstance(build_lineage, bool):
+        return BuildFunction(
+            operator=FunctionType.CONSTANT,
+            arguments=[build_lineage],
+            output_data_type=DataType.BOOL,
+            output_purpose=Purpose.CONSTANT,
+        )
+    if isinstance(build_lineage, FOLDED_SCALARS):
+        folded_type = arg_to_datatype(build_lineage)
+        folded_args: list[Any] = [build_lineage, folded_type]
+        return BuildFunction(
+            operator=FunctionType.TYPED_CONSTANT,
+            arguments=folded_args,
+            output_data_type=folded_type,
+            output_purpose=Purpose.CONSTANT,
+        )
+    return build_lineage
+
+
+def _is_aggregate_lineage(lineage: Any) -> bool:
+    ltype = type(lineage)
+    if (
+        ltype is BuildFunction
+        and lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+    ):
+        return True
+    return bool(
+        ltype is BuildAggregateWrapper
+        and lineage.function.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+    )

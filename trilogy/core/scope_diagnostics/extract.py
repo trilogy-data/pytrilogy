@@ -549,24 +549,10 @@ class _Extractor:
         if key in self.author_visited:
             return
         self.author_visited.add(key)
-        # An anonymous `(select …)` subquery namespace holds an INLINED copy of
-        # whatever it references — recording that copy here would stamp it with
-        # this consumer's name, filters, and grain. Redirect to the true owner
-        # (usually a named rowset output); if none resolves, report nothing
-        # rather than something wrong.
-        first_segment = concept.address.split(".", 1)[0]
-        if first_segment.startswith("_subquery"):
-            if self.environment is not None:
-                stripped = concept.address.split(".", 1)[1]
-                owner = self.environment.concepts.get(stripped)
-                if owner is not None and owner.lineage is not None:
-                    self._visit_author(
-                        owner,
-                        rowset_name,
-                        select,
-                        input_row_filters,
-                        output_row_filters,
-                    )
+        if concept.address.split(".", 1)[0].startswith("_subquery"):
+            self._visit_subquery_copy(
+                concept, rowset_name, select, input_row_filters, output_row_filters
+            )
             return
         lineage = concept.lineage
         if lineage is None:
@@ -583,58 +569,11 @@ class _Extractor:
                     child, rowset_name, select, input_row_filters, output_row_filters
                 )
             return
-        # rowset bodies rewrite member names to `_{rowset}_{alias}`; strip the
-        # bookkeeping prefix so records read as `rowset.alias`
-        mangle = rowset_alias_prefix(rowset_name)
-
-        def clean(text: str) -> str:
-            return text.replace(mangle, "")
-
-        display = f"{rowset_name}.{clean(concept.name)}"
-        input_strs = [clean(f) for f in input_row_filters]
-        output_strs = [clean(f) for f in output_row_filters]
-        if isinstance(lineage, AggregateWrapper):
-            self._add_record(
-                key,
-                DerivedValueScope(
-                    name=display,
-                    kind="aggregate",
-                    expression=clean(render_scope_expr(lineage.function)),
-                    role="upstream",
-                    input_row_filters=input_strs,
-                    group_by=[
-                        clean(g) for g in self._author_group(list(lineage.by), select)
-                    ],
-                    output_row_filters=output_strs,
-                ),
-            )
-        elif isinstance(lineage, Function):
-            if lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
-                self._add_record(
-                    key,
-                    DerivedValueScope(
-                        name=display,
-                        kind="aggregate",
-                        expression=clean(render_scope_expr(lineage)),
-                        role="upstream",
-                        input_row_filters=input_strs,
-                        group_by=[clean(g) for g in self._author_group([], select)],
-                        output_row_filters=output_strs,
-                    ),
-                )
-        elif isinstance(lineage, (NumberingWindowItem, NavigationWindowItem)):
-            self._add_record(
-                key,
-                DerivedValueScope(
-                    name=display,
-                    kind="window",
-                    expression=clean(render_scope_expr(lineage)),
-                    role="upstream",
-                    input_row_filters=input_strs,
-                    partition_by=[clean(render_scope_expr(o)) for o in lineage.over],
-                    output_row_filters=output_strs,
-                ),
-            )
+        record = self._author_record(
+            concept, lineage, rowset_name, select, input_row_filters, output_row_filters
+        )
+        if record is not None:
+            self._add_record(key, record)
         # follow references so expression-wrapped computations are reached
         if isinstance(lineage, ConceptArgs):
             for ref in lineage.concept_arguments:
@@ -647,6 +586,85 @@ class _Extractor:
                         input_row_filters,
                         output_row_filters,
                     )
+
+    def _visit_subquery_copy(
+        self,
+        concept: Concept,
+        rowset_name: str,
+        select: SelectLineage,
+        input_row_filters: tuple[str, ...],
+        output_row_filters: tuple[str, ...],
+    ) -> None:
+        """An anonymous `(select …)` subquery namespace holds an INLINED copy of
+        whatever it references — recording that copy here would stamp it with
+        this consumer's name, filters, and grain. Redirect to the true owner
+        (usually a named rowset output); if none resolves, report nothing
+        rather than something wrong."""
+        if self.environment is None:
+            return
+        stripped = concept.address.split(".", 1)[1]
+        owner = self.environment.concepts.get(stripped)
+        if owner is not None and owner.lineage is not None:
+            self._visit_author(
+                owner, rowset_name, select, input_row_filters, output_row_filters
+            )
+
+    def _author_record(
+        self,
+        concept: Concept,
+        lineage: object,
+        rowset_name: str,
+        select: SelectLineage,
+        input_row_filters: tuple[str, ...],
+        output_row_filters: tuple[str, ...],
+    ) -> DerivedValueScope | None:
+        """The record of an aggregate or window an author statement computes,
+        named as `rowset.alias`: rowset bodies rewrite member names to
+        `_{rowset}_{alias}`, and the bookkeeping prefix is stripped."""
+        mangle = rowset_alias_prefix(rowset_name)
+
+        def clean(text: str) -> str:
+            return text.replace(mangle, "")
+
+        display = f"{rowset_name}.{clean(concept.name)}"
+        input_strs = [clean(f) for f in input_row_filters]
+        output_strs = [clean(f) for f in output_row_filters]
+        if isinstance(lineage, AggregateWrapper):
+            return DerivedValueScope(
+                name=display,
+                kind="aggregate",
+                expression=clean(render_scope_expr(lineage.function)),
+                role="upstream",
+                input_row_filters=input_strs,
+                group_by=[
+                    clean(g) for g in self._author_group(list(lineage.by), select)
+                ],
+                output_row_filters=output_strs,
+            )
+        if (
+            isinstance(lineage, Function)
+            and lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+        ):
+            return DerivedValueScope(
+                name=display,
+                kind="aggregate",
+                expression=clean(render_scope_expr(lineage)),
+                role="upstream",
+                input_row_filters=input_strs,
+                group_by=[clean(g) for g in self._author_group([], select)],
+                output_row_filters=output_strs,
+            )
+        if isinstance(lineage, (NumberingWindowItem, NavigationWindowItem)):
+            return DerivedValueScope(
+                name=display,
+                kind="window",
+                expression=clean(render_scope_expr(lineage)),
+                role="upstream",
+                input_row_filters=input_strs,
+                partition_by=[clean(render_scope_expr(o)) for o in lineage.over],
+                output_row_filters=output_strs,
+            )
+        return None
 
     def _visit_author_rowset_member(self, item: RowsetItem) -> None:
         """Cross a rowset boundary during author traversal: the referenced

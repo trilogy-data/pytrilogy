@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from trilogy.core.domain_minting import assemble_full_graph
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.grain_pin import statement_graph
 from trilogy.core.models.author import Grain, MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
@@ -23,86 +23,34 @@ class FactoryLineage(FactoryExpressions):
     """Building a select's and a multi-select's lineage, and a datasource."""
 
     def _build_select_lineage(self, base: SelectLineage) -> BuildSelectLineage:
-        from trilogy.core.grain_pin import select_anchors
-        from trilogy.core.having_normalization.normalize import normalize_select_having
-        from trilogy.core.where_scope_normalization import (
-            WHERE_SCOPE_SALT,
-            normalize_select_where_scope,
-        )
+        from trilogy.core.where_scope_normalization import WHERE_SCOPE_SALT
 
-        # Resolve non-output HAVING references (hidden aggregate promotion,
-        # finer-dim grain-key semijoin) before building. Runs here — not at
-        # parse — so the authored statement and environment stay untouched;
-        # minted concepts ride the returned copy's local_concepts.
-        base = normalize_select_having(base, self.environment)
-        # Split dual-scope WHERE references (a cross-row select output also
-        # used as a row gate) into a minted WHERE-scope twin.
-        base = normalize_select_where_scope(base, self.environment)
-        anchors = select_anchors(
-            base,
-            self.environment,
-            statement_graph(
-                assemble_full_graph(self.environment, self.domain_graph),
-                base.where_clause,
-                self.environment,
-            ),
-        )
-
+        base, anchors = self._normalized_select(base)
         materialized: dict[str, BuildConcept] = {}
-        factory = type(self)(
+        factory = self._select_scope_factory(
+            base,
+            anchors,
             grain=base.grain,
-            environment=self.environment,
             local_concepts=materialized,
-            pseudonym_map=self.pseudonym_map,
-            grain_build_cache=self.grain_build_cache,
-            canonical_build_cache=self.canonical_build_cache,
-            multi_select_build_cache=self.multi_select_build_cache,
-            scoped_joins=self.scoped_joins,
-            join_scope=self.join_scope,
             select_grouping=base.grouping,
-            select_anchors=anchors,
-            select_where=base.where_clause,
         )
-        # WHERE-scope twins (normalize_select_where_scope) are the local
-        # concepts referenced by the WHERE but absent from the environment.
-        # They build ONLY in the where factory (whose salt scope-splits their
-        # nested cross-row virtuals); building them here too would put a
-        # second, select-scoped variant of the same address into play.
-        where_scope_twins: set[str] = set()
-        if base.where_clause:
-            where_refs = {r.address for r in base.where_clause.row_arguments} | {
-                r.address
-                for group in base.where_clause.existence_arguments
-                for r in group
-            }
-            where_scope_twins = {
-                k
-                for k in base.local_concepts
-                if k in where_refs and k not in self.environment.concepts
-            }
+        where_scope_twins = self._where_scope_twins(base)
         for k, v in base.local_concepts.items():
             if k in where_scope_twins:
                 continue
             materialized[k] = factory.build(v)
-        where_factory = type(self)(
+        where_factory = self._select_scope_factory(
+            base,
+            anchors,
             grain=Grain(),
             # Bare aggregates in WHERE co-grain to the SELECT grain (like HAVING)
             # instead of resolving to a global scalar; plain row predicates still
             # build at row grain (`grain=Grain()`).
             aggregate_grain=base.grain,
-            environment=self.environment,
             local_concepts={},
-            pseudonym_map=self.pseudonym_map,
-            grain_build_cache=self.grain_build_cache,
-            canonical_build_cache=self.canonical_build_cache,
-            multi_select_build_cache=self.multi_select_build_cache,
-            scoped_joins=self.scoped_joins,
-            join_scope=self.join_scope,
             # cross-row virtuals in the WHERE are population-scope gates and
             # must not share addresses with select-scope twins
             virtual_scope_salt=WHERE_SCOPE_SALT,
-            select_anchors=anchors,
-            select_where=base.where_clause,
         )
         # Build the WHERE-scope twins here so their refs resolve — in this
         # factory, like their inline equivalents, so bare aggregates co-grain
@@ -131,22 +79,8 @@ class FactoryLineage(FactoryExpressions):
             if bk in materialized:
                 continue
             materialized[bk] = bv
-        final: list[BuildConcept] = []
-        for original in base.selection:
-            new = original
-            # we don't know the grain of an aggregate at assignment time
-            # so rebuild at this point in the tree
-            # TODO: simplify
-            if new.address in materialized:
-                built = materialized[new.address]
-            else:
-                # Sometimes cached values here don't have the latest info
-                # but we can't just use environment, as it might not have the right grain.
-                built = factory.build(new)
-                materialized[new.address] = built
-            final.append(built)
         return BuildSelectLineage(
-            selection=final,
+            selection=_built_selection(base, factory, materialized),
             hidden_components=base.hidden_components,
             order_by=(factory.build(base.order_by) if base.order_by else None),
             limit=base.limit,
@@ -161,6 +95,71 @@ class FactoryLineage(FactoryExpressions):
             where_clauses=staged_where_clauses,
             authored_where_clause=base.where_clause,
         )
+
+    def _normalized_select(
+        self, base: SelectLineage
+    ) -> tuple[SelectLineage, dict[str, frozenset[str]] | None]:
+        """Resolve non-output HAVING references (hidden aggregate promotion,
+        finer-dim grain-key semijoin) before building. Runs here — not at
+        parse — so the authored statement and environment stay untouched;
+        minted concepts ride the returned copy's local_concepts. Then split
+        dual-scope WHERE references (a cross-row select output also used as a
+        row gate) into a minted WHERE-scope twin, and pin each output to its
+        row keys."""
+        from trilogy.core.grain_pin import select_anchors
+        from trilogy.core.having_normalization.normalize import normalize_select_having
+        from trilogy.core.where_scope_normalization import normalize_select_where_scope
+
+        base = normalize_select_having(base, self.environment)
+        base = normalize_select_where_scope(base, self.environment)
+        anchors = select_anchors(
+            base,
+            self.environment,
+            statement_graph(
+                assemble_full_graph(self.environment, self.domain_graph),
+                base.where_clause,
+                self.environment,
+            ),
+        )
+        return base, anchors
+
+    def _select_scope_factory(
+        self,
+        base: SelectLineage,
+        anchors: dict[str, frozenset[str]] | None,
+        **scope: Any,
+    ) -> FactoryLineage:
+        """A factory for one scope of a select (its projection, its WHERE),
+        sharing this one's caches and join set."""
+        return type(self)(
+            environment=self.environment,
+            pseudonym_map=self.pseudonym_map,
+            grain_build_cache=self.grain_build_cache,
+            canonical_build_cache=self.canonical_build_cache,
+            multi_select_build_cache=self.multi_select_build_cache,
+            scoped_joins=self.scoped_joins,
+            join_scope=self.join_scope,
+            select_anchors=anchors,
+            select_where=base.where_clause,
+            **scope,
+        )
+
+    def _where_scope_twins(self, base: SelectLineage) -> set[str]:
+        """WHERE-scope twins (normalize_select_where_scope) are the local
+        concepts referenced by the WHERE but absent from the environment.
+        They build ONLY in the where factory (whose salt scope-splits their
+        nested cross-row virtuals); building them here too would put a
+        second, select-scoped variant of the same address into play."""
+        if not base.where_clause:
+            return set()
+        where_refs = {r.address for r in base.where_clause.row_arguments} | {
+            r.address for group in base.where_clause.existence_arguments for r in group
+        }
+        return {
+            k
+            for k in base.local_concepts
+            if k in where_refs and k not in self.environment.concepts
+        }
 
     def _build_multi_select_lineage(
         self,
@@ -213,43 +212,13 @@ class FactoryLineage(FactoryExpressions):
             for k, v in select.local_concepts.items():
                 base_local[k] = v
 
-        derived_base = []
-        for k in base.derived_concepts:
-            if k in local_build_cache:
-                x = local_build_cache[k]
-            else:
-                base_concept = self.environment.concepts[k]
-                x = BuildConcept(
-                    name=base_concept.name,
-                    canonical_name=base_concept.name,
-                    datatype=base_concept.datatype,
-                    purpose=base_concept.purpose,
-                    build_is_aggregate=False,
-                    derivation=derivation,
-                    lineage=None,
-                    grain=final_grain,
-                    keys=self._build_keys(base_concept.keys),
-                    namespace=base_concept.namespace,
-                )
-                local_build_cache[k] = x
-            derived_base.append(x)
+        derived_base = self._multi_select_outputs(
+            base, final_grain, derivation, local_build_cache
+        )
         all_input: list[BuildConcept] = []
         for parent in parents:
             all_input += parent.output_components
-        all_output: list[BuildConcept] = derived_base + all_input
-        # Inner-select hidden_components prune the output here. The align
-        # identity stays in for the join resolver and is dropped at render
-        # time via `hidden_components`.
-        align_hidden: set[str] = {
-            item.aligned_concept for item in base.align.items if item.hidden
-        }
-        select_hidden = base.hidden_components - align_hidden
-        if outputs_only:
-            # A union TVF exposes only its bound output columns; the arms'
-            # internal (per-arm mangled) columns must not surface.
-            final: list[BuildConcept] = list(derived_base)
-        else:
-            final = [x for x in all_output if x.address not in select_hidden]
+        final = _visible_outputs(base, derived_base, all_input, outputs_only)
         # Only global environment MERGEs (not the enclosing scope's query-level
         # JOIN clauses) apply when building the align/derive/order/having and
         # where clauses: a parent scope's JOIN is local to that select, but a
@@ -263,24 +232,10 @@ class FactoryLineage(FactoryExpressions):
             # carries the grouping spec its aggregates and flags resolve under
             for built in all_input:
                 local_build_cache.setdefault(built.address, built)
-        factory = type(self)(
-            grain=base.grain,
-            environment=self.environment,
-            local_concepts=local_build_cache,
-            pseudonym_map=self.pseudonym_map,
-            grain_build_cache=self.grain_build_cache,
-            canonical_build_cache=self.canonical_build_cache,
-            multi_select_build_cache=self.multi_select_build_cache,
-            scoped_joins=env_scoped_joins,
+        factory = self._env_merge_factory(
+            env_scoped_joins, grain=base.grain, local_concepts=local_build_cache
         )
-        where_factory = type(self)(
-            environment=self.environment,
-            pseudonym_map=self.pseudonym_map,
-            grain_build_cache=self.grain_build_cache,
-            canonical_build_cache=self.canonical_build_cache,
-            multi_select_build_cache=self.multi_select_build_cache,
-            scoped_joins=env_scoped_joins,
-        )
+        where_factory = self._env_merge_factory(env_scoped_joins)
         lineage = build_cls(
             # we don't build selects here; they'll be built automatically in query discovery
             selects=base.selects,
@@ -308,6 +263,52 @@ class FactoryLineage(FactoryExpressions):
         for k in base.derived_concepts:
             local_build_cache[k].lineage = lineage
         return lineage
+
+    def _multi_select_outputs(
+        self,
+        base: MultiSelectLineage,
+        final_grain: BuildGrain,
+        derivation: Derivation,
+        local_build_cache: dict[str, BuildConcept],
+    ) -> list[BuildConcept]:
+        """Each concept the multi-select derives, at its grain; its lineage is
+        the statement, set once that is built."""
+        derived_base = []
+        for k in base.derived_concepts:
+            if k in local_build_cache:
+                x = local_build_cache[k]
+            else:
+                base_concept = self.environment.concepts[k]
+                x = BuildConcept(
+                    name=base_concept.name,
+                    canonical_name=base_concept.name,
+                    datatype=base_concept.datatype,
+                    purpose=base_concept.purpose,
+                    build_is_aggregate=False,
+                    derivation=derivation,
+                    lineage=None,
+                    grain=final_grain,
+                    keys=self._build_keys(base_concept.keys),
+                    namespace=base_concept.namespace,
+                )
+                local_build_cache[k] = x
+            derived_base.append(x)
+        return derived_base
+
+    def _env_merge_factory(
+        self, env_scoped_joins: list[tuple[str, str, JoinType]], **scope: Any
+    ) -> FactoryLineage:
+        """A factory under the environment's merges alone, sharing this one's
+        caches."""
+        return type(self)(
+            environment=self.environment,
+            pseudonym_map=self.pseudonym_map,
+            grain_build_cache=self.grain_build_cache,
+            canonical_build_cache=self.canonical_build_cache,
+            multi_select_build_cache=self.multi_select_build_cache,
+            scoped_joins=env_scoped_joins,
+            **scope,
+        )
 
     def _build_datasource(self, base: Datasource):
         from trilogy.constants import CONFIG
@@ -363,3 +364,41 @@ class FactoryLineage(FactoryExpressions):
         if use_cache:
             self.datasource_build_cache[ds_key] = rval
         return rval
+
+
+def _built_selection(
+    base: SelectLineage, factory: FactoryLineage, materialized: dict[str, BuildConcept]
+) -> list[BuildConcept]:
+    """Each output as the select's factory built it. We don't know the grain
+    of an aggregate at assignment time, so one not yet built is built at this
+    point in the tree (a cached environment value may not have the right
+    grain)."""
+    final: list[BuildConcept] = []
+    for original in base.selection:
+        if original.address in materialized:
+            built = materialized[original.address]
+        else:
+            built = factory.build(original)
+            materialized[original.address] = built
+        final.append(built)
+    return final
+
+
+def _visible_outputs(
+    base: MultiSelectLineage,
+    derived_base: list[BuildConcept],
+    all_input: list[BuildConcept],
+    outputs_only: bool,
+) -> list[BuildConcept]:
+    """Inner-select hidden_components prune the output here. The align
+    identity stays in for the join resolver and is dropped at render time via
+    `hidden_components`. A union TVF (`outputs_only`) exposes only its bound
+    output columns; the arms' internal (per-arm mangled) columns must not
+    surface."""
+    if outputs_only:
+        return list(derived_base)
+    align_hidden: set[str] = {
+        item.aligned_concept for item in base.align.items if item.hidden
+    }
+    select_hidden = base.hidden_components - align_hidden
+    return [x for x in derived_base + all_input if x.address not in select_hidden]
