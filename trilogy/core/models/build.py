@@ -205,6 +205,11 @@ class BuildConceptArgs:
     def row_arguments(self) -> Sequence[BuildConcept]:
         return self.concept_arguments
 
+    @property
+    def alias_arguments(self) -> Sequence[BuildConcept]:
+        """The concepts a concept with this lineage is another name for."""
+        return []
+
 
 GROUPING_IDENTITY_FUNCTIONS = frozenset(
     {FunctionType.GROUPING, FunctionType.GROUPING_ID}
@@ -569,13 +574,7 @@ class BuildGrain:
             if not self.where_clause:
                 where = other.where_clause
             elif other.where_clause != self.where_clause:
-                where = BuildWhereClause(
-                    conditional=BuildConditional(
-                        left=self.where_clause.conditional,
-                        right=other.where_clause.conditional,
-                        operator=BooleanOperator.AND,
-                    )
-                )
+                where = self.where_clause.conjoined(other.where_clause)
                 # raise NotImplementedError(
                 #     f"Cannot merge grains with where clauses, self {self.where_clause} other {other.where_clause}"
                 # )
@@ -846,6 +845,16 @@ class BuildWhereClause(BuildConceptArgs):
 
     def __str__(self):
         return self.__repr__()
+
+    def conjoined(self, other: BuildWhereClause) -> BuildWhereClause:
+        """Both clauses, ANDed."""
+        return BuildWhereClause(
+            conditional=BuildConditional(
+                left=self.conditional,
+                right=other.conditional,
+                operator=BooleanOperator.AND,
+            )
+        )
 
     @property
     def concept_arguments(self) -> list[BuildConcept]:
@@ -1178,13 +1187,8 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         self.canonical_address = canonical_address_for(
             self.namespace, self.canonical_name
         )
-        if (
-            isinstance(self.lineage, BuildFunction)
-            and self.lineage.operator == FunctionType.ALIAS
-        ):
-            self.pseudonyms.update(
-                arg.address for arg in self.lineage.concept_arguments
-            )
+        if isinstance(self.lineage, BuildConceptArgs):
+            self.pseudonyms.update(arg.address for arg in self.lineage.alias_arguments)
 
     @property
     def is_aggregate(self) -> bool:
@@ -1260,32 +1264,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         anything that is not a rollable aggregate."""
         if not isinstance(self.lineage, BuildAggregateWrapper):
             return None
-        operator = rollup_operator(self.lineage.function)
-        if operator is None:
-            return None
-        arguments = self.lineage.function.arguments
-        # `x ? c` and `case when c then x end` are one argument
-        filtered = aggregate_filter(arguments[0]) if len(arguments) == 1 else None
-        if filtered is not None:
-            content, where = filtered
-            argument = (
-                f"<Filter: {content.canonical_address} where "
-                f"{_canonical_str_for_hash(where)}>"
-            )
-            return operator, (argument,)
-        return (
-            operator,
-            tuple(
-                sorted(
-                    (
-                        arg.canonical_address
-                        if isinstance(arg, BuildConcept)
-                        else _canonical_str_for_hash(arg)
-                    )
-                    for arg in self.lineage.function.arguments
-                )
-            ),
-        )
+        return self.lineage.function.aggregate_rollup_signature
 
     @cached_property
     def filtered_rollup(
@@ -1297,18 +1276,9 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         aggregate wherever `c` is a function of the partial's grain
         (`Cover.filtered_sum_exact`). Matched only where the partials are
         re-aggregated, never as the column itself."""
-        lineage = self.lineage
-        if not (
-            isinstance(lineage, BuildAggregateWrapper)
-            and len(lineage.function.arguments) == 1
-        ):
+        if not isinstance(self.lineage, BuildAggregateWrapper):
             return None
-        operator = rollup_operator(lineage.function)
-        filtered = aggregate_filter(lineage.function.arguments[0])
-        if operator is None or filtered is None:
-            return None
-        content, where = filtered
-        return (operator, (content.canonical_address,)), where
+        return self.lineage.function.aggregate_filtered_rollup
 
     def __str__(self):
         grain = str(self.grain) if self.grain else "Grain<>"
@@ -1682,6 +1652,56 @@ class BuildFunction(DataTyped, BuildConceptArgs):
         for arg in self.arguments:
             base += get_concept_arguments(arg)
         return base
+
+    @property
+    def alias_arguments(self) -> list[BuildConcept]:
+        if self.operator != FunctionType.ALIAS:
+            return []
+        return self.concept_arguments
+
+    @property
+    def aggregate_rollup_signature(self) -> tuple[FunctionType, tuple[str, ...]] | None:
+        """`BuildConcept.rollup_signature` of an aggregate computing this."""
+        operator = rollup_operator(self)
+        if operator is None:
+            return None
+        arguments = self.arguments
+        # `x ? c` and `case when c then x end` are one argument
+        filtered = aggregate_filter(arguments[0]) if len(arguments) == 1 else None
+        if filtered is not None:
+            content, where = filtered
+            argument = (
+                f"<Filter: {content.canonical_address} where "
+                f"{_canonical_str_for_hash(where)}>"
+            )
+            return operator, (argument,)
+        return (
+            operator,
+            tuple(
+                sorted(
+                    (
+                        arg.canonical_address
+                        if isinstance(arg, BuildConcept)
+                        else _canonical_str_for_hash(arg)
+                    )
+                    for arg in self.arguments
+                )
+            ),
+        )
+
+    @property
+    def aggregate_filtered_rollup(
+        self,
+    ) -> tuple[tuple[FunctionType, tuple[str, ...]], BuildWhereClause] | None:
+        """`BuildConcept.filtered_rollup` of an aggregate computing this."""
+        if len(self.arguments) != 1:
+            return None
+        operator = rollup_operator(self)
+        filtered = aggregate_filter(self.arguments[0])
+        if operator is None or filtered is None:
+            return None
+        content, where = filtered
+        return (operator, (content.canonical_address,)), where
 
     @property
     def rendered_concept_arguments(self) -> list[BuildConcept]:
