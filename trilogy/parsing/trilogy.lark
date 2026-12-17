@@ -515,9 +515,12 @@
     // `-` not glued to a number (`-sum`, `- 1`, `-(x)`) and not the `->` arrow.
     UNARY_MINUS: /-(?![0-9.>])/
     
-    MULTIPLY_DIVIDE_PERCENT: ("**" | "*" | "/" | "%")
+    MULTIPLY_DIVIDE_PERCENT: ("*" | "/" | "%")
+    POWER_OPERATOR.1: "**"
 
-    ?product_chain: atom ( MULTIPLY_DIVIDE_PERCENT atom)* -> product_operator
+    ?product_chain: power_chain ( MULTIPLY_DIVIDE_PERCENT power_chain)* -> product_operator
+    // `**` binds tighter than `*` and groups right to left: `2 ** 3 ** 2` is `2 ** 9`.
+    ?power_chain: atom (POWER_OPERATOR power_chain)? -> power_operator
 
     ?atom: literal | concept_lit | scalar_subquery | parenthetical
      | expr_tuple

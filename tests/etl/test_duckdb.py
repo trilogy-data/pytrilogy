@@ -106,7 +106,7 @@ overwrite gcs_export;
     assert table.column("base").to_pylist() == [1, 2, 3, 4, 5]
 
 
-@pytest.mark.gcp_credentials
+@pytest.mark.gcp_credentials(hmac=True)
 def test_duckdb_gcs_persistence():
     from trilogy.dialect.config import DuckDBConfig
 
@@ -129,7 +129,7 @@ overwrite gcs_export;
     exec.execute_text(text)
 
 
-@pytest.mark.gcp_credentials
+@pytest.mark.gcp_credentials(hmac=True)
 def test_duckdb_gcs_persistence_read_write():
     from trilogy.dialect.config import DuckDBConfig
 
@@ -160,7 +160,7 @@ select base order by base asc;
     assert busted_results == baseline_results
 
 
-@pytest.mark.gcp_credentials
+@pytest.mark.gcp_credentials(hmac=True)
 def test_duckdb_gcs_audited_publish_with_cache_bust():
     """An audited build is read back from its ``gcs://`` staging key; a
     cache-bust parameter there is refused by httpfs and failed every publish."""
