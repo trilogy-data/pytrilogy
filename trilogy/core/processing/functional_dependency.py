@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, Granularity, Purpose, WindowType
 from trilogy.core.models.build_concept import BuildAggregateWrapper, BuildConcept
-from trilogy.core.models.build_items import BuildNavigationWindowItem
 from trilogy.core.models.build_datasource import BuildDatasource
 from trilogy.core.models.build_environment import BuildEnvironment, EnvCache
+from trilogy.core.models.build_items import BuildNavigationWindowItem
 from trilogy.core.models.build_lineage import BuildRowsetItem
 
 
