@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seams 189 to 194 took the query-generation models the planner reads (`domain_graph`, `build`, `execute`, `plan_trace_model`; 11,484 lines): `DomainGraph` and `Factory` became layer chains, the plan trace's records moved out, and a runtime-only call graph moved `execute`'s and `build`'s leaves, leaving each one runtime cycle (2,449 and 2,023 lines) that only a design change splits. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seams 189 to 194 took the query-generation models the planner reads (`domain_graph`, `build`, `execute`, `plan_trace_model`; 11,484 lines): `DomainGraph` and `Factory` became layer chains, the plan trace's records moved out, and a runtime-only call graph moved `execute`'s and `build`'s leaves, leaving each one runtime cycle (2,449 and 2,023 lines) that only a design change splits. Seams 195 to 201 made those design changes and cut the models into the `build/` and `execute/` packages. Seams 202 to 210 took the query-generation tier the structural cut had left: `having_normalization` and `scope_diagnostics` as packages, and the last eleven functions over 100 lines (the `Factory`, the join scope, the reference graph's aggregate prune, `QueryDatasource.__add__`, and the author concept's derivation and select grain). Seam 211 measured the next one, the author model's runtime cycle. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -9995,6 +9995,149 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - `mypy trilogy` and `black` are clean. `ruff check` is at the
        baseline (228).
+
+202. **`having_normalization` and `scope_diagnostics` in owned modules
+     (landed).** The structural phase (seams 122 to 201) took the planner,
+     the optimizer, the renderer and the models. Two query-generation
+     modules sitting directly under `trilogy/core/` were outside that cut:
+     `having_normalization.py` (1,123 lines), which the `Factory` runs on
+     every select, and `scope_diagnostics.py` (1,171), which
+     `query_processor` runs on every statement. Each becomes a package of
+     the same name, cut by domain, with an empty `__init__` and no
+     re-exports (plans `having_normalization.py` and
+     `scope_diagnostics.py`):
+     - `having_normalization/`: `aggregates` (389: reading the aggregates
+       out of an author expression, their names and signatures, and the
+       child walk `grain_pin` and `where_scope_normalization` share),
+       `substitution` (122), `promotion` (138: whether promoting an
+       aggregate grows the select's grain) and `normalize` (546: the
+       `_HavingNormalization` pass);
+     - `scope_diagnostics/`: `scopes` (107: the `DerivedValueScope`
+       record), `render` (206), `extract` (767: the extractor) and
+       `value_warnings` (139). The last is not called `warnings`, which
+       would read as the standard library's.
+
+     `verify.py`: 30 and 23 definitions, every one identical.
+
+203. **`prune_sources_for_aggregates` in owned steps (landed).** The
+     reference graph's aggregate prune (208 lines) is its grain key
+     (`_grain_key`, a closure before), the aggregate sources at the
+     target grain or the finer ones every aggregate rolls up from
+     (`_aggregate_sources`, `_target_reachable`), the stacked families
+     (`_stacked_families`) and the re-inject of an enumerating dimension
+     for a kept partial (`_reinject_upgrades`, `_enumerates`,
+     `_copy_datasource`).
+
+204. **`Factory.__build_concept` in owned steps (landed).** The method
+     (210 lines) stays name-mangled on `Factory`; its steps are its own
+     methods: the grain-stable fast path (`_grain_stable_concept`), the
+     resolved lineage and grain (`_resolved_lineage`), a lineage that builds
+     to another concept (`_renamed_concept`) and the canonical name
+     (`_canonical_name`). The fast and slow paths each spelled a
+     concept's pseudonyms; both read `_base_pseudonyms`. A boolean or a
+     folded CASE's constant lineage (`_constant_lineage`) and the
+     aggregate test (`_is_aggregate_lineage`, a closure before) are
+     module functions.
+
+205. **`JoinScope.__init__` in owned steps (landed).** The scoped-join
+     registries (198 lines) read four closures over the environment; they
+     are module functions (`_is_binding_keyed`, `_is_rowset_keyed`,
+     `_is_derived_keyed`, `_rowset_outer_pair`). The collapsed-away
+     endpoints (`_outer_endpoints`) were collected twice, as
+     `scoped_merge_sources` and the pseudonym sources, by one loop: they
+     are one set, and the binding-keyed ones are a filter of it. The
+     closed pseudonym groups are `_closed_pseudonyms`.
+
+206. **The pins layer's `__init__` in owned steps (landed).**
+     `FactoryPins.__init__` (163 lines) adopts the join scope's registries
+     (`_adopt_join_scope`) and makes or shares the build caches
+     (`_init_build_caches`), in the order it did.
+
+207. **A select's and a multi-select's lineage builds in owned steps
+     (landed).** `_build_select_lineage` (139 lines) built two factories
+     that differed only in their scope's arguments; both are
+     `_select_scope_factory`. The normalization before the build
+     (`_normalized_select`), the WHERE-scope twins (`_where_scope_twins`)
+     and the selection (`_built_selection`) are steps.
+     `_build_multi_select_lineage_once` (113) had the same twin under the
+     environment's merges alone (`_env_merge_factory`), and its derived
+     outputs and visible outputs are steps.
+
+208. **Three more over 100 lines (landed).** `_build_function` (101):
+     the arguments as virtual concepts (`_raw_function_args`), `group` over
+     a bare aggregate (`_group_of_aggregate`), the CASE fold
+     (`_folded_case`) and one constructor for the three `BuildFunction`
+     spellings (`_built_function`). `QueryDatasource.__add__` (130): the
+     mergeability checks, the merged datasources and the merged source
+     maps. `scope_diagnostics`' `_visit_author` (110): the subquery
+     redirect and the record of an author aggregate or window.
+
+209. **A concept's derivation in owned steps (landed).**
+     `Concept.calculate_derivation` (111 lines, author and built lineages
+     alike) tested `lineage and isinstance(...)` thirteen times. A falsy
+     lineage answers first (`CONSTANT` for a constant, else `ROOT`, which
+     every arm fell through to), then an ordered class table, then the
+     function operator (`_function_derivation`), in the order the chain
+     tested them.
+
+210. **A concept's select grain in owned steps (landed).**
+     `Concept._get_select_grain_and_keys` (186 lines) is what the
+     `Factory` calls to resolve every concept's grain. Each arm of its
+     `elif` chain is a step that answers or passes, in order: a lineage
+     resolving to the select's grain (`_grain_inherited_lineage`: a bare
+     aggregate, a `by`-less wrapper, an argument-less numbering window), a
+     window ordered by a bare aggregate, a derived key, and a row-level
+     expression's rows (`_basic_row_grain`, with the aggregates' peers in
+     `_aggregate_peer_keys`).
+
+     After seams 203 to 210 no function in the query-generation path is
+     over 100 lines: the planner, the optimizer, the renderer, the build
+     and execute models, the `Factory`, the `trilogy/core` modules
+     `query_processor` reads, and the author concept's grain resolution.
+     The longest are `internal_ctes` (97) and `_datasource_is_exact_match`
+     (96). The functions over 100 lines left in `trilogy/core` and
+     `trilogy/dialect` are outside that path: datasource validation
+     (`validate_datasource`, 250), the mock dialect's data (`column_values`,
+     130), engine construction (`default_engine`, 129) and the
+     environment's import handling and advice (seam 211).
+
+211. **The author model's runtime cycle (measured, not built).** The next
+     structural seam. `core/models/author.py` (4,010 lines) is the model
+     the `Factory` builds from, and it is one runtime cycle of 40
+     definitions (2,832 lines: `analyze.py --runtime`), the shape
+     `build.py` had before seams 198 and 200. Its lower half reads its
+     upper half at run time in eleven places: `ConceptRef.with_reference_replacement`
+     (`Function`), `Grain.__add__` (`Conditional`), and nine `Concept`
+     methods (`__post_init__`, `calculate_is_aggregate`,
+     `get_select_grain_and_keys` and its steps, `sources`,
+     `calculate_derivation`, `_lineage_has_inline_aggregate`,
+     `calculate_granularity`, `with_filter`), each an `isinstance` chain
+     over the expression and statement-lineage classes. Seam 198's move
+     applies: each becomes a question the lineage answers (`ConceptArgs`
+     already sits below the concept to carry the defaults), and the
+     package split follows, as seam 201's did for `build/`.
+     `models/environment.py`'s two long functions (`add_import`, 116;
+     `_find_similar_concepts`, 113) are import handling and error advice,
+     not query generation.
+
+     **Gate** (seams 202 to 210 together, against `556feb9`):
+     - **Corpus** (206 statements, summary-table aggregates included): 0
+       moved.
+     - **Suite** (`-n 4`): 62,655 passed, none failed (62,654 on
+       `556feb9`). SQL capture against `556feb9`: 88 of 62,916 keys move,
+       none in its CTE or join count. All are the README's known noise:
+       column and union-arm order under hash seeds (the grain-check laws,
+       `test_gcat`'s environment, the script sources),
+       `test_input_narrowing`, ephemeral ports (`test_unbuilt_sources`),
+       the ingest CLI test's statement set, and dashboard keys one side's
+       run did not capture.
+     - **Oracle A/B** against `556feb9`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       0 broken, 0 still bad, 0 SQL changed.
+     - **Fuzzer:** 540/540.
+     - **Definitions:** `verify.py` for seam 202, 53 definitions identical.
+     - `mypy trilogy` and `black` are clean. `ruff check` is at the base's
+       own 231 (160 `ISC004`, 71 `EXE001`).
 
 ## Gate used
 
