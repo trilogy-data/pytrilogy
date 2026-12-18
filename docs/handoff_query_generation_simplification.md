@@ -280,11 +280,15 @@ What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below: three clauses (`fed_gate`,
 `_lookup_spans`, `_slice_scope`), each pinned to a row or a plan size, which
 a redesign rather than a harvest would retire. The structural work is done
-through seam 210: no query-generation module is over 1,000 lines and no
-function in the path over 100. The next structural seam is the author
-model's runtime cycle (audit, seam 211): `models/author.py` is one 40-name
-cycle that seam 198's move (each lineage answers the concept's question)
-would break before a package split.
+(seams 122 to 212): no query-generation module is over 1,000 lines, no
+function in the path is over 100, and none of the three model packages
+(`author/`, `build/`, `execute/`) has a runtime cycle but the model's own
+(a concept with its grain, the boolean expressions, a recursion). Seams 211
+and 212 took the last one: the author concept asks its lineage what it
+tested with `isinstance` (`ConceptArgs.unwrapped`, `pinned_grain`,
+`alias_arguments`, `is_aggregate_lineage`), select-grain resolution is
+`author/select_grain`, derivation and granularity are `models/derivation`,
+and `models/author.py` is the `author/` package.
 
 Pipeline stages as used below:
 
@@ -295,8 +299,13 @@ Pipeline stages as used below:
   turns them into CTEs (`models/execute/`: `CTE` in `cte`, over its layers
   `cte_sources`, `cte_reads` and `cte_grouping`, above `datasource`'s
   `QueryDatasource` and `joins`' `Join`; its leaves beside them).
-- MODELS: `Factory` (`models/build/factory/`, over its layers from `pins`
-  up to `environment`) builds the author model into the built classes in
+- MODELS: the author model (`models/author/`: `concept`, `functions`,
+  `conditions`, `lineage`, the `expressions` unions and `custom`, with
+  `select_grain` resolving a concept's grain in a select), and
+  `models/derivation` above it and the built model, which answers what a
+  lineage of either derives. The `Factory` (`models/build/factory/`, over
+  its layers from `pins` up to `environment`) builds the author model into
+  the built classes in
   `models/build/`, layered by runtime import: `concept` (`BuildConcept`,
   `BuildGrain`, what every lineage answers), `conditions`, `rollups`,
   `functions` (the expressions and their items), `lineage` and `naming`;

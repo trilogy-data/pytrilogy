@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 202 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 212 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -54,6 +54,14 @@ What it does not do, and you must:
   suite. A census plugin that rebinds a name in a list of modules needs the
   new modules added.
 - **Prose.** Comments and docs that say `module.name` need the new module.
+- **Per-module registrations.** A trailing call that reads `globals()`
+  (`install_dataclass_deepcopy`) stays only in the residual module; each new
+  module that defines what it registers needs its own (seam 212).
+- **Pydantic.** Pydantic resolves a dataclass's string annotations in its
+  own module's globals, so a name a module imports only under
+  `TYPE_CHECKING` fails a `TypeAdapter` at its first use, not at import.
+  Round-trip what the models serialize, and give the modules the names they
+  name (`author/expressions._share_model_names`, seam 212).
 
 ## One class
 
