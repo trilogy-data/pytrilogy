@@ -22,7 +22,9 @@ from .constants import (
     GROUPING_DERIVATIONS,
     IN_SET_PLAN,
     NESTED_DEPTHS,
+    EdgeKind,
 )
+from .edges import edge_kind
 from .models import (
     GroupBucket,
     pairing_keys,
@@ -418,7 +420,7 @@ def _unfiltered_filter_streams(
         and _reads_host_beside_rows(gid, chosen, shown, scope)
         and (
             build_fd_determines_all(scope.environment, b.grain_components, keys)
-            or _read_by_final_alone(gid, scope)
+            or _read_by_final_alone(gid, scope, covered)
         )
         and not _rows_filtered_by(gid, chosen, scope, memo)
         and not _content_hosted(b, chosen, keys | _row_columns(atom), scope)
@@ -453,12 +455,17 @@ def _pairs_on_host_grain(
     return False
 
 
-def _read_by_final_alone(gid: str, scope: "_PlacementScope") -> bool:
+def _read_by_final_alone(
+    gid: str, scope: "_PlacementScope", covered: set[str] | None = None
+) -> bool:
     """FINAL reads `gid`'s rows, directly or through a row value derived off
-    them (`coalesce(tree_form, 'none')` beside `tree_form ? c`)."""
+    them (`coalesce(tree_form, 'none')` beside `tree_form ? c`). Any other
+    reader in the host's cover (`covered`) reads past the host as FINAL
+    does: a window partitioned by the filter (`Filters.set_passes_no_gate`)."""
     graph, buckets = scope.group_graph, scope.buckets
     return all(
         succ == FINAL_NODE_ID
+        or (covered is not None and succ in covered)
         or (
             (b := buckets.get(succ)) is not None
             and b.derivation == Derivation.BASIC
@@ -572,7 +579,8 @@ def _groups_reach_final(gid: str, scope: "_PlacementScope") -> bool:
     """FINAL reads `gid`'s groups as they are: through a group at least as
     fine showing an output, `gid` itself included. A window regrouping them by a coarser key (`sum(count(x))
     over (partition by city)` of the `city, species` counts) pins no row of
-    them (`Filters.regrouped_host_pins_no_row`)."""
+    them (`Filters.regrouped_host_pins_no_row`), nor does a set, which feeds
+    no rows (`Filters.set_passes_no_gate`)."""
     graph, buckets = scope.group_graph, scope.buckets
     grain = buckets[gid].grain_components
     shown = {c.address for c in scope.mandatory_list}
@@ -580,6 +588,8 @@ def _groups_reach_final(gid: str, scope: "_PlacementScope") -> bool:
     while stack:
         current = stack.pop()
         for succ in graph.successors(current):
+            if edge_kind(scope.group_edges, current, succ) == EdgeKind.EXISTENCE:
+                continue
             if succ == FINAL_NODE_ID:
                 if shown & set(buckets[current].primary_members):
                     return True

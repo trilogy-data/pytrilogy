@@ -33,13 +33,16 @@ from trilogy.core.processing.nodes.base_node import (
     region_reads,
 )
 from trilogy.core.processing.nodes.select_node_v2 import row_chain
+from trilogy.utility import assume_unique
 
 from .condition_injection import (
     condition_row_args,
     has_existence_args,
 )
 from .constants import (
+    AGGREGATING_DERIVATIONS,
     FINAL_NODE_ID,
+    DepthLabel,
     EdgeKind,
 )
 from .edges import (
@@ -486,7 +489,9 @@ def _generated_group_node(
             ),
             set_filter_pushdown=_shown_by_statement(mandatory_list, environment),
             existence_source=gid not in ctx.value_forms
-            and feeds_existence(unfolded.group_graph, unfolded.group_edges, gid),
+            and _read_as_set(
+                unfolded.group_graph, unfolded.group_edges, unfolded.attrs, gid
+            ),
             collapse_to_grain=all(
                 unfolded.attrs[succ].derivation != Derivation.AGGREGATE
                 for succ in unfolded.group_graph.successors(gid)
@@ -601,6 +606,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         ctx.unbuilt[gid] = outputs
         return None
     inputs, outputs = _group_inputs(gid, ctx, derivation, select_addrs, outputs)
+    inputs = _without_condition_twins(inputs, attrs)
     candidates = _bridge_candidates(
         ctx.group_graph, ctx.group_edges, attrs, ctx.planned, gid
     )
@@ -720,3 +726,76 @@ def _set_read_as_value(
             for succ in group_graph.successors(gid)
         )
     )
+
+
+def _read_as_set(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+) -> bool:
+    """Whether a group feeds a set and nothing reads its values. A set whose
+    EXISTENCE edge was dropped (its consumer reaches it by lineage) is read
+    by FINAL's membership only: built as a CASE stream, the rows its
+    condition rejects would add NULL members (`Filters.set_holds_kept_rows`)."""
+    if feeds_existence(group_graph, group_edges, gid):
+        return True
+    if not attrs[gid].feeds_set_past_lineage:
+        return False
+    if set(group_graph.successors(gid)) != {FINAL_NODE_ID}:
+        return False
+    final = attrs[FINAL_NODE_ID]
+    read = set(final.final_contract.output_addresses if final.final_contract else ())
+    read |= {c.address for atom in final.condition_atoms for c in atom.row_arguments}
+    return not read & set(attrs[gid].output_concepts)
+
+
+def _recomputed_twins(attrs: dict[str, GroupAttrs]) -> frozenset[str]:
+    """Values a condition-phase group holds over every row that a select-phase
+    aggregate recomputes over the kept rows (`final_cover._same_rows`); one a
+    gate reads is the gate's own input, not a twin."""
+    gated = {
+        c.address
+        for o in attrs.values()
+        for atom in o.condition_atoms
+        for c in atom.row_arguments
+    }
+    held = {
+        m
+        for o in attrs.values()
+        if o.depth_label == DepthLabel.D1
+        for m in o.output_concepts
+        if m not in gated
+    }
+    return frozenset(
+        m
+        for o in attrs.values()
+        if o.derivation in AGGREGATING_DERIVATIONS and o.depth_label != DepthLabel.D1
+        for m in o.primary_members
+        if m in held and m not in o.twin_reused
+    )
+
+
+def _without_condition_twins(
+    inputs: _GroupInputs, attrs: dict[str, GroupAttrs]
+) -> _GroupInputs:
+    """A select-phase group joined to a condition-phase one for a gate reads
+    its values too; one a select-phase aggregate recomputes over the kept rows
+    is not that parent's to supply, or the reader takes the every-row value
+    (`Filters.condition_twin_reads_other_rows`)."""
+    if inputs.a.depth_label == DepthLabel.D1:
+        return inputs
+    twins = _recomputed_twins(attrs)
+    builds: list[ParentBuild] = []
+    for build in inputs.parent_builds:
+        node = build.node
+        if attrs[build.group_id].depth_label == DepthLabel.D1 and any(
+            c.address in twins for c in node.output_concepts
+        ):
+            node = node.copy().set_output_concepts(
+                assume_unique(
+                    [c for c in node.output_concepts if c.address not in twins]
+                )
+            )
+        builds.append(ParentBuild(build.group_id, node))
+    return dc_replace(inputs, parent_builds=builds)

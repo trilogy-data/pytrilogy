@@ -1843,4 +1843,66 @@ theorem total_beside_a_set_gates_the_rows :
     total = 6 ∧ set = [] ∧ kept = [] := by
   decide
 
+/-- `select tree_id where city = 'A' and max(height) by species in
+(max(height) by species ? species = 'Acer')`: the set is the values of the
+rows its condition keeps, `{7}`, so Ulmus (no height, a NULL max) is no
+member. The set's filter group reads the same aggregate the membership's left
+side is, so its EXISTENCE edge was dropped as implied by lineage, and the
+group was built as a CASE over every species: the three it rejects added a
+NULL member, which identity matching paired with Ulmus's NULL (`a4` came
+back, on main too). A set whose edge was dropped is still a set, built off
+the rows it keeps (`set_holds_kept_rows`). Species maxima, NULL as `none`:
+Acer, Quercus, Ulmus, Tilia. -/
+theorem set_holds_kept_rows :
+    let maxes : List (Nat × Option Nat) :=
+      [(0, some 7), (1, some 5), (2, none), (3, some 2)]
+    let set := (maxes.filter (·.1 == 0)).map (·.2)
+    let caseStream := maxes.map fun m => if m.1 == 0 then m.2 else none
+    set = [some 7] ∧ ¬ set.contains none ∧ caseStream.contains none := by
+  decide
+
+/-- `select city, tree_form, city ? city in (city ? count_distinct(tag) by
+city, tree_form = 2) as v0, min(min(height) by city, tree_form) over
+(partition by tree_form) as v1 where count(tree_id) by city, species >= 2`:
+only Acer in city A passes the gate, so one row, `(A, broadleaf)`. The gate's
+host is the `(city, tree_form)` aggregate, which feeds the window and the
+set's condition; `v0` was excused a restatement because its rows were taken
+for the host's groups, which reach FINAL through the set. A set feeds no rows:
+`v0`'s rows came off the ungated trees, and the window, keyed by form alone,
+paired them back on `broadleaf`, so B came back (`filters` 472860, on main
+too). A host's groups reach FINAL along row edges only, and a filter read past
+the host by FINAL and by readers the host covers owes FINAL the gate
+(`set_passes_no_gate`). Rows are `(city, species, form)`: city A 0, B 1;
+Acer 0, Quercus 1, Ulmus 2, Tilia 3; broadleaf 0, linden 1, none 2. -/
+theorem set_passes_no_gate :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 0), (0, 0, 0), (0, 1, 0), (0, 2, 2), (1, 0, 0), (1, 3, 1)]
+    let count (c s : Nat) := (trees.filter fun t => t.1 == c && t.2.1 == s).length
+    let kept := trees.filter fun t => count t.1 t.2.1 ≥ 2
+    let pairs (rows : List (Nat × Nat × Nat)) :=
+      (rows.map fun t => (t.1, t.2.2)).eraseDups
+    let windowForms := (pairs kept).map (·.2)
+    let joined := (pairs trees).filter fun p => windowForms.contains p.2
+    pairs kept = [(0, 0)] ∧ joined = [(0, 0), (1, 0)] := by
+  decide
+
+/-- `select species, tree_form ? tree_form in (tree_form ? avg(height) by
+species != 5) as v0 where (count(tree_id) by species <= 2 or city = 'B') and
+not (tree_form in (tree_form ? avg(height) by species != 5))`: the WHERE keeps
+Quercus, Ulmus and Acer's `b1` alone. The select's set reads the kept rows,
+where Acer averages 7, so broadleaf is a member; the WHERE's set read every
+row, where Acer averages 5. An aggregate inside a set keeps its address in
+both phases, so the select-phase average took the condition-phase one as its
+twin, and read it through the gate's join: every `v0` was NULL (`filters`
+508385, on main too). A condition-phase twin read other rows than the kept
+ones (`condition_twin_reads_other_rows`). Acer's heights `(city, height)`,
+NULL dropped: `a1` 3 and `b1` 7. -/
+theorem condition_twin_reads_other_rows :
+    let acer : List (Nat × Nat) := [(0, 3), (1, 7)]
+    let avg (rows : List (Nat × Nat)) :=
+      (rows.map (·.2)).foldl (· + ·) 0 / rows.length
+    let kept := acer.filter (·.1 == 1)
+    avg acer = 5 ∧ avg kept = 7 ∧ avg acer ≠ avg kept := by
+  decide
+
 end Trilogy.Filters
