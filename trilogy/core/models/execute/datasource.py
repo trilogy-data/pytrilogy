@@ -296,6 +296,23 @@ class QueryDatasource(ResolvedSource):
                 return True
         return False
 
+    def _merged_base(
+        self, merged_datasources: dict[str, BuildDatasource | QueryDatasource]
+    ) -> BuildDatasource | QueryDatasource | None:
+        # Carry the base from LHS through the merge; the merged datasources
+        # dict may have folded the original base into a wider entry (same
+        # safe_identifier), so resolve through it.
+        if self.base_datasource is None:
+            return None
+        return merged_datasources.get(
+            self.base_datasource.safe_identifier, self.base_datasource
+        )
+
+    def _merged_condition(self, other: QueryDatasource) -> BoolExpr | None:
+        if self.condition and other.condition:
+            return self.condition + other.condition
+        return self.condition or other.condition
+
     def __add__(self, other) -> QueryDatasource:
         # SyntaxError on purpose so generic TypeError handlers do not catch it
         if not isinstance(other, QueryDatasource):
@@ -315,14 +332,7 @@ class QueryDatasource(ResolvedSource):
         other_hidden: set[str] = other.hidden_concepts or set()
         # hidden is the minimum overlapping set
         hidden = self_hidden.intersection(other_hidden)
-        # Carry the base from LHS through the merge; the merged datasources
-        # dict may have folded the original base into a wider entry (same
-        # safe_identifier), so resolve through it.
-        merged_base: BuildDatasource | QueryDatasource | None = None
-        if self.base_datasource is not None:
-            merged_base = merged_datasources.get(
-                self.base_datasource.safe_identifier, self.base_datasource
-            )
+        merged_base = self._merged_base(merged_datasources)
         qds = QueryDatasource(
             input_concepts=unique(
                 self.input_concepts + other.input_concepts, "address"
@@ -335,11 +345,7 @@ class QueryDatasource(ResolvedSource):
             datasources=list(merged_datasources.values()),
             grain=self.grain,
             joins=unique(self.joins + other.joins, "unique_id"),
-            condition=(
-                self.condition + other.condition
-                if self.condition and other.condition
-                else self.condition or other.condition
-            ),
+            condition=self._merged_condition(other),
             source_type=self.source_type,
             # identity: dropping it reverts EXCEPT/INTERSECT to UNION_ALL,
             # re-sorting arms and renaming the merged source (#1078)
@@ -406,72 +412,88 @@ class QueryDatasource(ResolvedSource):
         self.__dict__["_shape_cache"] = result
         return result
 
-    def _compute_identifier(self) -> str:
-        if self.source_type == SourceType.UNION:
-            # The arms, each addressable by its underlying base table, are what
-            # make a union unique. Two unions over the same arms can be merged
-            # by combining their projected columns, so the outer grain (which
-            # reflects the projected column subset) is not part of the
-            # identifier. UnionCTE.condition is always None at render time
-            # (consumers wrap row-level filters as CASE), so the QDS-level
-            # condition is also irrelevant to identity. The operator IS
-            # identity: an except() over the same arms must not merge with a
-            # union() (and for EXCEPT the preserved arm order distinguishes
-            # a-except-b from b-except-a).
-            suffix = (
-                "_unioned"
-                if self.set_operator is SetOperator.UNION_ALL
-                else f"_{self.set_operator.name.lower()}ed"
-            )
-            return "_union_".join(d.identifier for d in self.datasources) + suffix
-        filters = string_to_hash(str(self.condition)) if self.condition else ""
-        grain = "_".join(
-            [str(c).replace(".", "_") for c in sorted(self.grain.components)]
+    def _union_identifier(self) -> str:
+        # The arms, each addressable by its underlying base table, are what
+        # make a union unique. Two unions over the same arms can be merged
+        # by combining their projected columns, so the outer grain (which
+        # reflects the projected column subset) is not part of the
+        # identifier. UnionCTE.condition is always None at render time
+        # (consumers wrap row-level filters as CASE), so the QDS-level
+        # condition is also irrelevant to identity. The operator IS
+        # identity: an except() over the same arms must not merge with a
+        # union() (and for EXCEPT the preserved arm order distinguishes
+        # a-except-b from b-except-a).
+        suffix = (
+            "_unioned"
+            if self.set_operator is SetOperator.UNION_ALL
+            else f"_{self.set_operator.name.lower()}ed"
         )
-        group = ""
-        if self.group_required:
-            keys = sorted(
-                x.address for x in self.output_concepts if x.purpose != Purpose.METRIC
-            )
-            group = "_grouped_by_" + "_".join(keys)
-        # Sort member identifiers: a join is commutative for identity, but
-        # optimization passes reassign ``datasources`` post-construction (no
-        # __post_init__ re-sort), so the same logical join can present its
-        # members in two orders. Canonicalizing here, like the sorted
-        # grain/filter suffixes, keeps A_join_B and B_join_A one identity so
-        # get_datasource_cte can find the built CTE. (The UNION path above
-        # keeps list order on purpose for EXCEPT arm semantics.)
+        return "_union_".join(d.identifier for d in self.datasources) + suffix
+
+    def _group_suffix(self) -> str:
+        if not self.group_required:
+            return ""
+        keys = sorted(
+            x.address for x in self.output_concepts if x.purpose != Purpose.METRIC
+        )
+        return "_grouped_by_" + "_".join(keys)
+
+    def _limit_suffix(self) -> str:
         # A row LIMIT is identity: a limited source is a proper row subset of
         # the same shape unlimited, so the two must never collide and merge.
         # The ordering rides along, since under a limit it selects which rows
         # survive. Same rule as the row-limited veto in ``deduplicate_nodes``.
-        limited = ""
-        if self.limit is not None:
-            limited = f"_limited_{self.limit}"
-            if self.ordering:
-                limited += f"_{string_to_hash(str(self.ordering))}"
+        if self.limit is None:
+            return ""
+        limited = f"_limited_{self.limit}"
+        if self.ordering:
+            limited += f"_{string_to_hash(str(self.ordering))}"
+        return limited
+
+    def _unnest_suffix(self) -> str:
         # An UNNEST in the FROM is identity for the mirror-image reason a limit
         # is: the unnested source is a row MULTIPLE of the same shape without
         # it, so the two must never collide and merge (``__add__`` rejects the
         # mismatch rather than silently folding an unnest into a plain scan).
-        unnested = ""
-        if self.join_derived_concepts:
-            unnested = "_unnest_" + "_".join(
-                sorted(c.address.replace(".", "_") for c in self.join_derived_concepts)
-            )
+        if not self.join_derived_concepts:
+            return ""
+        return "_unnest_" + "_".join(
+            sorted(c.address.replace(".", "_") for c in self.join_derived_concepts)
+        )
+
+    def _preserving_suffix(self) -> str:
         # A preserving join is identity: two merges of the same members that
         # type a join differently (one consumer's scan projects a `~` key the
         # other's does not) are different row sets, and merging their CTEs
         # keeps BOTH joins onto one alias.
-        preserving = ""
         outer = sorted(
             side
             for join in self.joins
             if isinstance(join, Join)
             for side in _null_extended_sides(join)
         )
-        if outer:
-            preserving = f"_preserving_{string_to_hash('|'.join(outer))}"
+        if not outer:
+            return ""
+        return f"_preserving_{string_to_hash('|'.join(outer))}"
+
+    def _compute_identifier(self) -> str:
+        if self.source_type == SourceType.UNION:
+            return self._union_identifier()
+        filters = string_to_hash(str(self.condition)) if self.condition else ""
+        grain = "_".join(
+            [str(c).replace(".", "_") for c in sorted(self.grain.components)]
+        )
+        group = self._group_suffix()
+        # Sort member identifiers: a join is commutative for identity, but
+        # optimization passes reassign ``datasources`` post-construction (no
+        # __post_init__ re-sort), so the same logical join can present its
+        # members in two orders. Canonicalizing here, like the sorted
+        # grain/filter suffixes, keeps A_join_B and B_join_A one identity so
+        # get_datasource_cte can find the built CTE. (The UNION path keeps
+        # list order on purpose for EXCEPT arm semantics.)
+        limited = self._limit_suffix()
+        unnested = self._unnest_suffix()
+        preserving = self._preserving_suffix()
         members = sorted(d.identifier for d in self.datasources)
         # Bracketed, or a join of a wrapped side reads as a wrapped join:
         # `A_join_B_at_g` + `_at_g` == `A_join_` + `B_at_g_at_g`.

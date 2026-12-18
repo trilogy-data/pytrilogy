@@ -10,7 +10,7 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.execute.cte import CompiledCTE
-from trilogy.core.validation.common import (
+from trilogy.execution.validation.common import (
     SAMPLE_LIMIT,
     ExpectationType,
     ValidationTest,

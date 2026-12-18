@@ -28,7 +28,7 @@ Re-profile before starting; the parse floor has moved since this was written.
   `__setattr__` tripwire on Concept/Datasource for post-registration writes
   so new mutation sites fail in CI rather than by corpus divergence.
 
-**(3) `trilogy/core/validation/fix.py` mutates `concept.keys` in place**
+**(3) `trilogy/execution/validation/fix.py` mutates `concept.keys` in place**
 (the `ConceptDeclarationStatement` and `PropertiesDeclarationStatement`
 branches, `statement.concept.keys = new_keys` / `concept.keys = new_keys`).
 One-shot CLI today and NOT stamp-covered (concept-level), so a fix run inside

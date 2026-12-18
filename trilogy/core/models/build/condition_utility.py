@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from datetime import date, datetime
-from typing import Any
+from typing import Any, TypeAlias
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
@@ -161,33 +161,36 @@ def flatten_conditions(
     return conditional
 
 
+ScalarConditionElement: TypeAlias = (
+    str
+    | float
+    | date
+    | datetime
+    | list[Any]
+    | BuildConcept
+    | BuildWindowItem
+    | BuildFilterItem
+    | BoolExpr
+    | BuildFunction
+    | BuildAggregateWrapper
+    | BuildCaseWhen
+    | BuildCaseElse
+    | BuildSubselectComparison
+    | MagicConstants
+    | TraitDataType
+    | DataType
+    | MapWrapper[Any, Any]
+    | ArrayType
+    | MapType
+    | NumericType
+    | DatePart
+    | ListWrapper[Any]
+    | TupleWrapper[Any]
+)
+
+
 def is_scalar_condition(
-    element: (
-        str
-        | float
-        | date
-        | datetime
-        | list[Any]
-        | BuildConcept
-        | BuildWindowItem
-        | BuildFilterItem
-        | BoolExpr
-        | BuildFunction
-        | BuildAggregateWrapper
-        | BuildCaseWhen
-        | BuildCaseElse
-        | BuildSubselectComparison
-        | MagicConstants
-        | TraitDataType
-        | DataType
-        | MapWrapper[Any, Any]
-        | ArrayType
-        | MapType
-        | NumericType
-        | DatePart
-        | ListWrapper[Any]
-        | TupleWrapper[Any]
-    ),
+    element: ScalarConditionElement,
     materialized: set[str] | None = None,
     seen: set[str] | None = None,
 ) -> bool:
@@ -215,21 +218,7 @@ def is_scalar_condition(
             is_scalar_condition(x, materialized, seen) for x in element.arguments
         )
     elif isinstance(element, CONCEPT_TYPES):
-        if materialized and element.address in materialized:
-            return True
-        # lineage is a DAG: a concept already walked was scalar
-        if element.address in seen:
-            return True
-        seen.add(element.address)
-        # Recurse into the lineage so an aggregate wrapped behind a concept
-        # name (directly, in an expression, or in a boolean) is seen and
-        # routed to HAVING rather than inlined in WHERE.
-        if element.lineage and isinstance(
-            element.lineage,
-            AGGREGATE_TYPES + FUNCTION_TYPES + CONDITION_TYPES,
-        ):
-            return is_scalar_condition(element.lineage, materialized, seen)
-        return True
+        return _is_scalar_concept(element, materialized, seen)
     elif isinstance(element, AGGREGATE_TYPES):
         return is_scalar_condition(element.function, materialized, seen)
     elif isinstance(element, CONDITIONAL_TYPES):
@@ -244,6 +233,26 @@ def is_scalar_condition(
         return is_scalar_condition(element.expr, materialized, seen)
     elif isinstance(element, MagicConstants):
         return True
+    return True
+
+
+def _is_scalar_concept(
+    element: BuildConcept, materialized: set[str] | None, seen: set[str]
+) -> bool:
+    if materialized and element.address in materialized:
+        return True
+    # lineage is a DAG: a concept already walked was scalar
+    if element.address in seen:
+        return True
+    seen.add(element.address)
+    # Recurse into the lineage so an aggregate wrapped behind a concept
+    # name (directly, in an expression, or in a boolean) is seen and
+    # routed to HAVING rather than inlined in WHERE.
+    if element.lineage and isinstance(
+        element.lineage,
+        AGGREGATE_TYPES + FUNCTION_TYPES + CONDITION_TYPES,
+    ):
+        return is_scalar_condition(element.lineage, materialized, seen)
     return True
 
 
@@ -517,5 +526,3 @@ def is_null_concept(atom: object) -> BuildConcept | None:
     """X of a plain ``X IS NULL``."""
     test = null_test(atom)
     return test[0] if test is not None and test[1] else None
-
-

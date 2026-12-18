@@ -274,7 +274,7 @@ workspaces (trace-level debugging); a `--no-report` flag suppresses it.
 ## Code moves (shared with evals, single source of truth)
 
 - Row comparison (`_results_equal`, `_comparison_row`, `_bucket_matches`) moves from
-  `evals/common/scoring.py` into `trilogy/core/validation/rows.py`; evals imports it
+  `evals/common/scoring.py` into `trilogy/execution/validation/rows.py`; evals imports it
   from trilogy so the two surfaces can't diverge. (Note: bring the logic, not the
   eval-side quirks — the exact-integer carve-out defect tracked for q66 should be
   fixed on the way in.)

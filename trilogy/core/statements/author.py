@@ -177,6 +177,14 @@ class SelectJoin:
         return self.join_type.merge_modifiers
 
 
+def _is_aggregate_lineage(lineage: Any) -> bool:
+    if isinstance(lineage, Function):
+        return lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+    if isinstance(lineage, AggregateWrapper):
+        return lineage.function.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+    return False
+
+
 @dataclass
 class SelectStatement(HasUUID, SelectTypeMixin):
     selection: list[SelectItem]
@@ -443,71 +451,64 @@ class SelectStatement(HasUUID, SelectTypeMixin):
         )
 
     def validate_syntax(self, environment: Environment):
+        self._resolve_where_undefined(environment)
+        self._reject_where_select_aggregates(environment)
+        self._reject_unprojected_clause_refs()
+
+    def _resolve_where_undefined(self, environment: Environment) -> None:
+        if not self.where_clause:
+            return
+        replacements: list[tuple[str, ConceptRef]] = []
+        for x in self.where_clause.concept_arguments:
+            if isinstance(x, UndefinedConcept):
+                validate = environment.concepts.get(x.address)
+                if validate:
+                    replacements.append((x.address, validate.reference))
+                else:
+                    environment.concepts.raise_undefined(
+                        x.address, x.metadata.line_number if x.metadata else None
+                    )
+        if replacements:
+            self.where_clauses = [
+                wc.with_reference_replacement(replacements) for wc in self.where_clauses
+            ]
+
+    def _reject_where_select_aggregates(self, environment: Environment) -> None:
         # Local import: having_normalization imports models.author, which this
         # module is already in the import path of.
         from trilogy.core.having_normalization.aggregates import (
             scalar_where_aggregate_advice,
         )
 
-        if self.where_clause:
-            replacements: list[tuple[str, ConceptRef]] = []
-            for x in self.where_clause.concept_arguments:
-                if isinstance(x, UndefinedConcept):
-                    validate = environment.concepts.get(x.address)
-                    if validate:
-                        replacements.append((x.address, validate.reference))
-                    else:
-                        environment.concepts.raise_undefined(
-                            x.address, x.metadata.line_number if x.metadata else None
-                        )
-            if replacements:
-                self.where_clauses = [
-                    wc.with_reference_replacement(replacements)
-                    for wc in self.where_clauses
-                ]
         # Only a SCALAR select (no grouping key) restricts a WHERE aggregate that is
         # also derived in the select; a grouped select computes it at the select
         # grain over the WHERE-unfiltered universe as a valid pre-aggregation gate.
         first_stage = self.first_where_stage
-        if first_stage and not self.grain.components:
-            for cref in first_stage.concept_arguments:
-                concept = environment.concepts[cref.address]
-                if isinstance(concept, UndefinedConcept):
-                    continue
-                concept_lineage = (
-                    concept.lineage.content
-                    if isinstance(concept.lineage, FunctionCallWrapper)
-                    else concept.lineage
+        if not (first_stage and not self.grain.components):
+            return
+        for cref in first_stage.concept_arguments:
+            concept = environment.concepts[cref.address]
+            if isinstance(concept, UndefinedConcept):
+                continue
+            concept_lineage = (
+                concept.lineage.content
+                if isinstance(concept.lineage, FunctionCallWrapper)
+                else concept.lineage
+            )
+            if (
+                _is_aggregate_lineage(concept_lineage)
+                and concept.address in self.locally_derived
+            ):
+                raise SyntaxError(
+                    f"Cannot reference an aggregate derived in the select "
+                    f"({concept.address}) in the same statement where clause; "
+                    + scalar_where_aggregate_advice(
+                        concept.address.split(".")[-1], concept_lineage
+                    )
+                    + f" Line: {self.meta.line_number}"
                 )
-                if (
-                    concept_lineage
-                    and isinstance(concept_lineage, Function)
-                    and concept_lineage.operator
-                    in FunctionClass.AGGREGATE_FUNCTIONS.value
-                ) and concept.address in self.locally_derived:
-                    raise SyntaxError(
-                        f"Cannot reference an aggregate derived in the select "
-                        f"({concept.address}) in the same statement where clause; "
-                        + scalar_where_aggregate_advice(
-                            concept.address.split(".")[-1], concept_lineage
-                        )
-                        + f" Line: {self.meta.line_number}"
-                    )
 
-                if (
-                    concept_lineage
-                    and isinstance(concept_lineage, AggregateWrapper)
-                    and concept_lineage.function.operator
-                    in FunctionClass.AGGREGATE_FUNCTIONS.value
-                ) and concept.address in self.locally_derived:
-                    raise SyntaxError(
-                        f"Cannot reference an aggregate derived in the select "
-                        f"({concept.address}) in the same statement where clause; "
-                        + scalar_where_aggregate_advice(
-                            concept.address.split(".")[-1], concept_lineage
-                        )
-                        + f" Line: {self.meta.line_number}"
-                    )
+    def _reject_unprojected_clause_refs(self) -> None:
         output_addresses = {x.address for x in self.output_components}
         alias_sources = self.alias_source_addresses
         allowed_addresses = output_addresses | alias_sources

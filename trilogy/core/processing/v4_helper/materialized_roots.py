@@ -173,43 +173,32 @@ def _existence_args(
     ]
 
 
-def _candidate_root(
-    demand: _RootDemand, concept: BuildConcept, row_grain: BuildGrain
-) -> tuple[bool, list[BuildDatasource]]:
-    """Whether a table binds `concept` as a root as-is, else the finer tables
-    it rolls up from."""
+def _unnest_root(
+    demand: _RootDemand, concept: BuildConcept, condition_only: bool
+) -> bool:
+    # No grain-equality gate: a `persist ... from select key, unnest_val`
+    # table declares the coarser key grain but physically holds one row
+    # per unnest value, so the scan reproduces them. The merge-onto-key
+    # shape is excluded by the partial-column check in the predicate.
+    return not condition_only and any(
+        _datasource_materializes(concept, ds, demand.where, demand.environment)
+        for ds in demand.datasources
+    )
+
+
+def _reads_as_is(
+    demand: _RootDemand, concept: BuildConcept, condition_only: bool
+) -> bool:
     where, environment = demand.where, demand.environment
     datasources, unions = demand.datasources, demand.unions
-    condition_only = concept.address not in demand.mandatory_addresses
-    # Short-circuit only derivations a datasource row fully reproduces: a
-    # precomputed AGGREGATE/scalar BASIC, or an UNNEST a table persists
-    # directly. The other row-shaping derivations (ROWSET/RECURSIVE/FILTER/
-    # WINDOW/...) generate or drop rows a scan wouldn't reproduce; enabling
-    # them would each need its own population-vs-conditions validation.
-    if concept.derivation == Derivation.UNNEST:
-        # No grain-equality gate: a `persist ... from select key, unnest_val`
-        # table declares the coarser key grain but physically holds one row
-        # per unnest value, so the scan reproduces them. The merge-onto-key
-        # shape is excluded by the partial-column check in the predicate.
-        return (
-            not condition_only
-            and any(
-                _datasource_materializes(concept, ds, where, environment)
-                for ds in datasources
-            )
-        ), []
-    if concept.derivation not in (Derivation.AGGREGATE, Derivation.BASIC):
-        return False, []
-    is_aggregate = concept.derivation == Derivation.AGGREGATE
     # EXACT: a datasource at the target grain materializes the concept.
-    exact = _exactly_materialized(
+    if _exactly_materialized(
         concept, demand.target_grain, where, environment, datasources, unions
-    )
-    if exact:
-        return True, []
+    ):
+        return True
     # a WHERE's total reads every row, as does any total of an unfiltered
     # select (`Rollup.total_gate_from_summary`)
-    if _total_rolls_up(
+    return _total_rolls_up(
         concept, condition_only, where, environment, datasources, unions
     ) or _coarse_rolls_up(
         concept,
@@ -220,16 +209,26 @@ def _candidate_root(
         environment,
         datasources,
         unions,
-    ):
-        return True, []
+    )
+
+
+def _finer_rollup_sources(
+    demand: _RootDemand,
+    concept: BuildConcept,
+    row_grain: BuildGrain,
+    condition_only: bool,
+) -> list[BuildDatasource]:
     # A rolled root joins the target-grain scan, so an aggregate at another
     # grain (`count(x) by *` beside per-city rows) plans as its own group.
     if (
         condition_only
-        or not (is_aggregate and _is_rollable_aggregate(concept))
-        or not at_own_grain(concept, row_grain, environment.concepts)
+        or not (
+            concept.derivation == Derivation.AGGREGATE
+            and _is_rollable_aggregate(concept)
+        )
+        or not at_own_grain(concept, row_grain, demand.environment.concepts)
     ):
-        return False, []
+        return []
     # ROLLUP: a finer-grain table binds the same aggregate expression and it
     # can be rolled up to the target grain. Neither address nor canonical
     # address can gate this: the finer instance is grain-pinned to a
@@ -248,15 +247,35 @@ def _candidate_root(
     # pushes the filter pre-aggregation, and rolls up. A coarser table is
     # never matched under a finer filter, so post-rollup decoupling can't
     # double-count.
-    return False, _rollup_sources(
+    return _rollup_sources(
         concept,
         demand.mandatory_list,
         demand.target_grain,
-        where,
-        environment,
-        datasources,
-        unions,
+        demand.where,
+        demand.environment,
+        demand.datasources,
+        demand.unions,
     )
+
+
+def _candidate_root(
+    demand: _RootDemand, concept: BuildConcept, row_grain: BuildGrain
+) -> tuple[bool, list[BuildDatasource]]:
+    """Whether a table binds `concept` as a root as-is, else the finer tables
+    it rolls up from."""
+    condition_only = concept.address not in demand.mandatory_addresses
+    # Short-circuit only derivations a datasource row fully reproduces: a
+    # precomputed AGGREGATE/scalar BASIC, or an UNNEST a table persists
+    # directly. The other row-shaping derivations (ROWSET/RECURSIVE/FILTER/
+    # WINDOW/...) generate or drop rows a scan wouldn't reproduce; enabling
+    # them would each need its own population-vs-conditions validation.
+    if concept.derivation == Derivation.UNNEST:
+        return _unnest_root(demand, concept, condition_only), []
+    if concept.derivation not in (Derivation.AGGREGATE, Derivation.BASIC):
+        return False, []
+    if _reads_as_is(demand, concept, condition_only):
+        return True, []
+    return False, _finer_rollup_sources(demand, concept, row_grain, condition_only)
 
 
 def _candidate_roots(
@@ -335,29 +354,44 @@ def materialized_root_addresses(
     would filter the wrong rows."""
     if not mandatory_list:
         return frozenset()
-    target_grain = BuildGrain.from_concepts(mandatory_list)
-    where = combine_where_clauses(conditions)
     mandatory_addresses = {c.address for c in mandatory_list}
     condition_args_by_address = _condition_row_args(conditions, mandatory_addresses)
     candidates = mandatory_list + list(condition_args_by_address.values())
     candidates.extend(_pseudonym_origin_args(candidates, environment, datasources))
-    out = _binding_only_roots(
-        candidates + _existence_args(conditions, environment),
-        environment,
-        datasources,
-        where,
-    )
     demand = _RootDemand(
         mandatory_list,
         mandatory_addresses,
-        target_grain,
-        where,
+        BuildGrain.from_concepts(mandatory_list),
+        combine_where_clauses(conditions),
         environment,
         datasources,
         unions,
     )
+    out, rolled_roots, rollup_sources = _direct_roots(demand, candidates, conditions)
+    return _rolled_up_roots(
+        demand,
+        out,
+        rolled_roots,
+        rollup_sources,
+        list(condition_args_by_address.values()),
+    )
+
+
+def _direct_roots(
+    demand: _RootDemand,
+    candidates: list[BuildConcept],
+    conditions: list[BuildWhereClause],
+) -> tuple[set[str], set[str], list[BuildDatasource]]:
+    """The roots read before nested rollups; the rolled ones, and their tables."""
+    environment, datasources = demand.environment, demand.datasources
+    out = _binding_only_roots(
+        candidates + _existence_args(conditions, environment),
+        environment,
+        datasources,
+        demand.where,
+    )
     row_grain = _expression_reduced_grain(
-        _keyed_grain(target_grain, environment), environment
+        _keyed_grain(demand.target_grain, environment), environment
     )
     direct, rolled_roots, rollup_sources = _candidate_roots(
         demand, candidates, row_grain
@@ -365,25 +399,47 @@ def materialized_root_addresses(
     out.update(direct)
     out |= _derived_key_roots(demand)
     out |= _stored_coarser_roots(
-        candidates, target_grain, out | rolled_roots, where, environment, datasources
+        candidates,
+        demand.target_grain,
+        out | rolled_roots,
+        demand.where,
+        environment,
+        datasources,
     )
+    return out, rolled_roots, rollup_sources
+
+
+def _rolled_up_roots(
+    demand: _RootDemand,
+    out: set[str],
+    rolled_roots: set[str],
+    rollup_sources: list[BuildDatasource],
+    condition_args: list[BuildConcept],
+) -> frozenset[str]:
+    """The roots with the nested rollups folded in, then the rolled ones
+    unless a finer filter cannot reach them."""
+    mandatory_list, where = demand.mandatory_list, demand.where
     nested_exact, nested = _nested_rollup_roots(
-        mandatory_list, out | rolled_roots, where, environment, datasources, unions
+        mandatory_list,
+        out | rolled_roots,
+        where,
+        demand.environment,
+        demand.datasources,
+        demand.unions,
     )
     out |= nested_exact
     rolled_roots |= nested.keys()
     rollup_sources.extend(ds for sources in nested.values() for ds in sources)
     if rolled_roots and not _finer_filter_reaches_rollup(
-        mandatory_list, rolled_roots, rollup_sources, target_grain, where, environment
-    ):
-        return frozenset(out)
-    return _with_rollups(
-        demand,
-        out,
+        mandatory_list,
         rolled_roots,
         rollup_sources,
-        list(condition_args_by_address.values()),
-    )
+        demand.target_grain,
+        where,
+        demand.environment,
+    ):
+        return frozenset(out)
+    return _with_rollups(demand, out, rolled_roots, rollup_sources, condition_args)
 
 
 def _aggregated_derived_keys(

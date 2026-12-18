@@ -425,27 +425,14 @@ def _terminal_basic_grouping_provider(
     return best_gid
 
 
-def _synthetic_dimension_regraft_parent(
+def _unfiltered_root_preds(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
-    sets: ConceptSets,
-    buckets: dict[str, GroupBucket],
     concept_attrs: dict[str, ConceptAttrs],
     gid: str,
-) -> RowProvider | None:
-    current = attrs[gid]
-    if current.derivation != Derivation.BASIC:
-        return None
-    # A condition-phase (d1) group's real input demand only lands when atoms
-    # are injected AFTER this regraft runs; a synthetic bucket built from its
-    # pre-injection inputs would freeze out the lineage columns the
-    # condition's derived arg needs.
-    if current.depth_label == DepthLabel.D1:
-        return None
-    key = set(current.grain_components)
-    if not key:
-        return None
+) -> list[str] | None:
+    """`gid`'s lineage parents when every one is a ROOT no WHERE filters."""
     lineage_preds = lineage_predecessors(group_graph, group_edges, gid)
     root_preds = [
         pred for pred in lineage_preds if attrs[pred].derivation == Derivation.ROOT
@@ -467,6 +454,19 @@ def _synthetic_dimension_regraft_parent(
         for feeder in group_graph.predecessors(pred)
     ):
         return None
+    return root_preds
+
+
+def _key_lookup_inputs(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    sets: ConceptSets,
+    concept_attrs: dict[str, ConceptAttrs],
+    gid: str,
+    key: set[str],
+) -> list[str] | None:
+    """`gid`'s inputs when `key` determines each and a grouping reads at a
+    grain holding `key`."""
     inputs = sorted(sets.inputs_of(gid))
     if not inputs:
         return None
@@ -491,6 +491,38 @@ def _synthetic_dimension_regraft_parent(
         if candidate != FINAL_NODE_ID
         and attrs[candidate].derivation in GROUPING_DERIVATIONS
     ):
+        return None
+    return inputs
+
+
+def _synthetic_dimension_regraft_parent(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    sets: ConceptSets,
+    buckets: dict[str, GroupBucket],
+    concept_attrs: dict[str, ConceptAttrs],
+    gid: str,
+) -> RowProvider | None:
+    current = attrs[gid]
+    if current.derivation != Derivation.BASIC:
+        return None
+    # A condition-phase (d1) group's real input demand only lands when atoms
+    # are injected AFTER this regraft runs; a synthetic bucket built from its
+    # pre-injection inputs would freeze out the lineage columns the
+    # condition's derived arg needs.
+    if current.depth_label == DepthLabel.D1:
+        return None
+    key = set(current.grain_components)
+    if not key:
+        return None
+    root_preds = _unfiltered_root_preds(
+        group_graph, group_edges, attrs, concept_attrs, gid
+    )
+    if root_preds is None:
+        return None
+    inputs = _key_lookup_inputs(group_graph, attrs, sets, concept_attrs, gid, key)
+    if inputs is None:
         return None
 
     dimension_root = _covering_dimension_root(root_preds, inputs, attrs, buckets)

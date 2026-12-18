@@ -19,6 +19,7 @@ from trilogy.core.processing.aggregate_rollup import (
     source_rollup_concepts,
 )
 from trilogy.core.processing.basic_graph import (
+    BasicConceptGraph,
     build_basic_concept_graph,
     get_derivable_concepts,
 )
@@ -58,23 +59,7 @@ class _GraphSink:
         g.add_edges_from(self.edges)
 
 
-def add_concept(
-    concept: BuildConcept,
-    g: ReferenceGraph,
-    concept_mapping: dict[str, BuildConcept],
-    default_concept_graph: dict[str, BuildConcept],
-    seen: set[str],
-    node_stash: dict[str, str],
-    sink: _GraphSink,
-):
-    # if we have sources, recursively add them
-    node_name = concept_to_node(concept, node_stash)
-    if node_name in seen:
-        return
-    seen.add(node_name)
-    g.concepts[node_name] = concept
-    sink.add_node(node_name)
-    root_name = node_name.split("@", 1)[0]
+def _graph_sources(concept: BuildConcept) -> Sequence[BuildConcept]:
     # A FILTER concept's `? <cond>` args are not join inputs — the filtered value
     # is sourced from its content alone, and the condition may legitimately
     # reference an outer/correlated concept in a different model. Adding condition
@@ -95,6 +80,27 @@ def add_concept(
             sources = list(concept.lineage.where.row_arguments)
     else:
         sources = concept.concept_arguments
+    return sources
+
+
+def add_concept(
+    concept: BuildConcept,
+    g: ReferenceGraph,
+    concept_mapping: dict[str, BuildConcept],
+    default_concept_graph: dict[str, BuildConcept],
+    seen: set[str],
+    node_stash: dict[str, str],
+    sink: _GraphSink,
+):
+    # if we have sources, recursively add them
+    node_name = concept_to_node(concept, node_stash)
+    if node_name in seen:
+        return
+    seen.add(node_name)
+    g.concepts[node_name] = concept
+    sink.add_node(node_name)
+    root_name = node_name.split("@", 1)[0]
+    sources = _graph_sources(concept)
     if sources:
         for source in sources:
             if not isinstance(source, BuildConcept):
@@ -216,30 +222,9 @@ def _source_rollup_edges(
     return edges
 
 
-def generate_adhoc_graph(
-    concepts: list[BuildConcept],
-    scope: ScopeDatasources,
-    default_concept_graph: dict[str, BuildConcept],
-) -> ReferenceGraph:
-    g = ReferenceGraph()
-    g.scope = scope
-    datasources = scope.datasources
-    concept_mapping = {x.address: x for x in concepts}
-    node_stash: dict[str, str] = {}
-    seen: set[str] = set()
-    for concept in concepts:
-        if not isinstance(concept, BuildConcept):
-            raise TypeError(f"Invalid non-build concept {concept}")
-
-    # add all parsed concepts; node/edge inserts accumulate in the sink and
-    # land in two batched core calls
-    sink = _GraphSink()
-    for concept in concepts:
-        add_concept(
-            concept, g, concept_mapping, default_concept_graph, seen, node_stash, sink
-        )
-    sink.flush(g)
-
+def _add_rowset_anchors(
+    g: ReferenceGraph, concepts: list[BuildConcept], node_stash: dict[str, str]
+) -> None:
     # A rowset has no datasource node, so its outputs are otherwise uncoordinated
     # in the graph — unlike a datasource's columns, which the datasource node
     # co-locates. Add a co-locating anchor node per rowset connecting its outputs,
@@ -270,44 +255,79 @@ def generate_adhoc_graph(
             anchor_edges.append((member, anchor))
         g.add_edges_from(anchor_edges)
 
+
+def _add_datasource(
+    g: ReferenceGraph,
+    dataset: BuildDatasource,
+    basic_graph: BasicConceptGraph,
+    default_concept_graph: dict[str, BuildConcept],
+    node_stash: dict[str, str],
+) -> None:
+    node = datasource_to_node(dataset)
+    g.datasources[node] = dataset
+    g.add_datasource_node(node, dataset)
+    eligible = dataset.concepts
+    already_present = {x.canonical_address for x in eligible}
+    complete_contains = {
+        c.concept.canonical_address for c in dataset.columns if c.is_complete
+    }
+    for derived in get_derivable_concepts(
+        basic_graph, complete_contains, already_present
+    ):
+        eligible.append(derived)
+
+    # Collect this datasource's edges and inject them in one Rust call;
+    # the per-edge Python<->Rust crossing dominated otherwise. The core
+    # adds endpoint nodes as needed, so explicit add_node is unnecessary.
+    edges: list[tuple[str, str]] = []
+    for concept in eligible:
+        cnode = concept_to_node(concept, node_stash)
+        g.concepts[cnode] = concept
+
+        edges.append((node, cnode))
+        edges.append((cnode, node))
+        # if there is a key on a table at a different grain
+        # add an FK edge to the canonical source, if it exists
+        # for example, order ID on order product table
+        default = get_default_grain_concept(concept, default_concept_graph)
+
+        if concept != default:
+
+            dcnode = concept_to_node(default, node_stash)
+            g.concepts[dcnode] = default
+            edges.append((cnode, dcnode))
+            edges.append((dcnode, cnode))
+    g.add_edges_from(edges)
+
+
+def generate_adhoc_graph(
+    concepts: list[BuildConcept],
+    scope: ScopeDatasources,
+    default_concept_graph: dict[str, BuildConcept],
+) -> ReferenceGraph:
+    g = ReferenceGraph()
+    g.scope = scope
+    datasources = scope.datasources
+    concept_mapping = {x.address: x for x in concepts}
+    node_stash: dict[str, str] = {}
+    seen: set[str] = set()
+    for concept in concepts:
+        if not isinstance(concept, BuildConcept):
+            raise TypeError(f"Invalid non-build concept {concept}")
+
+    # add all parsed concepts; node/edge inserts accumulate in the sink and
+    # land in two batched core calls
+    sink = _GraphSink()
+    for concept in concepts:
+        add_concept(
+            concept, g, concept_mapping, default_concept_graph, seen, node_stash, sink
+        )
+    sink.flush(g)
+
+    _add_rowset_anchors(g, concepts, node_stash)
     basic_graph = build_basic_concept_graph(concepts)
-
     for dataset in datasources:
-        node = datasource_to_node(dataset)
-        g.datasources[node] = dataset
-        g.add_datasource_node(node, dataset)
-        eligible = dataset.concepts
-        already_present = {x.canonical_address for x in eligible}
-        complete_contains = {
-            c.concept.canonical_address for c in dataset.columns if c.is_complete
-        }
-        for derived in get_derivable_concepts(
-            basic_graph, complete_contains, already_present
-        ):
-            eligible.append(derived)
-
-        # Collect this datasource's edges and inject them in one Rust call;
-        # the per-edge Python<->Rust crossing dominated otherwise. The core
-        # adds endpoint nodes as needed, so explicit add_node is unnecessary.
-        edges: list[tuple[str, str]] = []
-        for concept in eligible:
-            cnode = concept_to_node(concept, node_stash)
-            g.concepts[cnode] = concept
-
-            edges.append((node, cnode))
-            edges.append((cnode, node))
-            # if there is a key on a table at a different grain
-            # add an FK edge to the canonical source, if it exists
-            # for example, order ID on order product table
-            default = get_default_grain_concept(concept, default_concept_graph)
-
-            if concept != default:
-
-                dcnode = concept_to_node(default, node_stash)
-                g.concepts[dcnode] = default
-                edges.append((cnode, dcnode))
-                edges.append((dcnode, cnode))
-        g.add_edges_from(edges)
+        _add_datasource(g, dataset, basic_graph, default_concept_graph, node_stash)
     g.add_edges_from(rollup_edges(concepts, datasources, node_stash))
     return g
 

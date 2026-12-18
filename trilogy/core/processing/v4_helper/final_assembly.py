@@ -31,7 +31,7 @@ from .final_sole_contributor import _assemble_sole_contributor
 from .grain_contract import _filter_built_columns, _filter_group_keys
 from .group_parts import RootRequest, _GroupBuild
 from .history import V4History
-from .join_plan import elect_bridges, plan_final_join
+from .join_plan import JoinPlan, elect_bridges, plan_final_join
 from .models import ExtentOwnership, GroupAttrs, pairing_keys
 from .parent_folds import _elide_single_parent_passthrough
 from .planned_key_sides import _group_region_reads, _planned_side
@@ -108,6 +108,27 @@ def _uncovered_final_side(
     return _planned_side(built, planned[0])
 
 
+def _sides_columns(
+    attrs: dict[str, GroupAttrs],
+    per_group: dict[str, list[BuildConcept]],
+    sides: list[str],
+    environment: BuildEnvironment,
+) -> set[str]:
+    """What the FINAL sides render: a ROOT contributor its cover, any other
+    side its outputs under each merged spelling."""
+    return set().union(
+        *(
+            (
+                {c.address for c in per_group[gid]}
+                if gid in per_group and attrs[gid].derivation == Derivation.ROOT
+                else set(attrs[gid].output_concepts)
+                | _merged_spellings(attrs[gid], environment)
+            )
+            for gid in sides
+        )
+    )
+
+
 def _final_extra_sides(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -128,17 +149,7 @@ def _final_extra_sides(
     candidates = [g for g in candidates if not only_a_set(group_graph, group_edges, g)]
     sides = [*per_group, *bridges]
     roots = [g for g in per_group if attrs[g].derivation == Derivation.ROOT]
-    available = set().union(
-        *(
-            (
-                {c.address for c in per_group[gid]}
-                if gid in per_group and attrs[gid].derivation == Derivation.ROOT
-                else set(attrs[gid].output_concepts)
-                | _merged_spellings(attrs[gid], environment)
-            )
-            for gid in sides
-        )
-    )
+    available = _sides_columns(attrs, per_group, sides, environment)
     spans = frozenset().union(
         *(_group_region_reads(group_graph, attrs, gid) for gid in sides)
     )
@@ -269,27 +280,13 @@ def _assemble_final_node(
     return _merged_final(fa, mandatory_list, graph)
 
 
-def _final_assembly(
-    group_graph: nx.DiGraph,
-    group_edges: EdgeMap,
-    attrs: dict[str, GroupAttrs],
+def _built_filter_reads(
     built: dict[str, StrategyNode],
-    mandatory_list: list[BuildConcept],
+    attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
-    graph: ReferenceGraph,
-    history: V4History,
-    root_requests: dict[str, RootRequest],
-    cover: _FinalCover,
-    arms_delivered: bool,
-    facts: _FinalFacts,
-) -> _FinalAssembly:
-    """The join plan over the cover. It states, from stage-2 facts, what
-    identifies each contributor's rows and which keys each ROOT must carry to
-    pair with its siblings. Its merge grain is the grain the grouping and
-    barrier-pinned contributors fix: a dimension scan projects its FD
-    attributes at it (keeping the join key) instead of deduping to its own key
-    grain and cross-joining ON 1=1."""
-    per_group = cover.per_group
+) -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """Each built FILTER group's columns, and the group keys of those that
+    group."""
     built_filters = {
         gid: _filter_built_columns(environment, node, attrs[gid].grain_components)
         for gid, node in built.items()
@@ -300,6 +297,23 @@ def _final_assembly(
         for gid in built_filters
         if (keys := _filter_group_keys(built[gid])) is not None
     }
+    return built_filters, grouped_filters
+
+
+def _final_join(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    built: dict[str, StrategyNode],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    cover: _FinalCover,
+    facts: _FinalFacts,
+) -> tuple[dict[str, frozenset[str]], JoinPlan, _FinalExtras, JoinPlan]:
+    """The built filters' columns, the elected bridges, the extra sides the
+    FINAL WHERE needs, and the join plan over all of them."""
+    per_group = cover.per_group
+    built_filters, grouped_filters = _built_filter_reads(built, attrs, environment)
     bridged = elect_bridges(
         group_graph,
         attrs,
@@ -332,6 +346,39 @@ def _final_assembly(
         extras=bridged.extras + extras.groups,
         built=built_filters,
         grouped=grouped_filters,
+    )
+    return built_filters, bridged, extras, plan
+
+
+def _final_assembly(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    built: dict[str, StrategyNode],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    graph: ReferenceGraph,
+    history: V4History,
+    root_requests: dict[str, RootRequest],
+    cover: _FinalCover,
+    arms_delivered: bool,
+    facts: _FinalFacts,
+) -> _FinalAssembly:
+    """The join plan over the cover. It states, from stage-2 facts, what
+    identifies each contributor's rows and which keys each ROOT must carry to
+    pair with its siblings. Its merge grain is the grain the grouping and
+    barrier-pinned contributors fix: a dimension scan projects its FD
+    attributes at it (keeping the join key) instead of deduping to its own key
+    grain and cross-joining ON 1=1."""
+    built_filters, bridged, extras, plan = _final_join(
+        group_graph,
+        group_edges,
+        attrs,
+        built,
+        mandatory_list,
+        environment,
+        cover,
+        facts,
     )
     return _FinalAssembly(
         group_graph=group_graph,

@@ -16,7 +16,7 @@ from pathlib import Path
 # The move also fixed the asymmetric exact-integer carve-out that false-failed
 # whole-dollar sums >= 1e6 (q66): numeric cells now compare with the same
 # relative tolerance on both sides.
-from trilogy.core.validation.rows import rows_equal_tolerant as _results_equal
+from trilogy.execution.validation.rows import rows_equal_tolerant as _results_equal
 
 # Markers a truncated tool result carries: ``truncate_middle`` on the Trilogy
 # toolset, the SQL toolset's row cap. Counted per tool_result body.

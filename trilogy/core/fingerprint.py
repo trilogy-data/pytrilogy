@@ -48,6 +48,7 @@ from trilogy.core.models.author.functions import Function, FunctionCallWrapper
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.datasource.columns import ColumnAssignment, RawColumnExpr
 from trilogy.core.models.datasource.datasource import Datasource, DatasourceMetadata
+from trilogy.core.models.datasource.env_prefix import strip_env_prefix
 from trilogy.core.models.environment.environment import Environment
 from trilogy.utility import field_values
 
@@ -150,8 +151,6 @@ def _logical_locations(address: Address) -> tuple[str, str, list[str]]:
             address.write_location or "",
             sorted(address.additional_locations),
         )
-    from trilogy.execution.envs import strip_env_prefix
-
     label = address.env_label
     is_file = address.is_file
     return (

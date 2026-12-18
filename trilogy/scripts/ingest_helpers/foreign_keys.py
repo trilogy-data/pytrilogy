@@ -8,7 +8,7 @@ from trilogy.authoring import (
     PropertiesDeclarationStatement,
 )
 from trilogy.core.enums import Modifier
-from trilogy.core.validation.fix import (
+from trilogy.execution.validation.fix import (
     DatasourceReferenceFix,
     rewrite_file_with_reference_merges,
 )

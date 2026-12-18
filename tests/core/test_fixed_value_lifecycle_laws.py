@@ -36,7 +36,7 @@ from tests.core.test_fixed_aggregate_select_laws import (
 from tests.windows.test_window_laws import DIALECTS, new_executor, seeds_for
 from trilogy import Dialects, Environment
 from trilogy.core.enums import ValidationScope
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 SEEDS = range(2)
 DIMS: tuple[tuple[str, ...], ...] = ((), ("g",), ("h",), ("g", "h"))

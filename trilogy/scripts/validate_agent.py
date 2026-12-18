@@ -11,7 +11,7 @@ The agent runs in a scratch workspace seeded with the model's text files
 local DB path in the toml is rewritten to its absolute location), so its
 writes can never dirty the model repo. Scoring executes both the agent's
 candidate and the authored expected SQL through the same engine and compares
-rows via :mod:`trilogy.core.validation.rows`.
+rows via :mod:`trilogy.execution.validation.rows`.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Literal
 
 from trilogy.core.enums import QueryComparison
-from trilogy.core.validation.rows import rows_equal
+from trilogy.execution.validation.rows import rows_equal
 
 ANSWER_FILENAME = "answer.preql"
 MOCK_DB_FILENAME = "mock_data.duckdb"

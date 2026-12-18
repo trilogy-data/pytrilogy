@@ -181,7 +181,7 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
     from trilogy.core.enums import FunctionType
     from trilogy.core.models.author.concept import ConceptRef
     from trilogy.core.models.author.functions import FilterItem, Function
-    from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
+    from trilogy.core.models.author.lineage import RowsetItem
 
     lineage = concept.lineage
     if (
@@ -205,52 +205,59 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
             condition=lineage.where.conditional,
         )
     if isinstance(lineage, RowsetItem):
-        body = lineage.rowset.select
-        # A scoped join in the body collapses join-group members onto one
-        # rendered key: the output's domain is then the GROUP's (a FULL body
-        # key is the union of both members — a proper superset of either), so
-        # neither ≡ nor ⊑ against the single content concept holds. Mint
-        # nothing rather than a lying edge.
-        if isinstance(body, SelectLineage) and body.scoped_joins:
-            return None
-        where = body.where_clause
-        having = body.having_clause
-        restricting = where if where is not None else having
-        # A body `limit N` truncates rows the where/having gate can't see:
-        # the output is a proper subset the condition (if any) UNDERSTATES,
-        # so the edge must be an UNCONDITIONED ⊑ — a conditioned edge could
-        # prove same-class equality via condition_implies, and ≡ lies in the
-        # ⊒ direction (the 2026-07-03 mint audit's one reachable hole).
-        limited = body.limit is not None
-        if restricting is not None:
-            # a HAVING also restricts the body; the edge carries the WHERE
-            # when both exist (condition completeness is a consumer concern
-            # once the narrowing pass migrates — direction is what matters).
-            condition = None if limited else restricting.conditional
-            return DomainEdge(
-                source=concept.address,
-                target=lineage.content.address,
-                relation=DomainRelation.SUBSET,
-                provenance=EdgeProvenance.STRUCTURAL,
-                condition=condition,
-            )
-        if limited:
-            return DomainEdge(
-                source=concept.address,
-                target=lineage.content.address,
-                relation=DomainRelation.SUBSET,
-                provenance=EdgeProvenance.STRUCTURAL,
-            )
-        # Unfiltered, unlimited body ≡ soundness (audited 2026-07-03): a
-        # MULTI-SOURCE body cannot silently drop content rows — enrichment
-        # sourcing is always-preserving (phase 2), planner-emitted INNER zips
-        # require complete-by-declaration bindings on both sides, and an
-        # all-partial key has no complete source so the unresolvable gate
-        # rejects the query.
+        return _rowset_domain_edge(concept.address, lineage)
+    return None
+
+
+def _rowset_domain_edge(address: str, lineage: Any) -> DomainEdge | None:
+    """The edge a rowset output implies against its body content concept."""
+    from trilogy.core.models.author.lineage import SelectLineage
+
+    body = lineage.rowset.select
+    # A scoped join in the body collapses join-group members onto one
+    # rendered key: the output's domain is then the GROUP's (a FULL body
+    # key is the union of both members — a proper superset of either), so
+    # neither ≡ nor ⊑ against the single content concept holds. Mint
+    # nothing rather than a lying edge.
+    if isinstance(body, SelectLineage) and body.scoped_joins:
+        return None
+    where = body.where_clause
+    having = body.having_clause
+    restricting = where if where is not None else having
+    # A body `limit N` truncates rows the where/having gate can't see:
+    # the output is a proper subset the condition (if any) UNDERSTATES,
+    # so the edge must be an UNCONDITIONED ⊑ — a conditioned edge could
+    # prove same-class equality via condition_implies, and ≡ lies in the
+    # ⊒ direction (the 2026-07-03 mint audit's one reachable hole).
+    limited = body.limit is not None
+    if restricting is not None:
+        # a HAVING also restricts the body; the edge carries the WHERE
+        # when both exist (condition completeness is a consumer concern
+        # once the narrowing pass migrates — direction is what matters).
+        condition = None if limited else restricting.conditional
         return DomainEdge(
-            source=concept.address,
+            source=address,
             target=lineage.content.address,
-            relation=DomainRelation.EQUAL,
+            relation=DomainRelation.SUBSET,
+            provenance=EdgeProvenance.STRUCTURAL,
+            condition=condition,
+        )
+    if limited:
+        return DomainEdge(
+            source=address,
+            target=lineage.content.address,
+            relation=DomainRelation.SUBSET,
             provenance=EdgeProvenance.STRUCTURAL,
         )
-    return None
+    # Unfiltered, unlimited body ≡ soundness (audited 2026-07-03): a
+    # MULTI-SOURCE body cannot silently drop content rows — enrichment
+    # sourcing is always-preserving (phase 2), planner-emitted INNER zips
+    # require complete-by-declaration bindings on both sides, and an
+    # all-partial key has no complete source so the unresolvable gate
+    # rejects the query.
+    return DomainEdge(
+        source=address,
+        target=lineage.content.address,
+        relation=DomainRelation.EQUAL,
+        provenance=EdgeProvenance.STRUCTURAL,
+    )

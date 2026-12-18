@@ -326,48 +326,75 @@ def _validate_having_aggregates_match_select(
         sig = _aggregate_full_signature(node, rename)
         if sig is None or sig in sig_to_alias_addr:
             continue
-        _, _, by = sig
-        # Bare aggregates without an explicit ``by`` (and without a nested
-        # aggregate input) compute at the SELECT grain; the renderer can
-        # inline them safely from the same source columns.
-        if not by and not _aggregate_node_has_nested_aggregate(node):
-            continue
-        # References outside the projection route to the build-time grain-key
-        # semijoin — the whole leaf becomes `key in (filter key where ...)`.
-        inner = _macro_inner_aggregate(node)
-        refs = (inner if inner is not None else node).concept_arguments
-        if any(
-            rename.get(ref.address, ref.address) not in allowed_addresses
-            for ref in refs
-        ):
+        if not _having_aggregate_may_grow_grain(node, sig, rename, allowed_addresses):
             continue
         # A grain-safe (non-fanning) aggregate is promoted to a hidden output
         # at build time.
         concept = arbitrary_to_concept(node, context.environment)
         if base_targets is None:
-            base_targets = [item.concept for item in select.selection]
-            base_components = Grain.from_concepts(
-                base_targets,
-                where_clause=None,
-                environment=context.environment,
-                local_concepts=select.local_concepts,
-            ).components
+            base_targets, base_components = _select_base_grain(select, context)
         if not _promotion_grows_grain(
             concept, base_targets, base_components, context.environment
         ):
             continue
-        rendered = _render_aggregate(node)
-        raise InvalidSyntaxException(
-            f"HAVING clause aggregate `{rendered}` is not in the SELECT "
-            f"projection and would change the select grain if added (line "
-            f"{line_no}). HAVING can only filter on off-grain or nested "
-            f"aggregates that are also computed in the SELECT. Fix one of: "
-            f"(a) add it to SELECT — prefix with `--` to keep it out of the "
-            f"output rows, e.g. `select ..., --{rendered}`; (b) move the "
-            f"filter to WHERE — for an aggregate condition on a non-output "
-            f"grain, write the aggregate inline as `agg(x) by grain` directly "
-            f"in WHERE."
-        )
+        raise _having_grows_grain_error(node, line_no)
+    _substitute_having_alias_refs(select, context, sig_to_alias_addr, rename)
+
+
+def _having_aggregate_may_grow_grain(
+    node: Any, sig: Any, rename: dict[str, str], allowed_addresses: set[str]
+) -> bool:
+    _, _, by = sig
+    # Bare aggregates without an explicit ``by`` (and without a nested
+    # aggregate input) compute at the SELECT grain; the renderer can
+    # inline them safely from the same source columns.
+    if not by and not _aggregate_node_has_nested_aggregate(node):
+        return False
+    # References outside the projection route to the build-time grain-key
+    # semijoin — the whole leaf becomes `key in (filter key where ...)`.
+    inner = _macro_inner_aggregate(node)
+    refs = (inner if inner is not None else node).concept_arguments
+    return not any(
+        rename.get(ref.address, ref.address) not in allowed_addresses for ref in refs
+    )
+
+
+def _select_base_grain(
+    select: SelectStatement, context: RuleContext
+) -> tuple[list[Any], set[str]]:
+    base_targets = [item.concept for item in select.selection]
+    base_components = Grain.from_concepts(
+        base_targets,
+        where_clause=None,
+        environment=context.environment,
+        local_concepts=select.local_concepts,
+    ).components
+    return base_targets, base_components
+
+
+def _having_grows_grain_error(node: Any, line_no: int | None) -> InvalidSyntaxException:
+    rendered = _render_aggregate(node)
+    return InvalidSyntaxException(
+        f"HAVING clause aggregate `{rendered}` is not in the SELECT "
+        f"projection and would change the select grain if added (line "
+        f"{line_no}). HAVING can only filter on off-grain or nested "
+        f"aggregates that are also computed in the SELECT. Fix one of: "
+        f"(a) add it to SELECT — prefix with `--` to keep it out of the "
+        f"output rows, e.g. `select ..., --{rendered}`; (b) move the "
+        f"filter to WHERE — for an aggregate condition on a non-output "
+        f"grain, write the aggregate inline as `agg(x) by grain` directly "
+        f"in WHERE."
+    )
+
+
+def _substitute_having_alias_refs(
+    select: SelectStatement,
+    context: RuleContext,
+    sig_to_alias_addr: dict[Any, str],
+    rename: dict[str, str],
+) -> None:
+    """Rewrite HAVING aggregates matching a SELECT item to the alias reference."""
+    assert select.having_clause is not None
     sig_to_ref: dict[tuple[Any, tuple[str, ...], tuple[str, ...]], ConceptRef] = {}
     for sig, addr in sig_to_alias_addr.items():
         alias_concept = context.concepts.get(addr)

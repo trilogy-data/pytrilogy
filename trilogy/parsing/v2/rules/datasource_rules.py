@@ -960,12 +960,15 @@ def datasource_refresh_clause(
     return DatasourceRefreshScriptClause(path=str(p), written=written)
 
 
-def datasource_node(
-    node: SyntaxNode,
-    context: RuleContext,
-    hydrate: HydrateFunction,
-) -> Datasource | DatasourceTemplate:
-    args = hydrated_children(node, hydrate)
+@dataclass(frozen=True)
+class _DeclaredAs:
+    is_root: bool
+    is_template: bool
+    is_partial: bool
+
+
+def _declared_as(args: list[Any]) -> tuple[_DeclaredAs, list[Any]]:
+    """The `root`, `template` and `partial` keywords, and the rest in order."""
     is_root = False
     is_template = False
     is_partial = False
@@ -979,102 +982,96 @@ def datasource_node(
             is_partial = True
         else:
             filtered.append(a)
+    return _DeclaredAs(is_root, is_template, is_partial), filtered
 
-    name = filtered[0]
-    columns: list[ColumnAssignment] = []
-    extends: list[str] = []
-    grain: Grain | None = None
-    addr: Address | None = None
-    where: WhereClause | None = None
-    non_partial_for: WhereClause | None = None
-    incremental_by: list[ConceptRef] = []
-    partition_by: list[ConceptRef] = []
-    freshness_by: list[ConceptRef] = []
-    freshness_probe: str | None = None
-    refresh_script: str | None = None
-    allowed_lag: FreshnessLag | None = None
-    order_by: OrderBy | None = None
-    storage: dict[str, StorageValue] = {}
-    assertions: list[DatasourceAssertion] = []
-    written_paths: dict[str, str] = {}
-    ds_status = DatasourceState.PUBLISHED
 
-    for val in filtered[1:]:
-        if isinstance(val, list):
-            columns = val
-        elif isinstance(val, DatasourceExtends):
-            extends = val.names
-        elif isinstance(val, Address):
-            addr = val
-        elif isinstance(val, Grain):
-            grain = val
-        elif isinstance(val, WholeGrainWrapper):
-            non_partial_for = val.where
-        elif isinstance(val, Query):
-            addr = Address(location=val.text, type=AddressType.QUERY)
-        elif isinstance(val, File):
-            addr = Address(
-                location=val.path,
-                write_location=val.write_path,
-                type=val.type,
-                exists=val.exists,
-                additional_locations=list(val.additional_paths),
-                source_name=val.source_name,
-                arguments=val.arguments,
-                written=val.written,
-            )
-        elif isinstance(val, WhereClause):
-            where = val
-        elif isinstance(val, DatasourceState):
-            ds_status = val
-        elif isinstance(val, DatasourceFreshnessProbeClause):
-            freshness_probe = val.path
-            written_paths[val.path] = val.written
-        elif isinstance(val, DatasourceRefreshScriptClause):
-            refresh_script = val.path
-            written_paths[val.path] = val.written
-        elif isinstance(val, DatasourceUpdateTriggerClause):
-            if val.trigger_type == DatasourceUpdateTrigger.INCREMENTAL:
-                incremental_by = val.columns
-            elif val.trigger_type == DatasourceUpdateTrigger.FRESHNESS:
-                freshness_by = val.columns
-        elif isinstance(val, FreshnessLag):
-            allowed_lag = val
-        elif isinstance(val, DatasourcePartitionClause):
-            partition_by = val.columns
-        elif isinstance(val, OrderBy):
-            order_by = val
-        elif isinstance(val, DatasourceStorage):
-            storage = val.options
-        elif isinstance(val, DatasourceAssertion):
-            assertions.append(val)
+def _file_address(val: File) -> Address:
+    return Address(
+        location=val.path,
+        write_location=val.write_path,
+        type=val.type,
+        exists=val.exists,
+        additional_locations=list(val.additional_paths),
+        source_name=val.source_name,
+        arguments=val.arguments,
+        written=val.written,
+    )
 
+
+def _apply_clause(authored: DatasourceTemplate, val: Any) -> None:
+    if isinstance(val, list):
+        authored.columns = val
+    elif isinstance(val, DatasourceExtends):
+        authored.extends = val.names
+    elif isinstance(val, Address):
+        authored.address = val
+    elif isinstance(val, Grain):
+        authored.grain = val
+    elif isinstance(val, WholeGrainWrapper):
+        authored.non_partial_for = val.where
+    elif isinstance(val, Query):
+        authored.address = Address(location=val.text, type=AddressType.QUERY)
+    elif isinstance(val, File):
+        authored.address = _file_address(val)
+    elif isinstance(val, WhereClause):
+        authored.where = val
+    elif isinstance(val, DatasourceFreshnessProbeClause):
+        authored.freshness_probe = val.path
+        authored.written_paths[val.path] = val.written
+    elif isinstance(val, DatasourceRefreshScriptClause):
+        authored.refresh_script = val.path
+        authored.written_paths[val.path] = val.written
+    elif isinstance(val, DatasourceUpdateTriggerClause):
+        if val.trigger_type == DatasourceUpdateTrigger.INCREMENTAL:
+            authored.incremental_by = val.columns
+        elif val.trigger_type == DatasourceUpdateTrigger.FRESHNESS:
+            authored.freshness_by = val.columns
+    elif isinstance(val, FreshnessLag):
+        authored.allowed_lag = val
+    elif isinstance(val, DatasourcePartitionClause):
+        authored.partition_by = val.columns
+    elif isinstance(val, OrderBy):
+        authored.order_by = val
+    elif isinstance(val, DatasourceStorage):
+        authored.storage = val.options
+    elif isinstance(val, DatasourceAssertion):
+        authored.assertions.append(val)
+
+
+def _authored_template(
+    name: str, context: RuleContext, declared: _DeclaredAs, clauses: list[Any]
+) -> DatasourceTemplate:
+    """The declaration as written, before any template it extends."""
     authored = DatasourceTemplate(
         name=name,
         namespace=context.environment.namespace,
-        columns=columns,
-        grain=grain,
-        where=where,
-        non_partial_for=non_partial_for,
-        incremental_by=incremental_by,
-        partition_by=partition_by,
-        freshness_by=freshness_by,
-        freshness_probe=freshness_probe,
-        refresh_script=refresh_script,
-        allowed_lag=allowed_lag,
-        order_by=order_by,
-        storage=storage,
-        assertions=assertions,
-        is_partial=is_partial,
-        column_level_partial_addresses={
-            pc.concept.address for pc in columns if Modifier.PARTIAL in pc.modifiers
-        },
-        extends=extends,
-        address=addr,
-        written_paths=written_paths,
+        is_partial=declared.is_partial,
     )
-    if extends:
-        bases = [_resolve_base(node, context, base, [name]) for base in extends]
+    for val in clauses:
+        _apply_clause(authored, val)
+    authored.column_level_partial_addresses = {
+        pc.concept.address
+        for pc in authored.columns
+        if Modifier.PARTIAL in pc.modifiers
+    }
+    return authored
+
+
+def _declared_status(clauses: list[Any]) -> DatasourceState:
+    return next(
+        (v for v in reversed(clauses) if isinstance(v, DatasourceState)),
+        DatasourceState.PUBLISHED,
+    )
+
+
+def _composed_template(
+    node: SyntaxNode, context: RuleContext, authored: DatasourceTemplate
+) -> DatasourceTemplate:
+    """`authored` with every template it extends added in, its assertions
+    planned."""
+    name = authored.name
+    if authored.extends:
+        bases = [_resolve_base(node, context, b, [name]) for b in authored.extends]
         try:
             composed = compose_datasource(authored, bases)
         except ValueError as exc:
@@ -1086,93 +1083,104 @@ def datasource_node(
             plan_assertion(assertion.condition)
         except AssertionSpecError as exc:
             raise fail(node, f"Datasource '{name}' `assert {assertion}`: {exc}")
-    if is_template:
-        if is_root:
-            raise fail(
-                node,
-                f"Datasource '{name}' cannot be both `root` and `template`: a"
-                " template is never read, a root is a source of truth.",
-            )
-        if addr is not None:
-            raise fail(
-                node,
-                f"Template datasource '{name}' names a location; a template is"
-                " only ever extended, never read. Drop `template`, or the"
-                " address, query or file.",
-            )
-        if composed.columns:
-            _validate_template_columns(node, context, composed)
-        return authored
-    if composed.address is None:
+    return composed
+
+
+def _validate_template(
+    node: SyntaxNode,
+    context: RuleContext,
+    declared: _DeclaredAs,
+    authored: DatasourceTemplate,
+    composed: DatasourceTemplate,
+) -> None:
+    name = authored.name
+    if declared.is_root:
         raise fail(
             node,
-            f"Datasource '{name}' names no address, query or file. Declare it"
-            " `template datasource` if it is only meant to be extended.",
+            f"Datasource '{name}' cannot be both `root` and `template`: a"
+            " template is never read, a root is a source of truth.",
+        )
+    if authored.address is not None:
+        raise fail(
+            node,
+            f"Template datasource '{name}' names a location; a template is"
+            " only ever extended, never read. Drop `template`, or the"
+            " address, query or file.",
+        )
+    if composed.columns:
+        _validate_template_columns(node, context, composed)
+
+
+def _validate_lag(
+    node: SyntaxNode,
+    context: RuleContext,
+    composed: DatasourceTemplate,
+    is_root: bool,
+) -> None:
+    if composed.allowed_lag is None:
+        return
+    if composed.freshness_probe is not None:
+        raise fail(
+            node,
+            "`within` is not supported for probe-based freshness: a probe"
+            " returns a boolean, so there is no lag to measure. Move the"
+            " tolerance into the probe script.",
+        )
+    if is_root:
+        raise fail(
+            node,
+            "`within` is not supported on root datasources: trilogy never"
+            " judges a root's freshness, so there is nothing to measure."
+            " Declare the tolerance on the datasources that read it.",
+        )
+    trigger_columns = composed.freshness_by or composed.incremental_by
+    if not trigger_columns:
+        raise fail(
+            node,
+            "`within` needs a watermark to measure against: add an"
+            " `incremental by` or `freshness by` clause.",
+        )
+    _validate_lag_against_columns(node, context, composed.allowed_lag, trigger_columns)
+
+
+def _validate_refresh(
+    node: SyntaxNode, composed: DatasourceTemplate, is_root: bool, addr: Address
+) -> None:
+    if composed.refresh_script is None:
+        return
+    if not is_root:
+        raise fail(
+            node,
+            "`refresh` is only valid on root datasources; non-roots are refreshed via SQL",
+        )
+    if composed.freshness_probe is None:
+        raise fail(
+            node,
+            "`refresh` requires a `freshness by '<probe>'` clause to gate when the script runs",
+        )
+    if addr.type == AddressType.QUERY:
+        raise fail(
+            node,
+            "`refresh` is not supported for query-backed datasources; the refreshable-root mechanism is for data outside trilogy's reach",
         )
 
-    columns = [copy.deepcopy(c) for c in composed.columns] if extends else columns
-    addr = copy.copy(composed.address)
-    grain = composed.grain
-    where = composed.where
-    non_partial_for = composed.non_partial_for
-    incremental_by = composed.incremental_by
-    partition_by = composed.partition_by
-    freshness_by = composed.freshness_by
-    freshness_probe = composed.freshness_probe
-    refresh_script = composed.refresh_script
-    allowed_lag = composed.allowed_lag
-    order_by = composed.order_by
-    storage = composed.storage
-    assertions = composed.assertions
-    is_partial = composed.is_partial
 
-    if allowed_lag is not None:
-        if freshness_probe is not None:
-            raise fail(
-                node,
-                "`within` is not supported for probe-based freshness: a probe"
-                " returns a boolean, so there is no lag to measure. Move the"
-                " tolerance into the probe script.",
-            )
-        if is_root:
-            raise fail(
-                node,
-                "`within` is not supported on root datasources: trilogy never"
-                " judges a root's freshness, so there is nothing to measure."
-                " Declare the tolerance on the datasources that read it.",
-            )
-        trigger_columns = freshness_by or incremental_by
-        if not trigger_columns:
-            raise fail(
-                node,
-                "`within` needs a watermark to measure against: add an"
-                " `incremental by` or `freshness by` clause.",
-            )
-        _validate_lag_against_columns(node, context, allowed_lag, trigger_columns)
-
-    if refresh_script is not None:
-        if not is_root:
-            raise fail(
-                node,
-                "`refresh` is only valid on root datasources; non-roots are refreshed via SQL",
-            )
-        if freshness_probe is None:
-            raise fail(
-                node,
-                "`refresh` requires a `freshness by '<probe>'` clause to gate when the script runs",
-            )
-        if addr.type == AddressType.QUERY:
-            raise fail(
-                node,
-                "`refresh` is not supported for query-backed datasources; the refreshable-root mechanism is for data outside trilogy's reach",
-            )
-
-    if where is not None:
-        _validate_where_against_columns(node, context, name, where, columns)
+def _validate_clauses(
+    node: SyntaxNode,
+    context: RuleContext,
+    composed: DatasourceTemplate,
+    addr: Address,
+    columns: list[ColumnAssignment],
+) -> None:
+    """The WHERE, address arguments, assertions, ORDER BY and storage, each
+    against the columns bound."""
+    name = composed.name
+    if composed.where is not None:
+        _validate_where_against_columns(node, context, name, composed.where, columns)
     _resolve_address_arguments(node, context, name, addr, columns)
-    if assertions:
-        _validate_assertions(node, context, name, assertions, columns)
-    if order_by is not None:
+    if composed.assertions:
+        _validate_assertions(node, context, name, composed.assertions, columns)
+    if composed.order_by is not None:
         if addr.type not in ORDERABLE_TARGETS:
             raise fail(
                 node,
@@ -1180,42 +1188,40 @@ def datasource_node(
                 f" writes ({', '.join(sorted(t.value for t in ORDERABLE_TARGETS))}),"
                 f" not a {addr.type.value} address.",
             )
-        _validate_order_by(node, context, name, order_by, columns)
+        _validate_order_by(node, context, name, composed.order_by, columns)
     try:
-        validate_storage(addr, storage)
+        validate_storage(addr, composed.storage)
     except ValueError as exc:
         raise fail(node, f"Datasource '{name}' `storage`: {exc}")
 
-    if addr.is_file and not addr.exists:
-        ds_status = DatasourceState.UNPOPULATED
 
-    if addr.is_file and partition_by:
-        addr.partition_columns = [c.address.split(".")[-1] for c in partition_by]
-    # ``~col`` always means the column is partial — independent of the
-    # ``partial datasource`` keyword and of any union concerns. Capture these
-    # intrinsic markers BEFORE the table-level stamp below so downstream code
-    # can distinguish them from columns that became partial only by virtue of
-    # the keyword. The two flavors differ in how a covering UNION treats them:
-    #   - implicit (table-level): every column gets PARTIAL stamped because
-    #     the datasource keyword says the table itself is partial. A union
-    #     whose siblings together cover the universe of the table's
-    #     discriminator can drop these — the union is no longer partial.
-    #   - intrinsic (``~col``): the column itself is partial. Whether a union
-    #     repairs it depends on whether the union's coverage extends to the
-    #     column's universe; that decision lives in the union builder, not
-    #     here. We just record the addresses.
-    column_level_partial_addresses: set[str] = {
+def _stamp_partial(columns: list[ColumnAssignment], is_partial: bool) -> set[str]:
+    """The intrinsically partial (`~col`) addresses, then every column stamped
+    partial if the table is.
+
+    The two flavors differ in how a covering UNION treats them: a table-level
+    stamp can be dropped by a union whose siblings cover the table's
+    discriminator; whether a union repairs a `~col` depends on whether its
+    coverage extends to the column's universe, which the union builder
+    decides."""
+    intrinsic = {
         pc.concept.address for pc in columns if Modifier.PARTIAL in pc.modifiers
     }
     if is_partial:
         for pc in columns:
             if Modifier.PARTIAL not in pc.modifiers:
                 pc.modifiers.append(Modifier.PARTIAL)
+    return intrinsic
 
+
+def _validate_partial_clauses(
+    node: SyntaxNode, composed: DatasourceTemplate, intrinsic: set[str]
+) -> None:
+    name = composed.name
     if (
-        non_partial_for is not None
-        and not is_partial
-        and not column_level_partial_addresses
+        composed.non_partial_for is not None
+        and not composed.is_partial
+        and not intrinsic
     ):
         raise fail(
             node,
@@ -1224,7 +1230,7 @@ def datasource_node(
             "clause has no effect. Mark the partial key(s) with `~`, declare it a "
             "`partial datasource`, or remove the `complete where` clause.",
         )
-    if assertions and is_partial and non_partial_for is None:
+    if composed.assertions and composed.is_partial and composed.non_partial_for is None:
         raise fail(
             node,
             f"Datasource '{name}' is partial but has no `complete where` clause, so"
@@ -1232,30 +1238,66 @@ def datasource_node(
             " `complete where` clause naming the rows this datasource holds.",
         )
 
+
+def datasource_node(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+) -> Datasource | DatasourceTemplate:
+    declared, filtered = _declared_as(hydrated_children(node, hydrate))
+    name = filtered[0]
+    authored = _authored_template(name, context, declared, filtered[1:])
+    composed = _composed_template(node, context, authored)
+    if declared.is_template:
+        _validate_template(node, context, declared, authored, composed)
+        return authored
+    if composed.address is None:
+        raise fail(
+            node,
+            f"Datasource '{name}' names no address, query or file. Declare it"
+            " `template datasource` if it is only meant to be extended.",
+        )
+    extends = authored.extends
+    columns = (
+        [copy.deepcopy(c) for c in composed.columns] if extends else authored.columns
+    )
+    addr = copy.copy(composed.address)
+    _validate_lag(node, context, composed, declared.is_root)
+    _validate_refresh(node, composed, declared.is_root, addr)
+    _validate_clauses(node, context, composed, addr, columns)
+    ds_status = _declared_status(filtered[1:])
+    if addr.is_file and not addr.exists:
+        ds_status = DatasourceState.UNPOPULATED
+    if addr.is_file and composed.partition_by:
+        addr.partition_columns = [
+            c.address.split(".")[-1] for c in composed.partition_by
+        ]
+    intrinsic = _stamp_partial(columns, composed.is_partial)
+    _validate_partial_clauses(node, composed, intrinsic)
     datasource = Datasource(
         name=name,
         columns=columns,
-        grain=grain,  # type: ignore
+        grain=composed.grain,  # type: ignore
         address=addr,
         namespace=context.environment.namespace,
-        where=where,
-        non_partial_for=non_partial_for,
+        where=composed.where,
+        non_partial_for=composed.non_partial_for,
         status=ds_status,
-        incremental_by=incremental_by,
-        partition_by=partition_by,
-        freshness_by=freshness_by,
-        freshness_probe=freshness_probe,
-        refresh_script=refresh_script,
-        allowed_lag=allowed_lag,
-        order_by=order_by,
-        storage=storage,
-        assertions=assertions,
+        incremental_by=composed.incremental_by,
+        partition_by=composed.partition_by,
+        freshness_by=composed.freshness_by,
+        freshness_probe=composed.freshness_probe,
+        refresh_script=composed.refresh_script,
+        allowed_lag=composed.allowed_lag,
+        order_by=composed.order_by,
+        storage=composed.storage,
+        assertions=composed.assertions,
         extends=extends,
         authored=authored if extends else None,
-        written_paths=written_paths,
-        is_root=is_root,
-        is_partial=is_partial,
-        column_level_partial_addresses=column_level_partial_addresses,
+        written_paths=authored.written_paths,
+        is_root=declared.is_root,
+        is_partial=composed.is_partial,
+        column_level_partial_addresses=intrinsic,
     )
     datasource.metadata.line_no = node.line
     return datasource

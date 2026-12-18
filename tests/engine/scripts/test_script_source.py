@@ -7,7 +7,6 @@ import pytest
 from trilogy import Dialects, Environment, Executor
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import ValidationScope
-from trilogy.core.validation.environment import validate_environment
 from trilogy.dialect import duckdb_uv
 from trilogy.dialect.duckdb import (
     get_python_datasource_setup_sql,
@@ -16,6 +15,7 @@ from trilogy.dialect.duckdb import (
 from trilogy.dialect.duckdb_uv import is_retryable_uv_error, run_with_retry
 from trilogy.dialect.python_source import PythonDatasourceError
 from trilogy.execution import DuckDBConfig
+from trilogy.execution.validation.environment import validate_environment
 
 
 class FakeRetryableUvRun:
@@ -697,7 +697,7 @@ def test_supplied_program_inputs_have_sql_only_once_read():
 
 
 def test_validation_skips_reading_a_program_with_inputs():
-    from trilogy.core.validation.environment import validate_environment
+    from trilogy.execution.validation.environment import validate_environment
 
     executor = input_executor()
     [result] = validate_environment(executor.environment, exec=executor)

@@ -5,7 +5,6 @@ import pytest
 from trilogy.core.enums import DatePart, FunctionType
 from trilogy.core.functions.output_types import get_date_trunc_output
 from trilogy.core.models.core import DataType, arg_to_datatype
-from trilogy.core.validation.datasource import type_check
 from trilogy.dialect.bigquery import BigqueryDialect
 from trilogy.dialect.clickhouse import ClickhouseDialect
 from trilogy.dialect.duckdb import DuckDBDialect
@@ -13,6 +12,7 @@ from trilogy.dialect.mysql import MySQLDialect
 from trilogy.dialect.postgres import PostgresDialect
 from trilogy.dialect.presto import PrestoDialect, TrinoDialect
 from trilogy.dialect.snowflake import SnowflakeDialect
+from trilogy.execution.validation.datasource import type_check
 
 AWARE = datetime(2024, 1, 15, 22, 30, tzinfo=UTC)
 NAIVE = datetime(2024, 1, 15, 22, 30)

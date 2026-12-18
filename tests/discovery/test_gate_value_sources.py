@@ -14,60 +14,80 @@ from tests.discovery.test_oracle_sweep_laws import executor, normalize
 CASES = [
     # `count(tree_id) by city` beside `tree_id` was rejected as growing the grain
     (
-        "select tree_id, max(height ? city = 'A') as v having count(tree_id) by "
-        "city > 2;",
+        (
+            "select tree_id, max(height ? city = 'A') as v having count(tree_id) by "
+            "city > 2;"
+        ),
         [("a1", 3), ("a2", None), ("a3", 5), ("a4", None)],
     ),
     (
-        "select tree_id, sum(height ? species = 'Acer') as v having max(height) "
-        "by species >= 5;",
+        (
+            "select tree_id, sum(height ? species = 'Acer') as v having max(height) "
+            "by species >= 5;"
+        ),
         [("a1", 3), ("a2", None), ("a3", None), ("b1", 7)],
     ),
     # finalize renames the HAVING's `by city` to `by v2`
     (
-        "select tree_id, species, min(height ? city = 'A') as v1, city as v2 "
-        "having min(height) by city = 2;",
+        (
+            "select tree_id, species, min(height ? city = 'A') as v1, city as v2 "
+            "having min(height) by city = 2;"
+        ),
         [("b1", "Acer", None, "B"), ("b2", "Tilia", None, "B")],
     ),
     (
-        "select tree_id, species, min(height ? city = 'A') as v1, city as v2 "
-        "having min(height) by city, species = 7;",
+        (
+            "select tree_id, species, min(height ? city = 'A') as v1, city as v2 "
+            "having min(height) by city, species = 7;"
+        ),
         [("b1", "Acer", None, "B")],
     ),
     # the per-key group read `avg(height) by *` off the `?` total's host,
     # empty once the WHERE rejected it, so `is null` held on its padding
     (
-        "select city, species, min(height ? max(height) by * = 6) as v0 where "
-        "(avg(height) by * is null and city = 'B');",
+        (
+            "select city, species, min(height ? max(height) by * = 6) as v0 where "
+            "(avg(height) by * is null and city = 'B');"
+        ),
         [],
     ),
     (
-        "select city, species, min(height ? (max(height) by * = 6 or city = 'B')) "
-        "as v0 where (avg(height) by * is null and city = 'B');",
+        (
+            "select city, species, min(height ? (max(height) by * = 6 or city = 'B')) "
+            "as v0 where (avg(height) by * is null and city = 'B');"
+        ),
         [],
     ),
     (
-        "select city, species, min(height ? (max(height) by * = 6 or city = 'B')) "
-        "as v0 where (avg(height) by * is not null and city = 'B');",
+        (
+            "select city, species, min(height ? (max(height) by * = 6 or city = 'B')) "
+            "as v0 where (avg(height) by * is not null and city = 'B');"
+        ),
         [("B", "Acer", 7), ("B", "Tilia", 2)],
     ),
     # the HAVING value read with the rows off the summary was bucketed at its
     # own grain `(city, species)` and paired with the rows on `species` alone
     (
-        "select tree_id, species, max(height) by tree_form as v0 where species "
-        "= 'Acer' having sum(height) by city, species >= 2;",
+        (
+            "select tree_id, species, max(height) by tree_form as v0 where species "
+            "= 'Acer' having sum(height) by city, species >= 2;"
+        ),
         [("a1", "Acer", 7), ("a2", "Acer", 7), ("b1", "Acer", 7)],
     ),
     (
-        "select tree_id, species, --sum(height) by city, species as s, "
-        "max(height) by tree_form as v0 where species = 'Acer' having s >= 2;",
+        (
+            "select tree_id, species, --sum(height) by city, species as s, "
+            "max(height) by tree_form as v0 where species = 'Acer' having s >= 2;"
+        ),
         [("a1", "Acer", 7), ("a2", "Acer", 7), ("b1", "Acer", 7)],
     ),
     # 0.3.494's seed 8920: the WHERE's `max(height) by tree_form` was read off
     # the HAVING gate's twin
     (
-        "select tree_id where (sum(height) by city - max(height) by tree_form > 2 "
-        "and height is not null) having max(height) by tree_form >= 1;",
+        (
+            "select tree_id where (sum(height) by city - max(height) by tree_form > 2 "
+            "and height is not null) having max(height) by tree_form >= 1;"
+        ),
         [("b2",)],
     ),
 ]

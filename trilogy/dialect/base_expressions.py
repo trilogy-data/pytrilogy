@@ -78,6 +78,47 @@ LIKE_OPERATORS = (
 WINDOW_ITEMS = (BuildNumberingWindowItem, BuildNavigationWindowItem)
 
 
+RenderableExpr = (
+    BuildConcept
+    | BuildFunction
+    | BuildConditional
+    | BuildBetween
+    | BuildAggregateWrapper
+    | BuildComparison
+    | BuildCaseWhen
+    | BuildCaseSimpleWhen
+    | BuildCaseElse
+    | BuildSubselectComparison
+    | BuildSubselectItem
+    | BuildWindowItem
+    | BuildFilterItem
+    | BuildParenthetical
+    | BuildParamaterizedConceptReference
+    | BuildMultiSelectLineage
+    | BuildRowsetItem
+    | str
+    | list
+    | bool
+    | float
+    | Decimal
+    | date
+    | datetime
+    | DataType
+    | TraitDataType
+    | MagicConstants
+    | MapWrapper[Any, Any]
+    | MapType
+    | NumericType
+    | StructType
+    | ArrayType
+    | EnumType
+    | ValidatedType
+    | ListWrapper[Any]
+    | TupleWrapper[Any]
+    | DatePart
+)
+
+
 FILTER_ITEMS = (BuildFilterItem,)
 
 
@@ -455,45 +496,7 @@ class ExpressionRenderer(DialectCatalog):
 
     def render_expr(
         self,
-        e: (
-            BuildConcept
-            | BuildFunction
-            | BuildConditional
-            | BuildBetween
-            | BuildAggregateWrapper
-            | BuildComparison
-            | BuildCaseWhen
-            | BuildCaseSimpleWhen
-            | BuildCaseElse
-            | BuildSubselectComparison
-            | BuildSubselectItem
-            | BuildWindowItem
-            | BuildFilterItem
-            | BuildParenthetical
-            | BuildParamaterizedConceptReference
-            | BuildMultiSelectLineage
-            | BuildRowsetItem
-            | str
-            | list
-            | bool
-            | float
-            | Decimal
-            | date
-            | datetime
-            | DataType
-            | TraitDataType
-            | MagicConstants
-            | MapWrapper[Any, Any]
-            | MapType
-            | NumericType
-            | StructType
-            | ArrayType
-            | EnumType
-            | ValidatedType
-            | ListWrapper[Any]
-            | TupleWrapper[Any]
-            | DatePart
-        ),
+        e: RenderableExpr,
         cte: CTE | UnionCTE | None = None,
         raise_invalid: bool = False,
         materialized_addresses: set[str] | None = None,

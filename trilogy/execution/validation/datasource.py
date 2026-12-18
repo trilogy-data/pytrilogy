@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -36,7 +37,7 @@ from trilogy.core.models.build.conditions import (
     BuildConditional,
     BuildParenthetical,
 )
-from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
@@ -47,7 +48,8 @@ from trilogy.core.models.core import (
     holds_unique_elements,
 )
 from trilogy.core.models.datasource.address import Address
-from trilogy.core.validation.common import (
+from trilogy.core.statements.execute import ProcessedQuery
+from trilogy.execution.validation.common import (
     SAMPLE_LIMIT,
     ExpectationType,
     ValidationTest,
@@ -764,48 +766,42 @@ def validate_assertions(
     return results
 
 
-def validate_datasource(
-    datasource: BuildDatasource,
-    env: Environment,
-    build_env: BuildEnvironment,
-    exec: Executor | None = None,
-    fix: bool = False,
-) -> list[ValidationTest]:
-    results: list[ValidationTest] = []
+@dataclass(frozen=True)
+class _TypeSample:
+    """The sampled rows of a datasource's type query, with the engine's column types."""
+
+    rows: Sequence[Any]
+    columns: list[str]
+    result_types: dict[str, CONCRETE_TYPES]
+
+
+def _missing_grain_test(datasource: BuildDatasource) -> ValidationTest | None:
     datasource_output_addresses = {concept.address for concept in datasource.concepts}
     missing_grain_components = sorted(
         component
         for component in datasource.grain.components
         if component not in datasource_output_addresses
     )
-    if missing_grain_components:
-        results.append(
-            ValidationTest(
-                check_type=ExpectationType.LOGICAL,
-                expected="grain_columns_present",
-                ran=True,
-                result=DatasourceGrainValidationError(
-                    "Datasource"
-                    f" {datasource.name} failed validation. Grain references"
-                    " concepts not present in datasource output:"
-                    f" {', '.join(missing_grain_components)}"
-                ),
-            )
-        )
-        return results
-    if not readable(datasource):
-        results.append(
-            ValidationTest(
-                check_type=ExpectationType.LOGICAL,
-                expected="datatype_match",
-                ran=False,
-            )
-        )
-        return results
-
-    validation_datasource = (
-        exec.get_validation_cached_datasource(datasource) if exec else datasource
+    if not missing_grain_components:
+        return None
+    return ValidationTest(
+        check_type=ExpectationType.LOGICAL,
+        expected="grain_columns_present",
+        ran=True,
+        result=DatasourceGrainValidationError(
+            "Datasource"
+            f" {datasource.name} failed validation. Grain references"
+            " concepts not present in datasource output:"
+            f" {', '.join(missing_grain_components)}"
+        ),
     )
+
+
+def _type_query(
+    validation_datasource: BuildDatasource,
+    env: Environment,
+    build_env: BuildEnvironment,
+) -> ProcessedQuery:
     # we might have merged concepts, where both will map out to the same
     unique_outputs = unique(
         [
@@ -814,105 +810,125 @@ def validate_datasource(
         ],
         "address",
     )
-    type_query = easy_query(
+    return easy_query(
         concepts=unique_outputs,
         datasource=validation_datasource,
         env=env,
         limit=100,
     )
 
-    rows = []
-    type_columns: list[str] = []
-    result_column_types: dict[str, CONCRETE_TYPES] = {}
-    if exec:
-        type_sql = exec.generate_sql(type_query)[-1]
-        try:
-            result = exec.execute_raw_sql(type_sql)
-            result_column_types = (
-                exec.generator.get_result_column_types_for_validation(result) or {}
-            )
-            type_columns = list(result.keys())
-            rows = result.fetchall()
-        except Exception as e:
-            results.append(
-                ValidationTest(
-                    raw_query=type_query,
-                    generated_query=type_sql,
-                    check_type=ExpectationType.LOGICAL,
-                    expected="valid_sql",
-                    result=DatasourceModelValidationError(
-                        f"Datasource {datasource.name} failed validation. Error executing type query {type_sql}: {e}"
-                    ),
-                    ran=True,
-                )
-            )
-            return results
-    else:
 
-        results.append(
-            ValidationTest(
-                raw_query=type_query,
-                check_type=ExpectationType.LOGICAL,
-                expected="datatype_match",
-                result=None,
-                ran=False,
+def _sample_types(
+    datasource: BuildDatasource, type_query: ProcessedQuery, exec: Executor
+) -> _TypeSample | ValidationTest:
+    type_sql = exec.generate_sql(type_query)[-1]
+    try:
+        result = exec.execute_raw_sql(type_sql)
+        result_column_types = (
+            exec.generator.get_result_column_types_for_validation(result) or {}
+        )
+        type_columns = list(result.keys())
+        rows = result.fetchall()
+    except Exception as e:
+        return ValidationTest(
+            raw_query=type_query,
+            generated_query=type_sql,
+            check_type=ExpectationType.LOGICAL,
+            expected="valid_sql",
+            result=DatasourceModelValidationError(
+                f"Datasource {datasource.name} failed validation. Error executing type query {type_sql}: {e}"
+            ),
+            ran=True,
+        )
+    return _TypeSample(
+        rows=rows, columns=type_columns, result_types=result_column_types
+    )
+
+
+def _failed_value_type(
+    rval: Any,
+    col: BuildColumnAssignment,
+    actual_address: str,
+    exec: Executor,
+    sample: _TypeSample,
+    refined_type_cache: dict[tuple[str, str, str], CONCRETE_TYPES],
+) -> CONCRETE_TYPES | None:
+    """The type a sampled value fails its column's declared type with, if it does."""
+    if type_check(rval, col.concept.datatype, col.is_nullable):
+        return None
+    if rval is None:
+        return col.concept.datatype
+    value_type = arg_to_datatype(rval)
+    cache_key = (actual_address, str(value_type), str(col.concept.datatype))
+    if cache_key not in refined_type_cache:
+        refined_type_cache[cache_key] = (
+            exec.generator.refine_runtime_value_type_for_validation(
+                exec,
+                rval,
+                value_type,
+                col.concept.datatype,
+                result_type=sample.result_types.get(actual_address),
             )
         )
-        return results
+    value_type = refined_type_cache[cache_key]
+    if inferred_type_check(value_type, col.concept.datatype):
+        return None
+    return value_type
+
+
+def _type_binding_failure(
+    col: BuildColumnAssignment, rval: Any, value_type: CONCRETE_TYPES
+) -> DatasourceColumnBindingData:
+    traits = None
+    if isinstance(col.concept.datatype, TraitDataType):
+        traits = col.concept.datatype.traits
+    if traits and not isinstance(value_type, TraitDataType):
+        value_type = TraitDataType(type=value_type, traits=traits)
+    return DatasourceColumnBindingData(
+        address=col.concept.address,
+        value=rval,
+        value_type=value_type,
+        value_modifiers=[Modifier.NULLABLE] if rval is None else [],
+        actual_type=col.concept.datatype,
+        actual_modifiers=col.concept.modifiers,
+    )
+
+
+def _type_failures(
+    datasource: BuildDatasource,
+    build_env: BuildEnvironment,
+    exec: Executor,
+    sample: _TypeSample,
+    cols_with_error: set[str],
+) -> list[DatasourceColumnBindingData]:
+    """Columns whose sampled values do not fit their declared type; at most one per column."""
     failures: list[DatasourceColumnBindingData] = []
-    cols_with_error = set()
     refined_type_cache: dict[tuple[str, str, str], CONCRETE_TYPES] = {}
-    for row in rows:
-        values = row_to_dict(row, type_columns)
+    for row in sample.rows:
+        values = row_to_dict(row, sample.columns)
         for col in datasource.columns:
             actual_address = build_env.concepts[col.concept.address].safe_address
             if actual_address in cols_with_error:
                 continue
             rval = values[actual_address]
-            passed = type_check(rval, col.concept.datatype, col.is_nullable)
-            value_type = None
-            if not passed:
-                value_type = (
-                    arg_to_datatype(rval) if rval is not None else col.concept.datatype
-                )
-                if rval is not None and exec:
-                    cache_key = (
-                        actual_address,
-                        str(value_type),
-                        str(col.concept.datatype),
-                    )
-                    if cache_key not in refined_type_cache:
-                        refined_type_cache[cache_key] = (
-                            exec.generator.refine_runtime_value_type_for_validation(
-                                exec,
-                                rval,
-                                value_type,
-                                col.concept.datatype,
-                                result_type=result_column_types.get(actual_address),
-                            )
-                        )
-                    value_type = refined_type_cache[cache_key]
-                    passed = inferred_type_check(value_type, col.concept.datatype)
-            if not passed:
-                assert value_type is not None
-                traits = None
-                if isinstance(col.concept.datatype, TraitDataType):
-                    traits = col.concept.datatype.traits
-                if traits and not isinstance(value_type, TraitDataType):
-                    value_type = TraitDataType(type=value_type, traits=traits)
-                failures.append(
-                    DatasourceColumnBindingData(
-                        address=col.concept.address,
-                        value=rval,
-                        value_type=value_type,
-                        value_modifiers=[Modifier.NULLABLE] if rval is None else [],
-                        actual_type=col.concept.datatype,
-                        actual_modifiers=col.concept.modifiers,
-                    )
-                )
-                cols_with_error.add(actual_address)
+            value_type = _failed_value_type(
+                rval, col, actual_address, exec, sample, refined_type_cache
+            )
+            if value_type is None:
+                continue
+            failures.append(_type_binding_failure(col, rval, value_type))
+            cols_with_error.add(actual_address)
+    return failures
 
-    null_addresses = null_columns(validation_datasource, env, build_env, exec)
+
+def _null_failures(
+    datasource: BuildDatasource,
+    build_env: BuildEnvironment,
+    null_addresses: set[str],
+    cols_with_error: set[str],
+) -> list[DatasourceColumnBindingData]:
+    """Non-nullable columns holding a NULL, unless already failed on type."""
+    failures: list[DatasourceColumnBindingData] = []
     for col in datasource.columns:
         actual_address = build_env.concepts[col.concept.address].safe_address
         if actual_address not in null_addresses or actual_address in cols_with_error:
@@ -928,47 +944,33 @@ def validate_datasource(
             )
         )
         cols_with_error.add(actual_address)
+    return failures
 
-    if failures:
-        results.append(
-            ValidationTest(
-                check_type=ExpectationType.LOGICAL,
-                expected="datatype_match",
-                ran=True,
-                result=DatasourceColumnBindingError(
-                    address=datasource.identifier, errors=failures
-                ),
-            )
+
+def _declared_checks(
+    validation_datasource: BuildDatasource,
+    env: Environment,
+    build_env: BuildEnvironment,
+    exec: Executor,
+) -> list[ValidationTest]:
+    return (
+        validate_unique_properties(validation_datasource, env, build_env, exec)
+        + validate_declared_domains(validation_datasource, env, build_env, exec)
+        + validate_complete_where_containment(
+            validation_datasource, env, build_env, exec
         )
-    results += validate_unique_properties(
-        validation_datasource,
-        env,
-        build_env,
-        exec,
+        + validate_null_member_held(validation_datasource, env, build_env, exec)
+        + validate_assertions(validation_datasource, env, exec)
     )
-    results += validate_declared_domains(
-        validation_datasource,
-        env,
-        build_env,
-        exec,
-    )
-    results += validate_complete_where_containment(
-        validation_datasource,
-        env,
-        build_env,
-        exec,
-    )
-    results += validate_null_member_held(
-        validation_datasource,
-        env,
-        build_env,
-        exec,
-    )
-    results += validate_assertions(validation_datasource, env, exec)
-    if not datasource.grain.components:
-        return results
 
-    # grain validation section
+
+def _grain_test(
+    datasource: BuildDatasource,
+    validation_datasource: BuildDatasource,
+    build_env: BuildEnvironment,
+    exec: Executor,
+) -> ValidationTest | None:
+    """Rows that repeat the datasource's declared grain, if any."""
     query = easy_query(
         concepts=[
             build_env.concepts[name] for name in validation_datasource.grain.components
@@ -982,35 +984,79 @@ def validate_datasource(
             operator=ComparisonOperator.GT,
         ),
     )
-    if not exec:
-        results.append(
+    sql = exec.generate_sql(query)[-1]
+    grain_result = exec.execute_raw_sql(sql)
+    grain_columns = list(grain_result.keys())
+    rows = grain_result.fetchmany(10)
+    if not rows:
+        return None
+    return ValidationTest(
+        raw_query=query,
+        generated_query=sql,
+        check_type=ExpectationType.ROWCOUNT,
+        expected="0",
+        result=DatasourceModelValidationError(
+            f"Datasource {datasource.name} failed validation. Found rows that do not conform to grain: {[row_to_dict(r, grain_columns) for r in rows]}"
+        ),
+        ran=True,
+    )
+
+
+def validate_datasource(
+    datasource: BuildDatasource,
+    env: Environment,
+    build_env: BuildEnvironment,
+    exec: Executor | None = None,
+    fix: bool = False,
+) -> list[ValidationTest]:
+    missing_grain = _missing_grain_test(datasource)
+    if missing_grain is not None:
+        return [missing_grain]
+    if not readable(datasource):
+        return [
             ValidationTest(
-                raw_query=query,
-                check_type=ExpectationType.ROWCOUNT,
-                expected="0",
+                check_type=ExpectationType.LOGICAL,
+                expected="datatype_match",
+                ran=False,
+            )
+        ]
+    validation_datasource = (
+        exec.get_validation_cached_datasource(datasource) if exec else datasource
+    )
+    type_query = _type_query(validation_datasource, env, build_env)
+    if not exec:
+        return [
+            ValidationTest(
+                raw_query=type_query,
+                check_type=ExpectationType.LOGICAL,
+                expected="datatype_match",
                 result=None,
                 ran=False,
             )
-        )
-
-    else:
-        sql = exec.generate_sql(query)[-1]
-
-        grain_result = exec.execute_raw_sql(sql)
-        grain_columns = list(grain_result.keys())
-        rows = grain_result.fetchmany(10)
-        if rows:
-            results.append(
-                ValidationTest(
-                    raw_query=query,
-                    generated_query=sql,
-                    check_type=ExpectationType.ROWCOUNT,
-                    expected="0",
-                    result=DatasourceModelValidationError(
-                        f"Datasource {datasource.name} failed validation. Found rows that do not conform to grain: {[row_to_dict(r, grain_columns) for r in rows]}"
-                    ),
-                    ran=True,
-                )
+        ]
+    sample = _sample_types(datasource, type_query, exec)
+    if isinstance(sample, ValidationTest):
+        return [sample]
+    results: list[ValidationTest] = []
+    cols_with_error: set[str] = set()
+    failures = _type_failures(datasource, build_env, exec, sample, cols_with_error)
+    null_addresses = null_columns(validation_datasource, env, build_env, exec)
+    failures += _null_failures(datasource, build_env, null_addresses, cols_with_error)
+    if failures:
+        results.append(
+            ValidationTest(
+                check_type=ExpectationType.LOGICAL,
+                expected="datatype_match",
+                ran=True,
+                result=DatasourceColumnBindingError(
+                    address=datasource.identifier, errors=failures
+                ),
             )
-
+        )
+    results += _declared_checks(validation_datasource, env, build_env, exec)
+    if not datasource.grain.components:
+        return results
+    grain = _grain_test(datasource, validation_datasource, build_env, exec)
+    if grain is not None:
+        results.append(grain)
     return results

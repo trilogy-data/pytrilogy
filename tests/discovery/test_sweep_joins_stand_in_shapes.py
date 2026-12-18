@@ -69,8 +69,10 @@ CASES = [
         [("A", 2), ("B", 2)],
     ),
     (
-        "select city, height > 2 as big, "
-        f"count(tree_id ? height is not null) as v0 {KEPT};",
+        (
+            "select city, height > 2 as big, "
+            f"count(tree_id ? height is not null) as v0 {KEPT};"
+        ),
         [("A", True, 2), ("B", False, 1), ("B", True, 1)],
     ),
 ]

@@ -136,6 +136,60 @@ def _references_cross_row(conjunct: object) -> bool:
     return False
 
 
+def _authored_where_conjuncts(
+    statement: BuildSelectLineage | BuildMultiSelectLineage, where_conjuncts: list
+) -> list:
+    # Scoped-join key canonicalization rewrites WHERE endpoints to their
+    # group representative in the build lineage; report the AUTHORED filter
+    # so a restriction never reads as a different business predicate. The
+    # build conjuncts still drive cross-row classification (they carry
+    # derivation) and pair 1:1 with the authored ones — normalization
+    # rewrites endpoints, it never splits or reorders the AND tree.
+    authored_where = (
+        statement.authored_where_clause
+        if isinstance(statement, BuildSelectLineage)
+        else None
+    )
+    authored_conjuncts = (
+        _conjuncts(authored_where.conditional) if authored_where else where_conjuncts
+    )
+    if len(authored_conjuncts) != len(where_conjuncts):
+        authored_conjuncts = where_conjuncts  # can't align — show normalized
+    return authored_conjuncts
+
+
+@dataclass(frozen=True)
+class _WhereSplit:
+    row_filters: list[str]
+    normalized_input: tuple[str, ...] | None
+    admission_filters: list[str]
+    row_filter_conjuncts: list
+
+
+def _split_where_conjuncts(
+    authored_conjuncts: list, where_conjuncts: list
+) -> _WhereSplit:
+    # A WHERE conjunct comparing a cross-row computed value admits rows by
+    # that value; it is not a plain source restriction of its peers.
+    row_filters: list[str] = []
+    normalized_row_filters: list[str] = []
+    admission_filters: list[str] = []
+    row_filter_conjuncts: list = []
+    for authored_c, build_c in zip(authored_conjuncts, where_conjuncts):
+        if _references_cross_row(build_c):
+            admission_filters.append(render_scope_expr(authored_c))
+        else:
+            row_filters.append(render_scope_expr(authored_c))
+            normalized_row_filters.append(render_scope_expr(build_c))
+            row_filter_conjuncts.append(build_c)
+    normalized_input = (
+        tuple(normalized_row_filters) if normalized_row_filters != row_filters else None
+    )
+    return _WhereSplit(
+        row_filters, normalized_input, admission_filters, row_filter_conjuncts
+    )
+
+
 @dataclass(frozen=True)
 class _Ctx:
     """Population context for the value being visited: filters restricting rows
@@ -183,46 +237,40 @@ class _Extractor:
         where = statement.where_clause
         having = statement.having_clause
         where_conjuncts = _conjuncts(where.conditional) if where else []
-        # Scoped-join key canonicalization rewrites WHERE endpoints to their
-        # group representative in the build lineage; report the AUTHORED filter
-        # so a restriction never reads as a different business predicate. The
-        # build conjuncts still drive cross-row classification (they carry
-        # derivation) and pair 1:1 with the authored ones — normalization
-        # rewrites endpoints, it never splits or reorders the AND tree.
-        authored_where = (
-            statement.authored_where_clause
-            if isinstance(statement, BuildSelectLineage)
-            else None
+        split = _split_where_conjuncts(
+            _authored_where_conjuncts(statement, where_conjuncts), where_conjuncts
         )
-        authored_conjuncts = (
-            _conjuncts(authored_where.conditional)
-            if authored_where
-            else where_conjuncts
-        )
-        if len(authored_conjuncts) != len(where_conjuncts):
-            authored_conjuncts = where_conjuncts  # can't align — show normalized
         scoped_join_strs = tuple(_render_scoped_join(j) for j in self.scoped_joins)
-        # A WHERE conjunct comparing a cross-row computed value admits rows by
-        # that value; it is not a plain source restriction of its peers.
-        row_filters: list[str] = []
-        normalized_row_filters: list[str] = []
-        admission_filters: list[str] = []
-        row_filter_conjuncts: list = []
-        for authored_c, build_c in zip(authored_conjuncts, where_conjuncts):
-            if _references_cross_row(build_c):
-                admission_filters.append(render_scope_expr(authored_c))
-            else:
-                row_filters.append(render_scope_expr(authored_c))
-                normalized_row_filters.append(render_scope_expr(build_c))
-                row_filter_conjuncts.append(build_c)
-        normalized_input = (
-            tuple(normalized_row_filters)
-            if normalized_row_filters != row_filters
-            else None
-        )
         having_conjuncts = _conjuncts(having.conditional) if having else []
         having_strs = [render_scope_expr(c) for c in having_conjuncts]
         output_addresses = {c.address for c in statement.output_components}
+        self._visit_where_gates(where_conjuncts, output_addresses)
+        # Select scope: outputs, HAVING, ORDER BY all compute over WHERE-admitted
+        # rows; HAVING then restricts the rows carrying their results.
+        select_ctx = _Ctx(
+            input_row_filters=tuple(split.row_filters),
+            output_row_filters=tuple(having_strs),
+            role="selected_output",
+            admitted_by=tuple(split.admission_filters),
+            normalized_input_row_filters=split.normalized_input,
+            scoped_joins=scoped_join_strs,
+            input_row_filter_concepts=_filter_addresses(split.row_filter_conjuncts),
+            output_row_filter_concepts=_filter_addresses(having_conjuncts),
+        )
+        for concept in statement.output_components:
+            self.visit(concept, select_ctx)
+        if having:
+            for concept in having.concept_arguments:
+                self.visit(concept, select_ctx)
+        if statement.order_by:
+            for item in statement.order_by.items:
+                for concept in item.concept_arguments:
+                    self.visit(concept, select_ctx)
+        return self._finish()
+
+    def _visit_where_gates(
+        self, where_conjuncts: list, output_addresses: set[str]
+    ) -> None:
         # WHERE-gate pass first: cross-row values referenced by the WHERE gate
         # rows using the population their own scope defines (dual-scope
         # normalization has already split them onto twin addresses where the
@@ -239,28 +287,6 @@ class _Extractor:
                 if concept.address in output_addresses:
                     continue
                 self.visit(concept, ctx)
-        # Select scope: outputs, HAVING, ORDER BY all compute over WHERE-admitted
-        # rows; HAVING then restricts the rows carrying their results.
-        select_ctx = _Ctx(
-            input_row_filters=tuple(row_filters),
-            output_row_filters=tuple(having_strs),
-            role="selected_output",
-            admitted_by=tuple(admission_filters),
-            normalized_input_row_filters=normalized_input,
-            scoped_joins=scoped_join_strs,
-            input_row_filter_concepts=_filter_addresses(row_filter_conjuncts),
-            output_row_filter_concepts=_filter_addresses(having_conjuncts),
-        )
-        for concept in statement.output_components:
-            self.visit(concept, select_ctx)
-        if having:
-            for concept in having.concept_arguments:
-                self.visit(concept, select_ctx)
-        if statement.order_by:
-            for item in statement.order_by.items:
-                for concept in item.concept_arguments:
-                    self.visit(concept, select_ctx)
-        return self._finish()
 
     def visit(
         self, concept: BuildConcept, ctx: _Ctx, display: str | None = None

@@ -12,7 +12,7 @@ import pytest
 
 from tests.helpers.rows import sorted_rows
 from trilogy import Dialects, Executor
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 MODEL = """
 key customer_id {key_type};

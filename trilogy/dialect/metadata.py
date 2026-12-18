@@ -12,9 +12,9 @@ from trilogy.core.statements.execute import (
     ProcessedStaticValueOutput,
     ProcessedValidateStatement,
 )
-from trilogy.core.validation.common import ValidationTest
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.results import MockResult, generate_result_set
+from trilogy.execution.validation.common import ValidationTest
 
 
 def handle_concept_declaration(query: ConceptDeclarationStatement) -> MockResult:
@@ -163,7 +163,7 @@ def handle_show_statement_outputs(
                 )
             )
         elif isinstance(x, ProcessedValidateStatement):
-            from trilogy.core.validation.environment import validate_environment
+            from trilogy.execution.validation.environment import validate_environment
 
             raw = validate_environment(environment, x.scope, x.targets)
             results = raw_validation_to_result(raw, dialect)

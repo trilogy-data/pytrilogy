@@ -967,7 +967,7 @@ def validate_environment(
     Raises:
         Exit: If validation fails
     """
-    from trilogy.core.validation.environment import (
+    from trilogy.execution.validation.environment import (
         validate_environment as core_validate_environment,
     )
     from trilogy.scripts.display import (

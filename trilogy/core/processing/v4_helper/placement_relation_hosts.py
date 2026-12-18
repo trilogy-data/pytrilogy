@@ -650,6 +650,85 @@ def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) 
     )
 
 
+def _rowset_boundaries(
+    row_inputs: set[str],
+    dropped_hosts: list[str],
+    probes: bool,
+    scope: _PlacementScope,
+) -> list[str]:
+    # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
+    # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
+    # nor a `subset` key, which FINAL reads off one side's padding
+    buckets = scope.buckets
+    return dropped_hosts + [
+        g
+        for g in scope.group_graph
+        if g in buckets
+        and g not in dropped_hosts
+        and buckets[g].derivation == Derivation.ROWSET
+        and not probes
+        and (
+            _coalescing_scope(scope)
+            or not row_inputs & scope.scoped_join_member_addresses
+        )
+    ]
+
+
+def _shown_past_every_barrier(
+    row_inputs: set[str],
+    barriers: tuple[str, ...],
+    shown: set[str],
+    boundaries: list[str],
+    rejects_null: bool,
+    scope: _PlacementScope,
+) -> bool:
+    # FINAL shows a rowset's column past every barrier: the atom must
+    # reach it, holding on NULL or not (where FINAL's rows are joined)
+    buckets = scope.buckets
+    return _shown_past_barriers(
+        barriers,
+        shown,
+        boundaries,
+        buckets,
+        _keys_barriers_hold(barriers, buckets, scope),
+    ) and (
+        rejects_null
+        or _null_holds_at_final(scope, row_inputs, barriers, buckets, shown)
+    )
+
+
+def _final_reads_barrier_rows(
+    row_inputs: set[str],
+    probes: bool,
+    barriers: tuple[str, ...],
+    shown: set[str],
+    scope: _PlacementScope,
+) -> bool:
+    # an atom on a join key or its presence, every shown column off a
+    # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
+    # `r`'s own key, not the joined one)
+    members = scope.scoped_join_member_addresses
+    return (probes or row_inputs <= members) and (
+        shown <= _barrier_columns(barriers, scope.buckets, members)
+    )
+
+
+def _unfiltered_rows_reach_final(
+    row_inputs: set[str],
+    barriers: tuple[str, ...],
+    shown: set[str],
+    scope: _PlacementScope,
+) -> bool:
+    buckets, group_graph = scope.buckets, scope.group_graph
+    return (
+        _is_global(buckets[barriers[0]])
+        and row_inputs <= scope.scoped_join_member_addresses
+        and _siblings_keyed_by_rows(barriers[:1], shown, group_graph, buckets)
+        or not _final_reads_unfiltered_aggregate(barriers, group_graph, buckets)
+        and not _barrier_keyed_by_shown(barriers, shown, group_graph, buckets, scope)
+    )
+
+
 def _barrier_placement(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -662,63 +741,27 @@ def _barrier_placement(
     flow through, and at FINAL too where FINAL shows rows the barriers never
     filtered."""
     buckets = scope.buckets
-    group_graph = scope.group_graph
-    mandatory_list = scope.mandatory_list
     # a boundary showing an output that reaches FINAL past the barrier
     # (two joined rowsets beside a `by *` total over them) brings FINAL
     # rows the barrier never filtered. FINAL reads NULL where the plan
     # padded, so only an atom rejecting NULL reapplies there.
-    shown = {c.address for c in mandatory_list}
+    shown = {c.address for c in scope.mandatory_list}
     # decided past the first barrier alone, as before its siblings were
     # hosted: reapplied at FINAL a relation key reads one side's
     # padding (767), and elsewhere it costs FINAL a join
     rejects_null = bool(padding_disjuncts(atom))
-    # every rowset boundary, not only the atom's: FINAL shows `t.w0` off
-    # `t`'s unfiltered rows beside `r.big = true` too. Not for a probe,
-    # nor a `subset` key, which FINAL reads off one side's padding
-    boundaries = dropped_hosts + [
-        g
-        for g in group_graph
-        if g in buckets
-        and g not in dropped_hosts
-        and buckets[g].derivation == Derivation.ROWSET
-        and not probes
-        and (
-            _coalescing_scope(scope)
-            or not row_inputs & scope.scoped_join_member_addresses
-        )
-    ]
-    # FINAL shows a rowset's column past every barrier: the atom must
-    # reach it, holding on NULL or not (where FINAL's rows are joined)
-    shown_past = _shown_past_barriers(
-        barriers,
-        shown,
-        boundaries,
-        buckets,
-        _keys_barriers_hold(barriers, buckets, scope),
-    ) and (
-        rejects_null
-        or _null_holds_at_final(scope, row_inputs, barriers, buckets, shown)
+    boundaries = _rowset_boundaries(row_inputs, dropped_hosts, probes, scope)
+    shown_past = _shown_past_every_barrier(
+        row_inputs, barriers, shown, boundaries, rejects_null, scope
     )
-    # an atom on a join key or its presence, every shown column off a
-    # barrier: FINAL reads only filtered rows (re-read there, `r.k` is
-    # `r`'s own key, not the joined one)
-    from_barriers = (probes or row_inputs <= scope.scoped_join_member_addresses) and (
-        shown <= _barrier_columns(barriers, buckets, scope.scoped_join_member_addresses)
+    from_barriers = _final_reads_barrier_rows(
+        row_inputs, probes, barriers, shown, scope
     )
     past = (
         shown_past
         or rejects_null
         and not from_barriers
-        and (
-            _is_global(buckets[barriers[0]])
-            and row_inputs <= scope.scoped_join_member_addresses
-            and _siblings_keyed_by_rows(barriers[:1], shown, group_graph, buckets)
-            or not _final_reads_unfiltered_aggregate(barriers, group_graph, buckets)
-            and not _barrier_keyed_by_shown(
-                barriers, shown, group_graph, buckets, scope
-            )
-        )
+        and _unfiltered_rows_reach_final(row_inputs, barriers, shown, scope)
     ) and _reaches_final_past(
         barriers,
         [
@@ -726,7 +769,7 @@ def _barrier_placement(
             for h in boundaries
             if h in buckets and shown & set(buckets[h].primary_members)
         ],
-        group_graph,
+        scope.group_graph,
     )
     return [
         ConditionPlacement(

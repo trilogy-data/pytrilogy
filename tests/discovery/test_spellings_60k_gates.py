@@ -15,8 +15,10 @@ from trilogy.core.models.author.conditions import Conditional
 CASES = [
     # seed 12917: the filtered id read as a value of (city, species)
     (
-        "select city, species, count(tree_id ? sum(height) by city, species is not"
-        " null) as v0 where avg(height) by * is not null;",
+        (
+            "select city, species, count(tree_id ? sum(height) by city, species is not"
+            " null) as v0 where avg(height) by * is not null;"
+        ),
         [
             ("A", "Acer", 2),
             ("A", "Quercus", 1),
@@ -27,32 +29,42 @@ CASES = [
     ),
     # seed 70075: the species feeder preserved past the row atom
     (
-        "select tree_id, species where count(tree_id) by tree_form <= count(tree_id)"
-        " by species and tree_form = 'linden';",
+        (
+            "select tree_id, species where count(tree_id) by tree_form <= count(tree_id)"
+            " by species and tree_form = 'linden';"
+        ),
         [("b2", "Tilia")],
     ),
     # seed 65409: tree_form peeled onto the gate's species
     (
-        "select tree_form, avg(height) by * as v0 where max(height) by species -"
-        " count_distinct(tag) by species > 0 and height > 2;",
+        (
+            "select tree_form, avg(height) by * as v0 where max(height) by species -"
+            " count_distinct(tag) by species > 0 and height > 2;"
+        ),
         [("broadleaf", 5)],
     ),
     # seed 61261: the rename's fresh scan feeding the HAVING's count
     (
-        "select tree_id, city as v0, min(height ? sum(height) by tree_form = 0) as"
-        " v1 where height between 3 and 7 having count(tree_id) by city, species ="
-        " 2;",
+        (
+            "select tree_id, city as v0, min(height ? sum(height) by tree_form = 0) as"
+            " v1 where height between 3 and 7 having count(tree_id) by city, species ="
+            " 2;"
+        ),
         [],
     ),
     (
-        "select tree_id, city as v0, min(height ? sum(height) by tree_form = 0) as"
-        " v1 where height between 3 and 7 having count(tree_id) by city = 2;",
+        (
+            "select tree_id, city as v0, min(height ? sum(height) by tree_form = 0) as"
+            " v1 where height between 3 and 7 having count(tree_id) by city = 2;"
+        ),
         [("a1", "A", None), ("a3", "A", None)],
     ),
     # seed 70457: a re-sum of stored counts joined to the trees
     (
-        "select city, tree_form, max(sum(height) by city, species) as v0,"
-        " count(tree_id) as v1, count(tree_id) by tree_form as v2;",
+        (
+            "select city, tree_form, max(sum(height) by city, species) as v0,"
+            " count(tree_id) as v1, count(tree_id) by tree_form as v2;"
+        ),
         [
             ("A", "broadleaf", 5, 3, 4),
             ("A", None, None, 1, 1),
@@ -62,9 +74,11 @@ CASES = [
     ),
     # seed 85553: a stored gate paired short of its keys
     (
-        "select tree_id, species, sum(height ? count(tag) by city, species >= 1) as"
-        " v0 having min(height) by city, tree_form != 6 or sum(height) by city,"
-        " species = 5;",
+        (
+            "select tree_id, species, sum(height ? count(tag) by city, species >= 1) as"
+            " v0 having min(height) by city, tree_form != 6 or sum(height) by city,"
+            " species = 5;"
+        ),
         [
             ("a1", "Acer", 3),
             ("a2", "Acer", None),
@@ -75,45 +89,59 @@ CASES = [
     ),
     # seeds 21266 and 33618: a stored HAVING gate without its keys
     (
-        "select tree_id, sum(height ? count(tag) by city, species = 8) as v0 having"
-        " min(height) by city, species <= 6;",
+        (
+            "select tree_id, sum(height ? count(tag) by city, species = 8) as v0 having"
+            " min(height) by city, species <= 6;"
+        ),
         [("a1", None), ("a2", None), ("a3", None), ("b2", None)],
     ),
     # seed 63248: a total read off the rows carrying it
     (
-        "select tree_form, min(height ? count_distinct(tag) by * <= 6) as v0,"
-        " sum(height) as v1 where count(tree_id) by * < 6;",
+        (
+            "select tree_form, min(height ? count_distinct(tag) by * <= 6) as v0,"
+            " sum(height) as v1 where count(tree_id) by * < 6;"
+        ),
         [],
     ),
     (
-        "select tree_form, min(height ? count_distinct(tag) by * <= 6) as v0,"
-        " sum(height) as v1 where count(tree_id) by * < 7;",
+        (
+            "select tree_form, min(height ? count_distinct(tag) by * <= 6) as v0,"
+            " sum(height) as v1 where count(tree_id) by * < 7;"
+        ),
         [("broadleaf", 3, 15), ("linden", 2, 2), (None, None, None)],
     ),
     # seed 18676: a parenthesized WHERE
     (
-        "select city, species, min(min(height) by city, species, tree_form) as v0"
-        " where (max(height) by city, species > 1 and tree_form = 'broadleaf')"
-        " having min(height) by tree_form = 3;",
+        (
+            "select city, species, min(min(height) by city, species, tree_form) as v0"
+            " where (max(height) by city, species > 1 and tree_form = 'broadleaf')"
+            " having min(height) by tree_form = 3;"
+        ),
         [("A", "Acer", 3), ("A", "Quercus", 5), ("B", "Acer", 7)],
     ),
     # seed 1554: a peel past a gate its key does not determine
     (
-        "select species, tree_form where (tree_form is null or count(tree_id) by"
-        " species != 1) and sum(height) by city, species <= 2;",
+        (
+            "select species, tree_form where (tree_form is null or count(tree_id) by"
+            " species != 1) and sum(height) by city, species <= 2;"
+        ),
         [],
     ),
     (
-        "select species, tree_form where (tree_form is null or count(tree_id) by *"
-        " != 1) and sum(height) by city, species <= 2;",
+        (
+            "select species, tree_form where (tree_form is null or count(tree_id) by *"
+            " != 1) and sum(height) by city, species <= 2;"
+        ),
         [("Tilia", "linden")],
     ),
     # seed 31946: a parenthesized conjunction inside a conjunction
     (
-        "select tree_form, avg(height) as v0, avg(height) by * as v1,"
-        " sum(min(height) by city, species) as v2 where (city = 'B' and"
-        " count_distinct(tag) by * <= 5) and (count(tree_id) by city, species >="
-        " min(height) by * or coalesce(tree_form, 'none') = 'none');",
+        (
+            "select tree_form, avg(height) as v0, avg(height) by * as v1,"
+            " sum(min(height) by city, species) as v2 where (city = 'B' and"
+            " count_distinct(tag) by * <= 5) and (count(tree_id) by city, species >="
+            " min(height) by * or coalesce(tree_form, 'none') = 'none');"
+        ),
         [],
     ),
 ]

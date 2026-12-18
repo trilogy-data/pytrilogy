@@ -21,7 +21,6 @@ from trilogy.core.models.core import (
     TraitDataType,
     ValidatedType,
 )
-from trilogy.core.validation.environment import validate_environment
 from trilogy.dialect.mock import (
     ARRAY_MOCK_SIZE,
     TRAIT_GENERATORS,
@@ -29,6 +28,7 @@ from trilogy.dialect.mock import (
     mock_datatype,
     register_trait_mock,
 )
+from trilogy.execution.validation.environment import validate_environment
 from trilogy.scripts.common import validate_environment as cli_validate_environment
 
 
@@ -1135,7 +1135,7 @@ def test_cli_validate_quiet_records_synthesis_error(monkeypatch):
         raise ModelValidationError("synthesis failed")
 
     monkeypatch.setattr(
-        "trilogy.core.validation.environment.validate_environment", fake_validate
+        "trilogy.execution.validation.environment.validate_environment", fake_validate
     )
 
     with pytest.raises(ModelValidationError) as exc_info:
@@ -1179,7 +1179,7 @@ def test_cli_validate_rich_records_synthesis_error(monkeypatch):
         raise ModelValidationError("synthesis failed")
 
     monkeypatch.setattr(
-        "trilogy.core.validation.environment.validate_environment", fake_validate
+        "trilogy.execution.validation.environment.validate_environment", fake_validate
     )
 
     with pytest.raises(Exit):

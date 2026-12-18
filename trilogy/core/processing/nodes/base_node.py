@@ -686,54 +686,9 @@ class StrategyNode:
             self.input_concepts + self.output_concepts,
         )
 
-        # Nullability is recomputed from the RESOLVED parents rather than the
-        # construction-time snapshot: the parent NODE attribute only carries
-        # join analysis after its first resolve, so copies built before and
-        # after that resolve would otherwise plan differently. The node's own
-        # condition refinement still applies on top.
-        nullable = drop_proven_non_null(
-            unique(
-                self.nullable_concepts
-                + get_all_parent_nullable(self.output_concepts, parent_sources),
-                "address",
-            ),
-            self.conditions,
-        )
-        # Partiality likewise comes from the resolved parents: an output every
-        # supplying parent binds partially stays partial through a projection.
-        parent_partial = [
-            (
-                {c.address for c in p.partial_concepts},
-                {c.address for c in p.output_concepts},
-            )
-            for p in parent_sources
-        ]
-        inherited_partials = [
-            c
-            for c in self.output_concepts
-            if any(c.address in partial for partial, _ in parent_partial)
-            and all(
-                c.address in partial
-                for partial, output in parent_partial
-                if c.address in output
-            )
-        ]
-        partials = unique(self.partial_concepts + inherited_partials, "address")
-        # A projection over summary rows still holds them as partials, read
-        # into an expression here or passed through.
-        read_addresses = {c.address for c in self.output_concepts} | {
-            c.address for c in self.input_concepts
-        }
-        rollups = unique(
-            self.rollup_concepts
-            + [
-                c
-                for p in parent_sources
-                for c in pending_rollups(p.rollup_concepts, p.grain)
-                if c.address in read_addresses
-            ],
-            "address",
-        )
+        nullable = self._resolved_nullable(parent_sources)
+        partials = self._resolved_partials(parent_sources)
+        rollups = self._resolved_rollups(parent_sources)
 
         return QueryDatasource(
             input_concepts=self.input_concepts,
@@ -756,6 +711,66 @@ class StrategyNode:
             ordering=self.ordering,
             limit=self.limit,
             base_datasource=parent_sources[0] if len(parent_sources) == 1 else None,
+        )
+
+    def _resolved_nullable(
+        self, parent_sources: list[QueryDatasource]
+    ) -> list[BuildConcept]:
+        # Nullability is recomputed from the RESOLVED parents rather than the
+        # construction-time snapshot: the parent NODE attribute only carries
+        # join analysis after its first resolve, so copies built before and
+        # after that resolve would otherwise plan differently. The node's own
+        # condition refinement still applies on top.
+        return drop_proven_non_null(
+            unique(
+                self.nullable_concepts
+                + get_all_parent_nullable(self.output_concepts, parent_sources),
+                "address",
+            ),
+            self.conditions,
+        )
+
+    def _resolved_partials(
+        self, parent_sources: list[QueryDatasource]
+    ) -> list[BuildConcept]:
+        # Partiality likewise comes from the resolved parents: an output every
+        # supplying parent binds partially stays partial through a projection.
+        parent_partial = [
+            (
+                {c.address for c in p.partial_concepts},
+                {c.address for c in p.output_concepts},
+            )
+            for p in parent_sources
+        ]
+        inherited_partials = [
+            c
+            for c in self.output_concepts
+            if any(c.address in partial for partial, _ in parent_partial)
+            and all(
+                c.address in partial
+                for partial, output in parent_partial
+                if c.address in output
+            )
+        ]
+        return unique(self.partial_concepts + inherited_partials, "address")
+
+    def _resolved_rollups(
+        self, parent_sources: list[QueryDatasource]
+    ) -> list[BuildConcept]:
+        # A projection over summary rows still holds them as partials, read
+        # into an expression here or passed through.
+        read_addresses = {c.address for c in self.output_concepts} | {
+            c.address for c in self.input_concepts
+        }
+        return unique(
+            self.rollup_concepts
+            + [
+                c
+                for p in parent_sources
+                for c in pending_rollups(p.rollup_concepts, p.grain)
+                if c.address in read_addresses
+            ],
+            "address",
         )
 
     def rebuild_cache(self) -> QueryDatasource:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections.abc import Callable
 
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.parsing.v2.errors import (
@@ -223,176 +224,120 @@ def _pest_parses(text: str) -> bool:
         return False
 
 
-def _diagnose_pest_error(text: str, raw_error: str) -> InvalidSyntaxException:
-    # Replicates lark's rich error codes via source-level fixup probes.
-    # Pest has no interactive-parser recovery, so instead of feeding synthetic
-    # tokens we mutate the source text and reparse — same outcome, at the
-    # cost of 1–3 extra pest parses on the error path (still sub-ms).
-    pos = _pest_error_char_pos(raw_error, text)
+_Detector = Callable[[str, int], int | None]
 
-    # 101: user typed `FROM` where trilogy doesn't accept it.
-    if text[pos : pos + 4].upper() == "FROM":
-        trailing = text[pos + 4 : pos + 5]
-        if not trailing or not (trailing.isalnum() or trailing == "_"):
-            return create_syntax_error(101, pos, text)
 
-    # 229: an import written as a file path (`import raw/store_sales as ss;`).
-    # First among the shared detectors — it is the most specific, and pest
-    # reports it as a bare `expected IMPORT_DOT` on the path's first segment.
-    import_path_pos = detect_import_file_path(text, pos)
-    if import_path_pos is not None:
-        return create_syntax_error(229, import_path_pos, text)
+def _detect_unparenthesized_by(text: str, pos: int) -> int | None:
+    return detect_unparenthesized_by_expr(text, pos, _pest_parses)
 
-    # 232: a `call`/`copy into` path target missing its backticks.
-    target_pos = detect_unquoted_path_target(text, pos)
-    if target_pos is not None:
-        return create_syntax_error(232, target_pos, text)
 
-    # 235: a grouping call whose select lacks its own parentheses, or with a
-    # clause written after it.
-    call_pos = detect_grouping_call_shape(text, pos)
-    if call_pos is not None:
-        return create_syntax_error(235, call_pos, text)
+# Tried in order. 229 leads: it is the most specific, and pest reports it as a
+# bare `expected IMPORT_DOT` on the path's first segment.
+_SHAPE_DETECTORS: tuple[tuple[int, _Detector], ...] = (
+    (229, detect_import_file_path),
+    (232, detect_unquoted_path_target),
+    (235, detect_grouping_call_shape),
+    (233, detect_select_level_by),
+    (211, _detect_unparenthesized_by),
+    (212, detect_by_on_wrapped_aggregate),
+    (213, detect_by_on_non_aggregate),
+    (223, detect_star_argument),
+    (227, detect_named_function_missing_at),
+    (224, detect_select_distinct),
+    (228, detect_paren_select_after_from),
+    (102, detect_subselect),
+    (103, detect_group_by),
+    (104, detect_definition_after_clause),
+    (105, detect_derivation_as_connector),
+    (220, detect_clause_after_join),
+    (231, detect_join_after_trailing_where),
+)
 
-    # 233: a select-level `by` after the select list (`... as total by *`).
-    select_by_pos = detect_select_level_by(text, pos)
-    if select_by_pos is not None:
-        return create_syntax_error(233, select_by_pos, text)
+_JOIN_KEY_DETECTORS: tuple[tuple[int, _Detector], ...] = (
+    (225, detect_join_missing_key),
+    (221, detect_align_missing_and),
+)
 
-    # 211: BY clause with an unparenthesized expression (e.g. `by substring(x,1,2)`).
-    # Detect by probing with parens around the run after `by`.
-    by_pos = detect_unparenthesized_by_expr(text, pos, _pest_parses)
-    if by_pos is not None:
-        return create_syntax_error(211, by_pos, text)
 
-    # 212: `by <grain>` attached to an expression that WRAPS an aggregate
-    # (e.g. `coalesce(sum(x), 0) by store.id`) — grain must sit next to the agg.
-    wrapped_by_pos = detect_by_on_wrapped_aggregate(text, pos)
-    if wrapped_by_pos is not None:
-        return create_syntax_error(212, wrapped_by_pos, text)
+def _first_detected(
+    detectors: tuple[tuple[int, _Detector], ...], text: str, pos: int
+) -> InvalidSyntaxException | None:
+    for code, detect in detectors:
+        found = detect(text, pos)
+        if found is not None:
+            return create_syntax_error(code, found, text)
+    return None
 
-    # 213: `by <grain>` attached to an expression with NO aggregate at all
-    # (e.g. `item.current_price by item.id`) — wrap it in `group(...)`.
-    non_agg_by_pos = detect_by_on_non_aggregate(text, pos)
-    if non_agg_by_pos is not None:
-        return create_syntax_error(213, non_agg_by_pos, text)
 
-    # 223: `*` passed as a function argument (the SQL `count(*)` idiom).
-    star_pos = detect_star_argument(text, pos)
-    if star_pos is not None:
-        return create_syntax_error(223, star_pos, text)
+def _diagnose_leading_from(text: str, pos: int) -> InvalidSyntaxException | None:
+    if text[pos : pos + 4].upper() != "FROM":
+        return None
+    trailing = text[pos + 4 : pos + 5]
+    if not trailing or not (trailing.isalnum() or trailing == "_"):
+        return create_syntax_error(101, pos, text)
+    return None
 
-    # 227: a user-defined (`def`) function called without its `@` prefix
-    # (`identity(x)` where an earlier `def identity(...)` exists).
-    named_fn_pos = detect_named_function_missing_at(text, pos)
-    if named_fn_pos is not None:
-        return create_syntax_error(227, named_fn_pos, text)
 
-    # 224: SQL-style `SELECT DISTINCT` (Trilogy is implicitly distinct by grain).
-    distinct_pos = detect_select_distinct(text, pos)
-    if distinct_pos is not None:
-        return create_syntax_error(224, distinct_pos, text)
-
-    # 228: a parenthesized select handed to a chart/copy `from` (wants a bare
-    # select statement).
-    paren_pos = detect_paren_select_after_from(text, pos)
-    if paren_pos is not None:
-        return create_syntax_error(228, paren_pos, text)
-
-    # 102: SQL-style subquery `(select ...)` / `(with ...)` open at pos.
-    sub_pos = detect_subselect(text, pos)
-    if sub_pos is not None:
-        return create_syntax_error(102, sub_pos, text)
-
-    # 103: SQL-style `GROUP BY` clause (trilogy groups automatically).
-    gb_pos = detect_group_by(text, pos)
-    if gb_pos is not None:
-        return create_syntax_error(103, gb_pos, text)
-
-    # 104: a top-level definition/statement (`auto NAME`, `import ...`) placed
-    # inside an already-opened query (after `where`/`select`).
-    def_pos = detect_definition_after_clause(text, pos)
-    if def_pos is not None:
-        return create_syntax_error(104, def_pos, text)
-
-    # 105: a `<-` derivation (`rowset`/`auto`/`metric`/`property`) written with
-    # the SQL `as` connector — e.g. `rowset base as select ...`.
-    as_pos = detect_derivation_as_connector(text, pos)
-    if as_pos is not None:
-        return create_syntax_error(105, as_pos, text)
-
-    # 220: a filter/WHERE continuation placed after a query-scoped join clause
-    # (a join may only be followed by another join or `select`).
-    join_pos = detect_clause_after_join(text, pos)
-    if join_pos is not None:
-        return create_syntax_error(220, join_pos, text)
-
-    # 231: a query-scoped join written after a trailing (post-select) `where`.
-    trailing_pos = detect_join_after_trailing_where(text, pos)
-    if trailing_pos is not None:
-        return create_syntax_error(231, trailing_pos, text)
-
-    # 226: a WELL-FORMED query-scoped join in the wrong place (standalone, or
-    # before the `where`). Confirm the key is fine by probing the clause alone;
-    # a malformed key falls through to 225.
+def _diagnose_misplaced_join(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 226: a well-formed join in the wrong place; a malformed key falls to 225.
     misplaced = misplaced_join_candidate(text, pos)
     if misplaced is not None and _pest_parses(
         f"select 1 as trilogy_join_probe {misplaced[1]};"
     ):
         return create_syntax_error(226, misplaced[0], text)
+    return None
 
-    # 230: two join groups separated by a comma instead of `and`. The comma
-    # cannot continue the clause, so the failure lands on it.
-    join_comma_pos = detect_join_comma_group(text, pos)
-    if join_comma_pos is not None:
-        return create_syntax_error(230, join_comma_pos, text)
 
-    # 202 (hoisted above 225): a statement whose only defect is the missing
-    # terminator. `detect_join_missing_key`'s sole false-positive guard is a
-    # `select` BETWEEN the join and the failure, which can never fire for a
-    # join written AFTER the select list, so without this an unterminated
-    # post-select join is misreported as a malformed key. EOF-gated and
-    # append-probe-confirmed, so it cannot mask a mid-stream failure.
+def _diagnose_missing_terminator(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 202, hoisted above 225: `detect_join_missing_key` cannot rule out an
+    # unterminated post-select join. EOF-gated and append-probe-confirmed, so
+    # it cannot mask a mid-stream failure.
     if text[pos:].strip() == "" and _pest_parses(text + ";"):
         return create_syntax_error(202, pos, text)
+    return None
 
-    # 225: a query-scoped join with a missing/malformed key expression
-    # (`union join ...`, `subset join a.id =`) — pest reports `expected
-    # sum_operator` since a join key is an expression.
-    join_key_pos = detect_join_missing_key(text, pos)
-    if join_key_pos is not None:
-        return create_syntax_error(225, join_key_pos, text)
 
-    # 221: a multi-select `align` group separated by a comma instead of `and`.
-    align_pos = detect_align_missing_and(text, pos)
-    if align_pos is not None:
-        return create_syntax_error(221, align_pos, text)
-
-    # 222: a named `union(...) -> (...)` definition not terminated with `;`
-    # before the consuming statement. Confirm by terminating the PREFIX only
-    # (`text[:sig_pos] + ";"`), not by reparsing the whole file — a SECOND,
-    # downstream error (e.g. a bad consuming `select`) would defeat a whole-file
-    # reparse and suppress this diagnostic, leaving the raw pest error (a caret
-    # inside the `-> (...)` tuple reading as "add a data_type"). The missing `;`
-    # is the first error to report; a valid terminated prefix confirms it.
+def _diagnose_signature_semicolon(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 222: confirm by terminating the PREFIX only. A second, downstream error
+    # (e.g. a bad consuming `select`) would defeat a whole-file reparse and
+    # leave the raw pest error, a caret inside `-> (...)` reading as "add a
+    # data_type".
     sig_pos = detect_missing_signature_semicolon(text, pos)
     if sig_pos is not None and _pest_parses(text[:sig_pos] + ";"):
         return create_syntax_error(222, sig_pos, text)
+    return None
 
-    # 201: missing `as` before an alias identifier. Truncate the tail and
-    # commit a probe alias so we only verify that *this* position could accept
-    # AS + IDENTIFIER — mirrors lark's feed_token(AS) / feed_token(IDENTIFIER)
-    # check. Inserting rather than truncating over-rejects chained aliases
-    # like `SELECT a b c` where more than one alias is missing.
+
+def _diagnose_missing_alias(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 201: truncate and commit a probe alias, mirroring lark's AS + IDENTIFIER
+    # feed. Inserting instead over-rejects chained aliases (`SELECT a b c`).
     if _pest_parses(text[:pos] + "as trilogy_alias_probe;"):
         return create_syntax_error(201, pos, text)
+    return None
 
-    # 203: derivation keyword + name but no `<- expression`. Pest reports
-    # the EOF/next-token position; probe with `<- 1;` inserted to confirm.
+
+def _diagnose_missing_arrow(text: str, pos: int) -> InvalidSyntaxException | None:
     if _derivation_missing_arrow(text, pos):
         return create_syntax_error(203, pos, text)
+    return None
 
-    return create_generic_syntax_error(raw_error, pos, text)
+
+def _diagnose_pest_error(text: str, raw_error: str) -> InvalidSyntaxException:
+    # Replicates lark's rich error codes via source-level fixup probes: pest
+    # has no interactive-parser recovery, so mutate the source and reparse.
+    pos = _pest_error_char_pos(raw_error, text)
+    return (
+        _diagnose_leading_from(text, pos)
+        or _first_detected(_SHAPE_DETECTORS, text, pos)
+        or _diagnose_misplaced_join(text, pos)
+        or _first_detected(((230, detect_join_comma_group),), text, pos)
+        or _diagnose_missing_terminator(text, pos)
+        or _first_detected(_JOIN_KEY_DETECTORS, text, pos)
+        or _diagnose_signature_semicolon(text, pos)
+        or _diagnose_missing_alias(text, pos)
+        or _diagnose_missing_arrow(text, pos)
+        or create_generic_syntax_error(raw_error, pos, text)
+    )
 
 
 _DERIVATION_HEAD_RE = re.compile(

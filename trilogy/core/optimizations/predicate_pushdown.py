@@ -77,6 +77,61 @@ def _consumer_outer_joins_union(consumer: CTE | UnionCTE, union: UnionCTE) -> bo
     return any(node.name == union.name for node in null_padded_nodes(consumer))
 
 
+def _having_row_conditions(
+    parent_cte: CTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+) -> set[str]:
+    """The row addresses ``candidate`` filters, when it may move into
+    ``parent_cte``'s HAVING; empty when it may not."""
+    # Filtering before a LIMIT changes which rows fill it, and filtering a
+    # recursion's rows changes which edges its walk can reach.
+    if parent_cte.limit is not None or isinstance(parent_cte, RecursiveCTE):
+        return set()
+    if not parent_cte.group_to_grain:
+        return set()
+    if any(arg for group in candidate.existence_arguments for arg in group):
+        return set()
+    row_conditions = {x.address for x in candidate.row_arguments}
+    if not row_conditions:
+        return set()
+    # The filtered columns must be produced by this group so HAVING can
+    # reference them and no row filter is pushed past the group.
+    if not row_conditions.issubset(output_addresses(parent_cte)):
+        return set()
+    if condition_contains_atom(candidate, parent_cte.condition):
+        return set()
+    return row_conditions
+
+
+def _consumer_carries_having(
+    child: CTE | UnionCTE,
+    parent_cte: CTE,
+    candidate: BuildConditional | BuildComparison | BuildParenthetical,
+    row_conditions: set[str],
+) -> bool:
+    """Every consumer must AND-carry the atom and source the filtered columns
+    from this group, with the group non-nullable in the child (a NULL-padded
+    row would bypass the removed predicate)."""
+    if not isinstance(child, CTE):
+        return False
+    if not condition_contains_atom(candidate, child.condition):
+        return False
+    if _parent_nullable_in_cte(child, parent_cte.name):
+        return False
+    # the consumer coalesces a padded COUNT to 0 (`zero_fills_count`):
+    # its `count = 0` accepts rows the group has no row for
+    if zero_filled_reads(child, candidate):
+        return False
+    # The relocated predicate applies before any window the consumer
+    # computes over the parent's rows, changing lead/lag/rank results
+    # unless it only drops whole partitions.
+    if not _predicate_safe_past_windows(candidate, child):
+        return False
+    return all(
+        parent_cte.name in (child.source_map.get(addr) or []) for addr in row_conditions
+    )
+
+
 def _parent_holds_partial(
     candidate: BuildConceptArgs,
     parent: CTE,
@@ -644,53 +699,21 @@ class PredicatePushdown(OptimizationRule):
         The downstream copy is only redundant when each consumer row must map
         to a surviving HAVING-passed group row.
         """
-        if not isinstance(parent_cte, CTE):
+        if not isinstance(parent_cte, CTE) or not isinstance(
+            candidate, BuildConceptArgs
+        ):
             return False
-        # Filtering before a LIMIT changes which rows fill it, and filtering a
-        # recursion's rows changes which edges its walk can reach.
-        if parent_cte.limit is not None or isinstance(parent_cte, RecursiveCTE):
-            return False
-        if not parent_cte.group_to_grain:
-            return False
-        if not isinstance(candidate, BuildConceptArgs):
-            return False
-        if any(arg for group in candidate.existence_arguments for arg in group):
-            return False
-        row_conditions = {x.address for x in candidate.row_arguments}
+        row_conditions = _having_row_conditions(parent_cte, candidate)
         if not row_conditions:
-            return False
-        # The filtered columns must be produced by this group so HAVING can
-        # reference them and no row filter is pushed past the group.
-        outputs = output_addresses(parent_cte)
-        if not row_conditions.issubset(outputs):
-            return False
-        if condition_contains_atom(candidate, parent_cte.condition):
             return False
         children = inverse_map.get(parent_cte.name, [])
         if not children:
             return False
-        for child in children:
-            # Every consumer must AND-carry the atom and source the filtered
-            # columns from this group, with the group non-nullable in the child
-            # (a NULL-padded row would bypass the removed predicate).
-            if not isinstance(child, CTE):
-                return False
-            if not condition_contains_atom(candidate, child.condition):
-                return False
-            if _parent_nullable_in_cte(child, parent_cte.name):
-                return False
-            # the consumer coalesces a padded COUNT to 0 (`zero_fills_count`):
-            # its `count = 0` accepts rows the group has no row for
-            if zero_filled_reads(child, candidate):
-                return False
-            # The relocated predicate applies before any window the consumer
-            # computes over the parent's rows, changing lead/lag/rank results
-            # unless it only drops whole partitions.
-            if not _predicate_safe_past_windows(candidate, child):
-                return False
-            for addr in row_conditions:
-                if parent_cte.name not in (child.source_map.get(addr) or []):
-                    return False
+        if not all(
+            _consumer_carries_having(child, parent_cte, candidate, row_conditions)
+            for child in children
+        ):
+            return False
         if parent_cte.condition:
             parent_cte.condition = append_condition(parent_cte.condition, candidate)
         else:
