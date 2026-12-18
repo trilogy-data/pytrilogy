@@ -291,7 +291,7 @@ def concepts_to_build_grain_concepts(
     # Drop a component the others determine: a key chain (nation.id ->
     # customer.id -> order.id), or a key a table binds beside its grain.
     if environment is not None:
-        from trilogy.core.processing.functional_dependency import joined_fd_closure
+        from trilogy.core.models.build.functional_dependency import joined_fd_closure
 
         reduced = set(final)
         for addr in sorted(final):
@@ -634,7 +634,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         answer for a whole lineage costs one walk of it."""
         if self.lineage is None:
             return False
-        from trilogy.core.processing.condition_utility import gather_windows
+        from trilogy.core.models.build.condition_utility import gather_windows
 
         return bool(gather_windows(self.lineage))
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from tests.modeling.tpc_ds_duckdb.conftest import _make_engine, working_path
 from trilogy import Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.telemetry import (
     Detail,
     InMemoryExporter,

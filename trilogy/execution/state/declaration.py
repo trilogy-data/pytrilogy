@@ -17,7 +17,8 @@ from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from trilogy.core.models.datasource import Datasource, UpdateKey
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import UpdateKey
 from trilogy.execution.state.partitions import PartitionObservation
 from trilogy.execution.state.watermarks import DatasourceWatermark
 

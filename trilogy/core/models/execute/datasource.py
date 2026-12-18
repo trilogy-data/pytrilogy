@@ -10,6 +10,10 @@ from typing import TYPE_CHECKING
 from trilogy.constants import CONFIG, RECURSIVE_GATING_CONCEPT, logger
 from trilogy.core.enums import Purpose, SetOperator, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_null_proofs import (
+    condition_proves_non_null,
+    propagates_argument_nulls,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
@@ -106,11 +110,6 @@ class QueryDatasource(ResolvedSource):
         NULL wherever its input is. Fold both in here, minus what the side's
         own WHERE proves, so join planning and null-safe rendering see them
         uniformly."""
-        from trilogy.core.functions import propagates_argument_nulls
-        from trilogy.core.processing.condition_null_proofs import (
-            condition_proves_non_null,
-        )
-
         proven = (
             condition_proves_non_null(self.condition)
             if self.condition is not None

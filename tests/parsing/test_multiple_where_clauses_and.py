@@ -30,7 +30,7 @@ def test_two_where_clauses_parse(backend):
 
 def test_two_where_clauses_and_combine_executes():
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     engine = Dialects.DUCK_DB.default_executor(environment=Environment())
     engine.execute_text(_MODEL)

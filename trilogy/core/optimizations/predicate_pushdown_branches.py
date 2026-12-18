@@ -1,6 +1,8 @@
 """The branches a predicate can be pushed into, and what each already holds."""
 
 from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.condition_implication import condition_value_implies
+from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -13,8 +15,6 @@ from trilogy.core.optimizations.predicate_pushdown_safety import (
     _predicate_safe_past_grouping,
 )
 from trilogy.core.optimizations.utils import condition_contains_atom
-from trilogy.core.processing.condition_implication import condition_value_implies
-from trilogy.core.processing.condition_utility import is_scalar_condition
 
 
 def _branch_constraint_implies(branch: CTE | UnionCTE, condition) -> bool:

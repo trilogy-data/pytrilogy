@@ -4,9 +4,21 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from trilogy.core.enums import Derivation, FunctionType, JoinType, Purpose, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import (
+    non_null_proofs,
+)
+from trilogy.core.models.build.condition_utility import (
+    is_null_concept,
+    is_scalar_condition,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    joined_fd_closure,
+    strict_fd_determines,
+)
 from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import handle_content
@@ -14,19 +26,7 @@ from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import (
-    non_null_proofs,
-    opaque_binding_addresses,
-)
-from trilogy.core.processing.condition_utility import (
-    is_null_concept,
-    is_scalar_condition,
-)
-from trilogy.core.processing.functional_dependency import (
-    joined_fd_closure,
-    strict_fd_determines,
-)
+from trilogy.core.processing.opaque_bindings import opaque_binding_addresses
 from trilogy.core.processing.utility import (
     equivalent_addresses,
     join_left_sources,

@@ -8,7 +8,7 @@ from tests.modeling._query_size import query_size
 from tests.modeling._row_compare import rows_match
 from trilogy import Dialects, Executor, parse
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 working_path = Path(__file__).parent
 

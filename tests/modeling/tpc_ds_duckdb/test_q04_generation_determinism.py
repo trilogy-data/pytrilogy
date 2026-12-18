@@ -32,7 +32,7 @@ FILES = ("_q04_agent_rowset_union_join.preql", "query29.preql")
 
 def _generate(name: str) -> str:
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     text = (working_path / name).read_text()
     env = Environment(working_path=working_path)

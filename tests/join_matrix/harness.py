@@ -21,7 +21,7 @@ Known-broken cells are strict xfails pointing at their bug write-up.
 from pathlib import Path
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # (id, key, val) — see module docstring for why these shapes. The NULL-key row
 # is only included (and the key column only declared `?` nullable) when a cell

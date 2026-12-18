@@ -2,7 +2,7 @@ from trilogy import Executor, parse
 from trilogy.core.enums import Derivation, FunctionType
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.functions import Function
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def test_group_by(test_environment: Environment, test_executor: Executor):

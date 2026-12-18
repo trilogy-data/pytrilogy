@@ -31,7 +31,7 @@ from trilogy.core.models.author.concept import (
 )
 from trilogy.core.models.author.functions import AggregateWrapper, Function
 from trilogy.core.models.author.lineage import RowsetItem, RowsetLineage, SelectLineage
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     MultiSelectStatement,
     RollupSelectStatement,

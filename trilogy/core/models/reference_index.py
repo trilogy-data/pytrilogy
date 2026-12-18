@@ -13,7 +13,7 @@ from typing import Any
 from weakref import ReferenceType, ref
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.utility import attribute_values
 
 _LEAVES: set[type] = {int, float, bool, type(None), bytes}

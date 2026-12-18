@@ -1,6 +1,9 @@
 from trilogy import Environment
 from trilogy.constants import Parsing
-from trilogy.core.models.environment import DictImportResolver, EnvironmentConfig
+from trilogy.core.models.environment.imports import (
+    DictImportResolver,
+    EnvironmentConfig,
+)
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.parser import parse_text
 

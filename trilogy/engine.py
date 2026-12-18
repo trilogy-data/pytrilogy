@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from trilogy.core.statements.execute import ProcessedQueryPersist
     from trilogy.executor import Executor
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # How a literal `:` inside a SQL string literal is escaped so SQLAlchemy's
 # text() does not read it as a bind parameter (e.g. the `:s` in 'http(?:s)?').

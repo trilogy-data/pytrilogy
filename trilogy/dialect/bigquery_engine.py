@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import logger
 from trilogy.core.models.core import ListWrapper
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.results import streamed_rows
 from trilogy.engine import (
     EngineConnection,

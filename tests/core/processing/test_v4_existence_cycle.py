@@ -9,7 +9,7 @@ deep-copies such a candidate so the shared host becomes an independent
 duplicate.
 """
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.core.processing.v4_helper.existence_wiring import _existence_parents_for
 from trilogy.core.processing.v4_helper.strategy_common import _strategy_nodes

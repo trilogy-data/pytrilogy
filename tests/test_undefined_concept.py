@@ -4,7 +4,8 @@ from trilogy.core.enums import Purpose
 from trilogy.core.exceptions import UndefinedConceptException
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment, EnvironmentConceptDict
+from trilogy.core.models.environment.concepts import EnvironmentConceptDict
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parser import parse
 
 
@@ -77,7 +78,7 @@ def test_undefined_concept_in_coalesce_raises_undefined_not_type_error():
 
 
 def test_genuine_coalesce_type_mismatch_still_raises():
-    from trilogy.core.functions import InvalidSyntaxException
+    from trilogy.core.exceptions import InvalidSyntaxException
 
     env = Environment()
     env.parse(
@@ -183,7 +184,7 @@ def test_find_similar_partial_path_via_extra_keys():
 
 
 def test_is_subsequence_is_ordered():
-    from trilogy.core.models.environment import _is_subsequence
+    from trilogy.core.models.environment.concepts import _is_subsequence
 
     assert _is_subsequence(["y1999", "item_id"], ["y1999", "agg", "item_id"])
     assert not _is_subsequence(["item_id", "y1999"], ["y1999", "agg", "item_id"])
@@ -191,7 +192,7 @@ def test_is_subsequence_is_ordered():
 
 
 def test_subsequence_gaps_measures_tightness():
-    from trilogy.core.models.environment import _subsequence_gaps
+    from trilogy.core.models.environment.concepts import _subsequence_gaps
 
     # contiguous run (query is a prefix) -> no gaps
     assert _subsequence_gaps(["a", "b"], ["a", "b", "c"]) == 0

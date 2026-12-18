@@ -1,8 +1,8 @@
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
-from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
 
 
 @contextmanager

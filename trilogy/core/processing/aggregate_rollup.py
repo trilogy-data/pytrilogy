@@ -7,12 +7,12 @@ from trilogy.core.models.build.concept import (
     BuildGrain,
     get_concept_row_arguments,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.build.rollups import aggregate_filter, rollup_operator
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_implication import condition_implies
 
 
 def _aggregate_inputs(concept: BuildConcept) -> list[BuildConcept]:

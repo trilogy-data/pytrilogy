@@ -17,7 +17,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # two fully independent facts (no shared key, no join/merge)
 MODEL = """

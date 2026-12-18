@@ -11,8 +11,8 @@ from trilogy.core.enums import (
     Derivation,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.nodes import (
     FilterNode,
     MergeNode,

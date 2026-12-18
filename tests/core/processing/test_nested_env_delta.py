@@ -10,7 +10,7 @@ build — same concepts, same datasources, same aliases, same insertion order.
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.environment import Environment as AuthorEnvironment
+from trilogy.core.models.environment.environment import Environment as AuthorEnvironment
 
 _MODEL = """
 key line_id int;

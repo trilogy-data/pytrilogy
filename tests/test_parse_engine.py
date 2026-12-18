@@ -1,7 +1,7 @@
 from pytest import raises
 
 from trilogy.core.exceptions import InvalidSyntaxException, UndefinedConceptException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.parse_engine_v2 import ERROR_CODES
 
 TEXT = """

@@ -13,7 +13,7 @@ re-probing the warehouse.
 from datetime import datetime
 
 from trilogy import Dialects
-from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 from trilogy.execution.state import (
     BaseStateStore,
     DatasourceWatermark,

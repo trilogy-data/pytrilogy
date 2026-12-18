@@ -212,7 +212,7 @@ def test_duckdb_gcs_refresh():
     """Test refresh command with GCS-backed datasources (mimics sf_trees refresh)."""
     from pathlib import Path
 
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.dialect.config import DuckDBConfig
     from trilogy.execution.state import refresh_stale_assets
 

@@ -16,8 +16,9 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildOrderBy
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import Address, Datasource
-from trilogy.core.models.environment import EnvironmentConceptDict
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.scope_diagnostics.scopes import DerivedValueScope
 

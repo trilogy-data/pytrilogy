@@ -19,7 +19,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.select_grain import select_grain_and_keys
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 TREES = [(1, "a", 10.0), (2, "a", 20.0), (3, "b", 5.0), (4, "c", 7.0), (5, "b", 1.0)]
 NATIVE = {"a": [1, 2, 3], "b": [2, 3], "c": [3]}

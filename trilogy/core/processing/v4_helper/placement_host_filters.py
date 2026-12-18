@@ -4,8 +4,8 @@ producer's closure, joined rows and the disconnected gate."""
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.exceptions import DisconnectedConceptsException
+from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.discovery_utility import _output_is_rootless
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 

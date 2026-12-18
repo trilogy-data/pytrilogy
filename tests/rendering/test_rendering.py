@@ -36,8 +36,11 @@ from trilogy.core.models.core import (
     NumericType,
     TupleWrapper,
 )
-from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment, Import
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     CopyStatement,
@@ -1021,11 +1024,9 @@ address `bigquery-public-data.iowa_liquor_sales.sales`;
 
 
 def test_render_unquoted_table_address_stays_bare():
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     id = Concept(name="id", datatype=DataType.INTEGER, purpose=Purpose.KEY)
     ds = Datasource(
@@ -1039,11 +1040,9 @@ def test_render_unquoted_table_address_stays_bare():
 
 def test_render_unquoted_address_with_hyphen_gets_quoted():
     """Addresses built programmatically without ``quoted`` still render parseably."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     id = Concept(name="id", datatype=DataType.INTEGER, purpose=Purpose.KEY)
     ds = Datasource(
@@ -1065,11 +1064,9 @@ def test_render_unquoted_address_with_hyphen_gets_quoted():
 
 def test_render_file_address_single_path():
     """Single-file `file `path`` form preserves the literal location."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",
@@ -1090,11 +1087,9 @@ def test_render_file_address_single_path():
 
 def test_render_file_address_array_form():
     """Multi-file `file [`a`, `b`]` form round-trips."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",
@@ -1117,11 +1112,9 @@ def test_render_file_address_array_form():
 
 def test_render_file_address_write_location():
     """`file `read`:`write`` form is preserved."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",
@@ -1878,7 +1871,7 @@ def test_render_hash_round_trip():
 def test_render_column_alias_with_spaces_is_backtick_quoted():
     """A datasource column alias that isn't a bare identifier (spaces, etc.)
     must render backtick-quoted so the rendered source re-parses."""
-    from trilogy.core.models.environment import DictImportResolver
+    from trilogy.core.models.environment.imports import DictImportResolver
     from trilogy.parsing.render import quote_column_alias
 
     assert quote_column_alias("Name") == "Name"
@@ -1942,7 +1935,7 @@ def test_render_python_assembled_import_uses_alias_not_host_path():
     path; the renderer must emit ``import <alias> as <alias>;`` rather than a
     dotted host path, and the result must round-trip via an alias-keyed
     resolver."""
-    from trilogy.core.models.environment import DictImportResolver
+    from trilogy.core.models.environment.imports import DictImportResolver
 
     child = Environment()
     child.add_concept(

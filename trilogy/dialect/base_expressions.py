@@ -18,7 +18,6 @@ from trilogy.core.enums import (
     FunctionType,
     Ordering,
 )
-from trilogy.core.functions import arg_to_datatype
 from trilogy.core.like_patterns import ESCAPE, canonical
 from trilogy.core.models.author.expressions import ArgBinding
 from trilogy.core.models.build.concept import (
@@ -63,6 +62,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
     ValidatedType,
+    arg_to_datatype,
 )
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_catalog import DialectCatalog

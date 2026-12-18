@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from trilogy.core.enums import DatePart, FunctionType
-from trilogy.core.functions import get_date_trunc_output
+from trilogy.core.functions.output_types import get_date_trunc_output
 from trilogy.core.models.core import DataType, arg_to_datatype
 from trilogy.core.validation.datasource import type_check
 from trilogy.dialect.bigquery import BigqueryDialect

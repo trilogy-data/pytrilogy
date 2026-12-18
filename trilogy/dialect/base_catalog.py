@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from trilogy.core.models.core import CONCRETE_TYPES, DataType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.dialect.base_datatypes import TableColumn, nullable_from_str
 from trilogy.dialect.base_settings import DialectSettings

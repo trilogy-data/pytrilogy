@@ -12,7 +12,8 @@ from trilogy.authoring import (
 )
 from trilogy.core.enums import Purpose
 from trilogy.core.models.author.concept import Concept, Grain
-from trilogy.core.models.datasource import Address, ColumnAssignment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.core.validation import fix as fix_module
 from trilogy.core.validation.fix import (
     ConceptTypeFix,

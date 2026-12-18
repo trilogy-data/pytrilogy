@@ -46,7 +46,7 @@ from trilogy.core.models.author.lineage import (
 )
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
 
 def _case_parts(expr: CaseWhen | CaseSimpleWhen | CaseElse) -> list[Any]:

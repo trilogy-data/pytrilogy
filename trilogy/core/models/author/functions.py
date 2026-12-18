@@ -48,6 +48,7 @@ from trilogy.core.models.core import (
     ValidatedType,
     arg_to_datatype,
     is_compatible_datatype,
+    merge_datatypes,
 )
 
 if TYPE_CHECKING:
@@ -612,8 +613,6 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
         return self.output_datatype
 
     def with_reference_replacement(self, replacements: ReferenceReplacements):
-        from trilogy.core.functions import arg_to_datatype, merge_datatypes
-
         nargs = [
             (
                 c.with_reference_replacement(replacements)

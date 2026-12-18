@@ -12,7 +12,7 @@ from trilogy.core.enums import SourceType
 from trilogy.core.ergonomics import generate_cte_names
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CTE, CTEJoin, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join, coalesce_duplicate_joins

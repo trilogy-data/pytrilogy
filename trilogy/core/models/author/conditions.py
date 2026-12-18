@@ -42,7 +42,7 @@ from trilogy.core.models.core import (
 from trilogy.utility import string_to_hash
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 if TYPE_CHECKING:
     from trilogy.core.models.author.expressions import Expr, ReferenceReplacements
     from trilogy.core.models.author.functions import (

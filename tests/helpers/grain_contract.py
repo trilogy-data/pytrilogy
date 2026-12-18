@@ -25,11 +25,11 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.models.execute.joins import Join
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_determines,
 )
+from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
 
 
 @dataclass(frozen=True)

@@ -23,14 +23,14 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build.functional_dependency import (
+    row_keys,
+    strict_fd_closure,
+)
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.functional_dependency import (
-    row_keys,
-    strict_fd_closure,
-)
 from trilogy.core.processing.null_provenance import (
     NullProvenance,
     provenance,

@@ -14,6 +14,11 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import (
+    CONDITION_TYPES,
+    decompose_condition,
+)
+from trilogy.core.models.build.condition_null_proofs import non_null_proofs
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildConditional,
@@ -24,8 +29,6 @@ from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.condition_absence import zero_rejections
-from trilogy.core.processing.condition_atoms import CONDITION_TYPES, decompose_condition
-from trilogy.core.processing.condition_null_proofs import non_null_proofs
 from trilogy.core.processing.null_provenance import side_nullable
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,

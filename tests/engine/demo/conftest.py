@@ -8,15 +8,17 @@ from sqlalchemy import create_engine
 
 from trilogy import Dialects, Executor
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier, Purpose
-from trilogy.core.functions import arg_to_datatype, function_args_to_output_purpose
+from trilogy.core.functions.factory import function_args_to_output_purpose
 from trilogy.core.models.author.concept import Concept, Grain, Metadata
 from trilogy.core.models.author.conditions import Comparison
 from trilogy.core.models.author.functions import CaseElse, CaseWhen, Function
 from trilogy.core.models.core import (
     DataType,
+    arg_to_datatype,
 )
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
 from trilogy.hooks.query_debugger import DebuggingHook
 from trilogy.parsing.common import function_to_concept
 

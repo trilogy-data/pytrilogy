@@ -22,7 +22,7 @@ import pytest
 
 from trilogy import Dialects, Executor
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 ORDERS = """key oid int;
 property oid.status int;

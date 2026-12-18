@@ -6,7 +6,7 @@ from itertools import combinations
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import build_fd_determines_all
+from trilogy.core.models.build.functional_dependency import build_fd_determines_all
 
 from .join_plan_held import _determined, _filters_read_off
 from .join_plan_model import Pairing, PairingKind, _FinalSides, _keyed_on_held

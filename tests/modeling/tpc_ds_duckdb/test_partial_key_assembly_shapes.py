@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 working_path = Path(__file__).parent
 

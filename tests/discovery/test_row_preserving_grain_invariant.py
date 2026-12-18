@@ -17,7 +17,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.models.build.concept import BuildGrain
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes.base_node import StrategyNode
 
 TPCH = Path(__file__).parent.parent / "modeling" / "tpc_h"

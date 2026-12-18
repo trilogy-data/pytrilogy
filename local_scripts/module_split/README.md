@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 212 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 220 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -57,6 +57,16 @@ What it does not do, and you must:
 - **Per-module registrations.** A trailing call that reads `globals()`
   (`install_dataclass_deepcopy`) stays only in the residual module; each new
   module that defines what it registers needs its own (seam 212).
+- **Other spellings of the module.** `apply.py` rewrites `from module import
+  name`. A module imported as a value (`from trilogy.core.processing import
+  functional_dependency as fd`), named in a string (a lazy-export table, a
+  `patch("module.name")`) or in a test's list of forbidden imports is not
+  rewritten: grep for the dotted path.
+- **A module-level loop.** Only definitions, assignments and trailing calls
+  are placed. Wrap a loop over a table in a function and call it at the end
+  of the module that keeps the table (`functions/registry`, seam 220).
+- **Untracked files.** A split's new modules are untracked until you add
+  them: `git add -A` before any `git clean` or checkout of the tree.
 - **Pydantic.** Pydantic resolves a dataclass's string annotations in its
   own module's globals, so a name a module imports only under
   `TYPE_CHECKING` fails a `TypeAdapter` at its first use, not at import.
@@ -94,6 +104,10 @@ class subclasses the top one.
   under `TYPE_CHECKING`. One that constructs the class cannot: keep the
   method on the class, or construct `type(self)` where no subclass exists
   (seam 191, its own commit, so the split verifies against it).
+- **A layer that hands `self` to a module above the class** (the
+  `Factory(self)` an environment builds, a helper typed for the whole
+  class) keeps that method on the class and declares it (`DECLARE`) for
+  the layers that call it (seam 215).
 - **What cannot move:** a `singledispatchmethod`'s registrations (the
   decorator reads the dispatcher from the class body), and a name-mangled
   method and its callers.
@@ -103,5 +117,10 @@ class subclasses the top one.
   the class undecorated: it inherits the generated `__init__`, `__eq__`,
   `__repr__` and `__hash__` unchanged. Only do this for a class that
   defines none of those itself. The layers then go between the two.
+  A `__post_init__` is the exception that bites: the generated `__init__`
+  calls it only if the class holding the fields defines one, so give the
+  fields class a hook for the layer's to override
+  (`EnvironmentFields.__post_init__`, seam 215). `verify_class.py` resolves
+  attributes and does not see a hook that is never called; construct one.
 - **Patches on the class still work.** `patch.object(MergeNode, "x")` sets
   the attribute on the class, ahead of its layers.

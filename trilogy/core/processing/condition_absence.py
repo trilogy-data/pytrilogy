@@ -5,15 +5,15 @@ from __future__ import annotations
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    holds_at_zero,
+)
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildConditional,
     BuildParenthetical,
     BuildSubselectComparison,
-)
-from trilogy.core.processing.condition_null_proofs import (
-    gather_non_null_proofs,
-    holds_at_zero,
 )
 
 

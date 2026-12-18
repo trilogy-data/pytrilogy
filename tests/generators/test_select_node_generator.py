@@ -11,7 +11,7 @@ from trilogy.core.models.build.conditions import (
     BuildWhereClause,
 )
 from trilogy.core.models.build.factory.factory import Factory
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.select_graph_sources import SourcedScans
 from trilogy.core.processing.node_generators.select_merge_node import (

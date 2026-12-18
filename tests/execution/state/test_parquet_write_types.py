@@ -4,7 +4,7 @@ the rebuilt file matches its declaration and the next refresh converges."""
 import duckdb
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.state_store import refresh_stale_assets
 from trilogy.execution.state.watermarks import schema_mismatch
 

@@ -58,7 +58,7 @@ from trilogy.core.models.build.lineage import (
     BuildSelectLineage,
     BuildSubselectItem,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.scope_diagnostics.render import _render_scoped_join, render_scope_expr
 from trilogy.core.scope_diagnostics.scopes import (
     DerivedValueScope,

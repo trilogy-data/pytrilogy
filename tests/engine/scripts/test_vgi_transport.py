@@ -19,7 +19,7 @@ from tests.vgi_support import (  # noqa: F401
 from trilogy import Dialects, Environment
 from trilogy.core.enums import AddressType
 from trilogy.core.exceptions import ConfigurationException
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.dialect.cancel import duckdb_side_cursor
 from trilogy.dialect.config import DuckDBConfig, PythonDatasourceTransport
 from trilogy.dialect.duckdb import (

@@ -9,7 +9,7 @@ build time, so injection targets the canonical concept.
 
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.join_key_groups import (
     authored_join_pair_candidates,
 )

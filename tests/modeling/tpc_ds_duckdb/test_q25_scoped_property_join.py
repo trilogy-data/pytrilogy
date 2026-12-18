@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 working_path = Path(__file__).parent
 

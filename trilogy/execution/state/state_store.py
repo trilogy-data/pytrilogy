@@ -11,14 +11,14 @@ from typing import Protocol, runtime_checkable
 from trilogy import Executor
 from trilogy.constants import logger
 from trilogy.core.enums import AddressType, Purpose
-from trilogy.core.models.datasource import (
-    Address,
-    Datasource,
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import (
     UpdateKey,
     UpdateKeys,
     UpdateKeyType,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.cache import ColumnStatsCache
 from trilogy.execution.state.declaration import (
     DeclarationKey,

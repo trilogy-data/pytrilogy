@@ -10,7 +10,7 @@ from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import DatasourceState
 from trilogy.core.models.build.factory.lineage import FactoryLineage
 from trilogy.core.models.build.scope import EnvBaseline, EnvUnit
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 class FactoryEnvironment(FactoryLineage):

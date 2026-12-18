@@ -10,7 +10,7 @@ the bug drops one of them (canonical collision) and renders INVALID_REFERENCE.
 """
 
 from trilogy import CONFIG, Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key id int;

@@ -14,8 +14,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from weakref import ReferenceType, ref
 
-from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import propagates_argument_nulls
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.processing.utility import (

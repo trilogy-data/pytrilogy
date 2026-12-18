@@ -7,7 +7,7 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Grain
 from trilogy.core.models.author.conditions import Comparison, WhereClause
 from trilogy.core.models.author.functions import (
@@ -19,8 +19,9 @@ from trilogy.core.models.author.functions import (
 from trilogy.core.models.core import (
     DataType,
 )
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
 
 
 @fixture(scope="session")

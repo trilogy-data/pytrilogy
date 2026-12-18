@@ -76,7 +76,7 @@ from trilogy.core.models.author.functions import (
 )
 from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
 from trilogy.core.models.author.select_grain import set_select_grain
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import _row_grain_arguments
 
 

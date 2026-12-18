@@ -14,7 +14,7 @@ from trilogy import Executor
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.enums import ValidationScope
 from trilogy.core.exceptions import ConfigurationException, ModelValidationError
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.execute import (
     PROCESSED_STATEMENT_TYPES,
     ProcessedQueryPersist,
@@ -42,7 +42,7 @@ from trilogy.scripts.project_config import (  # noqa: F401
 from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.execution.state import DatasourceWatermark, RefreshPolicy
 
 # Default stat types to display in output; easily configurable

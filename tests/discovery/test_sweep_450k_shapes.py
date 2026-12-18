@@ -27,7 +27,7 @@ import pytest
 from tests.discovery.test_oracle_sweep_laws import executor, normalize
 from tests.discovery.test_rollup_resolution_laws import BASE
 from trilogy import Dialects
-from trilogy.core.functions import propagates_argument_nulls
+from trilogy.core.models.build.condition_null_proofs import propagates_argument_nulls
 
 FC = "case when tree_form = 'broadleaf' then 'b' else 'o' end as fc"
 

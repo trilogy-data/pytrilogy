@@ -14,7 +14,7 @@ live unmatched members on both `~` sides."""
 
 from tests.modeling._row_compare import rows_match
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import DuckDBConfig
 
 MODEL = """

@@ -13,7 +13,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 from trilogy.execution.state import (
     MAX_REPORTED_PARTITIONS,
     BaseStateStore,

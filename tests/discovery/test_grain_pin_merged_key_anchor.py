@@ -15,7 +15,7 @@ import duckdb
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 ANCHOR = {
     "inline": "auto anchor <- min(tree_id ? src = 'MUNI') by cell;",

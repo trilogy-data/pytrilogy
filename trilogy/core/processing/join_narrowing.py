@@ -6,12 +6,12 @@ from __future__ import annotations
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import address_node
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import rowset_of
 from trilogy.core.processing import plan_trace
-from trilogy.core.processing.condition_null_proofs import padding_disjuncts
 from trilogy.core.processing.utility import PADS_LEFT_JOIN_TYPES, PADS_RIGHT_JOIN_TYPES
 
 from .join_facts import JoinFacts, JoinOrderOutput, SideFacts

@@ -18,7 +18,7 @@ import pytest
 
 from trilogy import Dialects, Executor
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.assertions import DatasourceAssertionError
 from trilogy.parsing.render import (
     decimal_literal,

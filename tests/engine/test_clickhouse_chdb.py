@@ -12,7 +12,7 @@ from sqlalchemy import text as sa_text
 
 from trilogy import Dialects, Executor, parse
 from trilogy.constants import Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import ClickhouseConfig
 
 from ._clickhouse_cases import (

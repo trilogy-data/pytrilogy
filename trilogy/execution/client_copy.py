@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from trilogy.core.enums import IOType
-from trilogy.core.models.datasource import StorageValue
+from trilogy.core.models.datasource.address import StorageValue
 
 
 def _json_default(value: Any) -> Any:

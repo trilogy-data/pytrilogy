@@ -3,13 +3,13 @@ from dataclasses import dataclass
 from trilogy.core.enums import Granularity
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_utility import combine_condition_atoms
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.processing.condition_utility import combine_condition_atoms
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_determines,
 )
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.grain_utility import rows_unique_at_outputs
 from trilogy.core.processing.nodes import FilterNode, StrategyNode
 from trilogy.core.processing.v4_helper.keyspace_entities import entity_keys

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from trilogy import Executor
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.hooks.base_hook import BaseHook
     from trilogy.staging import StagingConfig
 
@@ -208,7 +208,7 @@ class Dialects(Enum):
         _engine_factory: Callable | None = None,
     ) -> "Executor":
         from trilogy import Executor
-        from trilogy.core.models.environment import Environment
+        from trilogy.core.models.environment.environment import Environment
 
         environment = environment or Environment()
         if working_path:

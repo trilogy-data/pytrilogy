@@ -3,6 +3,7 @@ from typing import TypeGuard
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_utility import membership_set_addresses
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -21,7 +22,6 @@ from trilogy.core.optimizations.utils import (
     render_cte_used_map,
     repoint_consumers,
 )
-from trilogy.core.processing.condition_utility import membership_set_addresses
 from trilogy.core.processing.grain_utility import rows_identity_at
 from trilogy.utility import append_new, assume_unique
 

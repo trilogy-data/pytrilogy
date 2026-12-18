@@ -9,7 +9,7 @@ from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_determines_all
+from trilogy.core.models.build.functional_dependency import strict_fd_determines_all
 from trilogy.core.processing.join_key_groups import axis_scalar_reads
 from trilogy.core.processing.nodes import FilterNode, StrategyNode
 

@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from trilogy.core.models.datasource import Address, AddressType, Datasource
+from trilogy.core.enums import AddressType
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.execution.envs import (
     EnvActivation,
     EnvironmentManager,

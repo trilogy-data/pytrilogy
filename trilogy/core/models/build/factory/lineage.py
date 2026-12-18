@@ -17,7 +17,7 @@ from trilogy.core.models.build.lineage import (
     BuildRollupSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 
 
 class FactoryLineage(FactoryExpressions):

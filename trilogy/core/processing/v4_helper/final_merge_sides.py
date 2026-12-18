@@ -5,10 +5,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from trilogy.constants import logger
+from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.condition_implication import condition_implies
-from trilogy.core.processing.functional_dependency import strict_fd_closure
+from trilogy.core.models.build.functional_dependency import strict_fd_closure
 from trilogy.core.processing.nodes import StrategyNode
 
 from .final_parts import _FinalAssembly

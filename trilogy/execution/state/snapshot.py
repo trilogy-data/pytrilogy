@@ -113,13 +113,9 @@ from pydantic import BaseModel, Field
 
 from trilogy.core.enums import AddressType
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import (
-    SCRIPT_ARGS_SEPARATOR,
-    Address,
-    Datasource,
-    UpdateKey,
-    UpdateKeyType,
-)
+from trilogy.core.models.datasource.address import SCRIPT_ARGS_SEPARATOR, Address
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 from trilogy.execution.state.declaration import by_import_depth
 from trilogy.execution.state.partitions import (
     PartitionObservation,

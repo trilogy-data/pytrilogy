@@ -8,7 +8,7 @@ plain `=` on a null-extended column silently deletes the whole extended side.
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key web_id int;

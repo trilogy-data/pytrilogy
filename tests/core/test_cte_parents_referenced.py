@@ -6,7 +6,7 @@ it in the SQL as a dead `WITH` member."""
 import re
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _MODEL = """
 key oid int;

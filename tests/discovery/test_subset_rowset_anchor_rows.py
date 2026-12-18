@@ -9,7 +9,7 @@ rows: an order with no buyer in the filtered rowset vanished. The plan reads
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _MODEL = """
 key id int;

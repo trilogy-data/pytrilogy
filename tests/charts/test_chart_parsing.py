@@ -2,7 +2,7 @@ import pytest
 
 from trilogy.core.enums import ChartPlaceKind, ChartType
 from trilogy.core.models.author.concept import ConceptRef
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import ChartStatement
 from trilogy.parser import parse
 from trilogy.parsing.v2.model import HydrationError

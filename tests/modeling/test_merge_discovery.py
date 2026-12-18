@@ -1,6 +1,6 @@
 from trilogy import Dialects, Executor
 from trilogy.core.enums import JoinType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # from pydantic.functional_validators import merge
 

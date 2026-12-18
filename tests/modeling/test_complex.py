@@ -5,7 +5,7 @@ from trilogy.core.enums import Derivation
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import SelectStatement
 
 

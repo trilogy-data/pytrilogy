@@ -10,11 +10,11 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.models.author.select_grain import reads_bare_aggregate
-from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.models.build.condition_utility import (
     gather_windows,
     is_scalar_condition,
 )
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.v4_helper.final_parts import _reads_aggregate
 from trilogy.core.processing.v4_helper.group_demand import _merge_origin_intermediates
 from trilogy.core.processing.v4_helper.network_nulls import null_sensitive

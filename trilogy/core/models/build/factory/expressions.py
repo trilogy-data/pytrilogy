@@ -39,6 +39,7 @@ from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
+from trilogy.core.models.build.condition_utility import flatten_conditions
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
@@ -62,7 +63,7 @@ from trilogy.core.models.build.functions import (
 )
 from trilogy.core.models.build.lineage import BuildAlignItem, BuildRowsetLineage
 from trilogy.core.models.core import ListWrapper, MapWrapper
-from trilogy.core.models.datasource import ColumnAssignment
+from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.utility import string_to_hash
 
 
@@ -303,7 +304,6 @@ class FactoryExpressions(FactoryPins):
         )
 
     def _build_where_clause(self, base: WhereClause) -> BuildWhereClause:
-        from trilogy.core.processing.condition_utility import flatten_conditions
 
         conditional = self.build(base.conditional)
         if isinstance(conditional, bool):

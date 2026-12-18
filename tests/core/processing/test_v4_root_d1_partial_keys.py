@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _TPCH = Path(__file__).parents[2] / "modeling" / "tpc_h"
 

@@ -9,7 +9,7 @@ from threading import RLock
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.build.scope import rebase_locals
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.reference_index import dependents
 from trilogy.core.processing.nodes import BuildCaches
 

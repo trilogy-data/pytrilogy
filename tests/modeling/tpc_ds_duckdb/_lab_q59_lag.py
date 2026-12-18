@@ -24,7 +24,7 @@ Two generator issues are visible in the generated SQL:
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 WORKING = Path(__file__).parent
 

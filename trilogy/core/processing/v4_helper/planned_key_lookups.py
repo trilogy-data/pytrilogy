@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_closure
+from trilogy.core.models.build.functional_dependency import strict_fd_closure
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import GroupNode, MergeNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import readable_outputs

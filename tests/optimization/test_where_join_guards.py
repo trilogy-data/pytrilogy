@@ -7,18 +7,16 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_null_proofs import (
+    _atom_proves_non_null,
+    concepts_implied_non_null,
+    gather_non_null_proofs,
+)
 from trilogy.core.models.build.conditions import BuildComparison, BuildConditional
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE
-from trilogy.core.models.execute.datasource import QueryDatasource
-from trilogy.core.processing.condition_null_proofs import (
-    _atom_proves_non_null,
-    concepts_implied_non_null,
-    gather_non_null_proofs,
-)
-from trilogy.core.processing.condition_utility import partial_addresses
 
 
 def _persist_setup(executor):
@@ -598,33 +596,3 @@ def _build_cte(name: str, columns):
     cte = CTE.from_datasource(ds)
     cte.name = name
     return cte
-
-
-def test_partial_addresses_per_source_type():
-    """``partial_concepts`` lives on CTE/UnionCTE/QueryDatasource; a bare
-    BuildDatasource has none, so it contributes no partial addresses."""
-    key = _build_concept("KEY")
-    other = _build_concept("OTHER")
-    bd = BuildDatasource(
-        name="d",
-        columns=[BuildColumnAssignment(alias="KEY", concept=key)],
-        address="d",
-        namespace="test",
-        grain=BuildGrain(),
-    )
-    assert partial_addresses(bd) == set()
-
-    cte = _build_cte("c", [key, other])
-    cte.partial_concepts = [other]
-    assert partial_addresses(cte) == {other.address}
-
-    qds = QueryDatasource(
-        input_concepts=[key],
-        output_concepts=[key],
-        datasources=[bd],
-        source_map={key.address: {bd}},
-        grain=BuildGrain(components={key.address}),
-        joins=[],
-        partial_concepts=[key],
-    )
-    assert partial_addresses(qds) == {key.address}

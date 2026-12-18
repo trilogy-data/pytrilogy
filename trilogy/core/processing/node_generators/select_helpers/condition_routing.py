@@ -1,11 +1,9 @@
 from collections.abc import Iterable
 from enum import Enum, auto
 
-from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
-from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_implication import condition_implies
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_utility import (
     combine_condition_atoms,
     condition_required_addresses,
     flatten_conditions,
@@ -15,6 +13,8 @@ from trilogy.core.processing.condition_utility import (
     null_test,
     strip_condition_atoms,
 )
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource
 
 
 class DatasourceConditionAtomState(Enum):

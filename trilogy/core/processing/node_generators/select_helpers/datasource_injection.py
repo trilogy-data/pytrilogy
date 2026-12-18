@@ -10,6 +10,15 @@ from trilogy.core.enums import (
 )
 from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_domains import (
+    NULL_MEMBER,
+    ExcludedEnumValues,
+    conditions_partition_covers,
+    conditions_partition_domain,
+    effective_enum_domain,
+)
+from trilogy.core.models.build.condition_utility import merge_conditions
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildComparison,
@@ -19,24 +28,15 @@ from trilogy.core.models.build.conditions import (
 )
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines_all,
+)
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import EnumType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.basic_graph import (
     build_basic_concept_graph,
     get_derivable_concepts,
-)
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_domains import (
-    NULL_MEMBER,
-    ExcludedEnumValues,
-    conditions_partition_covers,
-    conditions_partition_domain,
-    effective_enum_domain,
-)
-from trilogy.core.processing.condition_utility import merge_conditions
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines_all,
 )
 
 

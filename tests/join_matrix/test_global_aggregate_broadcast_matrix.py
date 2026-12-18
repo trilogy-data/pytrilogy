@@ -22,7 +22,7 @@ import pytest
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # (rid, cust, amount, yr)
 FACT_ROWS: list[tuple[int, int, int, int]] = [

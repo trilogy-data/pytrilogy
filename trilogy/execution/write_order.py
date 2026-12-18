@@ -13,7 +13,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from trilogy.core.enums import AddressType
-from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.execution.assertions import pinned_datasource
 from trilogy.execution.state.isolation import scope_where
 from trilogy.parsing.render import Renderer

@@ -11,7 +11,7 @@ import pytest
 
 from tests.helpers.walk_order import WALKS, flip_walk_spelling
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.exceptions import ParseError
 from trilogy.parsing.v2.lark_backend import parse_lark
 from trilogy.parsing.v2.pest_backend import parse_pest

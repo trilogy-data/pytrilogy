@@ -39,7 +39,7 @@ def _count(executor: Executor, sql: str) -> int:
 
 
 def seed(executor: Executor) -> None:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     executor.parse_text((working_path / ENTRYPOINT).read_text())
     targets = ", ".join(executor.environment.datasources.keys())

@@ -49,7 +49,7 @@ from trilogy.core.models.author.functions import (
     NumberingWindowItem,
 )
 from trilogy.core.models.author.lineage import SelectLineage
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # Suffix for WHERE-scope (population-gate) virtual concept names. Shared with
 # the WHERE factory's ``virtual_scope_salt`` (`build/factory/pins.py`) so a minted twin and an

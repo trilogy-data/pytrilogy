@@ -17,7 +17,7 @@ import pytest
 
 from tests.helpers.walk_order import WALKS, flip_walk_spelling
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 # store: custs 1,2 ; web: custs 2,3 ; catalog: custs 2,4.

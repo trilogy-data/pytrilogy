@@ -49,7 +49,7 @@ from trilogy.core.enums import (
     Granularity,
     Modifier,
 )
-from trilogy.core.exceptions import InvalidSyntaxException
+from trilogy.core.exceptions import InvalidSyntaxException, UndefinedConceptException
 from trilogy.core.having_normalization.aggregates import (
     _GROUPING_FNS,
     _aggregate_full_signature,
@@ -88,7 +88,6 @@ from trilogy.core.models.author.functions import (
 )
 from trilogy.core.models.author.lineage import OrderBy, RowsetItem
 from trilogy.core.models.author.select_grain import set_select_grain
-from trilogy.core.models.environment import UndefinedConceptException
 from trilogy.core.statements.author import (
     ConceptTransform,
     MultiSelectStatement,
@@ -1167,7 +1166,7 @@ def _inject_grouping_identity_outputs(
     boundaries — keys rollup rows on a true identity instead of fanning the
     collided rows out (q86). Wrappers are left un-stamped: the build factory
     applies the select's grouping spec to every un-pinned aggregate."""
-    from trilogy.core.functions import FunctionFactory
+    from trilogy.core.functions.factory import FunctionFactory
 
     grouping = select.grouping
     if grouping is None:

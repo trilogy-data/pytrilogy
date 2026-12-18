@@ -7,7 +7,7 @@ import pytest
 
 from trilogy.core.enums import FunctionType
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_functions import render_present_extreme
 from trilogy.dialect.bigquery import BigqueryDialect

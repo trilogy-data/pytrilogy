@@ -19,7 +19,7 @@ dimension's key, so the set reads the `items` table it is complete on.
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 ITEMS = """

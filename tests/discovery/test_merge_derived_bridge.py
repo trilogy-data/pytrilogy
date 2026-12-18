@@ -25,7 +25,7 @@ Executed row assertions, not just SQL shape: the cross join produced valid SQL.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _MODEL = """
 key tree_id string;

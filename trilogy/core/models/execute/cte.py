@@ -13,7 +13,7 @@ from trilogy.core.models.build.concept import (
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.build.lineage import BuildOrderBy
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte_grouping import CTEGrouping
 from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.models.execute.datasource import QueryDatasource

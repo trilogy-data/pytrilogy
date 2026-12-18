@@ -12,7 +12,7 @@ query14 cross_tuples set for the canonical example).
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key customer_sk int;

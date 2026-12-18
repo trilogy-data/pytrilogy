@@ -31,7 +31,7 @@ from trilogy.core.models.core import (
 )
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 if TYPE_CHECKING:
     from trilogy.core.models.author.conditions import (
         Between,

@@ -10,11 +10,13 @@ from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_implication import (
+    conditions_mutually_exclusive,
+)
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.models.build.lineage import BuildRowsetItem, BuildRowsetLineage
-from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
 from trilogy.core.processing.disconnected_components import (
     _aggregate_grain_only_parents,
     _bound_addresses,

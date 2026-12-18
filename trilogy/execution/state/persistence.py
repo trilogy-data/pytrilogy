@@ -23,8 +23,8 @@ import os
 from pathlib import Path
 
 from trilogy import Executor
-from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.cache import ColumnStatsCache
 from trilogy.execution.state.partitions import PartitionObservation
 from trilogy.execution.state.snapshot import (

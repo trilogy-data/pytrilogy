@@ -6,7 +6,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend, Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import SnowflakeConfig
 
 

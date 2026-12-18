@@ -15,14 +15,14 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
-from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
-from trilogy.core.processing.condition_utility import where_of
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_closure,
     strict_fd_determines_all,
 )
+from trilogy.core.models.build.functions import BuildFilterItem
 
 from .concept_graph_base import through_renames
 from .concept_graph_walk import renamed_coalescing_relation

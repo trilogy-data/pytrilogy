@@ -414,7 +414,7 @@ def make_scoring_engine(
     writable connection to install DuckDB's ``uv_run`` macro, so script suites
     opt into a writable scorer; the caller already serialises scoring."""
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.dialect.config import DuckDBConfig
 
     engine = Dialects.DUCK_DB.default_executor(
@@ -650,7 +650,7 @@ def _load_reference(
         for name in (f"query{idx:02d}.preql", f"query{idx}.preql"):
             query_path = custom_refs_dir / name
             if query_path.exists():
-                from trilogy.core.models.environment import Environment
+                from trilogy.core.models.environment.environment import Environment
 
                 engine.environment = Environment(working_path=custom_refs_dir)
                 statements = engine.generate_sql(query_path.read_text(encoding="utf-8"))
@@ -669,7 +669,7 @@ def _score_one(
     custom_refs_dir: Path | None = None,
     reference_engine=None,
 ) -> QueryResult:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     query_file = _find_query_file(workspace, idx)
     if query_file is None:

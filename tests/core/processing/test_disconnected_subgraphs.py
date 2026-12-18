@@ -16,7 +16,7 @@ from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.disconnected_errors import (
     format_disconnected_subgraphs_error,
 )

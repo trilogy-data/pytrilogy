@@ -1,6 +1,7 @@
 from trilogy.core.enums import Modifier, PersistMode
-from trilogy.core.models.datasource import Address, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import CreateStatement, PersistStatement
 from trilogy.core.statements.execute import (
     ColumnInfo,

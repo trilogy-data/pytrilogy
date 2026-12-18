@@ -4,9 +4,7 @@ from os.path import dirname, join
 import pytest
 
 from trilogy.core.models.author.concept import Concept
-from trilogy.core.models.environment import (
-    Environment,
-)
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.dialect.sql_server import SqlServerDialect
 from trilogy.parser import parse

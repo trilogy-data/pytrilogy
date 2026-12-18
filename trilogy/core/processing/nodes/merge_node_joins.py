@@ -9,23 +9,23 @@ from typing import TYPE_CHECKING
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    gather_or_groups,
+    non_null_proofs,
+    side_padding_proofs,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
+from trilogy.core.models.build.functional_dependency import row_keys
 from trilogy.core.models.build.lineage import BuildOrderBy
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_absence import holds_on_absent_group
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import (
-    gather_non_null_proofs,
-    gather_or_groups,
-    non_null_proofs,
-    side_padding_proofs,
-)
-from trilogy.core.processing.functional_dependency import row_keys
 from trilogy.core.processing.join_proofs import JoinProofs
 from trilogy.core.processing.join_resolution import (
     PlannedPairs,

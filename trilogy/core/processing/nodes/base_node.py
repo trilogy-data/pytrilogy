@@ -8,12 +8,16 @@ from trilogy.core.enums import (
     SetOperator,
     SourceType,
 )
-from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build.condition_null_proofs import (
+    drop_proven_non_null,
+    propagates_argument_nulls,
+)
+from trilogy.core.models.build.condition_utility import merge_conditions_and_dedup
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -28,8 +32,6 @@ from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_null_proofs import drop_proven_non_null
-from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 

@@ -7,7 +7,11 @@ import pytest
 from sqlalchemy.exc import ProgrammingError
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.datasource import UpdateKey, UpdateKeys, UpdateKeyType
+from trilogy.core.models.datasource.freshness import (
+    UpdateKey,
+    UpdateKeys,
+    UpdateKeyType,
+)
 from trilogy.execution.state import BaseStateStore
 from trilogy.execution.state.exceptions import (
     is_corrupt_source_error,
@@ -1765,7 +1769,7 @@ def test_is_missing_local_file_nonexistent(tmp_path):
     from unittest.mock import MagicMock
 
     from trilogy.core.enums import AddressType
-    from trilogy.core.models.datasource import Address
+    from trilogy.core.models.datasource.address import Address
 
     ds = MagicMock()
     ds.address = Address(
@@ -1778,7 +1782,7 @@ def test_is_missing_local_file_exists(tmp_path):
     from unittest.mock import MagicMock
 
     from trilogy.core.enums import AddressType
-    from trilogy.core.models.datasource import Address
+    from trilogy.core.models.datasource.address import Address
 
     f = tmp_path / "data.parquet"
     f.write_bytes(b"")
@@ -1791,7 +1795,7 @@ def test_is_missing_local_file_cloud_uri():
     from unittest.mock import MagicMock
 
     from trilogy.core.enums import AddressType
-    from trilogy.core.models.datasource import Address
+    from trilogy.core.models.datasource.address import Address
 
     ds = MagicMock()
     ds.address = Address(

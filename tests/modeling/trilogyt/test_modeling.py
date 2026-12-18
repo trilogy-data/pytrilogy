@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 parent = Path(__file__).parent
 

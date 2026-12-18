@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # store 10 -> 2001 only (a), 20 & 30 -> both, 40 -> 2002 only (b).
 MODEL = """

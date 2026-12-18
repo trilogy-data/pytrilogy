@@ -16,7 +16,7 @@ import pytest
 
 from trilogy.core.enums import Purpose
 from trilogy.core.models.author.conditions import NegatedConditional
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import ConceptDerivationStatement
 from trilogy.parsing.render import DEFAULT_MAX_LINE_LENGTH, Renderer
 

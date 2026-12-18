@@ -16,9 +16,8 @@ from typing import Any
 
 import duckdb
 
-from trilogy import Dialects, Environment, Executor
-from trilogy.authoring import SelectStatement, WhereClause
-from trilogy.core.models.environment import DictImportResolver, EnvironmentConfig
+from trilogy import Dialects, Environment, EnvironmentConfig, Executor
+from trilogy.authoring import DictImportResolver, SelectStatement, WhereClause
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.parser import parse_text
 
