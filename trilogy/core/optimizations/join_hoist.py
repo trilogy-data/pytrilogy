@@ -42,6 +42,7 @@ from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,
 )
+from trilogy.core.optimizations.render_probe import render_cte_used_map
 from trilogy.core.optimizations.utils import (
     add_datasource_sorted,
     append_condition,
@@ -49,7 +50,6 @@ from trilogy.core.optimizations.utils import (
     datasource_providing,
     is_grouped_cte,
     output_addresses,
-    render_cte_used_map,
     strip_condition_atom,
 )
 from trilogy.utility import append_new, assume_unique

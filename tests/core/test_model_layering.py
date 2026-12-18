@@ -87,3 +87,15 @@ def test_core_runs_no_executor():
         if module.startswith(("trilogy.execution", "trilogy.executor"))
     }
     assert not upward, sorted(upward)
+
+
+def test_optimizer_reads_the_dialect_only_through_its_render_probe():
+    optimizer = [*(CORE / "optimizations").rglob("*.py"), CORE / "optimization.py"]
+    upward = {
+        f"{path.relative_to(CORE)} imports {module}"
+        for path in optimizer
+        if path.name != "render_probe.py"
+        for module in _imports(path)
+        if module.startswith("trilogy.dialect")
+    }
+    assert not upward, sorted(upward)
