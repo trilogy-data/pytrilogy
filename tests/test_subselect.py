@@ -2,12 +2,12 @@ from lark.tree import Meta
 
 from trilogy import parse
 from trilogy.constants import VIRTUAL_CONCEPT_PREFIX
+from trilogy.core.construction.arguments import process_function_arg
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.lineage import SubselectItem
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment.environment import Environment
-from trilogy.parsing.common import process_function_arg
 from trilogy.utility import string_to_hash
 
 

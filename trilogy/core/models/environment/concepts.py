@@ -39,6 +39,94 @@ def _subsequence_gaps(needle: list[str], haystack: list[str]) -> int:
     return positions[-1] - positions[0] - (len(positions) - 1)
 
 
+def _strip_local(input: str):
+    if input.startswith(f"{DEFAULT_NAMESPACE}."):
+        return input[len(DEFAULT_NAMESPACE) + 1 :]
+    return input
+
+
+def _suggestion_pool(concept_name: str, keys: list[str]) -> list[str]:
+    # Never suggest the very address being looked up (a staged placeholder for
+    # it may be present in the candidate set).
+    keys = [k for k in keys if k != concept_name]
+    # Hide internal names — any path segment starting with `_` (mangled
+    # per-rowset aliases like `_rs_alias`, model-private helpers) — unless
+    # the user's own reference uses one, in which case they're fair game.
+    if not any(seg.startswith("_") for seg in concept_name.split(".")):
+        keys = [k for k in keys if not any(seg.startswith("_") for seg in k.split("."))]
+    return keys
+
+
+def _path_matches(concept_name: str, keys: list[str]) -> list[str]:
+    # Partial-path match: a reference that drops an intermediate namespace
+    # segment (e.g. `y1999.item_id` for the real `y1999.agg.item_id`, where the
+    # rowset column kept its source namespace) shares the looked-up segments as
+    # an ordered subsequence of the candidate's. Gated to >=2 segments so a bare
+    # leaf doesn't match deep inside an unrelated path; ranked first because a
+    # shared namespace prefix is a strong relevance signal.
+    q_segs = _strip_local(concept_name).split(".")
+    if len(q_segs) < 2:
+        return []
+    path_candidates = [
+        _strip_local(k)
+        for k in keys
+        if k != concept_name and _is_subsequence(q_segs, _strip_local(k).split("."))
+    ]
+    # Rank by closeness before the cap: fewest extra segments beyond the query,
+    # then the tightest (fewest-gap) match. So a bare-alias reference
+    # (`ns.alias` -> `ns.alias.id`, extra 1, contiguous) outranks a deep
+    # near-miss (`ns.other.alias.deep.id`, extra 3) even when the deep key was
+    # inserted first. Without the sort, dict-insertion order lets deep matches
+    # consume the 6-cap and bury the obvious shallow child.
+    return sorted(
+        path_candidates,
+        key=lambda m: (
+            len(m.split(".")) - len(q_segs),
+            _subsequence_gaps(q_segs, m.split(".")),
+        ),
+    )
+
+
+def _leaf_matches(concept_name: str, keys: list[str]) -> list[str]:
+    # Leaf-name match: a bare reference like `first_name` (e.g. in ORDER BY,
+    # where the full path is required) has no fuzzy match against the long
+    # full-path keys, so difflib returns nothing. Surface every concept whose
+    # path ends in `.<leaf>` so the user sees the real path(s) to use.
+    leaf = concept_name.rsplit(".", 1)[-1]
+    leaf_matches = [
+        _strip_local(k)
+        for k in keys
+        if k != concept_name and k.rsplit(".", 1)[-1] == leaf
+    ]
+    # An exact leaf match means the user knows the NAME and missed the path —
+    # a stronger signal than character-level fuzz (`warehouse_count` must
+    # surface `all_orders.warehouse_count` ahead of `warehouse.county`). Rank
+    # leaf matches by whole-string similarity so, within the flood of a
+    # common leaf like `id`, the candidate closest to the full reference
+    # (e.g. the same name in a sibling namespace) still leads.
+    stripped_q = _strip_local(concept_name)
+    leaf_matches.sort(
+        key=lambda m: difflib.SequenceMatcher(None, stripped_q, m).ratio(),
+        reverse=True,
+    )
+    return leaf_matches
+
+
+def _same_namespace_fuzzy(stripped_q: str, stripped_keys: list[str]) -> list[str]:
+    # Same-namespace fuzzy: when the reference is namespaced (`cs.x`), a fuzzy
+    # match sharing that leading segment (`cs.bill_customer.id` for the typo
+    # `cs.billing_customer.id`) is a far stronger signal than the generic
+    # same-leaf flood or an identical name in a *different* namespace
+    # (`ws.billing_customer.id`). Without this, a common leaf like `id` fills
+    # every slot with unrelated `*.id` concepts and buries the near-miss.
+    ns = stripped_q.split(".", 1)[0] if "." in stripped_q else None
+    if not ns:
+        return []
+    return difflib.get_close_matches(
+        stripped_q, [k for k in stripped_keys if k.split(".", 1)[0] == ns]
+    )
+
+
 class EnvironmentConceptDict(UserDict[str, Concept]):
     def __init__(self, *args, **kwargs) -> None:
         # Write counter for content-addressed caches over the AUTHOR
@@ -355,11 +443,6 @@ class EnvironmentConceptDict(UserDict[str, Concept]):
     def _find_similar_concepts(
         self, concept_name: str, extra_keys: list[str] | None = None
     ):
-        def strip_local(input: str):
-            if input.startswith(f"{DEFAULT_NAMESPACE}."):
-                return input[len(DEFAULT_NAMESPACE) + 1 :]
-            return input
-
         # Candidate set = committed concepts plus `extra_keys` — concepts STAGED
         # during the current parse (e.g. a rowset output referenced before the
         # parse commits) which aren't in `self.keys()` yet, so the suggestion
@@ -370,94 +453,23 @@ class EnvironmentConceptDict(UserDict[str, Concept]):
         # Ambiguity of a rowset leaf shorthand is judged against every candidate,
         # including the hidden ones filtered out of the suggestion pool below —
         # a shorthand two outputs can claim resolves to neither.
-        resolvable = {strip_local(k) for k in keys}
-        # Never suggest the very address being looked up (a staged placeholder for
-        # it may be present in the candidate set).
-        keys = [k for k in keys if k != concept_name]
-        # Hide internal names — any path segment starting with `_` (mangled
-        # per-rowset aliases like `_rs_alias`, model-private helpers) — unless
-        # the user's own reference uses one, in which case they're fair game.
-        if not any(seg.startswith("_") for seg in concept_name.split(".")):
-            keys = [
-                k for k in keys if not any(seg.startswith("_") for seg in k.split("."))
-            ]
-
-        # Partial-path match: a reference that drops an intermediate namespace
-        # segment (e.g. `y1999.item_id` for the real `y1999.agg.item_id`, where the
-        # rowset column kept its source namespace) shares the looked-up segments as
-        # an ordered subsequence of the candidate's. Gated to >=2 segments so a bare
-        # leaf doesn't match deep inside an unrelated path; ranked first because a
-        # shared namespace prefix is a strong relevance signal.
-        q_segs = strip_local(concept_name).split(".")
-        path_candidates = (
-            [
-                strip_local(k)
-                for k in keys
-                if k != concept_name
-                and _is_subsequence(q_segs, strip_local(k).split("."))
-            ]
-            if len(q_segs) >= 2
-            else []
-        )
-        # Rank by closeness before the cap: fewest extra segments beyond the query,
-        # then the tightest (fewest-gap) match. So a bare-alias reference
-        # (`ns.alias` -> `ns.alias.id`, extra 1, contiguous) outranks a deep
-        # near-miss (`ns.other.alias.deep.id`, extra 3) even when the deep key was
-        # inserted first. Without the sort, dict-insertion order lets deep matches
-        # consume the 6-cap and bury the obvious shallow child.
-        path_matches = sorted(
-            path_candidates,
-            key=lambda m: (
-                len(m.split(".")) - len(q_segs),
-                _subsequence_gaps(q_segs, m.split(".")),
-            ),
-        )
-
-        # Leaf-name match: a bare reference like `first_name` (e.g. in ORDER BY,
-        # where the full path is required) has no fuzzy match against the long
-        # full-path keys, so difflib returns nothing. Surface every concept whose
-        # path ends in `.<leaf>` so the user sees the real path(s) to use.
-        leaf = concept_name.rsplit(".", 1)[-1]
-        leaf_matches = [
-            strip_local(k)
-            for k in keys
-            if k != concept_name and k.rsplit(".", 1)[-1] == leaf
-        ]
-        # An exact leaf match means the user knows the NAME and missed the path —
-        # a stronger signal than character-level fuzz (`warehouse_count` must
-        # surface `all_orders.warehouse_count` ahead of `warehouse.county`). Rank
-        # leaf matches by whole-string similarity so, within the flood of a
-        # common leaf like `id`, the candidate closest to the full reference
-        # (e.g. the same name in a sibling namespace) still leads.
-        stripped_q = strip_local(concept_name)
-        leaf_matches.sort(
-            key=lambda m: difflib.SequenceMatcher(None, stripped_q, m).ratio(),
-            reverse=True,
-        )
-        stripped_keys = [strip_local(x) for x in keys]
+        resolvable = {_strip_local(k) for k in keys}
+        keys = _suggestion_pool(concept_name, keys)
+        stripped_q = _strip_local(concept_name)
+        stripped_keys = [_strip_local(x) for x in keys]
         fuzzy = difflib.get_close_matches(stripped_q, stripped_keys)
-
-        # Same-namespace fuzzy: when the reference is namespaced (`cs.x`), a fuzzy
-        # match sharing that leading segment (`cs.bill_customer.id` for the typo
-        # `cs.billing_customer.id`) is a far stronger signal than the generic
-        # same-leaf flood or an identical name in a *different* namespace
-        # (`ws.billing_customer.id`). Without this, a common leaf like `id` fills
-        # every slot with unrelated `*.id` concepts and buries the near-miss.
-        ns = stripped_q.split(".", 1)[0] if "." in stripped_q else None
-        same_ns_fuzzy = (
-            difflib.get_close_matches(
-                stripped_q, [k for k in stripped_keys if k.split(".", 1)[0] == ns]
-            )
-            if ns
-            else []
-        )
 
         # Prefer partial-path, then same-namespace near-miss, then exact-leaf
         # matches, then general fuzzy — de-duplicated, capped. A rowset output's
         # leaf shorthand rides immediately behind its own full path, so ranking
         # is unchanged and the shorter spelling is never the missing one.
         out: list[str] = []
-        for m in path_matches + same_ns_fuzzy + leaf_matches + fuzzy:
+        for m in (
+            _path_matches(concept_name, keys)
+            + _same_namespace_fuzzy(stripped_q, stripped_keys)
+            + _leaf_matches(concept_name, keys)
+            + fuzzy
+        ):
             if m in out:
                 continue
             out.append(m)

@@ -176,7 +176,7 @@ select
     passenger.class, 
     survival_rate;
 """
-    from trilogy.parsing.common import function_to_concept
+    from trilogy.core.construction.functions import function_to_concept
 
     executor.parse_text(test)
     ratio = env.concepts["ratio"]

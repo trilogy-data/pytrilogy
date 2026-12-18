@@ -35,6 +35,7 @@ from trilogy.core.models.author.functions import (
     WindowItem,
 )
 from trilogy.core.models.author.lineage import AlignItem, RowsetLineage
+from trilogy.core.models.author.naming import generate_concept_name
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
@@ -98,7 +99,7 @@ class FactoryExpressions(FactoryPins):
             | date
         ),
     ) -> tuple[Concept, BuildConcept]:
-        from trilogy.parsing.common import arbitrary_to_concept, generate_concept_name
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         name = generate_concept_name(arg)
         salted = bool(self.virtual_scope_salt) and _is_cross_row_instantiation(arg)
@@ -421,7 +422,7 @@ class FactoryExpressions(FactoryPins):
             Derivation.ROOT,
         ):
             return None
-        from trilogy.parsing.common import arbitrary_to_concept
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         name = f"{PRESENCE_PROBE_PREFIX}{string_to_hash(address)}"
         if name in self.local_non_build_concepts:

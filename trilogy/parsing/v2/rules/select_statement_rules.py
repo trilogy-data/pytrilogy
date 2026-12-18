@@ -3,6 +3,10 @@ from __future__ import annotations
 import itertools
 
 from trilogy.constants import DEFAULT_NAMESPACE
+from trilogy.core.construction.concepts import (
+    arbitrary_to_concept,
+    unwrap_transformation,
+)
 from trilogy.core.enums import (
     BooleanOperator,
     ComparisonOperator,
@@ -30,10 +34,6 @@ from trilogy.core.statements.author import (
     SelectStatement,
 )
 from trilogy.core.union_find import find
-from trilogy.parsing.common import (
-    arbitrary_to_concept,
-    unwrap_transformation,
-)
 from trilogy.parsing.v2.errors import create_syntax_error, suggest_select_alias
 from trilogy.parsing.v2.rules.concept_rules import (
     metadata_from_meta,

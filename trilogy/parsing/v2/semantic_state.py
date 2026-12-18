@@ -60,7 +60,7 @@ class SemanticState:
 
     ``pending_overlay_scope`` installs a read-only overlay on the
     environment's concept dict so v1 helper code in
-    ``trilogy.parsing.common`` — which still resolves pending concept refs
+    ``trilogy.core.construction.concepts`` — which still resolves pending concept refs
     against the environment — sees pending concepts without any mutation
     of the underlying concept store. The overlay is backed by
     ``MappingProxyType`` and cannot be used as a write path. It is always
@@ -234,7 +234,7 @@ class SemanticState:
     def pending_overlay_scope(self) -> Iterator[None]:
         """Install pending concepts as a read-only overlay on the env concept dict.
 
-        v1 helper functions in ``trilogy.parsing.common`` resolve concept
+        v1 helper functions in ``trilogy.core.construction.concepts`` resolve concept
         references via the environment's concept dict. v2 rule code wraps a
         phase (hydrate/validate) with this context manager so those helpers
         see pending concepts without any parse-time mutation of the

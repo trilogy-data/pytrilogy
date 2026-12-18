@@ -447,7 +447,7 @@ class NativeHydrator:
             for p in self.plans
         ]
         # Concept hydration calls v1 function helpers (FunctionFactory /
-        # parsing.common) which read the environment's concept dict
+        # core.construction) which read the environment's concept dict
         # directly. The pending overlay exposes staged concepts to those
         # reads without mutating the underlying store, so forward
         # references resolve during hydrate without any parse-time write.

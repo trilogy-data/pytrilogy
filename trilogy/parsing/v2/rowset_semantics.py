@@ -1,6 +1,6 @@
 """v2-native rowset concept derivation.
 
-Replaces direct calls to ``trilogy.parsing.common.rowset_to_concepts`` from
+Replaces direct calls to ``trilogy.parsing.common.rowset_to_concepts`` (now gone) from
 v2 rule modules. Reads source concepts through ``context.concepts`` and
 records pseudonym/alias origin updates as structured data so no
 hydrate-time writes to ``environment.concepts`` or
@@ -30,7 +30,13 @@ from trilogy.core.models.author.concept import (
     address_with_namespace,
 )
 from trilogy.core.models.author.functions import AggregateWrapper, Function
-from trilogy.core.models.author.lineage import RowsetItem, RowsetLineage, SelectLineage
+from trilogy.core.models.author.grain_reduction import reads_select_aggregate
+from trilogy.core.models.author.lineage import (
+    MultiSelectLineage,
+    RowsetItem,
+    RowsetLineage,
+    SelectLineage,
+)
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     MultiSelectStatement,
@@ -38,7 +44,6 @@ from trilogy.core.statements.author import (
     RowsetDerivationStatement,
     SelectStatement,
 )
-from trilogy.parsing.common import reads_select_aggregate
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.rules_context import RuleContext
@@ -212,6 +217,110 @@ def _rowset_concept(
     pre_output.append(new_concept)
 
 
+def _stamp_rowset_lineage(
+    pre_output: list[Concept],
+    orig_map: dict[str, Concept],
+    rowset: RowsetDerivationStatement,
+    select_lineage: SelectLineage | MultiSelectLineage,
+) -> None:
+    for x in pre_output:
+        x.lineage = RowsetItem(
+            content=orig_map[x.address].reference,
+            rowset=RowsetLineage(
+                name=rowset.name,
+                derived_concepts=[y.reference for y in pre_output],
+                select=select_lineage,
+                scalar=rowset.scalar,
+            ),
+        )
+
+
+def _rowset_identity(
+    select_lineage: SelectLineage | MultiSelectLineage, orig: dict[str, Concept]
+) -> tuple[set[str], bool]:
+    """The rowset's grain in its own (namespaced) output space, and whether
+    every component of the select grain is an output."""
+    # The select grain remapped through `orig`, exactly as the dimension
+    # columns are remapped. Grain-less columns (unspecified aggregates like
+    # `max(..) as in_year1`) live at this grain but carry empty grain from the
+    # select output, so they'd otherwise read as scalar downstream. Restricted
+    # to plain-select rowsets: a multiselect's grain is alignment-based and its
+    # per-arm grouping (rollup) / source maps don't fit this single-grain rule.
+    if not isinstance(select_lineage, SelectLineage):
+        return set(), False
+    rowset_grain = {
+        orig[c].address for c in select_lineage.grain.components if c in orig
+    }
+    return rowset_grain, all(c in orig for c in select_lineage.grain.components)
+
+
+def _regrain_rowset_column(
+    x: Concept,
+    orig: dict[str, Concept],
+    rowset_grain: set[str],
+    identity_in_outputs: bool,
+    default_grain: Grain,
+) -> None:
+    """A rowset column's keys and grain remapped into the rowset's own
+    output space."""
+    if x.keys:
+        if all(k in orig for k in x.keys):
+            x.keys = {orig[k].address if k in orig else k for k in x.keys}
+        else:
+            x.keys = set()
+    if not x.grain.components and rowset_grain and x.address not in rowset_grain:
+        x.grain = Grain(components=set(rowset_grain))
+        x.keys = set(rowset_grain)
+        # A grain-less aggregate (e.g. `sum(x) as total`) inherited the
+        # inner aggregate's SINGLE_ROW granularity (abstract grain). Now
+        # that it carries the rowset's concrete grain it is one row per
+        # grain key — multi-row. Leaving it SINGLE_ROW makes downstream
+        # grouping treat it as a grand-total scalar (q54 cross-join bug).
+        #
+        # Guard `x.address not in rowset_grain`: a column is grain-less for
+        # two reasons. An unspecified aggregate (q54) is NOT itself part of
+        # the row grain, so it must adopt the rowset grain. But a 1:1
+        # passthrough of an already-abstract source (a union/rowset output,
+        # which carries no key narrower than the full row) IS listed as a
+        # grain component — re-graining it to the full rowset grain makes it
+        # self-referential (a pseudo-key of the sibling columns), so a
+        # downstream global aggregate over it never collapses and fans out
+        # on the row grain (q05). Leave it abstract, mirroring its source.
+        x.granularity = Granularity.MULTI_ROW
+    elif all(c in orig for c in x.grain.components):
+        x.grain = Grain(components={orig[c].address for c in x.grain.components})
+    else:
+        # A column whose own key the rowset hides (`item_name` without
+        # `item_sk`) lives at the rowset's identity: its select grain
+        # when every component is an output, else the whole tuple.
+        x.grain = (
+            Grain(components=set(rowset_grain))
+            if identity_in_outputs and rowset_grain
+            else default_grain
+        )
+    # When the source dimension carried no key of its own, its alias is
+    # keyed by the source concept itself; remapping that through `orig`
+    # (a rowset derived twice from a shared parent) yields a self-key
+    # (`p.brand` keyed by `p.brand`). A self-referential key makes the
+    # dimension read as already-grouped and drops it from the rowset's
+    # grain, collapsing the outer join to 1=1. Strip it so the dimension
+    # stays a free grain component, matching the once-derived case.
+    if x.keys:
+        x.keys.discard(x.address)
+    # A value the select computes per row (a window over its groups)
+    # carries no keys of its own; in the rowset it is a column of the
+    # rowset's rows, keyed by their grain, as an aggregate column is.
+    # Keyless and single-row, it reads as one value for the statement.
+    if x.purpose == Purpose.METRIC and not x.keys and x.grain.components:
+        x.keys = set(x.grain.components) - {x.address}
+        x.granularity = Granularity.MULTI_ROW
+    # A column of the rowset's identity (`r.v0` grouped by `s`) is no value
+    # of its sibling columns: it is a dimension of the rowset's rows.
+    if x.purpose == Purpose.METRIC and x.address in rowset_grain:
+        x.purpose = Purpose.PROPERTY
+        x.keys = set()
+
+
 def rowset_to_concepts_v2(
     rowset: RowsetDerivationStatement,
     context: RuleContext,
@@ -238,16 +347,7 @@ def rowset_to_concepts_v2(
             alias_updates,
         )
     select_lineage = rowset.select.as_lineage(context.environment)
-    for x in pre_output:
-        x.lineage = RowsetItem(
-            content=orig_map[x.address].reference,
-            rowset=RowsetLineage(
-                name=rowset.name,
-                derived_concepts=[y.reference for y in pre_output],
-                select=select_lineage,
-                scalar=rowset.scalar,
-            ),
-        )
+    _stamp_rowset_lineage(pre_output, orig_map, rowset, select_lineage)
     if rowset.scalar:
         for x in pre_output:
             x.grain = Grain()
@@ -255,77 +355,11 @@ def rowset_to_concepts_v2(
             x.granularity = Granularity.SINGLE_ROW
         return RowsetConceptResult(concepts=pre_output, alias_updates=alias_updates)
     default_grain = Grain.from_concepts([*pre_output])
-    # The rowset's grain in its own (namespaced) output space — the select
-    # grain remapped through `orig`, exactly as the dimension columns below
-    # are remapped. Grain-less columns (unspecified aggregates like
-    # `max(..) as in_year1`) live at this grain but carry empty grain from the
-    # select output, so they'd otherwise read as scalar downstream. Restricted
-    # to plain-select rowsets: a multiselect's grain is alignment-based and its
-    # per-arm grouping (rollup) / source maps don't fit this single-grain rule.
-    rowset_grain: set[str] = set()
-    identity_in_outputs = False
-    if isinstance(select_lineage, SelectLineage):
-        rowset_grain = {
-            orig[c].address for c in select_lineage.grain.components if c in orig
-        }
-        identity_in_outputs = all(c in orig for c in select_lineage.grain.components)
+    rowset_grain, identity_in_outputs = _rowset_identity(select_lineage, orig)
     for x in pre_output:
-        if x.keys:
-            if all(k in orig for k in x.keys):
-                x.keys = {orig[k].address if k in orig else k for k in x.keys}
-            else:
-                x.keys = set()
-        if not x.grain.components and rowset_grain and x.address not in rowset_grain:
-            x.grain = Grain(components=set(rowset_grain))
-            x.keys = set(rowset_grain)
-            # A grain-less aggregate (e.g. `sum(x) as total`) inherited the
-            # inner aggregate's SINGLE_ROW granularity (abstract grain). Now
-            # that it carries the rowset's concrete grain it is one row per
-            # grain key — multi-row. Leaving it SINGLE_ROW makes downstream
-            # grouping treat it as a grand-total scalar (q54 cross-join bug).
-            #
-            # Guard `x.address not in rowset_grain`: a column is grain-less for
-            # two reasons. An unspecified aggregate (q54) is NOT itself part of
-            # the row grain, so it must adopt the rowset grain. But a 1:1
-            # passthrough of an already-abstract source (a union/rowset output,
-            # which carries no key narrower than the full row) IS listed as a
-            # grain component — re-graining it to the full rowset grain makes it
-            # self-referential (a pseudo-key of the sibling columns), so a
-            # downstream global aggregate over it never collapses and fans out
-            # on the row grain (q05). Leave it abstract, mirroring its source.
-            x.granularity = Granularity.MULTI_ROW
-        elif all(c in orig for c in x.grain.components):
-            x.grain = Grain(components={orig[c].address for c in x.grain.components})
-        else:
-            # A column whose own key the rowset hides (`item_name` without
-            # `item_sk`) lives at the rowset's identity: its select grain
-            # when every component is an output, else the whole tuple.
-            x.grain = (
-                Grain(components=set(rowset_grain))
-                if identity_in_outputs and rowset_grain
-                else default_grain
-            )
-        # When the source dimension carried no key of its own, its alias is
-        # keyed by the source concept itself; remapping that through `orig`
-        # (a rowset derived twice from a shared parent) yields a self-key
-        # (`p.brand` keyed by `p.brand`). A self-referential key makes the
-        # dimension read as already-grouped and drops it from the rowset's
-        # grain, collapsing the outer join to 1=1. Strip it so the dimension
-        # stays a free grain component, matching the once-derived case.
-        if x.keys:
-            x.keys.discard(x.address)
-        # A value the select computes per row (a window over its groups)
-        # carries no keys of its own; in the rowset it is a column of the
-        # rowset's rows, keyed by their grain, as an aggregate column is.
-        # Keyless and single-row, it reads as one value for the statement.
-        if x.purpose == Purpose.METRIC and not x.keys and x.grain.components:
-            x.keys = set(x.grain.components) - {x.address}
-            x.granularity = Granularity.MULTI_ROW
-        # A column of the rowset's identity (`r.v0` grouped by `s`) is no value
-        # of its sibling columns: it is a dimension of the rowset's rows.
-        if x.purpose == Purpose.METRIC and x.address in rowset_grain:
-            x.purpose = Purpose.PROPERTY
-            x.keys = set()
+        _regrain_rowset_column(
+            x, orig, rowset_grain, identity_in_outputs, default_grain
+        )
     return RowsetConceptResult(
         concepts=pre_output,
         alias_updates=alias_updates,

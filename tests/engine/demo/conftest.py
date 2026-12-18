@@ -7,6 +7,7 @@ from pytest import fixture
 from sqlalchemy import create_engine
 
 from trilogy import Dialects, Executor
+from trilogy.core.construction.functions import function_to_concept
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier, Purpose
 from trilogy.core.functions.factory import function_args_to_output_purpose
 from trilogy.core.models.author.concept import Concept, Grain, Metadata
@@ -20,7 +21,6 @@ from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.hooks.query_debugger import DebuggingHook
-from trilogy.parsing.common import function_to_concept
 
 
 def create_passenger_dimension(exec: Executor, name: str):

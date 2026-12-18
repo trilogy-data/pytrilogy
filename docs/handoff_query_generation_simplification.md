@@ -299,10 +299,22 @@ in `models/build/` (`condition_atoms`, `condition_implication`,
 `condition_domains`, `condition_utility`, `condition_null_proofs`,
 `functional_dependency`); the one reader of a CTE among them is
 `processing/opaque_bindings.py`. No module under `trilogy/core/models`
-imports the planner, which `tests/core/test_model_layering.py` holds. The
-next lead is `parsing/common.py`: 2,302 lines of author-model construction
-the author concept, the select grain and the `Factory` each import inside a
-function (audit, seam 220).
+imports the planner, which `tests/core/test_model_layering.py` holds.
+
+Seams 221 to 235 took the lead seam 220 named. `parsing/common.py` is
+`core/construction/` (`concepts`, `functions`, `nullability`, `parents`,
+`windows`, `arguments`, `selects`), and what of it read only the author model
+is the author model's: `grain_reduction` (what `Grain.from_concepts` reduces
+to), `nested_windows`, `naming` and `membership` in `models/author/`.
+`trilogy/core` imports only the parser's leaves (`helpers`, `exceptions`,
+`render`) and no model loads construction at module level, both held by
+`tests/core/test_model_layering.py`. The parser's semantic tier got the same
+treatment: `parsing/v2/select_finalize/` is a package (`finalize`,
+`undefined`, `aliases`, `clauses`, `grouping`), and the construction,
+select, multiselect, rowset, derivation and set-op functions over 100 lines
+are owned steps. The structural work has no lead left on the query path;
+`parsing/render.py` (2,203 lines) is one class of `singledispatchmethod`
+registrations the split tooling cannot move, and not query generation.
 
 Pipeline stages as used below:
 
@@ -319,7 +331,10 @@ Pipeline stages as used below:
   datasources (`models/datasource/`) and the function registry
   (`core/functions/`: `registry`, `output_types`, `factory`); the author model (`models/author/`: `concept`, `functions`,
   `conditions`, `lineage`, the `expressions` unions and `custom`, with
-  `select_grain` resolving a concept's grain in a select), and
+  `select_grain` resolving a concept's grain in a select and
+  `grain_reduction` the grain a set of concepts reduces to); concept
+  construction above it (`core/construction/`, from an author expression
+  to a concept: `arbitrary_to_concept` in `concepts`), and
   `models/derivation` above it and the built model, which answers what a
   lineage of either derives. The `Factory` (`models/build/factory/`, over
   its layers from `pins` up to `environment`) builds the author model into
