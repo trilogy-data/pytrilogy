@@ -634,7 +634,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         answer for a whole lineage costs one walk of it."""
         if self.lineage is None:
             return False
-        from trilogy.core.processing.condition_utility import gather_windows
+        from trilogy.core.models.build.condition_utility import gather_windows
 
         return bool(gather_windows(self.lineage))
 
