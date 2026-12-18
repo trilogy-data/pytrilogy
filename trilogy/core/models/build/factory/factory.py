@@ -695,7 +695,7 @@ class Factory(FactoryEnvironment):
         # outputs — the same build shape as authored `(a, b) in (rs.a, rs.b)` —
         # so composite membership sources every column against one existence CTE.
         if base.is_row:
-            from trilogy.parsing.common import row_tuple_function
+            from trilogy.core.construction.concepts import row_tuple_function
 
             return self.build(row_tuple_function(list(base.contents)))
         return self.build(base.content)

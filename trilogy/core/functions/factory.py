@@ -161,7 +161,7 @@ class FunctionFactory:
             if not self.environment:
                 raise ValueError("Environment required for function creation with args")
             # TODO: remove this dependency
-            from trilogy.parsing.common import process_function_args
+            from trilogy.core.construction.concepts import process_function_args
 
             full_args = process_function_args(
                 args, environment=self.environment, meta=meta

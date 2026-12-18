@@ -465,7 +465,10 @@ def normalize_select_where_scope(
     minted twin, converging every spelling on the inline spelling's dual scope.
     Pure and deterministic: reruns identically per rowset body / multiselect
     arm."""
-    from trilogy.parsing.common import arbitrary_to_concept, generate_concept_name
+    from trilogy.core.construction.concepts import (
+        arbitrary_to_concept,
+        generate_concept_name,
+    )
 
     if base.where_clause is None:
         return base

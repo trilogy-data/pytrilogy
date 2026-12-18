@@ -20,7 +20,7 @@ from trilogy.core.validation.common import easy_query
 from trilogy.dialect.mock import DEFAULT_SCALE_FACTOR
 from trilogy.executor import Executor
 from trilogy.parser import parse_text
-from trilogy.parsing.common import function_to_concept
+from trilogy.core.construction.concepts import function_to_concept
 
 
 def test_basic_query(duckdb_engine: Executor, expected_results):

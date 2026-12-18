@@ -20,7 +20,7 @@ from trilogy.core.models.core import (
     list_to_wrapper,
     tuple_to_wrapper,
 )
-from trilogy.parsing.common import like_or_equality
+from trilogy.core.construction.concepts import like_or_equality
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,
     NodeHydrator,
@@ -269,7 +269,7 @@ def comparison(
     if membership:
         from trilogy.core.exceptions import InvalidSyntaxException
         from trilogy.core.models.author.lineage import SubqueryItem
-        from trilogy.parsing.common import (
+        from trilogy.core.construction.concepts import (
             resolve_subquery_membership,
             rewrite_composite_membership,
         )

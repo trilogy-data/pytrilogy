@@ -1,6 +1,6 @@
 """v2-native rowset concept derivation.
 
-Replaces direct calls to ``trilogy.parsing.common.rowset_to_concepts`` from
+Replaces direct calls to ``trilogy.core.construction.concepts.rowset_to_concepts`` from
 v2 rule modules. Reads source concepts through ``context.concepts`` and
 records pseudonym/alias origin updates as structured data so no
 hydrate-time writes to ``environment.concepts`` or
@@ -38,7 +38,7 @@ from trilogy.core.statements.author import (
     RowsetDerivationStatement,
     SelectStatement,
 )
-from trilogy.parsing.common import reads_select_aggregate
+from trilogy.core.construction.concepts import reads_select_aggregate
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.rules_context import RuleContext

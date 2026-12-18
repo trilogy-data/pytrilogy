@@ -20,7 +20,7 @@ from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.hooks.query_debugger import DebuggingHook
-from trilogy.parsing.common import function_to_concept
+from trilogy.core.construction.concepts import function_to_concept
 
 
 def create_passenger_dimension(exec: Executor, name: str):

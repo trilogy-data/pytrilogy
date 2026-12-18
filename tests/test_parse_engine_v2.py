@@ -22,7 +22,7 @@ from trilogy.core.models.environment.imports import (
     DictImportResolver,
     EnvironmentConfig,
 )
-from trilogy.parsing.common import _numbering_window_to_concept
+from trilogy.core.construction.concepts import _numbering_window_to_concept
 from trilogy.parsing.parse_engine_v2 import SyntaxNode, parse_syntax, parse_text
 from trilogy.parsing.render import Renderer
 from trilogy.parsing.v2.syntax import SyntaxElement, SyntaxNodeKind, SyntaxTokenKind

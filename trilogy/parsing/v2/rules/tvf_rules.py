@@ -36,7 +36,10 @@ from trilogy.core.statements.author import (
     TVFOutputItem,
     UnionSelectStatement,
 )
-from trilogy.parsing.common import constant_to_concept, union_item_to_concept
+from trilogy.core.construction.concepts import (
+    constant_to_concept,
+    union_item_to_concept,
+)
 from trilogy.parsing.v2.rules.concept_rules import metadata_from_meta
 from trilogy.parsing.v2.rules.function_rules import grouping_spec
 from trilogy.parsing.v2.rules_context import (

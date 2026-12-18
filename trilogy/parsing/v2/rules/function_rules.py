@@ -58,7 +58,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     arg_to_datatype,
 )
-from trilogy.parsing.common import arbitrary_to_concept, like_or_equality
+from trilogy.core.construction.concepts import arbitrary_to_concept, like_or_equality
 from trilogy.parsing.v2.rules.conditional_rules import negate_two_valued
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

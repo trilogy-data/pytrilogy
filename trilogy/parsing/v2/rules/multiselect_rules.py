@@ -14,7 +14,7 @@ from trilogy.core.models.author.lineage import (
     OrderBy,
 )
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
-from trilogy.parsing.common import (
+from trilogy.core.construction.concepts import (
     align_item_to_concept,
     derive_item_to_concept,
 )

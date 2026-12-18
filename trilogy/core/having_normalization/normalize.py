@@ -176,7 +176,7 @@ class _HavingNormalization:
         is unchanged. A *finer* off-grain aggregate would instead enter the
         grain as itself and fan the output out, so it is skipped here and left
         for the semijoin rewrite in ``rewrite_finer_dims_to_membership``."""
-        from trilogy.parsing.common import arbitrary_to_concept
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         rename = self.rename_map()
         # an output whose lineage is the HAVING aggregate (`sum(x)` pinned to
@@ -319,7 +319,10 @@ class _HavingNormalization:
         WHERE*. The WHERE is not restated in the filter: a copy there reads
         its aggregates and sets off the rows the WHERE kept
         (``SelectGrain.having_restated_where_recounts``)."""
-        from trilogy.parsing.common import arbitrary_to_concept, row_tuple_function
+        from trilogy.core.construction.concepts import (
+            arbitrary_to_concept,
+            row_tuple_function,
+        )
 
         if not grain_keys:
             raise InvalidSyntaxException(

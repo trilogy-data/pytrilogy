@@ -58,7 +58,7 @@ from trilogy.core.statements.author import (
     PropertiesDeclarationStatement,
     ShowStatement,
 )
-from trilogy.parsing.common import (
+from trilogy.core.construction.concepts import (
     arbitrary_to_concept,
     constant_to_concept,
     unwrap_transformation,

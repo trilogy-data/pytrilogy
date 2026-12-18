@@ -9,7 +9,7 @@ from trilogy.core.models.author.functions import Function
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.core import DataType
 from trilogy.executor import Executor
-from trilogy.parsing.common import function_to_concept
+from trilogy.core.construction.concepts import function_to_concept
 
 _SINGLE = """
 key nation_id int;

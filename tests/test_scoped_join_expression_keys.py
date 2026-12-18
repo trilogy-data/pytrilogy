@@ -22,7 +22,7 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.query_node import get_query_datasources
-from trilogy.parsing.common import VIRTUAL_CONCEPT_PREFIX
+from trilogy.core.construction.concepts import VIRTUAL_CONCEPT_PREFIX
 from trilogy.parsing.parse_engine_v2 import parse_text
 from trilogy.parsing.v2.model import HydrationError
 

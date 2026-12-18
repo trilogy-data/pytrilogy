@@ -12,7 +12,7 @@ from trilogy.core.models.author.functions import AggregateWrapper
 from trilogy.core.validation.common import ValidationTest
 from trilogy.core.validation.concept import validate_concept
 from trilogy.core.validation.datasource import validate_datasource
-from trilogy.parsing.common import function_to_concept
+from trilogy.core.construction.concepts import function_to_concept
 
 _SUMMABLE_AGGREGATES = {FunctionType.SUM, FunctionType.COUNT}
 

@@ -34,7 +34,7 @@ from trilogy.core.models.environment.imports import (
 from trilogy.core.statements.author import SelectStatement, ShowStatement
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.dialect.base import BaseDialect
-from trilogy.parsing.common import atom_is_relevant
+from trilogy.core.construction.concepts import atom_is_relevant
 from trilogy.parsing.parse_engine_v2 import parse_text
 
 
@@ -1039,7 +1039,7 @@ def test_concepts_to_grain_concepts_str_local_concepts():
     """``concepts_to_grain_concepts`` accepts bare string addresses, and resolves
     them via ``local_concepts`` first when supplied — exercising the str+local
     branch that's distinct from the ConceptRef and Concept paths."""
-    from trilogy.parsing.common import concepts_to_grain_concepts
+    from trilogy.core.construction.concepts import concepts_to_grain_concepts
 
     env, _ = parse_text("""
 key x int;

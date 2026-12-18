@@ -134,7 +134,10 @@ def raw_select_grain(grain: Grain, environment: Environment) -> list[str]:
     with each key computed from a window ordered by such an aggregate
     (`top_x_by_metric`'s bucket) read as that window's own keys, since the
     aggregate cannot be grouped by a value computed from it."""
-    from trilogy.parsing.common import _gather_nested_windows, _nested_window_grain_refs
+    from trilogy.core.construction.concepts import (
+        _gather_nested_windows,
+        _nested_window_grain_refs,
+    )
 
     out: list[str] = []
     for address in grain.component_order:

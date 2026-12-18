@@ -30,7 +30,7 @@ from trilogy.core.statements.author import (
     SelectStatement,
 )
 from trilogy.core.union_find import find
-from trilogy.parsing.common import (
+from trilogy.core.construction.concepts import (
     arbitrary_to_concept,
     unwrap_transformation,
 )

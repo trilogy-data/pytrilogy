@@ -350,7 +350,7 @@ class FactoryPins:
             is_stored_average,
             stored_average_arguments,
         )
-        from trilogy.parsing.common import arbitrary_to_concept
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         if self._stored_averages is None:
             self._stored_averages = stored_average_arguments(self.environment)

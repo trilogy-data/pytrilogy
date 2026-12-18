@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import math
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX, MagicConstants
 from trilogy.core.casts import cast_introduces_null
@@ -84,10 +86,12 @@ from trilogy.core.models.derivation import (
     calculate_granularity,
     lineage_has_inline_aggregate,
 )
-from trilogy.core.models.environment.environment import Environment
-from trilogy.core.statements.author import SelectStatement
-from trilogy.parsing.helpers import Meta
 from trilogy.utility import string_to_hash, unique
+
+if TYPE_CHECKING:
+    from trilogy.core.models.environment.environment import Environment
+    from trilogy.core.statements.author import SelectStatement
+    from trilogy.parsing.helpers import Meta
 
 ARBITRARY_INPUTS = (
     AggregateWrapper
