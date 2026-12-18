@@ -439,7 +439,9 @@ class SelectStatement(HasUUID, SelectTypeMixin):
     def validate_syntax(self, environment: Environment):
         # Local import: having_normalization imports models.author, which this
         # module is already in the import path of.
-        from trilogy.core.having_normalization import scalar_where_aggregate_advice
+        from trilogy.core.having_normalization.aggregates import (
+            scalar_where_aggregate_advice,
+        )
 
         if self.where_clause:
             replacements: list[tuple[str, ConceptRef]] = []

@@ -301,69 +301,17 @@ class QueryDatasource(ResolvedSource):
         # SyntaxError on purpose so generic TypeError handlers do not catch it
         if not isinstance(other, QueryDatasource):
             raise SyntaxError("Can only merge two query datasources")  # noqa: TRY004
-        if not other.grain == self.grain:
-            raise SyntaxError(
-                "Can only merge two query datasources with identical grain"
-            )
-        if not self.group_required == other.group_required:
-            raise SyntaxError(
-                "can only merge two datasources if the group required flag is the same"
-            )
-        if not self.join_derived_concepts == other.join_derived_concepts:
-            raise SyntaxError(
-                "can only merge two datasources if the join derived concepts are the same"
-            )
+        _check_mergeable(self, other)
         logger.debug(
             f"[Query Datasource] merging {self.name} with"
             f" {[c.address for c in self.output_concepts]} concepts and"
             f" {other.name} with {[c.address for c in other.output_concepts]} concepts"
         )
 
-        merged_datasources: dict[str, BuildDatasource | QueryDatasource] = {}
-
-        for ds in [*self.datasources, *other.datasources]:
-            if ds.safe_identifier in merged_datasources:
-                merged_datasources[ds.safe_identifier] = (
-                    merged_datasources[ds.safe_identifier] + ds
-                )
-            else:
-                merged_datasources[ds.safe_identifier] = ds
-
-        final_source_map: defaultdict[
-            str, set[BuildDatasource | QueryDatasource | UnnestJoin]
-        ] = defaultdict(set)
-        final_existence_source_map: defaultdict[
-            str, set[BuildDatasource | QueryDatasource]
-        ] = defaultdict(set)
-
-        # add our sources
-        for key in self.source_map:
-            final_source_map[key] = _merged_sources(self, other, key)
-        # add their sources
-        for key in other.source_map:
-            if key not in final_source_map:
-                final_source_map[key] = other.source_map[key]
-        for key in self.existence_source_map:
-            final_existence_source_map[key] = self.existence_source_map[key].union(
-                other.existence_source_map.get(key, set())
-            )
-        for key in other.existence_source_map:
-            if key not in final_existence_source_map:
-                final_existence_source_map[key] = other.existence_source_map[key]
-
-        # if a ds was merged (to combine columns), we need to update the source map
-        # to use the merged item
-        for k, v in final_source_map.items():
-            final_source_map[k] = {
-                merged_datasources.get(x.safe_identifier, x) for x in list(v)
-            }
-        for ex_key, ex_sources in final_existence_source_map.items():
-            updated_existence_sources: set[BuildDatasource | QueryDatasource] = set()
-            for source in ex_sources:
-                updated_existence_sources.add(
-                    merged_datasources.get(source.safe_identifier, source)
-                )
-            final_existence_source_map[ex_key] = updated_existence_sources
+        merged_datasources = _merged_datasources(self, other)
+        final_source_map, final_existence_source_map = _merged_source_maps(
+            self, other, merged_datasources
+        )
         self_hidden: set[str] = self.hidden_concepts or set()
         other_hidden: set[str] = other.hidden_concepts or set()
         # hidden is the minimum overlapping set
@@ -569,3 +517,82 @@ class QueryDatasource(ResolvedSource):
 
 
 SourceJoin = Join[BuildDatasource | QueryDatasource]
+
+
+def _check_mergeable(left: QueryDatasource, right: QueryDatasource) -> None:
+    if not right.grain == left.grain:
+        raise SyntaxError("Can only merge two query datasources with identical grain")
+    if not left.group_required == right.group_required:
+        raise SyntaxError(
+            "can only merge two datasources if the group required flag is the same"
+        )
+    if not left.join_derived_concepts == right.join_derived_concepts:
+        raise SyntaxError(
+            "can only merge two datasources if the join derived concepts are the same"
+        )
+
+
+def _merged_datasources(
+    left: QueryDatasource, right: QueryDatasource
+) -> dict[str, BuildDatasource | QueryDatasource]:
+    """Both sides' sources, one per identifier: two copies of one source
+    merge to combine their columns."""
+    merged_datasources: dict[str, BuildDatasource | QueryDatasource] = {}
+
+    for ds in [*left.datasources, *right.datasources]:
+        if ds.safe_identifier in merged_datasources:
+            merged_datasources[ds.safe_identifier] = (
+                merged_datasources[ds.safe_identifier] + ds
+            )
+        else:
+            merged_datasources[ds.safe_identifier] = ds
+
+    return merged_datasources
+
+
+def _merged_source_maps(
+    left: QueryDatasource,
+    right: QueryDatasource,
+    merged_datasources: dict[str, BuildDatasource | QueryDatasource],
+) -> tuple[
+    defaultdict[str, set[BuildDatasource | QueryDatasource | UnnestJoin]],
+    defaultdict[str, set[BuildDatasource | QueryDatasource]],
+]:
+    """Both sides' source and existence maps, each source read through the
+    merged datasources."""
+    final_source_map: defaultdict[
+        str, set[BuildDatasource | QueryDatasource | UnnestJoin]
+    ] = defaultdict(set)
+    final_existence_source_map: defaultdict[
+        str, set[BuildDatasource | QueryDatasource]
+    ] = defaultdict(set)
+
+    # add our sources
+    for key in left.source_map:
+        final_source_map[key] = _merged_sources(left, right, key)
+    # add their sources
+    for key in right.source_map:
+        if key not in final_source_map:
+            final_source_map[key] = right.source_map[key]
+    for key in left.existence_source_map:
+        final_existence_source_map[key] = left.existence_source_map[key].union(
+            right.existence_source_map.get(key, set())
+        )
+    for key in right.existence_source_map:
+        if key not in final_existence_source_map:
+            final_existence_source_map[key] = right.existence_source_map[key]
+
+    # if a ds was merged (to combine columns), we need to update the source map
+    # to use the merged item
+    for k, v in final_source_map.items():
+        final_source_map[k] = {
+            merged_datasources.get(x.safe_identifier, x) for x in list(v)
+        }
+    for ex_key, ex_sources in final_existence_source_map.items():
+        updated_existence_sources: set[BuildDatasource | QueryDatasource] = set()
+        for source in ex_sources:
+            updated_existence_sources.add(
+                merged_datasources.get(source.safe_identifier, source)
+            )
+        final_existence_source_map[ex_key] = updated_existence_sources
+    return final_source_map, final_existence_source_map

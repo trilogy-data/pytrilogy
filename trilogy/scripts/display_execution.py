@@ -433,7 +433,7 @@ _LIMIT_BOUNDED_STATS_NOTE = (
 def _scope_warnings(scopes: list) -> "list[dict] | None":
     """Actionable scope warnings for the JSON result event; None when clean so
     the field is omitted rather than serialized as an empty list."""
-    from trilogy.core.scope_diagnostics import derived_value_warnings
+    from trilogy.core.scope_diagnostics.value_warnings import derived_value_warnings
 
     return derived_value_warnings(scopes) or None
 
@@ -551,7 +551,7 @@ def show_derived_value_scopes(results: ResultSet) -> None:
         return
     if not results.derived_value_scopes:
         return
-    from trilogy.core.scope_diagnostics import render_derived_value_scopes
+    from trilogy.core.scope_diagnostics.render import render_derived_value_scopes
 
     block = render_derived_value_scopes(results.derived_value_scopes)
     if not block:

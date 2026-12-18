@@ -132,6 +132,28 @@ class FactoryExpressions(FactoryPins):
         return base
 
     def _build_function(self, base: Function) -> Any:
+        raw_args = self._raw_function_args(base)
+        if base.operator == FunctionType.GROUP:
+            grouped = self._group_of_aggregate(base, raw_args)
+            if grouped is not None:
+                return grouped
+        if base.operator == FunctionType.GRAIN_PIN:
+            saved, self._in_grain_pin = self._in_grain_pin, True
+            try:
+                pin_args = [self.handle_constant(self.build(c)) for c in raw_args]
+            finally:
+                self._in_grain_pin = saved
+            return _built_function(base, pin_args)
+        farguments: list[Any] = [self.handle_constant(self.build(c)) for c in raw_args]
+        if base.operator == FunctionType.CASE:
+            folded, farguments = _folded_case(farguments)
+            if folded:
+                return farguments
+        return _built_function(base, farguments)
+
+    def _raw_function_args(self, base: Function) -> list[Concept | FuncArgs]:
+        """The function's arguments, a nested cross-row expression (or one a
+        select pin reads) instantiated as a virtual intermediate concept."""
         raw_args: list[Concept | FuncArgs] = []
         for arg in base.arguments:
             if self._by_scoped and isinstance(arg, ConceptRef):
@@ -150,88 +172,39 @@ class FactoryExpressions(FactoryPins):
                 raw_args.append(narg)
             else:
                 raw_args.append(arg)
-        if base.operator == FunctionType.GROUP:
-            group_base = raw_args[0]
-            final_args: list[Concept | ConceptRef] = []
-            if (
-                isinstance(group_base, ConceptRef)
-                and group_base.address in self.environment.concepts
-                and not isinstance(
-                    self.environment.concepts[group_base.address], UndefinedConcept
-                )
-            ):
-                group_base = self.environment.concepts[group_base.address]
-            if (
-                isinstance(group_base, Concept)
-                and isinstance(group_base.lineage, AggregateWrapper)
-                and not group_base.lineage.by
-            ):
-                arguments = raw_args[1:]
-                for x in arguments:
-                    if isinstance(x, (ConceptRef, Concept)):
-                        final_args.append(x)
-                    else:
-                        # constants, etc, can be ignored for group
-                        continue
-                _, rval = self.instantiate_concept(
-                    AggregateWrapper(
-                        function=group_base.lineage.function,
-                        by=final_args,
-                    )
-                )
+        return raw_args
 
-                return BuildFunction(
-                    operator=base.operator,
-                    arguments=[
-                        rval,
-                        *[self.handle_constant(self.build(c)) for c in raw_args[1:]],
-                    ],
-                    output_data_type=base.output_datatype,
-                    output_purpose=base.output_purpose,
-                    valid_inputs=base.valid_inputs,
-                    arg_count=base.arg_count,
-                )
-
-        if base.operator == FunctionType.GRAIN_PIN:
-            saved, self._in_grain_pin = self._in_grain_pin, True
-            try:
-                pin_args = [self.handle_constant(self.build(c)) for c in raw_args]
-            finally:
-                self._in_grain_pin = saved
-            return BuildFunction(
-                operator=base.operator,
-                arguments=pin_args,
-                output_data_type=base.output_datatype,
-                output_purpose=base.output_purpose,
-                valid_inputs=base.valid_inputs,
-                arg_count=base.arg_count,
+    def _group_of_aggregate(
+        self, base: Function, raw_args: list[Concept | FuncArgs]
+    ) -> BuildFunction | None:
+        """`group(agg) by k` over an aggregate with no `by` of its own: the
+        aggregate re-keyed by the group's concept arguments (constants and the
+        like are ignored)."""
+        group_base = raw_args[0]
+        if (
+            isinstance(group_base, ConceptRef)
+            and group_base.address in self.environment.concepts
+            and not isinstance(
+                self.environment.concepts[group_base.address], UndefinedConcept
             )
-        farguments: list[Any] = [self.handle_constant(self.build(c)) for c in raw_args]
-        if base.operator == FunctionType.CASE:
-            case_args: list[Any] = []
-            for arg in farguments:
-                if isinstance(arg, BuildCaseWhen):
-                    if arg.comparison is True:
-                        return _bare_constant(arg.expr)
-                    if arg.comparison is False:
-                        continue
-                case_args.append(arg)
-            if len(case_args) == 1 and isinstance(case_args[0], BuildCaseElse):
-                return _bare_constant(case_args[0].expr)
-            if not case_args:
-                # every WHEN folded false and there is no ELSE
-                return MagicConstants.NULL
-            farguments = case_args
-
-        new = BuildFunction(
-            operator=base.operator,
-            arguments=farguments,
-            output_data_type=base.output_datatype,
-            output_purpose=base.output_purpose,
-            valid_inputs=base.valid_inputs,
-            arg_count=base.arg_count,
+        ):
+            group_base = self.environment.concepts[group_base.address]
+        if not (
+            isinstance(group_base, Concept)
+            and isinstance(group_base.lineage, AggregateWrapper)
+            and not group_base.lineage.by
+        ):
+            return None
+        final_args: list[Concept | ConceptRef] = [
+            x for x in raw_args[1:] if isinstance(x, (ConceptRef, Concept))
+        ]
+        _, rval = self.instantiate_concept(
+            AggregateWrapper(function=group_base.lineage.function, by=final_args)
         )
-        return new
+        return _built_function(
+            base,
+            [rval, *[self.handle_constant(self.build(c)) for c in raw_args[1:]]],
+        )
 
     def _build_concept_ref(self, base: ConceptRef) -> BuildConcept:
         if base.address in self.local_concepts:
@@ -538,3 +511,33 @@ class FactoryExpressions(FactoryPins):
         elif isinstance(base, ConceptRef):
             return self.handle_constant(self.build(base))
         return base
+
+
+def _built_function(base: Function, arguments: list[Any]) -> BuildFunction:
+    return BuildFunction(
+        operator=base.operator,
+        arguments=arguments,
+        output_data_type=base.output_datatype,
+        output_purpose=base.output_purpose,
+        valid_inputs=base.valid_inputs,
+        arg_count=base.arg_count,
+    )
+
+
+def _folded_case(arguments: list[Any]) -> tuple[bool, Any]:
+    """A CASE's arms with every WHEN that folded false dropped, or `(True,
+    value)` where it folds to a constant: the first WHEN that folded true, a
+    lone ELSE, or NULL when every WHEN folded false and there is no ELSE."""
+    case_args: list[Any] = []
+    for arg in arguments:
+        if isinstance(arg, BuildCaseWhen):
+            if arg.comparison is True:
+                return True, _bare_constant(arg.expr)
+            if arg.comparison is False:
+                continue
+        case_args.append(arg)
+    if len(case_args) == 1 and isinstance(case_args[0], BuildCaseElse):
+        return True, _bare_constant(case_args[0].expr)
+    if not case_args:
+        return True, MagicConstants.NULL
+    return False, case_args

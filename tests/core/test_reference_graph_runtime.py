@@ -165,3 +165,20 @@ def test_collective_condition_match_ignores_constant_only_atoms():
     )
 
     assert matches == {datasource_nodes[0]}
+
+
+def test_copy_datasource_brings_its_concepts():
+    from trilogy.core.graph_models import _copy_datasource
+
+    key = make_concept("key")
+    ds = make_datasource("ds", [key])
+    orig = ReferenceGraph()
+    ds_node, key_node = datasource_to_node(ds), concept_to_node(key)
+    orig.add_edge(ds_node, key_node)
+    orig.add_edge("other_ds", "other_concept")
+    orig.concepts[key_node] = key
+    g = ReferenceGraph()
+    _copy_datasource(g, orig, ds_node, ds)
+    assert g.datasources == {ds_node: ds}
+    assert g.concepts == {key_node: key}
+    assert set(g.edges) == {(ds_node, key_node)}

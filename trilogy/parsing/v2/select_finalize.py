@@ -50,7 +50,7 @@ from trilogy.core.enums import (
     Modifier,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.having_normalization import (
+from trilogy.core.having_normalization.aggregates import (
     _GROUPING_FNS,
     _aggregate_full_signature,
     _aggregate_node_has_nested_aggregate,
@@ -62,12 +62,14 @@ from trilogy.core.having_normalization import (
     _is_standard_grouping_aggregate,
     _is_window_item,
     _macro_inner_aggregate,
-    _promotion_grows_grain,
     _render_aggregate,
     _strip_local_namespace,
+    scalar_where_aggregate_advice,
+)
+from trilogy.core.having_normalization.promotion import _promotion_grows_grain
+from trilogy.core.having_normalization.substitution import (
     _substitute_condition_tree,
     _substitute_having_aggregates,
-    scalar_where_aggregate_advice,
 )
 from trilogy.core.models.author import (
     AggregateWrapper,

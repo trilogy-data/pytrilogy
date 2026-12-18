@@ -279,7 +279,12 @@ or grow plans (audit, seam 116). Seam 117 re-measured the other two clauses.
 What remains of any size is seam 1 of the audit (extension rows as a
 first-class row source), section 5 below: three clauses (`fed_gate`,
 `_lookup_spans`, `_slice_scope`), each pinned to a row or a plan size, which
-a redesign rather than a harvest would retire.
+a redesign rather than a harvest would retire. The structural work is done
+through seam 210: no query-generation module is over 1,000 lines and no
+function in the path over 100. The next structural seam is the author
+model's runtime cycle (audit, seam 211): `models/author.py` is one 40-name
+cycle that seam 198's move (each lineage answers the concept's question)
+would break before a package split.
 
 Pipeline stages as used below:
 
@@ -296,7 +301,11 @@ Pipeline stages as used below:
   `BuildGrain`, what every lineage answers), `conditions`, `rollups`,
   `functions` (the expressions and their items), `lineage` and `naming`;
   `domain_graph` (over `domain_graph_keys` and
-  `domain_graph_proofs`) holds the value-set relations.
+  `domain_graph_proofs`) holds the value-set relations. Before the build,
+  `having_normalization/` (`normalize` over `aggregates`, `substitution`
+  and `promotion`) rewrites a select's HAVING, and after planning
+  `scope_diagnostics/` (`extract` over `scopes` and `render`, with
+  `value_warnings`) reports each derived value's scope.
 - OPTIMIZED: `core/optimization.py` rule phases over CTEs.
 - RENDER: `dialect/base.py` (`BaseDialect`, over its layers from
   `base_settings` up to `base_partitions`) and per-backend subclasses.

@@ -216,6 +216,24 @@ class FactoryPins:
         # authoring definitions never carry (or leak) the spec.
         self.select_grouping = select_grouping
         self.environment = environment
+        self._adopt_join_scope(
+            JoinScope.matching(join_scope, environment, scoped_joins, pseudonym_map)
+        )
+        self._init_build_caches(
+            local_concepts,
+            grain_build_cache,
+            canonical_build_cache,
+            datasource_build_cache,
+            multi_select_build_cache,
+        )
+        self.build_grain = self.build(self.grain) if self.grain else None
+        # Addresses currently mid-build, in dependency order. Used to expand a
+        # self-referential metric out of an abstract aggregate's resolution
+        # grain (see `_abstract_resolution_grain`).
+        self._building: list[str] = []
+        self._stored_averages: set[tuple[str, ...]] | None = None
+
+    def _adopt_join_scope(self, join_scope: JoinScope) -> None:
         # Build-scoped joins (query JOIN clauses plus environment MERGE
         # statements — the same relation declared at different scopes, resolved
         # identically) relate two key concepts. TWO mechanisms do this, split by
@@ -248,9 +266,6 @@ class FactoryPins:
         # Read-only facade over the shared scope: the registries below are the
         # scope's, aliased here because every build path already spells them
         # `self.<name>`.
-        join_scope = JoinScope.matching(
-            join_scope, environment, scoped_joins, pseudonym_map
-        )
         self.join_scope = join_scope
         self.scoped_joins = join_scope.scoped_joins
         self.domain_graph = join_scope.domain_graph
@@ -265,6 +280,15 @@ class FactoryPins:
         self.scoped_outer_identity_sources = join_scope.scoped_outer_identity_sources
         self.pseudonym_map = join_scope.pseudonym_map
         self._source_identity_addresses: set[str] = set()
+
+    def _init_build_caches(
+        self,
+        local_concepts: dict[str, BuildConcept] | None,
+        grain_build_cache: dict[int, tuple[WhereClause, BuildWhereClause]] | None,
+        canonical_build_cache: dict[tuple[str, frozenset], BuildConcept] | None,
+        datasource_build_cache: dict[str, BuildDatasource] | None,
+        multi_select_build_cache: MultiSelectBuildCache | None,
+    ) -> None:
         self.local_concepts: dict[str, BuildConcept] = (
             {} if local_concepts is None else local_concepts
         )
@@ -314,12 +338,6 @@ class FactoryPins:
         # One scope factory per rowset whose columns this factory builds; the
         # entry holds the rowset alive, so its id cannot be reused.
         self._rowset_factories: dict[int, tuple[RowsetLineage, Factory]] = {}
-        self.build_grain = self.build(self.grain) if self.grain else None
-        # Addresses currently mid-build, in dependency order. Used to expand a
-        # self-referential metric out of an abstract aggregate's resolution
-        # grain (see `_abstract_resolution_grain`).
-        self._building: list[str] = []
-        self._stored_averages: set[tuple[str, ...]] | None = None
 
     def _stored_average_of_parts(self, base: Concept) -> Concept:
         """An `avg` some datasource stores the `sum` and `count` of, as their

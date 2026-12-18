@@ -5,7 +5,7 @@ from typing import cast
 
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.graph import DiGraph
-from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.rollups import ROLLUP_REAGGREGATES
@@ -344,111 +344,21 @@ def prune_sources_for_aggregates(
     # Compare grains by canonical address so canonically-equivalent components
     # (e.g. `x_date.year` and `year_via_func` sharing the same lineage hash)
     # don't disqualify a precomputed datasource that binds the named form.
-    addr_to_canonical = {
+    canonical = {
         bc.address: bc.canonical_address for bc in [*g.concepts.values(), *all_concepts]
     }
-
-    def grain_key(grain) -> frozenset[str]:
-        if grain.abstract:
-            return frozenset()
-        return frozenset(addr_to_canonical.get(c, c) for c in grain.components)
-
-    required_keys = {grain_key(rg) for rg in required_grains}
+    required_keys = {_grain_key(rg, canonical) for rg in required_grains}
     if len(required_keys) > 1:
         logger.debug("Multiple required grains found, cannot prune datasources.")
         return
     target = next(iter(required_keys))
-
-    exact_matches = [
-        node
-        for node, ds in g.datasources.items()
-        if isinstance(ds, BuildDatasource)
-        and grain_key(ds.grain) == target
-        and all(_datasource_materializes_aggregate(ds, c) for c in aggregate_concepts)
-    ]
-    if exact_matches:
-        keep = set(exact_matches)
-    else:
-        keep = set()
-        rollable = [
-            c
-            for c in aggregate_concepts
-            if (signature := _aggregate_signature(c))
-            and signature[0] in ROLLUP_REAGGREGATES
-        ]
-        if len(rollable) == len(aggregate_concepts):
-            # A target component is "reachable" from a datasource's grain
-            # either directly (it IS a grain component) or via property-of-key
-            # (it's a Property concept whose key is in the grain). The latter
-            # lets an aggregate at customer_id grain serve a region-grain
-            # query — `region` is a property of `customer_id`, and the merge
-            # will join to a `customers` dim and roll counts up to region.
-            canonical_to_concept = {
-                bc.canonical_address: bc for bc in g.concepts.values()
-            }
-
-            def _target_reachable(ds_grain: frozenset[str]) -> bool:
-                for tc in target:
-                    if tc in ds_grain:
-                        continue
-                    concept = canonical_to_concept.get(tc)
-                    if concept is None or concept.purpose != Purpose.PROPERTY:
-                        return False
-                    if not concept.keys:
-                        return False
-                    canonical_keys = {addr_to_canonical.get(k, k) for k in concept.keys}
-                    if not canonical_keys.issubset(ds_grain):
-                        return False
-                return True
-
-            for node, ds in g.datasources.items():
-                if not isinstance(ds, BuildDatasource):
-                    continue
-                ds_grain = grain_key(ds.grain)
-                if ds_grain == target:
-                    continue
-                if not _target_reachable(ds_grain):
-                    continue
-                # The DS must bind a column the renderer can actually emit for
-                # this aggregate: its exact address, or — for an agent-authored
-                # alias that shares no address with anything — a rollable
-                # column of the same lineage signature, which
-                # `BuildDatasource.rollup_column_for` resolves and the grouping
-                # CTE re-aggregates.
-                ds_output_addresses = {c.address for c in ds.output_concepts}
-                if all(
-                    (
-                        c.address in ds_output_addresses
-                        or ds.rollup_column_for(c) is not None
-                    )
-                    and _datasource_materializes_aggregate(ds, c)
-                    for c in rollable
-                ):
-                    keep.add(node)
-
+    keep = _aggregate_sources(g, aggregate_concepts, target, canonical)
     keep.update(
         node
         for node, ds in g.datasources.items()
         if isinstance(ds, BuildDatasource) and not _datasource_has_aggregate_output(ds)
     )
-    # A stacked family the rollup search offered stays when every arm stores a
-    # column each aggregate re-aggregates from; which rollups hold was decided
-    # by `source_rollup_concepts` when the edges were drawn.
-    keep.update(
-        node
-        for node, ds in g.datasources.items()
-        if isinstance(ds, BuildUnionDatasource)
-        and all(
-            (
-                c.address in {o.address for o in arm.output_concepts}
-                or arm.rollup_column_for(c) is not None
-            )
-            and _datasource_materializes_aggregate(arm, c)
-            for arm in ds.children
-            for c in aggregate_concepts
-        )
-    )
-
+    keep.update(_stacked_families(g, aggregate_concepts))
     # Partial concepts on kept aggregate datasources that fall on the target
     # grain — candidates for an upgrade from a non-matching-grain dimension
     # source. (Computed before pruning `keep` so the re-inject below can see
@@ -469,65 +379,186 @@ def prune_sources_for_aggregates(
             to_remove.append(node)
     for node in to_remove:
         g.remove_node(node)
-    # Re-inject upgrade-eligible datasources that condition-pruning removed:
-    # a non-partial source for a partial join key in a kept aggregate is still
-    # useful even if it can't apply the WHERE itself (the aggregate applies it).
-    # Only consider datasources whose grain *is* the partial concept being
-    # upgraded — i.e. dimension tables that enumerate that key. A datasource
-    # that merely references the key as a foreign column (e.g. an `orders` table
-    # with `customer_id`) isn't a full enumerating source.
     if orig_g is not None and partials_to_upgrade:
-        for node, ds in orig_g.datasources.items():
-            if node in g.datasources or isinstance(ds, BuildUnionDatasource):
-                continue
-            ds_partial = {c.canonical_address for c in ds.partial_concepts}
-            ds_grain_components = grain_key(ds.grain) or frozenset()
-            # Only re-inject single-grain dimension tables whose grain key
-            # *enumerates* the partial concept being upgraded — either
-            # directly (the grain key IS the partial concept) or as a 1:1
-            # PROPERTY of the grain key. Foreign-key references (e.g. an
-            # `orders` table that mentions `customer_id` at order_id grain)
-            # are not full enumerators and must not be re-injected.
-            if len(ds_grain_components) != 1:
-                continue
-            sole_key = next(iter(ds_grain_components))
-            relevant = False
-            for upgrade_addr in partials_to_upgrade:
-                if upgrade_addr in ds_partial:
-                    continue
-                if upgrade_addr == sole_key:
-                    relevant = True
-                    break
-                concept = orig_g.concepts.get(address_node(upgrade_addr)) or next(
-                    (
-                        c
-                        for c in ds.output_concepts
-                        if c.canonical_address == upgrade_addr
-                    ),
-                    None,
-                )
-                if (
-                    concept is not None
-                    and concept.purpose == Purpose.PROPERTY
-                    and concept.keys
-                    and {k for k in concept.keys} == {sole_key}
-                ):
-                    relevant = True
-                    break
-            if not relevant:
-                continue
-            g.add_node(node)
-            g.datasources[node] = ds
-            for edge in orig_g.edges:
-                if edge[0] != node and edge[1] != node:
-                    continue
-                other = edge[1] if edge[0] == node else edge[0]
-                if other not in g:
-                    g.add_node(other)
-                    if other in orig_g.concepts:
-                        g.concepts[other] = orig_g.concepts[other]
-                g.add_edge(*edge)
-    return
+        _reinject_upgrades(g, orig_g, partials_to_upgrade, canonical)
+
+
+def _grain_key(grain: BuildGrain, canonical: dict[str, str]) -> frozenset[str]:
+    if grain.abstract:
+        return frozenset()
+    return frozenset(canonical.get(c, c) for c in grain.components)
+
+
+def _aggregate_sources(
+    g: "ReferenceGraph",
+    aggregate_concepts: list[BuildConcept],
+    target: frozenset[str],
+    canonical: dict[str, str],
+) -> set[str]:
+    """The datasources at the target grain storing every aggregate, else the
+    finer ones every aggregate rolls up from."""
+    exact_matches = [
+        node
+        for node, ds in g.datasources.items()
+        if isinstance(ds, BuildDatasource)
+        and _grain_key(ds.grain, canonical) == target
+        and all(_datasource_materializes_aggregate(ds, c) for c in aggregate_concepts)
+    ]
+    if exact_matches:
+        return set(exact_matches)
+    keep: set[str] = set()
+    rollable = [
+        c
+        for c in aggregate_concepts
+        if (signature := _aggregate_signature(c))
+        and signature[0] in ROLLUP_REAGGREGATES
+    ]
+    if len(rollable) != len(aggregate_concepts):
+        return keep
+    canonical_to_concept = {bc.canonical_address: bc for bc in g.concepts.values()}
+    for node, ds in g.datasources.items():
+        if not isinstance(ds, BuildDatasource):
+            continue
+        ds_grain = _grain_key(ds.grain, canonical)
+        if ds_grain == target:
+            continue
+        if not _target_reachable(target, ds_grain, canonical_to_concept, canonical):
+            continue
+        # The DS must bind a column the renderer can actually emit for
+        # this aggregate: its exact address, or — for an agent-authored
+        # alias that shares no address with anything — a rollable
+        # column of the same lineage signature, which
+        # `BuildDatasource.rollup_column_for` resolves and the grouping
+        # CTE re-aggregates.
+        ds_output_addresses = {c.address for c in ds.output_concepts}
+        if all(
+            (c.address in ds_output_addresses or ds.rollup_column_for(c) is not None)
+            and _datasource_materializes_aggregate(ds, c)
+            for c in rollable
+        ):
+            keep.add(node)
+    return keep
+
+
+def _target_reachable(
+    target: frozenset[str],
+    ds_grain: frozenset[str],
+    canonical_to_concept: dict[str, BuildConcept],
+    canonical: dict[str, str],
+) -> bool:
+    """A target component is "reachable" from a datasource's grain either
+    directly (it IS a grain component) or via property-of-key (it's a Property
+    concept whose key is in the grain). The latter lets an aggregate at
+    customer_id grain serve a region-grain query — `region` is a property of
+    `customer_id`, and the merge will join to a `customers` dim and roll counts
+    up to region."""
+    for tc in target:
+        if tc in ds_grain:
+            continue
+        concept = canonical_to_concept.get(tc)
+        if concept is None or concept.purpose != Purpose.PROPERTY:
+            return False
+        if not concept.keys:
+            return False
+        canonical_keys = {canonical.get(k, k) for k in concept.keys}
+        if not canonical_keys.issubset(ds_grain):
+            return False
+    return True
+
+
+def _stacked_families(
+    g: "ReferenceGraph", aggregate_concepts: list[BuildConcept]
+) -> set[str]:
+    """A stacked family the rollup search offered stays when every arm stores a
+    column each aggregate re-aggregates from; which rollups hold was decided
+    by `source_rollup_concepts` when the edges were drawn."""
+    return {
+        node
+        for node, ds in g.datasources.items()
+        if isinstance(ds, BuildUnionDatasource)
+        and all(
+            (
+                c.address in {o.address for o in arm.output_concepts}
+                or arm.rollup_column_for(c) is not None
+            )
+            and _datasource_materializes_aggregate(arm, c)
+            for arm in ds.children
+            for c in aggregate_concepts
+        )
+    }
+
+
+def _reinject_upgrades(
+    g: "ReferenceGraph",
+    orig_g: "ReferenceGraph",
+    partials_to_upgrade: set[str],
+    canonical: dict[str, str],
+) -> None:
+    """Re-inject upgrade-eligible datasources that condition-pruning removed:
+    a non-partial source for a partial join key in a kept aggregate is still
+    useful even if it can't apply the WHERE itself (the aggregate applies it).
+    Only consider datasources whose grain *is* the partial concept being
+    upgraded — i.e. dimension tables that enumerate that key. A datasource
+    that merely references the key as a foreign column (e.g. an `orders` table
+    with `customer_id`) isn't a full enumerating source."""
+    for node, ds in orig_g.datasources.items():
+        if node in g.datasources or isinstance(ds, BuildUnionDatasource):
+            continue
+        # Only re-inject single-grain dimension tables whose grain key
+        # *enumerates* the partial concept being upgraded — either
+        # directly (the grain key IS the partial concept) or as a 1:1
+        # PROPERTY of the grain key. Foreign-key references (e.g. an
+        # `orders` table that mentions `customer_id` at order_id grain)
+        # are not full enumerators and must not be re-injected.
+        ds_grain_components = _grain_key(ds.grain, canonical) or frozenset()
+        if len(ds_grain_components) != 1:
+            continue
+        sole_key = next(iter(ds_grain_components))
+        if not _enumerates(orig_g, ds, sole_key, partials_to_upgrade):
+            continue
+        _copy_datasource(g, orig_g, node, ds)
+
+
+def _enumerates(
+    orig_g: "ReferenceGraph",
+    ds: BuildDatasource,
+    sole_key: str,
+    partials_to_upgrade: set[str],
+) -> bool:
+    ds_partial = {c.canonical_address for c in ds.partial_concepts}
+    for upgrade_addr in partials_to_upgrade:
+        if upgrade_addr in ds_partial:
+            continue
+        if upgrade_addr == sole_key:
+            return True
+        concept = orig_g.concepts.get(address_node(upgrade_addr)) or next(
+            (c for c in ds.output_concepts if c.canonical_address == upgrade_addr),
+            None,
+        )
+        if (
+            concept is not None
+            and concept.purpose == Purpose.PROPERTY
+            and concept.keys
+            and {k for k in concept.keys} == {sole_key}
+        ):
+            return True
+    return False
+
+
+def _copy_datasource(
+    g: "ReferenceGraph", orig_g: "ReferenceGraph", node: str, ds: BuildDatasource
+) -> None:
+    g.add_node(node)
+    g.datasources[node] = ds
+    for edge in orig_g.edges:
+        if edge[0] != node and edge[1] != node:
+            continue
+        other = edge[1] if edge[0] == node else edge[0]
+        if other not in g:
+            g.add_node(other)
+            if other in orig_g.concepts:
+                g.concepts[other] = orig_g.concepts[other]
+        g.add_edge(*edge)
 
 
 CONCEPT_NODE_PREFIX = "c~"

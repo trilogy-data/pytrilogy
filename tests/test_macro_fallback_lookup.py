@@ -21,7 +21,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType
-from trilogy.core.having_normalization import _child_exprs
+from trilogy.core.having_normalization.aggregates import _child_exprs
 from trilogy.core.models.author import (
     BareCondition,
     CaseWhen,

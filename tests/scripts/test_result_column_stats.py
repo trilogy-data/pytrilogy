@@ -2,7 +2,7 @@ import json
 from decimal import Decimal
 
 import trilogy.scripts.display_core as _core
-from trilogy.core.scope_diagnostics import DerivedValueScope
+from trilogy.core.scope_diagnostics.scopes import DerivedValueScope
 from trilogy.scripts.display_execution import _column_stats, _emit_results_json
 from trilogy.scripts.display_models import ResultSet
 
