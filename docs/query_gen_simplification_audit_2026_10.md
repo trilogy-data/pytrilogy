@@ -10540,6 +10540,11 @@ election, not the padded fallback.
      - **Fuzzer:** 540/540.
      - **Definitions:** every top-level definition AST-identical in
        exactly one module for both splits (70 and 53).
+     - **Coverage:** the splits count their moved lines as new;
+       `tests/core/test_construction_units.py` and
+       `tests/parsing/test_select_finalize_undefined.py` cover the base's
+       untested ones the patch check flagged (the undefined-reference
+       reports, the null proofs' and the grain reduction's edge branches).
      - `mypy trilogy` and `black` are clean; `ruff check` finds nothing in
        the files this changes.
 
