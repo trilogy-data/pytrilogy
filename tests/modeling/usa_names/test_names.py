@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.construction.concepts import concept_is_relevant
+from trilogy.core.models.author.grain_reduction import concept_is_relevant
 
 
 def test_ranking():

@@ -12,6 +12,7 @@ from trilogy.core.models.author.conditions import (
     SubselectComparison,
 )
 from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.membership import like_or_equality
 from trilogy.core.models.core import (
     ListWrapper,
     MapWrapper,
@@ -20,7 +21,6 @@ from trilogy.core.models.core import (
     list_to_wrapper,
     tuple_to_wrapper,
 )
-from trilogy.core.construction.concepts import like_or_equality
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,
     NodeHydrator,
@@ -269,7 +269,7 @@ def comparison(
     if membership:
         from trilogy.core.exceptions import InvalidSyntaxException
         from trilogy.core.models.author.lineage import SubqueryItem
-        from trilogy.core.construction.concepts import (
+        from trilogy.core.models.author.membership import (
             resolve_subquery_membership,
             rewrite_composite_membership,
         )

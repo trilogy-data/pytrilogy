@@ -44,6 +44,10 @@ from trilogy.core.models.author.lineage import (
     RowsetItem,
     SubselectItem,
 )
+from trilogy.core.models.author.nested_windows import (
+    _gather_nested_windows,
+    _nested_window_grain_refs,
+)
 
 if TYPE_CHECKING:
     from trilogy.core.models.environment.environment import Environment
@@ -134,11 +138,6 @@ def raw_select_grain(grain: Grain, environment: Environment) -> list[str]:
     with each key computed from a window ordered by such an aggregate
     (`top_x_by_metric`'s bucket) read as that window's own keys, since the
     aggregate cannot be grouped by a value computed from it."""
-    from trilogy.core.construction.concepts import (
-        _gather_nested_windows,
-        _nested_window_grain_refs,
-    )
-
     out: list[str] = []
     for address in grain.component_order:
         concept = environment.concepts.get(address)

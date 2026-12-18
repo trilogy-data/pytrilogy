@@ -4,12 +4,12 @@ the statement grain at build, exactly like the authored aggregate."""
 import pytest
 
 from trilogy import Dialects, Environment
+from trilogy.core.construction.functions import function_to_concept
 from trilogy.core.enums import FunctionType, Purpose
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.core import DataType
 from trilogy.executor import Executor
-from trilogy.core.construction.concepts import function_to_concept
 
 _SINGLE = """
 key nation_id int;

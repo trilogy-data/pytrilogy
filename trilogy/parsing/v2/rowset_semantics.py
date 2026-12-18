@@ -30,6 +30,7 @@ from trilogy.core.models.author.concept import (
     address_with_namespace,
 )
 from trilogy.core.models.author.functions import AggregateWrapper, Function
+from trilogy.core.models.author.grain_reduction import reads_select_aggregate
 from trilogy.core.models.author.lineage import RowsetItem, RowsetLineage, SelectLineage
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
@@ -38,7 +39,6 @@ from trilogy.core.statements.author import (
     RowsetDerivationStatement,
     SelectStatement,
 )
-from trilogy.core.construction.concepts import reads_select_aggregate
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.rules_context import RuleContext

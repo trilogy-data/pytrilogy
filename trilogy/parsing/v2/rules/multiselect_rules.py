@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from trilogy.core.construction.selects import (
+    align_item_to_concept,
+    derive_item_to_concept,
+)
 from trilogy.core.enums import Modifier
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.author.concept import ConceptRef
@@ -14,10 +18,6 @@ from trilogy.core.models.author.lineage import (
     OrderBy,
 )
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
-from trilogy.core.construction.concepts import (
-    align_item_to_concept,
-    derive_item_to_concept,
-)
 from trilogy.parsing.v2.rules.concept_rules import metadata_from_meta
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

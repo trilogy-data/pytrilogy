@@ -49,6 +49,7 @@ from trilogy.core.models.author.functions import (
     NumberingWindowItem,
 )
 from trilogy.core.models.author.lineage import SelectLineage
+from trilogy.core.models.author.naming import generate_concept_name
 from trilogy.core.models.environment.environment import Environment
 
 # Suffix for WHERE-scope (population-gate) virtual concept names. Shared with
@@ -465,10 +466,7 @@ def normalize_select_where_scope(
     minted twin, converging every spelling on the inline spelling's dual scope.
     Pure and deterministic: reruns identically per rowset body / multiselect
     arm."""
-    from trilogy.core.construction.concepts import (
-        arbitrary_to_concept,
-        generate_concept_name,
-    )
+    from trilogy.core.construction.concepts import arbitrary_to_concept
 
     if base.where_clause is None:
         return base

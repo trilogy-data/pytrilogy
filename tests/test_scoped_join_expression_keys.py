@@ -15,14 +15,13 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.constants import CONFIG, ParserBackend
+from trilogy.constants import CONFIG, VIRTUAL_CONCEPT_PREFIX, ParserBackend
 from trilogy.core.enums import JoinType
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.query_node import get_query_datasources
-from trilogy.core.construction.concepts import VIRTUAL_CONCEPT_PREFIX
 from trilogy.parsing.parse_engine_v2 import parse_text
 from trilogy.parsing.v2.model import HydrationError
 

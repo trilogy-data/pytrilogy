@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from trilogy.core.construction.concepts import (
+    arbitrary_to_concept,
+    unwrap_transformation,
+)
 from trilogy.core.enums import ChartPlaceKind, ChartType, ConceptSource
 from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.statements.author import (
@@ -13,10 +17,6 @@ from trilogy.core.statements.author import (
     ConceptTransform,
     SelectItem,
     SelectStatement,
-)
-from trilogy.core.construction.concepts import (
-    arbitrary_to_concept,
-    unwrap_transformation,
 )
 from trilogy.parsing.v2.rules.concept_rules import (
     metadata_from_meta,

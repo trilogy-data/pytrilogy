@@ -3,6 +3,7 @@ from contextlib import nullcontext
 
 from trilogy import Environment, Executor
 from trilogy.authoring import DataType, Function
+from trilogy.core.construction.functions import function_to_concept
 from trilogy.core.enums import FunctionClass, FunctionType, Purpose, ValidationScope
 from trilogy.core.exceptions import (
     ModelValidationError,
@@ -12,7 +13,6 @@ from trilogy.core.models.author.functions import AggregateWrapper
 from trilogy.core.validation.common import ValidationTest
 from trilogy.core.validation.concept import validate_concept
 from trilogy.core.validation.datasource import validate_datasource
-from trilogy.core.construction.concepts import function_to_concept
 
 _SUMMABLE_AGGREGATES = {FunctionType.SUM, FunctionType.COUNT}
 

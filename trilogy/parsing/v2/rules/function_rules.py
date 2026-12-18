@@ -16,6 +16,7 @@ from trilogy.core.constants import (
     GRAIN_NULL_SENTINEL,
     GRAIN_SEPARATOR,
 )
+from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
     NUMBERING_WINDOW_TYPES,
     AggregateGroupingMode,
@@ -50,6 +51,7 @@ from trilogy.core.models.author.functions import (
     WindowItemOver,
 )
 from trilogy.core.models.author.lineage import SubselectItem
+from trilogy.core.models.author.membership import like_or_equality
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
@@ -58,7 +60,6 @@ from trilogy.core.models.core import (
     TraitDataType,
     arg_to_datatype,
 )
-from trilogy.core.construction.concepts import arbitrary_to_concept, like_or_equality
 from trilogy.parsing.v2.rules.conditional_rules import negate_two_valued
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

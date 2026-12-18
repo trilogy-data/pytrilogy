@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from trilogy.constants import MAGIC_TVF_UNION_NAME, UNION_ARM_KEY
+from trilogy.core.construction.functions import constant_to_concept
+from trilogy.core.construction.selects import union_item_to_concept
 from trilogy.core.enums import (
     AggregateGroupingMode,
     ConceptSource,
@@ -35,10 +37,6 @@ from trilogy.core.statements.author import (
     SelectStatement,
     TVFOutputItem,
     UnionSelectStatement,
-)
-from trilogy.core.construction.concepts import (
-    constant_to_concept,
-    union_item_to_concept,
 )
 from trilogy.parsing.v2.rules.concept_rules import metadata_from_meta
 from trilogy.parsing.v2.rules.function_rules import grouping_spec

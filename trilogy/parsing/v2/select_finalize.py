@@ -41,6 +41,7 @@ from dataclasses import replace as dc_replace
 from typing import Any, NamedTuple, cast
 
 from trilogy.constants import CONFIG
+from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
     AggregateGroupingMode,
     ConceptSource,
@@ -97,7 +98,6 @@ from trilogy.core.statements.author import (
     SelectStatement,
 )
 from trilogy.core.where_scope_normalization import collect_cross_row_parts
-from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.parsing.v2.rules_context import RuleContext
 from trilogy.parsing.v2.semantic_state import ConceptUpdateKind
 

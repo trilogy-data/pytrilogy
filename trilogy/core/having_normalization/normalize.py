@@ -75,6 +75,7 @@ from trilogy.core.models.author.functions import (
     NumberingWindowItem,
 )
 from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
+from trilogy.core.models.author.membership import row_tuple_function
 from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import _row_grain_arguments
@@ -319,10 +320,7 @@ class _HavingNormalization:
         WHERE*. The WHERE is not restated in the filter: a copy there reads
         its aggregates and sets off the rows the WHERE kept
         (``SelectGrain.having_restated_where_recounts``)."""
-        from trilogy.core.construction.concepts import (
-            arbitrary_to_concept,
-            row_tuple_function,
-        )
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         if not grain_keys:
             raise InvalidSyntaxException(

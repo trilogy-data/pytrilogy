@@ -8,6 +8,11 @@ from typing import Any, NamedTuple
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.construction.concepts import (
+    arbitrary_to_concept,
+    unwrap_transformation,
+)
+from trilogy.core.construction.functions import constant_to_concept
 from trilogy.core.enums import (
     ConceptSource,
     Derivation,
@@ -57,11 +62,6 @@ from trilogy.core.statements.author import (
     ConceptDerivationStatement,
     PropertiesDeclarationStatement,
     ShowStatement,
-)
-from trilogy.core.construction.concepts import (
-    arbitrary_to_concept,
-    constant_to_concept,
-    unwrap_transformation,
 )
 from trilogy.parsing.v2.concept_syntax import (
     ConceptDeclarationSyntax,

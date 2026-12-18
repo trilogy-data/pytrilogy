@@ -8,6 +8,7 @@ from pytest import mark, raises
 
 from trilogy import Dialects
 from trilogy.constants import Rendering
+from trilogy.core.construction.functions import function_to_concept
 from trilogy.core.enums import Derivation, FunctionType, Granularity, JoinType, Purpose
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.exceptions import FunctionArgumentException, InvalidSyntaxException
@@ -20,7 +21,6 @@ from trilogy.core.validation.common import easy_query
 from trilogy.dialect.mock import DEFAULT_SCALE_FACTOR
 from trilogy.executor import Executor
 from trilogy.parser import parse_text
-from trilogy.core.construction.concepts import function_to_concept
 
 
 def test_basic_query(duckdb_engine: Executor, expected_results):

@@ -1,4 +1,5 @@
 from trilogy.constants import DEFAULT_NAMESPACE, MagicConstants
+from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
     BooleanOperator,
     ComparisonOperator,
@@ -51,6 +52,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     ValidatedType,
     ValueRange,
+    arg_to_datatype,
 )
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.datasource.datasource import Datasource, DatasourceMetadata
@@ -78,7 +80,6 @@ from trilogy.core.statements.author import (
     ValidateNaturalStatement,
     ValidateStatement,
 )
-from trilogy.core.construction.concepts import arbitrary_to_concept, arg_to_datatype
 from trilogy.parsing.render import Renderer
 
 __all__ = [
