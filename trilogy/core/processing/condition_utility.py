@@ -195,30 +195,38 @@ def is_scalar_condition(
         | TupleWrapper[Any]
     ),
     materialized: set[str] | None = None,
+    seen: set[str] | None = None,
 ) -> bool:
+    seen = set() if seen is None else seen
     if isinstance(element, PARENTHETICAL_TYPES):
-        return is_scalar_condition(element.content, materialized)
+        return is_scalar_condition(element.content, materialized, seen)
     elif isinstance(element, SUBSELECT_TYPES):
         # A membership is placed by its left operand (the set is sourced
         # separately); an aggregate left (`grouping(a) in (0,1)`) must reach HAVING.
-        return is_scalar_condition(element.left, materialized)
+        return is_scalar_condition(element.left, materialized, seen)
     elif isinstance(element, COMPARISON_TYPES):
-        return is_scalar_condition(element.left, materialized) and is_scalar_condition(
-            element.right, materialized
-        )
+        return is_scalar_condition(
+            element.left, materialized, seen
+        ) and is_scalar_condition(element.right, materialized)
     elif isinstance(element, BETWEEN_TYPES):
         return (
-            is_scalar_condition(element.left, materialized)
-            and is_scalar_condition(element.low, materialized)
-            and is_scalar_condition(element.high, materialized)
+            is_scalar_condition(element.left, materialized, seen)
+            and is_scalar_condition(element.low, materialized, seen)
+            and is_scalar_condition(element.high, materialized, seen)
         )
     elif isinstance(element, FUNCTION_TYPES):
         if element.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
             return False
-        return all(is_scalar_condition(x, materialized) for x in element.arguments)
+        return all(
+            is_scalar_condition(x, materialized, seen) for x in element.arguments
+        )
     elif isinstance(element, CONCEPT_TYPES):
         if materialized and element.address in materialized:
             return True
+        # lineage is a DAG: a concept already walked was scalar
+        if element.address in seen:
+            return True
+        seen.add(element.address)
         # Recurse into the lineage so an aggregate wrapped behind a concept
         # name (directly, in an expression, or in a boolean) is seen and
         # routed to HAVING rather than inlined in WHERE.
@@ -226,66 +234,75 @@ def is_scalar_condition(
             element.lineage,
             AGGREGATE_TYPES + FUNCTION_TYPES + CONDITION_TYPES,
         ):
-            return is_scalar_condition(element.lineage, materialized)
+            return is_scalar_condition(element.lineage, materialized, seen)
         return True
     elif isinstance(element, AGGREGATE_TYPES):
-        return is_scalar_condition(element.function, materialized)
+        return is_scalar_condition(element.function, materialized, seen)
     elif isinstance(element, CONDITIONAL_TYPES):
-        return is_scalar_condition(element.left, materialized) and is_scalar_condition(
-            element.right, materialized
-        )
+        return is_scalar_condition(
+            element.left, materialized, seen
+        ) and is_scalar_condition(element.right, materialized)
     elif isinstance(element, (BuildCaseWhen,)):
         return is_scalar_condition(
             element.comparison, materialized
-        ) and is_scalar_condition(element.expr, materialized)
+        ) and is_scalar_condition(element.expr, materialized, seen)
     elif isinstance(element, (BuildCaseElse,)):
-        return is_scalar_condition(element.expr, materialized)
+        return is_scalar_condition(element.expr, materialized, seen)
     elif isinstance(element, MagicConstants):
         return True
     return True
 
 
 def gather_windows(
-    element: Any, materialized: set[str] | None = None
+    element: Any,
+    materialized: set[str] | None = None,
+    seen: set[str] | None = None,
 ) -> list[BuildWindowItem]:
     """Every window function that ``element`` must emit: it appears in the tree
     and is not already a materialized column. A materialized window concept is
     a plain column reference; an inline one must lower to QUALIFY since SQL
     forbids windows in WHERE/HAVING. Windows nested inside arithmetic/case
-    wrappers are reached too."""
+    wrappers are reached too. A concept is expanded once: lineage is a DAG,
+    and walking it per path is exponential in its depth."""
+    seen = set() if seen is None else seen
     if isinstance(element, WINDOW_TYPES):
         return [element]
     elif isinstance(element, PARENTHETICAL_TYPES):
-        return gather_windows(element.content, materialized)
+        return gather_windows(element.content, materialized, seen)
     elif isinstance(element, COMPARISON_TYPES):
-        return gather_windows(element.left, materialized) + gather_windows(
+        return gather_windows(element.left, materialized, seen) + gather_windows(
             element.right, materialized
         )
     elif isinstance(element, BETWEEN_TYPES):
         return (
-            gather_windows(element.left, materialized)
-            + gather_windows(element.low, materialized)
-            + gather_windows(element.high, materialized)
+            gather_windows(element.left, materialized, seen)
+            + gather_windows(element.low, materialized, seen)
+            + gather_windows(element.high, materialized, seen)
         )
     elif isinstance(element, CONDITIONAL_TYPES):
-        return gather_windows(element.left, materialized) + gather_windows(
+        return gather_windows(element.left, materialized, seen) + gather_windows(
             element.right, materialized
         )
     elif isinstance(element, FUNCTION_TYPES):
-        return [w for x in element.arguments for w in gather_windows(x, materialized)]
+        return [
+            w for x in element.arguments for w in gather_windows(x, materialized, seen)
+        ]
     elif isinstance(element, AGGREGATE_TYPES):
-        return gather_windows(element.function, materialized)
+        return gather_windows(element.function, materialized, seen)
     elif isinstance(element, (BuildCaseWhen,)):
-        return gather_windows(element.comparison, materialized) + gather_windows(
+        return gather_windows(element.comparison, materialized, seen) + gather_windows(
             element.expr, materialized
         )
     elif isinstance(element, (BuildCaseElse,)):
-        return gather_windows(element.expr, materialized)
+        return gather_windows(element.expr, materialized, seen)
     elif isinstance(element, CONCEPT_TYPES):
         if materialized and element.address in materialized:
             return []
+        if element.address in seen:
+            return []
+        seen.add(element.address)
         if element.lineage is not None:
-            return gather_windows(element.lineage, materialized)
+            return gather_windows(element.lineage, materialized, seen)
         return []
     return []
 

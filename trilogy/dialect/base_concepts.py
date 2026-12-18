@@ -1,6 +1,8 @@
 """Rendering a concept in a CTE: read from a source, or computed from its
 lineage (`ConceptRenderer`)."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from trilogy.constants import logger
@@ -306,12 +308,47 @@ class ConceptRenderer(ExpressionRenderer):
         alias = cte.source_key_for(source) if isinstance(cte, CTE) else source
         return f"{self.QUOTE_CHARACTER}{alias}{self.QUOTE_CHARACTER}.{safe_quote(rendered, self.QUOTE_CHARACTER)}"
 
+    @contextmanager
+    def one_render_per_concept(self) -> Iterator[None]:
+        """Render each concept once per CTE inside the block. A derivation
+        shared by several columns is inlined in each, and re-rendering it per
+        use is exponential in the depth of the lineage. Sound while the CTEs
+        rendered do not change, as under one `render_cte`."""
+        prior = self._concept_renders
+        self._concept_renders = {}
+        try:
+            yield
+        finally:
+            self._concept_renders = prior
+
     def render_concept_sql(
         self,
         c: BuildConcept,
         cte: CTE | UnionCTE,
         alias: bool = True,
         raise_invalid: bool = False,
+    ) -> str:
+        renders = self._concept_renders
+        if renders is None or self._existence_ref_overrides:
+            return self._render_concept_candidates(c, cte, alias, raise_invalid)
+        # by identity: two concepts of one address may differ in lineage
+        key = (id(c), id(cte), alias, raise_invalid, self._zero_tested_counts)
+        hit = renders.get(key)
+        if hit is None:
+            hit = (
+                c,
+                cte,
+                self._render_concept_candidates(c, cte, alias, raise_invalid),
+            )
+            renders[key] = hit
+        return hit[2]
+
+    def _render_concept_candidates(
+        self,
+        c: BuildConcept,
+        cte: CTE | UnionCTE,
+        alias: bool,
+        raise_invalid: bool,
     ) -> str:
         result = None
         if not isinstance(c, BuildConcept):

@@ -2566,12 +2566,13 @@ def _case_parts(expr: CaseWhen | CaseSimpleWhen | CaseElse) -> list[Any]:
 
 
 def reads_bare_aggregate(
-    expr: Any, environment: Environment, _seen: frozenset[str] = frozenset()
+    expr: Any, environment: Environment, _seen: set[str] | None = None
 ) -> bool:
     """Whether `expr` reads an aggregate with no `by`, which is evaluated at the
     select grain wherever it appears (`SelectGrain.bare_is_select_grain`). One
     `by` fixed keys, a `group ... by`, and a rowset's output (aggregated in the
-    rowset's own select) are not."""
+    rowset's own select) are not. A concept is walked once: lineage is a DAG."""
+    _seen = set() if _seen is None else _seen
     if isinstance(expr, AggregateWrapper):
         return not expr.by and expr.grouping == AggregateGroupingMode.STANDARD
     if isinstance(expr, Function):
@@ -2589,9 +2590,8 @@ def reads_bare_aggregate(
             or isinstance(concept.lineage, (WindowItem, RowsetItem))
         ):
             return False
-        return reads_bare_aggregate(
-            concept.lineage, environment, _seen | {expr.address}
-        )
+        _seen.add(expr.address)
+        return reads_bare_aggregate(concept.lineage, environment, _seen)
     if isinstance(expr, FunctionCallWrapper):
         return reads_bare_aggregate(expr.content, environment, _seen)
     if isinstance(expr, Parenthetical):

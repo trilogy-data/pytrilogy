@@ -286,21 +286,24 @@ def _merged_past_outputs(
     )
 
 
-def _reads_aggregate(concept: BuildConcept, seen: frozenset[str] = frozenset()) -> bool:
+def _reads_aggregate(concept: BuildConcept, seen: set[str] | None = None) -> bool:
     """A window ordered by an aggregate that inherits the select's grain gives
     the select its keys, not itself (`_grain_contribution`), so its rows
     already sit at the select's grain. A rowset column is a column of its
     rows, whatever its body computed."""
     if concept.derivation == Derivation.ROWSET:
         return False
+    # shared down the walk: lineage is a DAG, and an arg already read held none
+    seen = set() if seen is None else seen
     for arg in concept.concept_arguments:
         if arg.address in seen:
             continue
+        seen.add(arg.address)
         if isinstance(arg.lineage, BuildAggregateWrapper):
             if arg.lineage.grain_inherited:
                 return True
             continue
-        if arg.is_aggregate or _reads_aggregate(arg, seen | {arg.address}):
+        if arg.is_aggregate or _reads_aggregate(arg, seen):
             return True
     return False
 

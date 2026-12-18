@@ -92,8 +92,10 @@ def _predicate_safe_past_windows(candidate, cte: CTE | UnionCTE) -> bool:
     """
     materialized = _parent_materialized_addrs(cte)
     window_lineages: list[BuildWindowItem] = []
+    # one walk for the CTE: columns share most of their lineage
+    seen: set[str] = set()
     for col in cte.output_columns:
-        window_lineages.extend(gather_windows(col.lineage, materialized))
+        window_lineages.extend(gather_windows(col.lineage, materialized, seen))
     if not window_lineages:
         return True
     if not isinstance(candidate, BuildConceptArgs):
