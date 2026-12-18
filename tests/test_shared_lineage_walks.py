@@ -185,3 +185,19 @@ def test_expression_shapes_are_walked_once(bottom: str, sensitive: bool):
         assert null_sensitive(top) is sensitive
         assert is_scalar_condition(top)
         assert gather_windows(top) == []
+
+
+def test_a_windowless_lineage_is_not_walked_twice():
+    top = built().concepts[f"local.x{DEPTH}"]
+    assert not top.reads_window
+    with call_budget(50):
+        assert gather_windows(top) == []
+        assert gather_windows(top.lineage, {"local.unrelated"}) == []
+
+
+def test_a_window_under_a_materialized_column_is_not_gathered():
+    env = built("rank id over g order by v desc")
+    top = env.concepts[f"local.x{DEPTH}"]
+    assert top.reads_window
+    assert gather_windows(top, {"local.x0"}) == []
+    assert len(gather_windows(top, {"local.unrelated"})) == 1

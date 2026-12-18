@@ -292,7 +292,7 @@ def gather_windows(
     elif isinstance(element, CONCEPT_TYPES):
         if materialized and element.address in materialized:
             return []
-        if element.address in seen:
+        if element.address in seen or not element.reads_window:
             return []
         seen.add(element.address)
         if element.lineage is not None:

@@ -25,13 +25,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity, Purpose
 
 from .edges import EdgeMap, lineage_predecessors
 from .functional_dependency import (
-    concept_attr_fd_closure,
+    AttrClosures,
     concept_attr_fd_determines,
 )
 from .models import ConceptAttrs, GroupBucket
@@ -42,9 +43,18 @@ from .models import ConceptAttrs, GroupBucket
 NativeGrainFn = Callable[
     [GroupBucket, nx.DiGraph, EdgeMap, dict[str, ConceptAttrs]], frozenset[str]
 ]
-CanPreserveFn = Callable[
-    [nx.DiGraph, EdgeMap, dict[str, ConceptAttrs], frozenset[str], str], bool
-]
+
+
+class CanPreserveFn(Protocol):
+    def __call__(
+        self,
+        concept_graph: nx.DiGraph,
+        concept_edges: EdgeMap,
+        concept_attrs: dict[str, ConceptAttrs],
+        native_grain: frozenset[str],
+        address: str,
+        closures: AttrClosures | None = None,
+    ) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -164,6 +174,7 @@ def can_preserve_grain_subset(
     concept_attrs: dict[str, ConceptAttrs],
     native_grain: frozenset[str],
     address: str,
+    closures: AttrClosures | None = None,
 ) -> bool:
     """A column rides through iff it is functionally determined by
     ``native_grain``: the address is itself a grain key, OR its declared
@@ -174,6 +185,8 @@ def can_preserve_grain_subset(
     closure walk), so it is coarser than necessary, but safe: a blocked
     column just doesn't ride this group's CTE, and if it is reachable
     through a different parent path it still lands where it is needed."""
+    if closures is not None:
+        return closures.determines(native_grain, address)
     return concept_attr_fd_determines(concept_attrs, native_grain, address)
 
 
@@ -212,6 +225,7 @@ def can_preserve_grouping(
     concept_attrs: dict[str, ConceptAttrs],
     native_grain: frozenset[str],
     address: str,
+    closures: AttrClosures | None = None,
 ) -> bool:
     """Preservation for a GROUP-BY / PARTITION-BY derivation.
 
@@ -229,8 +243,8 @@ def can_preserve_grouping(
     # Nothing is proven through an empty-grain FILTER virtual's keys; the
     # closure itself enforces that (`ConceptAttrs.keys_are_conditional_fd`), so
     # such a virtual reaches the lineage-parents rule below instead.
-    closure = concept_attr_fd_closure(
-        concept_attrs, native_grain, include_empty_grain=False
+    closure = (closures or AttrClosures(concept_attrs)).closure(
+        native_grain, include_empty_grain=False
     )
     if address in closure:
         return True
