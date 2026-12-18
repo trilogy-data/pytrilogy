@@ -44,6 +44,7 @@ from trilogy.core.optimizations.full_join_lowering import lower_full_joins
 from trilogy.core.optimizations.identity_group import DropIdentityGroup
 from trilogy.core.optimizations.preserved_join_keys import PrunePreservedJoinKeys
 from trilogy.core.optimizations.reuse_parent_lookup import ReuseParentLookup
+from trilogy.core.optimizations.volatile_draws import isolate_volatile_draws
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
@@ -634,6 +635,7 @@ def optimize_ctes(
 
     input, root_cte = state.input, state.root_cte
     before = plan_trace.cte_snapshot([*input, root_cte])
+    input = isolate_volatile_draws(input, root_cte)
     if not supports_full_join:
         # The rewrite adds CTEs and repoints FROM bases, so every join-type
         # and placement decision must already be final.

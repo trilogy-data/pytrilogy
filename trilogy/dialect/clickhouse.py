@@ -20,8 +20,9 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.author.functions import get_basic_type
 from trilogy.core.models.core import DataType, MapWrapper, NumericType, base_type
-from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
+from trilogy.core.optimizations.volatile_draws import draws_volatile
 from trilogy.core.statements.execute import ColumnInfo, CreateTableInfo
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES
@@ -637,12 +638,24 @@ class ClickhouseDialect(BaseDialect):
             return f"not {matched}"
         return matched
 
+    def generate_ctes(self, query: "ProcessedQuery") -> list[CompiledCTE]:
+        # A CTE runs again at each reference, so one drawing a value read by
+        # two consumers would draw it twice.
+        compiled = super().generate_ctes(query)
+        for cte, out in zip(query.ctes[:-1], compiled[:-1]):
+            out.materialized = draws_volatile(cte)
+        return compiled
+
     def render_settings(self, query: "ProcessedQuery") -> str:
         """An outer join pads with each type's default (0, '') unless
-        join_use_nulls is set; the padded side is NULL everywhere else."""
+        join_use_nulls is set; the padded side is NULL everywhere else. A
+        MATERIALIZED CTE is inlined unless enable_materialized_cte is set."""
+        settings = []
         if pads_outer_rows(query.ctes):
-            return "\nSETTINGS join_use_nulls = 1"
-        return ""
+            settings.append("join_use_nulls = 1")
+        if any(draws_volatile(cte) for cte in query.ctes[:-1]):
+            settings.append("enable_materialized_cte = 1")
+        return f"\nSETTINGS {', '.join(settings)}" if settings else ""
 
     def normalize_db_type(self, db_type: str) -> DataType:
         # DateTime64(3, 'UTC'): a zone argument is what makes the column an instant
