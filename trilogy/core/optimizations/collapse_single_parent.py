@@ -2,6 +2,7 @@ from collections.abc import Collection
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from trilogy.constants import CONFIG
 from trilogy.core.enums import (
     Derivation,
     SourceType,
@@ -16,6 +17,7 @@ from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
+from trilogy.core.optimizations.fold_size import fold_growth
 from trilogy.core.optimizations.utils import (
     ROW_RESHAPING_SOURCE_TYPES,
     SENSITIVE_DERIVATIONS,
@@ -530,6 +532,8 @@ class CollapseSingleParent(OptimizationRule):
             cte, parent, parent_outputs
         ):
             return False, None
+        if self._fold_bloats(cte, parent):
+            return False, None
 
         self.log(
             f"Collapsing {merge_mode.value} CTE {cte.name} into parent {parent.name} ({parent.source.source_type})."
@@ -544,6 +548,19 @@ class CollapseSingleParent(OptimizationRule):
         repoint_consumers(cte, parent, inverse_map)
 
         return True, {cte.name: parent.name}
+
+    def _fold_bloats(self, cte: CTE, parent: CTE) -> bool:
+        # An engine plans SQL in time proportional to its size and gains
+        # nothing per row from the fold, so a fold that repeats a computed
+        # column's expression at every read stays a CTE.
+        growth = fold_growth(cte, parent)
+        if growth <= CONFIG.optimizations.fold_growth_budget:
+            return False
+        self.log(
+            f"Folding {cte.name} into {parent.name} repeats {growth} "
+            "characters of computed columns, skipping"
+        )
+        return True
 
     def _child_merge_mode(self, cte: CTE) -> MergeMode | None:
         """The child's merge mode, or None when the child alone rules out a fold."""
