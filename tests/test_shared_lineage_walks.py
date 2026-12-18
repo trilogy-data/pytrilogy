@@ -167,3 +167,21 @@ def test_generation_renders_a_shared_concept_once(query: str, monkeypatch):
     assert sql
     # each CTE that computes the chain renders each level a handful of times
     assert len(renders) < 100 * depth
+
+
+@pytest.mark.parametrize(
+    "bottom,sensitive",
+    [
+        ("(v + 1)", False),
+        ("case when v > 1 and g > 2 then v end", False),
+        ("case when (v between 1 and 2) then 1 else 0 end", True),
+        ("case g when 1 then v end", False),
+        ("case when v is null then 1 end", True),
+    ],
+)
+def test_expression_shapes_are_walked_once(bottom: str, sensitive: bool):
+    top = built(bottom).concepts[f"local.x{DEPTH}"]
+    with call_budget():
+        assert null_sensitive(top) is sensitive
+        assert is_scalar_condition(top)
+        assert gather_windows(top) == []
