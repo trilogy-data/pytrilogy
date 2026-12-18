@@ -88,7 +88,7 @@ rejected. Validators also parse on `struct_component` fields and
 
 ## Optimizer integration
 
-`reduce_expression` (condition_utility.py) treats declared ranges as the
+`reduce_expression` (`models/build/condition_domains.py`) treats declared ranges as the
 coverage domain — same trust model as its existing `EnumType` branch (data
 conformance is checked by datasource validation): `score >= 0` fully covers
 `int[0..100]`, so CASE-exhaustiveness and datasource-injection completeness

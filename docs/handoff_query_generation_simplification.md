@@ -231,7 +231,7 @@ Seams 104 to 106 gave the condition questions one owner each in
 `holds_on_absent_group`, `args_holding_on_absent` and `non_null_proofs`.
 They also moved what the physical layer read out of the planner below it:
 the environment's functional dependencies
-(`trilogy/core/processing/functional_dependency.py`), the authored key
+(`trilogy/core/models/build/functional_dependency.py` since seam 219), the authored key
 groups (`join_key_groups`) and `BuildEnvironment.rowset_row_identity`.
 Join resolution and the merge node no longer import the planner, and the
 planner's in-function imports fall from 36 to 11. Exact twins an AST scan
@@ -290,6 +290,20 @@ tested with `isinstance` (`ConceptArgs.unwrapped`, `pinned_grain`,
 `author/select_grain`, derivation and granularity are `models/derivation`,
 and `models/author.py` is the `author/` package.
 
+Seams 213 to 220 took the tail of the model tier. `models/environment.py`,
+`models/datasource.py` and `core/functions.py` are packages cut by domain,
+with `Environment` a chain of layers over its fields (`EnvironmentFields`,
+then `definitions`, `bindings`, `builds`, `importing`). The condition
+libraries and the functional dependencies read only the built model and are
+in `models/build/` (`condition_atoms`, `condition_implication`,
+`condition_domains`, `condition_utility`, `condition_null_proofs`,
+`functional_dependency`); the one reader of a CTE among them is
+`processing/opaque_bindings.py`. No module under `trilogy/core/models`
+imports the planner, which `tests/core/test_model_layering.py` holds. The
+next lead is `parsing/common.py`: 2,302 lines of author-model construction
+the author concept, the select grain and the `Factory` each import inside a
+function (audit, seam 220).
+
 Pipeline stages as used below:
 
 - LOGICAL: v4 discovery (`concept_strategies_v4.search_concepts`,
@@ -299,7 +313,11 @@ Pipeline stages as used below:
   turns them into CTEs (`models/execute/`: `CTE` in `cte`, over its layers
   `cte_sources`, `cte_reads` and `cte_grouping`, above `datasource`'s
   `QueryDatasource` and `joins`' `Join`; its leaves beside them).
-- MODELS: the author model (`models/author/`: `concept`, `functions`,
+- MODELS: the environment (`models/environment/`: `Environment` in
+  `environment`, over its layers from `fields` up to `importing`, with the
+  concept dictionary in `concepts` and import records in `imports`), its
+  datasources (`models/datasource/`) and the function registry
+  (`core/functions/`: `registry`, `output_types`, `factory`); the author model (`models/author/`: `concept`, `functions`,
   `conditions`, `lineage`, the `expressions` unions and `custom`, with
   `select_grain` resolving a concept's grain in a select), and
   `models/derivation` above it and the built model, which answers what a
@@ -310,7 +328,10 @@ Pipeline stages as used below:
   `BuildGrain`, what every lineage answers), `conditions`, `rollups`,
   `functions` (the expressions and their items), `lineage` and `naming`;
   `domain_graph` (over `domain_graph_keys` and
-  `domain_graph_proofs`) holds the value-set relations. Before the build,
+  `domain_graph_proofs`) holds the value-set relations. What a built
+  condition says (`condition_atoms` up to `condition_null_proofs`) and what
+  the built environment's bindings determine (`functional_dependency`) are
+  beside the classes, below `models/execute/` and the planner. Before the build,
   `having_normalization/` (`normalize` over `aggregates`, `substitution`
   and `promotion`) rewrites a select's HAVING, and after planning
   `scope_diagnostics/` (`extract` over `scopes` and `render`, with

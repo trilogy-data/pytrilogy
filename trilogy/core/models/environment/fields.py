@@ -95,3 +95,8 @@ class EnvironmentFields:
     # base graph, extended per accepted merge instead of rebuilt per check.
     _merge_lint_graph: tuple[int, DomainGraph] | None = None
     _origin: DuplicateOrigin | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # the generated `__init__` calls this only if the dataclass defines
+        # it; `EnvironmentDefinitions` overrides it
+        pass
