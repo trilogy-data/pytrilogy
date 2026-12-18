@@ -87,4 +87,7 @@ class WindowNode(StrategyNode):
             preexisting_conditions=self.preexisting_conditions,
             nullable_concepts=list(self.nullable_concepts),
         )
+        # added after construction: a copy reading a set's feeder as a row
+        # parent would take the set's grain as its own
+        node.existence_concepts = list(self.existence_concepts)
         return self.with_marks(node)
