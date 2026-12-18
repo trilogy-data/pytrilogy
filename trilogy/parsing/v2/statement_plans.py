@@ -405,7 +405,7 @@ class FunctionDefinitionPlan(StatementPlanBase):
         # Register into env.functions during BIND so later concept plans
         # (hydrated inside _sort_and_create_concepts) can resolve @name refs.
         # The pending overlay exposes scoped placeholders staged by
-        # ConceptLookup to v1 helpers (FunctionFactory / parsing.common)
+        # ConceptLookup to v1 helpers (FunctionFactory / core.construction)
         # that read environment.concepts directly during the same hydration.
         with (
             hydrator.symbol_table.function_scope(self.parameter_names),
