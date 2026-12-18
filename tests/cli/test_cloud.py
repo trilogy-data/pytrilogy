@@ -5852,16 +5852,38 @@ entrypoint = "tile.preql"
 operation = "refresh"
 schedule = "0 0 1 * * *"
 memory_mb = 2048
-for_each = "tiles.csv"
+for_each = "tile_jobs.preql"
 """
 
-    def _project(self, root: Path, toml: str, rows: str | None = None) -> Path:
+    #: The rows, bound to a CSV: the script's last select is what `for_each`
+    #: reads, so the same entry could read a warehouse table instead.
+    ROWS = """
+key x int;
+key y int;
+property <x, y>.inputs string;
+property <x, y>.memory_mb int;
+
+datasource tiles (x: x, y: y, inputs: ?inputs, memory_mb: ?memory_mb)
+grain (x, y)
+file `./tiles.csv`;
+
+select x, y, inputs, memory_mb order by x asc, y asc;
+"""
+
+    def _project(
+        self, root: Path, toml: str, rows: str | None = None, script: str | None = None
+    ) -> Path:
         directory = root / "data"
         directory.mkdir(parents=True)
-        (directory / "trilogy.toml").write_text(toml, encoding="utf-8")
+        (directory / "trilogy.toml").write_text(
+            '[engine]\ndialect = "duck_db"\n' + toml, encoding="utf-8"
+        )
         (directory / "tile.preql").write_text("key id int;", encoding="utf-8")
         if rows is not None:
             (directory / "tiles.csv").write_text(rows, encoding="utf-8")
+            (directory / "tile_jobs.preql").write_text(
+                script or self.ROWS, encoding="utf-8"
+            )
         return root
 
     def test_a_job_declares_its_parameters(self, tmp_path):
@@ -5899,9 +5921,9 @@ for_each = "tiles.csv"
         with pytest.raises(CloudError, match=message):
             cloud_mod.discover_projects(tmp_path)
 
-    def test_a_csv_row_is_a_job(self, tmp_path):
+    def test_a_row_of_the_last_select_is_a_job(self, tmp_path):
         """A column named for a setting sets it on that row's job; every other
-        column is a parameter; a blank cell leaves the entry's value."""
+        column is a parameter; a null leaves the entry's value."""
         self._project(
             tmp_path,
             self.FACTORY,
@@ -5924,7 +5946,7 @@ for_each = "tiles.csv"
 
     def test_inline_rows_do_the_same(self, tmp_path):
         toml = self.FACTORY.replace(
-            'for_each = "tiles.csv"',
+            'for_each = "tile_jobs.preql"',
             "for_each = [{ x = 1, y = 2 }, { x = 3, y = 4, timeout_seconds = 60 }]",
         )
         self._project(tmp_path, toml)
@@ -5935,46 +5957,77 @@ for_each = "tiles.csv"
 
     def test_the_entrypoint_takes_a_column_too(self, tmp_path):
         toml = self.FACTORY.replace('"tile.preql"', '"raw/{x}/city.preql"')
-        self._project(tmp_path, toml, "x,y\nusbel,1\n")
+        self._project(tmp_path, toml, "x,y,inputs,memory_mb\n7,1,,\n")
         (project,) = cloud_mod.discover_projects(tmp_path)
-        assert project.settings.entrypoint == "raw/usbel/city.preql"
+        assert project.settings.entrypoint == "raw/7/city.preql"
 
     def test_a_placeholder_without_a_column_names_the_row(self, tmp_path):
-        self._project(tmp_path, self.FACTORY, "x\n321\n")
-        with pytest.raises(CloudError, match=r"row 1.*no 'y'"):
+        toml = self.FACTORY.replace("tile-{x}-{y}", "tile-{x}-{z}")
+        self._project(tmp_path, toml, "x,y,inputs,memory_mb\n321,1,,\n")
+        with pytest.raises(CloudError, match=r"row 1.*no 'z'"):
             cloud_mod.discover_projects(tmp_path)
 
     def test_rows_that_share_a_key_are_refused(self, tmp_path):
         toml = self.FACTORY.replace("tile-{x}-{y}", "tile")
-        self._project(tmp_path, toml, "x,y\n1,2\n3,4\n")
+        self._project(tmp_path, toml, "x,y,inputs,memory_mb\n1,2,,\n3,4,,\n")
         with pytest.raises(CloudError, match="reuses key 'tile'.*column in the key"):
             cloud_mod.discover_projects(tmp_path)
 
     def test_no_rows_is_an_error_not_no_jobs(self, tmp_path):
-        """With `--prune`, reading a truncated file as "none" would delete
+        """With `--prune`, reading an empty source as "none" would delete
         every job the entry stood for."""
-        self._project(tmp_path, self.FACTORY, "x,y\n")
+        self._project(tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n")
         with pytest.raises(CloudError, match="names no rows"):
             cloud_mod.discover_projects(tmp_path)
 
-    def test_a_missing_file_names_itself(self, tmp_path):
+    def test_a_missing_script_names_itself(self, tmp_path):
         self._project(tmp_path, self.FACTORY)
-        with pytest.raises(CloudError, match="tiles.csv"):
+        with pytest.raises(CloudError, match="tile_jobs.preql"):
             cloud_mod.discover_projects(tmp_path)
 
-    def test_a_setting_cell_must_be_a_number(self, tmp_path):
-        self._project(tmp_path, self.FACTORY, "x,y,memory_mb\n1,2,lots\n")
-        with pytest.raises(CloudError, match="memory_mb must be a number"):
+    def test_a_data_file_is_not_a_row_source(self, tmp_path):
+        """Rows come from a model, so a CSV is bound to one rather than named."""
+        toml = self.FACTORY.replace("tile_jobs.preql", "tiles.csv")
+        self._project(tmp_path, toml, "x,y,inputs,memory_mb\n1,2,,\n")
+        with pytest.raises(CloudError, match="must be a .preql script"):
             cloud_mod.discover_projects(tmp_path)
+
+    def test_a_script_that_fails_names_itself(self, tmp_path):
+        self._project(tmp_path, self.FACTORY, "x,y\n1,2\n", script="select nope;")
+        with pytest.raises(CloudError, match="could not run for_each script"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_a_script_without_a_select_is_refused(self, tmp_path):
+        self._project(tmp_path, self.FACTORY, "x,y\n1,2\n", script="key x int;")
+        with pytest.raises(CloudError, match="has no select"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_the_select_shapes_the_rows(self, tmp_path):
+        """A filter, an alias and a derived value are the script's to write."""
+        script = self.ROWS.replace(
+            "select x, y, inputs, memory_mb order by x asc, y asc;",
+            "where x > 321 select x, y, 'z11_' || x::string || '_' || y::string as tile;",
+        )
+        self._project(
+            tmp_path,
+            self.FACTORY,
+            "x,y,inputs,memory_mb\n321,707,a,\n322,699,b,\n",
+            script=script,
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.key == "tile-322-699"
+        assert dict(project.settings.parameters)["tile"] == "z11_322_699"
 
     def test_braces_outside_for_each_are_literal(self, tmp_path):
-        toml = self.FACTORY.replace('for_each = "tiles.csv"\n', "")
+        toml = self.FACTORY.replace('for_each = "tile_jobs.preql"\n', "")
         self._project(tmp_path, toml)
         (project,) = cloud_mod.discover_projects(tmp_path)
         assert project.settings.key == "tile-{x}-{y}"
 
     def test_a_sync_sends_each_jobs_parameters(self, logged_in, run_cloud, tmp_path):
-        root = self._project(tmp_path, self.FACTORY, "x,y\n321,707\n322,699\n")
+        root = self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n321,707,,\n322,699,,\n"
+        )
         api = logged_in
         api.set("GET", f"/orgs/{api.org}/workspaces", [])
         api.set(

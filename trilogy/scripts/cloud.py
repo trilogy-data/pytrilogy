@@ -114,7 +114,6 @@ operator.
 
 from __future__ import annotations
 
-import csv
 import fnmatch
 import gzip
 import hashlib
@@ -133,7 +132,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from dataclasses import fields as dataclass_fields
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from functools import cache
 from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -449,8 +449,10 @@ def _parameter_text(value: Any) -> str | None:
     is not a scalar. A run gets every parameter as ``--param name=value``."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (str, int, float)):
+    if isinstance(value, (str, int, float, Decimal)):
         return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
     return None
 
 
@@ -696,7 +698,8 @@ JOB_ARRAY_KEY = "job"
 
 
 #: The key that turns one ``[[cloud.job]]`` entry into a job per row: a path
-#: to a CSV beside the toml, or an inline array of tables. See `_for_each_rows`.
+#: to a preql script beside the toml, whose last select names the rows, or an
+#: inline array of tables. See `_for_each_rows`.
 FOR_EACH_KEY = "for_each"
 
 #: Settings a `for_each` row may set for its own job, by naming a column after
@@ -3932,59 +3935,94 @@ def _reject_duplicate_names(found: Sequence[DeployableProject]) -> None:
             )
 
 
-def _for_each_rows(value: Any, source: Path, where: str) -> list[dict[str, Any]]:
-    """The rows one ``for_each`` names: a CSV's, or an inline array's.
+def _query_rows(path: Path, source: Path, where: str) -> list[dict[str, Any]]:
+    """The rows of the last ``select`` in the script at *path*.
 
-    A CSV is read with its header as the column names and every cell as text;
-    an empty cell is a column the row does not set. The path is relative to
-    the toml. No rows is an error rather than no jobs: a truncated file would
-    otherwise read as "delete every one of these" under ``--prune``.
+    Run with the project's own engine (the ``trilogy.toml`` at *source*), the
+    way ``trilogy run`` would run it, so the rows can come from anything a
+    datasource can be bound to: a CSV in the repository, a warehouse table, a
+    program.
+    """
+    # Imported here: the engine is only needed by a project that uses this.
+    from trilogy import Dialects
+    from trilogy.scripts.common import create_executor, get_runtime_config
+
+    try:
+        config = get_runtime_config(path, config_override=source)
+        executor = create_executor(
+            (),
+            path.parent,
+            (),
+            config.engine_dialect or Dialects.DUCK_DB,
+            False,
+            config,
+        )
+        results = executor.execute_file(path)
+        last = results[-1] if results else None
+        columns = list(last.keys()) if last is not None else []
+        rows = (
+            [dict(zip(columns, row)) for row in last.fetchall()]
+            if last is not None
+            else []
+        )
+    # `SystemExit`: the CLI's own helpers report an engine failure by exiting.
+    except (Exception, SystemExit) as exc:
+        raise _setting_error(
+            source, where, f"could not run {FOR_EACH_KEY} script {path.name}: {exc}"
+        ) from exc
+    if not columns:
+        raise _setting_error(
+            source, where, f"{FOR_EACH_KEY} script {path.name} has no select"
+        )
+    return rows
+
+
+def _for_each_rows(value: Any, source: Path, where: str) -> list[dict[str, Any]]:
+    """The rows one ``for_each`` names.
+
+    A path is a preql script beside the toml: it is run and the rows of its
+    last ``select`` are the jobs, each output column a value under its name.
+    An array of tables is the rows themselves. A null is a column the row does
+    not set. No rows is an error rather than no jobs: a source that came back
+    empty would otherwise read as "delete every one of these" under
+    ``--prune``.
     """
     if isinstance(value, str):
         path = source.parent / value
-        try:
-            with path.open(encoding="utf-8-sig", newline="") as handle:
-                reader = csv.DictReader(handle)
-                rows: list[dict[str, Any]] = [
-                    {k: v for k, v in row.items() if k and v not in (None, "")}
-                    for row in reader
-                ]
-                columns = reader.fieldnames
-        except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        if path.suffix != ".preql" or not path.is_file():
             raise _setting_error(
-                source, where, f"could not read {FOR_EACH_KEY} file {value!r}: {exc}"
-            ) from exc
-        if not columns or any(not c or not c.strip() for c in columns):
-            raise _setting_error(
-                source, where, f"{value!r} needs a header row naming every column"
+                source,
+                where,
+                f"{FOR_EACH_KEY} file {value!r} must be a .preql script that exists; "
+                "its last select names the rows",
             )
+        rows = _query_rows(path, source, where)
     elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
         rows = [dict(row) for row in value]
     else:
         raise _setting_error(
             source,
             where,
-            f"{FOR_EACH_KEY} must be the path of a CSV or an array of tables",
+            f"{FOR_EACH_KEY} must be the path of a .preql script or an array of tables",
         )
+    rows = [{k: v for k, v in row.items() if v is not None} for row in rows]
     if not rows:
         raise _setting_error(source, where, f"{FOR_EACH_KEY} names no rows")
     return rows
 
 
 def _row_setting(name: str, value: Any, source: Path, where: str) -> Any:
-    """A `for_each` cell for a job setting, as the type the setting takes. A
-    CSV cell is text, so numbers are read out of it here."""
-    if not isinstance(value, str):
+    """A `for_each` value for a job setting, as the type the setting takes: a
+    query hands back a number in whatever type its engine uses."""
+    if isinstance(value, bool):
         return value
     try:
-        if name in _FOR_EACH_INT_SETTINGS:
+        if name in _FOR_EACH_INT_SETTINGS and int(value) == value:
             return int(value)
         if name == "cpus":
             return float(value)
-    except ValueError:
-        raise _setting_error(
-            source, where, f"{name} must be a number, got {value!r}"
-        ) from None
+    except (TypeError, ValueError, ArithmeticError):
+        pass
     return value
 
 
