@@ -700,7 +700,7 @@ class EnvironmentConceptDict(UserDict[str, Concept]):
             self._resolving.discard(key)
 
     def _resolve_derived_inner(self, key: str) -> Concept | None:
-        from trilogy.core.functions import try_create_auto_derived
+        from trilogy.core.functions import auto_derived_in
 
         parent_addr, suffix = key.rsplit(".", 1)
 
@@ -710,9 +710,7 @@ class EnvironmentConceptDict(UserDict[str, Concept]):
         if parent is None:
             return None
 
-        derived = try_create_auto_derived(
-            parent, suffix, environment=Environment(concepts=self)
-        )
+        derived = auto_derived_in(self, parent, suffix)
         if derived is None:
             return None
         self[derived.address] = derived

@@ -63,7 +63,7 @@ from trilogy.core.models.core import (
     merge_computed_types,
     merge_datatypes,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment import Environment, EnvironmentConceptDict
 
 GENERIC_ARGS = Concept | ConceptRef | Function | str | int | float | date | datetime
 
@@ -2045,4 +2045,14 @@ def try_create_auto_derived(
         grain=parent.grain,
         namespace=parent.namespace,
         keys={parent.address},
+    )
+
+
+def auto_derived_in(
+    concepts: EnvironmentConceptDict, parent: Concept, suffix: str
+) -> Concept | None:
+    """`try_create_auto_derived` for a concept dictionary read on its own:
+    the function is created against an environment of just those concepts."""
+    return try_create_auto_derived(
+        parent, suffix, environment=Environment(concepts=concepts)
     )
