@@ -79,18 +79,6 @@ ARBITRARY_INPUTS = (
 )
 
 
-Expr = (
-    Function
-    | FilterItem
-    | WindowItem
-    | AggregateWrapper
-    | FunctionCallWrapper
-    | Parenthetical
-    | SubselectItem
-    | ConceptRef
-)
-
-
 def unwrap_transformation(
     input: ArbitraryInput,
     environment: Environment,

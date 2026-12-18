@@ -197,46 +197,32 @@ def unnest_ordinal(name: str, namespace: str, environment: Environment) -> Conce
     return ordinal
 
 
-def function_to_concept(
-    parent: Function,
-    name: str,
-    environment: Environment,
-    namespace: str | None = None,
-    metadata: Metadata | None = None,
-) -> Concept:
+def _reject_self_rename(
+    parent: Function, name: str, namespace: str, environment: Environment
+) -> None:
+    """An ALIAS may not rename a concept back to one it is derived from."""
+    source = parent.arguments[0]
+    if not isinstance(source, ConceptRef) or not _alias_target_cycles(
+        f"{namespace}.{name}", source, environment
+    ):
+        return
+    existing = environment.concepts.get(f"{namespace}.{name}")
+    where = ""
+    if (
+        existing is not None
+        and existing.metadata is not None
+        and existing.metadata.line_number is not None
+    ):
+        where = f" (defined at line {existing.metadata.line_number})"
+    raise InvalidSyntaxException(
+        f"Output column '{name}' renames '{source.address}' back to the "
+        f"name of an existing concept '{name}'{where} that "
+        f"'{source.address}' is derived from, so the rename refers back to "
+        f"itself. Use a distinct output name (e.g. '{name}_out')."
+    )
 
-    pkeys: list[Concept] = []
-    namespace = namespace or environment.namespace
-    if parent.operator == FunctionType.ALIAS:
-        source = parent.arguments[0]
-        if isinstance(source, ConceptRef) and _alias_target_cycles(
-            f"{namespace}.{name}", source, environment
-        ):
-            existing = environment.concepts.get(f"{namespace}.{name}")
-            where = ""
-            if (
-                existing is not None
-                and existing.metadata is not None
-                and existing.metadata.line_number is not None
-            ):
-                where = f" (defined at line {existing.metadata.line_number})"
-            raise InvalidSyntaxException(
-                f"Output column '{name}' renames '{source.address}' back to the "
-                f"name of an existing concept '{name}'{where} that "
-                f"'{source.address}' is derived from, so the rename refers back to "
-                f"itself. Use a distinct output name (e.g. '{name}_out')."
-            )
-    concrete_args, row_parents, is_metric = _row_parents(parent, environment)
-    pkeys += row_parents
-    grain: Grain | None = Grain()
-    for x in pkeys:
-        grain += x.grain
-    if grain is not None:
-        grain = _bindings_minimal(grain, environment)
-    if parent.operator in FunctionClass.ONE_TO_MANY.value:
-        # if the function will create more rows, we don't know what grain this is at
-        grain = None
-    modifiers = get_lineage_modifiers(parent, environment)
+
+def _function_key_grain(pkeys: list[Concept], is_metric: bool) -> list[str]:
     key_grain: list[str] = []
     for x in pkeys:
         # metrics will group to keys, so do not do key traversal
@@ -247,7 +233,83 @@ def function_to_concept(
             key_grain += [*x_keys]
         else:
             key_grain.append(x.address)
-    keys = Grain.from_concepts(set(key_grain), environment).components
+    return key_grain
+
+
+def _function_purpose(
+    parent: Function, pkeys: list[Concept], is_metric: bool
+) -> Purpose:
+    if is_metric:
+        return Purpose.METRIC
+    elif parent.operator in FunctionClass.ONE_TO_MANY.value:
+        return parent.output_purpose
+    elif not pkeys:
+        return Purpose.CONSTANT
+    return parent.output_purpose
+
+
+def _function_derivation(
+    parent: Function, grain: Grain | None, concrete_args: list[Concept]
+) -> tuple[Derivation, Granularity]:
+    if parent.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
+        if (
+            grain
+            and grain.components
+            and all(x == ALL_ROWS_ADDRESS for x in grain.components)
+        ):
+            return Derivation.AGGREGATE, Granularity.SINGLE_ROW
+        return Derivation.AGGREGATE, Granularity.MULTI_ROW
+    elif parent.operator == FunctionType.UNION:
+        return Derivation.UNION, Granularity.MULTI_ROW
+    elif parent.operator in FunctionClass.ONE_TO_MANY.value:
+        return Derivation.UNNEST, Granularity.MULTI_ROW
+    elif parent.operator == FunctionType.RECURSE_EDGE:
+        return Derivation.RECURSIVE, Granularity.MULTI_ROW
+    elif (
+        parent.operator in FunctionClass.SINGLE_ROW.value
+        or concrete_args
+        and all(x.derivation == Derivation.CONSTANT for x in concrete_args)
+    ):
+        return Derivation.CONSTANT, Granularity.SINGLE_ROW
+    # single-row inputs (e.g. grainless aggregates) combine to a single row;
+    # a grand-total (abstract) grain reached BY AGGREGATION is single-row even
+    # when the flattened concrete args look multi-row (e.g. sum(x)/greatest(
+    # sum(1),1) whose args flatten to the raw columns). Gate on an inline
+    # aggregate so an abstract grain from a multi-row UNION/bag passthrough
+    # stays multi-row. Mirrors calculate_granularity.
+    if (
+        grain is not None and grain.abstract and lineage_has_inline_aggregate(parent)
+    ) or (
+        concrete_args
+        and all(x.granularity == Granularity.SINGLE_ROW for x in concrete_args)
+    ):
+        return Derivation.BASIC, Granularity.SINGLE_ROW
+    return Derivation.BASIC, Granularity.MULTI_ROW
+
+
+def function_to_concept(
+    parent: Function,
+    name: str,
+    environment: Environment,
+    namespace: str | None = None,
+    metadata: Metadata | None = None,
+) -> Concept:
+    namespace = namespace or environment.namespace
+    if parent.operator == FunctionType.ALIAS:
+        _reject_self_rename(parent, name, namespace, environment)
+    concrete_args, pkeys, is_metric = _row_parents(parent, environment)
+    grain: Grain | None = Grain()
+    for x in pkeys:
+        grain += x.grain
+    if grain is not None:
+        grain = _bindings_minimal(grain, environment)
+    if parent.operator in FunctionClass.ONE_TO_MANY.value:
+        # if the function will create more rows, we don't know what grain this is at
+        grain = None
+    modifiers = get_lineage_modifiers(parent, environment)
+    keys = Grain.from_concepts(
+        set(_function_key_grain(pkeys, is_metric)), environment
+    ).components
     if parent.operator in FunctionClass.ONE_TO_MANY.value:
         keys = keys | {unnest_ordinal(name, namespace, environment).address}
     # A metric's grain is the grouping grain it's aggregated to (its keys),
@@ -257,87 +319,20 @@ def function_to_concept(
     # addresses.
     if is_metric and grain is not None:
         grain = Grain.from_concepts(keys, environment)
-    if is_metric:
-        purpose = Purpose.METRIC
-    elif parent.operator in FunctionClass.ONE_TO_MANY.value:
-        purpose = parent.output_purpose
-    elif not pkeys:
-        purpose = Purpose.CONSTANT
-    else:
-        purpose = parent.output_purpose
-    fmetadata = metadata or Metadata()
-    if parent.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
-        derivation = Derivation.AGGREGATE
-        if (
-            grain
-            and grain.components
-            and all(x == ALL_ROWS_ADDRESS for x in grain.components)
-        ):
-            granularity = Granularity.SINGLE_ROW
-        else:
-            granularity = Granularity.MULTI_ROW
-    elif parent.operator == FunctionType.UNION:
-        derivation = Derivation.UNION
-        granularity = Granularity.MULTI_ROW
-    elif parent.operator in FunctionClass.ONE_TO_MANY.value:
-        derivation = Derivation.UNNEST
-        granularity = Granularity.MULTI_ROW
-    elif parent.operator == FunctionType.RECURSE_EDGE:
-        derivation = Derivation.RECURSIVE
-        granularity = Granularity.MULTI_ROW
-    elif (
-        parent.operator in FunctionClass.SINGLE_ROW.value
-        or concrete_args
-        and all(x.derivation == Derivation.CONSTANT for x in concrete_args)
-    ):
-        derivation = Derivation.CONSTANT
-        granularity = Granularity.SINGLE_ROW
-    else:
-        derivation = Derivation.BASIC
-        # single-row inputs (e.g. grainless aggregates) combine to a single row;
-        # a grand-total (abstract) grain reached BY AGGREGATION is single-row even
-        # when the flattened concrete args look multi-row (e.g. sum(x)/greatest(
-        # sum(1),1) whose args flatten to the raw columns). Gate on an inline
-        # aggregate so an abstract grain from a multi-row UNION/bag passthrough
-        # stays multi-row. Mirrors calculate_granularity.
-        if (
-            grain is not None
-            and grain.abstract
-            and lineage_has_inline_aggregate(parent)
-        ) or (
-            concrete_args
-            and all(x.granularity == Granularity.SINGLE_ROW for x in concrete_args)
-        ):
-            granularity = Granularity.SINGLE_ROW
-        else:
-            granularity = Granularity.MULTI_ROW
-    if grain is not None:
-        r = Concept(
-            name=name,
-            datatype=parent.output_datatype,
-            purpose=purpose,
-            lineage=parent,
-            namespace=namespace,
-            keys=keys,
-            modifiers=modifiers,
-            grain=grain,
-            metadata=fmetadata,
-            derivation=derivation,
-            granularity=granularity,
-        )
-        return r
-
+    derivation, granularity = _function_derivation(parent, grain, concrete_args)
     return Concept(
         name=name,
         datatype=parent.output_datatype,
-        purpose=purpose,
+        purpose=_function_purpose(parent, pkeys, is_metric),
         lineage=parent,
         namespace=namespace,
         keys=keys,
         modifiers=modifiers,
-        metadata=fmetadata,
+        metadata=metadata or Metadata(),
         derivation=derivation,
         granularity=granularity,
+        # None, the field's default: the concept derives its own
+        grain=grain,  # type: ignore[arg-type]
     )
 
 
