@@ -70,6 +70,17 @@ SHAPES: dict[str, tuple[str, Callable[[Rows, float], bool]]] = {
         "select id, g, x where id in (id ? x > {t});",
         lambda rows, t: all(r[2] > t for r in rows),
     ),
+    "ranked_under_a_set_of_its_rows": (
+        (
+            "select id, g, x, rank id over g order by x asc as k "
+            "where id in (id ? x > {t});"
+        ),
+        lambda rows, t: all(
+            r[2] > t
+            and r[3] == 1 + sum(1 for q in rows if q[1] == r[1] and q[2] < r[2])
+            for r in rows
+        ),
+    ),
     "written_as_text": (
         "select id, g, x, cast(x as string) as s;",
         lambda rows, t: all(float(r[3]) == r[2] for r in rows),

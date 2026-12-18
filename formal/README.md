@@ -4689,7 +4689,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   SQLite and ClickHouse materialize a CTE that draws (ClickHouse under
   `enable_materialized_cte`). A draw named once is left inline
   (`Sharing.inlined_once_is_drawn`). On main, 85 of the 90 cases of
-  `tests/core/test_volatile_concept_laws.py` fail, and 17 of the 18 of
+  `tests/core/test_volatile_concept_laws.py` fail, and 21 of the 22 of
   `test_volatile_concept_shapes.py`.
 
 ## Limits
