@@ -2,7 +2,7 @@
 
 Splits one module into owned modules as a pure move: every top-level
 definition lands, byte for byte, in exactly one new module. Used for seams 161
-to 220 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
+to 227 of `docs/query_gen_simplification_audit_2026_10.md`; `plans/` holds
 each seam's plan.
 
 ```bash
@@ -65,6 +65,11 @@ What it does not do, and you must:
 - **A module-level loop.** Only definitions, assignments and trailing calls
   are placed. Wrap a loop over a table in a function and call it at the end
   of the module that keeps the table (`functions/registry`, seam 220).
+- **Another package.** A stem names a module beside `MODULE` or under it.
+  To move a module and split it across packages (seams 221 to 224), `git mv`
+  it to its new home and rewrite its importers first, split it there, then
+  `git mv` each part that belongs elsewhere and rewrite its importers. Give
+  `verify.py` the base ref's path and every final module.
 - **Untracked files.** A split's new modules are untracked until you add
   them: `git add -A` before any `git clean` or checkout of the tree.
 - **Pydantic.** Pydantic resolves a dataclass's string annotations in its
