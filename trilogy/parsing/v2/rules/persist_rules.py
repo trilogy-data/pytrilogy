@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import PersistMode
-from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.statements.author import PersistStatement, SelectStatement
 from trilogy.parsing.v2.rules.datasource_rules import DatasourcePartitionClause
 from trilogy.parsing.v2.rules_context import (

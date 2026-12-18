@@ -16,7 +16,8 @@ from trilogy import Executor
 from trilogy.core import graph as nx
 from trilogy.core.enums import AddressType, ValidationScope
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.statements.execute import ProcessedValidateNaturalStatement
 from trilogy.dialect.enums import Dialects
 from trilogy.execution.config import audit_config_file

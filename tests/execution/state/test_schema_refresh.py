@@ -7,7 +7,7 @@ from packaging.version import Version
 
 from trilogy import Dialects
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.state_store import refresh_stale_assets
 
 # fakesnow >= 0.11.4 regressed multi-statement persist execution. A refresh

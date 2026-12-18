@@ -6,7 +6,8 @@ from click.testing import CliRunner
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import AddressType
-from trilogy.core.models.datasource import Address, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.dialect.enums import Dialects
 from trilogy.scripts import testing
 from trilogy.scripts.common import CLIRuntimeParams

@@ -13,7 +13,7 @@ snapshot/restore) so a whole plan materializes the environment at most twice
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state import (
     create_refresh_plan,
     execute_refresh_plan,

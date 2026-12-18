@@ -22,7 +22,7 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.functions import function_args_to_output_purpose
+from trilogy.core.functions.factory import function_args_to_output_purpose
 from trilogy.core.like_patterns import literal_value, matches_any
 from trilogy.core.models.author.concept import (
     Concept,
@@ -85,7 +85,7 @@ from trilogy.core.models.derivation import (
     calculate_granularity,
     lineage_has_inline_aggregate,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import SelectStatement
 from trilogy.parsing.helpers import Meta
 from trilogy.utility import string_to_hash, unique
@@ -380,7 +380,7 @@ def _case_is_exhaustive(
 
     Reuses the domain-coverage proof from datasource injection
     (``conditions_cover_domain``)."""
-    from trilogy.core.processing.condition_domains import conditions_cover_domain
+    from trilogy.core.models.build.condition_domains import conditions_cover_domain
 
     atoms = _case_when_atoms(operator, arguments, environment)
     return atoms is not None and conditions_cover_domain(atoms)

@@ -1,6 +1,6 @@
 from trilogy import Dialects
 from trilogy.constants import Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def test_complex_map_struct_access():

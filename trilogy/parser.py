@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from trilogy.constants import Parsing
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.parse_engine_v2 import parse_text as _parse_text
 
 

@@ -13,7 +13,6 @@ from trilogy.core.models.execute.pairs import (
     pair_matches_nulls,
 )
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.processing.condition_null_proofs import opaque_binding_addresses
 from trilogy.core.processing.grain_utility import GrainSource
 from trilogy.core.processing.join_filter_narrowing import (
     narrow_subset_full_join,
@@ -27,6 +26,7 @@ from trilogy.core.processing.join_proofs import (
     force_domain_sides,
 )
 from trilogy.core.processing.join_rows import preserved_sources
+from trilogy.core.processing.opaque_bindings import opaque_binding_addresses
 from trilogy.core.processing.utility import (
     left_deep_joins,
     padded_by,

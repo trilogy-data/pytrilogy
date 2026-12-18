@@ -6,7 +6,7 @@ from pytest import raises
 from trilogy import Dialects
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.core import ArrayType, DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.base import BaseDialect

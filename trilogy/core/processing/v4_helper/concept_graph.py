@@ -26,7 +26,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_determines
+from trilogy.core.models.build.functional_dependency import strict_fd_determines
 
 from .concept_graph_aggregates import (
     _constrain_aggregates_by_root_conditions,

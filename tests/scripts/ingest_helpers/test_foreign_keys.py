@@ -11,7 +11,8 @@ from trilogy.authoring import (
 )
 from trilogy.core.enums import Modifier, Purpose
 from trilogy.core.models.author.concept import Concept, Grain
-from trilogy.core.models.datasource import Address, ColumnAssignment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.scripts.ingest_helpers.fk_inference import FKBinding
 from trilogy.scripts.ingest_helpers.foreign_keys import (
     apply_foreign_key_references,

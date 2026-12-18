@@ -1,7 +1,7 @@
 from trilogy import Dialects
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
 )
 from trilogy.core.statements.execute import ProcessedQuery

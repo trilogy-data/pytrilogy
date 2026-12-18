@@ -20,11 +20,11 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.lineage import BuildRowsetItem
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     joined_fd_closure,
     strict_fd_closure,
 )
+from trilogy.core.models.build.lineage import BuildRowsetItem
 
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS, DepthLabel, EdgeKind
 from .edges import EdgeMap, add_edge, remove_edge

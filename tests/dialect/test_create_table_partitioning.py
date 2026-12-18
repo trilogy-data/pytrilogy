@@ -2,7 +2,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import CreateMode
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.table_processor import datasource_to_create_table_info
 from trilogy.parser import parse
 

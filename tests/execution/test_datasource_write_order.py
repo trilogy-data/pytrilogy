@@ -9,8 +9,8 @@ import duckdb
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import Environment, UndefinedConceptException
+from trilogy.core.exceptions import InvalidSyntaxException, UndefinedConceptException
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.render import Renderer
 from trilogy.parsing.v2.lark_backend import parse_lark
 from trilogy.parsing.v2.model import HydrationError

@@ -23,7 +23,7 @@ from tests.discovery.test_oracle_sweep_laws import executor, normalize
 from tests.discovery.test_rollup_resolution_laws import BASE
 from trilogy import Dialects
 from trilogy.core.enums import FunctionType
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.functions import CaseSimpleWhen
 from trilogy.core.models.author.select_grain import (
     _reads_bare_aggregate,

@@ -123,12 +123,13 @@ from trilogy.core.models.core import (
     ValidatedType,
     arg_to_datatype,
 )
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.derivation import (
     calculate_derivation,
     calculate_granularity,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def _is_row_array_membership(left: Any, right: Any) -> bool:

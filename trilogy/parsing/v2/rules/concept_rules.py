@@ -51,7 +51,7 @@ from trilogy.core.models.core import (
     arg_to_datatype,
     is_compatible_datatype,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     ConceptDerivationStatement,

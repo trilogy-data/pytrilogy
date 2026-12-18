@@ -13,12 +13,12 @@ from trilogy.core.enums import (
 from trilogy.core.models.build.concept import BuildConcept, get_concept_arguments
 from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines_all,
+)
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
-)
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines_all,
 )
 
 from .condition_injection import (

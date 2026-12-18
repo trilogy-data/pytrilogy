@@ -263,7 +263,7 @@ file `./multi_source.py#regions`('USBOS', 3);
 
 
 def test_file_args_are_passed_first_and_keep_sources_distinct():
-    from trilogy.core.models.datasource import AddressArgument
+    from trilogy.core.models.datasource.address import AddressArgument
     from trilogy.execution.state.snapshot import address_type_of, stable_asset_key
     from trilogy.parsing.render import Renderer
 

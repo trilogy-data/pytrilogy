@@ -3,8 +3,12 @@ from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
     SourceType,
 )
-from trilogy.core.functions import propagates_argument_nulls
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import (
+    condition_proves_non_null,
+    propagates_argument_nulls,
+)
+from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -18,8 +22,6 @@ from trilogy.core.models.build.rowsets import counted_key
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
-from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
 from trilogy.core.processing.grain_utility import is_identity_group
 from trilogy.core.processing.group_required import check_if_group_required

@@ -22,7 +22,7 @@ from tests.windows.test_window_laws import CHDB, new_executor
 from trilogy import Dialects, Executor
 from trilogy.core.enums import CreateMode, Modifier
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.execute import ColumnInfo, CreateTableInfo
 from trilogy.dialect.clickhouse import ClickhouseDialect
 from trilogy.dialect.duckdb import DuckDBDialect

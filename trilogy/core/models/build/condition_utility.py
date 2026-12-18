@@ -13,6 +13,19 @@ from trilogy.core.enums import (
     FunctionClass,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_atoms import (
+    CONDITION_TYPES,
+    decompose_condition,
+    is_null_literal,
+)
+from trilogy.core.models.build.condition_domains import (
+    ExcludedEnumValues,
+    simplify_conditions,
+)
+from trilogy.core.models.build.condition_implication import (
+    condition_implies,
+    conditions_mutually_exclusive,
+)
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
@@ -22,7 +35,6 @@ from trilogy.core.models.build.conditions import (
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildCaseElse,
@@ -41,24 +53,6 @@ from trilogy.core.models.core import (
     TraitDataType,
     TupleWrapper,
 )
-from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.models.execute.datasource import QueryDatasource
-from trilogy.core.processing.condition_atoms import (
-    CONDITION_TYPES,
-    decompose_condition,
-    is_null_literal,
-)
-from trilogy.core.processing.condition_domains import (
-    ExcludedEnumValues,
-    simplify_conditions,
-)
-from trilogy.core.processing.condition_implication import (
-    condition_implies,
-    conditions_mutually_exclusive,
-)
-
-ProofSource = CTE | UnionCTE | BuildDatasource | QueryDatasource
-
 
 AGGREGATE_TYPES = (BuildAggregateWrapper,)
 
@@ -525,18 +519,3 @@ def is_null_concept(atom: object) -> BuildConcept | None:
     return test[0] if test is not None and test[1] else None
 
 
-def partial_addresses(source: ProofSource) -> set[str]:
-    """Addresses a source covers only PARTIALLY: it does not hold the full
-    set of that concept's values.
-
-    A filter on a partial concept cannot promote an OUTER join to a stricter
-    one: the other side's unmatched rows are meaningful (their value simply
-    is not in this partial source), and the predicate renders from the
-    complete side anyway, so requiring the value non-null does not reject the
-    NULL-padded rows. ``customer LEFT JOIN orders`` (orders partial for
-    ``customer.id``: promoting would drop no-order customers) versus
-    ``customer LEFT JOIN customer_address`` (the address PK is complete, so a
-    non-null filter legitimately forces INNER)."""
-    if isinstance(source, BuildDatasource):
-        return set()
-    return {c.address for c in source.partial_concepts}

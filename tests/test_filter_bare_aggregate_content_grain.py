@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 # s_item 1,2 share prefix 'AA' (5 distinct (item,date) pairs -> frequent); 3 is 'BB' (1).

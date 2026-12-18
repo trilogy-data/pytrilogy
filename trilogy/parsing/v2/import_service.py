@@ -8,11 +8,10 @@ from os.path import dirname
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from trilogy.constants import Parsing
-from trilogy.core.models.environment import (
-    DEFAULT_NAMESPACE,
+from trilogy.constants import DEFAULT_NAMESPACE, Parsing
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     FileSystemImportResolver,
     Import,
     NamespaceProjection,

@@ -12,7 +12,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.ai.syntax_examples import SYNTAX_EXAMPLES, available_names
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import DuckDBConfig
 
 IRIS = """

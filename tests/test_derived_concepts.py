@@ -1,5 +1,5 @@
 from trilogy import parse
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def test_derivations(test_environment):
@@ -53,7 +53,7 @@ def test_where_aggregate_on_grouped_select_executes():
     from the SELECT aggregate. Formerly a hard error; now it plans and executes.
     """
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     src = """key x int;
 property x.cost float;

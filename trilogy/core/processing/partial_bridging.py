@@ -39,14 +39,16 @@ from functools import cached_property
 from trilogy.core.enums import Derivation, Modifier
 from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_domains import NULL_MEMBER, gate_allowed_values
+from trilogy.core.models.build.condition_implication import (
+    conditions_mutually_exclusive,
+)
+from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_domains import NULL_MEMBER, gate_allowed_values
-from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
 from trilogy.core.processing.v4_helper.keyspace import build_keyspace
 from trilogy.core.processing.v4_helper.keyspace_facts import ModelFacts, scope_facts

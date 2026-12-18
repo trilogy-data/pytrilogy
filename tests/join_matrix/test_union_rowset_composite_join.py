@@ -12,7 +12,7 @@ edge-registration gap fixed for q14/q59; this pins the union-rowset case.
 
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # (rid, channel, item, cust, qty)
 FACT_ROWS = [

@@ -15,7 +15,7 @@ from click.exceptions import Exit
 
 from trilogy import Executor
 from trilogy.core import graph as nx
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.dialect.enums import Dialects
 from trilogy.execution.config import RuntimeConfig
 from trilogy.execution.envs import active_env, apply_env_to_environment
@@ -420,7 +420,7 @@ def probe_directory_state(
     # against root output concepts — no cross-script namespace reconciliation needed.
     # We use lightweight Environment parsing (no executor/engine/startup scripts)
     # and skip files that contribute no datasources.
-    from trilogy.core.models.environment import Environment as Env
+    from trilogy.core.models.environment.environment import Environment as Env
     from trilogy.parsing.parse_engine_v2 import parse_text as lightweight_parse
 
     # The probe re-parses scripts the run itself already ran, so it needs the

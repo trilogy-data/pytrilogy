@@ -6,19 +6,19 @@ from typing import cast
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.graph import DiGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.conditions import BuildWhereClause
-from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.build.rollups import ROLLUP_REAGGREGATES
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_domains import ExcludedEnumValues
-from trilogy.core.processing.condition_implication import (
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_domains import ExcludedEnumValues
+from trilogy.core.models.build.condition_implication import (
     condition_implies,
     condition_implies_with_extras,
 )
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.models.build.condition_utility import (
     condition_required_addresses,
     is_scalar_condition,
 )
+from trilogy.core.models.build.conditions import BuildWhereClause
+from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
+from trilogy.core.models.build.rollups import ROLLUP_REAGGREGATES
 
 
 def _aggregate_signature(

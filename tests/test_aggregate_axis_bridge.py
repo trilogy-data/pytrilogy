@@ -17,7 +17,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.v4_helper import build_cover, group_premerge
 from trilogy.core.processing.v4_helper.edges import EdgeMap
 from trilogy.core.processing.v4_helper.join_plan_model import JoinPlan

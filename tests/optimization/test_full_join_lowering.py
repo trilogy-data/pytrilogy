@@ -12,7 +12,7 @@ import pytest
 
 from tests.helpers.rows import sorted_rows
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.optimizations.full_join_lowering import UnsupportedFullJoinError
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.dialect.mysql import MySQLDialect

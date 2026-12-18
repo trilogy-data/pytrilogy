@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.render import Renderer, render_environment
 
 MODELING = Path(__file__).resolve().parents[1] / "modeling"

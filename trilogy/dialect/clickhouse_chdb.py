@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy.sql.elements import TextClause
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.results import buffered_rows
 from trilogy.engine import (
     EngineConnection,

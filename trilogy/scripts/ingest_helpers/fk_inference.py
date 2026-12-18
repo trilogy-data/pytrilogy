@@ -29,7 +29,7 @@ from trilogy.scripts.ingest_helpers.introspection import (
 )
 
 if TYPE_CHECKING:
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
 
 # Canonical-name suffixes that mark a column as a candidate foreign key.
 # Underscore-qualified forms are a strong signal (TPC-DS `*_sk`, insurance

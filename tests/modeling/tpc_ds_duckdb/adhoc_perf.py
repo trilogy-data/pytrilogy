@@ -17,7 +17,7 @@ sys.path.insert(0, str(local_pytrilogy_path))
 
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def setup_environment():

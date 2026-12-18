@@ -4,9 +4,9 @@ from logging import getLogger
 from os.path import join
 from pathlib import Path
 
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     FileSystemImportResolver,
 )
 from trilogy.core.statements.author import ImportStatement

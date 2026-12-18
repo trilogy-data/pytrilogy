@@ -1,5 +1,5 @@
 from trilogy.core.enums import Purpose
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.processing.nodes import SelectNode
 from trilogy.core.processing.nodes.base_node import StrategyNode

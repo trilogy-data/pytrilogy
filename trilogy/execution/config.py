@@ -10,7 +10,7 @@ from trilogy.ai.enums import Provider
 from trilogy.constants import REMOTE_PREFIXES, logger
 from trilogy.core.enums import AddressType
 from trilogy.core.exceptions import ConfigurationException
-from trilogy.core.models.datasource import (
+from trilogy.core.models.datasource.address import (
     STORAGE_OPTIONS,
     StorageValue,
     check_storage_options,

@@ -6,10 +6,10 @@ from dataclasses import replace as dc_replace
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
+from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.nodes import StrategyNode
 
 from .concept_graph_base import _statement_scoped_relation_members

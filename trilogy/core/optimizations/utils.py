@@ -8,6 +8,7 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_utility import merge_conditions_and_dedup
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildConditional,
@@ -19,7 +20,6 @@ from trilogy.core.models.build.lineage import BuildRollupSelectLineage, BuildRow
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
-from trilogy.core.processing.condition_utility import merge_conditions_and_dedup
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,

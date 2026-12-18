@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from trilogy.constants import logger
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.dialect.python_source import (
     ParquetStreamWriter,
     normalize_object_uri,

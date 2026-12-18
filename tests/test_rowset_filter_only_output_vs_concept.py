@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 # totals: cust1=100, cust2=500, cust3=50. max=500, threshold=0.5*500=250.

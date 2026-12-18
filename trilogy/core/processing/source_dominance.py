@@ -6,8 +6,8 @@ costlier read. Sources neither dominates have no data-independent order
 
 from collections.abc import Iterable
 
+from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.processing.condition_implication import condition_implies
 
 Source = BuildDatasource | BuildUnionDatasource
 

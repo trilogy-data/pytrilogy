@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 A_MODEL = (
     "key kid int;\nproperty kid.m_a float;\n"

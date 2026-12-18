@@ -15,7 +15,7 @@ from pathlib import Path
 
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # 3 items, 2 of them cheap; the fact carries several snapshots per item so any
 # lost dedup fans the dimension projection out.

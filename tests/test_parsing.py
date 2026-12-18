@@ -10,7 +10,10 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import MissingParameterException
-from trilogy.core.functions import argument_to_purpose, function_args_to_output_purpose
+from trilogy.core.functions.factory import (
+    argument_to_purpose,
+    function_args_to_output_purpose,
+)
 from trilogy.core.models.author.conditions import (
     Comparison,
     Conditional,
@@ -22,10 +25,10 @@ from trilogy.core.models.core import (
     TupleWrapper,
     arg_to_datatype,
 )
-from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import (
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
 )
 from trilogy.core.statements.author import SelectStatement, ShowStatement

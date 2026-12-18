@@ -6,7 +6,7 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.lineage import SubselectItem
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.common import process_function_arg
 from trilogy.utility import string_to_hash
 

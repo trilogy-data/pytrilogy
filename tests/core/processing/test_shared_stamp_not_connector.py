@@ -5,7 +5,7 @@ cover keeps them over a twin without the stamp (issue #1211)."""
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 property <*>.updated_through datetime;

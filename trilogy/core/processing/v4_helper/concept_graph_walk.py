@@ -14,6 +14,7 @@ from trilogy.core.enums import (
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import rowset_determinants
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFilterItem,
@@ -26,7 +27,6 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
-from trilogy.core.processing.functional_dependency import rowset_determinants
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     probe_member_address,

@@ -6,7 +6,7 @@ import pytest
 
 from tests.modeling.thelook_duckdb.db_build import seed
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.hooks.query_debugger import DebuggingHook
 

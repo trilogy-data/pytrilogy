@@ -29,7 +29,7 @@ from trilogy.core.models.core import (
     NumericType,
     TraitDataType,
 )
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.cte_grouping import filter_case_elided
 from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX

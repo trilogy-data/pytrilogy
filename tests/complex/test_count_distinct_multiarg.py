@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.v2.lark_backend import parse_lark
 from trilogy.parsing.v2.pest_backend import parse_pest
 

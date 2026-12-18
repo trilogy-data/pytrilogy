@@ -17,7 +17,7 @@ from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes import BuildCaches, StrategyNode
 
 from .constants import NO_WITNESS_FLOOR

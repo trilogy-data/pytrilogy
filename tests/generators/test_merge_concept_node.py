@@ -1,6 +1,6 @@
 from trilogy import parse
 from trilogy.core.enums import JoinType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.base import BaseDialect
 
 

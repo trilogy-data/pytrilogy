@@ -6,12 +6,12 @@ from collections.abc import Mapping
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     sourced_function_arguments,
 )
-from trilogy.core.processing.functional_dependency import strict_fd_determines
 from trilogy.core.processing.nodes import GroupNode, MergeNode, SelectNode, StrategyNode
 
 from .concept_graph_grains import _function_of

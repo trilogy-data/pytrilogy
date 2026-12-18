@@ -28,6 +28,12 @@ from typing import cast
 
 from trilogy.core.enums import JoinType, SetOperator, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    gather_or_groups,
+)
+from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.cte import CTE, CTEJoin, DatasourceCTE, UnionCTE
@@ -50,12 +56,6 @@ from trilogy.core.optimizations.utils import (
     reaches,
     strip_condition_atom,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import (
-    gather_non_null_proofs,
-    gather_or_groups,
-)
-from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.utility import append_new, assume_unique, unique
 

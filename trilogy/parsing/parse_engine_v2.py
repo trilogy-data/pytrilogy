@@ -8,7 +8,7 @@ from typing import Any
 
 from trilogy.constants import CONFIG, ParserBackend, Parsing
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.v2.errors import ERROR_CODES, create_syntax_error
 from trilogy.parsing.v2.hydration import HydrationContext, NativeHydrator
 from trilogy.parsing.v2.import_service import ImportEnvCacheKey

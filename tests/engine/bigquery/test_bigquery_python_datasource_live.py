@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.bigquery_engine import BigQueryConnection
 from trilogy.dialect.config import BigQueryConfig
 

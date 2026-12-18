@@ -4,8 +4,8 @@ their grain, window rows at grain and first-row reads."""
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BuildWhereClause
-from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import AGGREGATING_DERIVATIONS

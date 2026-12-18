@@ -32,7 +32,7 @@ from trilogy.core.models.build.conditions import (
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes import (
     FilterNode,
     GroupNode,

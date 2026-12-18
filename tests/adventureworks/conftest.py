@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import create_engine
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 class TestConfig(Enum):

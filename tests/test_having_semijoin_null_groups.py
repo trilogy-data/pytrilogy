@@ -17,7 +17,7 @@ inner joins) excludes NULL components from the set side explicitly.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # customer_id / first_name are properties of the surrogate key, so a rowset
 # over (customer_id, first_name) has BOTH as grain components — the composite

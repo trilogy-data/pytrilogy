@@ -21,7 +21,7 @@ grain × reference-kind matrix.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key item_id int;

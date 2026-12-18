@@ -19,8 +19,12 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.datasource import FreshnessLag, UpdateKey, UpdateKeyType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.freshness import (
+    FreshnessLag,
+    UpdateKey,
+    UpdateKeyType,
+)
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state import (
     SnapshotStateStore,
     StateSnapshot,

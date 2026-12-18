@@ -12,7 +12,7 @@ canonical name are one grouping, whatever the select spelled.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_node import get_query_node
 
 _MODEL = """

@@ -13,7 +13,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import QueryComparison, ValidationScope
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.scripts import validate_agent as va
 from trilogy.scripts.agent import EXIT_ITERATION_EXHAUSTED
 from trilogy.scripts.common import ExecutionStats, format_stats
@@ -78,7 +78,8 @@ def test_seed_workspace_leaves_remote_paths(model_dir, tmp_path):
 
 
 def test_repoint_datasource_address():
-    from trilogy.core.models.datasource import Address, Datasource
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     env = Environment()
@@ -95,7 +96,7 @@ def test_repoint_datasource_address():
 
 
 def test_mock_name_keyed_by_address():
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     def ds_of(src):
@@ -385,7 +386,7 @@ def test_seed_workspace_honors_exclude(model_dir, tmp_path):
 
 
 def test_mock_name_for_non_address_location():
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     _, stmts = parse_text(

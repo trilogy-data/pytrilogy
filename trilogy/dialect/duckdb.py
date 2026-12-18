@@ -43,7 +43,7 @@ from trilogy.core.models.core import (
     NumericType,
     arg_to_datatype,
 )
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.dialect.base import BaseDialect

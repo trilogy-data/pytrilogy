@@ -13,8 +13,8 @@ from trilogy.core.models.build.conditions import (
     BuildWhereClause,
 )
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import origin_relation_stored
 from trilogy.core.models.build.rowsets import rowset_of
-from trilogy.core.processing.functional_dependency import origin_relation_stored
 
 from .concept_graph_base import (
     _own_concept,

@@ -3,7 +3,7 @@ import weakref
 from pathlib import Path
 
 from trilogy import Dialects, parse
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.results import MockResult, MockResultRow
 from trilogy.parsing.render import Renderer
 

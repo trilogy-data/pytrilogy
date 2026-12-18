@@ -34,7 +34,7 @@ file `usbos_tree_browser.parquet`;
   row is a parse error. Only `parquet` and `csv` file targets accept it.
 - **`storage (key = value, ...)`** holds options for the written format. Each
   format accepts its own keys (`STORAGE_OPTIONS` in
-  `trilogy/core/models/datasource.py`). A key the target's format does not
+  `trilogy/core/models/datasource/address.py`). A key the target's format does not
   accept, or a value of the wrong type, is a parse error, never silently
   dropped. Parquet accepts DuckDB's own `COPY` option names:
   - `row_group_size` (int). DuckDB fills row groups in whole 2048-row

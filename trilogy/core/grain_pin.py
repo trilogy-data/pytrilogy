@@ -48,7 +48,7 @@ from trilogy.core.models.author.functions import (
     WindowItem,
 )
 from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # What takes a value where its arguments are NULL; a CASE does so through
 # its ELSE.

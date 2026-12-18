@@ -11,7 +11,7 @@ from trilogy.core.exceptions import UnionOutputResolutionError
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.build.lineage import BuildMultiSelectLineage, BuildRowsetItem
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte_sources import CTESources
 from trilogy.core.models.execute.filters import _spells
 from trilogy.core.models.execute.joins import Join, _pair_side

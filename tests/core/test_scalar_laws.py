@@ -19,7 +19,7 @@ import pytest
 from tests.windows.test_window_laws import CHDB, new_executor
 from trilogy import Dialects, Executor
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 DIALECTS = [Dialects.DUCK_DB, Dialects.SQLITE, *CHDB]
 SEEDS = range(6)

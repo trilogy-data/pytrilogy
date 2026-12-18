@@ -28,7 +28,8 @@ from trilogy.core.models.author.concept import (
     address_with_namespace,
 )
 from trilogy.core.models.core import EnumType, TraitDataType, ValidatedType
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_datatypes import TableColumn, nullable_from_str
 from trilogy.dialect.duckdb import DUCKDB_SAMPLE_SEED

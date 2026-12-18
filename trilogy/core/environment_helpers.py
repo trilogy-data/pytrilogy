@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import ConceptSource, DatePart, FunctionType, Purpose
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Grain, Metadata
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
@@ -12,7 +12,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     arg_to_datatype,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 if TYPE_CHECKING:
     from trilogy.parsing.helpers import Meta

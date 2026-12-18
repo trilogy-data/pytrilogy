@@ -8,15 +8,15 @@ from dataclasses import dataclass, replace
 
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    gather_or_groups,
+)
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.processing.condition_null_proofs import (
-    gather_non_null_proofs,
-    gather_or_groups,
-)
 from trilogy.core.processing.grain_utility import GrainSource, _partial_addresses
 from trilogy.core.processing.join_proofs import (
     _joins_a_coalescing_relation,

@@ -793,7 +793,7 @@ class TestShowWatermarks:
     def _make_watermarks(self):
         from datetime import datetime
 
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
         from trilogy.execution.state.watermarks import DatasourceWatermark
 
         return {
@@ -812,7 +812,7 @@ class TestShowWatermarks:
     def _make_env_max(self):
         from datetime import datetime
 
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 
         return {
             "ts_field": UpdateKey(

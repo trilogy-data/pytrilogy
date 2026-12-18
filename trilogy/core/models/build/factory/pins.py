@@ -59,7 +59,7 @@ from trilogy.core.models.build.lineage import BuildMultiSelectLineage
 from trilogy.core.models.build.rowsets import rowset_of
 from trilogy.core.models.build.scope import JoinScope
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 if TYPE_CHECKING:
     from trilogy.core.models.build.factory.factory import Factory

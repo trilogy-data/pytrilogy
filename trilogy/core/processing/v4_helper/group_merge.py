@@ -6,11 +6,11 @@ from collections.abc import Mapping, Sequence
 
 from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import non_null_proofs
+from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_null_proofs import non_null_proofs
-from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import EdgeKind

@@ -7,7 +7,7 @@ that would discard non-matching rows from partial sources.
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 SETUP = """
 key customer_id int;

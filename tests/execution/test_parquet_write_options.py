@@ -10,7 +10,7 @@ from click.testing import CliRunner
 from trilogy import Dialects, Executor
 from trilogy.core.enums import IOType
 from trilogy.core.exceptions import ConfigurationException, InvalidSyntaxException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.client_copy import pyarrow_parquet_options, write_rows
 from trilogy.execution.config import audit_config_file, load_config_file
 from trilogy.parsing.render import Renderer

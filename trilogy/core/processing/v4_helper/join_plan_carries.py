@@ -6,7 +6,7 @@ from collections.abc import Iterable, Sequence
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_closure
+from trilogy.core.models.build.functional_dependency import strict_fd_closure
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .constants import GROUPING_DERIVATIONS

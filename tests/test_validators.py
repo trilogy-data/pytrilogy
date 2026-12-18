@@ -930,7 +930,8 @@ def test_get_validation_cached_datasource_skips_non_python_script():
     """Non-PYTHON_SCRIPT datasources should be returned as-is."""
     from trilogy import Dialects
     from trilogy.core.enums import AddressType
-    from trilogy.core.models.datasource import Address, Datasource
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.datasource import Datasource
 
     executor = Dialects.DUCK_DB.default_executor()
     ds = Datasource(

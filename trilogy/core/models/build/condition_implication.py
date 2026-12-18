@@ -5,17 +5,17 @@ from __future__ import annotations
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import (
+    _build_allowed_map,
+    _literal_values,
+    decompose_condition,
+    is_null_literal,
+)
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildComparison,
     BuildConditional,
     BuildParenthetical,
-)
-from trilogy.core.processing.condition_atoms import (
-    _build_allowed_map,
-    _literal_values,
-    decompose_condition,
-    is_null_literal,
 )
 
 

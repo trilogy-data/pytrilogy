@@ -14,7 +14,7 @@ the subset form must raise a clean error rather than a bare RecursionError.
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 SALES = """key sid int;
 property sid.period int;

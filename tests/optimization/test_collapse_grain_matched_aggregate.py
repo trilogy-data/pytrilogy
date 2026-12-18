@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 THELOOK = Path(__file__).parent.parent / "modeling" / "thelook_duckdb"
 TPCDS = Path(__file__).parent.parent / "modeling" / "tpc_ds_duckdb"

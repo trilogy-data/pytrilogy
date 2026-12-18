@@ -20,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # prints a version or writes a few files.
 FORBIDDEN_MODULES = frozenset(
     {
-        "trilogy.core.models.environment",
+        "trilogy.core.models.environment.environment",
         "trilogy.executor",
         "trilogy.parser",
         "trilogy.parsing.parse_engine_v2",

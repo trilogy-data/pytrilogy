@@ -25,7 +25,7 @@ import re
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 # order 1: one flagged line of two; order 2: none flagged; order 3: both flagged.

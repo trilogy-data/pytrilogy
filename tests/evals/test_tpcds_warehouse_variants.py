@@ -22,7 +22,7 @@ from tpcds_agent.warehouse_variants import (
 )
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.scripts.explore import filter_hidden
 
 

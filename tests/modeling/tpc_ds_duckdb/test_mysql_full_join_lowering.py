@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from trilogy.core.models.author.lineage import Comment
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.optimizations.full_join_lowering import UnsupportedFullJoinError
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.dialect.mysql import MySQLDialect

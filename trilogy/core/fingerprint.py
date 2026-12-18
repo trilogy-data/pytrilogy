@@ -45,14 +45,10 @@ from trilogy.core.models.author.concept import Concept, ConceptRef, Grain, Metad
 from trilogy.core.models.author.conditions import Parenthetical
 from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.author.functions import Function, FunctionCallWrapper
-from trilogy.core.models.datasource import (
-    Address,
-    ColumnAssignment,
-    Datasource,
-    DatasourceMetadata,
-    RawColumnExpr,
-)
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment, RawColumnExpr
+from trilogy.core.models.datasource.datasource import Datasource, DatasourceMetadata
+from trilogy.core.models.environment.environment import Environment
 from trilogy.utility import field_values
 
 FINGERPRINT_VERSION = 1

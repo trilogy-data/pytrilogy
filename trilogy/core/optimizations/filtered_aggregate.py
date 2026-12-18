@@ -2,13 +2,13 @@ from dataclasses import replace
 
 from trilogy.core.enums import FunctionType, JoinType
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import append_condition
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.core.processing.consumer_proofs import (
     NULL_IGNORING_AGGREGATES,
     filtered_aggregate,

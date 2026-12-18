@@ -21,7 +21,7 @@ from trilogy.core.models.build.lineage import (
     BuildRollupSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.v4_helper.history import V4History
 

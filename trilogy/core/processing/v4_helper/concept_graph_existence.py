@@ -4,8 +4,8 @@ constraint edges and atom uses."""
 from collections import defaultdict
 
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
-from trilogy.core.processing.condition_atoms import decompose_condition
 
 from .concept_graph_backfill import _AtomUses, _constraint_crosses_rowset
 from .concept_graph_base import _resolved, _Walk, node_id

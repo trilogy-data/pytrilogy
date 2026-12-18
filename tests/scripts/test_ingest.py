@@ -10,7 +10,8 @@ from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Modifier, Purpose
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.core import EnumType, TraitDataType
-from trilogy.core.models.datasource import Address, ColumnAssignment
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.dialect.base import BaseDialect
 from trilogy.scripts.ingest import (
     _PENALTY_MEASURE,
@@ -1254,7 +1255,7 @@ class TestGrainVerification:
 
     def _executor(self):
         from trilogy import Dialects
-        from trilogy.core.models.environment import Environment
+        from trilogy.core.models.environment.environment import Environment
         from trilogy.dialect.config import DuckDBConfig
 
         return Dialects.DUCK_DB.default_executor(
@@ -1352,7 +1353,7 @@ class TestAlternateSingleKeys:
 
 def _duckdb_executor():
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.dialect.config import DuckDBConfig
 
     return Dialects.DUCK_DB.default_executor(
@@ -2671,8 +2672,10 @@ def test_ingest_file_round_trips_through_parser():
         content = (out_dir / "round.preql").read_text()
         # Must reparse without error - guards the renderer fix.
         _env, stmts = parse_text(content)
-        from trilogy.core.models.datasource import Address as ParsedAddress
-        from trilogy.core.models.datasource import Datasource as ParsedDatasource
+        from trilogy.core.models.datasource.address import Address as ParsedAddress
+        from trilogy.core.models.datasource.datasource import (
+            Datasource as ParsedDatasource,
+        )
 
         ds = next(s for s in stmts if isinstance(s, ParsedDatasource))
         assert isinstance(ds.address, ParsedAddress)

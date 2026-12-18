@@ -16,7 +16,7 @@ from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_closure
+from trilogy.core.models.build.functional_dependency import strict_fd_closure
 
 from .constants import GROUPING_DERIVATIONS
 from .join_plan_carries import _final_carries, _final_carry_demands, _settled_identity

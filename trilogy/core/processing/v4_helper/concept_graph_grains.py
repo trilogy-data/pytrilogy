@@ -21,6 +21,10 @@ from trilogy.core.models.build.concept import (
     is_grouping_identity,
 )
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    joined_fd_closure,
+    minimize_build_grain,
+)
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFilterItem,
@@ -30,10 +34,6 @@ from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
-)
-from trilogy.core.processing.functional_dependency import (
-    joined_fd_closure,
-    minimize_build_grain,
 )
 from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,

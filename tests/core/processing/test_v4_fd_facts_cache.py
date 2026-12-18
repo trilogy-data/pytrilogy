@@ -1,5 +1,5 @@
 from trilogy import Environment
-from trilogy.core.processing import functional_dependency as fd
+from trilogy.core.models.build import functional_dependency as fd
 
 FD_MODEL = """
 key order_id int;

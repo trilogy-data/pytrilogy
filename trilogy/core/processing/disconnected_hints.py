@@ -22,7 +22,7 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.lineage import BuildRowsetItem, BuildRowsetLineage
 from trilogy.core.models.build.rowsets import rowsets_read_by
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.disconnected_components import (
     _component_map,
     _crossjoinable,

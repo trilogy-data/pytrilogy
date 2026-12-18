@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.config import audit_config_file, load_config_file
 
 MODEL = (

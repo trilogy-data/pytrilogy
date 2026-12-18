@@ -5,7 +5,8 @@ from sqlalchemy import create_engine
 
 from trilogy import Dialects, Environment, Executor
 from trilogy.core.enums import DatePart
-from trilogy.core.models.datasource import Datasource, FreshnessLag
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import FreshnessLag
 from trilogy.execution.state import BaseStateStore
 from trilogy.execution.state.watermarks import _watermark_distance, within_allowed_lag
 from trilogy.parsing.render import Renderer

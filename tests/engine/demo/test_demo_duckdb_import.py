@@ -1,4 +1,4 @@
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def test_demo_merge(normalized_engine, test_env: Environment):

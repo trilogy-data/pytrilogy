@@ -7,7 +7,6 @@ from typing import Any
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier
 from trilogy.core.exceptions import UnsupportedDialectFeature
-from trilogy.core.functions import arg_to_datatype
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
@@ -22,8 +21,9 @@ from trilogy.core.models.core import (
     ArrayType,
     ListWrapper,
     TupleWrapper,
+    arg_to_datatype,
 )
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_concepts import (
     BASE_INVALID,

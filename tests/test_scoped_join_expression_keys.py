@@ -18,7 +18,7 @@ from trilogy import Dialects, Executor
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import JoinType
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.query_node import get_query_datasources

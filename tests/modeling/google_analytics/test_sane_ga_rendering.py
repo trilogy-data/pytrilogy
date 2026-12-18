@@ -3,13 +3,13 @@ from pathlib import Path
 
 from trilogy import Dialects, parse
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     DataType,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import SelectItem
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.executor import Executor

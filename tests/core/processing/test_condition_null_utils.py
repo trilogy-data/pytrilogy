@@ -6,6 +6,18 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import (
+    _eval_literal_comparison,
+    _flip_op,
+    _literal_value,
+)
+from trilogy.core.models.build.condition_domains import conditions_cover_domain
+from trilogy.core.models.build.condition_null_proofs import (
+    _atom_proves_non_null,
+    _coalesce_primary_proves_non_null,
+    holds_at_zero,
+)
+from trilogy.core.models.build.condition_utility import not_null_concept
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -14,18 +26,6 @@ from trilogy.core.models.build.conditions import (
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, ListWrapper, TupleWrapper
 from trilogy.core.processing.condition_absence import zero_rejections
-from trilogy.core.processing.condition_atoms import (
-    _eval_literal_comparison,
-    _flip_op,
-    _literal_value,
-)
-from trilogy.core.processing.condition_domains import conditions_cover_domain
-from trilogy.core.processing.condition_null_proofs import (
-    _atom_proves_non_null,
-    _coalesce_primary_proves_non_null,
-    holds_at_zero,
-)
-from trilogy.core.processing.condition_utility import not_null_concept
 
 
 def _concept(name: str, datatype: DataType = DataType.INTEGER) -> BuildConcept:

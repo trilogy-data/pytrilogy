@@ -4,7 +4,7 @@ side nothing reads."""
 from __future__ import annotations
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.scope_diagnostics.render import _render_scoped_join
 from trilogy.core.scope_diagnostics.scopes import DerivedValueScope, _short
 from trilogy.core.statements.author import SelectJoin

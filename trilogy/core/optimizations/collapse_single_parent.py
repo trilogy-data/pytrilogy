@@ -12,6 +12,8 @@ from trilogy.core.models.build.concept import (
     BuildConceptArgs,
     LooseBuildConceptList,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import gather_windows
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildWindowItem
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -33,8 +35,6 @@ from trilogy.core.optimizations.utils import (
     rename_reference,
     repoint_consumers,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_utility import gather_windows
 from trilogy.utility import append_new, assume_unique, unique
 
 if TYPE_CHECKING:

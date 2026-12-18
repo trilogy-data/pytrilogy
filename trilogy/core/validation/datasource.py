@@ -46,7 +46,7 @@ from trilogy.core.models.core import (
     ValidatedType,
     holds_unique_elements,
 )
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.validation.common import (
     SAMPLE_LIMIT,
     ExpectationType,
