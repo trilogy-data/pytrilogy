@@ -7,16 +7,9 @@ from trilogy.constants import DEFAULT_NAMESPACE, MAGIC_TVF_UNION_NAME
 from trilogy.core.constants import ROLLUP_NAMESPACE_PREFIX, SUBQUERY_NAMESPACE_PREFIX
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Modifier, Purpose
 from trilogy.core.functions import LITERAL_CONSTANT_TYPES
-from trilogy.core.models.author import (
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
-    OrderBy,
-    Parenthetical,
-    RowsetItem,
-    SubqueryItem,
-)
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import Comparison, Conditional, Parenthetical
+from trilogy.core.models.author.lineage import OrderBy, RowsetItem, SubqueryItem
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import (
     RollupSelectStatement,

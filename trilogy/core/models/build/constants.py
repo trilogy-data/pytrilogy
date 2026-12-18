@@ -10,7 +10,7 @@ from typing import Any
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, Derivation, FunctionType
-from trilogy.core.models.author import (
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
     FilterItem,
     Function,

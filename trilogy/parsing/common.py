@@ -24,55 +24,65 @@ from trilogy.core.enums import (
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.functions import function_args_to_output_purpose
 from trilogy.core.like_patterns import literal_value, matches_any
-from trilogy.core.models.author import (
-    AggregateGrouping,
-    AggregateWrapper,
-    AlignClause,
-    AlignItem,
-    Between,
-    CaseElse,
-    CaseSimpleWhen,
-    CaseWhen,
-    Comparison,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptArgs,
     ConceptRef,
+    Grain,
+    Metadata,
+    UndefinedConcept,
+    get_concept_arguments,
+)
+from trilogy.core.models.author.conditions import (
+    Between,
+    Comparison,
     Conditional,
-    DeriveItem,
+    HavingClause,
+    Parenthetical,
+    SubselectComparison,
+    WhereClause,
+)
+from trilogy.core.models.author.expressions import FuncArgs
+from trilogy.core.models.author.functions import (
+    AggregateGrouping,
+    AggregateWrapper,
+    CaseElse,
+    CaseSimpleWhen,
+    CaseWhen,
     FilterItem,
-    FuncArgs,
     Function,
     FunctionCallWrapper,
-    Grain,
-    HavingClause,
-    ListWrapper,
-    MapWrapper,
-    Metadata,
-    MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
     OrderItem,
-    Parenthetical,
+    WindowItem,
+)
+from trilogy.core.models.author.lineage import (
+    AlignClause,
+    AlignItem,
+    DeriveItem,
+    MultiSelectLineage,
     RowsetItem,
     SelectLineage,
     SubqueryItem,
-    SubselectComparison,
     SubselectItem,
-    TupleWrapper,
-    UndefinedConcept,
     UnionSelectLineage,
-    WhereClause,
-    WindowItem,
-    get_concept_arguments,
 )
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
+    ListWrapper,
+    MapWrapper,
     TraitDataType,
+    TupleWrapper,
     ValidatedType,
     arg_to_datatype,
     is_compatible_datatype,
     merge_datatypes,
+)
+from trilogy.core.models.derivation import (
+    calculate_granularity,
+    lineage_has_inline_aggregate,
 )
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import SelectStatement
@@ -1285,7 +1295,7 @@ def function_to_concept(
         if (
             grain is not None
             and grain.abstract
-            and Concept._lineage_has_inline_aggregate(parent)
+            and lineage_has_inline_aggregate(parent)
         ) or (
             concrete_args
             and all(x.granularity == Granularity.SINGLE_ROW for x in concrete_args)
@@ -1813,7 +1823,7 @@ def agg_wrapper_to_concept(
     aggfunction = parent.function
     modifiers = get_lineage_modifiers(parent, environment)
     grain = Grain.from_concepts(by_refs, environment) if by_refs else Grain()
-    granularity = Concept.calculate_granularity(Derivation.AGGREGATE, grain, parent)
+    granularity = calculate_granularity(Derivation.AGGREGATE, grain, parent)
 
     out = Concept(
         name=name,

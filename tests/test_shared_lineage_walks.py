@@ -9,7 +9,7 @@ from types import FrameType
 import pytest
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import reads_bare_aggregate
+from trilogy.core.models.author.select_grain import reads_bare_aggregate
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.condition_utility import (
     gather_windows,

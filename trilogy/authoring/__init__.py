@@ -1,4 +1,4 @@
-from trilogy.constants import DEFAULT_NAMESPACE
+from trilogy.constants import DEFAULT_NAMESPACE, MagicConstants
 from trilogy.core.enums import (
     BooleanOperator,
     ComparisonOperator,
@@ -7,37 +7,38 @@ from trilogy.core.enums import (
     InfiniteFunctionArgs,
     Ordering,
     Purpose,
+    WindowOrder,
+    WindowType,
 )
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef, Metadata
+from trilogy.core.models.author.conditions import (
+    Comparison,
+    Conditional,
+    HavingClause,
+    Parenthetical,
+    SubselectComparison,
+    WhereClause,
+)
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
     CaseElse,
     CaseWhen,
-    Comment,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
     FilterItem,
     Function,
     FunctionCallWrapper,
-    HavingClause,
-    MagicConstants,
-    Metadata,
-    MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
-    OrderBy,
     OrderItem,
-    Parenthetical,
-    RowsetItem,
-    SubselectComparison,
-    WhereClause,
     WindowItem,
     WindowItemOrder,
     WindowItemOver,
-    WindowOrder,
-    WindowType,
+)
+from trilogy.core.models.author.lineage import (
+    Comment,
+    MultiSelectLineage,
+    OrderBy,
+    RowsetItem,
 )
 from trilogy.core.models.core import (
     ArrayType,

@@ -20,11 +20,8 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.author import (
-    Concept,
-    ConceptRef,
-    Function,
-)
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import (
     Address,
@@ -182,7 +179,7 @@ refresh `/fake/refresh.py`;
 
 def test_render_freshness_by_concept():
     """``freshness by <concept>`` uses the concept-list form."""
-    from trilogy.core.models.author import Grain
+    from trilogy.core.models.author.concept import Grain
 
     user_id = Concept(name="user_id", purpose=Purpose.KEY, datatype=DataType.INTEGER)
     updated_at = Concept(
@@ -422,7 +419,7 @@ def test_selective_import_parse_round_trip(tmp_path):
 
 
 def test_render_datasource_unpublished():
-    from trilogy.core.models.author import Grain
+    from trilogy.core.models.author.concept import Grain
 
     user_id = Concept(name="user_id", purpose=Purpose.KEY, datatype=DataType.INTEGER)
     ds = Datasource(
@@ -521,10 +518,10 @@ def test_render_datasource_multi_line_where():
     """A long datasource WHERE clause that wraps onto multiple lines stays
     properly indented under the ``where`` keyword."""
     from trilogy.core.enums import BooleanOperator, ComparisonOperator
-    from trilogy.core.models.author import (
+    from trilogy.core.models.author.concept import Grain
+    from trilogy.core.models.author.conditions import (
         Comparison,
         Conditional,
-        Grain,
         WhereClause,
     )
 

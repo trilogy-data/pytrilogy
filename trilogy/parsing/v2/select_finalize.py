@@ -71,21 +71,23 @@ from trilogy.core.having_normalization.substitution import (
     _substitute_condition_tree,
     _substitute_having_aggregates,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Function,
     Grain,
-    NavigationWindowItem,
-    NumberingWindowItem,
-    OrderBy,
-    OrderItem,
-    Parenthetical,
-    RowsetItem,
     UndefinedConcept,
     UndefinedConceptFull,
 )
+from trilogy.core.models.author.conditions import Parenthetical
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
+    Function,
+    NavigationWindowItem,
+    NumberingWindowItem,
+    OrderItem,
+)
+from trilogy.core.models.author.lineage import OrderBy, RowsetItem
+from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.environment import UndefinedConceptException
 from trilogy.core.statements.author import (
     ConceptTransform,
@@ -1645,7 +1647,8 @@ def finalize_select_statement(
                         ConceptUpdateKind.TOP_LEVEL_DECLARATION,
                         meta=meta,
                     )
-            adjusted = x.content.output.set_select_grain(
+            adjusted = set_select_grain(
+                x.content.output,
                 select.grain,
                 context.environment,
                 # under a select-level grouping spec, bare aggregates stay

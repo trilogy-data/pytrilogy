@@ -272,7 +272,7 @@ condition proves non-null), moved the environment's functional
 dependencies and authored key groups below the planner, and harvested the
 exact twins an AST scan found: the physical layer no longer imports the
 planner, and the planner's in-function imports fall from 36 to 11, all of
-them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seams 189 to 194 took the query-generation models the planner reads (`domain_graph`, `build`, `execute`, `plan_trace_model`; 11,484 lines): `DomainGraph` and `Factory` became layer chains, the plan trace's records moved out, and a runtime-only call graph moved `execute`'s and `build`'s leaves, leaving each one runtime cycle (2,449 and 2,023 lines) that only a design change splits. Seams 195 to 201 made those design changes and cut the models into the `build/` and `execute/` packages. Seams 202 to 210 took the query-generation tier the structural cut had left: `having_normalization` and `scope_diagnostics` as packages, and the last eleven functions over 100 lines (the `Factory`, the join scope, the reference graph's aggregate prune, `QueryDatasource.__add__`, and the author concept's derivation and select grain). Seam 211 measured the next one, the author model's runtime cycle. Seam 1 was re-measured: its blocker is the ranked owner
+them its own recursion or a type. Seam 107 measured seam 104's kept case: the costlier plan is the cover's (a lone gate's group supplies a key it must bridge back), `main` takes it for `= 3` too, and no rule over gate groups fixes it without growing other plans. Seams 108 to 111 gave the sub-graph label and the source-search node names one owner each, folded the near twins a statement-level scan found, and took the last strays (an ablation switch, two in-function imports and two stdlib ones). Seam 112 closed seam 107's lead: the cost was the FINAL's bridge, a ROOT joined at row grain where its keys' lookup would do, and with it gone seam 104's kept case lands. Seam 113 censused the cover's ten rank terms (every one decides) and narrowed the one seam 107 suspected. Seam 114 corrected the status the last PRs carried forward. Seam 115 retired seam 1's `relation_only` clause (a region of pairing keys alone gets no domain, so the election subtracts nothing), seam 116 fixed a planner error on `main` by asking `fed_gate` of the selected values too, and seam 117 re-measured the clauses left (`fed_gate`, `_lookup_spans`, `_slice_scope`). Seam 118 re-ran the decision census over the whole suite (seam 117's caution does not reproduce), seam 119 deleted the two arms it found construction rules out (the bridge's datasource gap-fill and a condition-routing tail), seam 120 typed a strategy node's parents as `QueryDatasource`s (seam 117's lead) and seam 121 gave a conjunction's atoms and a key's lookup grain one owner each. Seams 122 to 126, 128 to 133, 134 to 137, 138 to 143, 144 to 149 and 150 to 155 split the planner's, the optimizer's and the SQL renderer's longest decision functions into owned steps, and seam 127 recorded that #1302 closed seam 126's order-dependent plan. Seams 156 to 160 did the same for the planner's five longest modules: `strategy_builder`, `join_resolution`, `group_graph`, `condition_placement` and `concept_graph` (27,894 lines) are now 42 modules, one per stage step, none over 1,614 lines. Seams 161 to 171 took the next eleven (`source_planning`, `concept_strategies_v4`, `group_rules`, `join_plan`, `root_partition`, `join_order`, `grain_utility`, `discovery_utility`, `final_merge`, `group_graph_sets`, `final_assembly`; 19,833 lines) the same way: 58 modules, none over 809 lines, with `source_planning`'s recursion kept whole in one. Seams 172 to 184 took the rest of the 1,000-line tier and the audit's own `query_processor.py` (13 modules, 16,954 lines) the same way: 64 modules, none over 868 lines, `condition_utility`'s flat library split by the question it answers. Seams 185 to 188 took the audit's last two long modules, `dialect/base.py` and `merge_node` (5,963 lines), each mostly one class: the top-level names moved beside their readers, and each class became a linear chain of layer classes (`BaseDialect` over eight, `MergeNode` over four), none over 755 lines. Seams 189 to 194 took the query-generation models the planner reads (`domain_graph`, `build`, `execute`, `plan_trace_model`; 11,484 lines): `DomainGraph` and `Factory` became layer chains, the plan trace's records moved out, and a runtime-only call graph moved `execute`'s and `build`'s leaves, leaving each one runtime cycle (2,449 and 2,023 lines) that only a design change splits. Seams 195 to 201 made those design changes and cut the models into the `build/` and `execute/` packages. Seams 202 to 210 took the query-generation tier the structural cut had left: `having_normalization` and `scope_diagnostics` as packages, and the last eleven functions over 100 lines (the `Factory`, the join scope, the reference graph's aggregate prune, `QueryDatasource.__add__`, and the author concept's derivation and select grain). Seams 211 and 212 broke the author model's runtime cycle (each question the concept asked of its expressions is now its lineage's, or a function's above it) and cut the model into the `author/` package, which ends the structural phase. Seam 1 was re-measured: its blocker is the ranked owner
 election, not the padded fallback.
 
 1. **Extension rows as a first-class row source** (about 2,100 lines:
@@ -10101,25 +10101,6 @@ election, not the padded fallback.
      130), engine construction (`default_engine`, 129) and the
      environment's import handling and advice (seam 211).
 
-211. **The author model's runtime cycle (measured, not built).** The next
-     structural seam. `core/models/author.py` (4,010 lines) is the model
-     the `Factory` builds from, and it is one runtime cycle of 40
-     definitions (2,832 lines: `analyze.py --runtime`), the shape
-     `build.py` had before seams 198 and 200. Its lower half reads its
-     upper half at run time in eleven places: `ConceptRef.with_reference_replacement`
-     (`Function`), `Grain.__add__` (`Conditional`), and nine `Concept`
-     methods (`__post_init__`, `calculate_is_aggregate`,
-     `get_select_grain_and_keys` and its steps, `sources`,
-     `calculate_derivation`, `_lineage_has_inline_aggregate`,
-     `calculate_granularity`, `with_filter`), each an `isinstance` chain
-     over the expression and statement-lineage classes. Seam 198's move
-     applies: each becomes a question the lineage answers (`ConceptArgs`
-     already sits below the concept to carry the defaults), and the
-     package split follows, as seam 201's did for `build/`.
-     `models/environment.py`'s two long functions (`add_import`, 116;
-     `_find_similar_concepts`, 113) are import handling and error advice,
-     not query generation.
-
      **Gate** (seams 202 to 210 together, against `556feb9`):
      - **Corpus** (206 statements, summary-table aggregates included): 0
        moved.
@@ -10138,6 +10119,124 @@ election, not the padded fallback.
      - **Definitions:** `verify.py` for seam 202, 53 definitions identical.
      - `mypy trilogy` and `black` are clean. `ruff check` is at the base's
        own 231 (160 `ISC004`, 71 `EXE001`).
+
+211. **The author concept reads no expression class (landed).**
+     `models/author.py` (4,017 lines) was one runtime cycle of 40
+     definitions (2,832 lines), the shape `build.py` had before seams 198
+     and 200: its lower half (`ConceptRef`, `Grain`, `Concept`) read its
+     upper half at run time in eleven places. Each is now a question the
+     lineage answers, with the default on `ConceptArgs`, or a function
+     above the concept:
+     - **`Concept.__post_init__`.** It asked whether the lineage was a
+       `@fn(...)` marker, an aggregate wrapper with a `by`, or an `ALIAS`
+       function. These are `unwrapped` (the wrapper answers its
+       `content`), `pinned_grain` (the wrapper answers its `by` as
+       addresses) and `alias_arguments` (`Function` answers for `ALIAS`),
+       as `BuildConceptArgs.alias_arguments` already does.
+     - **`is_aggregate`.** `Concept.calculate_is_aggregate` is gone: a
+       function or a wrapper answers `is_aggregate_lineage` from its
+       operator.
+     - **The select grain.** `get_select_grain_and_keys` and its seam-210
+       steps, and `set_select_grain`, are module functions
+       (`select_grain_and_keys(concept, ...)`, `set_select_grain`) beside
+       the helpers they already called. Their four callers and two tests
+       pass the concept. The three copies of the lineage union are one
+       alias, `SelectGrainLineage`.
+     - **Derivation and granularity.** `calculate_derivation`,
+       `calculate_granularity` and `_lineage_has_inline_aggregate` were
+       classmethods answering for author and built lineages alike, with
+       in-function imports of `build`. They are functions of
+       `models/derivation.py`, which imports both models and sits above
+       them; the `Factory` and `parsing/common` call them there.
+     - **`Grain.__add__`.** It ANDs two where clauses through
+       `WhereClause.conjoined`, the construction `build` uses.
+       `prepend_where_stage` built the same twin and calls it too.
+     - **`Concept.with_filter`.** It built a `FilterItem` and is
+       `filtered_concept(concept, condition)`, beside the conditions. Only
+       a test called it.
+
+     One upward read stays: a reference into a late-bound struct
+     (`ConceptRef.with_reference_replacement`) becomes an `ATTR_ACCESS`
+     function. Every container a reference sits in reaches that branch,
+     and so does a bare reference that is a custom function's whole body,
+     so no owner above the reference sees every case. It imports `Function`
+     where it builds one, as `Function.__post_init__` already does
+     `BuildConcept`.
+
+     The 40 names fall into the model's own cycles: the concept with its
+     reference and grain (3), the boolean expressions (4), and the select
+     grain's recursion (4). No SQL moved.
+
+212. **The author model is a package, cut by domain (landed).** Plan
+     `author_domains.py` moves `models/author.py` into `models/author/`,
+     with an empty `__init__` and no re-exports:
+     - `concept` (758): `Concept`, `ConceptRef`, `Grain`, `ConceptArgs`
+       and the mixins, `Metadata`, the argument readers and
+       `LooseConceptList`;
+     - `functions` (943): `Function`, the call marker, the aggregate
+       wrapper and its grouping, windows, CASE, `OrderItem` and
+       `FilterItem`;
+     - `conditions` (857): parentheses, AND/OR, comparisons, BETWEEN,
+       WHERE and HAVING, the staged-where folds and `filtered_concept`;
+     - `lineage` (587): rowsets, subselects and subqueries, `SelectLineage`
+       and the multiselects, derive and align clauses;
+     - `select_grain` (674): seam 211's select grain and the aggregate
+       readers it walks;
+     - `expressions` (177): the `Expr` and `FuncArgs` unions,
+       `ReferenceReplacements` and `ArgBinding`;
+     - `custom` (186): `CustomFunctionFactory` and `CustomType`.
+
+     The runtime imports run one way: concept, then functions, conditions,
+     lineage, expressions, custom; `select_grain` reads the first four. The
+     conditions sit above the functions because a row-tuple operand is a
+     `Function`, and no function reads a condition at run time.
+
+     Two things a single module had for free are now explicit:
+     - **The dataclass deepcopy** is installed per module
+       (`install_dataclass_deepcopy` takes the classes a module defines).
+       The 47 dataclasses copy as they did, each by the same path.
+     - **Pydantic's names.** Pydantic resolves a dataclass's string
+       annotations in its own module's globals, and the modules name each
+       other only under `TYPE_CHECKING`; a type alias's own strings
+       (`CONCRETE_TYPES` names `MapType`) resolve there too. Once every
+       model exists, `custom._share_model_names` (the top module) gives
+       each model module the package's names, so `TypeAdapter` resolves on
+       each of the 47 dataclasses, and the environment's adapters and the
+       custom function round trip behave as before.
+
+     `verify.py` finds 102 of 103 definitions AST-identical in exactly one
+     module; `ConceptRef` differs only in the module its deferred
+     `Function` import names. No module of `models/author/` is over 943
+     lines. What is left over 1,000 lines in `models/` is `environment`
+     (2,173: imports, the concept dictionary and error advice) and
+     `datasource` (1,118: addresses, storage and the `Datasource` the
+     `Factory` builds from), not measured here.
+
+     **Gate** (seams 211 and 212 together, against `b702971`):
+     - **Corpus** (206 statements, summary-table aggregates included): 0
+       SQL moved after each seam. One error message names the class's new
+       module (`author.conditions.Comparison`).
+     - **Suite** (`-n 4`): 62,755 passed, none failed (62,754 on
+       `b702971`). SQL capture against `b702971`: 28 of 63,016 keys move,
+       all the README's known noise: column and union-arm order
+       (`test_input_narrowing`, `test_gcat`'s environment,
+       `test_config_bootstrap`, the script sources), ephemeral ports
+       (`test_unbuilt_sources`), the ingest CLI test's statement set and
+       dashboard keys one side's run did not capture. Rerun on both sides
+       under one `PYTHONHASHSEED`, the gcat, config and dashboard tests move
+       0 of 365 keys.
+     - **Oracle A/B** against `b702971`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       0 broken, 0 still bad, 0 SQL changed.
+     - **Coverage:** the split counts its moved lines as new; tests in
+       `tests/core/test_author_models.py` cover the base's untested ones
+       the patch check flagged (97.3% of the patch).
+     - **Fuzzer:** 540/540.
+     - **Definitions:** `verify.py` for seam 212, 102 of 103 identical
+       (`ConceptRef`'s deferred import). The deepcopy install set and the
+       custom-function round trip match `b702971`.
+     - `mypy trilogy` and `black` are clean. `ruff check` is at the base's
+       own 231.
 
 ## Gate used
 

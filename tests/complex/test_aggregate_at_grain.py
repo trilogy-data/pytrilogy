@@ -1,5 +1,5 @@
 from trilogy.core.enums import Granularity
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author.concept import Grain
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.bigquery import BigqueryDialect

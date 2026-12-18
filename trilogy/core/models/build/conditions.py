@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.author import WhereClause
+from trilogy.core.models.author.conditions import WhereClause
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildConceptArgs,

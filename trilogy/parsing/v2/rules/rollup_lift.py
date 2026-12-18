@@ -14,15 +14,14 @@ from dataclasses import dataclass, field, is_dataclass, replace
 from typing import Any
 
 from trilogy.core.enums import Derivation, Modifier, Purpose
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import HavingClause
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Concept,
-    ConceptRef,
-    HavingClause,
     NumberingWindowItem,
-    OrderBy,
     OrderItem,
 )
+from trilogy.core.models.author.lineage import OrderBy
 from trilogy.core.statements.author import (
     ConceptTransform,
     SelectItem,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.author import CustomType
+from trilogy.core.models.author.custom import CustomType
 from trilogy.core.models.core import CONCRETE_TYPES, ValidatedType
 from trilogy.core.statements.author import TypeDeclaration
 from trilogy.parsing.v2.rules_context import (

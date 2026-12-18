@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from trilogy.core.enums import ChartPlaceKind, ChartType, ConceptSource
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.statements.author import (
     CHART_ROLES,
     ChartLayer,

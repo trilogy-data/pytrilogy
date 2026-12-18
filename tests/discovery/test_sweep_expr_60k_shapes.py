@@ -24,8 +24,8 @@ from tests.discovery.test_rollup_resolution_laws import BASE
 from trilogy import Dialects
 from trilogy.core.enums import FunctionType
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import (
-    CaseSimpleWhen,
+from trilogy.core.models.author.functions import CaseSimpleWhen
+from trilogy.core.models.author.select_grain import (
     _reads_bare_aggregate,
     reads_bare_aggregate,
 )

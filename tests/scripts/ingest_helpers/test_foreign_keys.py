@@ -10,7 +10,7 @@ from trilogy.authoring import (
     Renderer,
 )
 from trilogy.core.enums import Modifier, Purpose
-from trilogy.core.models.author import Concept, Grain
+from trilogy.core.models.author.concept import Concept, Grain
 from trilogy.core.models.datasource import Address, ColumnAssignment
 from trilogy.scripts.ingest_helpers.fk_inference import FKBinding
 from trilogy.scripts.ingest_helpers.foreign_keys import (

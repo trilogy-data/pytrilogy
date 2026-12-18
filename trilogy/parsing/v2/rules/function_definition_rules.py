@@ -3,15 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from trilogy.core.models.author import (
-    ArgBinding,
-    Concept,
-    OrderItem,
-    SubselectItem,
-    TraitDataType,
-    WhereClause,
-)
-from trilogy.core.models.core import DataType, ValidatedType
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.conditions import WhereClause
+from trilogy.core.models.author.expressions import ArgBinding
+from trilogy.core.models.author.functions import OrderItem
+from trilogy.core.models.author.lineage import SubselectItem
+from trilogy.core.models.core import DataType, TraitDataType, ValidatedType
 from trilogy.core.statements.author import FunctionDeclaration
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

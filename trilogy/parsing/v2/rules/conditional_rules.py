@@ -4,7 +4,7 @@ from dataclasses import replace as dc_replace
 from typing import Any
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, FunctionType
-from trilogy.core.models.author import (
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
     Conditional,

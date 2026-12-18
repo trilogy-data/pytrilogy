@@ -1478,7 +1478,7 @@ select e1.name, e2.name -> manager_name;
 
 
 def test_shared_grain_cache_normalizes_per_scoped_join():
-    from trilogy.core.models.author import Grain
+    from trilogy.core.models.author.concept import Grain
     from trilogy.core.models.build.factory.factory import Factory
     from trilogy.parser import parse
 

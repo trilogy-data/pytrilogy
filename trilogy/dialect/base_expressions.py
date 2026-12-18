@@ -18,8 +18,9 @@ from trilogy.core.enums import (
     FunctionType,
     Ordering,
 )
+from trilogy.core.functions import arg_to_datatype
 from trilogy.core.like_patterns import ESCAPE, canonical
-from trilogy.core.models.author import ArgBinding, arg_to_datatype
+from trilogy.core.models.author.expressions import ArgBinding
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,

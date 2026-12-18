@@ -1,6 +1,7 @@
 from typing import Union
 
-from trilogy.core.models.author import ConceptRef, HavingClause
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import HavingClause
 
 
 class SelectTypeMixin:

@@ -4,7 +4,7 @@ from pathlib import Path
 from trilogy import Dialects, Environment, Executor
 from trilogy.core.enums import Derivation, Granularity, JoinType, Purpose
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.build.concept import BuildGrain
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.core import DataType

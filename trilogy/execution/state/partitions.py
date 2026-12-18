@@ -34,9 +34,9 @@ from typing import TYPE_CHECKING
 from trilogy import Executor
 from trilogy.constants import MagicConstants, logger
 from trilogy.core.enums import BooleanOperator, ComparisonOperator
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Comparison,
-    ConceptRef,
     Conditional,
     SubselectComparison,
     WhereClause,

@@ -18,23 +18,16 @@ from trilogy.core.enums import (
     PersistMode,
     Purpose,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain
+from trilogy.core.models.author.conditions import Comparison, Conditional, WhereClause
+from trilogy.core.models.author.functions import CaseElse, CaseWhen, Function, OrderItem
+from trilogy.core.models.author.lineage import (
     AlignClause,
     AlignItem,
-    CaseElse,
-    CaseWhen,
     Comment,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
-    Function,
-    Grain,
     MultiSelectLineage,
     OrderBy,
-    OrderItem,
     RowsetItem,
-    WhereClause,
 )
 from trilogy.core.models.core import (
     ArrayType,

@@ -41,16 +41,10 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.author import (
-    Concept,
-    ConceptRef,
-    CustomFunctionFactory,
-    Function,
-    FunctionCallWrapper,
-    Grain,
-    Metadata,
-    Parenthetical,
-)
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain, Metadata
+from trilogy.core.models.author.conditions import Parenthetical
+from trilogy.core.models.author.custom import CustomFunctionFactory
+from trilogy.core.models.author.functions import Function, FunctionCallWrapper
 from trilogy.core.models.datasource import (
     Address,
     ColumnAssignment,

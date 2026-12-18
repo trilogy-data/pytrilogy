@@ -1,7 +1,8 @@
 import time
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.select_grain import select_grain_and_keys
 
 DEPTH = 40
 
@@ -41,8 +42,8 @@ def test_a_deep_shared_lineage_plans_in_linear_time():
 def test_a_by_aggregate_beside_a_deep_key_chain_resolves_in_linear_time():
     env = shared_chain(DEPTH, root="id", extra=f"auto peer <- sum(x) by id + c{DEPTH};")
     start = time.monotonic()
-    _, grain, _ = env.concepts["peer"].get_select_grain_and_keys(
-        Grain(components={"local.id"}), env
+    _, grain, _ = select_grain_and_keys(
+        env.concepts["peer"], Grain(components={"local.id"}), env
     )
     assert time.monotonic() - start < 10
     assert grain.components == {"local.id"}

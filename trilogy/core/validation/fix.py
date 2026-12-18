@@ -10,7 +10,7 @@ from trilogy.authoring import (
 )
 from trilogy.core.enums import Modifier
 from trilogy.core.exceptions import DatasourceColumnBindingError
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.core import CONCRETE_TYPES
 from trilogy.core.models.datasource import ColumnAssignment
 from trilogy.core.validation.environment import validate_environment

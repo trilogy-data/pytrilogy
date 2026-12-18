@@ -1,5 +1,6 @@
 # from trilogy.compiler import compile
-from trilogy.core.models.author import Grain, Parenthetical
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.conditions import Parenthetical
 from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.query_processor import process_query

@@ -11,12 +11,8 @@ from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import JoinType, Purpose
 from trilogy.core.exceptions import UndefinedConceptException
-from trilogy.core.models.author import (
-    Concept,
-    ConceptRef,
-    CustomType,
-    UndefinedConceptFull,
-)
+from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConceptFull
+from trilogy.core.models.author.custom import CustomType
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment, _is_subsequence
 

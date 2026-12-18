@@ -10,16 +10,14 @@ from trilogy.core.enums import (
 )
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, Grain
+from trilogy.core.models.author.conditions import Comparison, WhereClause
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Comparison,
-    Concept,
     FilterItem,
     Function,
-    Grain,
     NumberingWindowItem,
     OrderItem,
-    WhereClause,
 )
 from trilogy.core.models.core import (
     DataType,

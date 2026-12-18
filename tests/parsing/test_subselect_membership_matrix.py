@@ -27,13 +27,10 @@ from trilogy import parse
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import ComparisonOperator, FunctionType
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
-    Comparison,
-    ConceptRef,
-    Function,
-    SubqueryItem,
-    SubselectComparison,
-)
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import Comparison, SubselectComparison
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import SubqueryItem
 from trilogy.core.models.core import DataType, TupleWrapper
 from trilogy.parsing.v2.model import HydrationError
 

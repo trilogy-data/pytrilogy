@@ -1,8 +1,7 @@
 from pytest import raises
 
 from trilogy import Dialects
-from trilogy.core.models.author import TraitDataType
-from trilogy.core.models.core import DataType
+from trilogy.core.models.core import DataType, TraitDataType
 from trilogy.parsing.parse_engine_v2 import parse_text
 from trilogy.parsing.v2.model import HydrationError
 

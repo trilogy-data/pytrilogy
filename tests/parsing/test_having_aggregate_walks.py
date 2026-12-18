@@ -11,14 +11,12 @@ from trilogy.core.having_normalization.aggregates import (
     _collect_condition_aggregates,
     scalar_where_aggregate_advice,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import Comparison, Conditional, Parenthetical
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Comparison,
-    ConceptRef,
-    Conditional,
     Function,
     FunctionCallWrapper,
-    Parenthetical,
 )
 from trilogy.core.models.core import DataType
 

@@ -7,7 +7,7 @@ from typing import Any
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier
 from trilogy.core.exceptions import UnsupportedDialectFeature
-from trilogy.core.models.author import arg_to_datatype
+from trilogy.core.functions import arg_to_datatype
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,

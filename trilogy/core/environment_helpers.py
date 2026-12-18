@@ -4,8 +4,14 @@ from typing import TYPE_CHECKING
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import ConceptSource, DatePart, FunctionType, Purpose
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import Concept, Function, Grain, Metadata, TraitDataType
-from trilogy.core.models.core import DataType, StructType, arg_to_datatype
+from trilogy.core.models.author.concept import Concept, Grain, Metadata
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.core import (
+    DataType,
+    StructType,
+    TraitDataType,
+    arg_to_datatype,
+)
 from trilogy.core.models.environment import Environment
 
 if TYPE_CHECKING:

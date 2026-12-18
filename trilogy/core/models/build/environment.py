@@ -13,7 +13,7 @@ from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.exceptions import (
     UndefinedConceptException,
 )
-from trilogy.core.models.author import UnionSelectLineage
+from trilogy.core.models.author.lineage import UnionSelectLineage
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFunction

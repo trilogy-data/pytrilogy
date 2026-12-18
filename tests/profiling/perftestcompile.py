@@ -9,15 +9,13 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import (
-    Comparison,
-    Concept,
+from trilogy.core.models.author.concept import Concept, Grain
+from trilogy.core.models.author.conditions import Comparison, WhereClause
+from trilogy.core.models.author.functions import (
     FilterItem,
     Function,
-    Grain,
     NumberingWindowItem,
     OrderItem,
-    WhereClause,
 )
 
 # from trilogy.compiler import compile

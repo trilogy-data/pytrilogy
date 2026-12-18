@@ -6,7 +6,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from trilogy.core.enums import Derivation, FunctionType, Purpose
-from trilogy.core.models.author import Concept, RowsetItem
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.lineage import RowsetItem
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,

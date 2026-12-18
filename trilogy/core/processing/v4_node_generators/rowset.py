@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
-from trilogy.core.models.author import MultiSelectLineage, SelectLineage
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment

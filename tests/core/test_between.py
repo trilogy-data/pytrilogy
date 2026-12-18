@@ -1,10 +1,10 @@
 import pytest
 
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Purpose
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    ConceptRef,
     Conditional,
     Parenthetical,
 )

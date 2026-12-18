@@ -15,7 +15,7 @@ from typing import Any
 from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, logger
 from trilogy.core.enums import CreateMode, PersistMode, ShowCategory
 from trilogy.core.internal import DEFAULT_CONCEPTS
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.datasource import Datasource
 from trilogy.core.models.environment import Environment
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE

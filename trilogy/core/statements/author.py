@@ -23,37 +23,43 @@ from trilogy.core.enums import (
     ShowCategory,
     ValidationScope,
 )
-from trilogy.core.models.author import (
-    AggregateGrouping,
-    AggregateWrapper,
-    AlignClause,
-    ArgBinding,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    CustomType,
-    DeriveClause,
-    Expr,
+    Grain,
+    HasUUID,
+    Metadata,
+    UndefinedConcept,
+    get_concept_arguments,
+)
+from trilogy.core.models.author.conditions import (
+    HavingClause,
+    Parenthetical,
+    WhereClause,
+    combine_staged_wheres,
+)
+from trilogy.core.models.author.custom import CustomType
+from trilogy.core.models.author.expressions import ArgBinding, Expr
+from trilogy.core.models.author.functions import (
+    AggregateGrouping,
+    AggregateWrapper,
     FilterItem,
     Function,
     FunctionCallWrapper,
-    Grain,
-    HasUUID,
-    HavingClause,
-    Metadata,
+    WindowItem,
+)
+from trilogy.core.models.author.lineage import (
+    AlignClause,
+    DeriveClause,
     MultiSelectLineage,
     OrderBy,
-    Parenthetical,
     RollupSelectLineage,
     RowsetItem,
     SelectLineage,
     SubselectItem,
-    UndefinedConcept,
     UnionSelectLineage,
-    WhereClause,
-    WindowItem,
-    combine_staged_wheres,
-    get_concept_arguments,
 )
+from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.core import DataType, TraitDataType, ValidatedType
 from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
 from trilogy.core.models.environment import (
@@ -334,8 +340,8 @@ class SelectStatement(HasUUID, SelectTypeMixin):
                         version = environment.concepts[x.concept.address]
                         if version.metadata.concept_source == ConceptSource.SELECT:
                             environment.add_concept(x.content.output, force=True)
-                x.content.output = x.content.output.set_select_grain(
-                    output.grain, environment
+                x.content.output = set_select_grain(
+                    x.content.output, output.grain, environment
                 )
                 # we might not need this
                 output.local_concepts[x.content.output.address] = x.content.output

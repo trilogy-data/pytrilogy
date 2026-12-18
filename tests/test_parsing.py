@@ -11,7 +11,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.exceptions import MissingParameterException
 from trilogy.core.functions import argument_to_purpose, function_args_to_output_purpose
-from trilogy.core.models.author import (
+from trilogy.core.models.author.conditions import (
     Comparison,
     Conditional,
     SubselectComparison,
@@ -342,7 +342,7 @@ select
 
 
 def test_between():
-    from trilogy.core.models.author import Between
+    from trilogy.core.models.author.conditions import Between
 
     _, parsed = parse_text(
         "const order_id <- 4; SELECT order_id  WHERE order_id BETWEEN 3 and 5;"

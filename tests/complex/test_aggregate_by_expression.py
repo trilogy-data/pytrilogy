@@ -1,5 +1,6 @@
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import AggregateWrapper, ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.functions import AggregateWrapper
 from trilogy.parser import parse
 
 

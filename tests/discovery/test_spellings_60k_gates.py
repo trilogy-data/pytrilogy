@@ -10,7 +10,7 @@ import pytest
 
 from tests.discovery.test_oracle_sweep_laws import executor, normalize
 from trilogy import Environment, parse
-from trilogy.core.models.author import Conditional
+from trilogy.core.models.author.conditions import Conditional
 
 CASES = [
     # seed 12917: the filtered id read as a value of (city, species)

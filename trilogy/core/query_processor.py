@@ -7,13 +7,12 @@ from trilogy.core.domain_edges import tag_scoped_joins
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import FunctionType, JoinType
-from trilogy.core.models.author import (
-    ConceptRef,
-    Function,
+from trilogy.core.models.author.concept import ConceptRef, compute_safe_address
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import (
     RollupSelectLineage,
     RowsetItem,
     SelectLineage,
-    compute_safe_address,
 )
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import (

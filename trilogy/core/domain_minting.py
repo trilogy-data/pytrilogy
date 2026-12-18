@@ -15,7 +15,8 @@ from trilogy.core.domain_edges import (
 )
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import Derivation, FunctionType, Purpose
-from trilogy.core.models.author import RowsetItem, _reads_bare_aggregate
+from trilogy.core.models.author.lineage import RowsetItem
+from trilogy.core.models.author.select_grain import _reads_bare_aggregate
 
 
 def _unique_concepts(environment: Any) -> Iterable[Any]:
@@ -75,7 +76,7 @@ def _row_determinants(datasource: Any) -> frozenset[str]:
 
 
 def _is_alias(lineage: Any) -> bool:
-    from trilogy.core.models.author import Function
+    from trilogy.core.models.author.functions import Function
     from trilogy.core.models.build.functions import BuildFunction
 
     return (

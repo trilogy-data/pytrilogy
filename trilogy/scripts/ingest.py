@@ -21,7 +21,7 @@ from trilogy.authoring import (
 )
 from trilogy.constants import DEFAULT_NAMESPACE, REMOTE_PREFIXES, logger
 from trilogy.core.enums import AddressType, Modifier, Purpose
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import (
     Concept,
     Grain,
     Metadata,

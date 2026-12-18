@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from trilogy.core.models.author import ConceptRef, FilterItem, Function, RowsetItem
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.functions import FilterItem, Function
+from trilogy.core.models.author.lineage import RowsetItem
 from trilogy.core.models.environment import Environment
 from trilogy.parser import parse
 

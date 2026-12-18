@@ -40,19 +40,20 @@ from trilogy.core.exceptions import (
     InvalidSyntaxException,
     UndefinedConceptException,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptArgs,
     ConceptRef,
-    CustomFunctionFactory,
-    CustomType,
-    Function,
-    MultiSelectLineage,
-    RowsetItem,
-    SelectLineage,
     UndefinedConcept,
     UndefinedConceptFull,
     address_with_namespace,
+)
+from trilogy.core.models.author.custom import CustomFunctionFactory, CustomType
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import (
+    MultiSelectLineage,
+    RowsetItem,
+    SelectLineage,
 )
 from trilogy.core.models.core import DataType, StructType
 from trilogy.core.models.datasource import (
@@ -857,7 +858,7 @@ _datasource_ta: _TypeAdapter | None = None
 def _concept_adapter():
     global _concept_ta
     if _concept_ta is None:
-        from trilogy.core.models.author import Concept
+        from trilogy.core.models.author.concept import Concept
 
         _concept_ta = _TypeAdapter(Concept)
     return _concept_ta
@@ -873,7 +874,7 @@ def _datasource_adapter():
 def _custom_type_adapter():
     global _custom_type_ta
     if _custom_type_ta is None:
-        from trilogy.core.models.author import CustomType
+        from trilogy.core.models.author.custom import CustomType
 
         _custom_type_ta = _TypeAdapter(CustomType)
     return _custom_type_ta

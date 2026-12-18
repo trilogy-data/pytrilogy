@@ -22,18 +22,15 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Function,
     Grain,
     Metadata,
-    RowsetItem,
-    RowsetLineage,
-    SelectLineage,
     address_with_namespace,
 )
+from trilogy.core.models.author.functions import AggregateWrapper, Function
+from trilogy.core.models.author.lineage import RowsetItem, RowsetLineage, SelectLineage
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import (
     MultiSelectStatement,

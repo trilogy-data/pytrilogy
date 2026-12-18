@@ -11,11 +11,8 @@ runs it.
 """
 
 from trilogy.core.enums import Purpose
-from trilogy.core.models.author import (
-    AggregateWrapper,
-    FunctionCallWrapper,
-    SelectLineage,
-)
+from trilogy.core.models.author.functions import AggregateWrapper, FunctionCallWrapper
+from trilogy.core.models.author.lineage import SelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildAggregateWrapper

@@ -33,19 +33,16 @@ from trilogy.core.grain_pin import (
     reads_nested_value,
     statement_graph,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain
+from trilogy.core.models.author.conditions import WhereClause
+from trilogy.core.models.author.functions import (
     AggregateGrouping,
     AggregateWrapper,
-    Concept,
-    ConceptRef,
     Function,
     FunctionCallWrapper,
-    Grain,
-    MultiSelectLineage,
-    RowsetLineage,
-    WhereClause,
-    raw_select_grain,
 )
+from trilogy.core.models.author.lineage import MultiSelectLineage, RowsetLineage
+from trilogy.core.models.author.select_grain import raw_select_grain
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildParenthetical, BuildWhereClause
 from trilogy.core.models.build.constants import (

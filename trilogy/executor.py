@@ -25,7 +25,10 @@ from trilogy.core.enums import (
     ValidationScope,
 )
 from trilogy.core.exceptions import ConfigurationException, QueryTimeoutException
-from trilogy.core.models.author import Comment, Comparison, Concept, Function
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.conditions import Comparison
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper

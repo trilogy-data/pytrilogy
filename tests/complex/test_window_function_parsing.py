@@ -3,7 +3,7 @@ from pytest import raises
 
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.models.author import Function
+from trilogy.core.models.author.functions import Function
 from trilogy.core.query_node import get_query_datasources
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement, WindowItem
@@ -166,7 +166,7 @@ def test_sql_window_multi_arg_keys():
     grain keys; the window concept's keys widen so the planner pulls them
     through gen_window_node's enrichment join. Used by q67 (TPC-DS) when ranking
     ROLLUP output."""
-    from trilogy.core.models.author import NumberingWindowItem
+    from trilogy.core.models.author.functions import NumberingWindowItem
 
     declarations = """
 key user_id int;
@@ -194,7 +194,7 @@ def test_sql_window_partition_by_expression():
     """PARTITION BY should accept arbitrary expressions (function calls,
     arithmetic, CASE). The parse phase keeps them as raw expressions; the
     build phase materializes them into factory-local concepts."""
-    from trilogy.core.models.author import NumberingWindowItem
+    from trilogy.core.models.author.functions import NumberingWindowItem
 
     declarations = """
 key user_id int;
@@ -232,7 +232,7 @@ select user_id, country, region, score, expr_rank;
 
 def test_sql_window_lag_with_offset():
     """Test SQL-like lag/lead with offset inside parentheses: lag(field, 2)"""
-    from trilogy.core.models.author import NavigationWindowItem
+    from trilogy.core.models.author.functions import NavigationWindowItem
 
     declarations = """
 const x <- unnest([1,2,3,4,5]);
@@ -325,7 +325,7 @@ property x.lagged <- lag(x, 3) over (order by x asc);
 
 def test_window_to_aggregate_optimization():
     """Window functions without ORDER BY should be converted to aggregates."""
-    from trilogy.core.models.author import AggregateWrapper
+    from trilogy.core.models.author.functions import AggregateWrapper
 
     # Use legacy syntax: sum field over partition_field
     declarations = """
@@ -356,7 +356,7 @@ property user_id.running_total <- sum score over country order by user_id asc;
 
 def test_window_to_aggregate_execution():
     """Verify that converted window functions execute correctly."""
-    from trilogy.core.models.author import AggregateWrapper
+    from trilogy.core.models.author.functions import AggregateWrapper
 
     declarations = """
 key id int;

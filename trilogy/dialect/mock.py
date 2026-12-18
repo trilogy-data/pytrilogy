@@ -15,14 +15,13 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import (
     Comparison,
-    Concept,
-    ConceptRef,
     Conditional,
-    Function,
     SubselectComparison,
 )
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     ArrayType,

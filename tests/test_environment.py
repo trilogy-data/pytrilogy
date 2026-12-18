@@ -9,7 +9,7 @@ from trilogy.core.exceptions import (
     FrozenEnvironmentException,
     UndefinedConceptException,
 )
-from trilogy.core.models.author import Concept
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment, LazyEnvironment
 

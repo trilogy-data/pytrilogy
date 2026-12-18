@@ -13,13 +13,9 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.exceptions import InvalidSyntaxException, UndefinedConceptException
-from trilogy.core.models.author import (
-    ConceptRef,
-    Metadata,
-    NumberingWindowItem,
-    SubselectComparison,
-    UndefinedConcept,
-)
+from trilogy.core.models.author.concept import ConceptRef, Metadata, UndefinedConcept
+from trilogy.core.models.author.conditions import SubselectComparison
+from trilogy.core.models.author.functions import NumberingWindowItem
 from trilogy.core.models.core import ArrayType, DataType, TraitDataType
 from trilogy.core.models.environment import (
     DictImportResolver,
@@ -514,7 +510,7 @@ def test_parse_text_v2_not_like_infix(
 ) -> None:
     # SQL-style ``x not like 'y'`` parses to the same first-class operator on
     # both backends, regardless of casing / interior whitespace.
-    from trilogy.core.models.author import Comparison
+    from trilogy.core.models.author.conditions import Comparison
 
     with _using_backend(backend):
         env, _ = parse_text(
@@ -531,7 +527,7 @@ def test_parse_text_v2_not_like_infix(
     ["lower(x) <> lower(y)", "x <> 'STORE'", "x<>y", "n <> 1 and n <= 2 and n < 3"],
 )
 def test_sql_not_equal_is_an_alias_for_ne(backend: ParserBackend, condition: str):
-    from trilogy.core.models.author import Comparison
+    from trilogy.core.models.author.conditions import Comparison
 
     prelude = "key n int;\nproperty n.x string;\nproperty n.y string;\n"
     query = f"select n where {condition};"

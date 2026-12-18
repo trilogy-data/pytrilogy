@@ -18,7 +18,7 @@ from trilogy.core.enums import (
     UnnestMode,
     WindowType,
 )
-from trilogy.core.models.author import get_basic_type
+from trilogy.core.models.author.functions import get_basic_type
 from trilogy.core.models.core import DataType, MapWrapper, NumericType, base_type
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join

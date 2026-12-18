@@ -7,7 +7,8 @@ from typing import Any, cast
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import ConceptSource, FunctionType, Purpose
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import Concept, CustomFunctionFactory, Metadata
+from trilogy.core.models.author.concept import Concept, Metadata
+from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.core import StructType, arg_to_datatype
 from trilogy.core.models.environment import Environment
 from trilogy.parsing.v2.model import HydrationDiagnostic, HydrationError

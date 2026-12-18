@@ -20,18 +20,17 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.author import (
-    Comment,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Function,
     Grain,
     Metadata,
-    OrderBy,
     UndefinedConcept,
     UndefinedConceptFull,
-    WhereClause,
 )
+from trilogy.core.models.author.conditions import WhereClause
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import Comment, OrderBy
 from trilogy.core.models.core import DataType, ListWrapper
 from trilogy.core.models.datasource import (
     LAG_UNIT_SECONDS,
@@ -780,13 +779,13 @@ def datasource_assert_clause(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> DatasourceAssertion:
-    from trilogy.core.models.author import (
+    from trilogy.core.models.author.conditions import (
         Between,
         Comparison,
         Conditional,
-        FunctionCallWrapper,
         Parenthetical,
     )
+    from trilogy.core.models.author.functions import FunctionCallWrapper
     from trilogy.parsing.v2.rules.function_rules import _expr_to_boolean
 
     args = hydrated_children(node, hydrate)

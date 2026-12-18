@@ -16,25 +16,25 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.grain_pin import by_anchors, inline_basic
-from trilogy.core.models.author import (
-    AggregateWrapper,
-    AlignItem,
-    Between,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
+    Grain,
+    UndefinedConcept,
+)
+from trilogy.core.models.author.conditions import Between, WhereClause
+from trilogy.core.models.author.expressions import FuncArgs
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     FilterItem,
-    FuncArgs,
     Function,
     FunctionCallWrapper,
-    Grain,
     NavigationWindowItem,
     NumberingWindowItem,
     OrderItem,
-    RowsetLineage,
-    UndefinedConcept,
-    WhereClause,
     WindowItem,
 )
+from trilogy.core.models.author.lineage import AlignItem, RowsetLineage
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,

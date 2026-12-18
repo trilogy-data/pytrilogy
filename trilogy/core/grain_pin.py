@@ -31,24 +31,23 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.having_normalization.aggregates import _child_exprs
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConcept
+from trilogy.core.models.author.conditions import (
+    Comparison,
+    Conditional,
+    Parenthetical,
+    WhereClause,
+)
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
     CaseElse,
     CaseSimpleWhen,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
     FilterItem,
     Function,
-    Parenthetical,
-    RowsetItem,
-    SelectLineage,
-    UndefinedConcept,
-    WhereClause,
     WindowItem,
 )
+from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
 from trilogy.core.models.environment import Environment
 
 # What takes a value where its arguments are NULL; a CASE does so through
