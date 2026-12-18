@@ -188,17 +188,10 @@ def _alias_source(address: str, context: RuleContext) -> str:
     return address
 
 
-def _lower_set_op(
-    node: SyntaxNode,
-    context: RuleContext,
-    hydrate: HydrateFunction,
-    namespace: str,
-    operator: SetOperator,
-) -> UnionSelectStatement:
-    """Lower a `union(...)`/`except(...)`/`intersect(...)` node to a
-    UnionSelectStatement whose output concepts are bound (and registered)
-    under ``namespace``."""
-    surface = _TVF_SURFACE_NAMES[operator]
+def _set_op_nodes(
+    node: SyntaxNode, surface: str
+) -> tuple[list[SyntaxNode], SyntaxNode]:
+    """A set op's arm nodes and its output signature node."""
     arm_nodes: list[SyntaxNode] = []
     output_node: SyntaxNode | None = None
     for child in node.child_nodes():
@@ -217,23 +210,23 @@ def _lower_set_op(
         raise InvalidSyntaxException(
             f"{surface}(...) requires at least two relational arms."
         )
+    return arm_nodes, output_node
 
-    outputs: list[TVFOutputItem] = hydrate(output_node)
-    declared = len(outputs)
-    signature = list(outputs)
-    if any(out.name == ARM_KEY for out in outputs):
-        raise InvalidSyntaxException(
-            f"{surface}(...) output name `{ARM_KEY}` is reserved; rename it."
-        )
 
+def _hydrate_set_op_arms(
+    arm_nodes: list[SyntaxNode],
+    context: RuleContext,
+    hydrate: HydrateFunction,
+    stacked: bool,
+    rowset_name: str | None,
+) -> tuple[list[SelectStatement], list[str]]:
+    """Each arm finalized under its own alias scope, and the scopes."""
     # Each arm is hydrated under its own alias scope so identical surface names
     # (`-> dt` in every arm) mangle to distinct internal addresses; the
     # positional binding below ties each arm's i-th column to one output. The
     # scope carries the rowset name, or a set op whose arm reads another set-op
     # rowset would rebind that rowset's arm columns to its own.
-    rowset_name = context.semantic_state.current_rowset_name
     arm_scope = f"__{rowset_name}_arm" if rowset_name is not None else "__tvf_arm"
-    stacked = operator == SetOperator.UNION_ALL
     arms: list[SelectStatement] = []
     arm_scopes = [f"{arm_scope}_{i}" for i in range(len(arm_nodes))]
     for i, arm_node in enumerate(arm_nodes):
@@ -243,7 +236,12 @@ def _lower_set_op(
             _add_arm_key(arm, arm_scopes[i], i, context)
         finalize_select_statement(arm, context)
         arms.append(arm)
+    return arms, arm_scopes
 
+
+def _check_arm_widths(
+    arms: list[SelectStatement], surface: str, declared: int, stacked: bool
+) -> None:
     for i, arm in enumerate(arms):
         n = len(arm.output_components) - stacked
         if n != declared:
@@ -253,6 +251,14 @@ def _lower_set_op(
                 "column per output item, in order."
             )
 
+
+def _set_op_align(
+    outputs: list[TVFOutputItem],
+    arms: list[SelectStatement],
+    namespace: str,
+    rowset_name: str | None,
+    context: RuleContext,
+) -> AlignClause:
     # Named form (`with combined as union(...) -> (k, v)`) is lowered inside the
     # rowset's alias scope: register the union's aligned outputs under the hidden
     # per-rowset name (`local._combined_k`) instead of the bare `local.k`, so they
@@ -261,26 +267,35 @@ def _lower_set_op(
     # wrapping unmangles the name back to `combined.k`. The inline form has no
     # rowset scope, so its outputs keep their bare names (resolved in the trailing
     # select).
-    if stacked:
-        outputs = [*outputs, TVFOutputItem(name=ARM_KEY, purpose=Purpose.KEY)]
-    align_items = [
-        AlignItem(
-            alias=(
-                context.semantic_state.mangle_rowset_alias(rowset_name, out.name)
-                if rowset_name is not None
-                else out.name
-            ),
-            namespace=namespace,
-            concepts=[arm.output_components[pos] for arm in arms],
-            hidden=False,
-        )
-        for pos, out in enumerate(outputs)
-    ]
-    align_c = AlignClause(items=align_items)
+    return AlignClause(
+        items=[
+            AlignItem(
+                alias=(
+                    context.semantic_state.mangle_rowset_alias(rowset_name, out.name)
+                    if rowset_name is not None
+                    else out.name
+                ),
+                namespace=namespace,
+                concepts=[arm.output_components[pos] for arm in arms],
+                hidden=False,
+            )
+            for pos, out in enumerate(outputs)
+        ]
+    )
 
-    positions = _identity_positions(arms, operator, declared, context)
-    if stacked:
-        positions.add(declared)
+
+def _set_op_concepts(
+    node: SyntaxNode,
+    outputs: list[TVFOutputItem],
+    align_c: AlignClause,
+    arms: list[SelectStatement],
+    operator: SetOperator,
+    positions: set[int],
+    namespace: str,
+    context: RuleContext,
+) -> list[Concept]:
+    """The set op's output concepts, registered as it defines them."""
+    align_items = align_c.items
     identity = {f"{namespace}.{align_items[p].alias}" for p in positions}
     derived_concepts = []
     for pos, out in enumerate(outputs):
@@ -302,7 +317,43 @@ def _lower_set_op(
         )
         derived_concepts.append(concept)
         context.add_multiselect_concept(concept, meta=core_meta(node.meta))
+    return derived_concepts
 
+
+def _lower_set_op(
+    node: SyntaxNode,
+    context: RuleContext,
+    hydrate: HydrateFunction,
+    namespace: str,
+    operator: SetOperator,
+) -> UnionSelectStatement:
+    """Lower a `union(...)`/`except(...)`/`intersect(...)` node to a
+    UnionSelectStatement whose output concepts are bound (and registered)
+    under ``namespace``."""
+    surface = _TVF_SURFACE_NAMES[operator]
+    arm_nodes, output_node = _set_op_nodes(node, surface)
+    outputs: list[TVFOutputItem] = hydrate(output_node)
+    declared = len(outputs)
+    signature = list(outputs)
+    if any(out.name == ARM_KEY for out in outputs):
+        raise InvalidSyntaxException(
+            f"{surface}(...) output name `{ARM_KEY}` is reserved; rename it."
+        )
+    stacked = operator == SetOperator.UNION_ALL
+    rowset_name = context.semantic_state.current_rowset_name
+    arms, arm_scopes = _hydrate_set_op_arms(
+        arm_nodes, context, hydrate, stacked, rowset_name
+    )
+    _check_arm_widths(arms, surface, declared, stacked)
+    if stacked:
+        outputs = [*outputs, TVFOutputItem(name=ARM_KEY, purpose=Purpose.KEY)]
+    align_c = _set_op_align(outputs, arms, namespace, rowset_name, context)
+    positions = _identity_positions(arms, operator, declared, context)
+    if stacked:
+        positions.add(declared)
+    derived_concepts = _set_op_concepts(
+        node, outputs, align_c, arms, operator, positions, namespace, context
+    )
     return UnionSelectStatement(
         selects=arms,
         align=align_c,

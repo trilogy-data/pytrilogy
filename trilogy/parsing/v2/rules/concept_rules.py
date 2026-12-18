@@ -268,6 +268,113 @@ def _declare_key(concept: Concept) -> None:
     concept.keys = None
 
 
+def _derivation_target(
+    raw_name: Any, purpose: Purpose | None, context: RuleContext
+) -> tuple[str, str, list[str]]:
+    """The name, namespace and declared keys a derivation defines."""
+    if isinstance(raw_name, str):
+        _, namespace, name, parent_concept = parse_concept_reference(
+            raw_name,
+            context.environment,
+            purpose,
+            concepts=context.concepts,
+        )
+        keys = (
+            [context.concepts.require(parent_concept).address] if parent_concept else []
+        )
+        return name, namespace, keys
+    key_refs, name = raw_name
+    # A `<keys>.name <- expr` derivation declares `name` in the current
+    # file's namespace — never a grain key's namespace. Pushing a derived
+    # concept up into a parent/imported namespace orphans it across import
+    # boundaries and is inconsistent with the other `<...>` property forms.
+    namespace = context.environment.namespace or DEFAULT_NAMESPACE
+    return name, namespace, [x.address for x in key_refs]
+
+
+def _expression_concept(
+    node: SyntaxNode,
+    source_value: Any,
+    name: str,
+    namespace: str,
+    purpose: Purpose | None,
+    keys: list[str],
+    metadata: Metadata | None,
+    context: RuleContext,
+) -> Concept:
+    concept_value = arbitrary_to_concept(
+        source_value,
+        name=name,
+        namespace=namespace,
+        environment=context.environment,
+        metadata=metadata,
+    )
+    if purpose == Purpose.KEY:
+        _declare_key(concept_value)
+    elif (
+        purpose
+        and purpose != Purpose.AUTO
+        and concept_value.purpose != purpose
+        and purpose != Purpose.CONSTANT
+    ):
+        raise fail(
+            node,
+            f'Concept {name} purpose {concept_value.purpose} does not match declared purpose {purpose}. Suggest defaulting to "auto"',
+        )
+    if purpose == Purpose.PROPERTY and keys:
+        new_keys = set(keys)
+        # NumberingWindowItem's extra arguments widen the concept's keys
+        # — preserve them even when an explicit `property <keys>.x` clause
+        # is present, so the planner pulls them through gen_window_node's
+        # enrichment join.
+        if isinstance(source_value, NumberingWindowItem):
+            new_keys |= {a.address for a in source_value.arguments}
+        concept_value.keys = new_keys
+    return concept_value
+
+
+def _alias_concept(
+    node: SyntaxNode,
+    source_value: ConceptRef,
+    name: str,
+    namespace: str,
+    purpose: Purpose | None,
+    metadata: Metadata | None,
+    context: RuleContext,
+) -> Concept:
+    concept_value = arbitrary_to_concept(
+        context.function_factory.create_function(
+            [source_value],
+            FunctionType.ALIAS,
+            meta=core_meta(node.meta),
+        ),
+        name=name,
+        namespace=namespace,
+        environment=context.environment,
+        metadata=metadata,
+    )
+    if purpose == Purpose.KEY:
+        source = context.environment.concepts.get(source_value.address)
+        if source is not None and source.purpose == Purpose.KEY:
+            # a renamed key has its source's rows
+            concept_value.purpose = Purpose.KEY
+        else:
+            _declare_key(concept_value)
+    return concept_value
+
+
+def _invalid_derivation(
+    node: SyntaxNode, source_value: Any, context: RuleContext
+) -> Exception:
+    snippet = ""
+    if node.meta and node.meta.start_pos is not None and node.meta.end_pos is not None:
+        snippet = context.source_text[node.meta.start_pos : node.meta.end_pos]
+    return fail(
+        node,
+        f"Received invalid type {type(source_value)} {source_value} as input to concept derivation: `{snippet}`",
+    )
+
+
 def concept_derivation(
     node: SyntaxNode,
     context: RuleContext,
@@ -279,25 +386,7 @@ def concept_derivation(
         metadata = metadata or Metadata()
         metadata.hidden = True
     purpose = hydrate(syntax.purpose)
-    raw_name = hydrate(syntax.name)
-    if isinstance(raw_name, str):
-        _, namespace, name, parent_concept = parse_concept_reference(
-            raw_name,
-            context.environment,
-            purpose,
-            concepts=context.concepts,
-        )
-        keys = (
-            [context.concepts.require(parent_concept).address] if parent_concept else []
-        )
-    else:
-        keys, name = raw_name
-        keys = [x.address for x in keys]
-        # A `<keys>.name <- expr` derivation declares `name` in the current
-        # file's namespace — never a grain key's namespace. Pushing a derived
-        # concept up into a parent/imported namespace orphans it across import
-        # boundaries and is inconsistent with the other `<...>` property forms.
-        namespace = context.environment.namespace or DEFAULT_NAMESPACE
+    name, namespace, keys = _derivation_target(hydrate(syntax.name), purpose, context)
     source_value = hydrate(syntax.source)
     while isinstance(source_value, Parenthetical):
         source_value = source_value.content
@@ -319,34 +408,9 @@ def concept_derivation(
             SubselectItem,
         ),
     ):
-        concept_value = arbitrary_to_concept(
-            source_value,
-            name=name,
-            namespace=namespace,
-            environment=context.environment,
-            metadata=metadata,
+        concept_value = _expression_concept(
+            node, source_value, name, namespace, purpose, keys, metadata, context
         )
-        if purpose == Purpose.KEY:
-            _declare_key(concept_value)
-        elif (
-            purpose
-            and purpose != Purpose.AUTO
-            and concept_value.purpose != purpose
-            and purpose != Purpose.CONSTANT
-        ):
-            raise fail(
-                node,
-                f'Concept {name} purpose {concept_value.purpose} does not match declared purpose {purpose}. Suggest defaulting to "auto"',
-            )
-        if purpose == Purpose.PROPERTY and keys:
-            new_keys = set(keys)
-            # NumberingWindowItem's extra arguments widen the concept's keys
-            # — preserve them even when an explicit `property <keys>.x` clause
-            # is present, so the planner pulls them through gen_window_node's
-            # enrichment join.
-            if isinstance(source_value, NumberingWindowItem):
-                new_keys |= {a.address for a in source_value.arguments}
-            concept_value.keys = new_keys
     elif isinstance(source_value, CONSTANT_TYPES):
         concept_value = constant_to_concept(
             source_value,
@@ -355,36 +419,11 @@ def concept_derivation(
             metadata=metadata,
         )
     elif isinstance(source_value, ConceptRef):
-        concept_value = arbitrary_to_concept(
-            context.function_factory.create_function(
-                [source_value],
-                FunctionType.ALIAS,
-                meta=core_meta(node.meta),
-            ),
-            name=name,
-            namespace=namespace,
-            environment=context.environment,
-            metadata=metadata,
+        concept_value = _alias_concept(
+            node, source_value, name, namespace, purpose, metadata, context
         )
-        if purpose == Purpose.KEY:
-            source = context.environment.concepts.get(source_value.address)
-            if source is not None and source.purpose == Purpose.KEY:
-                # a renamed key has its source's rows
-                concept_value.purpose = Purpose.KEY
-            else:
-                _declare_key(concept_value)
     else:
-        snippet = ""
-        if (
-            node.meta
-            and node.meta.start_pos is not None
-            and node.meta.end_pos is not None
-        ):
-            snippet = context.source_text[node.meta.start_pos : node.meta.end_pos]
-        raise fail(
-            node,
-            f"Received invalid type {type(source_value)} {source_value} as input to concept derivation: `{snippet}`",
-        )
+        raise _invalid_derivation(node, source_value, context)
     apply_source_location(concept_value, node.meta)
     context.add_top_level_concept(concept_value, meta=core_meta(node.meta))
     return ConceptDerivationStatement(
