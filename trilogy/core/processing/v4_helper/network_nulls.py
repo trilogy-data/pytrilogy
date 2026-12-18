@@ -53,26 +53,33 @@ _NULL_SKIPPING_FUNCTIONS = frozenset(
 )
 
 
-def null_sensitive(concept: BuildConcept | None) -> bool:
+def null_sensitive(concept: BuildConcept | None, seen: set[str] | None = None) -> bool:
     """A row value that is not NULL where its inputs are (`coalesce(x, 0)`, `x
     is null`, `concat`, a CASE with an ELSE), or an aggregate over one: under a
     `union join` it is evaluated on the padded rows, not padded after."""
     if concept is None:
         return False
+    # lineage is a DAG: a concept already walked was not sensitive
+    seen = set() if seen is None else seen
+    if concept.address in seen:
+        return False
+    seen.add(concept.address)
     if concept.derivation is Derivation.AGGREGATE and isinstance(
         concept.lineage, BuildAggregateWrapper
     ):
-        return any(_expr_null_sensitive(a) for a in concept.lineage.function.arguments)
+        return any(
+            _expr_null_sensitive(a, seen) for a in concept.lineage.function.arguments
+        )
     if concept.derivation is not Derivation.BASIC:
         return False
-    return _expr_null_sensitive(concept.lineage)
+    return _expr_null_sensitive(concept.lineage, seen)
 
 
-def _expr_null_sensitive(expr: object) -> bool:
+def _expr_null_sensitive(expr: object, seen: set[str]) -> bool:
     if isinstance(expr, BuildConcept):
-        return expr.derivation is Derivation.BASIC and null_sensitive(expr)
+        return expr.derivation is Derivation.BASIC and null_sensitive(expr, seen)
     if isinstance(expr, BuildParenthetical):
-        return _expr_null_sensitive(expr.content)
+        return _expr_null_sensitive(expr.content, seen)
     if isinstance(expr, BuildComparison):
         # membership matches by identity, so it is never NULL
         if expr.operator in (
@@ -82,13 +89,21 @@ def _expr_null_sensitive(expr: object) -> bool:
             ComparisonOperator.NOT_IN,
         ):
             return True
-        return _expr_null_sensitive(expr.left) or _expr_null_sensitive(expr.right)
+        return _expr_null_sensitive(expr.left, seen) or _expr_null_sensitive(
+            expr.right, seen
+        )
     if isinstance(expr, BuildConditional):
-        return _expr_null_sensitive(expr.left) or _expr_null_sensitive(expr.right)
+        return _expr_null_sensitive(expr.left, seen) or _expr_null_sensitive(
+            expr.right, seen
+        )
     if isinstance(expr, BuildCaseWhen):
-        return _expr_null_sensitive(expr.comparison) or _expr_null_sensitive(expr.expr)
+        return _expr_null_sensitive(expr.comparison, seen) or _expr_null_sensitive(
+            expr.expr, seen
+        )
     if isinstance(expr, BuildCaseSimpleWhen):
-        return _expr_null_sensitive(expr.value_expr) or _expr_null_sensitive(expr.expr)
+        return _expr_null_sensitive(expr.value_expr, seen) or _expr_null_sensitive(
+            expr.expr, seen
+        )
     if not isinstance(expr, BuildFunction):
         return False
     if expr.operator in _NULL_SKIPPING_FUNCTIONS or (
@@ -96,4 +111,4 @@ def _expr_null_sensitive(expr: object) -> bool:
         and any(isinstance(arg, BuildCaseElse) for arg in expr.arguments)
     ):
         return True
-    return any(_expr_null_sensitive(arg) for arg in expr.arguments)
+    return any(_expr_null_sensitive(arg, seen) for arg in expr.arguments)
