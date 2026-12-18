@@ -6089,6 +6089,57 @@ select x, y, inputs, memory order by x asc, y asc;
         (project,) = cloud_mod.discover_projects(tmp_path)
         assert (project.settings.vm_class, project.settings.priority) == ("shared", 3)
 
+    def test_one_column_typed_as_two_settings_is_refused(self, tmp_path):
+        """A trait rides arithmetic, so a column derived from a typed one and
+        cast to another setting carries both."""
+        script = self.ROWS.replace(
+            "select x, y, inputs, memory order",
+            "select x, y, (memory * 2)::int::job_timeout_seconds as budget order",
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,512\n", script=script
+        )
+        with pytest.raises(CloudError, match="'budget' is typed as both"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_a_cpus_column_is_a_float(self, tmp_path):
+        script = self.ROWS.replace(
+            "select x, y, inputs, memory order",
+            "select x, y, 2::float::job_cpus as cores order",
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,\n", script=script
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.cpus == 2.0
+
+    def test_a_setting_keeps_a_value_it_cannot_coerce(self):
+        """The setting's own check then names what is wrong with it."""
+        assert cloud_mod._row_setting("memory_mb", "lots") == "lots"
+        assert cloud_mod._row_setting("memory_mb", True) is True
+
+    @pytest.mark.parametrize(
+        "replacement, message",
+        [
+            ("for_each = 3", "path of a .preql script or an array of tables"),
+            (
+                'parameters = "x"\nfor_each = [{ x = 1, y = 2 }]',
+                "parameters must be a table",
+            ),
+            (
+                "for_each = [{ x = [1], y = 2 }]",
+                "'x' must be a string, number or boolean",
+            ),
+        ],
+    )
+    def test_a_malformed_entry_names_what_is_wrong(
+        self, tmp_path, replacement, message
+    ):
+        toml = self.FACTORY.replace('for_each = "tile_jobs.preql"', replacement)
+        self._project(tmp_path, toml)
+        with pytest.raises(CloudError, match=message):
+            cloud_mod.discover_projects(tmp_path)
+
     def test_braces_outside_for_each_are_literal(self, tmp_path):
         toml = self.FACTORY.replace('for_each = "tile_jobs.preql"\n', "")
         self._project(tmp_path, toml)

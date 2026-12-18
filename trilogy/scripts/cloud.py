@@ -3954,6 +3954,8 @@ def _bound_settings(
     alias the script imported the module under. A type of the same name
     declared anywhere else is an ordinary type and binds nothing.
     """
+    from trilogy.core.models.core import TraitDataType
+
     environment = executor.environment
     aliases = {
         alias
@@ -3962,8 +3964,9 @@ def _bound_settings(
     }
     bound: dict[str, str] = {}
     for column, ref in zip(columns, statement.output_columns):
-        traits = getattr(environment.concepts[ref.address].datatype, "traits", None)
-        for trait in traits or ():
+        datatype = environment.concepts[ref.address].datatype
+        traits = datatype.traits if isinstance(datatype, TraitDataType) else ()
+        for trait in traits:
             namespace, _, name = str(trait).rpartition(".")
             leaf = name.removeprefix(CLOUD_TYPE_PREFIX)
             if (
@@ -3996,6 +3999,7 @@ def _query_rows(
     """
     # Imported here: the engine is only needed by a project that uses this.
     from trilogy import Dialects
+    from trilogy.core.statements.execute import ProcessedQuery
     from trilogy.scripts.common import create_executor, get_runtime_config
 
     try:
@@ -4013,7 +4017,7 @@ def _query_rows(
         )
         results = executor.execute_parsed(statements)
         last = results[-1] if results else None
-        if last is None or not hasattr(statements[-1], "output_columns"):
+        if last is None or not isinstance(statements[-1], ProcessedQuery):
             columns: list[str] = []
             rows: list[dict[str, Any]] = []
             bound: dict[str, str] = {}
