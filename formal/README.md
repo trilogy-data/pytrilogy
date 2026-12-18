@@ -4714,8 +4714,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   is the same key under a joined name (`r.tree_id` for `t.tree_id`), so a
   window still shares a CTE with a sibling reporting that name (83372, which
   the plain inheritance cost a join); the window alone was right on main
-  because a GroupNode sat above it. 14 of the 14 cases of
-  `test_sweep_round_596_shapes.py` fail on main.
+  because a GroupNode sat above it. The same rule fixes `nested` 111's
+  shape, unswept as wrong because its WHERE empties it: a rowset `s` at
+  `(species, tree_form)` whose window ranks `r`'s rows, one per city, under
+  `count(s.species)` counted Acer once per city; the group now dedups first.
+  16 of the 17 cases of `test_sweep_round_596_shapes.py` fail on main.
 
 ## Limits
 

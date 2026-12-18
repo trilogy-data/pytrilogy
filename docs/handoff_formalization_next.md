@@ -969,7 +969,10 @@ question of whether the inner select alone is right: run it bare.
 - `joins` 300,000-319,000 on main at ed7d971 (0.3.594's probe): no wrong
   seed; 307707 raises on both models. 319,000-339,000 at b69bcc2 (0.3.595's
   probe): 325328 and 336500 were wrong on both models, fixed in 0.3.596
-  (`formal/README.md`); 339,000 on is unswept.
+  (`formal/README.md`); 339,000 on is unswept. The window fix also
+  corrects `nested` 111 with its WHERE dropped (`count(s.species)` over a
+  window counted a species once per city of the rowset under it); the seed
+  itself shows `[]` either way, so a law with such filters reads no row.
 - **Decide: a select reading one side of a join.** The generator never
   writes one ("a side only a total or the WHERE reads is not decided to add
   rows"), and the planner reads it two ways. With `r` holding Acer alone,
