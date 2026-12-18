@@ -963,7 +963,9 @@ question of whether the inner select alone is right: run it bare.
 - `joins` 300,000-319,000 on main at ed7d971 (0.3.594's probe): no wrong
   seed; 307707 raises on both models. 319,000 on is unswept.
 - A `?` over a `by *` total is a value of each row (0.3.594,
-  `Filters.filtered_total_is_per_row`); no generator writes one, so
+  `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
+  c`, so the old reading (the total on every row if any row passes) is gone,
+  `test_outer_where_pushes_into_global_agg.py` included. No generator writes one, so
   `test_filtered_total_laws.py` crosses it. A filter over a key the condition
   reads ranges over that key's domain when aggregated (`sum(1 ? city = 'A')`
   is 1 for A), as `filter_item_to_concept` has it for constants: the suite
