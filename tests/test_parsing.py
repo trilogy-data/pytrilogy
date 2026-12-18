@@ -10,7 +10,10 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import MissingParameterException
-from trilogy.core.functions import argument_to_purpose, function_args_to_output_purpose
+from trilogy.core.functions.factory import (
+    argument_to_purpose,
+    function_args_to_output_purpose,
+)
 from trilogy.core.models.author.conditions import (
     Comparison,
     Conditional,

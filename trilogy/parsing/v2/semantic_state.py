@@ -442,7 +442,7 @@ class ConceptLookup:
         if parent is None:
             return None
 
-        from trilogy.core.functions import try_create_auto_derived
+        from trilogy.core.functions.factory import try_create_auto_derived
 
         derived = try_create_auto_derived(parent, suffix, environment=self._env)
         if derived is None:

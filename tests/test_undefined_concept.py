@@ -78,7 +78,7 @@ def test_undefined_concept_in_coalesce_raises_undefined_not_type_error():
 
 
 def test_genuine_coalesce_type_mismatch_still_raises():
-    from trilogy.core.functions import InvalidSyntaxException
+    from trilogy.core.exceptions import InvalidSyntaxException
 
     env = Environment()
     env.parse(

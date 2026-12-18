@@ -22,7 +22,7 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.functions import function_args_to_output_purpose
+from trilogy.core.functions.factory import function_args_to_output_purpose
 from trilogy.core.like_patterns import literal_value, matches_any
 from trilogy.core.models.author.concept import (
     Concept,

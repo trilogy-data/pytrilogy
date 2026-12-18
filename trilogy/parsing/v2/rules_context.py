@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import ConceptSource, FunctionType, Purpose
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Metadata
 from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.core import StructType, arg_to_datatype

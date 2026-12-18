@@ -10,7 +10,7 @@ from trilogy.core.enums import (
     WindowOrder,
     WindowType,
 )
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, ConceptRef, Metadata
 from trilogy.core.models.author.conditions import (
     Comparison,
@@ -117,7 +117,7 @@ __all__ = [
     "Function",
     "FunctionCallWrapper",
     "FunctionClass",
-    # trilogy.core.functions
+    # trilogy.core.functions.factory
     "FunctionFactory",
     "FunctionType",
     "Grain",

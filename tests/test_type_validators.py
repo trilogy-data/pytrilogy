@@ -789,7 +789,7 @@ def test_query_execution_with_validators():
 
 
 def test_strip_value_domain():
-    from trilogy.core.functions import strip_value_domain
+    from trilogy.core.functions.factory import strip_value_domain
     from trilogy.core.models.core import EnumType
 
     vint = ValidatedType(type=DataType.BIGINT, ranges=(ValueRange(min=0, max=716),))

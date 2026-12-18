@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import AggregateGroupingMode, ComparisonOperator, FunctionType
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.conditions import Comparison
 from trilogy.core.models.author.functions import (

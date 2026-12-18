@@ -1,5 +1,6 @@
 from trilogy.core.enums import FunctionClass, FunctionType
-from trilogy.core.functions import FUNCTION_FAMILIES, FUNCTION_REGISTRY, function_family
+from trilogy.core.functions.families import FUNCTION_FAMILIES, function_family
+from trilogy.core.functions.registry import FUNCTION_REGISTRY
 
 RULE_PROMPT = r"""# Trilogy Syntax
 

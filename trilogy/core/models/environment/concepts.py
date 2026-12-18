@@ -336,7 +336,7 @@ class EnvironmentConceptDict(UserDict[str, Concept]):
             self._resolving.discard(key)
 
     def _resolve_derived_inner(self, key: str) -> Concept | None:
-        from trilogy.core.functions import auto_derived_in
+        from trilogy.core.functions.factory import auto_derived_in
 
         parent_addr, suffix = key.rsplit(".", 1)
 

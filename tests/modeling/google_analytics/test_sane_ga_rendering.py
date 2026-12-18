@@ -3,7 +3,7 @@ from pathlib import Path
 
 from trilogy import Dialects, parse
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (

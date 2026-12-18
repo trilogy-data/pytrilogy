@@ -4,7 +4,7 @@ from typing import Any
 
 from trilogy.constants import NULL_VALUE, MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType
-from trilogy.core.functions import LITERAL_CONSTANT_TYPES
+from trilogy.core.functions.output_types import LITERAL_CONSTANT_TYPES
 from trilogy.core.models.author.conditions import (
     Between,
     Comparison,

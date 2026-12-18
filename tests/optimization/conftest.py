@@ -7,7 +7,7 @@ from trilogy.core.enums import (
     WindowType,
 )
 from trilogy.core.env_processor import generate_graph
-from trilogy.core.functions import FunctionFactory
+from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Grain
 from trilogy.core.models.author.conditions import Comparison, WhereClause
 from trilogy.core.models.author.functions import (

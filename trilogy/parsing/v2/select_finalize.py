@@ -1166,7 +1166,7 @@ def _inject_grouping_identity_outputs(
     boundaries — keys rollup rows on a true identity instead of fanning the
     collided rows out (q86). Wrappers are left un-stamped: the build factory
     applies the select's grouping spec to every un-pinned aggregate."""
-    from trilogy.core.functions import FunctionFactory
+    from trilogy.core.functions.factory import FunctionFactory
 
     grouping = select.grouping
     if grouping is None:
