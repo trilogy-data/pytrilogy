@@ -10,6 +10,7 @@ from trilogy.core.domain_minting import derived_key_inputs
 from trilogy.core.enums import (
     Derivation,
     FunctionType,
+    Granularity,
     Purpose,
 )
 from trilogy.core.models.author.lineage import SelectLineage
@@ -136,9 +137,11 @@ def _walk_aggregate_grain_inputs(
         isinstance(concept.lineage, BuildFilterItem)
         and isinstance(concept.lineage.content, BuildConcept)
         and not concept.lineage.content.grain.components
+        and concept.lineage.content.granularity != Granularity.SINGLE_ROW
     ):
         # A filter's keys name its KEY content as an entity; a grainless one
-        # (a union output) is a row value, so its rows are the identity.
+        # (a union output) is a row value, so its rows are the identity. A
+        # scalar of a total is no row: the filter's keys are its condition's.
         return _walk_aggregate_grain_inputs(concept.lineage.content, environment, seen)
     if derived_key(concept):
         return [concept]

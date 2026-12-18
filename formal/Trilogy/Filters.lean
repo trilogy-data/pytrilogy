@@ -26,7 +26,9 @@ A value the condition reads is built before the filtered column:
   gates (`value_is_no_finer_than_its_reader`): widening the rows it is read
   off by any column, the gated one included, changes nothing it holds;
 - a total gated by a total is a scalar of the one row both sit on
-  (`total_gated_by_total_is_scalar`), with nothing to collapse;
+  (`total_gated_by_total_is_scalar`), with nothing to collapse; gated by
+  anything a row holds, it is a value of each row, like `1 ? c`
+  (`filtered_total_is_per_row`, `filtered_total_reads_one_row`);
 - a partial grouped by a reader of its own roll-up cannot feed that roll-up
   (`partial_grouped_by_its_reader`): the three have no build order, though
   the value would be exact (`min_of_group_mins`);
@@ -1924,6 +1926,31 @@ theorem filter_over_groups_keys_them :
     trees.eraseDups.length = 4 ∧
       (bigs.flatMap fun b => forms.map fun f => (b, f)).length = 9 ∧
       paired = trees := by
+  decide
+
+/-- A total is one value for the statement, but `t ? c` is a value of each
+row: `t` where `c` holds, NULL elsewhere, exactly as its constant twin
+`1 ? c` (`filtered_total_is_per_row`). Summed, it is the total once per kept
+row. -/
+theorem filtered_total_is_per_row {ρ α : Type} (c : ρ → Bool) (t : α) (r : ρ) :
+    filt c (fun _ => t) r = (filt c (fun _ => ()) r).map fun _ => t := by
+  by_cases h : c r <;> simp [filt, h]
+
+/-- `select species, tag, (max(height) by *) ? tag = 'x' as f`: the filter
+inherited the total's single row whatever its condition read, so it was
+planned as one value of the statement. Inline, its CASE was grouped by the
+total and the `y` row showed 7; named (`max(height) by * as m, m ? tag = 'x'
+as f`), its group dropped the rows' keys and FINAL crossed both values with
+every `(species, tag)`: ten rows for five (`filtered_total_reads_one_row`, on
+main too). A filter is one row only when its condition reads one. Trees are
+`(species, tag)`: Acer 0, Quercus 1, Ulmus 2, Tilia 3; `x` 0, `y` 1; the total
+is 7. -/
+theorem filtered_total_reads_one_row :
+    let trees : List (Nat × Nat) := [(0, 0), (0, 1), (1, 0), (2, 0), (0, 1), (3, 0)]
+    let shown := (trees.map fun t => (t, filt (·.2 == 0) (fun _ => 7) t)).eraseDups
+    let crossed := trees.eraseDups.flatMap fun t => [(t, some 7), (t, none)]
+    shown.length = 5 ∧ shown.contains ((0, 1), none) ∧
+      !shown.contains ((0, 1), some 7) ∧ crossed.length = 10 := by
   decide
 
 end Trilogy.Filters
