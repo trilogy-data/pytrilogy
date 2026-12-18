@@ -2,7 +2,7 @@
 
 A HAVING clause may reference values that are not projected outputs. The
 resolution rules (mirrored by parse-time validation in
-``trilogy/parsing/v2/select_finalize.py``, which reports the genuinely
+``trilogy/parsing/v2/select_finalize/clauses.py``, which reports the genuinely
 invalid cases with line positions):
 
 * an aggregate whose value is one-per-grain-row (bare, or ``by`` a grain
@@ -75,6 +75,7 @@ from trilogy.core.models.author.functions import (
     NumberingWindowItem,
 )
 from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
+from trilogy.core.models.author.membership import row_tuple_function
 from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import _row_grain_arguments
@@ -176,7 +177,7 @@ class _HavingNormalization:
         is unchanged. A *finer* off-grain aggregate would instead enter the
         grain as itself and fan the output out, so it is skipped here and left
         for the semijoin rewrite in ``rewrite_finer_dims_to_membership``."""
-        from trilogy.parsing.common import arbitrary_to_concept
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         rename = self.rename_map()
         # an output whose lineage is the HAVING aggregate (`sum(x)` pinned to
@@ -319,7 +320,7 @@ class _HavingNormalization:
         WHERE*. The WHERE is not restated in the filter: a copy there reads
         its aggregates and sets off the rows the WHERE kept
         (``SelectGrain.having_restated_where_recounts``)."""
-        from trilogy.parsing.common import arbitrary_to_concept, row_tuple_function
+        from trilogy.core.construction.concepts import arbitrary_to_concept
 
         if not grain_keys:
             raise InvalidSyntaxException(

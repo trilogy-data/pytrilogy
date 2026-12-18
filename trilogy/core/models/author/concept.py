@@ -273,7 +273,9 @@ class Grain(Namespaced):
         where_clause: WhereClause | None = None,
         local_concepts: Mapping[str, Concept] | None = None,
     ) -> Grain:
-        from trilogy.parsing.common import concepts_to_grain_concepts_ordered
+        from trilogy.core.models.author.grain_reduction import (
+            concepts_to_grain_concepts_ordered,
+        )
 
         ordered = concepts_to_grain_concepts_ordered(
             concepts, environment=environment, local_concepts=local_concepts

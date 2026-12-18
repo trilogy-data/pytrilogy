@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, is_dataclass, replace
 from typing import Any
 
+from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import Derivation, Modifier, Purpose
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.conditions import HavingClause
@@ -27,7 +28,6 @@ from trilogy.core.statements.author import (
     SelectItem,
     SelectStatement,
 )
-from trilogy.parsing.common import arbitrary_to_concept
 from trilogy.parsing.v2.rules_context import RuleContext
 from trilogy.utility import field_values
 

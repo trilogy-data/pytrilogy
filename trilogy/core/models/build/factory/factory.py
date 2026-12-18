@@ -61,6 +61,7 @@ from trilogy.core.models.author.lineage import (
     SubselectItem,
     UnionSelectLineage,
 )
+from trilogy.core.models.author.membership import row_tuple_function
 from trilogy.core.models.author.select_grain import select_grain_and_keys
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import (
@@ -695,7 +696,6 @@ class Factory(FactoryEnvironment):
         # outputs — the same build shape as authored `(a, b) in (rs.a, rs.b)` —
         # so composite membership sources every column against one existence CTE.
         if base.is_row:
-            from trilogy.parsing.common import row_tuple_function
 
             return self.build(row_tuple_function(list(base.contents)))
         return self.build(base.content)

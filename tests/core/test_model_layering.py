@@ -1,12 +1,19 @@
 import ast
 from pathlib import Path
 
-MODELS = Path(__file__).parents[2] / "trilogy" / "core" / "models"
+CORE = Path(__file__).parents[2] / "trilogy" / "core"
+MODELS = CORE / "models"
 PLANNER = (
     "trilogy.core.processing",
     "trilogy.core.optimizations",
     "trilogy.core.optimization",
     "trilogy.core.query_processor",
+)
+# the parser's leaves: a source-position protocol, its errors, the text renderer
+PARSER_LEAVES = (
+    "trilogy.parsing.helpers",
+    "trilogy.parsing.exceptions",
+    "trilogy.parsing.render",
 )
 
 
@@ -30,5 +37,26 @@ def test_no_model_imports_the_planner():
         for path in MODELS.rglob("*.py")
         for module in _imports(path)
         if module.startswith(PLANNER)
+    }
+    assert not upward, sorted(upward)
+
+
+def test_core_imports_only_the_parsers_leaves():
+    upward = {
+        f"{path.relative_to(CORE)} imports {module}"
+        for path in CORE.rglob("*.py")
+        for module in _imports(path)
+        if module.startswith("trilogy.parsing") and module not in PARSER_LEAVES
+    }
+    assert not upward, sorted(upward)
+
+
+def test_no_model_imports_concept_construction_at_load():
+    upward = {
+        f"{path.relative_to(MODELS)} imports {node.module}"
+        for path in MODELS.rglob("*.py")
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("trilogy.core.construction")
     }
     assert not upward, sorted(upward)

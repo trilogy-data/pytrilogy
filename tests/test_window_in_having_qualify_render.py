@@ -3,7 +3,7 @@ window was RE-RENDERED at the outer scope, where the window's inner aggregate is
 not resolvable -> the rendered SQL contained `INVALID_REFERENCE_BUG` and
 `generate_sql` raised `ValueError: Invalid reference string found in query`.
 
-Fixed in `select_finalize._substitute_having_windows`: a HAVING window whose
+Fixed in `select_finalize.clauses._substitute_having_windows`: a HAVING window whose
 signature matches a SELECT window output is rewritten to reference that
 materialized alias (`rm` below), so the filter points at the already-computed
 column instead of re-deriving the window. See

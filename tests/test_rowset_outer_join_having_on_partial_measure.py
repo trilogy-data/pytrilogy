@@ -26,7 +26,7 @@ two-rowset case, FIXED) — this was the HAVING-on-partial-measure extension.
 
 FIXED: a HAVING scalar-derived expression (e.g. `coalesce(x, 0)`) is now rewritten
 to reference its matching SELECT alias (`_substitute_having_derived` in
-`select_finalize.py`), so the renderer reads the materialized column instead of
+`select_finalize/clauses.py`), so the renderer reads the materialized column instead of
 re-deriving the inner (absent) argument at the outer scope.
 """
 

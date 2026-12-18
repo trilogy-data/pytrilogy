@@ -112,7 +112,7 @@ The parser separates syntax parsing from semantic enrichment. The parser should 
      `replace_concept` record pending concepts without mutating the environment;
      `commit` is the durable concept write path.
    - Provides `pending_overlay_scope`, a read-only compatibility overlay for
-     legacy helpers in `trilogy.parsing.common` that still resolve concepts
+     legacy helpers in `trilogy.core.construction` that still resolve concepts
      through the environment concept dictionary. This keeps pending concepts
      visible to those helpers without writing to `environment.concepts.data`.
    - The overlay is a compatibility bridge, not the final target. New helper
@@ -167,7 +167,7 @@ The parser keeps same-parse concept definitions visible in two ways:
 
 - Native rule code should use `RuleContext.concepts`, which reads pending
   concepts from `SemanticState` before falling back to the environment.
-- Legacy helpers in `trilogy.parsing.common` (concept factory helpers, select
+- Legacy helpers in `trilogy.core.construction` (concept factory helpers, select
   lineage, grain helpers) still read through `environment.concepts[...]`.
   During the relevant hydration phases, `SemanticState.pending_overlay_scope`
   installs a read-only overlay on the environment concept dictionary so those

@@ -135,7 +135,7 @@ constructed in exactly one place (`Factory.build`), never mutated and never
 `where_clauses` is populated *only* for a chain that actually stages something,
 which is what lets downstream code test it for truth.
 
-`_validate_staged_where` in `parsing/v2/select_finalize.py` enforces the table
+`_validate_staged_where` in `parsing/v2/select_finalize/clauses.py` enforces the table
 above. It runs from `_validate_syntax`, so it covers rowset bodies and
 multiselect arms as well as plain selects.
 
