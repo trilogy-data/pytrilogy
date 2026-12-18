@@ -5858,16 +5858,18 @@ for_each = "tile_jobs.preql"
     #: The rows, bound to a CSV: the script's last select is what `for_each`
     #: reads, so the same entry could read a warehouse table instead.
     ROWS = """
+import std.cloud;
+
 key x int;
 key y int;
 property <x, y>.inputs string;
-property <x, y>.memory_mb int;
+property <x, y>.memory int::memory_mb;
 
-datasource tiles (x: x, y: y, inputs: ?inputs, memory_mb: ?memory_mb)
+datasource tiles (x: x, y: y, inputs: ?inputs, memory_mb: ?memory)
 grain (x, y)
 file `./tiles.csv`;
 
-select x, y, inputs, memory_mb order by x asc, y asc;
+select x, y, inputs, memory order by x asc, y asc;
 """
 
     def _project(
@@ -5922,8 +5924,9 @@ select x, y, inputs, memory_mb order by x asc, y asc;
             cloud_mod.discover_projects(tmp_path)
 
     def test_a_row_of_the_last_select_is_a_job(self, tmp_path):
-        """A column named for a setting sets it on that row's job; every other
-        column is a parameter; a null leaves the entry's value."""
+        """A column typed as a `std.cloud` setting sets it on that row's job,
+        whatever it is called; every other column is a parameter; a null
+        leaves the entry's value."""
         self._project(
             tmp_path,
             self.FACTORY,
@@ -5941,19 +5944,21 @@ select x, y, inputs, memory_mb order by x asc, y asc;
             "y": "707",
         }
         assert second.settings.memory_mb == 8192
-        assert "memory_mb" not in dict(second.settings.parameters)
+        assert not {"memory", "memory_mb"} & set(dict(second.settings.parameters))
         assert second.settings.schedule == "0 0 1 * * *"
 
     def test_inline_rows_do_the_same(self, tmp_path):
         toml = self.FACTORY.replace(
             'for_each = "tile_jobs.preql"',
-            "for_each = [{ x = 1, y = 2 }, { x = 3, y = 4, timeout_seconds = 60 }]",
+            "for_each = [{ x = 1, y = 2 }, { x = 3, y = 4, memory_mb = 60 }]",
         )
         self._project(tmp_path, toml)
         first, second = cloud_mod.discover_projects(tmp_path)
         assert [p.settings.key for p in (first, second)] == ["tile-1-2", "tile-3-4"]
         assert dict(first.settings.parameters)["x"] == "1"
-        assert second.settings.timeout_seconds == 60
+        # Nothing types an inline row, so every key is a parameter.
+        assert dict(second.settings.parameters)["memory_mb"] == "60"
+        assert second.settings.memory_mb == 2048
 
     def test_the_entrypoint_takes_a_column_too(self, tmp_path):
         toml = self.FACTORY.replace('"tile.preql"', '"raw/{x}/city.preql"')
@@ -5999,13 +6004,13 @@ select x, y, inputs, memory_mb order by x asc, y asc;
 
     def test_a_script_without_a_select_is_refused(self, tmp_path):
         self._project(tmp_path, self.FACTORY, "x,y\n1,2\n", script="key x int;")
-        with pytest.raises(CloudError, match="has no select"):
+        with pytest.raises(CloudError, match="does not end in a select"):
             cloud_mod.discover_projects(tmp_path)
 
     def test_the_select_shapes_the_rows(self, tmp_path):
         """A filter, an alias and a derived value are the script's to write."""
         script = self.ROWS.replace(
-            "select x, y, inputs, memory_mb order by x asc, y asc;",
+            "select x, y, inputs, memory order by x asc, y asc;",
             "where x > 321 select x, y, 'z11_' || x::string || '_' || y::string as tile;",
         )
         self._project(
@@ -6017,6 +6022,59 @@ select x, y, inputs, memory_mb order by x asc, y asc;
         (project,) = cloud_mod.discover_projects(tmp_path)
         assert project.settings.key == "tile-322-699"
         assert dict(project.settings.parameters)["tile"] == "z11_322_699"
+
+    def test_a_column_named_for_a_setting_is_a_parameter(self, tmp_path):
+        """The name binds nothing: only a `std.cloud` type does, and only
+        through the import."""
+        script = "type memory_mb int;\n" + self.ROWS.replace(
+            "import std.cloud;", ""
+        ).replace(
+            "select x, y, inputs, memory order",
+            "select x, y, memory as memory_mb order",
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n1,2,,512\n", script=script
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.memory_mb == 2048
+        assert dict(project.settings.parameters)["memory_mb"] == "512"
+
+    def test_an_aliased_import_and_a_derived_column_bind(self, tmp_path):
+        script = (
+            self.ROWS.replace("import std.cloud;", "import std.cloud as job;")
+            .replace("int::memory_mb", "int::job.memory_mb")
+            .replace(
+                "select x, y, inputs, memory order",
+                "select x, y, memory, (x * 10)::int::job.timeout_seconds as budget order",
+            )
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,512\n", script=script
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert (project.settings.memory_mb, project.settings.timeout_seconds) == (
+            512,
+            60,
+        )
+        assert set(dict(project.settings.parameters)) == {"data_version", "x", "y"}
+
+    def test_two_columns_for_one_setting_are_refused(self, tmp_path):
+        script = self.ROWS.replace(
+            "select x, y, inputs, memory order",
+            "select x, y, memory, (x)::int::memory_mb as other order",
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,512\n", script=script
+        )
+        with pytest.raises(CloudError, match="2 columns are typed as memory_mb"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_the_settings_are_the_modules_types(self):
+        from trilogy import Environment
+
+        env = Environment()
+        env.parse("import std.cloud;")
+        assert set(env.data_types) == set(cloud_mod.FOR_EACH_SETTINGS)
 
     def test_braces_outside_for_each_are_literal(self, tmp_path):
         toml = self.FACTORY.replace('for_each = "tile_jobs.preql"\n', "")

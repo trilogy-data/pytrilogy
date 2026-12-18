@@ -1,0 +1,11 @@
+# What a `trilogy cloud` job is run with. A column of a `[[cloud.job]]`
+# `for_each` select typed as one of these sets that setting for its row's
+# job; every other column is a parameter of the job.
+
+type schedule string; # cron for the job, six fields
+type timeout_seconds int;
+type memory_mb int;
+type cpus float;
+type vm_class string; # shared | exclusive
+type priority int; # 0 realtime .. 4 background
+type deadline_seconds int;
