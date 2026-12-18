@@ -981,7 +981,10 @@ question of whether the inner select alone is right: run it bare.
   over a constant agree.
 - Other row-preserving nodes that declare their projection's grain
   (`_default_grain` without `inherits_parent_grain`) are leads of 336500's
-  shape: the window did until 0.3.596. `nested`
+  shape: the window did until 0.3.596.
+- `select status, count(customer_id) as n where order_seq is null or
+  order_rank > 1` over `tests/helpers/models.CUSTOMERS_DERIVED` (two windows
+  in an OR) raises `Graph contains a cycle`, on main too. `nested`
   40,000-52,000 and `rowsets` 96,000-110,000 hold no failing query.
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
