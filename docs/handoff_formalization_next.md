@@ -973,6 +973,9 @@ question of whether the inner select alone is right: run it bare.
   corrects `nested` 111 with its WHERE dropped (`count(s.species)` over a
   window counted a species once per city of the rowset under it); the seed
   itself shows `[]` either way, so a law with such filters reads no row.
+- The sweep's `ctes` counts `" as (\n"` and misses `as MATERIALIZED (`: a
+  plan that drops a DuckDB join-key barrier reads as more CTEs. All of
+  0.3.596's `joins` CTE deltas (24543, 25627, 29231, 30079, 55311) are that.
 - **Decide: a select reading one side of a join.** The generator never
   writes one ("a side only a total or the WHERE reads is not decided to add
   rows"), and the planner reads it two ways. With `r` holding Acer alone,
