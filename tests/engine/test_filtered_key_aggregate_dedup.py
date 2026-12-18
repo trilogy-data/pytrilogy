@@ -4,7 +4,7 @@ to be computed BELOW that dedup or the condition columns are grouped away."""
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 LOCAL_KEYS = """
 key tick int;

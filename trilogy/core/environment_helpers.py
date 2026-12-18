@@ -12,7 +12,7 @@ from trilogy.core.models.core import (
     TraitDataType,
     arg_to_datatype,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 if TYPE_CHECKING:
     from trilogy.parsing.helpers import Meta

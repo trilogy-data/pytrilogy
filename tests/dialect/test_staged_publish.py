@@ -13,7 +13,7 @@ import pytest
 
 from trilogy import Dialects, Executor
 from trilogy.core.enums import CreateMode
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.results import BufferedResult
 from trilogy.execution.assertions import DatasourceAssertionError
 

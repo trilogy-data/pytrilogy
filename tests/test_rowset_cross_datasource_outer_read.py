@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 A = """key aid int;
 property aid.av float;

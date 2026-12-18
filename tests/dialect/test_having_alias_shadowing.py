@@ -8,7 +8,7 @@ table the aggregate is restated."""
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.duckdb import DuckDBDialect

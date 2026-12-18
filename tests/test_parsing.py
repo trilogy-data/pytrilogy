@@ -23,9 +23,9 @@ from trilogy.core.models.core import (
     arg_to_datatype,
 )
 from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
 )
 from trilogy.core.statements.author import SelectStatement, ShowStatement

@@ -17,9 +17,9 @@ from trilogy.core.models.author.concept import ConceptRef, Metadata, UndefinedCo
 from trilogy.core.models.author.conditions import SubselectComparison
 from trilogy.core.models.author.functions import NumberingWindowItem
 from trilogy.core.models.core import ArrayType, DataType, TraitDataType
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
 )
 from trilogy.parsing.common import _numbering_window_to_concept

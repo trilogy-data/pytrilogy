@@ -10,7 +10,7 @@ from trilogy.core.functions import LITERAL_CONSTANT_TYPES
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.conditions import Comparison, Conditional, Parenthetical
 from trilogy.core.models.author.lineage import OrderBy, RowsetItem, SubqueryItem
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     RollupSelectStatement,
     RowsetDerivationStatement,

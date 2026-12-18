@@ -66,7 +66,7 @@ def assert_properties(count: Callable[[str], int]) -> None:
 def build_database() -> Path:
     """Return the cached database, building it atomically on first use."""
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.dialect.config import DuckDBConfig
     from trilogy.dialect.mock import mock_environment
 

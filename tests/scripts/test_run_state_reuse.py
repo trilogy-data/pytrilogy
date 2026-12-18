@@ -17,7 +17,7 @@ import trilogy.execution.state as state_pkg
 from trilogy import Dialects, Executor
 from trilogy.core.enums import AddressType
 from trilogy.core.models.datasource import Address, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state import (
     BaseStateStore,
     RefreshAssetError,

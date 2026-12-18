@@ -63,7 +63,8 @@ from trilogy.core.models.core import (
     merge_computed_types,
     merge_datatypes,
 )
-from trilogy.core.models.environment import Environment, EnvironmentConceptDict
+from trilogy.core.models.environment.concepts import EnvironmentConceptDict
+from trilogy.core.models.environment.environment import Environment
 
 GENERIC_ARGS = Concept | ConceptRef | Function | str | int | float | date | datetime
 

@@ -5,7 +5,7 @@ from sqlalchemy import create_engine
 
 from tests._fakesnow import skip_if_fakesnow_unsupported
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 @fixture(scope="session")

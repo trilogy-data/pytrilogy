@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 from tests.scripts._fault_dialect import FailingExecutor
 from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.enums import Dialects
 from trilogy.scripts.ingest import create_datasource_from_table

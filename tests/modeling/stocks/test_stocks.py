@@ -8,7 +8,7 @@ from trilogy.core.exceptions import NoDatasourceException
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.factory.factory import Factory
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.discovery_validation import validate_stack
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.nodes.select_node_v2 import SelectNode

@@ -13,7 +13,7 @@ import logging
 import duckdb
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key tree_id string;

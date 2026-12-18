@@ -19,7 +19,7 @@ from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.optimization import optimize_ctes

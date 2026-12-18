@@ -2,9 +2,9 @@ from pytest import raises
 
 from trilogy.constants import Parsing
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
 )
 from trilogy.parsing.exceptions import NameShadowError

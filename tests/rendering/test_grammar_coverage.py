@@ -28,7 +28,7 @@ from trilogy.core.models.datasource import (
     ColumnAssignment,
     Datasource,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     ConceptDerivationStatement,

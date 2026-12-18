@@ -7,7 +7,7 @@ from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.datasource import Datasource, DatasourceTemplate
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     CallStatement,
     ChartStatement,

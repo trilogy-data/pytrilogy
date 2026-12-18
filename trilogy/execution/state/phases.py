@@ -43,7 +43,7 @@ from trilogy.execution.state.watermarks import DatasourceWatermark
 from trilogy.utility import utc_now_iso
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.execution.state.state_store import RefreshPlan
 
 

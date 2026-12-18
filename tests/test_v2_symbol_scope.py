@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from trilogy.core.models.author.concept import UndefinedConceptFull
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.parse_engine_v2 import parse_text
 from trilogy.parsing.v2.semantic_scope import ScopeKind, SymbolTable
 

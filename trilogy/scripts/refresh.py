@@ -420,7 +420,7 @@ def probe_directory_state(
     # against root output concepts — no cross-script namespace reconciliation needed.
     # We use lightweight Environment parsing (no executor/engine/startup scripts)
     # and skip files that contribute no datasources.
-    from trilogy.core.models.environment import Environment as Env
+    from trilogy.core.models.environment.environment import Environment as Env
     from trilogy.parsing.parse_engine_v2 import parse_text as lightweight_parse
 
     # The probe re-parses scripts the run itself already ran, so it needs the

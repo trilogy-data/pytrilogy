@@ -64,7 +64,7 @@ from trilogy.execution.state.watermarks import (
 )
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
 LOGGER_PREFIX = "[PARTITIONS]"
 

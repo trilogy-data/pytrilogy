@@ -23,7 +23,7 @@ from pathlib import Path
 
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # (cust, item) pairs per channel; grain of each rowset
 STORE_PAIRS: list[tuple[int, int]] = [(1, 10), (1, 20), (2, 10)]

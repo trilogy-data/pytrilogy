@@ -1,6 +1,6 @@
 from trilogy import Dialects, parse
 from trilogy.constants import Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.clickhouse import ClickhouseDialect
 from trilogy.dialect.config import ClickhouseConfig
 from trilogy.render import get_dialect_generator

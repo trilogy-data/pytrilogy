@@ -5,9 +5,7 @@
 import re
 
 from trilogy.core.models.build.factory.factory import Factory
-from trilogy.core.models.environment import (
-    Environment,
-)
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.sql_server import SqlServerDialect

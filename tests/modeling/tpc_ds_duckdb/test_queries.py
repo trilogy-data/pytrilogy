@@ -6,7 +6,7 @@ from tests.modeling._benchmark_timing import benchmark_query, repeat_count_for_e
 from tests.modeling._query_size import query_size
 from tests.modeling._row_compare import rows_match
 from trilogy import Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing import statement_scope
 
 working_path = Path(__file__).parent

@@ -21,7 +21,7 @@ from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDat
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin

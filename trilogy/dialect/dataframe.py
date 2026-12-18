@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.engine import ExecutionEngine
 

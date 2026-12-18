@@ -62,11 +62,9 @@ from trilogy.core.models.author.lineage import (
 from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.core import DataType, TraitDataType, ValidatedType
 from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
-from trilogy.core.models.environment import (
-    Environment,
-    EnvironmentConceptDict,
-    validate_concepts,
-)
+from trilogy.core.models.environment.cache import validate_concepts
+from trilogy.core.models.environment.concepts import EnvironmentConceptDict
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.common import SelectTypeMixin
 from trilogy.core.union_find import find
 from trilogy.utility import UniqueList, unique

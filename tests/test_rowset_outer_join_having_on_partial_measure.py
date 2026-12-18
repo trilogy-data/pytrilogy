@@ -35,7 +35,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 FA = """key a_id int;
 property a_id.a_item int;

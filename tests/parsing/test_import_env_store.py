@@ -16,7 +16,10 @@ from pathlib import Path
 import pytest
 
 from trilogy import Environment, parse
-from trilogy.core.models.environment import DictImportResolver, EnvironmentConfig
+from trilogy.core.models.environment.imports import (
+    DictImportResolver,
+    EnvironmentConfig,
+)
 from trilogy.parsing.v2 import hydration as hyd
 from trilogy.parsing.v2 import import_service as isvc
 
@@ -181,7 +184,7 @@ def test_bulk_merge_matches_the_per_concept_loop(model_dir: Path, monkeypatch):
     """The bulk projection merge is only a fast path; forcing it to decline must
     leave the same environment, and it must actually fire on an ordinary
     import (otherwise this test would pass vacuously)."""
-    from trilogy.core.models.environment import Environment as Env
+    from trilogy.core.models.environment.environment import Environment as Env
 
     fired: list[bool] = []
     real = Env._bulk_merge_projected_concepts
@@ -209,7 +212,7 @@ def test_bulk_merge_matches_the_per_concept_loop(model_dir: Path, monkeypatch):
 
 
 def test_bulk_merge_declines_for_a_filtered_import(model_dir: Path, monkeypatch):
-    from trilogy.core.models.environment import Environment as Env
+    from trilogy.core.models.environment.environment import Environment as Env
 
     fired: list[bool] = []
     real = Env._bulk_merge_projected_concepts

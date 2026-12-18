@@ -9,7 +9,7 @@ import pytest
 from tests.helpers.rows import executor_for, sorted_rows
 from trilogy import Dialects
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 _MODEL = """

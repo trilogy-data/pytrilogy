@@ -1254,7 +1254,7 @@ class TestGrainVerification:
 
     def _executor(self):
         from trilogy import Dialects
-        from trilogy.core.models.environment import Environment
+        from trilogy.core.models.environment.environment import Environment
         from trilogy.dialect.config import DuckDBConfig
 
         return Dialects.DUCK_DB.default_executor(
@@ -1352,7 +1352,7 @@ class TestAlternateSingleKeys:
 
 def _duckdb_executor():
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.dialect.config import DuckDBConfig
 
     return Dialects.DUCK_DB.default_executor(

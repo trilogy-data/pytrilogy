@@ -1,7 +1,7 @@
 """Deployment environments: namespaced physical builds with rename-based cutover.
 
 A deployment environment (distinct from the semantic-model
-:class:`~trilogy.core.models.environment.Environment`) prefixes every managed
+:class:`~trilogy.core.models.environment.environment.Environment`) prefixes every managed
 (non-root) physical table with ``{env}_``, so a full parallel build of a project
 can coexist with production, be verified, and then be promoted atomically by
 rename (``trilogy env publish``). Root datasources are never rewritten — an
@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from trilogy.core.models.datasource import Address, AddressType, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 DEFAULT_ENV_HOME = Path.home() / ".trilogy"
 

@@ -11,7 +11,7 @@ fixture holds exactly one scalar row, where a cartesian and a join agree.
 from pathlib import Path
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 GENERIC = """key scalar int;
 property scalar.int_array list<int>;

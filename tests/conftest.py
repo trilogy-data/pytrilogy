@@ -24,7 +24,7 @@ from trilogy.core.models.author.functions import (
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.scripts import display_core
 
 # On Windows OpenBLAS commits a buffer per thread at numpy import (~520MB on a

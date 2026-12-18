@@ -37,7 +37,8 @@ from trilogy.core.models.core import (
     TupleWrapper,
 )
 from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment, Import
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     CopyStatement,
@@ -1878,7 +1879,7 @@ def test_render_hash_round_trip():
 def test_render_column_alias_with_spaces_is_backtick_quoted():
     """A datasource column alias that isn't a bare identifier (spaces, etc.)
     must render backtick-quoted so the rendered source re-parses."""
-    from trilogy.core.models.environment import DictImportResolver
+    from trilogy.core.models.environment.imports import DictImportResolver
     from trilogy.parsing.render import quote_column_alias
 
     assert quote_column_alias("Name") == "Name"
@@ -1942,7 +1943,7 @@ def test_render_python_assembled_import_uses_alias_not_host_path():
     path; the renderer must emit ``import <alias> as <alias>;`` rather than a
     dotted host path, and the result must round-trip via an alias-keyed
     resolver."""
-    from trilogy.core.models.environment import DictImportResolver
+    from trilogy.core.models.environment.imports import DictImportResolver
 
     child = Environment()
     child.add_concept(

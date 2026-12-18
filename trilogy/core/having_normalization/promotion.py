@@ -11,7 +11,7 @@ from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.models.author.concept import Concept, ConceptRef, Grain
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def _promotion_grows_grain(

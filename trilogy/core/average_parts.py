@@ -19,7 +19,7 @@ from trilogy.core.models.author.functions import (
     CaseWhen,
     Function,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 PARTS = (FunctionType.SUM, FunctionType.COUNT)
 

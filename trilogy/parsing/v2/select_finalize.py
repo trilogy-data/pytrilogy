@@ -49,7 +49,7 @@ from trilogy.core.enums import (
     Granularity,
     Modifier,
 )
-from trilogy.core.exceptions import InvalidSyntaxException
+from trilogy.core.exceptions import InvalidSyntaxException, UndefinedConceptException
 from trilogy.core.having_normalization.aggregates import (
     _GROUPING_FNS,
     _aggregate_full_signature,
@@ -88,7 +88,6 @@ from trilogy.core.models.author.functions import (
 )
 from trilogy.core.models.author.lineage import OrderBy, RowsetItem
 from trilogy.core.models.author.select_grain import set_select_grain
-from trilogy.core.models.environment import UndefinedConceptException
 from trilogy.core.statements.author import (
     ConceptTransform,
     MultiSelectStatement,

@@ -1,4 +1,4 @@
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import ChartStatement, CopyStatement
 from trilogy.parser import parse
 from trilogy.parsing.render import Renderer

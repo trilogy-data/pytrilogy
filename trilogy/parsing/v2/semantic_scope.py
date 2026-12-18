@@ -9,7 +9,7 @@ from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Purpose
 from trilogy.core.models.author.concept import UndefinedConceptFull
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 class ScopeKind(Enum):

@@ -20,7 +20,7 @@ from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     DataType,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join

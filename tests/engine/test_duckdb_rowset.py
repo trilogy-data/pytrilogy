@@ -1182,7 +1182,7 @@ def test_tvf_union_binds_only_signature_outputs():
     # column `yr`) must NOT leak as `combined.<name>` — collect_symbols used to
     # declare them as resolvable forward-reference placeholders, masking what
     # should be an undefined-reference error.
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.parsing.parse_engine_v2 import TopLevelStatementParser, parse_syntax
 
     environment = Environment()

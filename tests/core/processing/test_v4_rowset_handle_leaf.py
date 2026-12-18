@@ -1,7 +1,7 @@
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes import RowsetNode, SelectNode
 from trilogy.core.processing.v4_helper.projection import (
     concept_satisfiable,

@@ -23,7 +23,7 @@ import pytest
 
 from tests.windows.test_window_laws import CHDB, new_executor, seeds_for
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parser import parse
 
 DIALECTS = [Dialects.DUCK_DB, Dialects.SQLITE, *CHDB]

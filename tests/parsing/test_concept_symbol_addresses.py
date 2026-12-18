@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from trilogy.core.exceptions import UndefinedConceptException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def addresses(source: str) -> set[str]:

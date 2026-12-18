@@ -2,7 +2,7 @@
 from trilogy import Dialects
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.functions import AggregateWrapper, Function
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.bigquery import BigqueryDialect
@@ -172,7 +172,7 @@ def test_having_without_select():
     # SELECT output: it is promoted to a hidden broadcast column. `b = 2` holds, so
     # the single `a = 1` row survives.
     from trilogy import Dialects
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     q1 = """
     const a <- 1;

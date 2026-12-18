@@ -14,7 +14,7 @@ from trilogy import Executor
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.enums import ValidationScope
 from trilogy.core.exceptions import ConfigurationException, ModelValidationError
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.execute import (
     PROCESSED_STATEMENT_TYPES,
     ProcessedQueryPersist,

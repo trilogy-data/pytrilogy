@@ -9,7 +9,7 @@ import tomli_w
 
 from tests.modeling._benchmark_artifacts import check_query_size
 from trilogy import Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # Get aggregate info
 machine = platform.machine()

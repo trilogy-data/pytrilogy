@@ -12,7 +12,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.exceptions import UndefinedConceptException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 DIM = """key col_id int;
 property col_id.col_name string;

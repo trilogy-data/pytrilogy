@@ -2,7 +2,7 @@
 from os.path import dirname
 
 from trilogy.core.models.author.concept import Grain
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import SelectStatement
 from trilogy.parser import parse
 

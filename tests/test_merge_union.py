@@ -14,7 +14,7 @@ from trilogy.core.domain_edges import DomainRelation, EdgeScope, declared_edge_f
 from trilogy.core.enums import JoinType
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.fingerprint import build_environment_fingerprint
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import MergeStatementV2
 from trilogy.parsing.render import Renderer
 from trilogy.parsing.v2.lark_backend import parse_lark

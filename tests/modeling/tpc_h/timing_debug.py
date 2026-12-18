@@ -8,7 +8,7 @@ print(path)
 sys.path.insert(0, str(path))
 
 from trilogy import Dialects, Executor, __version__
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 perf_logger = getLogger("trilogy.parse.performance")
 

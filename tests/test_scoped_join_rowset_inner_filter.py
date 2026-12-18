@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.executor import Executor
 
 # brand 100: STORE+WEB+CATALOG (qualifies). 200: STORE only. 300: WEB+CATALOG only.

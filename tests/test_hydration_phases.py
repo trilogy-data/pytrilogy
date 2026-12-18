@@ -11,7 +11,7 @@ from trilogy.core.enums import Purpose
 from trilogy.core.exceptions import UndefinedConceptException
 from trilogy.core.models.author.concept import Concept, UndefinedConcept
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     MultiSelectStatement,
     RowsetDerivationStatement,

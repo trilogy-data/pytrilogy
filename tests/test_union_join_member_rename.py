@@ -7,7 +7,7 @@ import duckdb
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 SS = "select * from (values (1,1,10.0),(2,1,5.0),(3,2,7.0)) as t(id,st,amt)"
 SR = "select * from (values (1,1,2.0),(2,3,4.0)) as t(id,st,amt)"

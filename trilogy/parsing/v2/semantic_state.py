@@ -14,7 +14,8 @@ from trilogy.core.exceptions import UndefinedConceptException
 from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConceptFull
 from trilogy.core.models.author.custom import CustomType
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment, _is_subsequence
+from trilogy.core.models.environment.concepts import _is_subsequence
+from trilogy.core.models.environment.environment import Environment
 
 if TYPE_CHECKING:
     from trilogy.parsing.v2.semantic_scope import SymbolTable

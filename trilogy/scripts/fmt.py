@@ -7,7 +7,7 @@ from pathlib import Path as PathLib
 
 from click import Path, argument, pass_context
 
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.render import Renderer
 from trilogy.scripts.common import handle_execution_exception
 from trilogy.scripts.display import print_success, show_formatting_result, with_status

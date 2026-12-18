@@ -11,7 +11,8 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment, LazyEnvironment
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.lazy import LazyEnvironment
 
 
 def test_concept_rehydration():

@@ -43,7 +43,7 @@ from trilogy.core.models.author.lineage import OrderBy
 LOGGER_PREFIX = "[MODELS_DATASOURCE]"
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.core.statements.author import SelectStatement
 
 

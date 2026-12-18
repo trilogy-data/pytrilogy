@@ -8,7 +8,7 @@ from sqlalchemy.engine import create_engine
 from tests._fakesnow import skip_if_fakesnow_unsupported
 from trilogy import Dialects, Executor, parse
 from trilogy.constants import Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import PrestoConfig, SnowflakeConfig, TrinoConfig
 from trilogy.dialect.enums import DialectConfig
 from trilogy.engine import EngineConnection, ExecutionEngine, ResultProtocol

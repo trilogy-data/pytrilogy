@@ -26,7 +26,7 @@ from trilogy.core.domain_edges import tag_scoped_joins
 from trilogy.core.domain_graph import DomainGraph
 
 if TYPE_CHECKING:
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
     from trilogy.executor import Executor
 
 

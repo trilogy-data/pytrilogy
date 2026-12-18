@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.v2.concept_syntax import (
     ConceptDeclarationSyntax,
     ConceptDerivationSyntax,

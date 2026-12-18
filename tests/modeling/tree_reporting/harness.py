@@ -18,7 +18,10 @@ import duckdb
 
 from trilogy import Dialects, Environment, Executor
 from trilogy.authoring import SelectStatement, WhereClause
-from trilogy.core.models.environment import DictImportResolver, EnvironmentConfig
+from trilogy.core.models.environment.imports import (
+    DictImportResolver,
+    EnvironmentConfig,
+)
 from trilogy.dialect.duckdb import DuckDBDialect
 from trilogy.parser import parse_text
 

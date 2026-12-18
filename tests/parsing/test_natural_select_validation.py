@@ -8,7 +8,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import QueryComparison
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     NaturalSelectStatement,
     SelectStatement,

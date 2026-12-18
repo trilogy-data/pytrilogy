@@ -15,7 +15,7 @@ guards rows under both planners — distinct from the shape-only date-spine asse
 in `test_canonical_collision_merge.py`."""
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _MODEL = """
 key id int;

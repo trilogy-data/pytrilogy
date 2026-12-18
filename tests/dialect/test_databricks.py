@@ -3,7 +3,7 @@ import pytest
 from tests.engine.test_dialects import _MockEngine
 from trilogy import Dialects, Executor
 from trilogy.constants import Rendering
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import DatabricksConfig
 from trilogy.dialect.databricks import DatabricksDialect, java_format
 

@@ -20,7 +20,7 @@ from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
     BuildSelectLineage,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.partial_bridging import (
     decide_exclusion,
     decide_heal,

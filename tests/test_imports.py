@@ -3,12 +3,12 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import (
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import (
     DictImportResolver,
-    Environment,
     EnvironmentConfig,
-    LazyEnvironment,
 )
+from trilogy.core.models.environment.lazy import LazyEnvironment
 
 
 def test_multi_environment():

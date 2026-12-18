@@ -53,7 +53,8 @@ from trilogy.core.models.core import (
     ValueRange,
 )
 from trilogy.core.models.datasource import Address, Datasource, DatasourceMetadata
-from trilogy.core.models.environment import DictImportResolver, Environment
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import DictImportResolver
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,
@@ -109,7 +110,7 @@ __all__ = [
     "DatasourceMetadata",
     "DictImportResolver",
     "EnumType",
-    # trilogy.core.models.environment
+    # trilogy.core.models.environment.environment
     "Environment",
     "FilterItem",
     "Function",

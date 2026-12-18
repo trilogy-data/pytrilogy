@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key week_seq int;

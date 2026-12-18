@@ -32,7 +32,7 @@ from trilogy.core.fingerprint import (
     build_environment_fingerprint,
     diff_fingerprints,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.envs import EnvironmentManager
 
 

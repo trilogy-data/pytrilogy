@@ -10,7 +10,7 @@ from trilogy.core.functions import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Metadata
 from trilogy.core.models.author.custom import CustomFunctionFactory
 from trilogy.core.models.core import StructType, arg_to_datatype
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.v2.model import HydrationDiagnostic, HydrationError
 from trilogy.parsing.v2.semantic_scope import SymbolTable
 from trilogy.parsing.v2.semantic_state import (

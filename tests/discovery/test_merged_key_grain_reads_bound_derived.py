@@ -30,7 +30,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.exceptions import NoDatasourceException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _ORGANIZATION = """
 key code string;

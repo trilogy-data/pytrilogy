@@ -3,7 +3,7 @@ from itertools import islice
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.models.build.scope import get_canonical_pseudonyms
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 from .base_node import NodeJoin, StrategyNode
 from .filter_node import FilterNode

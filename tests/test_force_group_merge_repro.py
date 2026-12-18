@@ -14,7 +14,7 @@ Originally hit by q77 when wrapping the catalog branch in its own
 from textwrap import dedent
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 REPRO_PREQL = dedent("""
     key fact_id int;

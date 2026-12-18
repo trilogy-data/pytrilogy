@@ -98,7 +98,8 @@ from trilogy.core.models.datasource import (
     Query,
     RawColumnExpr,
 )
-from trilogy.core.models.environment import Environment, Import
+from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (
     ArgBinding,
     CallStatement,

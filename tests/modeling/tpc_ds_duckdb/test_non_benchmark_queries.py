@@ -12,7 +12,7 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.core import DataType, base_type
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.nodes import merge_node_sides
 from trilogy.core.query_processor import process_query
 from trilogy.parser import parse_text

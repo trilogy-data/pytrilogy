@@ -52,7 +52,7 @@ from trilogy.core.models.datasource import (
     DatasourceMetadata,
     RawColumnExpr,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.utility import field_values
 
 FINGERPRINT_VERSION = 1

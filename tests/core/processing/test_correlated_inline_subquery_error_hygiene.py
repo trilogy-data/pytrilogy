@@ -16,7 +16,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.exceptions import DisconnectedConceptsException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 _MODEL = """
 key sk int;

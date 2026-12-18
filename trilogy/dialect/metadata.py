@@ -1,6 +1,6 @@
 from trilogy.core.enums import DatasourceState, PublishAction
 from trilogy.core.models.datasource import Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     ImportStatement,

@@ -5,7 +5,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.models.build.conditions import BuildSubselectComparison
 from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.processing.utility import get_disconnected_components
 from trilogy.executor import Executor
 

@@ -39,7 +39,7 @@ from trilogy.core.models.datasource import (
     StorageValue,
     UpdateKeys,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,

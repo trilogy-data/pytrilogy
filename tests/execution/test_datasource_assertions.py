@@ -20,7 +20,7 @@ from trilogy.core.enums import FunctionType
 from trilogy.core.exceptions import InvalidSyntaxException, ModelValidationError
 from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.author.functions import Function
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.assertions import (
     DatasourceAssertionError,
     UnanswerableAssertionError,

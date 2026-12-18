@@ -9,7 +9,7 @@ from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     DataType,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import SelectItem
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.executor import Executor

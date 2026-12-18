@@ -7,7 +7,7 @@ from pytest import raises
 from trilogy import Dialects, Executor
 from trilogy.constants import Rendering
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.engine import EngineConnection, ExecutionEngine, ResultProtocol
 
 

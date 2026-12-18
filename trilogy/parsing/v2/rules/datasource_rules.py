@@ -490,7 +490,7 @@ def _resolve_const_paths(
 
 
 def _process_file_path(context: RuleContext, ipath: str) -> tuple[str, str, bool]:
-    from trilogy.core.models.environment import DictImportResolver
+    from trilogy.core.models.environment.imports import DictImportResolver
 
     resolver = context.environment.config.import_resolver
     # Literal-path match in data_files: caller has explicitly registered this

@@ -1,6 +1,6 @@
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build.environment import SpanScope
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import ConstantNode, MergeNode, NodeJoin

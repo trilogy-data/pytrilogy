@@ -14,7 +14,7 @@ subtotal vs (NULL, NULL, 38) grand total.
 """
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 MODEL = """
 key sale_id int;

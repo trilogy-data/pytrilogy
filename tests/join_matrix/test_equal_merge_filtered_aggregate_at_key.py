@@ -10,7 +10,7 @@ the row set, however its name is fetched.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 # st and store_id share one domain; store 40 sold only in 2002.
 MODEL = """

@@ -13,7 +13,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import QueryComparison, ValidationScope
 from trilogy.core.exceptions import ModelValidationError
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.scripts import validate_agent as va
 from trilogy.scripts.agent import EXIT_ITERATION_EXHAUSTED
 from trilogy.scripts.common import ExecutionStats, format_stats

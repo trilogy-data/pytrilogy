@@ -22,7 +22,7 @@ from pathlib import Path
 
 from tests.join_matrix.harness import sort_rows
 from trilogy import Dialects, Executor
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 ITEM = """
 key item_id int;

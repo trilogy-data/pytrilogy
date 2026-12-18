@@ -6,7 +6,7 @@ from trilogy.core.models.core import (
     DataType,
 )
 from trilogy.core.models.datasource import ColumnAssignment, Datasource
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def setup_titanic(env: Environment):

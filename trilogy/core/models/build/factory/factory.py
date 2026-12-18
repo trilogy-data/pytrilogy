@@ -128,7 +128,7 @@ from trilogy.core.models.derivation import (
     calculate_derivation,
     calculate_granularity,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def _is_row_array_membership(left: Any, right: Any) -> bool:

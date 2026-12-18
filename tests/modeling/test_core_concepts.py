@@ -1,6 +1,6 @@
 from trilogy import Executor, parse
 from trilogy.core.enums import Purpose
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def test_key_assignments(test_environment: Environment):

@@ -5,7 +5,7 @@ import pytest
 from trilogy import Dialects, Executor
 from trilogy.core.enums import JoinType, Modifier
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.duckdb import DuckDBDialect

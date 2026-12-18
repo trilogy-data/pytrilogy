@@ -33,7 +33,7 @@ from trilogy.core.models.build.functions import (
 )
 from trilogy.core.models.build.rollups import aggregate_filter
 from trilogy.core.models.core import DataType
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 
 def _bc(name: str, purpose: Purpose = Purpose.PROPERTY, lineage=None) -> BuildConcept:

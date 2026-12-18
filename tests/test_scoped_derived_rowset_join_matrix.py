@@ -29,7 +29,7 @@ from trilogy.core.exceptions import (
     UndefinedConceptException,
     UnresolvableQueryException,
 )
-from trilogy.core.models.environment import Environment
+from trilogy.core.models.environment.environment import Environment
 
 CLEAN = (
     DisconnectedConceptsException,

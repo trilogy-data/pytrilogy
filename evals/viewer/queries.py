@@ -69,7 +69,7 @@ def _transpile_engine():
     if _TRANSPILE_ENGINE is None and not _ENGINE_FAILED:
         try:
             from trilogy import Dialects
-            from trilogy.core.models.environment import Environment
+            from trilogy.core.models.environment.environment import Environment
             from trilogy.dialect.config import DuckDBConfig
 
             _TRANSPILE_ENGINE = Dialects.DUCK_DB.default_executor(
@@ -96,7 +96,7 @@ def _render_sql(text: str, working_path: Path, params: dict | None) -> tuple[str
     engine = _transpile_engine()
     if engine is None:
         return "", True
-    from trilogy.core.models.environment import Environment
+    from trilogy.core.models.environment.environment import Environment
 
     try:
         engine.environment = Environment(working_path=working_path)
