@@ -10375,7 +10375,29 @@ election, not the padded fallback.
      1,000 lines, neither on the query-generation path.
 
      **Gate** (seams 213 to 220 together, against `0f3e60e`):
-GATE_PLACEHOLDER
+     - **Corpus** (204 statements): 0 SQL moved.
+     - **Suite** (`-n 4`): 62,786 passed, none failed (62,777 on
+       `0f3e60e`, whose two failures were the run's own: a subprocess test
+       in the base worktree imported the branch's tree). SQL capture
+       against `0f3e60e`: 15 of 63,047 keys move, all the README's known
+       noise: union-arm order (`test_input_narrowing`, a script source's
+       joined input), ephemeral ports (`test_unbuilt_sources`), the ingest
+       CLI test's statement set, a dashboard key and a config bootstrap
+       one side's run did not capture, a staged BigQuery table named for a
+       hash of its script's path (the worktree's), and the Rust-binary
+       source test, skipped before its example was built.
+     - **Oracle A/B** against `0f3e60e`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       0 broken, 0 still bad, 0 SQL changed.
+     - **Fuzzer:** 540/540.
+     - **Definitions:** every top-level definition AST-identical in
+       exactly one module for the three packages (30, 32 and 49);
+       `verify_class.py` for seam 215, 45 methods and both classes.
+     - **Coverage:** the splits count their moved lines as new;
+       `tests/core/test_environment_models.py` covers the base's untested
+       ones the patch check would flag, and holds seam 215's hook.
+     - `mypy trilogy` and `black` are clean. `ruff check` is at the base's
+       own 231.
 
 ## Gate used
 
