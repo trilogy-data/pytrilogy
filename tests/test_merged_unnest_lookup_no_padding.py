@@ -1,5 +1,3 @@
-import pytest
-
 from trilogy import Dialects, Environment
 
 # #835: a list aggregate over a merged unnest, grouped by the list's owner,
@@ -58,12 +56,9 @@ def test_list_aggregate_over_merged_unnest_has_no_null_owner():
     assert rows == [(s, b) for s, _, b, _ in EXPECTED]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="since <=0.3.434: a second species-grain table turns the lookup into FULL JOIN on 1=1",
-)
 def test_list_aggregate_beside_second_species_source():
-    _, ex = executor("species", TARGET)
+    env, ex = executor("species", TARGET)
+    ex.execute_raw_sql(ex.update_datasource(env.datasources["snr"], dry_run=True))
     rows = ex.execute_text(QUERY)[-1].fetchall()
     assert rows == [(s, b) for s, _, b, _ in EXPECTED]
 
