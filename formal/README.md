@@ -4626,6 +4626,32 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   gate keeps its one scan). A select-phase group's condition-phase parents no
   longer offer a value a select-phase aggregate recomputes, unless a gate
   reads it (`group_build._without_condition_twins`).
+- **A filter built off a group's rows was read as the select's rows**
+  (0.3.593, `Filters.filter_over_groups_keys_them`). `filters` 204389,
+  reduced: `select height > 2 as big, tree_form ? min(height) by tree_form !=
+  1 as v0, sum(height) by big as v1` returned nine rows for four, a `FULL
+  JOIN ... on 1=1` no guard caught. The filter's condition reads only an
+  aggregate by `tree_form`, so its node was built off that aggregate's groups
+  alone (its root parent supplied nothing and was sliced off), one row per
+  form, while its group still claimed the select's grain. The tree rows
+  holding `big` and `tree_form` therefore paired with it on a key that
+  identified neither side, a BLEND, which `elect_bridges` never elects, and
+  the two suppliers stayed islands. FINAL now reads the node: a filter whose
+  one parent is a `GroupNode` is unique at that group's keys
+  (`grain_contract._filter_group_keys`), so the row stream looks it up and
+  bridges it to the sum by `big`. A stored column in the key's place (`tag`)
+  rode the filter's rows and was right on main; a derived or renamed key
+  (`height > 2`, `tag as k`) has its own group. 27 of the 252 cases of
+  `test_filter_over_groups_laws.py` failed on main this way.
+- **A rollup at a renamed grain was summed twice** (0.3.593,
+  `Rollup.renamed_grain_is_final`). `select city as k, species ? min(height)
+  by tree_form != 2 as v0, sum(height) by k as v1` on the summary model
+  showed 16 for A's Acer. The stored sums were re-summed by `city`, but
+  `pending_rollups` compared the value's grain, written `k`, with its rows'
+  `city` by address and found it still partial, so FINAL summed it again
+  over the two Acer trees it was joined to. `at_own_grain` now reads a
+  rename an aggregate is grouped by as the address it names when no concept
+  map is passed (`aggregate_rollup._renamed_bys`). One of the 252 cases.
 
 ## Limits
 

@@ -99,6 +99,22 @@ def _filter_built_columns(
         pending -= derived
 
 
+def _filter_group_keys(node: StrategyNode) -> frozenset[str] | None:
+    """The keys a filter built off one group's rows alone is unique at: that
+    group's, whatever grain it claims (`Filters.filter_over_groups_keys_them`)."""
+    if len(node.parents) != 1:
+        return None
+    parent = node.parents[0]
+    if not isinstance(parent, GroupNode):
+        return None
+    keys = frozenset(c.address for c in parent.output_concepts if not c.is_aggregate)
+    passed_finer = any(
+        c.is_aggregate and not set(c.grain.components) <= keys
+        for c in parent.output_concepts
+    )
+    return None if passed_finer else keys
+
+
 def _input_contract_projection_grain(
     group_attrs: GroupAttrs, parent_group_ids: set[str] | None = None
 ) -> frozenset[str]:

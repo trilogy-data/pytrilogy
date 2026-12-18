@@ -80,6 +80,7 @@ def _final_sides(
     environment: BuildEnvironment,
     extras: Sequence[str],
     built: Mapping[str, frozenset[str]] | None,
+    grouped: Mapping[str, frozenset[str]] | None,
 ) -> _FinalSides:
     supplying = tuple(cover)
     contributors = supplying + tuple(g for g in extras if g not in cover)
@@ -91,6 +92,7 @@ def _final_sides(
         contributors,
         {**cover, **{gid: [] for gid in contributors if gid not in cover}},
         built or {},
+        grouped or {},
     )
 
 
@@ -114,11 +116,15 @@ def _base_identity(
 ) -> dict[str, frozenset[str]]:
     attrs = sides.attrs
     return {
-        gid: pins[gid]
-        | attrs[gid].emitted_grain
-        | attrs[gid].anchor_keys
-        | attrs[gid].extent_spans
-        | _delivered_keys(attrs[gid], sides.cover[gid])
+        gid: (
+            sides.grouped[gid]
+            if gid in sides.grouped
+            else pins[gid]
+            | attrs[gid].emitted_grain
+            | attrs[gid].anchor_keys
+            | attrs[gid].extent_spans
+            | _delivered_keys(attrs[gid], sides.cover[gid])
+        )
         for gid in sides.contributors
     }
 
@@ -157,6 +163,7 @@ def plan_final_join(
     extras: Sequence[str] = (),
     built: Mapping[str, frozenset[str]] | None = None,
     columns: Mapping[str, frozenset[str]] | None = None,
+    grouped: Mapping[str, frozenset[str]] | None = None,
 ) -> JoinPlan:
     """The plan for merging `cover` (contributor -> the outputs it supplies).
     A `split` contributor is joined as several projections of its own rows,
@@ -170,8 +177,9 @@ def plan_final_join(
     the select's grain, and holds only what its node's columns determine.
     `columns` are those columns of a merge's filter sides, read to key their
     pairings only: a side's carries stay what it can be widened to
-    (`_keyed_on_held`)."""
-    sides = _final_sides(group_graph, attrs, cover, environment, extras, built)
+    (`_keyed_on_held`). `grouped` are the keys of the filters built off one
+    group's rows alone: those rows are the group's, not the select's."""
+    sides = _final_sides(group_graph, attrs, cover, environment, extras, built, grouped)
     supplying, contributors = sides.supplying, sides.contributors
     axes = merge_axes(supplying, attrs, mandatory_list, authored) | frozenset().union(
         *(_paired_grain(attrs[gid]) for gid in supplying)
@@ -217,6 +225,7 @@ def elect_bridges(
     contracted: dict[str, frozenset[str]] | None = None,
     reader_grain: frozenset[str] = frozenset(),
     built: Mapping[str, frozenset[str]] | None = None,
+    grouped: Mapping[str, frozenset[str]] | None = None,
 ) -> JoinPlan:
     """The plan over `cover` with the groups outside it that join its islands
     as extras, in the order they join: each, planned beside the cover as a
@@ -235,6 +244,7 @@ def elect_bridges(
         split,
         contracted,
         built=built,
+        grouped=grouped,
     )
     bridges: list[str] = []
     current = plan(extras=bridges)

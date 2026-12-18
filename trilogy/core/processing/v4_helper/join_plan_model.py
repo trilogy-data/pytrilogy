@@ -242,6 +242,8 @@ class _FinalSides:
     contributors: tuple[str, ...]
     cover: dict[str, list[BuildConcept]]
     built: Mapping[str, frozenset[str]]
+    # the keys of each filter built off one group's rows alone
+    grouped: Mapping[str, frozenset[str]]
 
 
 def _keyed_on_held(

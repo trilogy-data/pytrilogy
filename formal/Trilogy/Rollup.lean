@@ -1294,4 +1294,23 @@ theorem filter_below_resum_exact (rows : List (Int × Int × Int))
       ((rows.filter fun r => p r && r.2.1 == s).map (·.2.2)).sum := by
   simp [countOf, List.filter_filter, Bool.and_comm]
 
+/-! ## A rename is the grain it names
+
+`select city as k, species ? min(height) by tree_form != 2 as v0, sum(height)
+by k as v1` off the summary: the stored sums were re-summed by `city`, and the
+result was read as still partial, because its grain is written `k` and its
+rows' is `city`. FINAL summed it again over the tree rows it was joined to: A's
+Acer, two trees, showed 16 for 8 (on main too). -/
+
+/-- The summary `(city, species, h)`: A's sum is 8, final at `city` whatever
+the grain is called; summed again over A's two Acer trees it is 16
+(`renamed_grain_is_final`). -/
+theorem renamed_grain_is_final :
+    let summary : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let byCity (c : Nat) := ((summary.filter (·.1 == c)).map (·.2.2)).sum
+    let acerTreesOfA : List Nat := [0, 1]
+    byCity 0 = 8 ∧ (acerTreesOfA.map fun _ => byCity 0).sum = 16 := by
+  decide
+
 end Trilogy.Rollup

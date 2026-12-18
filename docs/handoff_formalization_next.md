@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.592.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.593.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -603,13 +603,11 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
   holding no `city`, though the elected tree-rows bridge holds it). 0.3.588
   fixed the wrong rows 34305 and 40037 (`formal/README.md`).
 
-- A filtered key under a WHERE gate reads rows the gate never filtered:
-  `select city ? species != 'Tilia' and min(height) by city <= 10 as f where
-  max(height) by tree_form = sum(height) by tree_form` returns B (24973).
-  `_hosts_reading_unfiltered_rows` pools only GROUP BY groups; pooling FILTER
-  groups too filtered another shape twice.
-- Two parents of one group with no pairing render as a cross join; the
-  keyless-join guard does not fire (59727 before its fix).
+- Two contributors FINAL pairs on nothing render as `FULL JOIN ... on 1=1`
+  and no guard fires, though both read the trees (204389 before 0.3.593;
+  `join_sides`' guard asks for a shared axis the plan never named). Make the
+  FINAL merge raise on two islands of row-bearing suppliers, then sweep for
+  what it turns from wrong rows into raises.
 - Efficiency: a summary no longer answers `agg(x ? k in <set>)` (301 of
   3,449 summary reads in the family, 85 queries scan the trees more). The
   refusal is in `_datasource_has_matching_rollup_aggregate`, which cannot see
@@ -656,21 +654,24 @@ holds 25, a fifth of the first 12,000's yield per seed, so 0.3.531 wrote the
 `gen_filter`'s docstring is the rule: `x ? c` is `x` where `c` holds and NULL
 elsewhere, and a statement showing only filter values over one predicate is
 filtered by it. The family writes only conditions the filtered value's keys
-decide. Open in it: `OPEN` in `test_oracle_filters_laws.py` and, at 0.3.539, 553
-failing queries of 0-160,000 (123 wrong, 402 raises, 28 invalid),
-each failing on main too but for 25496, main's stray WHERE row beside a
-window that a limit hid (0.3.538 changed the row order). In 140,000-160,000
-the wrong answers left are windows over filtered keys (141534, 148111, 155908) and 145514, 153350,
-156836, unread. 129123 in full is wrong on main and here: the filter
-cannot expose its grain keys (species, tag), so FINAL pairs on `v0` alone.
-The renderer collapses an aggregate to its argument in a CTE finer than its
+decide. `OPEN` in `test_oracle_filters_laws.py` is empty. Of the 235
+seeds this section named at 0.3.592, none returns wrong rows at 0.3.593 on
+either model (replayed with `run --seeds @file`); these still raise (193049,
+201703, 282488, 288250, 346452, 378167, 424532, 468556, 530670, 613847;
+439175 on the summary) or render SQL DuckDB rejects (424947, 498324, 593893,
+638899; 391379 and 668339 on the summary). A seed named below and not here
+answers: read its note for the rule it records, not as an open bug. The
+renderer collapses an aggregate to its argument in a CTE finer than its
 grain (`AGGREGATE_GRAIN_MATCH_MAP`); a planner placing a keyed aggregate
 there returns wrong rows silently, so a guard there would turn those into
-raises. At 0.3.535
-the 60,000-80,000 ones grouped as 90 `cannot be related` (the WHERE-gate
-host below), 54 wrong answers, 44 keyless joins, 15
-recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
-`Ambiguous reference` (below).
+raises.
+- Crossed shapes find what the seeds do not: `test_filter_over_groups_laws.py`
+  (a key, a filter over an aggregate, a value by the key) failed 28 of 252
+  on main with every family's listed seeds right. Cross the next round's
+  ingredients the same way: a renamed key (`city as k`) in every position
+  a key takes, on the summary model first (`at_own_grain` and its callers
+  that pass no concept map resolve only a rename the aggregate itself is
+  grouped by).
 
 - **A filter's claimed grain is still the select's.** 0.3.535 has a shown
   filter only FINAL reads ask for the shown keys of it (`_group_needed`),
@@ -678,12 +679,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   aggregate keyed by shown keys (73232): each broke seeds right on main. It
   costs 1,428 joins on queries main answered; giving the filter group its
   real grain at graph construction would retire the rule and the claim.
-- **The set's inner aggregate supplies a select key** (9919, 28312: raised
-  on main, wrong rows now): in `select species, (min(height) by tree_form) ?
-  tree_form in (tree_form ? min(height) by city, species >= 0) as f` the
-  `by city, species` aggregate feeds the set and the `by tree_form` roll-up,
-  so it is no set-only input (0.3.536 excludes those from the cover). FINAL
-  joins it on `species` and does not group, so Acer shows once per city.
 - The generators write only `col in (col ? c)`: a set over a value its
   membership's left side also is (`max(height) by species in (max(height) by
   species ? c)`, fixed in 0.3.592) reaches no family; add one.
@@ -753,17 +748,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   main. Seeds 117,000-160,000 were not compared against main this round.
 - **Left after 0.3.541** (seeds 180,000-200,000, each failing on main too: 4
   wrong, 32 raises, 7 invalid of 40,000):
-  - 198442: a window `over (partition by v0)` is planned as an aggregate by
-    `v0` and FINAL reads `(city, tree_form, v0)` off the filter's rows, which
-    never met the gate `sum(height) by species = 0` (its host is the
-    count by `city, tree_form`, a side FINAL does not join). `elect_cover`
-    ranks by `rows_filtered`, but `_where_atoms` holds only atoms that hold
-    on an absent group, so for this gate every candidate passes and the
-    most-downstream filter wins. Reduced: `select city, tree_form, city ? not
-    (city in (city ? count_distinct(tag) by city, species < 1)) as v0,
-    sum(count(tree_id) by city, tree_form, v0) over (partition by v0) as v1
-    where sum(height) by species = 0` (the answer is empty). Ranking by every
-    WHERE atom is the candidate fix; it touches every cover, so sweep it alone.
   - Raises: keyless joins (184369, 184759, 185251, 194927, 199620), `Could not
     resolve connections` (184974, 185997, 187204, 190792, 195260, 198604),
     recursion (191855, 197547, 199349; fixed in 0.3.544), `renders no column` (183765),
@@ -771,20 +755,13 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     for a column it lacks (197959), nested aggregates on the summary (183562,
     198529, 199618), a missing `_virt_agg_sum` column (192798).
 - **Left after 0.3.542** (seeds 200,000-220,000, each failing on main too:
-  wrong 198442 above, 214126, 216029, 217166, 217347; 14 raises):
+  14 raises):
   - Totals at keys: widening a WHERE value to its atom's grain
     (`gate_grain_is_its_atoms`) also fixed 12294, 25230, 78425 and 91969
     (`min(height) by city, tree_form - max(height) by * < 0`), but widening
     a `by *` total broke 48509, 51668 and five more right on main, with the
     same atom shape: what tells them apart is in the select, not the WHERE.
     An atom reading a set is not widened either (4617).
-  - 204389: `select height > 2 as big, tree_form ? min(height) by tree_form
-    != 1 as v0, (sum(height) by big) ? sum(height) by * >= 0 as v1` pairs
-    the two filters on nothing (nine rows for four). Each filter is built
-    over its aggregate's groups, yet is taken to hold the other's column and
-    `tree_id`. Dropping those from its identity fixed it and broke 99325,
-    118586, 131528, 167037 and 188314: there the filter's row parent carries
-    a WHERE gate's key FINAL needs.
   - 208906 lost its summary read on the branch (no extra scans): the peel a
     set now skips (`peel_skips_a_set`) was what let the summary cover it.
     So did 7011, 19935, 51558, 53696, 61983 and 161167 over 0-220,000, against
@@ -945,29 +922,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
     groups). Both are narrowed: other readers leave a set's grain only beside
     its own reader, and a window at the grain of the select's aggregates is
     no host.
-  - 217347: `select city, species, tree_form, tree_form ? species in (species
-    ? min(height) by tree_form > 8) as v0, avg(min(height)) over (partition
-    by v0) as v1 where count_distinct(tag) by city, tree_form >= 2` returns
-    every tree. The `v0` filter reads the raw rows, and the set it reads is
-    planned standalone (its aggregate reads the WHERE-kept rows), so in the
-    statement's group graph nothing links `v0` to the gated host: neither
-    `_unfiltered_filter_streams` nor a FINAL restatement (FINAL holds no
-    value of the gate) can reach it. With `height > 8` in place of the
-    set's aggregate it is right. Build the filter off the gated rows.
-  - A filter whose condition reads an aggregate is no bridge FINAL widens:
-    `select species, city ? avg(height) by city > 1 as v0, sum(height) by
-    tree_form as v1, count(tree_id) as v2` raises a keyless join (248230;
-    with `city = 'A'` it plans). The filter's node outputs only `city, v0`
-    though it carries `species`, so `_root_lookups` finds no `tree_form` for
-    it. Adding its carries there elects it as the bridge, but FINAL passes
-    only the cover's two aggregates through `_carry_planned_keys`, so the
-    filter is never widened and the join stays keyless.
-  - A derived key needs a pair bridge: `select height > 2 as big, (sum(height)
-    by big) ? min(height) by * != 5 as v0, tree_form ? count(tree_id) by * >
-    8 as v1` raises a keyless join (245208): the `by big` filter and the
-    species-grained one share no column, and only the row stream and the
-    `big` scan together hold both keys. With `city` in place of `big` it
-    plans.
   - Raises 255107 (keyless join), 259271 (`renders no column`), 225806 and
     237588 (keyless joins); invalid 240270 and 228836 (a CTE alias read for a
     column it lacks), 240373, 237225 (nested aggregates on the summary),
