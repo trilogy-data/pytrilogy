@@ -87,7 +87,7 @@ class GroupByRenderer(MembershipRenderer):
             return []
         if not cte.output_columns:
             return []
-        if all(_constant_column(c) for c in cte.output_columns):
+        if all(_constant_column(c, cte) for c in cte.output_columns):
             return ["1"]
         return []
 

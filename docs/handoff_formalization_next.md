@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.595.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.596.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -968,8 +968,29 @@ question of whether the inner select alone is right: run it bare.
   (`accepted_regressions.json`): both gate where main did not need to.
 - `joins` 300,000-319,000 on main at ed7d971 (0.3.594's probe): no wrong
   seed; 307707 raises on both models. 319,000-339,000 at b69bcc2 (0.3.595's
-  probe): 325328 and 336500 are wrong on both models (unreduced; each a
-  `union join` beside a `having`); 339,000 on is unswept. `nested`
+  probe): 325328 and 336500 were wrong on both models, fixed in 0.3.596
+  (`formal/README.md`); 339,000 on is unswept. The window fix also
+  corrects `nested` 111 with its WHERE dropped (`count(s.species)` over a
+  window counted a species once per city of the rowset under it); the seed
+  itself shows `[]` either way, so a law with such filters reads no row.
+- The sweep's `ctes` counts `" as (\n"` and misses `as MATERIALIZED (`: a
+  plan that drops a DuckDB join-key barrier reads as more CTEs. All of
+  0.3.596's `joins` CTE deltas (24543, 25627, 29231, 30079, 55311) are that.
+- **Decide: a select reading one side of a join.** The generator never
+  writes one ("a side only a total or the WHERE reads is not decided to add
+  rows"), and the planner reads it two ways. With `r` holding Acer alone,
+  `select r.v0 union join r.species = t.species` reads `r`'s rows (`11`, no
+  join), and so does `select r.v0, r.tag2`, but `select r.v0 + 1 as w` over a
+  constant `v0` joins `t` and adds a padded NULL row, as does `select r.v0,
+  count(t.tree_id)`. Decide whether an unread side adds rows ("a relation
+  declares domain knowledge, not row intent" says no), then make the scalar
+  over a constant agree.
+- Other row-preserving nodes that declare their projection's grain
+  (`_default_grain` without `inherits_parent_grain`) are leads of 336500's
+  shape: the window did until 0.3.596.
+- `select status, count(customer_id) as n where order_seq is null or
+  order_rank > 1` over `tests/helpers/models.CUSTOMERS_DERIVED` (two windows
+  in an OR) raises `Graph contains a cycle`, on main too. `nested`
   40,000-52,000 and `rowsets` 96,000-110,000 hold no failing query.
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?

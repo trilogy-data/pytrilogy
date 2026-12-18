@@ -129,9 +129,11 @@ def test_a_filtered_row_stream_reads_its_holder_rows(where: str, expected: list[
     assert sql.count("JOIN") == 4, sql
 
 
-def test_a_merge_of_two_fact_streams_holds_the_span_its_group_reads(
+def test_a_window_shares_the_fact_stream_its_group_reads(
     monkeypatch: pytest.MonkeyPatch,
 ):
+    """`order_seq` keeps the order rows' grain, so it and `status` are read
+    off one stream of orders: no merge of two fact streams is planned."""
     spy = _joined(monkeypatch)
     executor = executor_for(CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY)
     query = "select status, count(customer_id) as n where order_seq is null"
@@ -141,5 +143,5 @@ def test_a_merge_of_two_fact_streams_holds_the_span_its_group_reads(
         for out, sides in _merges_reading(spy.seen, "local.customer_id")
         if all("local.order_id" in side for side in sides)
     ]
-    assert facts
-    assert all("local.customer_id" in out.held for out in facts)
+    assert not facts
+    assert executor.generate_sql(query + ";")[-1].count("JOIN") == 1

@@ -1397,5 +1397,50 @@ theorem grainless_boundary_is_no_constant :
     kept.length = 2 ∧ rejoined.length = 3 ∧ (0, 4) ∈ rejoined ∧ (0, 4) ∉ kept := by
   decide
 
+/-- A column `r` holds one value on every row (`1 + 10 as v0`) is that value
+or NULL on every joined row: NULL where `r` pads. -/
+theorem padded_constant_is_value_or_null (i j c : Nat) (v : Option Nat)
+    (rs ts : List Row) (h : ∀ r ∈ rs, col c r = v) :
+    ∀ x ∈ fullJoin i j rs ts, rCol c x = v ∨ rCol c x = none := by
+  intro x hx
+  simp only [fullJoin, List.mem_append, List.mem_flatMap, List.mem_map] at hx
+  rcases hx with ⟨r, hr, hx⟩ | ⟨t, _, rfl⟩
+  · left
+    split at hx
+    · simp at hx
+      simp [hx, rCol, h r hr]
+    · simp at hx
+      obtain ⟨_, _, rfl⟩ := hx
+      simp [rCol, h r hr]
+  · right
+    rfl
+
+/-- `r` holds Acer alone with `v0 = 11`; `t` holds Acer and Quercus. The
+joined rows read `r.v0` as 11 and NULL, so `order by r.v0 nulls first` puts
+Quercus first. Dropped from the ORDER BY as a constant of `r`, the rows came
+in `t`'s order and the limit kept Acer (325328). -/
+def rAcerConstant : List Row := [[some 1, some 11]]
+def tAcerQuercus : List Row := [[some 1], [some 2]]
+
+theorem padded_constant_orders_rows :
+    (∀ r ∈ rAcerConstant, col 1 r = some 11) ∧
+      (fullJoin 0 0 rAcerConstant tAcerQuercus).map (rCol 1) = [some 11, none] := by
+  decide
+
+/-- `r` at `species` with Tilia and Ulmus each counting 1 and no row of `t`;
+`t` keyed by `tree_id`. On a row `t` holds, `t.tree_id` fixes the row; on the
+two rows `r` alone holds, it is NULL, and `(t.tree_id, r.v0)` is `(NULL, 1)`
+twice. A window over those rows claimed the shown tuples as its grain, so the
+merge beside a `by *` total skipped the dedup and showed the tuple twice
+(336500). -/
+def rTwoAlone : List Row := [[some 3, some 1], [some 4, some 1]]
+def tAcerTree : List Row := [[some 1, some 7]]
+
+theorem padded_key_fixes_no_row :
+    let shown := (fullJoin 0 0 rTwoAlone tAcerTree).map fun x => [tCol 1 x, rCol 1 x]
+    shown.length = 3 ∧ shown.eraseDups.length = 2 ∧
+      (shown.filter (· == [none, some 1])).length = 2 := by
+  decide
+
 end Rowsets
 end Trilogy
