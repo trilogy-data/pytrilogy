@@ -10197,11 +10197,12 @@ election, not the padded fallback.
        The 47 dataclasses copy as they did, each by the same path.
      - **Pydantic's names.** Pydantic resolves a dataclass's string
        annotations in its own module's globals, and the modules name each
-       other only under `TYPE_CHECKING`. Once every model exists,
-       `expressions._share_model_names` gives each model module the
-       package's names, so `TypeAdapter(Concept)`, the environment's
-       concept and datasource adapters and the custom function round trip
-       resolve as before.
+       other only under `TYPE_CHECKING`; a type alias's own strings
+       (`CONCRETE_TYPES` names `MapType`) resolve there too. Once every
+       model exists, `custom._share_model_names` (the top module) gives
+       each model module the package's names, so `TypeAdapter` resolves on
+       each of the 47 dataclasses, and the environment's adapters and the
+       custom function round trip behave as before.
 
      `verify.py` finds 102 of 103 definitions AST-identical in exactly one
      module; `ConceptRef` differs only in the module its deferred

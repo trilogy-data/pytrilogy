@@ -61,7 +61,7 @@ What it does not do, and you must:
   own module's globals, so a name a module imports only under
   `TYPE_CHECKING` fails a `TypeAdapter` at its first use, not at import.
   Round-trip what the models serialize, and give the modules the names they
-  name (`author/expressions._share_model_names`, seam 212).
+  name (`author/custom._share_model_names`, seam 212).
 
 ## One class
 

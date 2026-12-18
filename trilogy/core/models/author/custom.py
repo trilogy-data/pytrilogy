@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import copy
+import sys
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from functools import cache
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import ComparisonOperator, FunctionType
+from trilogy.core.models.author import (
+    concept,
+    conditions,
+    expressions,
+    functions,
+    lineage,
+)
 from trilogy.core.models.author.concept import (
     ConceptArgs,
     ConceptRef,
@@ -179,6 +188,32 @@ def _arg_binding_adapter() -> Any:
     from pydantic import TypeAdapter
 
     return TypeAdapter(ArgBinding)
+
+
+def _share_model_names() -> None:
+    """The model modules name each other for the type checker alone, but
+    pydantic resolves a dataclass's annotations in its module's globals: once
+    every model exists, each module sees the package's names."""
+    modules = (
+        concept,
+        functions,
+        conditions,
+        lineage,
+        expressions,
+        sys.modules[__name__],
+    )
+    names = {
+        name: value
+        for module in modules
+        for name, value in vars(module).items()
+        if not name.startswith("__") and not isinstance(value, ModuleType)
+    }
+    for module in modules:
+        for name, value in names.items():
+            vars(module).setdefault(name, value)
+
+
+_share_model_names()
 
 
 from trilogy.core.models.copying import install_dataclass_deepcopy

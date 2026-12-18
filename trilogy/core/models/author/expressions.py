@@ -3,16 +3,13 @@ function's argument binding, and the replacement pairs a walk applies."""
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from types import ModuleType
 from typing import Any
 
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import DatePart, Ordering
-from trilogy.core.models.author import concept, conditions, functions, lineage
 from trilogy.core.models.author.concept import (
     ConceptRef,
     Namespaced,
@@ -157,21 +154,4 @@ FuncArgs = (
 )
 
 
-def _share_model_names() -> None:
-    """The model modules name each other for the type checker alone, but
-    pydantic resolves a dataclass's annotations in its module's globals: once
-    every model exists, each module sees the package's names."""
-    modules = (concept, functions, conditions, lineage, sys.modules[__name__])
-    names = {
-        name: value
-        for module in modules
-        for name, value in vars(module).items()
-        if not name.startswith("__") and not isinstance(value, ModuleType)
-    }
-    for module in modules:
-        for name, value in names.items():
-            vars(module).setdefault(name, value)
-
-
-_share_model_names()
 install_dataclass_deepcopy(globals())
