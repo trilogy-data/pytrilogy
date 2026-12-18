@@ -51,9 +51,8 @@ def _timed(function: Callable[[], str], repeat: int) -> tuple[float, str]:
 
 
 def _file_cases(suite: str) -> dict[str, Callable[[], str]]:
-    from trilogy import Dialects
+    from trilogy import Dialects, Environment
     from trilogy.constants import CONFIG
-    from trilogy.core.models.environment.environment import Environment
 
     folder = MODELING / suite
     # a full collection per executor close would be timed as someone's query
