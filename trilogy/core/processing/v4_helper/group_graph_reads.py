@@ -513,6 +513,10 @@ def _synthetic_dimension_regraft_parent(
     # condition's derived arg needs.
     if current.depth_label == DepthLabel.D1:
         return None
+    # a pinned value is evaluated on the select's rows: a lookup at its reads'
+    # own key holds none its anchors pad (`Pin.lookup_drops_padded_anchor`)
+    if sets.pin_anchors.get(gid):
+        return None
     key = set(current.grain_components)
     if not key:
         return None
@@ -881,6 +885,16 @@ def _apply_reads(
         placed,
     )
     for gid, read in reads.items():
+        # two siblings that each cover the other's inputs elect each other:
+        # the first read applied stands, the second would close a cycle
+        # (`Reads.ordered_reads_acyclic`)
+        parent = read.parent
+        if (
+            parent is not None
+            and parent in group_graph
+            and gid in nx.ancestors(group_graph, parent)
+        ):
+            continue
         _apply_row_provider(group_graph, group_edges, attrs, buckets, gid, read)
 
 
