@@ -10216,6 +10216,21 @@ election, not the padded fallback.
      - **Corpus** (206 statements, summary-table aggregates included): 0
        SQL moved after each seam. One error message names the class's new
        module (`author.conditions.Comparison`).
+     - **Suite** (`-n 4`): 62,755 passed, none failed (62,754 on
+       `b702971`). SQL capture against `b702971`: 28 of 63,016 keys move,
+       all the README's known noise: column and union-arm order
+       (`test_input_narrowing`, `test_gcat`'s environment,
+       `test_config_bootstrap`, the script sources), ephemeral ports
+       (`test_unbuilt_sources`), the ingest CLI test's statement set and
+       dashboard keys one side's run did not capture. Rerun on both sides
+       under one `PYTHONHASHSEED`, the gcat, config and dashboard tests move
+       0 of 365 keys.
+     - **Oracle A/B** against `b702971`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       0 broken, 0 still bad, 0 SQL changed.
+     - **Coverage:** the split counts its moved lines as new; tests in
+       `tests/core/test_author_models.py` cover the base's untested ones
+       the patch check flagged (97.3% of the patch).
      - **Fuzzer:** 540/540.
      - **Definitions:** `verify.py` for seam 212, 102 of 103 identical
        (`ConceptRef`'s deferred import). The deepcopy install set and the
