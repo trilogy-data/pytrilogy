@@ -43,17 +43,6 @@ def _rows_unique_at_set(
     return rows_unique_at_outputs(joined, emitted, nullable, environment)
 
 
-def _reads_one_row(lineages: list[BuildFilterItem]) -> bool:
-    """Every value the filters read is one row already: a total gated by a
-    total is a scalar of that row, with no rows to collapse
-    (`Filters.total_gated_by_total_is_scalar`)."""
-    return all(
-        arg.granularity == Granularity.SINGLE_ROW
-        for lineage in lineages
-        for arg in (*lineage.where.row_arguments, *lineage.content_concept_arguments)
-    )
-
-
 def _pass_through(
     outputs: list[BuildConcept], parents: list[StrategyNode], existence_source: bool
 ) -> list[BuildConcept]:
@@ -76,17 +65,6 @@ class _Collapse:
 
     grain: BuildGrain
     outputs: list[BuildConcept]
-
-
-def _scalar_collapse(
-    outputs: list[BuildConcept], pass_through: list[BuildConcept]
-) -> _Collapse:
-    # one value gated on whether any in-scope row passes: a one-row group
-    return _Collapse(
-        BuildGrain(),
-        list(outputs)
-        + [o for o in pass_through if o.granularity == Granularity.SINGLE_ROW],
-    )
 
 
 def _entity_grain(
@@ -155,11 +133,9 @@ def _collapse(
     grain_keys: frozenset[str],
     g: ReferenceGraph,
 ) -> _Collapse | None:
-    """The group a keyed filter with no row predicate collapses to, if any."""
-    if all(
-        o.granularity == Granularity.SINGLE_ROW for o in outputs
-    ) and not _reads_one_row(filter_lineages):
-        return _scalar_collapse(outputs, pass_through)
+    """The group a keyed filter with no row predicate collapses to, if any. A
+    filter is one row only when all it reads is (`Filters.filtered_total_is_per_row`):
+    then there is nothing to collapse."""
     return _entity_collapse(
         outputs, parents, pass_through, filter_lineages, environment, grain_keys, g
     )

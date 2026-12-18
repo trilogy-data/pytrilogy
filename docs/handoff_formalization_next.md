@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.593.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.594.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -725,12 +725,6 @@ raises.
   no key (`total_splits_no_key`) turns 91381 into a keyless join, and the
   content-hosted gate with the filtered-key rule (113128) turns 59678 and
   72714 into keyless joins: each beside a window or a derived key.
-- A filtered total beside rows is one value for the statement: `select
-  species, tag, (min(height) by *) ? tag = 'x' as f` shows 2 on the y row
-  (the constant twin `1 ? tag = 'x'` is per row). Giving it the condition's
-  keys at parse time (`filter_item_to_concept`) is the fix, but FINAL then
-  pairs the mask with the rows on nothing: it needs the row stream as bridge.
-  The generator writes no `by *` content beside a `?`.
 - Keyless joins raised: a filtered key beside a bare aggregate and a `by
   tree_form` value (5172). 0.3.540 widens a projection that dropped a root
   key it read only for its WHERE (2486 and four more `OPEN` seeds); the rest
@@ -966,6 +960,14 @@ question of whether the inner select alone is right: run it bare.
   of a `by *` total beside a membership (534766) costs `joins` 259723 two
   joins on the summary model and `windows` 793 one
   (`accepted_regressions.json`): both gate where main did not need to.
+- `joins` 300,000-319,000 on main at ed7d971 (0.3.594's probe): no wrong
+  seed; 307707 raises on both models. 319,000 on is unswept.
+- A `?` over a `by *` total is a value of each row (0.3.594,
+  `Filters.filtered_total_is_per_row`); no generator writes one, so
+  `test_filtered_total_laws.py` crosses it. A filter over a key the condition
+  reads ranges over that key's domain when aggregated (`sum(1 ? city = 'A')`
+  is 1 for A), as `filter_item_to_concept` has it for constants: the suite
+  follows that rule, which the language has not otherwise decided.
 - A group standing in for a rowset (`_drops_relation_side`) is held to the
   rowset's key only for a window beside a sibling it meets on a column short
   of that sibling's key (277059). An aggregate consumer is excused because

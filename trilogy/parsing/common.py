@@ -68,6 +68,7 @@ from trilogy.core.models.author.lineage import (
     SubselectItem,
     UnionSelectLineage,
 )
+from trilogy.core.models.author.select_grain import reads_bare_aggregate
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
@@ -1369,7 +1370,17 @@ def filter_item_to_concept(
     modifiers = get_lineage_modifiers(parent, environment)
     grain = cparent.grain if cparent.purpose == Purpose.PROPERTY else Grain()
     granularity = cparent.granularity
-    if (cparent.purpose == Purpose.CONSTANT and grain.abstract) or (
+    if (
+        grain.abstract
+        and (
+            cparent.purpose == Purpose.CONSTANT
+            # a written total; a bare aggregate takes the select's grain later
+            or (
+                cparent.granularity == Granularity.SINGLE_ROW
+                and not reads_bare_aggregate(parent.content, environment)
+            )
+        )
+    ) or (
         cparent.derivation == Derivation.BASIC and cparent.purpose == Purpose.PROPERTY
     ):
         # A filter over a grainless *constant* (`1 ? cond`) still produces a

@@ -127,11 +127,11 @@ def calculate_granularity(
         if all(x == ALL_ROWS_ADDRESS for x in grain.components):
             return Granularity.SINGLE_ROW
     elif derivation == Derivation.FILTER and isinstance(lineage, BuildFilterItem):
-        # Filtering rows never changes single-row-ness; inherit the filtered
-        # content's granularity, ignoring the (multi-row) where-condition args.
-        content_args = lineage.content_concept_arguments
-        if content_args and all(
-            x.granularity == Granularity.SINGLE_ROW for x in content_args
+        # `x ? c` is a per-row value: one row only when `c` reads one too
+        # (`Filters.filtered_total_is_per_row`)
+        if all(
+            x.granularity == Granularity.SINGLE_ROW
+            for x in (*lineage.content_concept_arguments, *lineage.where.row_arguments)
         ):
             return Granularity.SINGLE_ROW
     elif (
