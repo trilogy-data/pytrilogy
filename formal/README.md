@@ -4620,10 +4620,12 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   but one inside a set keeps its address in both phases, so
   `record_twin_reuse` took the condition-phase group as the select-phase
   one's twin, and the gate's join passed its value on to every select-phase
-  reader. A condition-phase twin is reused only by condition-phase groups
-  (`final_cover._same_rows`), and a select-phase group's condition-phase
-  parents no longer offer a value a select-phase aggregate recomputes
-  (`group_build._without_condition_twins`).
+  reader. A condition-phase twin is reused by a select-phase group only when
+  every value the WHERE reads is at that group's grain or coarser, so it
+  keeps or drops whole groups (`final_cover._same_rows`; TPC-DS 44's per-item
+  gate keeps its one scan). A select-phase group's condition-phase parents no
+  longer offer a value a select-phase aggregate recomputes, unless a gate
+  reads it (`group_build._without_condition_twins`).
 
 ## Limits
 

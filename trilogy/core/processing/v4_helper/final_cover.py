@@ -70,6 +70,7 @@ def record_twin_reuse(
     a set feeds no rows, so its value never reaches the consumer
     (`Filters.set_twin_feeds_no_value`)."""
     row_graph = _row_graph(group_graph, group_edges)
+    gate_grains = _gate_grains(attrs)
     earlier: list[str] = []
     for gid in order:
         group = attrs.get(gid)
@@ -82,7 +83,7 @@ def record_twin_reuse(
                 for address in group.primary_members
                 if any(
                     other in upstream
-                    and _same_rows(attrs[other], group)
+                    and _same_rows(attrs[other], group, gate_grains)
                     and attrs[other].grain_components == group.grain_components
                     and address in attrs[other].output_concepts
                     for other in earlier
@@ -92,12 +93,26 @@ def record_twin_reuse(
             earlier.append(gid)
 
 
-def _same_rows(twin: GroupAttrs, group: GroupAttrs) -> bool:
+def _gate_grains(attrs: dict[str, GroupAttrs]) -> list[frozenset[str]]:
+    return [
+        frozenset(c.grain.components)
+        for group in attrs.values()
+        for atom in group.condition_atoms
+        for c in atom.row_arguments
+    ]
+
+
+def _same_rows(
+    twin: GroupAttrs, group: GroupAttrs, gate_grains: list[frozenset[str]]
+) -> bool:
     """A condition-phase twin read every row; a select-phase group reads the
     rows the WHERE kept, which split a group wherever the WHERE reads a finer
-    column (`Filters.condition_twin_reads_other_rows`). An aggregate inside a
-    set keeps its address in both phases, so the two meet only there."""
-    return twin.depth_label != DepthLabel.D1 or group.depth_label == DepthLabel.D1
+    column (`Filters.condition_twin_reads_other_rows`). A WHERE reading only
+    the group's grain or coarser keeps or drops whole groups. An aggregate
+    inside a set keeps its address in both phases, so the two meet only there."""
+    if twin.depth_label != DepthLabel.D1 or group.depth_label == DepthLabel.D1:
+        return True
+    return all(g <= group.grain_components for g in gate_grains)
 
 
 def _single_valued(group: GroupAttrs, environment: BuildEnvironment) -> bool:
