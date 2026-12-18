@@ -1,8 +1,9 @@
 from trilogy.core.enums import SourceType, WindowType
-from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.functions import BuildNavigationWindowItem
 from trilogy.core.models.build.lineage import BuildOrderBy
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.nodes.base_node import StrategyNode
 from trilogy.core.processing.nodes.group_node import null_on_null_group
 
@@ -60,6 +61,20 @@ class WindowNode(StrategyNode):
             for c in self.output_concepts
             if c.address not in held and window_can_be_null(c, nullable)
         ]
+
+    def _default_grain(self, parent_sources: list[QueryDatasource]) -> BuildGrain:
+        """The parents' grain, spelled as the projection's where that names
+        the same rows: a joined key read under either side's name."""
+        inherited = super()._default_grain(parent_sources)
+        own = BuildGrain.from_concepts(self.output_concepts)
+        held = {
+            a
+            for c in self.output_concepts
+            if c.address in own.components
+            for a in c.equivalent_addresses
+        }
+        renamed = len(own.components) == len(inherited.components)
+        return own if renamed and inherited.components <= held else inherited
 
     def copy(self) -> "WindowNode":
         node = WindowNode(

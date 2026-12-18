@@ -97,3 +97,20 @@ def test_padded_constant_orders_rows(dialect: Dialects, query: str, expected: li
 def test_window_beside_total_dedups_padded_rows(model: str, query: str, expected: list):
     rows, sql = rows_of(Dialects.DUCK_DB, model, query)
     assert normalize(rows) == normalize(expected), sql
+
+
+def test_window_over_a_joined_key_shares_its_sibling_cte():
+    """`r.tree_id` and `t.tree_id` are one joined key: the window keeps the
+    grain its sibling `max(r.v0)` reports, so both read one CTE (83372)."""
+    query = (
+        "with r as select tree_id, count(tree_id) as v0, sum(height) as v1 "
+        "where species != 'Acer'; with t as select tree_id, sum(height) as w0; "
+        "select t.tree_id, r.v1, t.w0, rank t.w0 over t.tree_id order by "
+        "max(r.v0) by t.tree_id, r.v1, t.w0 asc nulls last as p0, max(r.v0) as p1 "
+        "subset join r.tree_id = t.tree_id where sum(r.v0) by r.tree_id > 0;"
+    )
+    rows, sql = rows_of(Dialects.DUCK_DB, "base", query)
+    assert normalize(rows) == normalize(
+        [("a3", 5, 5, 1, 1), ("a4", None, None, 1, 1), ("b2", 2, 2, 1, 1)]
+    ), sql
+    assert sql.count("JOIN") == 1, sql

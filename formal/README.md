@@ -4710,7 +4710,10 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   grain of its projection, `(r.v0, t.tree_id)`, over joined rows at
   `(r.species, t.tree_id)`, so the merge beside the total read them as
   deduped. A window keeps its parents' rows, so it now inherits their grain,
-  as `FilterNode` and `SelectNode` do; the window alone was right on main
+  as `FilterNode` and `SelectNode` do, spelled as its projection's where that
+  is the same key under a joined name (`r.tree_id` for `t.tree_id`), so a
+  window still shares a CTE with a sibling reporting that name (83372, which
+  the plain inheritance cost a join); the window alone was right on main
   because a GroupNode sat above it. 14 of the 14 cases of
   `test_sweep_round_596_shapes.py` fail on main.
 
