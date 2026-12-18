@@ -16,6 +16,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFunction
@@ -25,7 +26,6 @@ from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import sourced_arguments
-from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.utility import unique

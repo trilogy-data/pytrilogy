@@ -6,11 +6,11 @@ from collections.abc import Sequence
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_utility import combine_where_clauses
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import filter_finer_row_args
-from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper import V4History, build_concept_graph
 from trilogy.core.processing.v4_helper.materialized_rollups import (

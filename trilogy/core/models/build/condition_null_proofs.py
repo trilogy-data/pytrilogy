@@ -14,6 +14,14 @@ from trilogy.core.enums import (
     FunctionType,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import (
+    CONDITION_TYPES,
+    _eval_literal_comparison,
+    _flip_op,
+    _literal_value,
+    decompose_condition,
+    is_null_literal,
+)
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
@@ -22,24 +30,12 @@ from trilogy.core.models.build.conditions import (
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFunction,
     is_grain_pinned,
 )
 from trilogy.core.models.core import ListWrapper, TupleWrapper
-from trilogy.core.models.datasource.columns import RawColumnExpr
-from trilogy.core.models.execute.datasource import QueryDatasource
-from trilogy.core.processing.condition_atoms import (
-    CONDITION_TYPES,
-    _eval_literal_comparison,
-    _flip_op,
-    _literal_value,
-    decompose_condition,
-    is_null_literal,
-)
-from trilogy.core.processing.condition_utility import ProofSource
 
 # Operators whose result is NULL (and therefore not TRUE) when either operand is
 # NULL: in an AND chain, both sides' concept references must be non-null in
@@ -448,42 +444,8 @@ def gather_or_groups(cond: BoolExpr) -> list[list[set[str]]]:
     return groups
 
 
-def _scan_opaque_bindings(
-    ds: ProofSource | None, out: set[str], seen: set[int]
-) -> None:
-    if ds is None or id(ds) in seen:
-        return
-    seen.add(id(ds))
-    if isinstance(ds, BuildDatasource):
-        for col in ds.columns:
-            alias = col.alias
-            if isinstance(alias, RawColumnExpr) or (
-                isinstance(alias, BuildFunction)
-                and not concepts_implied_non_null(alias)
-            ):
-                out.add(col.concept.address)
-    elif isinstance(ds, QueryDatasource):
-        for child in ds.datasources:
-            _scan_opaque_bindings(child, out, seen)
-        _scan_opaque_bindings(ds.base_datasource, out, seen)
-    else:
-        _scan_opaque_bindings(ds.source, out, seen)
 
 
-def opaque_binding_addresses(source: ProofSource | None) -> set[str]:
-    """Addresses whose datasource column binding can be non-null even on a
-    join's NULL-padded (unmatched) rows.
-
-    A plain column is NULL-padded when its row is unmatched, so a non-null
-    proof on it genuinely forces that side present. A ``RawColumnExpr``
-    (opaque SQL such as ``CASE WHEN <rightcol> IS NOT NULL THEN True ELSE
-    False END``) or a null-opaque function can yield a non-null value for an
-    unmatched row, so proving such a concept non-null proves nothing about
-    the join and must never force a stricter type: a ``flag = false``
-    predicate over such a CASE is satisfied by exactly the unmatched rows."""
-    out: set[str] = set()
-    _scan_opaque_bindings(source, out, set())
-    return out
 
 
 def side_padding_proofs(atom: BoolExpr, columns: set[str]) -> list[set[str]]:
@@ -518,3 +480,32 @@ def lineage_reads_any(
         seen.add(current.address)
         stack.extend(current.lineage.concept_arguments)
     return False
+
+
+# scalar functions that can return non-null from nullable inputs; a BASIC
+# derivation through anything else propagates its arguments' nullability
+NULL_SUPPRESSING_FUNCTIONS = {
+    FunctionType.COALESCE,
+    FunctionType.CASE,
+    FunctionType.SIMPLE_CASE,
+    # concat()/concat_ws() skip NULL arguments (CONCAT_STRICT `||` propagates)
+    FunctionType.CONCAT,
+    FunctionType.CONCAT_WS,
+}
+
+
+def propagates_argument_nulls(concept: BuildConcept) -> bool:
+    if concept.derivation != Derivation.BASIC:
+        return False
+    lineage = concept.lineage
+    # a comparison of a NULL is NULL (`height > 2`); only `is [not] null` is not
+    if isinstance(lineage, BuildComparison):
+        return lineage.operator not in (
+            ComparisonOperator.IS,
+            ComparisonOperator.IS_NOT,
+        )
+    if isinstance(lineage, BuildBetween):
+        return True
+    if not isinstance(lineage, BuildFunction):
+        return False
+    return lineage.operator not in NULL_SUPPRESSING_FUNCTIONS

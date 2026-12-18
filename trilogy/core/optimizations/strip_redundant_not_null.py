@@ -37,6 +37,12 @@ from typing import Any
 
 from trilogy.core.enums import Derivation, JoinType, Modifier
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.models.build.condition_utility import (
+    combine_condition_atoms,
+    is_scalar_condition,
+    not_null_concept,
+)
 from trilogy.core.models.build.conditions import and_atoms
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -45,12 +51,6 @@ from trilogy.core.models.execute.pairs import pair_matches_nulls
 from trilogy.core.optimizations.atom_contract import register_remover
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.utils import null_padded_nodes
-from trilogy.core.processing.condition_null_proofs import gather_non_null_proofs
-from trilogy.core.processing.condition_utility import (
-    combine_condition_atoms,
-    is_scalar_condition,
-    not_null_concept,
-)
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     equivalent_addresses,

@@ -9,7 +9,7 @@ from trilogy.core.models.build.conditions import (
 )
 from trilogy.core.models.execute.cte import UnionCTE
 from trilogy.core.optimizations.utils import condition_contains_atom, reaches
-from trilogy.core.processing.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_atoms import decompose_condition
 
 
 def test_pushdown():

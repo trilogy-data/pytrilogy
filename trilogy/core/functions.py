@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 from trilogy.core.enums import (
     ComparisonOperator,
     DatePart,
-    Derivation,
     FunctionClass,
     FunctionType,
     Granularity,
@@ -43,9 +42,6 @@ from trilogy.core.models.author.functions import (
     OrderItem,
 )
 from trilogy.core.models.author.lineage import RowsetItem, SubselectItem
-from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.conditions import BuildBetween, BuildComparison
-from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     ArrayType,
@@ -1420,35 +1416,6 @@ for k in FunctionType.__members__.values():
         raise InvalidSyntaxException(
             f"Function enum value {k} not in creation registry"
         )
-
-# scalar functions that can return non-null from nullable inputs; a BASIC
-# derivation through anything else propagates its arguments' nullability
-NULL_SUPPRESSING_FUNCTIONS = {
-    FunctionType.COALESCE,
-    FunctionType.CASE,
-    FunctionType.SIMPLE_CASE,
-    # concat()/concat_ws() skip NULL arguments (CONCAT_STRICT `||` propagates)
-    FunctionType.CONCAT,
-    FunctionType.CONCAT_WS,
-}
-
-
-def propagates_argument_nulls(concept: "BuildConcept") -> bool:
-    if concept.derivation != Derivation.BASIC:
-        return False
-    lineage = concept.lineage
-    # a comparison of a NULL is NULL (`height > 2`); only `is [not] null` is not
-    if isinstance(lineage, BuildComparison):
-        return lineage.operator not in (
-            ComparisonOperator.IS,
-            ComparisonOperator.IS_NOT,
-        )
-    if isinstance(lineage, BuildBetween):
-        return True
-    if not isinstance(lineage, BuildFunction):
-        return False
-    return lineage.operator not in NULL_SUPPRESSING_FUNCTIONS
-
 
 # Coarse semantic families for presenting the function surface grouped by
 # subject (docs, agent reference). A function belongs to the first family that

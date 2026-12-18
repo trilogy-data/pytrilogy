@@ -18,11 +18,11 @@ from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.discovery_utility import _scalar_rooted
 from trilogy.core.processing.functional_dependency import (
     strict_fd_determines_all,

@@ -15,7 +15,7 @@ from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildComparison
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType
-from trilogy.core.processing.condition_domains import (
+from trilogy.core.models.build.condition_domains import (
     MAX_EXACT_COVERS,
     conditions_partition_domain,
     domain_hits,

@@ -4,6 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.condition_utility import (
+    combine_condition_atoms,
+    membership_set_addresses,
+)
 from trilogy.core.models.build.conditions import and_atoms
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -12,10 +16,6 @@ from trilogy.core.optimizations.predicate_pushdown_branches import (
 )
 from trilogy.core.optimizations.predicate_pushdown_safety import _parent_nullable_in_cte
 from trilogy.core.optimizations.utils import condition_contains_atom, output_addresses
-from trilogy.core.processing.condition_utility import (
-    combine_condition_atoms,
-    membership_set_addresses,
-)
 
 
 def _feeds_another_set(

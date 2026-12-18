@@ -39,6 +39,7 @@ from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
+from trilogy.core.models.build.condition_utility import flatten_conditions
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
@@ -303,7 +304,6 @@ class FactoryExpressions(FactoryPins):
         )
 
     def _build_where_clause(self, base: WhereClause) -> BuildWhereClause:
-        from trilogy.core.processing.condition_utility import flatten_conditions
 
         conditional = self.build(base.conditional)
         if isinstance(conditional, bool):

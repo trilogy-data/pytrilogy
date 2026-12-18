@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from trilogy.core.enums import Purpose
 from trilogy.core.graph_models import datasource_to_node
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -19,8 +21,6 @@ from trilogy.core.processing.aggregate_rollup import (
     joined_condition_columns,
     source_rollup_concepts,
 )
-from trilogy.core.processing.condition_implication import condition_implies
-from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.nodes import StrategyNode
 from trilogy.core.processing.source_dominance import dominators
 from trilogy.core.processing.v4_helper.source_request import (

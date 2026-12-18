@@ -2,6 +2,8 @@
 extension, and the padding a child adds."""
 
 from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
+from trilogy.core.models.build.condition_utility import gather_windows
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -14,8 +16,6 @@ from trilogy.core.optimizations.utils import (
     output_addresses,
     zero_filled_reads,
 )
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
-from trilogy.core.processing.condition_utility import gather_windows
 from trilogy.core.processing.utility import equivalent_addresses
 
 

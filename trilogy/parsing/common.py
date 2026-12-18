@@ -379,7 +379,7 @@ def _case_is_exhaustive(
 
     Reuses the domain-coverage proof from datasource injection
     (``conditions_cover_domain``)."""
-    from trilogy.core.processing.condition_domains import conditions_cover_domain
+    from trilogy.core.models.build.condition_domains import conditions_cover_domain
 
     atoms = _case_when_atoms(operator, arguments, environment)
     return atoms is not None and conditions_cover_domain(atoms)

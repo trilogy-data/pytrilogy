@@ -2,6 +2,14 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation, JoinType, SetOperator, SourceType
 from trilogy.core.models.build.concept import BuildConceptArgs
+from trilogy.core.models.build.condition_implication import (
+    conditions_mutually_exclusive,
+)
+from trilogy.core.models.build.condition_utility import (
+    combine_condition_atoms,
+    gather_windows,
+    is_scalar_condition,
+)
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -41,12 +49,6 @@ from trilogy.core.optimizations.utils import (
     reaches,
     strip_condition_atom,
     zero_filled_reads,
-)
-from trilogy.core.processing.condition_implication import conditions_mutually_exclusive
-from trilogy.core.processing.condition_utility import (
-    combine_condition_atoms,
-    gather_windows,
-    is_scalar_condition,
 )
 from trilogy.utility import assume_unique, unique
 

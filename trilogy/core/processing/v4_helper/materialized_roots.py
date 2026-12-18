@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_utility import combine_where_clauses
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -13,7 +14,6 @@ from trilogy.core.processing.aggregate_rollup import (
     _is_rollable_aggregate,
     at_own_grain,
 )
-from trilogy.core.processing.condition_utility import combine_where_clauses
 from trilogy.core.processing.functional_dependency import build_fd_closure
 from trilogy.core.processing.v4_helper.concept_graph_grains import derived_key
 from trilogy.core.processing.v4_helper.concept_graph_walk import upstream_concepts

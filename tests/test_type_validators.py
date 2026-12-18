@@ -528,7 +528,7 @@ def test_validated_tvf_output(backend: ParserBackend):
 
 
 def test_reduce_expression_declared_ranges():
-    from trilogy.core.processing.condition_domains import reduce_expression
+    from trilogy.core.models.build.condition_domains import reduce_expression
 
     vint = ValidatedType(type=DataType.INTEGER, ranges=(ValueRange(min=0, max=100),))
     # full coverage of the declared domain via one atom

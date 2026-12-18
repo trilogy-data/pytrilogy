@@ -10,10 +10,10 @@ from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.rowsets import handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.condition_utility import where_of
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
 from trilogy.core.processing.discovery_utility import body_minted
 from trilogy.core.processing.functional_dependency import (

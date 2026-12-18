@@ -10,6 +10,15 @@ from trilogy.core.enums import (
 )
 from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_domains import (
+    NULL_MEMBER,
+    ExcludedEnumValues,
+    conditions_partition_covers,
+    conditions_partition_domain,
+    effective_enum_domain,
+)
+from trilogy.core.models.build.condition_utility import merge_conditions
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildComparison,
@@ -26,15 +35,6 @@ from trilogy.core.processing.basic_graph import (
     build_basic_concept_graph,
     get_derivable_concepts,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_domains import (
-    NULL_MEMBER,
-    ExcludedEnumValues,
-    conditions_partition_covers,
-    conditions_partition_domain,
-    effective_enum_domain,
-)
-from trilogy.core.processing.condition_utility import merge_conditions
 from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )

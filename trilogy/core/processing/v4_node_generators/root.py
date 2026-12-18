@@ -7,14 +7,14 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
-from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_utility import (
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import (
     and_optional,
     split_where,
     where_of,
 )
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
+from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.v4_helper.condition_injection import (

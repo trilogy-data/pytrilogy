@@ -9,6 +9,8 @@ from trilogy.core.models.build.concept import (
     BuildGrain,
     get_concept_row_arguments,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -27,8 +29,6 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
     total_gate_beside_rows,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_utility import is_scalar_condition
 from trilogy.core.processing.functional_dependency import (
     strict_fd_closure,
     strict_fd_determines_all,

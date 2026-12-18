@@ -39,6 +39,8 @@ from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildParamaterizedConceptReference,
 )
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildComparison,
@@ -63,8 +65,6 @@ from trilogy.core.optimizations.utils import (
     keyed_on,
     output_addresses,
 )
-from trilogy.core.processing.condition_atoms import decompose_condition
-from trilogy.core.processing.condition_null_proofs import condition_proves_non_null
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
 
