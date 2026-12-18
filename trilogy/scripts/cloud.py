@@ -132,7 +132,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from dataclasses import fields as dataclass_fields
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from functools import cache
 from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -435,6 +436,67 @@ def _cpus_setting(table: Mapping[str, Any], source: Path) -> float | None:
     return float(value)
 
 
+# Mirrors the API's `job_limits::validate_parameters`, checked before any job
+# is written so one bad row of a `for_each` cannot leave half its jobs deployed.
+_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+MAX_PARAMETERS = 64
+MAX_PARAMETER_NAME_LEN = 128
+MAX_PARAMETER_VALUE_LEN = 4096
+
+
+def _parameter_text(value: Any) -> str | None:
+    """A declared parameter value as the string a job stores, or None when it
+    is not a scalar. A run gets every parameter as ``--param name=value``."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int, float, Decimal)):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return None
+
+
+def _parameters_setting(
+    table: Mapping[str, Any], source: Path, key: str = "parameters"
+) -> tuple[tuple[str, str], ...] | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _setting_error(source, key, "must be a table of name = value")
+    parameters: dict[str, str] = {}
+    for name, raw in value.items():
+        if len(name) > MAX_PARAMETER_NAME_LEN or not _PARAMETER_NAME_RE.fullmatch(name):
+            raise _setting_error(
+                source,
+                key,
+                f"names {name!r}; a parameter name is letters, digits, '_', "
+                "'.' or '-', starting with a letter or '_'",
+            )
+        text = _parameter_text(raw)
+        if text is None:
+            raise _setting_error(
+                source, key, f"{name!r} must be a string, number or boolean"
+            )
+        if len(text) > MAX_PARAMETER_VALUE_LEN:
+            raise _setting_error(
+                source,
+                key,
+                f"{name!r} is longer than {MAX_PARAMETER_VALUE_LEN} characters",
+            )
+        if "${secret:" in text:
+            raise _setting_error(
+                source,
+                key,
+                f"{name!r} references a secret; parameters are stored in the "
+                "clear, so name the secret in secret_env instead",
+            )
+        parameters[name] = text
+    if len(parameters) > MAX_PARAMETERS:
+        raise _setting_error(source, key, f"must hold at most {MAX_PARAMETERS}")
+    return tuple(sorted(parameters.items()))
+
+
 @dataclass(frozen=True)
 class DeploySettings:
     """One project's declared job settings, parsed out of its ``[cloud]`` block.
@@ -500,6 +562,12 @@ class DeploySettings:
     #: replaces the block's rather than adding to it.
     labels: tuple[str, ...] | None = None
 
+    #: The job's own ``--param`` values, as sorted ``(name, value)`` pairs. An
+    #: entry's are merged over the block's, name by name. Every run of the job
+    #: receives them; a schedule's or a trigger's parameters win over them.
+    #: With ``for_each`` they are what makes one script many jobs.
+    parameters: tuple[tuple[str, str], ...] | None = None
+
     def merged_over(self, defaults: DeploySettings) -> DeploySettings:
         """This entry's settings with *defaults* filling every unset field.
 
@@ -512,6 +580,15 @@ class DeploySettings:
         merged["key"] = self.key
         # `labels = []` on an entry clears what the block declares.
         merged["labels"] = self.labels if self.labels is not None else defaults.labels
+        if self.parameters is not None or defaults.parameters is not None:
+            merged["parameters"] = tuple(
+                sorted(
+                    {
+                        **dict(defaults.parameters or ()),
+                        **dict(self.parameters or ()),
+                    }.items()
+                )
+            )
         return DeploySettings(**merged)
 
     @classmethod
@@ -545,6 +622,7 @@ class DeploySettings:
             priority=priority,
             deadline_seconds=_positive_int_setting(table, source, "deadline_seconds"),
             labels=_labels_setting(table, source),
+            parameters=_parameters_setting(table, source),
         )
 
     def declared_fields(self) -> dict[str, Any]:
@@ -567,6 +645,7 @@ class DeploySettings:
             "vm_class": self.vm_class,
             "priority": self.priority,
             "deadline_seconds": self.deadline_seconds,
+            "parameters": dict(self.parameters) if self.parameters else None,
         }
         return {key: value for key, value in declared.items() if value is not None}
 
@@ -616,6 +695,44 @@ JOB_DECLARING_KEYS: tuple[str, ...] = tuple(
 #: in — so ``[cloud]`` keeps holding the org, the API and whatever every job
 #: shares, and each ``[[cloud.job]]`` says only what makes it different.
 JOB_ARRAY_KEY = "job"
+
+
+#: The key that turns one ``[[cloud.job]]`` entry into a job per row: a path
+#: to a preql script beside the toml, whose last select names the rows, or an
+#: inline array of tables. See `_for_each_rows`.
+FOR_EACH_KEY = "for_each"
+
+#: The stdlib module whose types say "this column is a job setting".
+CLOUD_TYPES_MODULE = "std.cloud"
+
+#: Settings a `for_each` row may set for its own job. `trilogy/std/cloud.preql`
+#: declares a type for each, named ``job_{setting}`` so that importing the
+#: module does not take a name as common as ``memory_mb``. A column of the
+#: script's select typed as one (``int::job_memory_mb`` after
+#: ``import std.cloud;``) sets it for its row's job, whatever the column is
+#: called. Every other column is a parameter. `tests/cli/test_cloud.py` pins
+#: this list to the module.
+FOR_EACH_SETTINGS = (
+    "schedule",
+    "timeout_seconds",
+    "memory_mb",
+    "cpus",
+    "vm_class",
+    "priority",
+    "deadline_seconds",
+)
+_FOR_EACH_INT_SETTINGS = (
+    "timeout_seconds",
+    "memory_mb",
+    "priority",
+    "deadline_seconds",
+)
+
+CLOUD_TYPE_PREFIX = "job_"
+
+#: Entry fields a `for_each` row is substituted into, as ``{column}``.
+FOR_EACH_TEMPLATED = ("key", "name", "entrypoint")
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 
 
 def resolve_api_url(explicit: str | None) -> str:
@@ -3828,6 +3945,216 @@ def _reject_duplicate_names(found: Sequence[DeployableProject]) -> None:
             )
 
 
+def _bound_settings(
+    executor: Any, statement: Any, columns: Sequence[str]
+) -> dict[str, str]:
+    """Output column -> the job setting its type binds it to.
+
+    A column is bound by a `std.cloud` type on its concept, through whichever
+    alias the script imported the module under. A type of the same name
+    declared anywhere else is an ordinary type and binds nothing.
+    """
+    from trilogy.core.models.core import TraitDataType
+
+    environment = executor.environment
+    aliases = {
+        alias
+        for alias, imports in environment.imports.items()
+        if any(str(i.path) == CLOUD_TYPES_MODULE for i in imports)
+    }
+    bound: dict[str, str] = {}
+    for column, ref in zip(columns, statement.output_columns):
+        datatype = environment.concepts[ref.address].datatype
+        traits = datatype.traits if isinstance(datatype, TraitDataType) else ()
+        for trait in traits:
+            namespace, _, name = str(trait).rpartition(".")
+            leaf = name.removeprefix(CLOUD_TYPE_PREFIX)
+            if (
+                (namespace or "local") not in aliases
+                or leaf == name
+                or leaf not in FOR_EACH_SETTINGS
+            ):
+                continue
+            if bound.get(column, leaf) != leaf:
+                raise CloudError(
+                    f"column {column!r} is typed as both {bound[column]} and {leaf}"
+                )
+            bound[column] = leaf
+    for setting, count in Counter(bound.values()).items():
+        if count > 1:
+            raise CloudError(f"{count} columns are typed as {setting}")
+    return bound
+
+
+def _query_rows(
+    path: Path, source: Path, where: str
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """The rows of the last ``select`` in the script at *path*, and which of
+    its columns are job settings (`_bound_settings`).
+
+    Run with the project's own engine (the ``trilogy.toml`` at *source*), the
+    way ``trilogy run`` would run it, so the rows can come from anything a
+    datasource can be bound to: a CSV in the repository, a warehouse table, a
+    program.
+    """
+    # Imported here: the engine is only needed by a project that uses this.
+    from trilogy import Dialects
+    from trilogy.core.statements.execute import ProcessedQuery
+    from trilogy.scripts.common import create_executor, get_runtime_config
+
+    try:
+        config = get_runtime_config(path, config_override=source)
+        executor = create_executor(
+            (),
+            path.parent,
+            (),
+            config.engine_dialect or Dialects.DUCK_DB,
+            False,
+            config,
+        )
+        statements = list(
+            executor.parse_text_generator(path.read_text(encoding="utf-8"), root=path)
+        )
+        results = executor.execute_parsed(statements)
+        last = results[-1] if results else None
+        if last is None or not isinstance(statements[-1], ProcessedQuery):
+            columns: list[str] = []
+            rows: list[dict[str, Any]] = []
+            bound: dict[str, str] = {}
+        else:
+            columns = list(last.keys())
+            rows = [dict(zip(columns, row)) for row in last.fetchall()]
+            bound = _bound_settings(executor, statements[-1], columns)
+    # `SystemExit`: the CLI's own helpers report an engine failure by exiting.
+    except (Exception, SystemExit) as exc:
+        raise _setting_error(
+            source, where, f"could not run {FOR_EACH_KEY} script {path.name}: {exc}"
+        ) from exc
+    if not columns:
+        raise _setting_error(
+            source, where, f"{FOR_EACH_KEY} script {path.name} does not end in a select"
+        )
+    return rows, bound
+
+
+def _for_each_rows(
+    value: Any, source: Path, where: str
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """The rows one ``for_each`` names, and the columns that are job settings.
+
+    A path is a preql script beside the toml: it is run and the rows of its
+    last ``select`` are the jobs. A column typed with a `std.cloud` type sets
+    that setting; every other column is a parameter under its own name. An
+    array of tables is the rows themselves, every key a parameter. A null is a
+    column the row does not set. No rows is an error rather than no jobs: a
+    source that came back empty would otherwise read as "delete every one of
+    these" under ``--prune``.
+    """
+    bound: dict[str, str] = {}
+    if isinstance(value, str):
+        path = source.parent / value
+        if path.suffix != ".preql" or not path.is_file():
+            raise _setting_error(
+                source,
+                where,
+                f"{FOR_EACH_KEY} file {value!r} must be a .preql script that exists; "
+                "its last select names the rows",
+            )
+        rows, bound = _query_rows(path, source, where)
+    elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
+        rows = [dict(row) for row in value]
+    else:
+        raise _setting_error(
+            source,
+            where,
+            f"{FOR_EACH_KEY} must be the path of a .preql script or an array of tables",
+        )
+    rows = [{k: v for k, v in row.items() if v is not None} for row in rows]
+    if not rows:
+        raise _setting_error(source, where, f"{FOR_EACH_KEY} names no rows")
+    return rows, bound
+
+
+def _row_setting(name: str, value: Any) -> Any:
+    """A `for_each` value for a job setting, as the type the setting takes: a
+    query hands back a number in whatever type its engine uses."""
+    if isinstance(value, bool):
+        return value
+    try:
+        if name in _FOR_EACH_INT_SETTINGS and int(value) == value:
+            return int(value)
+        if name == "cpus":
+            return float(value)
+    except (TypeError, ValueError, ArithmeticError):
+        pass
+    return value
+
+
+def _fill_placeholders(
+    text: str, values: Mapping[str, str | None], source: Path, where: str
+) -> str:
+    """*text* with each ``{column}`` replaced by the row's value for it."""
+
+    def fill(match: re.Match[str]) -> str:
+        value = values.get(match.group(1))
+        if value is None:
+            raise _setting_error(
+                source,
+                where,
+                f"has no {match.group(1)!r} for the placeholder {match.group(0)}",
+            )
+        return value
+
+    return _PLACEHOLDER_RE.sub(fill, text)
+
+
+def _expand_for_each(
+    entry: Mapping[str, Any], source: Path, where: str
+) -> list[dict[str, Any]]:
+    """One ``[[cloud.job]]`` entry as the entries it stands for.
+
+    Without ``for_each`` that is the entry itself. With it, one entry per row:
+    a column the script typed as a job setting (`_bound_settings`) sets it for
+    that row's job, every other column becomes a parameter over the entry's
+    own, and ``{column}`` in `key`, `name` and `entrypoint` takes the row's
+    value.
+    The jobs are ordinary jobs, each with its own identity, history and
+    schedule binding; only the declaration is shared.
+    """
+    if FOR_EACH_KEY not in entry:
+        return [dict(entry)]
+    base = {k: v for k, v in entry.items() if k != FOR_EACH_KEY}
+    shared = base.get("parameters") or {}
+    if not isinstance(shared, dict):
+        raise _setting_error(
+            source, where, "parameters must be a table of name = value"
+        )
+    expanded: list[dict[str, Any]] = []
+    rows, bound = _for_each_rows(entry[FOR_EACH_KEY], source, where)
+    for number, row in enumerate(rows, 1):
+        row_where = f"{where} {FOR_EACH_KEY} row {number}"
+        values = {column: _parameter_text(cell) for column, cell in row.items()}
+        bad = sorted(column for column, text in values.items() if text is None)
+        if bad:
+            raise _setting_error(
+                source, row_where, f"{bad[0]!r} must be a string, number or boolean"
+            )
+
+        job = dict(base)
+        for field in FOR_EACH_TEMPLATED:
+            if isinstance(job.get(field), str):
+                job[field] = _fill_placeholders(job[field], values, source, row_where)
+        for column, cell in row.items():
+            if column in bound:
+                job[bound[column]] = _row_setting(bound[column], cell)
+        job["parameters"] = {
+            **shared,
+            **{c: cell for c, cell in row.items() if c not in bound},
+        }
+        expanded.append(job)
+    return expanded
+
+
 def _job_entries(
     table: Mapping[str, Any], defaults: DeploySettings, source: Path
 ) -> list[DeploySettings]:
@@ -3852,9 +4179,14 @@ def _job_entries(
             source, JOB_ARRAY_KEY, "declares no jobs; remove it or add an entry"
         )
 
+    tables: list[tuple[int, dict[str, Any]]] = [
+        (index, table)
+        for index, entry in enumerate(raw)
+        for table in _expand_for_each(entry, source, f"{JOB_ARRAY_KEY}[{index}]")
+    ]
     entries: list[DeploySettings] = []
     seen: dict[str, int] = {}
-    for index, entry in enumerate(raw):
+    for index, entry in tables:
         settings = DeploySettings.from_table(entry, source).merged_over(defaults)
         if not settings.key:
             raise _setting_error(
@@ -3883,7 +4215,12 @@ def _job_entries(
                 source,
                 f"{JOB_ARRAY_KEY}[{index}]",
                 f"reuses key {settings.key!r} from entry {seen[settings.key]}; "
-                "keys are identities and two jobs sharing one would deploy as one",
+                "keys are identities and two jobs sharing one would deploy as one"
+                + (
+                    f". Put a {FOR_EACH_KEY} column in the key, as in " '"tile-{x}-{y}"'
+                    if seen[settings.key] == index
+                    else ""
+                ),
             )
         seen[settings.key] = index
         entries.append(settings)
