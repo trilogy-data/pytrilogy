@@ -60,3 +60,30 @@ def test_no_model_imports_concept_construction_at_load():
         and (node.module or "").startswith("trilogy.core.construction")
     }
     assert not upward, sorted(upward)
+
+
+def _runtime_imports(path: Path) -> set[str]:
+    """Absolute imports outside an `if TYPE_CHECKING:` block."""
+    found: set[str] = set()
+    stack: list[ast.AST] = [ast.parse(path.read_text(encoding="utf-8"))]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING":
+            stack.extend(node.orelse)
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            found.add(node.module)
+        elif isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def test_core_runs_no_executor():
+    upward = {
+        f"{path.relative_to(CORE)} imports {module}"
+        for path in CORE.rglob("*.py")
+        for module in _runtime_imports(path)
+        if module.startswith(("trilogy.execution", "trilogy.executor"))
+    }
+    assert not upward, sorted(upward)

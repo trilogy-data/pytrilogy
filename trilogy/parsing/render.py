@@ -393,6 +393,85 @@ def _purpose_keyword(purpose: Purpose) -> str:
     return purpose.value
 
 
+@dataclass
+class _ConceptGroups:
+    constants: list[Concept]
+    keys: list[Concept]
+    properties: dict[frozenset[str], list[Concept]]
+    metrics: list[Concept]
+
+
+def _declared_here(concept: Concept, arg: Environment) -> bool:
+    """Whether an environment's render declares `concept` itself."""
+    if INTERNAL_NAMESPACE in concept.address:
+        return False
+    # Internal scaffolding (the working-path const and any other
+    # ``_env_*`` concept) is not user-facing source — skip it so it
+    # doesn't materialize as a spurious concept on reparse.
+    if concept.name == WORKING_PATH_CONCEPT or concept.name.startswith("_env_"):
+        return False
+    # An import is represented by its import line, not by its contents;
+    # re-declaring an imported concept is a duplicate declaration on
+    # reparse. Namespace is not the test — a bare `import x;` merges
+    # into the default namespace, and a nested role
+    # (`billing_customer.current_address`) never appears in `imports`.
+    if concept.address in arg.imported.concepts:
+        return False
+    # Rowset members belong to their `rowset x <- select ...;` statement,
+    # which render_environment does not emit. Declaring one standalone
+    # reintroduces it as a plain concept that shadows what it selects.
+    if concept.namespace.split(".", 1)[0] in arg.concepts.rowset_namespaces:
+        return False
+    # Same for a multiselect align output: it exists only as part of the
+    # `... merge ... align ...` statement, and `merge(a, b)` is a
+    # readable summary of that alignment rather than parseable source.
+    if isinstance(concept.lineage, MultiSelectLineage):
+        return False
+    return not (
+        concept.metadata
+        and concept.metadata.concept_source == ConceptSource.AUTO_DERIVED
+    )
+
+
+def _concept_groups(arg: Environment) -> _ConceptGroups:
+    groups = _ConceptGroups([], [], defaultdict(list), [])
+    # `all_items` rather than `values` because a `--hidden` declaration is
+    # still a declaration: datasources bind hidden columns, so dropping it
+    # from the render leaves those bindings dangling.
+    seen: set[str] = set()
+    for key, concept in arg.concepts.all_items():
+        if key != concept.address or concept.address in seen:
+            continue
+        seen.add(concept.address)
+        if not _declared_here(concept, arg):
+            continue
+        if not concept.lineage and concept.purpose == Purpose.CONSTANT:
+            groups.constants.append(concept)
+        elif not concept.lineage and concept.purpose == Purpose.KEY:
+            groups.keys.append(concept)
+        elif not concept.lineage and concept.purpose == Purpose.PROPERTY:
+            if concept.keys:
+                groups.properties[frozenset(concept.keys)].append(concept)
+            else:
+                groups.keys.append(concept)
+        else:
+            groups.metrics.append(concept)
+    return groups
+
+
+def _property_blocks_by_anchor(
+    groups: _ConceptGroups,
+) -> dict[int, list[tuple[frozenset[str], list[Concept]]]]:
+    """Each property block under the last locally-declared key it names (-1
+    when every key came from an import: safe before any local declaration)."""
+    key_order = {c.address: i for i, c in enumerate(groups.keys)}
+    after_key: dict[int, list[tuple[frozenset[str], list[Concept]]]] = defaultdict(list)
+    for group_keys, group_props in groups.properties.items():
+        anchor = max((key_order[k] for k in group_keys if k in key_order), default=-1)
+        after_key[anchor].append((group_keys, group_props))
+    return after_key
+
+
 class Renderer:
 
     def __init__(
@@ -674,121 +753,43 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: Environment):
-        constants: list[Concept] = []
-        keys: list[Concept] = []
-        properties = defaultdict(list)
-        metrics = []
-        # first, keys. `all_items` rather than `values` because a `--hidden`
-        # declaration is still a declaration: datasources bind hidden columns,
-        # so dropping it from the render leaves those bindings dangling.
-        seen: set[str] = set()
-        for key, concept in arg.concepts.all_items():
-            if key != concept.address or concept.address in seen:
-                continue
-            seen.add(concept.address)
-            if INTERNAL_NAMESPACE in concept.address:
-                continue
-            # Internal scaffolding (the working-path const and any other
-            # ``_env_*`` concept) is not user-facing source — skip it so it
-            # doesn't materialize as a spurious concept on reparse.
-            if concept.name == WORKING_PATH_CONCEPT or concept.name.startswith("_env_"):
-                continue
-
-            # An import is represented by its import line, not by its contents;
-            # re-declaring an imported concept is a duplicate declaration on
-            # reparse. Namespace is not the test — a bare `import x;` merges
-            # into the default namespace, and a nested role
-            # (`billing_customer.current_address`) never appears in `imports`.
-            if concept.address in arg.imported.concepts:
-                continue
-            # Rowset members belong to their `rowset x <- select ...;` statement,
-            # which render_environment does not emit. Declaring one standalone
-            # reintroduces it as a plain concept that shadows what it selects.
-            if concept.namespace.split(".", 1)[0] in arg.concepts.rowset_namespaces:
-                continue
-            # Same for a multiselect align output: it exists only as part of the
-            # `... merge ... align ...` statement, and `merge(a, b)` is a
-            # readable summary of that alignment rather than parseable source.
-            if isinstance(concept.lineage, MultiSelectLineage):
-                continue
-            if (
-                concept.metadata
-                and concept.metadata.concept_source == ConceptSource.AUTO_DERIVED
-            ):
-                continue
-            elif not concept.lineage and concept.purpose == Purpose.CONSTANT:
-                constants.append(concept)
-            elif not concept.lineage and concept.purpose == Purpose.KEY:
-                keys.append(concept)
-
-            elif not concept.lineage and concept.purpose == Purpose.PROPERTY:
-                if concept.keys:
-                    properties[frozenset(concept.keys)].append(concept)
-                else:
-                    keys.append(concept)
-            else:
-                metrics.append(concept)
-
-        # A property block references its keys, so it has to follow the last
-        # locally-declared key it names. Composite keys can span several — and
-        # can name none at all when every key came from an import, in which case
-        # the block is safe to emit before any local declaration.
-        key_order = {c.address: i for i, c in enumerate(keys)}
-        after_key: dict[int, list[tuple[frozenset[str], list[Concept]]]] = defaultdict(
-            list
-        )
-        for group_keys, group_props in properties.items():
-            anchor = max(
-                (key_order[k] for k in group_keys if k in key_order), default=-1
-            )
-            after_key[anchor].append((group_keys, group_props))
-
-        rendered_concepts = [
-            self.to_string(ConceptDeclarationStatement(concept=c)) for c in constants
-        ]
-        for index in range(-1, len(keys)):
-            if index >= 0:
-                rendered_concepts.append(
-                    self.to_string(ConceptDeclarationStatement(concept=keys[index]))
-                )
-            for group_keys, group_props in after_key.get(index, []):
-                # `properties <k>.(...)` spells its keys as identifiers, so the
-                # grand-total wildcard key (`property <*>.x`) has no block form.
-                blockable = len(group_props) > 1 and not any(
-                    k.startswith(f"{INTERNAL_NAMESPACE}.") for k in group_keys
-                )
-                if blockable:
-                    rendered_concepts.append(
-                        self.to_string(
-                            PropertiesDeclarationStatement(concepts=group_props)
-                        )
-                    )
-                else:
-                    rendered_concepts.extend(
-                        self.to_string(ConceptDeclarationStatement(concept=c))
-                        for c in group_props
-                    )
-        rendered_concepts += [
-            self.to_string(ConceptDeclarationStatement(concept=c)) for c in metrics
-        ]
-
+        rendered_concepts = self._render_declared_concepts(_concept_groups(arg))
         rendered_datasources = [
             # extra padding between datasources
-            # todo: make this more generic
             self.to_string(datasource) + "\n"
             for datasource in arg.datasources.values()
             if datasource.identifier not in arg.imported.datasources
         ]
-        rendered_imports = []
-        for imports in arg.imports.values():
-            for import_statement in imports:
-                rendered_imports.append(self.to_string(import_statement))
-        rendered_types = [
+        rendered_imports = [
+            self.to_string(s) for imports in arg.imports.values() for s in imports
+        ]
+        components = [
+            x
+            for x in (
+                rendered_imports,
+                self._render_local_types(arg),
+                self._render_local_functions(arg),
+                rendered_concepts,
+                [
+                    self._render_merge_join(source, target, join_type)
+                    for source, target, join_type in arg.merges
+                    if (source, target, join_type) not in arg.imported.merges
+                ],
+                rendered_datasources,
+            )
+            if x
+        ]
+        return "\n\n".join("\n".join(x) for x in components)
+
+    def _render_local_types(self, arg: Environment) -> list[str]:
+        return [
             self.to_string(TypeDeclaration(type=custom_type))
             for name, custom_type in arg.data_types.items()
             if name not in arg.imported.data_types
         ]
-        rendered_functions = [
+
+    def _render_local_functions(self, arg: Environment) -> list[str]:
+        return [
             self.to_string(
                 FunctionDeclaration(
                     name=factory.name,
@@ -799,26 +800,43 @@ class Renderer:
             for name, factory in arg.functions.items()
             if name not in arg.imported.functions
         ]
-        rendered_merges = [
-            self._render_merge_join(source, target, join_type)
-            for source, target, join_type in arg.merges
-            if (source, target, join_type) not in arg.imported.merges
-        ]
-        components = [
-            x
-            for x in (
-                rendered_imports,
-                rendered_types,
-                rendered_functions,
-                rendered_concepts,
-                rendered_merges,
-                rendered_datasources,
-            )
-            if x
-        ]
 
-        final = "\n\n".join("\n".join(x) for x in components)
-        return final
+    def _render_declared_concepts(self, groups: "_ConceptGroups") -> list[str]:
+        rendered = [
+            self.to_string(ConceptDeclarationStatement(concept=c))
+            for c in groups.constants
+        ]
+        after_key = _property_blocks_by_anchor(groups)
+        for index in range(-1, len(groups.keys)):
+            if index >= 0:
+                rendered.append(
+                    self.to_string(
+                        ConceptDeclarationStatement(concept=groups.keys[index])
+                    )
+                )
+            for group_keys, group_props in after_key.get(index, []):
+                rendered.extend(self._render_property_group(group_keys, group_props))
+        rendered += [
+            self.to_string(ConceptDeclarationStatement(concept=c))
+            for c in groups.metrics
+        ]
+        return rendered
+
+    def _render_property_group(
+        self, group_keys: frozenset[str], group_props: list[Concept]
+    ) -> list[str]:
+        # `properties <k>.(...)` spells its keys as identifiers, so the
+        # grand-total wildcard key (`property <*>.x`) has no block form.
+        blockable = len(group_props) > 1 and not any(
+            k.startswith(f"{INTERNAL_NAMESPACE}.") for k in group_keys
+        )
+        if blockable:
+            return [
+                self.to_string(PropertiesDeclarationStatement(concepts=group_props))
+            ]
+        return [
+            self.to_string(ConceptDeclarationStatement(concept=c)) for c in group_props
+        ]
 
     def _render_merge_join(self, source: str, target: str, join_type: JoinType) -> str:
         """Re-spell one entry of ``Environment.merges`` as a merge statement.
@@ -2052,39 +2070,11 @@ class Renderer:
         if arg.operator == FunctionType.INDEX_ACCESS:
             return f"{self._postfix_operand(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
         if arg.operator == FunctionType.SIMPLE_CASE:
-            switch_expr = self.to_string(arg.arguments[0])
-            with self.indented():
-                when_strs: list[str] = []
-                for case_arg in arg.arguments[1:]:
-                    if isinstance(case_arg, CaseSimpleWhen):
-                        # Extract the right side of the comparison (the value)
-                        val = self.to_string(case_arg.value_expr)
-                        result = self.to_string(case_arg.expr)
-                        when_strs.append(self.indent_lines(f"when {val} then {result}"))
-                    elif isinstance(case_arg, CaseElse):
-                        when_strs.append(self.indent_lines(self.to_string(case_arg)))
-            inputs = "\n".join(when_strs)
-            return (
-                f"case {switch_expr}\n{inputs}\n{self.indent_context.current_indent}end"
-            )
+            return self._render_simple_case(arg)
         if arg.operator == FunctionType.CASE:
-            with self.indented():
-                indented_args = [
-                    self.indent_lines(self.to_string(a)) for a in arg.arguments
-                ]
-            inputs = "\n".join(indented_args)
-            return f"case\n{inputs}\n{self.indent_context.current_indent}end"
-
+            return self._render_case(arg)
         if arg.operator == FunctionType.STRUCT:
-            # zip arguments to pairs
-            input_pairs = zip(arg.arguments[0::2], arg.arguments[1::2])
-            with self.indented():
-                pair_strings = []
-                for k, v in input_pairs:
-                    pair_line = f"{self.to_string(k)}-> {v}"
-                    pair_strings.append(self.indent_lines(pair_line))
-            inputs = ",\n".join(pair_strings)
-            return f"struct(\n{inputs}\n{self.indent_context.current_indent})"
+            return self._render_struct(arg)
         if arg.operator == FunctionType.ALIAS:
             return f"{self.to_string(arg.arguments[0])}"
         if arg.operator == FunctionType.HASH and (keys := grain_keys(arg)):
@@ -2105,6 +2095,40 @@ class Renderer:
         # enum's ``date_truncate`` isn't the canonical ``date_trunc`` spelling.
         name = _FUNCTION_NAME_OVERRIDES.get(arg.operator, arg.operator.value)
         return self._render_call(name, indented_args)
+
+    def _render_simple_case(self, arg: "Function") -> str:
+        switch_expr = self.to_string(arg.arguments[0])
+        with self.indented():
+            when_strs: list[str] = []
+            for case_arg in arg.arguments[1:]:
+                if isinstance(case_arg, CaseSimpleWhen):
+                    # Extract the right side of the comparison (the value)
+                    val = self.to_string(case_arg.value_expr)
+                    result = self.to_string(case_arg.expr)
+                    when_strs.append(self.indent_lines(f"when {val} then {result}"))
+                elif isinstance(case_arg, CaseElse):
+                    when_strs.append(self.indent_lines(self.to_string(case_arg)))
+        inputs = "\n".join(when_strs)
+        return f"case {switch_expr}\n{inputs}\n{self.indent_context.current_indent}end"
+
+    def _render_case(self, arg: "Function") -> str:
+        with self.indented():
+            indented_args = [
+                self.indent_lines(self.to_string(a)) for a in arg.arguments
+            ]
+        inputs = "\n".join(indented_args)
+        return f"case\n{inputs}\n{self.indent_context.current_indent}end"
+
+    def _render_struct(self, arg: "Function") -> str:
+        # zip arguments to pairs
+        input_pairs = zip(arg.arguments[0::2], arg.arguments[1::2])
+        with self.indented():
+            pair_strings = []
+            for k, v in input_pairs:
+                pair_line = f"{self.to_string(k)}-> {v}"
+                pair_strings.append(self.indent_lines(pair_line))
+        inputs = ",\n".join(pair_strings)
+        return f"struct(\n{inputs}\n{self.indent_context.current_indent})"
 
     @to_string.register
     def _(self, arg: "OrderItem"):

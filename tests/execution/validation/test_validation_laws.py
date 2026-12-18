@@ -24,7 +24,7 @@ import pytest
 from trilogy import Dialects, Executor
 from trilogy.core.enums import ValidationScope
 from trilogy.core.models.core import ValueRange
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 SEEDS = range(40)
 

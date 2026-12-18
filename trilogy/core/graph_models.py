@@ -111,23 +111,135 @@ def datasource_has_filter_sensitive_aggregate(
     # of customer_id when the DS is at customer_id grain) doesn't affect the
     # aggregate's per-grain computation: the filter is applied at the joined
     # dim, not here. So treat the WHERE as non-sensitive for this DS.
-    if canonical_to_concept is not None:
-        ds_grain_components = set(ds.grain.components)
-        unreached = condition_addresses - output_addresses
-        if unreached and all(
-            (concept := canonical_to_concept.get(ca)) is not None
-            and concept.purpose == Purpose.PROPERTY
-            and concept.keys
-            and set(concept.keys).issubset(ds_grain_components)
-            for ca in unreached
-        ):
-            return False
-    return True
+    return canonical_to_concept is None or not _reached_through_grain(
+        ds, condition_addresses - output_addresses, canonical_to_concept
+    )
 
 
 def _reads_subselect(groups: Iterable[tuple[BuildConcept, ...]]) -> bool:
     """A literal `in (...)` list reports one empty existence group."""
     return any(group for group in groups)
+
+
+def _reached_through_grain(
+    ds: BuildDatasource,
+    unreached: set[str],
+    canonical_to_concept: dict[str, BuildConcept],
+) -> bool:
+    """Every unreached address is a property whose keys are in ``ds``'s grain."""
+    ds_grain_components = set(ds.grain.components)
+    return bool(unreached) and all(
+        (concept := canonical_to_concept.get(ca)) is not None
+        and concept.purpose == Purpose.PROPERTY
+        and concept.keys
+        and set(concept.keys).issubset(ds_grain_components)
+        for ca in unreached
+    )
+
+
+def _aggregate_filter_applies(
+    ds: BuildDatasource,
+    condition_addresses: set[str],
+    ds_output_addresses: set[str],
+    partial_addresses: set[str],
+    canonical_to_concept: "dict[str, BuildConcept] | None",
+) -> bool:
+    if not any(c.is_aggregate for c in ds.output_concepts) or not condition_addresses:
+        return False
+    # Preserve partial-aggregate datasources (e.g. `count` non-partial,
+    # `~origin.code` partial) whose condition columns are themselves
+    # non-partial: the partial join keys get upgraded by a non-matching-grain
+    # source via prune_sources_for_aggregates. Without this branch, condition
+    # pruning strips the aggregate before the partial-upgrade step can run.
+    if partial_addresses and condition_addresses.issubset(
+        ds_output_addresses - partial_addresses
+    ):
+        return True
+    # Property-of-key reachability: a condition concept (e.g. `region`)
+    # not in this datasource's outputs is still applicable when its key
+    # (e.g. `customer_id`) is in the datasource's grain. The planner
+    # joins the dim that owns the property and applies the WHERE there.
+    # Only applies to aggregate datasources; granular tables don't
+    # benefit from the dim-join path here.
+    return canonical_to_concept is not None and _reached_through_grain(
+        ds, condition_addresses - ds_output_addresses, canonical_to_concept
+    )
+
+
+def _conditions_handled_elsewhere(
+    conditions: BuildWhereClause, ds_output_addresses: set[str]
+) -> bool:
+    # When conditions are "covered" by another datasource's non_partial_for,
+    # a datasource with no overlap is still an exact match (condition handled elsewhere).
+    cond_concept_addresses = {
+        c.canonical_address
+        for atom in decompose_condition(conditions.conditional)
+        for c in atom.concept_arguments
+    }
+    return not cond_concept_addresses.intersection(ds_output_addresses)
+
+
+def _unscoped_is_exact_match(
+    ds: BuildDatasource,
+    conditions: BuildWhereClause,
+    allow_intersection: bool,
+    allow_filter_application: bool,
+    relevant_concepts: set[str] | None,
+    canonical_to_concept: "dict[str, BuildConcept] | None",
+) -> bool:
+    # Row filters still affect aggregates unless the datasource can apply them.
+    if datasource_has_filter_sensitive_aggregate(
+        ds, conditions, canonical_to_concept=canonical_to_concept
+    ):
+        return False
+    condition_addresses = condition_required_addresses(conditions.conditional)
+    ds_output_addresses = {c.canonical_address for c in ds.output_concepts}
+    partial_addresses = {c.canonical_address for c in ds.partial_concepts}
+    requested_addresses = relevant_concepts or ds_output_addresses
+    can_apply = allow_filter_application and not _reads_subselect(
+        conditions.existence_arguments
+    )
+    if (
+        can_apply
+        and condition_addresses.issubset(ds_output_addresses)
+        and condition_addresses.issubset(requested_addresses)
+        and requested_addresses.isdisjoint(partial_addresses)
+    ):
+        return True
+    if can_apply and _aggregate_filter_applies(
+        ds,
+        condition_addresses,
+        ds_output_addresses,
+        partial_addresses,
+        canonical_to_concept,
+    ):
+        return True
+    if allow_intersection and _conditions_handled_elsewhere(
+        conditions, ds_output_addresses
+    ):
+        return True
+    return all(c.granularity == Granularity.SINGLE_ROW for c in ds.output_concepts)
+
+
+def _scoped_is_exact_match(
+    ds: BuildDatasource, conditions: BuildWhereClause, non_partial_for: BuildWhereClause
+) -> bool:
+    implied, extras = condition_implies_with_extras(
+        conditions.conditional, non_partial_for.conditional
+    )
+    if not implied:
+        return False
+    ds_output_addresses = {c.address for c in ds.output_concepts}
+    # Only gate on extras whose concepts are local to this datasource; foreign
+    # extras (e.g. native_status IS NOT NULL against sf_tree_info) are handled
+    # by a joined datasource and must not disqualify this one.
+    required = {
+        c.address
+        for x in extras
+        if any(c.address in ds_output_addresses for c in x.concept_arguments)
+        for c in x.concept_arguments
+    }
+    return all(addr in ds_output_addresses for addr in required)
 
 
 def _datasource_is_exact_match(
@@ -144,88 +256,16 @@ def _datasource_is_exact_match(
             not ds.non_partial_for
             or criteria == SearchCriteria.PARTIAL_INCLUDING_SCOPED
         )
-    # Row filters still affect aggregates unless the datasource can apply them.
     if not ds.non_partial_for:
-        if datasource_has_filter_sensitive_aggregate(
-            ds, conditions, canonical_to_concept=canonical_to_concept
-        ):
-            return False
-        condition_addresses = condition_required_addresses(conditions.conditional)
-        ds_output_addresses = {c.canonical_address for c in ds.output_concepts}
-        partial_addresses = {c.canonical_address for c in ds.partial_concepts}
-        requested_addresses = relevant_concepts or ds_output_addresses
-        if (
-            allow_filter_application
-            and not _reads_subselect(conditions.existence_arguments)
-            and condition_addresses.issubset(ds_output_addresses)
-            and condition_addresses.issubset(requested_addresses)
-        ) and requested_addresses.isdisjoint(partial_addresses):
-            return True
-        # Preserve partial-aggregate datasources (e.g. `count` non-partial,
-        # `~origin.code` partial) whose condition columns are themselves
-        # non-partial: the partial join keys get upgraded by a non-matching-grain
-        # source via prune_sources_for_aggregates. Without this branch, condition
-        # pruning strips the aggregate before the partial-upgrade step can run.
-        has_aggregate_output = any(c.is_aggregate for c in ds.output_concepts)
-        if (
-            has_aggregate_output
-            and partial_addresses
-            and allow_filter_application
-            and not _reads_subselect(conditions.existence_arguments)
-            and condition_addresses
-            and condition_addresses.issubset(ds_output_addresses - partial_addresses)
-        ):
-            return True
-        # Property-of-key reachability: a condition concept (e.g. `region`)
-        # not in this datasource's outputs is still applicable when its key
-        # (e.g. `customer_id`) is in the datasource's grain. The planner
-        # joins the dim that owns the property and applies the WHERE there.
-        # Only applies to aggregate datasources; granular tables don't
-        # benefit from the dim-join path here.
-        if (
-            has_aggregate_output
-            and canonical_to_concept is not None
-            and allow_filter_application
-            and not _reads_subselect(conditions.existence_arguments)
-            and condition_addresses
-        ):
-            ds_grain_components = set(ds.grain.components)
-            unreached = condition_addresses - ds_output_addresses
-            if unreached and all(
-                (concept := canonical_to_concept.get(ca)) is not None
-                and concept.purpose == Purpose.PROPERTY
-                and concept.keys
-                and set(concept.keys).issubset(ds_grain_components)
-                for ca in unreached
-            ):
-                return True
-        if allow_intersection:
-            # When conditions are "covered" by another datasource's non_partial_for,
-            # a datasource with no overlap is still an exact match (condition handled elsewhere).
-            cond_concept_addresses = {
-                c.canonical_address
-                for atom in decompose_condition(conditions.conditional)
-                for c in atom.concept_arguments
-            }
-            if not cond_concept_addresses.intersection(ds_output_addresses):
-                return True
-        return all(c.granularity == Granularity.SINGLE_ROW for c in ds.output_concepts)
-    implied, extras = condition_implies_with_extras(
-        conditions.conditional, ds.non_partial_for.conditional
-    )
-    if not implied:
-        return False
-    ds_output_addresses = {c.address for c in ds.output_concepts}
-    # Only gate on extras whose concepts are local to this datasource; foreign
-    # extras (e.g. native_status IS NOT NULL against sf_tree_info) are handled
-    # by a joined datasource and must not disqualify this one.
-    required = {
-        c.address
-        for x in extras
-        if any(c.address in ds_output_addresses for c in x.concept_arguments)
-        for c in x.concept_arguments
-    }
-    return all(addr in ds_output_addresses for addr in required)
+        return _unscoped_is_exact_match(
+            ds,
+            conditions,
+            allow_intersection,
+            allow_filter_application,
+            relevant_concepts,
+            canonical_to_concept,
+        )
+    return _scoped_is_exact_match(ds, conditions, ds.non_partial_for)
 
 
 def get_graph_exact_match(

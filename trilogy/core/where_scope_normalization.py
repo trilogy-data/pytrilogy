@@ -453,6 +453,62 @@ def _where_scope_lineage(
     return lineage.with_reference_replacement(replacements)  # type: ignore[arg-type]
 
 
+def _conflicting_where_target(
+    address: str,
+    base: SelectLineage,
+    environment: Environment,
+    select_scope: set[str],
+    sensitivity: dict[str, bool],
+) -> Concept | None:
+    """The cross-row target of a WHERE reference whose row-scope value would
+    leak into the select output, or None when the two roles coincide."""
+    concept = base.local_concepts.get(address) or environment.concepts.get(address)
+    target = _resolve_where_scope_target(concept, base.local_concepts, environment)
+    if target is None:
+        return None
+    parts = collect_cross_row_parts(
+        target.lineage, base.local_concepts, environment, set()
+    )
+    if not parts:
+        return None
+    # The two roles only conflict when a scope-sensitive value is consumed
+    # on both sides of the WHERE/select boundary. Direct output identity is
+    # the common case, but a reference chain crossing the boundary in
+    # either direction (`where sx ... select sx + 1 as v` / `where v ...
+    # select sx`) shares the same address and leaks identically.
+    shared = (
+        _reference_closure([address], base.local_concepts, environment) & select_scope
+    )
+    if not any(
+        _scope_sensitive(a, base.local_concepts, environment, sensitivity)
+        for a in shared
+    ):
+        return None
+    if _where_scopes_coincide(address, target, parts, base, environment):
+        return None
+    if _constant_universe(target.lineage, base.local_concepts, environment):
+        return None
+    return target
+
+
+def _mint_where_twin(
+    target: Concept, base: SelectLineage, environment: Environment
+) -> Concept:
+    from trilogy.core.construction.concepts import arbitrary_to_concept
+
+    twin_lineage = _where_scope_lineage(
+        target.lineage, base.local_concepts, environment, {target.address}, {}
+    )
+    return arbitrary_to_concept(
+        twin_lineage,
+        environment,
+        # scope-salted like the WHERE factory's anonymous virtuals: the
+        # identical expression nested in a select output instantiates at
+        # the unsalted hash name, and the two must never share an address
+        name=f"{generate_concept_name(twin_lineage)}_{WHERE_SCOPE_SALT}",
+    )
+
+
 def normalize_select_where_scope(
     base: SelectLineage, environment: Environment
 ) -> SelectLineage:
@@ -466,8 +522,6 @@ def normalize_select_where_scope(
     minted twin, converging every spelling on the inline spelling's dual scope.
     Pure and deterministic: reruns identically per rowset body / multiselect
     arm."""
-    from trilogy.core.construction.concepts import arbitrary_to_concept
-
     if base.where_clause is None:
         return base
     select_scope = _reference_closure(
@@ -481,46 +535,12 @@ def normalize_select_where_scope(
         if ref.address in handled:
             continue
         handled.add(ref.address)
-        concept = base.local_concepts.get(ref.address) or environment.concepts.get(
-            ref.address
+        target = _conflicting_where_target(
+            ref.address, base, environment, select_scope, sensitivity
         )
-        target = _resolve_where_scope_target(concept, base.local_concepts, environment)
         if target is None:
             continue
-        parts = collect_cross_row_parts(
-            target.lineage, base.local_concepts, environment, set()
-        )
-        if not parts:
-            continue
-        # The two roles only conflict when a scope-sensitive value is consumed
-        # on both sides of the WHERE/select boundary. Direct output identity is
-        # the common case, but a reference chain crossing the boundary in
-        # either direction (`where sx ... select sx + 1 as v` / `where v ...
-        # select sx`) shares the same address and leaks identically.
-        shared = (
-            _reference_closure([ref.address], base.local_concepts, environment)
-            & select_scope
-        )
-        if not any(
-            _scope_sensitive(a, base.local_concepts, environment, sensitivity)
-            for a in shared
-        ):
-            continue
-        if _where_scopes_coincide(ref.address, target, parts, base, environment):
-            continue
-        if _constant_universe(target.lineage, base.local_concepts, environment):
-            continue
-        twin_lineage = _where_scope_lineage(
-            target.lineage, base.local_concepts, environment, {target.address}, {}
-        )
-        twin = arbitrary_to_concept(
-            twin_lineage,
-            environment,
-            # scope-salted like the WHERE factory's anonymous virtuals: the
-            # identical expression nested in a select output instantiates at
-            # the unsalted hash name, and the two must never share an address
-            name=f"{generate_concept_name(twin_lineage)}_{WHERE_SCOPE_SALT}",
-        )
+        twin = _mint_where_twin(target, base, environment)
         minted[twin.address] = twin
         replacements.append((ref.address, twin.reference))
     if not replacements:

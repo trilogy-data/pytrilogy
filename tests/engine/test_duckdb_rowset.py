@@ -1,7 +1,10 @@
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.exceptions import UnresolvableQueryException
+from trilogy.core.exceptions import (
+    InvalidSyntaxException,
+    UnresolvableQueryException,
+)
 from trilogy.core.models.core import DataType
 
 _CONFLICTING_FILTER_FIXTURE = """
@@ -1696,3 +1699,27 @@ def test_a_having_looks_its_feeder_up_on_the_feeder_grain(monkeypatch):
     test_top_n_rank_filter_over_inline_aggregate_in_rowset()
     planned = [plan for plan in plans if plan is not None]
     assert planned and all(plan.permitted == {"local.state"} for plan in planned)
+
+
+_UNION_TYPE_SCHEMA = """key id int; property id.name string;
+datasource t (id: id, name: name) grain (id) address t;
+"""
+
+
+@pytest.mark.parametrize(
+    "query,match",
+    [
+        (
+            "with c as union((select id as k), (select name as k)) -> (k); select c.k;",
+            "Datatypes do not align for union output",
+        ),
+        (
+            "with c as union((select id as k), (select id as k)) -> (k date); select c.k;",
+            "declared as DATE but arms produce incompatible types",
+        ),
+    ],
+)
+def test_tvf_union_rejects_misaligned_datatypes(query: str, match: str):
+    executor = Dialects.DUCK_DB.default_executor()
+    with pytest.raises(InvalidSyntaxException, match=match):
+        executor.generate_sql(_UNION_TYPE_SCHEMA + query)

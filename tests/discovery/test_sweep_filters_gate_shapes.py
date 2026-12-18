@@ -38,16 +38,20 @@ CASES = [
         [("a1", 4), ("a2", 4), ("a3", 4), ("a4", 4)],
     ),
     (
-        "select tree_id, tree_id ? count(tree_id) by * <= count_distinct(tag) by * "
-        "as v0 where (city in (city ? coalesce(tree_form, 'none') = 'none') or "
-        "sum(height) by city, species - count(tree_id) by * = 2);",
+        (
+            "select tree_id, tree_id ? count(tree_id) by * <= count_distinct(tag) by * "
+            "as v0 where (city in (city ? coalesce(tree_form, 'none') = 'none') or "
+            "sum(height) by city, species - count(tree_id) by * = 2);"
+        ),
         [("a1", None), ("a2", None), ("a3", None), ("a4", None)],
     ),
     (
-        "select tree_id, city ? min(height) by city != 9 as v0, row_number() over "
-        "(partition by v0 order by tree_id desc nulls last) as v1 where "
-        "(min(height) by city, species < 5 or species in (species ? tree_form is "
-        "null));",
+        (
+            "select tree_id, city ? min(height) by city != 9 as v0, row_number() over "
+            "(partition by v0 order by tree_id desc nulls last) as v1 where "
+            "(min(height) by city, species < 5 or species in (species ? tree_form is "
+            "null));"
+        ),
         [("a1", "A", 3), ("a2", "A", 2), ("a4", "A", 1), ("b2", "B", 1)],
     ),
     (

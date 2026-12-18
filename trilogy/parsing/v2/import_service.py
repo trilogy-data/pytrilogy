@@ -258,6 +258,28 @@ def _store_fill(key: tuple, entry: _ImportEnvEntry) -> None:
             _IMPORT_ENV_STORE.popitem(last=False)
 
 
+@dataclass(frozen=True)
+class _ImportSource:
+    """One import's text and the canonical target it is cached by."""
+
+    target: str
+    root: str | None
+    text: str
+    is_dict: bool
+
+    @property
+    def env_cache_key(self) -> ImportEnvCacheKey:
+        return (self.target, self.root)
+
+    @property
+    def own_key(self) -> ClosureKey:
+        return ClosureKey(not self.is_dict, self.target)
+
+    @property
+    def own_hash(self) -> int:
+        return hash(self.text)
+
+
 @dataclass
 class ImportHydrationService:
     """Owns recursive import parsing and the shared caches that make it idempotent."""
@@ -313,161 +335,209 @@ class ImportHydrationService:
         )
 
     def execute(self, request: ImportRequest) -> ImportStatement:
-        from trilogy.parsing.parse_engine_v2 import parse_syntax
-        from trilogy.parsing.v2.hydration import HydrationContext, NativeHydrator
-
-        environment = self.environment
-        resolver = environment.config.import_resolver
         key_path = self.import_keys + [request.cache_key]
-        cache_lookup = "-".join(key_path)
-        is_dict = not request.is_stdlib and isinstance(resolver, DictImportResolver)
+        source = self._resolve_source(request)
+        stub = self._stub_import(request, source.env_cache_key, key_path)
+        if stub is not None:
+            return stub
+        use_store = IMPORT_ENV_STORE_ENABLED and (
+            request.is_stdlib
+            or isinstance(
+                self.environment.config.import_resolver,
+                (FileSystemImportResolver, DictImportResolver),
+            )
+        )
+        store_key = self._store_key(source)
+        store_entry: _ImportEnvEntry | None = None
+        if source.env_cache_key in self.parsed_environments:
+            new_env, store_entry = self._reuse_local(source.env_cache_key, store_key)
+        elif use_store and (
+            entry := _store_lookup(
+                store_key, source.own_key, source.own_hash, self._read_closure_text
+            )
+        ):
+            store_entry = entry
+            new_env = entry.env
+            self._adopt_stored(source.env_cache_key, entry)
+        else:
+            new_env, store_entry = self._parse_fresh(
+                request, source, key_path, use_store, store_key
+            )
+        return self._add_import(request, new_env, store_entry)
+
+    def _resolve_source(self, request: ImportRequest) -> _ImportSource:
+        """Read the import's text and settle the canonical target it is cached by."""
         # Cache parsed import environments by canonical target + config root
         # rather than the alias chain: the parsed env is namespace-neutral and
         # identical regardless of which alias imports it, so a file reachable
         # via multiple import paths parses exactly once. add_import still
         # applies the per-edge namespace downstream.
+        is_dict = not request.is_stdlib and isinstance(
+            self.environment.config.import_resolver, DictImportResolver
+        )
         target = str(request.target)
         # Dict-resolver texts are read straight off the resolver: text_lookup
         # is keyed by the request target, and a nested `x` is not the top `x`.
         if is_dict:
-            target, text = _read_import_text(target, environment)
+            target, text = _read_import_text(target, self.environment)
         elif request.token_lookup in self.text_lookup:
             text = self.text_lookup[request.token_lookup]
         else:
-            _, text = _read_import_text(target, environment, request.is_stdlib)
+            _, text = _read_import_text(target, self.environment, request.is_stdlib)
             self.text_lookup[request.token_lookup] = text
-        root = None
-        if "." in target:
-            root = target.rsplit(".", 1)[0]
-        env_cache_key: ImportEnvCacheKey = (target, root)
+        root = target.rsplit(".", 1)[0] if "." in target else None
+        return _ImportSource(target=target, root=root, text=text, is_dict=is_dict)
 
+    def _stub_import(
+        self,
+        request: ImportRequest,
+        env_cache_key: ImportEnvCacheKey,
+        key_path: list[str],
+    ) -> ImportStatement | None:
+        """A stub statement when this import must not recurse: a cycle or the depth cap."""
         # Cycle detection: a parse currently on the stack re-encounters
         # itself. Break by returning a stub ImportStatement and registering
         # the alias as a deferred namespace; downstream concept lookups in
         # this parser produce partial placeholders via ConceptLookup rather
         # than recursing until max_parse_depth and failing.
-        if env_cache_key in self.in_flight_imports:
-            if self.semantic_state is not None:
-                self.semantic_state.add_deferred_import_alias(request.alias)
-            if self.closure_stack:
-                self.closure_stack[-1].tainted = True
-            return ImportStatement(
-                alias=request.alias,
-                input_path=request.input_path,
-                path=Path(request.target),
-            )
-
-        if len(key_path) > self.max_parse_depth:
-            if self.closure_stack:
-                self.closure_stack[-1].tainted = True
-            return ImportStatement(
-                alias=request.alias,
-                input_path=request.input_path,
-                path=Path(request.target),
-            )
-
-        own_hash = hash(text)
-        own_key = ClosureKey(not is_dict, target)
-
-        use_store = IMPORT_ENV_STORE_ENABLED and (
-            request.is_stdlib
-            or isinstance(resolver, (FileSystemImportResolver, DictImportResolver))
+        is_cycle = env_cache_key in self.in_flight_imports
+        if not is_cycle and len(key_path) <= self.max_parse_depth:
+            return None
+        if is_cycle and self.semantic_state is not None:
+            self.semantic_state.add_deferred_import_alias(request.alias)
+        if self.closure_stack:
+            self.closure_stack[-1].tainted = True
+        return ImportStatement(
+            alias=request.alias,
+            input_path=request.input_path,
+            path=Path(request.target),
         )
+
+    def _store_key(self, source: _ImportSource) -> tuple:
         # The active deployment env is part of the key: its transform rewrites
         # datasource Addresses in place, and those Address objects are shared
         # into every namespaced copy, so an env-prefixed parse must not hand
         # its entry to an unprefixed one.
         from trilogy.execution.envs import active_env
 
+        environment = self.environment
         activation = active_env()
-        store_key = (
-            target,
-            root,
-            own_hash if is_dict else None,
+        return (
+            source.target,
+            source.root,
+            source.own_hash if source.is_dict else None,
             environment.config.allow_duplicate_declaration,
             tuple(str(p) for p in environment.import_paths),
             _params_fingerprint(environment.parameters),
             activation.name if activation else None,
         )
 
-        store_entry: _ImportEnvEntry | None = None
-        if env_cache_key in self.parsed_environments:
-            new_env = self.parsed_environments[env_cache_key]
-            frame = self.local_closures.get(env_cache_key)
-            if self.closure_stack and frame is not None:
-                self.closure_stack[-1].deps.update(frame.deps)
-                self.closure_stack[-1].tainted |= frame.tainted
-            # Re-importing a file already parsed in THIS parse (a second alias
-            # for it, or a diamond in the import graph). Recover the store entry
-            # so the per-alias projections still cache — identity against the
-            # env we already hold is the validation, so no closure re-hash.
-            local = _IMPORT_ENV_STORE.get(store_key)
-            if local is not None and local.env is new_env:
-                store_entry = local
-        elif use_store and (
-            entry := _store_lookup(
-                store_key, own_key, own_hash, self._read_closure_text
-            )
-        ):
-            store_entry = entry
-            new_env = entry.env
-            self.parsed_environments[env_cache_key] = new_env
-            self.local_closures[env_cache_key] = _ClosureFrame(deps=dict(entry.closure))
-            if self.closure_stack:
-                self.closure_stack[-1].deps.update(entry.closure)
-        else:
-            self.in_flight_imports.add(env_cache_key)
-            frame = _ClosureFrame(tainted=not use_store)
-            self.closure_stack.append(frame)
-            try:
-                document = parse_syntax(text)
-                # Parameters are snapshotted: the importer's dict keeps being
-                # written by set_parameters after the parse, and a stored child
-                # env must not observe values its key never fingerprinted.
-                new_env = Environment(
-                    working_path=dirname(request.target),
-                    import_paths=list(environment.import_paths),
-                    env_file_path=request.token_lookup,
-                    config=environment.config.copy_for_root(root=root),
-                    parameters=dict(environment.parameters),
-                )
-                child_context = HydrationContext(
-                    environment=new_env,
-                    parse_address=cache_lookup,
-                    token_address=request.token_lookup,
-                    parse_config=self.parse_config,
-                    max_parse_depth=self.max_parse_depth,
-                    parsed_environments=self.parsed_environments,
-                    text_lookup=self.text_lookup,
-                    import_keys=key_path,
-                    in_flight_imports=self.in_flight_imports,
-                    closure_stack=self.closure_stack,
-                    local_closures=self.local_closures,
-                    in_stdlib=request.is_stdlib or self.in_stdlib,
-                )
-                NativeHydrator(child_context).parse(document)
-                self.parsed_environments[env_cache_key] = new_env
-            except Exception as e:
-                raise ImportError(
-                    f"Unable to import '{request.target}', parsing error: {e}"
-                ) from e
-            finally:
-                self.in_flight_imports.discard(env_cache_key)
-                self.closure_stack.pop()
-            frame.deps[own_key] = own_hash
-            self.local_closures[env_cache_key] = frame
-            if use_store and not frame.tainted:
-                store_entry = _ImportEnvEntry(
-                    env=new_env,
-                    closure=dict(frame.deps),
-                    integrity=_env_integrity(new_env),
-                )
-                _store_fill(store_key, store_entry)
-            if self.closure_stack:
-                self.closure_stack[-1].deps.update(frame.deps)
-                self.closure_stack[-1].tainted |= frame.tainted
+    def _record_in_parent(self, deps: dict[ClosureKey, int], tainted: bool) -> None:
+        if self.closure_stack:
+            self.closure_stack[-1].deps.update(deps)
+            self.closure_stack[-1].tainted |= tainted
 
-        is_file_resolver = isinstance(resolver, FileSystemImportResolver)
+    def _reuse_local(
+        self, env_cache_key: ImportEnvCacheKey, store_key: tuple
+    ) -> tuple[Environment, _ImportEnvEntry | None]:
+        new_env = self.parsed_environments[env_cache_key]
+        frame = self.local_closures.get(env_cache_key)
+        if frame is not None:
+            self._record_in_parent(frame.deps, frame.tainted)
+        # Re-importing a file already parsed in THIS parse (a second alias
+        # for it, or a diamond in the import graph). Recover the store entry
+        # so the per-alias projections still cache — identity against the
+        # env we already hold is the validation, so no closure re-hash.
+        local = _IMPORT_ENV_STORE.get(store_key)
+        return new_env, local if local is not None and local.env is new_env else None
+
+    def _adopt_stored(
+        self, env_cache_key: ImportEnvCacheKey, entry: _ImportEnvEntry
+    ) -> None:
+        self.parsed_environments[env_cache_key] = entry.env
+        self.local_closures[env_cache_key] = _ClosureFrame(deps=dict(entry.closure))
+        if self.closure_stack:
+            self.closure_stack[-1].deps.update(entry.closure)
+
+    def _parse_fresh(
+        self,
+        request: ImportRequest,
+        source: _ImportSource,
+        key_path: list[str],
+        use_store: bool,
+        store_key: tuple,
+    ) -> tuple[Environment, _ImportEnvEntry | None]:
+        env_cache_key = source.env_cache_key
+        self.in_flight_imports.add(env_cache_key)
+        frame = _ClosureFrame(tainted=not use_store)
+        self.closure_stack.append(frame)
+        try:
+            new_env = self._parse_child(request, source, key_path)
+            self.parsed_environments[env_cache_key] = new_env
+        except Exception as e:
+            raise ImportError(
+                f"Unable to import '{request.target}', parsing error: {e}"
+            ) from e
+        finally:
+            self.in_flight_imports.discard(env_cache_key)
+            self.closure_stack.pop()
+        frame.deps[source.own_key] = source.own_hash
+        self.local_closures[env_cache_key] = frame
+        store_entry: _ImportEnvEntry | None = None
+        if use_store and not frame.tainted:
+            store_entry = _ImportEnvEntry(
+                env=new_env,
+                closure=dict(frame.deps),
+                integrity=_env_integrity(new_env),
+            )
+            _store_fill(store_key, store_entry)
+        self._record_in_parent(frame.deps, frame.tainted)
+        return new_env, store_entry
+
+    def _parse_child(
+        self, request: ImportRequest, source: _ImportSource, key_path: list[str]
+    ) -> Environment:
+        from trilogy.parsing.parse_engine_v2 import parse_syntax
+        from trilogy.parsing.v2.hydration import HydrationContext, NativeHydrator
+
+        environment = self.environment
+        document = parse_syntax(source.text)
+        # Parameters are snapshotted: the importer's dict keeps being
+        # written by set_parameters after the parse, and a stored child
+        # env must not observe values its key never fingerprinted.
+        new_env = Environment(
+            working_path=dirname(request.target),
+            import_paths=list(environment.import_paths),
+            env_file_path=request.token_lookup,
+            config=environment.config.copy_for_root(root=source.root),
+            parameters=dict(environment.parameters),
+        )
+        child_context = HydrationContext(
+            environment=new_env,
+            parse_address="-".join(key_path),
+            token_address=request.token_lookup,
+            parse_config=self.parse_config,
+            max_parse_depth=self.max_parse_depth,
+            parsed_environments=self.parsed_environments,
+            text_lookup=self.text_lookup,
+            import_keys=key_path,
+            in_flight_imports=self.in_flight_imports,
+            closure_stack=self.closure_stack,
+            local_closures=self.local_closures,
+            in_stdlib=request.is_stdlib or self.in_stdlib,
+        )
+        NativeHydrator(child_context).parse(document)
+        return new_env
+
+    def _add_import(
+        self,
+        request: ImportRequest,
+        new_env: Environment,
+        store_entry: _ImportEnvEntry | None,
+    ) -> ImportStatement:
+        is_file_resolver = isinstance(
+            self.environment.config.import_resolver, FileSystemImportResolver
+        )
         parsed_path = Path(request.input_path)
         # Aliased imports namespace-copy the whole source env; when it came from
         # the store it is validated-unchanged, so that copy is reusable across
@@ -477,7 +547,7 @@ class ImportHydrationService:
             if store_entry is not None and request.alias != DEFAULT_NAMESPACE
             else None
         )
-        environment.add_import(
+        self.environment.add_import(
             request.alias,
             new_env,
             Import(

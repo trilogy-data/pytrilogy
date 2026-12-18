@@ -44,8 +44,10 @@ CASES = [
         ],
     ),
     (
-        f"select height > 2 as big, {FORM}, "
-        "(sum(height) by big) ? sum(height) by * >= 0 as v1;",
+        (
+            f"select height > 2 as big, {FORM}, "
+            "(sum(height) by big) ? sum(height) by * >= 0 as v1;"
+        ),
         [
             (False, "linden", 2),
             (None, "broadleaf", None),

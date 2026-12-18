@@ -20,8 +20,8 @@ from trilogy.core.models.core import (
     StructType,
     TraitDataType,
 )
-from trilogy.core.validation.datasource import type_check
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.datasource import type_check
+from trilogy.execution.validation.environment import validate_environment
 
 
 def test_type_check():
@@ -793,7 +793,7 @@ def test_multi_datasource_count_distinct_metric_is_skipped():
 
 
 def test_inferred_type_check():
-    from trilogy.core.validation.datasource import inferred_type_check
+    from trilogy.execution.validation.datasource import inferred_type_check
 
     # Simple match
     assert inferred_type_check(DataType.STRING, DataType.STRING)
@@ -820,7 +820,7 @@ def test_validate_environment_without_executor():
     """validate_environment with exec=None uses nullcontext — no crash."""
     from trilogy import Environment
     from trilogy.core.enums import ValidationScope
-    from trilogy.core.validation.environment import validate_environment
+    from trilogy.execution.validation.environment import validate_environment
 
     env = Environment()
     env.parse("key id int;")
@@ -1058,4 +1058,45 @@ def test_a_complete_binding_of_a_nullable_key_must_hold_the_null_member():
     assert any(
         "declares NULL a member" in child.message and "~region" in child.message
         for child in exc_info.value.children or []
+    )
+
+
+def test_a_type_query_that_fails_to_run_reports_invalid_sql():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text("""
+        key id int;
+        datasource broken (id: id)
+        grain (id)
+        address missing_table_for_validation;
+        """)
+    with pytest.raises(ModelValidationError) as exc_info:
+        validate_environment(
+            executor.environment, scope=ValidationScope.DATASOURCES, exec=executor
+        )
+    assert any(
+        "Error executing type query" in child.message
+        for child in exc_info.value.children or []
+    )
+
+
+def test_a_dialect_refined_value_type_can_pass_the_declared_type(monkeypatch):
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text("""
+        key id int;
+        property id.code int;
+        datasource items (id: id, code: code)
+        grain (id)
+        query '''SELECT 1 AS id, 'x' AS code''';
+        """)
+    with pytest.raises(ModelValidationError):
+        validate_environment(
+            executor.environment, scope=ValidationScope.DATASOURCES, exec=executor
+        )
+    monkeypatch.setattr(
+        executor.generator,
+        "refine_runtime_value_type_for_validation",
+        lambda *args, **kwargs: DataType.INTEGER,
+    )
+    validate_environment(
+        executor.environment, scope=ValidationScope.DATASOURCES, exec=executor
     )

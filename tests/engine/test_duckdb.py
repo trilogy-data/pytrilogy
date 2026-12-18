@@ -17,8 +17,8 @@ from trilogy.core.models.author.functions import Function, FunctionCallWrapper
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import ShowStatement
-from trilogy.core.validation.common import easy_query
 from trilogy.dialect.mock import DEFAULT_SCALE_FACTOR
+from trilogy.execution.validation.common import easy_query
 from trilogy.executor import Executor
 from trilogy.parser import parse_text
 

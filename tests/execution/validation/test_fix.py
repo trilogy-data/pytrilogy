@@ -1,4 +1,4 @@
-"""Tests for trilogy.core.validation.fix."""
+"""Tests for trilogy.execution.validation.fix."""
 
 from pathlib import Path
 
@@ -14,8 +14,8 @@ from trilogy.core.enums import Purpose
 from trilogy.core.models.author.concept import Concept, Grain
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.datasource.columns import ColumnAssignment
-from trilogy.core.validation import fix as fix_module
-from trilogy.core.validation.fix import (
+from trilogy.execution.validation import fix as fix_module
+from trilogy.execution.validation.fix import (
     ConceptTypeFix,
     DatasourceReferenceFix,
     apply_fixes_to_statements,

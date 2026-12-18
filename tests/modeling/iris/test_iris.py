@@ -4,7 +4,7 @@ from pytest import raises
 
 from trilogy import Dialects, Environment
 from trilogy.core.exceptions import DatasourceModelValidationError, ModelValidationError
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 
 def test_dataset_validation_iris():

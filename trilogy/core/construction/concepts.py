@@ -244,30 +244,7 @@ def _navigation_window_to_concept(
     environment: Environment,
     metadata: Metadata,
 ) -> Concept:
-    if isinstance(
-        parent.content,
-        (
-            FilterItem,
-            AggregateWrapper,
-            FunctionCallWrapper,
-            WindowItem,
-            Function,
-            ListWrapper,
-            MapWrapper,
-            int,
-            str,
-            float,
-        ),
-    ):
-        bcontent = arbitrary_to_concept(
-            parent.content, environment, namespace=namespace
-        )
-    elif isinstance(parent.content, ConceptRef):
-        bcontent = environment.concepts[parent.content.address]
-    else:
-        raise NotImplementedError(
-            f"Navigation window function with content type {type(parent.content)} not yet supported"
-        )
+    bcontent = _navigation_content_concept(parent, namespace, environment)
     if isinstance(bcontent, UndefinedConcept):
         return UndefinedConcept(address=f"{namespace}.{name}", metadata=metadata)
     over_refs = _window_over_refs(list(parent.over))
@@ -282,28 +259,9 @@ def _navigation_window_to_concept(
             [bcontent.address] + [y.address for y in over_refs + order_refs],
             environment,
         ).components
-
-    # A navigation window (lead/lag) emits one value per input row, so its
-    # grain is the operand's grain — not the operand itself. Embedding the
-    # operand (e.g. an aggregate metric) would give every window over the
-    # same rowset a distinct grain (operand differs per window) and block
-    # them from sharing a scan. Recurse to the operand's actual grain,
-    # falling back to the operand when it has none (a bare key/property).
-    if bcontent.grain and bcontent.grain.components:
-        operand_grain: list = list(bcontent.grain.components)
-    else:
-        operand_grain = [bcontent.output]
-    # The row stream is the operand's grain; a partition/order ref the stream
-    # does not carry brings its own grain keys, so a frame property over tied
-    # values cannot collapse distinct rows. `lag(distinct x)` keys the stream
-    # on x's values instead.
-    stream = {c if isinstance(c, str) else c.address for c in operand_grain}
-    grain_components = list(operand_grain)
-    for ref in list(over_refs) + order_refs:
-        if not _carried_by_stream(ref, stream, environment):
-            grain_components += sorted(_frame_ref_grain(ref, environment))
-    final_grain = Grain.from_concepts(grain_components, environment)
-
+    final_grain = _navigation_window_grain(
+        bcontent, list(over_refs) + order_refs, environment
+    )
     modifiers = get_lineage_modifiers(parent, environment)
     if parent.type in (WindowType.COUNT, WindowType.COUNT_DISTINCT):
         datatype: Any = DataType.INTEGER
@@ -322,6 +280,57 @@ def _navigation_window_to_concept(
         derivation=Derivation.WINDOW,
         granularity=bcontent.granularity,
     )
+
+
+def _navigation_content_concept(
+    parent: NavigationWindowItem, namespace: str, environment: Environment
+) -> Concept:
+    if isinstance(
+        parent.content,
+        (
+            FilterItem,
+            AggregateWrapper,
+            FunctionCallWrapper,
+            WindowItem,
+            Function,
+            ListWrapper,
+            MapWrapper,
+            int,
+            str,
+            float,
+        ),
+    ):
+        return arbitrary_to_concept(parent.content, environment, namespace=namespace)
+    if isinstance(parent.content, ConceptRef):
+        return environment.concepts[parent.content.address]
+    raise NotImplementedError(
+        f"Navigation window function with content type {type(parent.content)} not yet supported"
+    )
+
+
+def _navigation_window_grain(
+    bcontent: Concept, frame_refs: list, environment: Environment
+) -> Grain:
+    # A navigation window (lead/lag) emits one value per input row, so its
+    # grain is the operand's grain — not the operand itself. Embedding the
+    # operand (e.g. an aggregate metric) would give every window over the
+    # same rowset a distinct grain (operand differs per window) and block
+    # them from sharing a scan. Recurse to the operand's actual grain,
+    # falling back to the operand when it has none (a bare key/property).
+    if bcontent.grain and bcontent.grain.components:
+        operand_grain: list = list(bcontent.grain.components)
+    else:
+        operand_grain = [bcontent.output]
+    # The row stream is the operand's grain; a partition/order ref the stream
+    # does not carry brings its own grain keys, so a frame property over tied
+    # values cannot collapse distinct rows. `lag(distinct x)` keys the stream
+    # on x's values instead.
+    stream = {c if isinstance(c, str) else c.address for c in operand_grain}
+    grain_components = list(operand_grain)
+    for ref in frame_refs:
+        if not _carried_by_stream(ref, stream, environment):
+            grain_components += sorted(_frame_ref_grain(ref, environment))
+    return Grain.from_concepts(grain_components, environment)
 
 
 def window_item_to_concept(

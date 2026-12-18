@@ -56,7 +56,7 @@ Some tests move between two runs of the same code. Known ones:
   `test_ingest`, `test_validate_agent`, and `test_trilogy`'s parallel and
   dry-run tests, which compile a varying number of statements.
 - `tests/test_mocking.py::test_mock_composite_grain_fills_combination_space`.
-- `tests/core/validation/test_validation_laws.py::test_grain_check_exact`,
+- `tests/execution/validation/test_validation_laws.py::test_grain_check_exact`,
   `tests/core/test_fixed_value_lifecycle_laws.py::test_persisted_value_reads_back` and
   `tests/scripts/test_ingest.py::test_ingest_output_round_trips`: column order
   of the grain check.

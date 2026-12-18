@@ -177,6 +177,76 @@ def _existence_demand(
     return existence_demand
 
 
+@dataclass(frozen=True)
+class _PassBasis:
+    """What both concept-set passes read: the graph, its facts and domains,
+    and the plan they fill in."""
+
+    group_graph: nx.DiGraph
+    group_edges: EdgeMap
+    attrs: dict[str, GroupAttrs]
+    demand: Demand
+    facts: dict[str, GroupFacts]
+    io: GroupIOPlan
+    pin_anchors: dict[str, frozenset[str]]
+    domains: _RegionDomains
+    region_join_keys: frozenset[str]
+
+
+def _capability_pass(
+    basis: _PassBasis, all_primary_members: set[str]
+) -> _CapabilityPass:
+    # A member some group already carries as a primary needs no re-sourcing,
+    # and advertising it there only widens the scan and the merge keys with
+    # equalities the fact grain already determines.
+    scan_advertisable_members = [
+        m for m in basis.demand.scan_relation_members if m not in all_primary_members
+    ]
+    return _CapabilityPass(
+        demand=basis.demand,
+        group_graph=basis.group_graph,
+        group_edges=basis.group_edges,
+        attrs=basis.attrs,
+        facts=basis.facts,
+        io=basis.io,
+        pin_anchors=basis.pin_anchors,
+        domain_readers=basis.domains.readers,
+        region_join_keys=basis.region_join_keys,
+        scan_advertisable_members=scan_advertisable_members,
+    )
+
+
+def _input_pass(
+    basis: _PassBasis,
+    buckets: dict[str, GroupBucket],
+    mandatory_alias_addresses: set[str],
+    final_condition_args: set[str],
+) -> _InputPass:
+    group_graph, group_edges = basis.group_graph, basis.group_edges
+    attrs, facts, domains = basis.attrs, basis.facts, basis.domains
+    return _InputPass(
+        demand=basis.demand,
+        attrs=attrs,
+        domain_carried=domains.carried,
+        domain_gids=domains.gids,
+        domain_members=domains.members,
+        existence_demand=_existence_demand(group_graph, group_edges, attrs, facts),
+        facts=facts,
+        final_condition_args=final_condition_args,
+        final_gate_grains=_final_gate_grains(group_graph, facts, final_condition_args),
+        group_edges=group_edges,
+        group_graph=group_graph,
+        io=basis.io,
+        lineage_sub=lineage_subgraph(group_graph, group_edges),
+        mandatory_alias_addresses=mandatory_alias_addresses,
+        region_join_keys=basis.region_join_keys,
+        solid=domains.solid,
+        pin_anchors=basis.pin_anchors,
+        joined_rows=joined_rows_group(attrs),
+        populations={gid: b.populations for gid, b in buckets.items()},
+    )
+
+
 def _concept_sets(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -206,54 +276,22 @@ def _concept_sets(
         return ConceptSets()
     pin_anchors = _pin_anchors(buckets, demand.concept_attrs)
     io = GroupIOPlan.for_groups(group_graph)
-    domains = _region_domains(group_graph, attrs, region_join_keys)
-    # A member some group already carries as a primary needs no re-sourcing,
-    # and advertising it there only widens the scan and the merge keys with
-    # equalities the fact grain already determines.
-    scan_advertisable_members = [
-        m for m in demand.scan_relation_members if m not in all_primary_members
-    ]
-    _forward_capability(
-        topo,
-        _CapabilityPass(
-            demand=demand,
-            group_graph=group_graph,
-            group_edges=group_edges,
-            attrs=attrs,
-            facts=facts,
-            io=io,
-            pin_anchors=pin_anchors,
-            domain_readers=domains.readers,
-            region_join_keys=region_join_keys,
-            scan_advertisable_members=scan_advertisable_members,
-        ),
+    basis = _PassBasis(
+        group_graph,
+        group_edges,
+        attrs,
+        demand,
+        facts,
+        io,
+        pin_anchors,
+        _region_domains(group_graph, attrs, region_join_keys),
+        region_join_keys,
     )
-
-    lineage_sub = lineage_subgraph(group_graph, group_edges)
+    _forward_capability(topo, _capability_pass(basis, all_primary_members))
     final_condition_args = _final_condition_args(attrs, mandatory_addresses)
     io.outputs[FINAL_NODE_ID] = set(mandatory_addresses)
     io.inputs[FINAL_NODE_ID] = set(mandatory_addresses) | final_condition_args
-    ctx = _InputPass(
-        demand=demand,
-        attrs=attrs,
-        domain_carried=domains.carried,
-        domain_gids=domains.gids,
-        domain_members=domains.members,
-        existence_demand=_existence_demand(group_graph, group_edges, attrs, facts),
-        facts=facts,
-        final_condition_args=final_condition_args,
-        final_gate_grains=_final_gate_grains(group_graph, facts, final_condition_args),
-        group_edges=group_edges,
-        group_graph=group_graph,
-        io=io,
-        lineage_sub=lineage_sub,
-        mandatory_alias_addresses=mandatory_alias_addresses,
-        region_join_keys=region_join_keys,
-        solid=domains.solid,
-        pin_anchors=pin_anchors,
-        joined_rows=joined_rows_group(attrs),
-        populations={gid: b.populations for gid, b in buckets.items()},
-    )
+    ctx = _input_pass(basis, buckets, mandatory_alias_addresses, final_condition_args)
     for gid in reversed(topo):
         _group_inputs(gid, ctx)
 

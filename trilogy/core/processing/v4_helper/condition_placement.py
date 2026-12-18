@@ -264,7 +264,6 @@ def _staged_precondition_placements(
     not mean what it says at the host's input: probe/scoped-axis atoms read an
     axis that only exists post-merge, and an atom over the host's OWN output
     is a gate, which becoming a pre-filter would change."""
-    buckets = scope.buckets
     extra: list[ConditionPlacement] = []
     earlier_atoms: list[BoolExpr] = []
     for clause in staged_conditions:
@@ -272,54 +271,66 @@ def _staged_precondition_placements(
         # once at the end; only a stage that computes across rows has inputs
         # for the earlier stages to bound.
         if earlier_atoms and stage_computes_cross_row(clause):
-            stage_addrs = stage_lineage_addresses(clause)
-            hosts = sorted(
-                gid
-                for gid, b in buckets.items()
-                if b.derivation in CROSS_ROW_DERIVATIONS
-                and b.depth_label in NESTED_DEPTHS
-                and stage_addrs & set(b.primary_members)
-            )
-            for host in hosts:
-                feeders = sorted(
-                    nx.ancestors(scope.group_graph, host) & scope.d1_root_ids
-                )
-                targets = feeders or [host]
-                host_outputs = set(buckets[host].primary_members)
-                for atom in earlier_atoms:
-                    row_inputs = {c.address for c in atom.row_arguments}
-                    if not row_inputs or _reads_post_merge_axis(
-                        row_inputs, scope.scoped_join_member_addresses
-                    ):
-                        continue
-                    if row_inputs & host_outputs:
-                        continue
-                    atom_cross_row = any(
-                        concept_is_cross_row(c) for c in atom.row_arguments
-                    )
-                    if atom_cross_row and not feeders:
-                        raise UnresolvableQueryException(
-                            "`then where` stage bound "
-                            f"{atom} computes across rows, but the later "
-                            f"stage's computation host {host} has no "
-                            "re-plannable feeder scan to apply it on; "
-                            "write the later stage's computation as an "
-                            "inline filter instead"
-                        )
-                    for gid in targets:
-                        # A ROOT_D1 feeder re-plans from datasources, so it can
-                        # source atom columns it does not yet carry; a direct
-                        # host cannot, so require reachability there.
-                        if gid == host and not row_inputs <= scope.reachable_input(gid):
-                            continue
-                        extra.append(
-                            ConditionPlacement(
-                                atom=atom,
-                                group_ids=(gid,),
-                                reason=PlacementReason.STAGE_PRECONDITION,
-                            )
-                        )
+            for host in _stage_hosts(clause, scope.buckets):
+                extra.extend(_host_preconditions(host, earlier_atoms, scope))
         earlier_atoms.extend(decompose_condition(clause.conditional))
+    return extra
+
+
+def _stage_hosts(
+    clause: BuildWhereClause, buckets: dict[str, GroupBucket]
+) -> list[str]:
+    """The groups computing a stage's aggregates/windows."""
+    stage_addrs = stage_lineage_addresses(clause)
+    return sorted(
+        gid
+        for gid, b in buckets.items()
+        if b.derivation in CROSS_ROW_DERIVATIONS
+        and b.depth_label in NESTED_DEPTHS
+        and stage_addrs & set(b.primary_members)
+    )
+
+
+def _host_preconditions(
+    host: str, earlier_atoms: list[BoolExpr], scope: "_PlacementScope"
+) -> list[ConditionPlacement]:
+    """The earlier stages' atoms placed on `host`'s ROOT_D1 feeders, or on
+    `host` itself when it has none."""
+    feeders = sorted(nx.ancestors(scope.group_graph, host) & scope.d1_root_ids)
+    targets = feeders or [host]
+    host_outputs = set(scope.buckets[host].primary_members)
+    extra: list[ConditionPlacement] = []
+    for atom in earlier_atoms:
+        row_inputs = {c.address for c in atom.row_arguments}
+        if not row_inputs or _reads_post_merge_axis(
+            row_inputs, scope.scoped_join_member_addresses
+        ):
+            continue
+        if row_inputs & host_outputs:
+            continue
+        atom_cross_row = any(concept_is_cross_row(c) for c in atom.row_arguments)
+        if atom_cross_row and not feeders:
+            raise UnresolvableQueryException(
+                "`then where` stage bound "
+                f"{atom} computes across rows, but the later "
+                f"stage's computation host {host} has no "
+                "re-plannable feeder scan to apply it on; "
+                "write the later stage's computation as an "
+                "inline filter instead"
+            )
+        for gid in targets:
+            # A ROOT_D1 feeder re-plans from datasources, so it can
+            # source atom columns it does not yet carry; a direct
+            # host cannot, so require reachability there.
+            if gid == host and not row_inputs <= scope.reachable_input(gid):
+                continue
+            extra.append(
+                ConditionPlacement(
+                    atom=atom,
+                    group_ids=(gid,),
+                    reason=PlacementReason.STAGE_PRECONDITION,
+                )
+            )
     return extra
 
 

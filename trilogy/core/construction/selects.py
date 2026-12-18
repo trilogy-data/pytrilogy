@@ -18,6 +18,7 @@ from trilogy.core.models.author.lineage import (
     UnionSelectLineage,
 )
 from trilogy.core.models.core import (
+    CONCRETE_TYPES,
     DataType,
     TraitDataType,
     ValidatedType,
@@ -110,41 +111,14 @@ def union_item_to_concept(
     nullability ON, since a stacked column carries NULL wherever any arm does.
     """
     align = parent
-    raw_datatypes = [c.datatype for c in align.concepts]
-    if any(
-        not is_compatible_datatype(a, b)
-        for i, a in enumerate(raw_datatypes)
-        for b in raw_datatypes[i + 1 :]
-    ):
-        raise InvalidSyntaxException(
-            f"Datatypes do not align for union output {align.alias}, "
-            f"have {set(raw_datatypes)}"
-        )
-    inferred = next(
-        (dt for dt in raw_datatypes if isinstance(dt, TraitDataType)),
-        merge_datatypes(raw_datatypes),
-    )
-    if datatype is not None and not all(
-        is_compatible_datatype(datatype, dt) for dt in raw_datatypes
-    ):
-        raise InvalidSyntaxException(
-            f"Output column '{align.alias}' declared as {datatype} but arms "
-            f"produce incompatible types {set(raw_datatypes)}"
-        )
-    merged_datatype = datatype if datatype is not None else inferred
+    merged_datatype = _union_output_datatype(align, datatype)
 
     # A KEY output is its own grain component; a PROPERTY is keyed on `keys`,
     # the set op's grain (its arms' grain positions, plus a UNION ALL's arm
     # key). Never a metric: a metric output would be dropped from downstream
     # grain and break consumers that re-aggregate the stacked result.
     if lineage is None:
-        new_selects = [x.as_lineage(environment) for x in selects]
-        lineage = UnionSelectLineage(
-            selects=new_selects,
-            align=align_clause,
-            namespace=align.namespace,
-            hidden_components={y for x in new_selects for y in x.hidden_components},
-        )
+        lineage = _union_lineage(align, align_clause, selects, environment)
     union_lineage = lineage
     purpose = purpose or Purpose.KEY
     new = Concept(
@@ -174,6 +148,48 @@ def union_item_to_concept(
         ),
     )
     return new
+
+
+def _union_output_datatype(
+    align: AlignItem, datatype: DataType | TraitDataType | ValidatedType | None
+) -> CONCRETE_TYPES:
+    raw_datatypes = [c.datatype for c in align.concepts]
+    if any(
+        not is_compatible_datatype(a, b)
+        for i, a in enumerate(raw_datatypes)
+        for b in raw_datatypes[i + 1 :]
+    ):
+        raise InvalidSyntaxException(
+            f"Datatypes do not align for union output {align.alias}, "
+            f"have {set(raw_datatypes)}"
+        )
+    inferred = next(
+        (dt for dt in raw_datatypes if isinstance(dt, TraitDataType)),
+        merge_datatypes(raw_datatypes),
+    )
+    if datatype is not None and not all(
+        is_compatible_datatype(datatype, dt) for dt in raw_datatypes
+    ):
+        raise InvalidSyntaxException(
+            f"Output column '{align.alias}' declared as {datatype} but arms "
+            f"produce incompatible types {set(raw_datatypes)}"
+        )
+    return datatype if datatype is not None else inferred
+
+
+def _union_lineage(
+    align: AlignItem,
+    align_clause: AlignClause,
+    selects: list[SelectStatement],
+    environment: Environment,
+) -> UnionSelectLineage:
+    new_selects = [x.as_lineage(environment) for x in selects]
+    return UnionSelectLineage(
+        selects=new_selects,
+        align=align_clause,
+        namespace=align.namespace,
+        hidden_components={y for x in new_selects for y in x.hidden_components},
+    )
 
 
 def derive_item_to_concept(

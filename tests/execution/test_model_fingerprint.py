@@ -2,12 +2,14 @@ from pathlib import Path
 
 from trilogy import parse
 from trilogy.core.fingerprint import ChangeKind, build_environment_fingerprint
+from trilogy.core.models.datasource.env_prefix import (
+    apply_env_prefix,
+    strip_env_prefix,
+)
 from trilogy.execution.envs import (
     EnvActivation,
     EnvironmentManager,
-    apply_env_prefix,
     apply_env_to_environment,
-    strip_env_prefix,
 )
 from trilogy.execution.model_fingerprint import (
     build_project_fingerprint,

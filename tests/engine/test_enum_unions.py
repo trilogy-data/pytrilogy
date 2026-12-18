@@ -9,7 +9,7 @@ from trilogy.core.processing.node_generators.select_helpers.datasource_injection
     get_union_sources,
 )
 from trilogy.core.processing.statement_scope import authored_datasources
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 PREQL = """
 key category enum<string>['A', 'B'];

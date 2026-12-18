@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from evals.common.scoring import _results_equal
 from trilogy.core.enums import QueryComparison
-from trilogy.core.validation.rows import (
+from trilogy.execution.validation.rows import (
     rows_equal,
     rows_equal_exact,
     rows_equal_ordered,

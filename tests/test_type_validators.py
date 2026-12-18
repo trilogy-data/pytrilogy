@@ -17,8 +17,8 @@ from trilogy.core.models.core import (
     constant_domain_violation,
     is_compatible_datatype,
 )
-from trilogy.core.validation.datasource import inferred_type_check, type_check
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.datasource import inferred_type_check, type_check
+from trilogy.execution.validation.environment import validate_environment
 from trilogy.parsing.render import Renderer
 
 BACKENDS = [ParserBackend.LARK, ParserBackend.PEST]

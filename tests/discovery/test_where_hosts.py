@@ -13,36 +13,46 @@ from tests.discovery.test_oracle_sweep_laws import executor, normalize
 CASES = [
     # the WHERE sat only on `sum(height) by *`, the `?` condition's group
     (
-        "select city, max(height ? (city = 'A' or sum(height) by * is null)) as v0 "
-        "where (min(height) by * = 6 or city in ('B'));",
+        (
+            "select city, max(height ? (city = 'A' or sum(height) by * is null)) as v0 "
+            "where (min(height) by * = 6 or city in ('B'));"
+        ),
         [("B", None)],
     ),
     (
-        "select tree_id, count(tree_id ? (sum(height) by tree_form is not null "
-        "or height between 2 and 5)) as v0 where count_distinct(tag) by species "
-        "< count_distinct(tag) by city, tree_form;",
+        (
+            "select tree_id, count(tree_id ? (sum(height) by tree_form is not null "
+            "or height between 2 and 5)) as v0 where count_distinct(tag) by species "
+            "< count_distinct(tag) by city, tree_form;"
+        ),
         [("a3", 1)],
     ),
     # the hosted `sum(height) by city, tree_form` group fed a second filter
     (
-        "select species, tree_form, sum(height) as v0, count(tree_id ? "
-        "sum(height) by city, tree_form < 0) as v1, min(height ? sum(height) by "
-        "city > count_distinct(tag) by tree_form) as v2 where avg(height) by "
-        "city, species >= 5;",
+        (
+            "select species, tree_form, sum(height) as v0, count(tree_id ? "
+            "sum(height) by city, tree_form < 0) as v1, min(height ? sum(height) by "
+            "city > count_distinct(tag) by tree_form) as v2 where avg(height) by "
+            "city, species >= 5;"
+        ),
         [("Acer", "broadleaf", 7, 0, 7), ("Quercus", "broadleaf", 5, 0, 5)],
     ),
     # a nested aggregate reads its inner group, filtered there
     (
-        "select city, species, max(max(height) by city, species, tree_form) as v0, "
-        "count(tree_id) by tree_form as v1 where ((city in ('B') and tree_form is "
-        "null) or count(tree_id) by species in (5, 3));",
+        (
+            "select city, species, max(max(height) by city, species, tree_form) as v0, "
+            "count(tree_id) by tree_form as v1 where ((city in ('B') and tree_form is "
+            "null) or count(tree_id) by species in (5, 3));"
+        ),
         [("A", "Acer", 3, 3), ("B", "Acer", 7, 3)],
     ),
     # both groups held `max(height) by tree_form`; `=` on it dropped Ulmus
     (
-        "select city, species, tree_form, sum(height ? min(height) by tree_form - "
-        "max(height) by city, species < 1) as v0 where not (min(height) by "
-        "tree_form - max(height) by tree_form = 0);",
+        (
+            "select city, species, tree_form, sum(height ? min(height) by tree_form - "
+            "max(height) by city, species < 1) as v0 where not (min(height) by "
+            "tree_form - max(height) by tree_form = 0);"
+        ),
         [
             ("A", "Acer", "broadleaf", 3),
             ("A", "Quercus", "broadleaf", 5),
@@ -52,26 +62,34 @@ CASES = [
     ),
     # the row stream produces `height`, which no aggregate gate excludes it for
     (
-        "select tree_id, tall as v0 where height > 3 or sum(height) by species - "
-        "count(tree_id) by city = 2;",
+        (
+            "select tree_id, tall as v0 where height > 3 or sum(height) by species - "
+            "count(tree_id) by city = 2;"
+        ),
         [("a3", True), ("b1", True)],
     ),
     (
-        "select tree_id, species, tall as v0 where (height between 2 and 5 and "
-        "sum(height) by species - count(tree_id) by city = 2);",
+        (
+            "select tree_id, species, tall as v0 where (height between 2 and 5 and "
+            "sum(height) by species - count(tree_id) by city = 2);"
+        ),
         [],
     ),
     # `a or b and count(*) > 0` emitted the empty total
     (
-        "select min(height) as v0, count_distinct(tag) by * as v1 where "
-        "(max(height) by * is null or (min(height) by city, tree_form != "
-        "max(height) by city, tree_form and city = 'B')) having count(tree_id) "
-        "by * <= 0 or sum(height) by * <= 0;",
+        (
+            "select min(height) as v0, count_distinct(tag) by * as v1 where "
+            "(max(height) by * is null or (min(height) by city, tree_form != "
+            "max(height) by city, tree_form and city = 'B')) having count(tree_id) "
+            "by * <= 0 or sum(height) by * <= 0;"
+        ),
         [],
     ),
     (
-        "select bool_or(tall) as v0 where max(height) by tree_form < 0 having "
-        "count(tree_id) by * > 6 or count(tree_id) by * != 3;",
+        (
+            "select bool_or(tall) as v0 where max(height) by tree_form < 0 having "
+            "count(tree_id) by * > 6 or count(tree_id) by * != 3;"
+        ),
         [],
     ),
 ]

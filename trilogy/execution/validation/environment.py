@@ -10,9 +10,9 @@ from trilogy.core.exceptions import (
 )
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.author.functions import AggregateWrapper
-from trilogy.core.validation.common import ValidationTest
-from trilogy.core.validation.concept import validate_concept
-from trilogy.core.validation.datasource import validate_datasource
+from trilogy.execution.validation.common import ValidationTest
+from trilogy.execution.validation.concept import validate_concept
+from trilogy.execution.validation.datasource import validate_datasource
 
 _SUMMABLE_AGGREGATES = {FunctionType.SUM, FunctionType.COUNT}
 

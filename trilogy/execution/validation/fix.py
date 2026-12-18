@@ -13,7 +13,7 @@ from trilogy.core.exceptions import DatasourceColumnBindingError
 from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.core import CONCRETE_TYPES
 from trilogy.core.models.datasource.columns import ColumnAssignment
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 from trilogy.parsing.render import Renderer, safe_address
 from trilogy.utility import safe_open
 

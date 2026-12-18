@@ -33,7 +33,7 @@ key code string['[A-Z]+'];          -- full-match regex (re.fullmatch)
 
 ## Enforcement
 
-1. **Datasource validation** (`trilogy.core.validation`): sampled rows are
+1. **Datasource validation** (`trilogy.execution.validation`): sampled rows are
    checked in `type_check` (out-of-domain values raise
    `DatasourceColumnBindingError`), and `validate_declared_domains` runs a
    **full-table SQL-side scan** per domain-declaring column — ranges/enums as

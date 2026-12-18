@@ -329,7 +329,7 @@ def test_without_lateral_each_supplied_value_is_its_own_call(
 
 
 def test_validation_skips_reading_a_source_with_inputs(executor: Executor):
-    from trilogy.core.validation.environment import validate_environment
+    from trilogy.execution.validation.environment import validate_environment
 
     executor.parse_text(
         "datasource more_cities (city, lat: latitude, lon: longitude)"

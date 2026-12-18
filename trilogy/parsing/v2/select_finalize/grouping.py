@@ -409,69 +409,98 @@ def _apply_grouping_to_passthroughs(
     for item in select.selection:
         content = item.content
         if not isinstance(content, ConceptTransform):
-            address = content.address if isinstance(content, ConceptRef) else None
-            if (
-                address is None
-                or address in key_addresses
-                or _has_aggregate_or_window(content, context)
-                or _is_key_or_broadcast_projection(content, context, key_addresses)
-            ):
-                continue
-            if not stamped and _underlying_aggregate_operators(content, context, set()):
-                raise InvalidSyntaxException(
-                    f"`{clause} (…)` cannot re-aggregate the bare measure "
-                    f"reference `{address}`. Alias it with an explicit aggregate "
-                    f"(e.g. `sum({address}) as {str(address).split('.')[-1]}_total`)."
-                )
+            _check_bare_passthrough(content, context, key_addresses, stamped, clause)
             continue
-        source: Any = content.function
-        if (
-            isinstance(source, Function)
-            and source.operator == FunctionType.ALIAS
-            and len(source.arguments) == 1
+        if _wrap_transform_passthrough(
+            select, content, context, key_addresses, stamped, clause
         ):
-            source = source.arguments[0]
-        if isinstance(source, ConceptRef) and source.address in key_addresses:
-            continue
-        if content.output.address in key_addresses:
-            continue
-        if _has_aggregate_or_window(content.function, context):
-            continue
-        if _is_key_or_broadcast_projection(content.function, context, key_addresses):
-            continue
-        operators = _underlying_aggregate_operators(content.function, context, set())
-        if not operators:
-            # a plain dim at finer/other grain: the planner fetches it through
-            # a join-back at the leaf grain (NULL on subtotal rows), which is
-            # its defined semantics — leave it alone
-            continue
-        if not operators.issubset(_REAGGREGABLE_OPERATORS):
-            if stamped:
-                continue
-            raise InvalidSyntaxException(
-                f"`{clause} (…)` cannot re-aggregate passthrough projection "
-                f"`{content.output.address}`: it is not derived exclusively from "
-                f"sum/count measures, so its subtotal rows have no well-defined "
-                f"value. Aggregate it explicitly in the select instead (e.g. "
-                f"`sum(x) as {content.output.name}`)."
-            )
-        # bare: the build factory applies the select's grouping spec
-        aggregate = AggregateWrapper(
-            function=context.function_factory.create_function(
-                [source], FunctionType.SUM
-            ),
-        )
-        content.function = aggregate
-        # swap, don't mutate: the output object (or its lineage tree) may be the
-        # alias's environment-registered definition
-        content.output = dc_replace(content.output, lineage=aggregate)
-        select.local_concepts[content.output.address] = content.output
-        wrapped = True
+            wrapped = True
     if not stamped and not wrapped:
         raise InvalidSyntaxException(
             f"`{clause} (…)` requires at least one aggregate (or re-aggregable "
             f"pre-aggregated measure) in the select to group; found none."
         )
+
+
+def _check_bare_passthrough(
+    content: Any,
+    context: RuleContext,
+    key_addresses: set[str],
+    stamped: bool,
+    clause: str,
+) -> None:
+    """Raise when an un-aliased measure reference cannot carry an unstamped spec."""
+    address = content.address if isinstance(content, ConceptRef) else None
+    if (
+        address is None
+        or address in key_addresses
+        or _has_aggregate_or_window(content, context)
+        or _is_key_or_broadcast_projection(content, context, key_addresses)
+    ):
+        return
+    if not stamped and _underlying_aggregate_operators(content, context, set()):
+        raise InvalidSyntaxException(
+            f"`{clause} (…)` cannot re-aggregate the bare measure "
+            f"reference `{address}`. Alias it with an explicit aggregate "
+            f"(e.g. `sum({address}) as {str(address).split('.')[-1]}_total`)."
+        )
+
+
+def _passthrough_source(content: ConceptTransform) -> Any:
+    source: Any = content.function
+    if (
+        isinstance(source, Function)
+        and source.operator == FunctionType.ALIAS
+        and len(source.arguments) == 1
+    ):
+        source = source.arguments[0]
+    return source
+
+
+def _wrap_transform_passthrough(
+    select: SelectStatement,
+    content: ConceptTransform,
+    context: RuleContext,
+    key_addresses: set[str],
+    stamped: bool,
+    clause: str,
+) -> bool:
+    """Wrap a re-aggregable passthrough in an implicit ``sum``; True if wrapped."""
+    source = _passthrough_source(content)
+    if isinstance(source, ConceptRef) and source.address in key_addresses:
+        return False
+    if content.output.address in key_addresses:
+        return False
+    if _has_aggregate_or_window(content.function, context):
+        return False
+    if _is_key_or_broadcast_projection(content.function, context, key_addresses):
+        return False
+    operators = _underlying_aggregate_operators(content.function, context, set())
+    if not operators:
+        # a plain dim at finer/other grain: the planner fetches it through
+        # a join-back at the leaf grain (NULL on subtotal rows), which is
+        # its defined semantics — leave it alone
+        return False
+    if not operators.issubset(_REAGGREGABLE_OPERATORS):
+        if stamped:
+            return False
+        raise InvalidSyntaxException(
+            f"`{clause} (…)` cannot re-aggregate passthrough projection "
+            f"`{content.output.address}`: it is not derived exclusively from "
+            f"sum/count measures, so its subtotal rows have no well-defined "
+            f"value. Aggregate it explicitly in the select instead (e.g. "
+            f"`sum(x) as {content.output.name}`)."
+        )
+    # bare: the build factory applies the select's grouping spec
+    aggregate = AggregateWrapper(
+        function=context.function_factory.create_function([source], FunctionType.SUM),
+    )
+    content.function = aggregate
+    # swap, don't mutate: the output object (or its lineage tree) may be the
+    # alias's environment-registered definition
+    content.output = dc_replace(content.output, lineage=aggregate)
+    select.local_concepts[content.output.address] = content.output
+    return True
 
 
 def _normalize_grouping_args_to_rollup_keys(

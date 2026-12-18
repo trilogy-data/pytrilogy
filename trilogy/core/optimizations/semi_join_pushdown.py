@@ -186,6 +186,81 @@ def descend_to_aggregate(
     return None
 
 
+def _may_restrict(
+    consumer: CTE,
+    aggregate: CTE,
+    restrictor: CTE | UnionCTE,
+    inverse_map: dict[str, list[CTE | UnionCTE]],
+) -> bool:
+    if aggregate.limit is not None:
+        return False
+    if aggregate.source.source_type in UNSAFE_SOURCE_TYPES:
+        return False
+    # Only this consumer may see the narrowed group set.
+    if not is_sole_consumer(consumer, aggregate, inverse_map):
+        return False
+    # A feeder that reads the aggregate (directly or transitively) would
+    # make the CTE graph cyclic.
+    if reaches(restrictor, aggregate.name):
+        return False
+    # An aggregate that already reads from the feeder is restricted by it
+    # by construction, so the probe is a tautology (and, once the descent
+    # reaches the feeder itself, a CTE probing its own name).
+    if reaches(aggregate, restrictor.name):
+        return False
+    return restricts_rows(restrictor)
+
+
+def _probe_keys(
+    aggregate: CTE, restrictor: CTE | UnionCTE, pairs: list[ConceptPair]
+) -> tuple[list[BuildConcept], list[BuildConcept]]:
+    """The aggregate's keys and the feeder's matching members to probe on;
+    empty when any pair cannot render."""
+    keys: list[BuildConcept] = []
+    members: list[BuildConcept] = []
+    for pair in pairs:
+        # Pair sides are (left=restrictor, right=aggregate) by construction,
+        # but both must be genuinely exposed to render.
+        local = exposed_key(aggregate, pair.right)
+        member = exposed_key(restrictor, pair.left)
+        if local is None or member is None:
+            return [], []
+        # A hidden output is pruned from the feeder's SELECT list, so the
+        # subquery could not name it.
+        if member.address in restrictor.hidden_concepts:
+            return [], []
+        # A nullable feeder key is dropped rather than abandoning the whole
+        # mirror: probing on fewer keys is weaker but still exact.
+        if nullable_in(restrictor, member):
+            continue
+        keys.append(local)
+        members.append(member)
+    return keys, members
+
+
+def _new_semi_join(
+    target: CTE,
+    restrictor: CTE | UnionCTE,
+    keys: list[BuildConcept],
+    members: list[BuildConcept],
+) -> SemiJoinFilter | None:
+    # `target` may sit below `aggregate`; re-resolve the probe against it.
+    probes = [exposed_key(target, key) for key in keys]
+    if any(probe is None for probe in probes):
+        return None
+    semi = SemiJoinFilter(
+        feeder=restrictor.name,
+        keys=[
+            (probe, member)
+            for probe, member in zip(probes, members)
+            if probe is not None
+        ],
+    )
+    if any(existing.identity == semi.identity for existing in target.semi_join_filters):
+        return None
+    return semi
+
+
 class PushSemiJoinIntoAggregate(OptimizationRule):
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
@@ -224,44 +299,9 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
     ) -> bool:
         if not isinstance(aggregate, CTE) or isinstance(aggregate, RecursiveCTE):
             return False
-        if aggregate.limit is not None:
+        if not _may_restrict(consumer, aggregate, restrictor, inverse_map):
             return False
-        if aggregate.source.source_type in UNSAFE_SOURCE_TYPES:
-            return False
-        # Only this consumer may see the narrowed group set.
-        if not is_sole_consumer(consumer, aggregate, inverse_map):
-            return False
-        # A feeder that reads the aggregate (directly or transitively) would
-        # make the CTE graph cyclic.
-        if reaches(restrictor, aggregate.name):
-            return False
-        # An aggregate that already reads from the feeder is restricted by it
-        # by construction, so the probe is a tautology (and, once the descent
-        # reaches the feeder itself, a CTE probing its own name).
-        if reaches(aggregate, restrictor.name):
-            return False
-        if not restricts_rows(restrictor):
-            return False
-
-        keys: list[BuildConcept] = []
-        members: list[BuildConcept] = []
-        for pair in pairs:
-            # Pair sides are (left=restrictor, right=aggregate) by construction,
-            # but both must be genuinely exposed to render.
-            local = exposed_key(aggregate, pair.right)
-            member = exposed_key(restrictor, pair.left)
-            if local is None or member is None:
-                return False
-            # A hidden output is pruned from the feeder's SELECT list, so the
-            # subquery could not name it.
-            if member.address in restrictor.hidden_concepts:
-                return False
-            # A nullable feeder key is dropped rather than abandoning the whole
-            # mirror: probing on fewer keys is weaker but still exact.
-            if nullable_in(restrictor, member):
-                continue
-            keys.append(local)
-            members.append(member)
+        keys, members = _probe_keys(aggregate, restrictor, pairs)
         if not keys:
             return False
 
@@ -276,21 +316,8 @@ class PushSemiJoinIntoAggregate(OptimizationRule):
         # the feeder's hash build can cost more than it saves.
         if restricts_rows(target):
             return False
-        # `target` may sit below `aggregate`; re-resolve the probe against it.
-        probes = [exposed_key(target, key) for key in keys]
-        if any(probe is None for probe in probes):
-            return False
-        semi = SemiJoinFilter(
-            feeder=restrictor.name,
-            keys=[
-                (probe, member)
-                for probe, member in zip(probes, members)
-                if probe is not None
-            ],
-        )
-        if any(
-            existing.identity == semi.identity for existing in target.semi_join_filters
-        ):
+        semi = _new_semi_join(target, restrictor, keys, members)
+        if semi is None:
             return False
         target.semi_join_filters.append(semi)
         self.log(

@@ -14,9 +14,9 @@ from trilogy.core.exceptions import (
     DatasourceModelValidationError,
     ModelValidationError,
 )
-from trilogy.core.validation.datasource import describe_violation_row, row_to_dict
-from trilogy.core.validation.environment import validate_environment
 from trilogy.dialect.results import buffered_rows
+from trilogy.execution.validation.datasource import describe_violation_row, row_to_dict
+from trilogy.execution.validation.environment import validate_environment
 
 
 class NativeDriverConnection:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from os.path import dirname, join
 from re import IGNORECASE
 from typing import TYPE_CHECKING, cast
 
+from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.parsing.v2.errors import (
     create_generic_syntax_error,
     create_syntax_error,
@@ -125,175 +127,149 @@ def _lark_parses(text: str) -> bool:
         return False
 
 
-def _handle_unexpected_token(e: UnexpectedToken, text: str) -> None:
-    from lark import Token
-    from lark.exceptions import UnexpectedToken as _UnexpectedToken
+_Detector = Callable[[str, int], int | None]
 
-    pos = e.pos_in_stream or 0
-    if e.interactive_parser.lexer_thread.state:
-        last_token = e.interactive_parser.lexer_thread.state.last_token
-    else:
-        last_token = None
 
+def _detect_unparenthesized_by(text: str, pos: int) -> int | None:
+    return detect_unparenthesized_by_expr(text, pos, _lark_parses)
+
+
+# Tried in order before the derivation-arrow check. 229 leads: it is the most
+# specific, and the raw error names IMPORT_DOT, the *leading* relative-dot
+# token, which reads as "add dots at the front".
+_SHAPE_DETECTORS: tuple[tuple[int, _Detector], ...] = (
+    (229, detect_import_file_path),
+    (232, detect_unquoted_path_target),
+    (235, detect_grouping_call_shape),
+)
+
+_CLAUSE_DETECTORS: tuple[tuple[int, _Detector], ...] = (
+    (233, detect_select_level_by),
+    (211, _detect_unparenthesized_by),
+    (212, detect_by_on_wrapped_aggregate),
+    (213, detect_by_on_non_aggregate),
+    (223, detect_star_argument),
+    (227, detect_named_function_missing_at),
+    (224, detect_select_distinct),
+    (228, detect_paren_select_after_from),
+    (102, detect_subselect),
+    (103, detect_group_by),
+    (104, detect_definition_after_clause),
+    (220, detect_clause_after_join),
+    (231, detect_join_after_trailing_where),
+)
+
+_JOIN_KEY_DETECTORS: tuple[tuple[int, _Detector], ...] = (
+    (225, detect_join_missing_key),
+    (221, detect_align_missing_and),
+)
+
+
+def _first_detected(
+    detectors: tuple[tuple[int, _Detector], ...], text: str, pos: int
+) -> InvalidSyntaxException | None:
+    for code, detect in detectors:
+        found = detect(text, pos)
+        if found is not None:
+            return create_syntax_error(code, found, text)
+    return None
+
+
+def _diagnose_leading_from(
+    e: UnexpectedToken, text: str, pos: int
+) -> InvalidSyntaxException | None:
     parsed_tokens = [x.value for x in e.token_history if x] if e.token_history else []
     if parsed_tokens == ["FROM"]:
-        raise create_syntax_error(101, pos, text)
+        return create_syntax_error(101, pos, text)
+    return None
 
-    # 229: an import written as a file path (`import raw/store_sales as ss;`).
-    # First among the shared detectors — it is the most specific, and the raw
-    # error names IMPORT_DOT, the *leading* relative-dot token, which reads as
-    # "add dots at the front".
-    import_path_pos = detect_import_file_path(text, pos)
-    if import_path_pos is not None:
-        raise create_syntax_error(229, import_path_pos, text)
 
-    # 232: a `call`/`copy into` path target missing its backticks.
-    target_pos = detect_unquoted_path_target(text, pos)
-    if target_pos is not None:
-        raise create_syntax_error(232, target_pos, text)
+def _diagnose_derivation_arrow(
+    e: UnexpectedToken, text: str, pos: int
+) -> InvalidSyntaxException | None:
+    # `__ANON_0` is Lark's auto-name for the inline "<-" literal, only expected
+    # in a derivation context (auto/property/metric/rowset NAME) that stopped
+    # before the arrow + expression.
+    if "__ANON_0" not in e.expected:
+        return None
+    as_pos = detect_derivation_as_connector(text, pos)
+    if as_pos is not None:
+        return create_syntax_error(105, as_pos, text)
+    return create_syntax_error(203, pos, text)
 
-    # 235: a grouping call whose select lacks its own parentheses, or with a
-    # clause written after it.
-    call_pos = detect_grouping_call_shape(text, pos)
-    if call_pos is not None:
-        raise create_syntax_error(235, call_pos, text)
 
-    # `__ANON_0` is Lark's auto-name for the inline "<-" literal — only used by
-    # derivation/binding rules. If it appears in `expected`, the user is in a
-    # derivation context (auto/property/metric/rowset NAME) but stopped before
-    # the arrow + expression.
-    if "__ANON_0" in e.expected:
-        # 105: the derivation used the SQL `as` connector in place of `<-`
-        # (e.g. `rowset base as select ...`) — a more targeted hint than 203.
-        as_pos = detect_derivation_as_connector(text, pos)
-        if as_pos is not None:
-            raise create_syntax_error(105, as_pos, text)
-        raise create_syntax_error(203, pos, text)
-
-    # 233: a select-level `by` after the select list (`... as total by *`).
-    select_by_pos = detect_select_level_by(text, pos)
-    if select_by_pos is not None:
-        raise create_syntax_error(233, select_by_pos, text)
-
-    by_pos = detect_unparenthesized_by_expr(text, pos, _lark_parses)
-    if by_pos is not None:
-        raise create_syntax_error(211, by_pos, text)
-
-    # 212: `by <grain>` attached to an expression that WRAPS an aggregate
-    # (e.g. `coalesce(sum(x), 0) by store.id`) — grain must sit next to the agg.
-    wrapped_by_pos = detect_by_on_wrapped_aggregate(text, pos)
-    if wrapped_by_pos is not None:
-        raise create_syntax_error(212, wrapped_by_pos, text)
-
-    # 213: `by <grain>` attached to an expression with NO aggregate at all
-    # (e.g. `item.current_price by item.id`) — wrap it in `group(...)`.
-    non_agg_by_pos = detect_by_on_non_aggregate(text, pos)
-    if non_agg_by_pos is not None:
-        raise create_syntax_error(213, non_agg_by_pos, text)
-
-    # 223: `*` passed as a function argument (the SQL `count(*)` idiom).
-    star_pos = detect_star_argument(text, pos)
-    if star_pos is not None:
-        raise create_syntax_error(223, star_pos, text)
-
-    # 227: a user-defined (`def`) function called without its `@` prefix
-    # (`identity(x)` where an earlier `def identity(...)` exists).
-    named_fn_pos = detect_named_function_missing_at(text, pos)
-    if named_fn_pos is not None:
-        raise create_syntax_error(227, named_fn_pos, text)
-
-    # 224: SQL-style `SELECT DISTINCT` (Trilogy is implicitly distinct by grain).
-    distinct_pos = detect_select_distinct(text, pos)
-    if distinct_pos is not None:
-        raise create_syntax_error(224, distinct_pos, text)
-
-    paren_pos = detect_paren_select_after_from(text, pos)
-    if paren_pos is not None:
-        raise create_syntax_error(228, paren_pos, text)
-
-    sub_pos = detect_subselect(text, pos)
-    if sub_pos is not None:
-        raise create_syntax_error(102, sub_pos, text)
-
-    gb_pos = detect_group_by(text, pos)
-    if gb_pos is not None:
-        raise create_syntax_error(103, gb_pos, text)
-
-    def_pos = detect_definition_after_clause(text, pos)
-    if def_pos is not None:
-        raise create_syntax_error(104, def_pos, text)
-
-    join_pos = detect_clause_after_join(text, pos)
-    if join_pos is not None:
-        raise create_syntax_error(220, join_pos, text)
-
-    # 231: a query-scoped join written after a trailing (post-select) `where`.
-    trailing_pos = detect_join_after_trailing_where(text, pos)
-    if trailing_pos is not None:
-        raise create_syntax_error(231, trailing_pos, text)
-
-    # 226: a WELL-FORMED query-scoped join in the wrong place (standalone, or
-    # before the `where`). Confirm the key is fine by probing the clause alone;
-    # a malformed key falls through to 225.
+def _diagnose_misplaced_join(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 226: a well-formed join in the wrong place; a malformed key falls to 225.
     misplaced = misplaced_join_candidate(text, pos)
     if misplaced is not None and _lark_parses(
         f"select 1 as trilogy_join_probe {misplaced[1]};"
     ):
-        raise create_syntax_error(226, misplaced[0], text)
+        return create_syntax_error(226, misplaced[0], text)
+    return None
 
-    # 230: two join groups separated by a comma instead of `and`. The comma
-    # cannot continue the clause, so the failure lands on it.
-    join_comma_pos = detect_join_comma_group(text, pos)
-    if join_comma_pos is not None:
-        raise create_syntax_error(230, join_comma_pos, text)
 
-    # 202 (hoisted above 225): a statement whose only defect is the missing
-    # terminator. `detect_join_missing_key`'s sole false-positive guard is a
-    # `select` BETWEEN the join and the failure, which can never fire for a
-    # join written AFTER the select list, so without this an unterminated
-    # post-select join is misreported as a malformed key. Gated on `$END` and
-    # confirmed by feeding the terminator, so it cannot mask a mid-stream
-    # failure.
-    if last_token and e.token.type == "$END":
-        try:
-            e.interactive_parser.feed_token(Token("_TERMINATOR", ";"))
-            state = e.interactive_parser.lexer_thread.state
-            if state and state.last_token:
-                new_pos = state.last_token.end_pos or pos
-            else:
-                new_pos = pos
-            raise create_syntax_error(202, new_pos, text)
-        except _UnexpectedToken:
-            pass
+def _last_token_end(e: UnexpectedToken, pos: int) -> int:
+    state = e.interactive_parser.lexer_thread.state
+    if state and state.last_token:
+        return state.last_token.end_pos or pos
+    return pos
 
-    # 225: a query-scoped join with a missing/malformed key expression.
-    join_key_pos = detect_join_missing_key(text, pos)
-    if join_key_pos is not None:
-        raise create_syntax_error(225, join_key_pos, text)
 
-    align_pos = detect_align_missing_and(text, pos)
-    if align_pos is not None:
-        raise create_syntax_error(221, align_pos, text)
+def _diagnose_missing_terminator(
+    e: UnexpectedToken, text: str, pos: int
+) -> InvalidSyntaxException | None:
+    # 202, hoisted above 225: `detect_join_missing_key` cannot rule out an
+    # unterminated post-select join. Gated on `$END` and confirmed by feeding
+    # the terminator, so it cannot mask a mid-stream failure.
+    from lark import Token
+    from lark.exceptions import UnexpectedToken as _UnexpectedToken
 
-    # 222: a named `union(...) -> (...)` definition not terminated with `;`
-    # before the consuming statement. Confirm by terminating the PREFIX only
-    # (`text[:sig_pos] + ";"`), not the whole file — a second, downstream error
-    # would defeat a whole-file reparse and suppress this diagnostic. (See the
-    # pest_backend.py:222 note.)
+    state = e.interactive_parser.lexer_thread.state
+    if not (state and state.last_token) or e.token.type != "$END":
+        return None
+    try:
+        e.interactive_parser.feed_token(Token("_TERMINATOR", ";"))
+    except _UnexpectedToken:
+        return None
+    return create_syntax_error(202, _last_token_end(e, pos), text)
+
+
+def _diagnose_signature_semicolon(text: str, pos: int) -> InvalidSyntaxException | None:
+    # 222: confirm by terminating the PREFIX only; a second, downstream error
+    # would defeat a whole-file reparse. (See the pest_backend 222 note.)
     sig_pos = detect_missing_signature_semicolon(text, pos)
     if sig_pos is not None and _lark_parses(text[:sig_pos] + ";"):
-        raise create_syntax_error(222, sig_pos, text)
+        return create_syntax_error(222, sig_pos, text)
+    return None
+
+
+def _diagnose_missing_alias(
+    e: UnexpectedToken, text: str, pos: int
+) -> InvalidSyntaxException | None:
+    from lark import Token
+    from lark.exceptions import UnexpectedToken as _UnexpectedToken
 
     try:
         e.interactive_parser.feed_token(Token("AS", "AS"))
-        state = e.interactive_parser.lexer_thread.state
-        if state and state.last_token:
-            new_pos = state.last_token.end_pos or pos
-        else:
-            new_pos = pos
+        new_pos = _last_token_end(e, pos)
         e.interactive_parser.feed_token(Token("IDENTIFIER", e.token.value))
-        raise create_syntax_error(201, new_pos, text)
     except _UnexpectedToken:
-        pass
+        return None
+    return create_syntax_error(201, new_pos, text)
 
-    raise create_generic_syntax_error(str(e), pos, text)
+
+def _handle_unexpected_token(e: UnexpectedToken, text: str) -> None:
+    pos = e.pos_in_stream or 0
+    raise (
+        _diagnose_leading_from(e, text, pos)
+        or _first_detected(_SHAPE_DETECTORS, text, pos)
+        or _diagnose_derivation_arrow(e, text, pos)
+        or _first_detected(_CLAUSE_DETECTORS, text, pos)
+        or _diagnose_misplaced_join(text, pos)
+        or _first_detected(((230, detect_join_comma_group),), text, pos)
+        or _diagnose_missing_terminator(e, text, pos)
+        or _first_detected(_JOIN_KEY_DETECTORS, text, pos)
+        or _diagnose_signature_semicolon(text, pos)
+        or _diagnose_missing_alias(e, text, pos)
+        or create_generic_syntax_error(str(e), pos, text)
+    )

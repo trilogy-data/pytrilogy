@@ -65,13 +65,17 @@ CASES = [
     ),
     # first 302783 (summary), reduced: a total LEFT-joined off the gate's row
     (
-        "select count(sum(height) by species) as v1 where count(tree_id) by * > 3"
-        " and city = 'C';",
+        (
+            "select count(sum(height) by species) as v1 where count(tree_id) by * > 3"
+            " and city = 'C';"
+        ),
         [],
     ),
     (
-        "select max(height) by * as v0, count(sum(height) by species) as v1 where"
-        " (height > 2 and count(tree_id) by * > 3) and (city = 'B' and city = 'A');",
+        (
+            "select max(height) by * as v0, count(sum(height) by species) as v1 where"
+            " (height > 2 and count(tree_id) by * > 3) and (city = 'B' and city = 'A');"
+        ),
         [],
     ),
 ]

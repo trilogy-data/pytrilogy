@@ -1,7 +1,7 @@
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.validation.fix import validate_and_rewrite
+from trilogy.execution.validation.fix import validate_and_rewrite
 
 
 def test_validate():

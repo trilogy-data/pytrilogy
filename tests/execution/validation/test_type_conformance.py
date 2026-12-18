@@ -11,7 +11,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.core.enums import ValidationScope
 from trilogy.core.models.core import DataType
-from trilogy.core.validation.environment import validate_environment
+from trilogy.execution.validation.environment import validate_environment
 
 LITERALS = [
     "true",
