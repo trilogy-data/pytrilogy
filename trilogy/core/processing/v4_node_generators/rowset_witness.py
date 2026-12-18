@@ -8,7 +8,7 @@ outer plan reads. It is a fact of the rowset, cached on the history.
 """
 
 from trilogy.core.graph_models import ScopeDatasources
-from trilogy.core.models.author import SelectLineage
+from trilogy.core.models.author.lineage import SelectLineage
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment

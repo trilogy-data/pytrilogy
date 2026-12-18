@@ -10,18 +10,15 @@ from trilogy.core.enums import (
     JoinType,
     Purpose,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, Grain, UndefinedConcept
+from trilogy.core.models.author.conditions import (
     Comparison,
-    Concept,
     Conditional,
-    Function,
-    Grain,
     Parenthetical,
-    RowsetItem,
-    UndefinedConcept,
     filtered_concept,
 )
+from trilogy.core.models.author.functions import AggregateWrapper, Function
+from trilogy.core.models.author.lineage import RowsetItem
 from trilogy.core.models.build.concept import BuildGrain
 from trilogy.core.models.core import (
     DataType,

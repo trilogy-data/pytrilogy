@@ -1,6 +1,6 @@
 from trilogy.core.enums import Purpose
 from trilogy.core.environment_helpers import enrich_environment
-from trilogy.core.models.author import Concept, Grain, Metadata
+from trilogy.core.models.author.concept import Concept, Grain, Metadata
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
 

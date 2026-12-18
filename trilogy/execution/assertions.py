@@ -46,7 +46,7 @@ from trilogy.core.exceptions import (
     DisconnectedConceptsException,
     UnresolvableQueryException,
 )
-from trilogy.core.models.author import ConceptRef, Grain
+from trilogy.core.models.author.concept import ConceptRef, Grain
 from trilogy.core.models.datasource import Address, Datasource, DatasourceAssertion
 from trilogy.core.models.environment import Environment
 from trilogy.execution.state.exceptions import (

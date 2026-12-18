@@ -11,8 +11,8 @@ from trilogy.core.enums import (
     Modifier,
 )
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.models.author import (
-    ConceptRef,
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Conditional,
     WhereClause,
     combine_staged_wheres,

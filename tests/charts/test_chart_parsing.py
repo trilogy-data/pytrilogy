@@ -1,7 +1,7 @@
 import pytest
 
 from trilogy.core.enums import ChartPlaceKind, ChartType
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import ChartStatement
 from trilogy.parser import parse

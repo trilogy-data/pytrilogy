@@ -10,7 +10,7 @@ import pytest
 from trilogy import Dialects
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import FunctionType
-from trilogy.core.models.author import Function
+from trilogy.core.models.author.functions import Function
 from trilogy.parsing.render import Renderer
 from trilogy.parsing.v2.model import HydrationError
 

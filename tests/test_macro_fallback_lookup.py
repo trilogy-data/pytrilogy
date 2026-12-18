@@ -22,13 +22,9 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.enums import ComparisonOperator, FunctionType
 from trilogy.core.having_normalization.aggregates import _child_exprs
-from trilogy.core.models.author import (
-    BareCondition,
-    CaseWhen,
-    ConceptRef,
-    Function,
-    FunctionCallWrapper,
-)
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import BareCondition
+from trilogy.core.models.author.functions import CaseWhen, Function, FunctionCallWrapper
 
 TREES = "tid,species,x\n1,a,1.0\n2,a,2.0\n3,b,3.0\n4,c,4.0\n5,d,5.0\n"
 SPECIES = "species,genus,form\na,Ga,broadleaf\nb,Gb,conifer\nd,Gd,broadleaf\n"

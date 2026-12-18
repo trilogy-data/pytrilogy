@@ -19,7 +19,7 @@ from trilogy.core.enums import (
     Modifier,
     Purpose,
 )
-from trilogy.core.models.author import Metadata
+from trilogy.core.models.author.concept import Metadata
 from trilogy.core.models.core import CONCRETE_TYPES, Addressable, DataTyped
 
 if TYPE_CHECKING:

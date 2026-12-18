@@ -21,7 +21,7 @@ import click
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Modifier
-from trilogy.core.models.author import Concept
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.environment import Environment, Import
 from trilogy.parser import parse_text
 from trilogy.scripts import explore_seen

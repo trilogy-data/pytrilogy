@@ -1,6 +1,7 @@
 from trilogy import Executor, parse
 from trilogy.core.enums import Derivation, FunctionType
-from trilogy.core.models.author import Function, Grain
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.environment import Environment
 
 

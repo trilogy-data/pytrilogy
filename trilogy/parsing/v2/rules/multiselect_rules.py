@@ -2,18 +2,16 @@ from __future__ import annotations
 
 from trilogy.core.enums import Modifier
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import Comparison, HavingClause
+from trilogy.core.models.author.functions import Function, WindowItem
+from trilogy.core.models.author.lineage import (
     AlignClause,
     AlignItem,
-    Comparison,
-    ConceptRef,
     DeriveClause,
     DeriveItem,
-    Function,
-    HavingClause,
     MultiSelectLineage,
     OrderBy,
-    WindowItem,
 )
 from trilogy.core.statements.author import MultiSelectStatement, SelectStatement
 from trilogy.parsing.common import (

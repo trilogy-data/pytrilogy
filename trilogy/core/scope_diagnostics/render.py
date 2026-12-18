@@ -7,23 +7,22 @@ from datetime import date, datetime
 
 from trilogy.constants import VIRTUAL_CONCEPT_PREFIX, MagicConstants
 from trilogy.core.enums import FunctionType, JoinType
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    Concept,
-    ConceptRef,
     Conditional,
+    Parenthetical,
+    WhereClause,
+)
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     FilterItem,
     Function,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
-    RowsetItem,
-    SubqueryItem,
-    SubselectItem,
-    WhereClause,
 )
+from trilogy.core.models.author.lineage import RowsetItem, SubqueryItem, SubselectItem
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import (
     BuildBetween,

@@ -10,7 +10,11 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import Derivation, JoinType, Modifier, Purpose
-from trilogy.core.models.author import RollupSelectLineage, RowsetItem, SelectLineage
+from trilogy.core.models.author.lineage import (
+    RollupSelectLineage,
+    RowsetItem,
+    SelectLineage,
+)
 from trilogy.core.query_processor import _collect_rowset_scoped_joins
 from trilogy.parsing.render import Renderer
 

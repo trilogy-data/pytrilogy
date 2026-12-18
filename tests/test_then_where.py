@@ -16,7 +16,7 @@ from trilogy import parse
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.enums import BooleanOperator
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
+from trilogy.core.models.author.conditions import (
     Conditional,
     WhereClause,
     combine_staged_wheres,

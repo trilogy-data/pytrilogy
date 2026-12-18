@@ -1,6 +1,7 @@
 from trilogy.core.constants import ALL_ROWS_CONCEPT, INTERNAL_NAMESPACE
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
-from trilogy.core.models.author import Concept, Function, Grain
+from trilogy.core.models.author.concept import Concept, Grain
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import DataType
 
 DEFAULT_CONCEPTS = {

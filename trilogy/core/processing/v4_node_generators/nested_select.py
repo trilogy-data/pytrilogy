@@ -14,7 +14,7 @@ from trilogy.constants import logger
 from trilogy.core.domain_edges import EdgeScope
 from trilogy.core.enums import JoinType
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.author import MultiSelectLineage, SelectLineage
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment

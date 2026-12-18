@@ -7,16 +7,18 @@ from collections.abc import Mapping
 from typing import Any
 
 from trilogy.core.having_normalization.aggregates import _aggregate_full_signature
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    ConceptRef,
     Conditional,
+    Parenthetical,
+)
+from trilogy.core.models.author.functions import (
     Function,
     NavigationWindowItem,
     NumberingWindowItem,
     OrderItem,
-    Parenthetical,
 )
 
 

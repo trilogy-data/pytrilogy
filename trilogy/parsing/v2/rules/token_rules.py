@@ -14,7 +14,9 @@ from trilogy.core.enums import (
     Purpose,
     WindowType,
 )
-from trilogy.core.models.author import Comment, Concept, Function
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import Comment
 from trilogy.parsing.exceptions import ParseError
 from trilogy.parsing.v2.rules_context import RuleContext, TokenHydrator
 from trilogy.parsing.v2.syntax import SyntaxToken, SyntaxTokenKind

@@ -11,7 +11,8 @@ from trilogy.constants import Rendering
 from trilogy.core.enums import Derivation, FunctionType, Granularity, JoinType, Purpose
 from trilogy.core.env_processor import generate_graph
 from trilogy.core.exceptions import FunctionArgumentException, InvalidSyntaxException
-from trilogy.core.models.author import Concept, Function, FunctionCallWrapper, Grain
+from trilogy.core.models.author.concept import Concept, Grain
+from trilogy.core.models.author.functions import Function, FunctionCallWrapper
 from trilogy.core.models.core import DataType
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import ShowStatement

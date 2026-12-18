@@ -3,7 +3,7 @@ from datetime import datetime
 from trilogy import Dialects
 from trilogy.core.constants import ALL_ROWS_CONCEPT, INTERNAL_NAMESPACE
 from trilogy.core.enums import Granularity, Purpose
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author.concept import Grain
 
 SETUP = """
 key order_id int;

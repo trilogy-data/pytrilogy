@@ -5,13 +5,13 @@ from typing import Any
 from trilogy.constants import NULL_VALUE, MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType
 from trilogy.core.functions import LITERAL_CONSTANT_TYPES
-from trilogy.core.models.author import (
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    Function,
     Parenthetical,
     SubselectComparison,
 )
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
     ListWrapper,
     MapWrapper,
@@ -268,7 +268,7 @@ def comparison(
         right = hydrate(children[2])
     if membership:
         from trilogy.core.exceptions import InvalidSyntaxException
-        from trilogy.core.models.author import SubqueryItem
+        from trilogy.core.models.author.lineage import SubqueryItem
         from trilogy.parsing.common import (
             resolve_subquery_membership,
             rewrite_composite_membership,

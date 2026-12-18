@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import Function
+from trilogy.core.models.author.functions import Function
 
 
 def test_datasource_func_namespace():

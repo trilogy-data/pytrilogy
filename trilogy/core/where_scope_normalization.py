@@ -33,22 +33,22 @@ from trilogy.core.enums import (
     Granularity,
 )
 from trilogy.core.having_normalization.aggregates import _child_exprs
-from trilogy.core.models.author import (
-    AggregateWrapper,
-    Comparison,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptArgs,
     ConceptRef,
-    Conditional,
+    UndefinedConcept,
+    UndefinedConceptFull,
+)
+from trilogy.core.models.author.conditions import Comparison, Conditional, Parenthetical
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     FilterItem,
     Function,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
-    SelectLineage,
-    UndefinedConcept,
-    UndefinedConceptFull,
 )
+from trilogy.core.models.author.lineage import SelectLineage
 from trilogy.core.models.environment import Environment
 
 # Suffix for WHERE-scope (population-gate) virtual concept names. Shared with

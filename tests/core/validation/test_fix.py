@@ -11,7 +11,7 @@ from trilogy.authoring import (
     PropertiesDeclarationStatement,
 )
 from trilogy.core.enums import Purpose
-from trilogy.core.models.author import Concept, Grain
+from trilogy.core.models.author.concept import Concept, Grain
 from trilogy.core.models.datasource import Address, ColumnAssignment
 from trilogy.core.validation import fix as fix_module
 from trilogy.core.validation.fix import (

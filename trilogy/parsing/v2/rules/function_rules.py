@@ -24,37 +24,38 @@ from trilogy.core.enums import (
     Ordering,
     WindowType,
 )
-from trilogy.core.models.author import (
-    AggregateGrouping,
-    AggregateWrapper,
-    ArgBinding,
-    CaseElse,
-    CaseSimpleWhen,
-    CaseWhen,
-    Comparison,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptArgs,
     ConceptRef,
+    ReferenceReplaceable,
+    UndefinedConcept,
+    UndefinedConceptFull,
+)
+from trilogy.core.models.author.conditions import Comparison, WhereClause
+from trilogy.core.models.author.expressions import ArgBinding
+from trilogy.core.models.author.functions import (
+    AggregateGrouping,
+    AggregateWrapper,
+    CaseElse,
+    CaseSimpleWhen,
+    CaseWhen,
     FilterItem,
     Function,
     FunctionCallWrapper,
     NavigationWindowItem,
     NumberingWindowItem,
-    ReferenceReplaceable,
-    SubselectItem,
-    TraitDataType,
-    UndefinedConcept,
-    UndefinedConceptFull,
-    WhereClause,
     WindowItem,
     WindowItemOrder,
     WindowItemOver,
 )
+from trilogy.core.models.author.lineage import SubselectItem
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
     MapType,
     NumericType,
+    TraitDataType,
     arg_to_datatype,
 )
 from trilogy.parsing.common import arbitrary_to_concept, like_or_equality
@@ -189,7 +190,7 @@ AGGREGATE_TO_WINDOW_MAP: dict[FunctionType, WindowType] = {
 
 def _expr_to_boolean(root: Any, context: RuleContext) -> Any:
     if not isinstance(root, Comparison):
-        from trilogy.core.models.author import Between, Conditional
+        from trilogy.core.models.author.conditions import Between, Conditional
 
         if isinstance(root, (Conditional, Between)):
             return root
@@ -769,7 +770,7 @@ def subselect(
     context: RuleContext,
     hydrate: HydrateFunction,
 ) -> SubselectItem:
-    from trilogy.core.models.author import OrderItem
+    from trilogy.core.models.author.functions import OrderItem
 
     args = hydrated_children(node, hydrate)
     content = args[0]

@@ -71,22 +71,23 @@ from trilogy.core.having_normalization.substitution import (
     _substitute_condition_tree,
     _substitute_having_aggregates,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Function,
     Grain,
-    NavigationWindowItem,
-    NumberingWindowItem,
-    OrderBy,
-    OrderItem,
-    Parenthetical,
-    RowsetItem,
     UndefinedConcept,
     UndefinedConceptFull,
-    set_select_grain,
 )
+from trilogy.core.models.author.conditions import Parenthetical
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
+    Function,
+    NavigationWindowItem,
+    NumberingWindowItem,
+    OrderItem,
+)
+from trilogy.core.models.author.lineage import OrderBy, RowsetItem
+from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.environment import UndefinedConceptException
 from trilogy.core.statements.author import (
     ConceptTransform,

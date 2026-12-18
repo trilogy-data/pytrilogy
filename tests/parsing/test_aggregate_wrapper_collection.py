@@ -22,6 +22,7 @@ import typing
 
 import pytest
 
+from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
     AggregateGroupingMode,
     BooleanOperator,
@@ -35,25 +36,26 @@ from trilogy.core.having_normalization.aggregates import (
     _collect_aggregate_wrappers,
     _collect_standard_grouping_wrappers,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import (
     Between,
+    Comparison,
+    Conditional,
+    Parenthetical,
+    WhereClause,
+)
+from trilogy.core.models.author.expressions import Expr
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     CaseElse,
     CaseWhen,
-    Comparison,
-    ConceptRef,
-    Conditional,
-    Expr,
     FilterItem,
     Function,
     FunctionCallWrapper,
-    MagicConstants,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
-    SubselectItem,
-    WhereClause,
 )
+from trilogy.core.models.author.lineage import SubselectItem
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper, TupleWrapper
 
 _DT = DataType.FLOAT

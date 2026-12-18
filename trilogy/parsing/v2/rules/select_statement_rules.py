@@ -10,19 +10,17 @@ from trilogy.core.enums import (
     JoinType,
     Modifier,
 )
-from trilogy.core.models.author import (
-    AggregateGrouping,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Conditional,
-    Expr,
-    HavingClause,
     Metadata,
-    OrderBy,
     UndefinedConcept,
     UndefinedConceptFull,
-    WhereClause,
 )
+from trilogy.core.models.author.conditions import Conditional, HavingClause, WhereClause
+from trilogy.core.models.author.expressions import Expr
+from trilogy.core.models.author.functions import AggregateGrouping
+from trilogy.core.models.author.lineage import OrderBy
 from trilogy.core.statements.author import (
     ConceptTransform,
     FromClause,

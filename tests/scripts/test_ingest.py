@@ -8,7 +8,7 @@ from trilogy import Dialects
 from trilogy.authoring import Comment, Datasource, DataType
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import Modifier, Purpose
-from trilogy.core.models.author import Concept
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.core import EnumType, TraitDataType
 from trilogy.core.models.datasource import Address, ColumnAssignment
 from trilogy.dialect.base import BaseDialect

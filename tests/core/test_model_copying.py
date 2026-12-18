@@ -2,7 +2,7 @@ import copy
 from dataclasses import dataclass
 
 from trilogy import Environment
-from trilogy.core.models.author import Concept
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.copying import (
     _copies_itself,
     _copy_value,

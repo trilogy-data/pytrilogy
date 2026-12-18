@@ -8,14 +8,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from trilogy.core.enums import Derivation, FunctionType, Purpose
-from trilogy.core.models.author import (
-    Concept,
-    ConceptRef,
-    Function,
-    Grain,
-    RowsetItem,
-    SelectLineage,
-)
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain
+from trilogy.core.models.author.functions import Function
+from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
 from trilogy.core.models.environment import Environment
 
 

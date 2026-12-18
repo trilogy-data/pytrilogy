@@ -22,45 +22,46 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
-    AggregateWrapper,
-    AlignClause,
-    AlignItem,
-    ArgBinding,
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain
+from trilogy.core.models.author.conditions import (
     Between,
+    Comparison,
+    Conditional,
+    HavingClause,
+    Parenthetical,
+    SubselectComparison,
+    WhereClause,
+)
+from trilogy.core.models.author.expressions import ArgBinding, FuncArgs
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     CaseElse,
     CaseSimpleWhen,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
-    DeriveClause,
-    DeriveItem,
     FilterItem,
-    FuncArgs,
     Function,
     FunctionCallWrapper,
-    Grain,
-    HavingClause,
-    MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
-    OrderBy,
     OrderItem,
-    Parenthetical,
+    WindowItem,
+)
+from trilogy.core.models.author.lineage import (
+    AlignClause,
+    AlignItem,
+    DeriveClause,
+    DeriveItem,
+    MultiSelectLineage,
+    OrderBy,
     RollupSelectLineage,
     RowsetItem,
     RowsetLineage,
     SelectLineage,
     SubqueryItem,
-    SubselectComparison,
     SubselectItem,
     UnionSelectLineage,
-    WhereClause,
-    WindowItem,
-    select_grain_and_keys,
 )
+from trilogy.core.models.author.select_grain import select_grain_and_keys
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import (
     BuildBetween,
@@ -301,9 +302,7 @@ class Factory(FactoryEnvironment):
 
         derivation = calculate_derivation(build_lineage, base.purpose)
 
-        granularity = calculate_granularity(
-            derivation, final_grain, build_lineage
-        )
+        granularity = calculate_granularity(derivation, final_grain, build_lineage)
 
         if (
             base.granularity == Granularity.SINGLE_ROW

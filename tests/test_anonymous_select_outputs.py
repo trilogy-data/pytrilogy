@@ -10,7 +10,7 @@ import pytest
 
 from trilogy import Dialects, Executor
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.statements.author import ConceptTransform
 from trilogy.parsing.v2.model import HydrationError
 

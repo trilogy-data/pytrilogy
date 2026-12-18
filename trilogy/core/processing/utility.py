@@ -14,7 +14,7 @@ from trilogy.core.enums import (
     JoinType,
     Purpose,
 )
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource

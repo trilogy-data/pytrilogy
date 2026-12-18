@@ -17,7 +17,7 @@ from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.author import MultiSelectLineage, SelectLineage
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs, BuildGrain
 from trilogy.core.models.build.conditions import (
     BuildBetween,

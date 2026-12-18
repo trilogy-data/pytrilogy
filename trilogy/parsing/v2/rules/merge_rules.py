@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from trilogy.core.enums import ComparisonOperator, JoinType, Modifier
-from trilogy.core.models.author import Concept, UndefinedConcept
+from trilogy.core.models.author.concept import Concept, UndefinedConcept
 from trilogy.core.statements.author import MergeStatementV2
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

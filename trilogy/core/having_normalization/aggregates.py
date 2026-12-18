@@ -12,25 +12,26 @@ from trilogy.core.enums import (
     FunctionClass,
     FunctionType,
 )
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import (
     Between,
+    Comparison,
+    Conditional,
+    Parenthetical,
+    SubselectComparison,
+)
+from trilogy.core.models.author.expressions import ReferenceReplacements
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     CaseElse,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
     FilterItem,
     Function,
     FunctionCallWrapper,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
-    ReferenceReplacements,
-    SubselectComparison,
-    SubselectItem,
 )
+from trilogy.core.models.author.lineage import SubselectItem
 from trilogy.core.models.core import ListWrapper, MapWrapper, TupleWrapper
 
 _GROUPING_FNS = (FunctionType.GROUPING, FunctionType.GROUPING_ID)
@@ -213,7 +214,7 @@ def _aggregate_node_has_nested_aggregate(node: Any) -> bool:
 def _child_exprs(node: Any) -> Iterator[Any]:
     """Direct child expressions of a composite ``Expr`` node — the value-bearing
     sub-expressions an aggregate could be nested in. Covers every non-leaf member
-    of the ``Expr`` union (author.py); leaves (``ConceptRef``, scalars) yield
+    of the ``Expr`` union (author/expressions.py); leaves (``ConceptRef``, scalars) yield
     nothing. Filter/window/subselect carry their value in ``content``/``arguments``
     only — their ``where``/``order_by`` are conditions, not part of the projected
     value, so they are intentionally not descended here.

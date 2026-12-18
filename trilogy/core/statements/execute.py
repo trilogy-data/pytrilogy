@@ -10,7 +10,8 @@ from trilogy.core.enums import (
     ScaleType,
     ValidationScope,
 )
-from trilogy.core.models.author import ConceptRef, HavingClause, WhereClause
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.conditions import HavingClause, WhereClause
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildOrderBy

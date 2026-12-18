@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Purpose
-from trilogy.core.models.author import UnionSelectLineage
+from trilogy.core.models.author.lineage import UnionSelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.environment import (
     BuildEnvironment,

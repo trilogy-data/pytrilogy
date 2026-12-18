@@ -6,7 +6,7 @@ from pytest import raises
 
 from trilogy import Dialects
 from trilogy.core.enums import AddressType, FunctionType, Purpose
-from trilogy.core.models.author import Function
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import DataType
 from trilogy.core.models.datasource import Address
 from trilogy.core.models.environment import Environment

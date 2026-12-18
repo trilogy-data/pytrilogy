@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from trilogy.core.enums import Ordering
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import (
     Metadata,
-    OrderBy,
-    OrderItem,
     UndefinedConcept,
     UndefinedConceptFull,
 )
+from trilogy.core.models.author.functions import OrderItem
+from trilogy.core.models.author.lineage import OrderBy
 from trilogy.core.statements.author import Limit
 from trilogy.parsing.v2.rules_context import (
     HydrateFunction,

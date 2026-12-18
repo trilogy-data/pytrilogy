@@ -1,7 +1,8 @@
 import time
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import Grain, select_grain_and_keys
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.select_grain import select_grain_and_keys
 
 DEPTH = 40
 

@@ -28,16 +28,16 @@ from dataclasses import dataclass
 from trilogy.constants import VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
 from trilogy.core.enums import BooleanOperator, Derivation, FunctionClass, FunctionType
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptArgs, ConceptRef
+from trilogy.core.models.author.conditions import Conditional
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Concept,
-    ConceptArgs,
-    ConceptRef,
-    Conditional,
     Function,
-    MultiSelectLineage,
     NavigationWindowItem,
     NumberingWindowItem,
+)
+from trilogy.core.models.author.lineage import (
+    MultiSelectLineage,
     RowsetItem,
     SelectLineage,
     SubqueryItem,

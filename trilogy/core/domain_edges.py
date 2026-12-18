@@ -179,13 +179,9 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
     — design doc open question 2).
     """
     from trilogy.core.enums import FunctionType
-    from trilogy.core.models.author import (
-        ConceptRef,
-        FilterItem,
-        Function,
-        RowsetItem,
-        SelectLineage,
-    )
+    from trilogy.core.models.author.concept import ConceptRef
+    from trilogy.core.models.author.functions import FilterItem, Function
+    from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
 
     lineage = concept.lineage
     if (

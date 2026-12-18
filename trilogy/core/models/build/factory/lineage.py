@@ -7,7 +7,8 @@ from typing import Any
 from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.grain_pin import statement_graph
-from trilogy.core.models.author import Grain, MultiSelectLineage, SelectLineage
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.factory.expressions import FactoryExpressions

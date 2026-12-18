@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from trilogy.core.models.author import Comment
+from trilogy.core.models.author.lineage import Comment
 from trilogy.parsing.helpers import comment_body
 from trilogy.parsing.v2.statement_plans import (
     CallStatementPlan,

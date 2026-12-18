@@ -3,7 +3,7 @@ from os.path import dirname, join
 
 import pytest
 
-from trilogy.core.models.author import Concept
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.environment import (
     Environment,
 )

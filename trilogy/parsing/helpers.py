@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from trilogy.core.models.author import Comment
+from trilogy.core.models.author.lineage import Comment
 
 
 class Meta(Protocol):

@@ -1,7 +1,7 @@
 import pytest
 
 from trilogy.core.enums import ChartPlaceKind, ChartType
-from trilogy.core.models.author import ConceptRef
+from trilogy.core.models.author.concept import ConceptRef
 from trilogy.core.models.core import DataType
 from trilogy.core.statements.author import ChartPlacement
 from trilogy.core.statements.execute import (

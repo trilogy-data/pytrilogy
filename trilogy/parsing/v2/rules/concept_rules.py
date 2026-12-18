@@ -18,24 +18,22 @@ from trilogy.core.enums import (
     ShowCategory,
 )
 from trilogy.core.exceptions import MissingParameterException
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, ConceptRef, Grain, Metadata
+from trilogy.core.models.author.conditions import (
     Between,
     Comparison,
-    Concept,
-    ConceptRef,
     Conditional,
+    Parenthetical,
+)
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     FilterItem,
     Function,
     FunctionCallWrapper,
-    Grain,
-    Metadata,
     NumberingWindowItem,
-    Parenthetical,
-    SubqueryItem,
-    SubselectItem,
     WindowItem,
 )
+from trilogy.core.models.author.lineage import SubqueryItem, SubselectItem
 from trilogy.core.models.core import (
     ArrayType,
     DataType,

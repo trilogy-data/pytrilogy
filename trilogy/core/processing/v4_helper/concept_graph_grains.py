@@ -12,7 +12,7 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.author import SelectLineage
+from trilogy.core.models.author.lineage import SelectLineage
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildConceptArgs,

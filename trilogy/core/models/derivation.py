@@ -11,20 +11,20 @@ from trilogy.core.enums import (
     Granularity,
     Purpose,
 )
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.conditions import Between, Comparison, Conditional
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Between,
-    Comparison,
-    Conditional,
     FilterItem,
     Function,
     FunctionCallWrapper,
-    Grain,
+    WindowItem,
+)
+from trilogy.core.models.author.lineage import (
     MultiSelectLineage,
     RowsetItem,
     SubselectItem,
     UnionSelectLineage,
-    WindowItem,
 )
 from trilogy.core.models.build.concept import BuildGrain
 from trilogy.core.models.build.conditions import (

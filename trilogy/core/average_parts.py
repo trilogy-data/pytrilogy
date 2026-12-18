@@ -11,13 +11,12 @@ from dataclasses import replace
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import AggregateGroupingMode, ComparisonOperator, FunctionType
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.conditions import Comparison
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
     CaseElse,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
     Function,
 )
 from trilogy.core.models.environment import Environment

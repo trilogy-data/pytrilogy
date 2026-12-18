@@ -18,7 +18,8 @@ from trilogy.core.enums import (
     JoinType,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import Concept, Function
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.environment import Environment
 

@@ -51,28 +51,31 @@ from trilogy.core.having_normalization.promotion import (
     _promotion_grows_grain,
 )
 from trilogy.core.having_normalization.substitution import _substitute_having_aggregates
-from trilogy.core.models.author import (
-    Between,
-    Comparison,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
+    Grain,
+    UndefinedConcept,
+    UndefinedConceptFull,
+)
+from trilogy.core.models.author.conditions import (
+    Between,
+    Comparison,
     Conditional,
+    HavingClause,
+    Parenthetical,
+    SubselectComparison,
+    WhereClause,
+)
+from trilogy.core.models.author.functions import (
     FilterItem,
     Function,
     FunctionCallWrapper,
-    Grain,
-    HavingClause,
     NavigationWindowItem,
     NumberingWindowItem,
-    Parenthetical,
-    RowsetItem,
-    SelectLineage,
-    SubselectComparison,
-    UndefinedConcept,
-    UndefinedConceptFull,
-    WhereClause,
-    set_select_grain,
 )
+from trilogy.core.models.author.lineage import RowsetItem, SelectLineage
+from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import _row_grain_arguments
 

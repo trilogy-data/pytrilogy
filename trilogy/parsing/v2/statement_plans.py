@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.models.author import Comment, CustomFunctionFactory
+from trilogy.core.models.author.custom import CustomFunctionFactory
+from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.datasource import Datasource, DatasourceTemplate
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import (

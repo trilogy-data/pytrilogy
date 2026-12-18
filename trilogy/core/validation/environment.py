@@ -7,7 +7,8 @@ from trilogy.core.enums import FunctionClass, FunctionType, Purpose, ValidationS
 from trilogy.core.exceptions import (
     ModelValidationError,
 )
-from trilogy.core.models.author import AggregateWrapper, Concept
+from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.functions import AggregateWrapper
 from trilogy.core.validation.common import ValidationTest
 from trilogy.core.validation.concept import validate_concept
 from trilogy.core.validation.datasource import validate_datasource

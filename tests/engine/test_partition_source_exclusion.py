@@ -310,7 +310,7 @@ def test_row_gate_on_partitioned_target_plans_inside_partition_scope(spelling):
 
 
 def _stages(executor, claim: str, gate: str | None) -> list[str]:
-    from trilogy.core.models.author import WhereClause, prepend_where_stage
+    from trilogy.core.models.author.conditions import WhereClause, prepend_where_stage
     from trilogy.core.query_persist import _partition_scoped_stages
 
     env = executor.environment

@@ -7,7 +7,7 @@ from typing import Any
 
 from trilogy.core.enums import FunctionType, WindowType
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import get_basic_type
+from trilogy.core.models.author.functions import get_basic_type
 from trilogy.core.models.core import CONCRETE_TYPES, ArrayType, DataType, base_type
 from trilogy.dialect.common import render_window_substring
 

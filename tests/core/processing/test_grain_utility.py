@@ -432,7 +432,7 @@ def test_grain_satisfied_by_pregrain_rowset_aggregate_handle_covers_its_grain():
     rows keyed `rs.k` needs no regroup even with `rs.k` unprojected."""
     from typing import cast
 
-    from trilogy.core.models.author import SelectLineage
+    from trilogy.core.models.author.lineage import SelectLineage
     from trilogy.core.models.build.lineage import BuildRowsetItem, BuildRowsetLineage
     from trilogy.core.processing.grain_utility import grain_satisfied_by_pregrain
 

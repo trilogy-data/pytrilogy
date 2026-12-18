@@ -1,6 +1,7 @@
 from trilogy import Executor
 from trilogy.core.enums import FunctionType, Modifier, Purpose
-from trilogy.core.models.author import Concept, Function, Grain
+from trilogy.core.models.author.concept import Concept, Grain
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
     DataType,
 )

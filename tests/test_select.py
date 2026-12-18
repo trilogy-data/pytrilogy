@@ -1,6 +1,7 @@
 # from trilogy.compiler import compile
 from trilogy import Dialects
-from trilogy.core.models.author import AggregateWrapper, Function, Grain
+from trilogy.core.models.author.concept import Grain
+from trilogy.core.models.author.functions import AggregateWrapper, Function
 from trilogy.core.models.environment import Environment
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement

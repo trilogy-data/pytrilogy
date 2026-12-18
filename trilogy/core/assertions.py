@@ -25,10 +25,9 @@ from dataclasses import replace as dc_replace
 from typing import Any
 
 from trilogy.core.enums import FunctionClass, FunctionType
-from trilogy.core.models.author import (
+from trilogy.core.models.author.concept import Concept, ConceptRef
+from trilogy.core.models.author.functions import (
     AggregateWrapper,
-    Concept,
-    ConceptRef,
     Function,
     FunctionCallWrapper,
 )

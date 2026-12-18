@@ -24,7 +24,7 @@ from tests.windows.test_window_order_aggregate_laws import (
     total,
 )
 from trilogy import Dialects, Environment
-from trilogy.core.models.author import window_orders_by_bare_aggregate
+from trilogy.core.models.author.select_grain import window_orders_by_bare_aggregate
 
 SEEDS = range(4)
 FUNCTIONS = ("rank", "dense_rank")

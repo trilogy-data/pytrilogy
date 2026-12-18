@@ -11,12 +11,9 @@ from typing import TYPE_CHECKING
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.enums import AggregateGroupingMode, Purpose, SetOperator
 from trilogy.core.exceptions import UnionOutputResolutionError
-from trilogy.core.models.author import (
-    Metadata,
-    MultiSelectLineage,
-    SelectLineage,
-    WhereClause,
-)
+from trilogy.core.models.author.concept import Metadata
+from trilogy.core.models.author.conditions import WhereClause
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.build.concept import (
     BuildConceptArgs,
     BuildGrain,

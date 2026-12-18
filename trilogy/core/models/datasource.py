@@ -19,25 +19,26 @@ from trilogy.core.enums import (
     Modifier,
 )
 from trilogy.core.exceptions import MissingSourceArgumentException
-from trilogy.core.models.author import (
-    Between,
-    Comparison,
+from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
-    Conditional,
-    Function,
-    FunctionCallWrapper,
     Grain,
     HasUUID,
-    HavingClause,
     LooseConceptList,
     Namespaced,
-    OrderBy,
+    get_concept_arguments,
+)
+from trilogy.core.models.author.conditions import (
+    Between,
+    Comparison,
+    Conditional,
+    HavingClause,
     Parenthetical,
     SubselectComparison,
     WhereClause,
-    get_concept_arguments,
 )
+from trilogy.core.models.author.functions import Function, FunctionCallWrapper
+from trilogy.core.models.author.lineage import OrderBy
 
 LOGGER_PREFIX = "[MODELS_DATASOURCE]"
 
@@ -509,7 +510,7 @@ class DatasourceTemplate:
         return f"{self.namespace}.{self.name}"
 
     def with_namespace(self, namespace: str) -> "DatasourceTemplate":
-        from trilogy.core.models.author import address_with_namespace
+        from trilogy.core.models.author.concept import address_with_namespace
 
         new_namespace = (
             namespace + "." + self.namespace
@@ -883,7 +884,7 @@ class Datasource(HasUUID, Namespaced):
         return self.identifier.__hash__()
 
     def with_namespace(self, namespace: str):
-        from trilogy.core.models.author import address_with_namespace
+        from trilogy.core.models.author.concept import address_with_namespace
 
         new_namespace = (
             namespace + "." + self.namespace

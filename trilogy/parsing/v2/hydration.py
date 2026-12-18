@@ -8,7 +8,7 @@ from typing import Any
 
 from trilogy.constants import DEFAULT_NAMESPACE, Parsing
 from trilogy.core.functions import FunctionFactory
-from trilogy.core.models.author import Comment
+from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.environment import Environment, Import
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,

@@ -20,30 +20,29 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.models.author import (
-    AggregateWrapper,
+from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConcept
+from trilogy.core.models.author.conditions import (
     BareCondition,
     Between,
+    Comparison,
+    Conditional,
+    Parenthetical,
+    WhereClause,
+)
+from trilogy.core.models.author.custom import CustomType
+from trilogy.core.models.author.functions import (
+    AggregateWrapper,
     CaseElse,
     CaseSimpleWhen,
     CaseWhen,
-    Comparison,
-    Concept,
-    ConceptRef,
-    Conditional,
-    CustomType,
     FilterItem,
     Function,
     FunctionCallWrapper,
     NavigationWindowItem,
     NumberingWindowItem,
     OrderItem,
-    Parenthetical,
-    RowsetItem,
-    SubselectItem,
-    UndefinedConcept,
-    WhereClause,
 )
+from trilogy.core.models.author.lineage import RowsetItem, SubselectItem
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildBetween, BuildComparison
 from trilogy.core.models.build.functions import BuildFunction
@@ -2001,7 +2000,7 @@ def try_create_auto_derived(
 
     If the suffix matches a single-arg function valid for the parent's
     datatype, returns the derived Concept. Otherwise returns None."""
-    from trilogy.core.models.author import Grain
+    from trilogy.core.models.author.concept import Grain
 
     try:
         ftype = FunctionType(suffix)

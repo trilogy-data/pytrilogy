@@ -9,15 +9,9 @@ from sqlalchemy import create_engine
 from trilogy import Dialects, Executor
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier, Purpose
 from trilogy.core.functions import arg_to_datatype, function_args_to_output_purpose
-from trilogy.core.models.author import (
-    CaseElse,
-    CaseWhen,
-    Comparison,
-    Concept,
-    Function,
-    Grain,
-    Metadata,
-)
+from trilogy.core.models.author.concept import Concept, Grain, Metadata
+from trilogy.core.models.author.conditions import Comparison
+from trilogy.core.models.author.functions import CaseElse, CaseWhen, Function
 from trilogy.core.models.core import (
     DataType,
 )
