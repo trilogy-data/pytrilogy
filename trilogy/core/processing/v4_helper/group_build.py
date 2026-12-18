@@ -752,12 +752,20 @@ def _read_as_set(
 
 def _recomputed_twins(attrs: dict[str, GroupAttrs]) -> frozenset[str]:
     """Values a condition-phase group holds over every row that a select-phase
-    aggregate recomputes over the kept rows (`final_cover._same_rows`)."""
+    aggregate recomputes over the kept rows (`final_cover._same_rows`); one a
+    gate reads is the gate's own input, not a twin."""
+    gated = {
+        c.address
+        for o in attrs.values()
+        for atom in o.condition_atoms
+        for c in atom.row_arguments
+    }
     held = {
         m
         for o in attrs.values()
         if o.depth_label == DepthLabel.D1
         for m in o.output_concepts
+        if m not in gated
     }
     return frozenset(
         m
