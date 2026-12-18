@@ -157,6 +157,22 @@ def concept_is_relevant(
 def _concept_is_relevant(
     concept: BuildConcept,
     other_addresses: set[str],
+    memo: dict[int, bool] | None = None,
+) -> bool:
+    """`_relevant_uncached`, each concept judged once per `memo`: the
+    components of one grain share most of their lineage."""
+    if memo is None:
+        return _relevant_uncached(concept, other_addresses, {})
+    known = memo.get(id(concept))
+    if known is None:
+        known = memo[id(concept)] = _relevant_uncached(concept, other_addresses, memo)
+    return known
+
+
+def _relevant_uncached(
+    concept: BuildConcept,
+    other_addresses: set[str],
+    memo: dict[int, bool],
 ) -> bool:
     # A grouping-set identity under ROLLUP/CUBE/GROUPING SETS is part of the
     # pass's row identity: NULL-padding makes the visible dims non-unique, and
@@ -198,7 +214,7 @@ def _concept_is_relevant(
             and aggregate.by
             and all(
                 c.address in other_addresses
-                or not _concept_is_relevant(c, other_addresses)
+                or not _concept_is_relevant(c, other_addresses, memo)
                 for c in aggregate.by
             )
         ):
@@ -207,13 +223,13 @@ def _concept_is_relevant(
         return True
     if concept.derivation in (Derivation.BASIC,):
         return any(
-            _concept_is_relevant(c, other_addresses) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
         )
     if concept.derivation == Derivation.WINDOW:
         if all(c in other_addresses for c in concept.grain.components):
             return False
         return any(
-            _concept_is_relevant(c, other_addresses) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
         )
     return concept.granularity != Granularity.SINGLE_ROW
 
@@ -262,10 +278,11 @@ def concepts_to_build_grain_concepts(
         c for c in pconcepts if c.address not in padded
     )
     final: set[str] = set()
+    relevance: dict[int, bool] = {}
     for sub in sorted(
         pconcepts, key=lambda c: (len(c.equivalent_addresses), c.address)
     ):
-        if not _concept_is_relevant(sub, determinants):
+        if not _concept_is_relevant(sub, determinants, relevance):
             continue
         if final & sub.equivalent_addresses:
             continue
@@ -609,6 +626,17 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
             and self.grain == other.grain  # type: ignore
             # and self.keys == other.keys
         )
+
+    @cached_property
+    def reads_window(self) -> bool:
+        """A window anywhere in this concept's lineage. Read by
+        `gather_windows`, which asks it of each concept it reaches, so the
+        answer for a whole lineage costs one walk of it."""
+        if self.lineage is None:
+            return False
+        from trilogy.core.processing.condition_utility import gather_windows
+
+        return bool(gather_windows(self.lineage))
 
     @cached_property
     def canonical_address_grain(self) -> str:

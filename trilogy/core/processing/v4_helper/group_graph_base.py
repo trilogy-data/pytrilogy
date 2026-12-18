@@ -34,6 +34,7 @@ from .edges import (
     lineage_edges,
     lineage_predecessors,
 )
+from .functional_dependency import AttrClosures
 from .models import (
     ConceptAttrs,
     GroupAttrs,
@@ -284,6 +285,10 @@ class Demand:
     # Read off the concept graph, the select and the environment, which no
     # step after the concept graph is built changes: each is stated once,
     # whichever step reads it first.
+    @cached_property
+    def attr_closures(self) -> AttrClosures:
+        return AttrClosures(self.concept_attrs)
+
     @cached_property
     def output_addresses(self) -> frozenset[str]:
         return frozenset(c.address for c in self.mandatory_list)

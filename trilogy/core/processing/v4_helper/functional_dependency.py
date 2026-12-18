@@ -64,3 +64,37 @@ def concept_attr_fd_determines(
         determinants,
         include_empty_grain=include_empty_grain,
     )
+
+
+class AttrClosures:
+    """FD closures over one statement's concept attributes, each computed
+    once. For the passes that run after the concept graph is built, which
+    read the attributes and no longer change them."""
+
+    def __init__(self, concept_attrs: dict[str, ConceptAttrs]):
+        self.concept_attrs = concept_attrs
+        self._closures: dict[tuple[frozenset[str], bool], frozenset[str]] = {}
+        self._addresses: frozenset[str] | None = None
+
+    def closure(
+        self, determinants: frozenset[str], *, include_empty_grain: bool = True
+    ) -> frozenset[str]:
+        key = (determinants, include_empty_grain)
+        known = self._closures.get(key)
+        if known is None:
+            known = self._closures[key] = concept_attr_fd_closure(
+                self.concept_attrs,
+                determinants,
+                include_empty_grain=include_empty_grain,
+            )
+        return known
+
+    def determines(self, determinants: frozenset[str], address: str) -> bool:
+        """`concept_attr_fd_determines`, off the stored closure."""
+        if address in determinants:
+            return True
+        if self._addresses is None:
+            self._addresses = frozenset(
+                attrs.address for attrs in self.concept_attrs.values()
+            )
+        return address in self._addresses and address in self.closure(determinants)
