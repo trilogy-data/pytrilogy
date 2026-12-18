@@ -705,11 +705,13 @@ FOR_EACH_KEY = "for_each"
 #: The stdlib module whose types say "this column is a job setting".
 CLOUD_TYPES_MODULE = "std.cloud"
 
-#: Settings a `for_each` row may set for its own job: the types
-#: `trilogy/std/cloud.preql` declares. A column of the script's select typed
-#: as one (``int::memory_mb`` after ``import std.cloud;``) sets it for its
-#: row's job, whatever the column is called. Every other column is a
-#: parameter. `tests/cli/test_cloud.py` pins this list to the module.
+#: Settings a `for_each` row may set for its own job. `trilogy/std/cloud.preql`
+#: declares a type for each, named ``job_{setting}`` so that importing the
+#: module does not take a name as common as ``memory_mb``. A column of the
+#: script's select typed as one (``int::job_memory_mb`` after
+#: ``import std.cloud;``) sets it for its row's job, whatever the column is
+#: called. Every other column is a parameter. `tests/cli/test_cloud.py` pins
+#: this list to the module.
 FOR_EACH_SETTINGS = (
     "schedule",
     "timeout_seconds",
@@ -725,6 +727,8 @@ _FOR_EACH_INT_SETTINGS = (
     "priority",
     "deadline_seconds",
 )
+
+CLOUD_TYPE_PREFIX = "job_"
 
 #: Entry fields a `for_each` row is substituted into, as ``{column}``.
 FOR_EACH_TEMPLATED = ("key", "name", "entrypoint")
@@ -3960,8 +3964,13 @@ def _bound_settings(
     for column, ref in zip(columns, statement.output_columns):
         traits = getattr(environment.concepts[ref.address].datatype, "traits", None)
         for trait in traits or ():
-            namespace, _, leaf = str(trait).rpartition(".")
-            if (namespace or "local") not in aliases or leaf not in FOR_EACH_SETTINGS:
+            namespace, _, name = str(trait).rpartition(".")
+            leaf = name.removeprefix(CLOUD_TYPE_PREFIX)
+            if (
+                (namespace or "local") not in aliases
+                or leaf == name
+                or leaf not in FOR_EACH_SETTINGS
+            ):
                 continue
             if bound.get(column, leaf) != leaf:
                 raise CloudError(

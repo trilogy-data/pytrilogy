@@ -2,10 +2,10 @@
 # `for_each` select typed as one of these sets that setting for its row's
 # job; every other column is a parameter of the job.
 
-type schedule string; # cron for the job, six fields
-type timeout_seconds int;
-type memory_mb int;
-type cpus float;
-type vm_class string; # shared | exclusive
-type priority int; # 0 realtime .. 4 background
-type deadline_seconds int;
+type job_schedule string; # cron for the job, six fields
+type job_timeout_seconds int;
+type job_memory_mb int;
+type job_cpus float;
+type job_vm_class enum<string>['shared', 'exclusive'];
+type job_priority enum<int>[0, 1, 2, 3, 4]; # realtime, high, normal, low, background
+type job_deadline_seconds int;

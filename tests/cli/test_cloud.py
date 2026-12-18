@@ -5863,7 +5863,7 @@ import std.cloud;
 key x int;
 key y int;
 property <x, y>.inputs string;
-property <x, y>.memory int::memory_mb;
+property <x, y>.memory int::job_memory_mb;
 
 datasource tiles (x: x, y: y, inputs: ?inputs, memory_mb: ?memory)
 grain (x, y)
@@ -6026,7 +6026,7 @@ select x, y, inputs, memory order by x asc, y asc;
     def test_a_column_named_for_a_setting_is_a_parameter(self, tmp_path):
         """The name binds nothing: only a `std.cloud` type does, and only
         through the import."""
-        script = "type memory_mb int;\n" + self.ROWS.replace(
+        script = "type job_memory_mb int;\n" + self.ROWS.replace(
             "import std.cloud;", ""
         ).replace(
             "select x, y, inputs, memory order",
@@ -6042,10 +6042,10 @@ select x, y, inputs, memory order by x asc, y asc;
     def test_an_aliased_import_and_a_derived_column_bind(self, tmp_path):
         script = (
             self.ROWS.replace("import std.cloud;", "import std.cloud as job;")
-            .replace("int::memory_mb", "int::job.memory_mb")
+            .replace("int::job_memory_mb", "int::job.job_memory_mb")
             .replace(
                 "select x, y, inputs, memory order",
-                "select x, y, memory, (x * 10)::int::job.timeout_seconds as budget order",
+                "select x, y, memory, (x * 10)::int::job.job_timeout_seconds as budget order",
             )
         )
         self._project(
@@ -6061,7 +6061,7 @@ select x, y, inputs, memory order by x asc, y asc;
     def test_two_columns_for_one_setting_are_refused(self, tmp_path):
         script = self.ROWS.replace(
             "select x, y, inputs, memory order",
-            "select x, y, memory, (x)::int::memory_mb as other order",
+            "select x, y, memory, (x)::int::job_memory_mb as other order",
         )
         self._project(
             tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,512\n", script=script
@@ -6074,7 +6074,20 @@ select x, y, inputs, memory order by x asc, y asc;
 
         env = Environment()
         env.parse("import std.cloud;")
-        assert set(env.data_types) == set(cloud_mod.FOR_EACH_SETTINGS)
+        assert set(env.data_types) == {
+            f"job_{setting}" for setting in cloud_mod.FOR_EACH_SETTINGS
+        }
+
+    def test_an_enum_typed_column_binds(self, tmp_path):
+        script = self.ROWS.replace(
+            "select x, y, inputs, memory order",
+            "select x, y, 'shared'::string::job_vm_class as cls, 3::int::job_priority as pri order",
+        )
+        self._project(
+            tmp_path, self.FACTORY, "x,y,inputs,memory_mb\n6,2,,\n", script=script
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert (project.settings.vm_class, project.settings.priority) == ("shared", 3)
 
     def test_braces_outside_for_each_are_literal(self, tmp_path):
         toml = self.FACTORY.replace('for_each = "tile_jobs.preql"\n', "")
