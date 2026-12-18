@@ -27,9 +27,9 @@ from trilogy.parsing.v2.rules_context import (
     fail,
     hydrated_children,
 )
-from trilogy.parsing.v2.select_finalize import (
+from trilogy.parsing.v2.select_finalize.finalize import finalize_select_statement
+from trilogy.parsing.v2.select_finalize.undefined import (
     collect_clause_undefined,
-    finalize_select_statement,
     raise_collected_undefined,
 )
 from trilogy.parsing.v2.syntax import SyntaxNode, SyntaxNodeKind

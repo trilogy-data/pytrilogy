@@ -48,7 +48,7 @@ from trilogy.parsing.v2.rules_context import (
     fail,
     hydrated_children,
 )
-from trilogy.parsing.v2.select_finalize import finalize_select_statement
+from trilogy.parsing.v2.select_finalize.finalize import finalize_select_statement
 from trilogy.parsing.v2.syntax import SyntaxNode, SyntaxNodeKind
 
 

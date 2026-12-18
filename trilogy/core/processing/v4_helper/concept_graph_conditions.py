@@ -136,7 +136,7 @@ def _staged_condition_labels(
     atoms, and its single population needs no split.
 
     The map is keyed by ADDRESS, so it relies on one computation never gating
-    two stages; `_validate_staged_where` (parsing/v2/select_finalize.py) owns
+    two stages; `_validate_staged_where` (parsing/v2/select_finalize/clauses.py) owns
     that invariant. Without it the later stage's label would silently answer
     for the earlier stage's gate too."""
     if not staged_conditions or len(staged_conditions) < 2:

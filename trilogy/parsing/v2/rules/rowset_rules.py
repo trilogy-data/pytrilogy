@@ -34,7 +34,7 @@ from trilogy.parsing.v2.rules_context import (
     core_meta,
     fail,
 )
-from trilogy.parsing.v2.select_finalize import (
+from trilogy.parsing.v2.select_finalize.finalize import (
     finalize_select_statement,
     finalize_select_tree,
 )

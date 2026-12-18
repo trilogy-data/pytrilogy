@@ -2,7 +2,7 @@
 
 A HAVING clause may reference values that are not projected outputs. The
 resolution rules (mirrored by parse-time validation in
-``trilogy/parsing/v2/select_finalize.py``, which reports the genuinely
+``trilogy/parsing/v2/select_finalize/clauses.py``, which reports the genuinely
 invalid cases with line positions):
 
 * an aggregate whose value is one-per-grain-row (bare, or ``by`` a grain
