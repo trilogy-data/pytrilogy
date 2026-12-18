@@ -441,6 +441,9 @@ FOUND_SEEDS = [
     # open until 0.3.591: an elected column a sibling claimed, a total beside
     # a set
     409042, 534766,
+    # open until 0.3.592: a filter read past its host through a set, a
+    # condition-phase twin; 240133 broke on the first fix
+    472860, 508385, 240133,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4b):
 # what the planner raises or DuckDB rejects, or None for wrong rows. The last

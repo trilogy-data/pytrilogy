@@ -230,7 +230,8 @@ def _materialize_group_graph(
     _lift_concept_edges(
         group_graph, group_edges, concept_edges, concept_attrs, primary_group, partition
     )
-    _drop_implied_ordering_edges(group_graph, group_edges)
+    for gu in _drop_implied_ordering_edges(group_graph, group_edges):
+        attrs[gu].feeds_set_past_lineage = True
     return group_graph, attrs, group_edges
 
 
@@ -288,7 +289,9 @@ def _lift_concept_edges(
             add_edge(group_graph, group_edges, gu, gv, kind)
 
 
-def _drop_implied_ordering_edges(group_graph: nx.DiGraph, group_edges: EdgeMap) -> None:
+def _drop_implied_ordering_edges(
+    group_graph: nx.DiGraph, group_edges: EdgeMap
+) -> set[str]:
     """An EXISTENCE edge only orders the subselect source before its consumer.
     When the source group is itself a LINEAGE-descendant of the consumer
     group, that ordering is already implied by lineage and the extra edge is
@@ -302,11 +305,17 @@ def _drop_implied_ordering_edges(group_graph: nx.DiGraph, group_edges: EdgeMap) 
     declines to split the condition's roots out), everything at or above
     the condition group is already above it, so the edge adds no ordering,
     only a cycle. The atom lands at the merge instead, which for a
-    row-level scalar selects exactly the same conjunction."""
+    row-level scalar selects exactly the same conjunction.
+
+    Returns the sources of the EXISTENCE edges dropped: still sets."""
     lineage_sub = lineage_subgraph(group_graph, group_edges)
+    set_sources: set[str] = set()
     for gu, gv in edges_of_kind(group_edges, EdgeKind.EXISTENCE, EdgeKind.CONSTRAINT):
         if nx.has_path(lineage_sub, gv, gu):
+            if edge_kind(group_edges, gu, gv) == EdgeKind.EXISTENCE:
+                set_sources.add(gu)
             remove_edge(group_graph, group_edges, gu, gv)
+    return set_sources
 
 
 def _add_final_node(

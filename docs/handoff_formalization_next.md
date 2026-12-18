@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.591.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.592.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -684,15 +684,9 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   `by city, species` aggregate feeds the set and the `by tree_form` roll-up,
   so it is no set-only input (0.3.536 excludes those from the cover). FINAL
   joins it on `species` and does not group, so Acer shows once per city.
-- **A set over nullable content keeps the filter's padding NULLs.** The set
-  of `x ? c` is the values of the rows `c` passes, a NULL included where a
-  passing row's `x` is NULL; matched by identity (`_null_free_set`). The set
-  is rendered as the CASE stream, so where `x` is not null-free the rows `c`
-  rejects add NULL members: `select tree_id where city = 'A' and max(height)
-  by species in (max(height) by species ? species = 'Acer')` keeps the
-  Ulmus `a4` (the set is `{7}`; on main too). Build such a set off the rows
-  `c` keeps. The generators write only `col in (col ? c)`, so no family
-  reaches it.
+- The generators write only `col in (col ? c)`: a set over a value its
+  membership's left side also is (`max(height) by species in (max(height) by
+  species ? c)`, fixed in 0.3.592) reaches no family; add one.
 
 - **Decide: a condition its keys do not decide.** For a filtered property
   beside its key or its content the reading is pinned
@@ -857,8 +851,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   the rest, each failing on main too):
   - 613847 (raise, keyless join), 593893 (invalid, both models), 587999
     (invalid, summary).
-  - Still wrong from older ranges: 472860, 508385; 549799 raises
-    (summary). 466642 answers on main since 0.3.590; 0.3.591 fixes 534766.
+  - 549799 raises (summary). 0.3.592 fixes 472860 and 508385.
 - **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
   wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
   raise and the invalid one, each failing on main too):
@@ -870,31 +863,14 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.552** (seeds 500,000-540,000 on main at 0e10a6a: 19
   wrong, 4 raises of 80,000; the round leaves 8 and 4, each failing on main
   too):
-  - 508385 (a HAVING on a filtered aggregate under an OR gate, limited).
-    513155 (a window numbering rows a set gate drops) is fixed in 0.3.589.
   - Raises: 502563, 529058 (summary), 530670 (keyless joins).
   - Efficiency: a host a window regroups no longer excuses a filter
     (`regrouped_host_pins_no_row`), so the gate is restated at FINAL where an
     INNER pairing on a gated side already pins the filter's rows (506177,
     518748, 534567: one join each).
-  - 472860 (below) is the same family with the gate's keys finer than the
-    filter's grain, so FINAL cannot restate it: the filter must be built off
-    the gated rows.
 - **Left after 0.3.551** (seeds 460,000-500,000 on main at cac0876: 11
   wrong, 3 raises, 7 invalid of 80,000; the round leaves 4, 3, 7, each
   failing on main too):
-  - 472860: a window over an aggregate under a total gate reads ungated
-    rows (the "window over an aggregate is not gated" lead below). Reduced:
-    `select city, tree_form, city ? not (city in (city ? count_distinct(tag)
-    by city, tree_form = count_distinct(tag) by *)) as v0, min(min(height) by
-    city, tree_form, v0) over (partition by tree_form, v0) as v1 where
-    count_distinct(tag) by * <= count(tree_id) by city, species` keeps
-    every city; without the window it is right. Smaller (0.3.591): `select
-    city, tree_form, city ? city in (city ? count_distinct(tag) by city,
-    tree_form = 2) as v0, min(min(height) by city, tree_form, v0) over
-    (partition by tree_form, v0) as v1` under the same WHERE shows four rows
-    for `('A', 'broadleaf', 'A', 3)`; with the set's aggregate `by city`
-    alone it is right.
   - 468556: `Missing source reference to tag` for a set under `tag in
     <set> or avg(height) by species > 3` beside a derived key
     (`coalesce(tree_form, 'none') as form0`); with `tree_form` in its place

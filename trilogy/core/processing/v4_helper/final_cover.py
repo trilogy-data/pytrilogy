@@ -20,7 +20,12 @@ from trilogy.core.processing.functional_dependency import (
     build_fd_determines_all,
 )
 
-from .constants import AGGREGATING_DERIVATIONS, FINAL_NODE_ID, GROUPING_DERIVATIONS
+from .constants import (
+    AGGREGATING_DERIVATIONS,
+    FINAL_NODE_ID,
+    GROUPING_DERIVATIONS,
+    DepthLabel,
+)
 from .edges import EdgeKind, EdgeMap, edges_of_kind, feeds_only_sets, only_a_set
 from .group_graph_base import read_row_parents
 from .joined_rows import joined_rows_group
@@ -77,6 +82,7 @@ def record_twin_reuse(
                 for address in group.primary_members
                 if any(
                     other in upstream
+                    and _same_rows(attrs[other], group)
                     and attrs[other].grain_components == group.grain_components
                     and address in attrs[other].output_concepts
                     for other in earlier
@@ -84,6 +90,14 @@ def record_twin_reuse(
             )
         if group.derivation in GROUPING_DERIVATIONS:
             earlier.append(gid)
+
+
+def _same_rows(twin: GroupAttrs, group: GroupAttrs) -> bool:
+    """A condition-phase twin read every row; a select-phase group reads the
+    rows the WHERE kept, which split a group wherever the WHERE reads a finer
+    column (`Filters.condition_twin_reads_other_rows`). An aggregate inside a
+    set keeps its address in both phases, so the two meet only there."""
+    return twin.depth_label != DepthLabel.D1 or group.depth_label == DepthLabel.D1
 
 
 def _single_valued(group: GroupAttrs, environment: BuildEnvironment) -> bool:
