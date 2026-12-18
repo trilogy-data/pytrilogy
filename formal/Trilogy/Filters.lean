@@ -1788,4 +1788,59 @@ theorem set_and_value_of_one_address :
     counted 0 = 2 ∧ counted 1 = 2 ∧ kept.length = 4 := by
   decide
 
+/-- `select species ? sum(height) by species > 4 as s where species in s and
+count(tree_id) by city >= 4`: the WHERE tests the set over every row, and the
+select's `s` reads the rows the WHERE kept (city A). Both aggregates are `sum
+by species`, one per phase; the select-phase one took the WHERE-phase twin as
+its value, though that twin is upstream of it only through the set, which
+feeds no rows. Acer's every-row sum is 10, its kept-row sum 3: main showed
+Acer's NULL beside Quercus, and with a `by *` gate the select-phase group
+held no sum at all and raised (`joins` 259271, `filters` 466642). A twin
+feeds a value only along a row edge (`set_twin_feeds_no_value`). Trees are
+`(city, species, height)`, 0 for NULL; species 0 is Acer, 1 Quercus, 2
+Ulmus, 3 Tilia. -/
+def sumBy (rows : List (Nat × Nat × Nat)) (s : Nat) : Nat :=
+  ((rows.filter (·.2.1 == s)).map (·.2.2)).foldl (· + ·) 0
+
+theorem set_twin_feeds_no_value :
+    let trees : List (Nat × Nat × Nat) :=
+      [(0, 0, 3), (0, 0, 0), (0, 1, 5), (0, 2, 0), (1, 0, 7), (1, 3, 2)]
+    let set := ([0, 1, 2, 3].filter fun s => sumBy trees s > 4)
+    let kept := trees.filter fun t => set.contains t.2.1 && t.1 == 0
+    let shown := ([0, 1, 2, 3].filter fun s => sumBy kept s > 4)
+    set = [0, 1] ∧ shown = [1] ∧ sumBy trees 0 = 10 ∧ sumBy kept 0 = 3 := by
+  decide
+
+/-- `select tree_id, species ? species = 'Acer' as v0, tree_id ? tree_id in
+(tree_id ? count(tag) by species = 5) as v1, count(tag) by species as v2`:
+FINAL elects the `v0, v1` filter for `v0`, and the count's group could
+render `v0` too, being a value of its `species`. Projecting the filter to the
+grain beside it, that claim took `v0` off the filter, and no side rendered it
+(`filters` 409042 raised). `v0` is a value of `species`, so keeping it on the
+projection, which keeps `species`, adds no row: a column the cover elects a
+side for stays on it when it is a value of the projection's columns
+(`elected_value_is_kept`). Rows are `(tree, species)`, Acer 0. -/
+theorem elected_value_is_kept :
+    let rows : List (Nat × Nat) := [(1, 0), (2, 0), (3, 1), (4, 2), (5, 0), (6, 3)]
+    let v0 (s : Nat) : Option Nat := if s == 0 then some 0 else none
+    (rows.map fun r => (r.1, r.2, v0 r.2)).eraseDups.length = rows.eraseDups.length := by
+  decide
+
+/-- `select tree_form, species ? tree_form in (tree_form ? sum(height) by
+city, species < 0) as v0 where count(tree_id) by * = 0 or tree_id in (tree_id
+? height > 100)`: the total is 6 and no tree is over 100, so the WHERE keeps
+no row and the answer is empty. A `by *` total an atom reads beside a
+membership was kept off the statement's rows (backfilling it once raised);
+its only host was the scan under the set's aggregate, so the forms came back
+whole (`filters` 534766). It is backfilled like any other WHERE value read
+only by sets (`total_beside_a_set_gates_the_rows`). Trees are `(id, height)`,
+0 for NULL. -/
+theorem total_beside_a_set_gates_the_rows :
+    let trees : List (Nat × Nat) := [(1, 3), (2, 0), (3, 5), (4, 0), (5, 7), (6, 2)]
+    let total := trees.length
+    let set := (trees.filter (·.2 > 100)).map (·.1)
+    let kept := trees.filter fun t => total == 0 || set.contains t.1
+    total = 6 ∧ set = [] ∧ kept = [] := by
+  decide
+
 end Trilogy.Filters

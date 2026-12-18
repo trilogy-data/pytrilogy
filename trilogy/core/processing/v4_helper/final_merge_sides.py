@@ -271,6 +271,29 @@ def _final_supply(
     return _side_columns(side, origin, plan, rendered, narrowed, {}) - authored
 
 
+def _claimed_off(
+    fa: _FinalAssembly,
+    side: StrategyNode,
+    parents: list[StrategyNode],
+    supplied: list[set[str]],
+) -> set[str]:
+    """What the FINAL cover elected `side` to supply and a sibling claims to
+    render without outputting it (its group could, as a filter of its key):
+    the claim does not take it off `side` (`Filters.elected_value_is_kept`)."""
+    claimed = {
+        address
+        for parent, held in zip(parents, supplied)
+        if parent is not side
+        for address in held - {o.address for o in parent.usable_outputs}
+    }
+    return {
+        concept.address
+        for gid in side_groups([side], fa.origin)
+        for concept in fa.cover.per_group.get(gid, [])
+        if concept.address in claimed
+    }
+
+
 def _folded_constants(
     folded: Mapping[int, set[str]],
     replaced: Iterable[tuple[StrategyNode, StrategyNode]],
@@ -328,16 +351,18 @@ def _shaped_final_sides(
         )
         for gid in built
     }
+    supplied = [
+        _final_supply(p, origin, plan, fa.reaches, fa.wrapped, environment)
+        for p in parents
+    ]
     parents = _satisfy_parent_projection_contract(
         parents,
         [_final_parent_shaped(p, origin, fa.attrs, fa.projected) for p in parents],
         final_needed | fa.filter_only_addrs,
         fa.final_merge_grain,
         environment,
-        [
-            _final_supply(p, origin, plan, fa.reaches, fa.wrapped, environment)
-            for p in parents
-        ],
+        supplied,
+        [_claimed_off(fa, p, parents, supplied) for p in parents],
     )
     fa.narrowed = fa.wrapped | {
         id(new): frozenset(o.address for o in new.usable_outputs)

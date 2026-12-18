@@ -4546,6 +4546,43 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   child, the parent kept reading the address through the set's existence
   source, though the child now computes it. `apply_child_merge` takes such an
   input off the child, as it does an output.
+- **A select-phase aggregate took its WHERE-phase twin through a set**
+  (0.3.591, `Filters.set_twin_feeds_no_value`). `joins` 259271, bare: `select
+  species ? sum(height) by species > 4 as s where species in s and
+  count(tree_id) by * <= 30` raised `renders no column`, and with `by city
+  >= 4` in place of the total it showed a NULL row beside Quercus. The WHERE
+  tests the set over every row and the select reads `s` over the kept rows,
+  so `sum(height) by species` is planned once per phase. `record_twin_reuse`
+  took the WHERE-phase group as the select-phase one's twin because it is
+  upstream, but only through the set's existence edge: a set feeds no rows,
+  so the value never reached the consumer, which output no sum. A twin is
+  reused only along row edges.
+- **A side lost a column the FINAL cover elected it for** (0.3.591,
+  `Filters.elected_value_is_kept`). `filters` 409042, reduced: `select
+  tree_id, species ? species = 'Acer' as v0, tree_id ? tree_id in (tree_id ?
+  count(tag) by species = 5) as v1, count(tag) by species as v2` raised
+  `renders no column for v0`. FINAL elects the `v0, v1` filter for `v0`; the
+  count's group claims it can render `v0` (a value of its `species`), and
+  projecting the filter to the merge grain took `v0` off it on that claim.
+  A column the cover elected a parent for, and a sibling claims without
+  outputting it, stays on that parent's projection when it is a value of the
+  columns the projection keeps (`final_merge_sides._claimed_off`,
+  `grain_contract._keeping`); one keyed off a column the projection drops,
+  the sibling renders by that key. The claim still counts in the siblings'
+  supply: discounting it there changed whether a parent is projected at all
+  (28 `joins` queries in 240,000-260,000 took a join more), and keeping every
+  claimed column cost 14 `filters` queries in 0-8,000 a join or two each.
+- **A total beside a membership gated only a set's rows** (0.3.591,
+  `Filters.total_beside_a_set_gates_the_rows`). `filters` 534766, reduced:
+  `select tree_form, species ? tree_form in (tree_form ? sum(height) by city,
+  species < 0) as v0 where count(tree_id) by * = 0 or tree_id in (tree_id ?
+  height > 100)` keeps no row, yet returned every form. A `by *` total an
+  atom reads beside a membership was never backfilled onto the statement's
+  rows (`_total_beside_a_set`, kept because it once raised 182674, 185850 and
+  186115 with `Could not resolve connections`); its only host was the scan
+  under the set's aggregate. 0.3.543 removed that error's cause, and the
+  three seeds plan right with the total backfilled like any WHERE value only
+  sets read, so the exception is gone.
 
 ## Limits
 

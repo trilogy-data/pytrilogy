@@ -6,7 +6,8 @@
     "17874": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
     "11704": "+1 join off the true rowset FD r.tree_id -> r.city: min(t.w1) is built off rows without the WHERE aggregate and joined back to the filtered rows (open: follow-up target)",
     "217965": "+1 join: t.tree_id -> t.species (a rowset FD) minimizes count(t.tree_id)'s input grain off its group's; the input dedup renders as p0's CTE, p1 is computed over it and joined back rather than carrying p0 (open: let a node over a sibling aggregate carry its columns)",
-    "20114": "+1 join, needed: main read r.city -> r.v0 off a rowset's running window (`sum count(tree_id) over city order by ...`), false on the rowset's (city, tree_form) rows, and computed `min(t.w0) by t.city` in the (t.city, r.v0, t.w0) group. Right here only because t.city fixes t.w0 and min is idempotent; `count(r.tree_form) by t.city` in the same shape is wrong on main (test_sweep_open_seeds_shapes) (open: docs/handoff_formalization_next.md area 4c, 'Efficiency lead, joins 20114')"
+    "20114": "+1 join, needed: main read r.city -> r.v0 off a rowset's running window (`sum count(tree_id) over city order by ...`), false on the rowset's (city, tree_form) rows, and computed `min(t.w0) by t.city` in the (t.city, r.v0, t.w0) group. Right here only because t.city fixes t.w0 and min is idempotent; `count(r.tree_form) by t.city` in the same shape is wrong on main (test_sweep_open_seeds_shapes) (open: docs/handoff_formalization_next.md area 4c, 'Efficiency lead, joins 20114')",
+    "259723": "+2 joins (summary): 0.3.591 backfills a `by *` total an atom reads beside a membership onto the statement's rows (534766's fix, `Filters.total_beside_a_set_gates_the_rows`); main left it off and gated the rowset once at the end, the branch gates the summary-backed rows and joins them back to the scan (open: gate once where the total meets the rows)"
   },
   "rowsets": {
     "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -17,5 +18,8 @@
   },
   "filters": {
     "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)"
+  },
+  "windows": {
+    "793": "+1 join: main joined the atom's `count(tree_id) by city, species` into a tree_id-grain feeder of the HAVING's filter but rendered no WHERE there, the `by *` total beside the membership never backfilled; 0.3.591 backfills it (534766's fix), so that feeder takes the whole gate. The gate is redundant there on both, its values join back to the gated rows on tree_id (open: do not gate a row-grain feeder joined back on its key)"
   }
 }

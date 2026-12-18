@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.590.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.591.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -25,7 +25,8 @@ queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
 failing query since 0.3.588 (31210, 57199 and 72242 were wrong on main's
 nightly records), nor does 180,000-240,000 since 0.3.587; 240,000-300,000
-holds one since 0.3.590 (259271, area 4c). The
+held one, 259271, which 0.3.591 fixes (area 4c), so 0-300,000 holds none and
+the nightly `RECORDS_SEEDS` covers it. The
 oracle keeps an `avg` exact (0.3.586) and compares rows with each number
 within 1e-9 of its partner (`same_rows`, 0.3.587), never by rounding both
 sides, so no seed fails on harness rounding: 0.3.590 looked again and found
@@ -683,10 +684,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   `by city, species` aggregate feeds the set and the `by tree_form` roll-up,
   so it is no set-only input (0.3.536 excludes those from the cover). FINAL
   joins it on `species` and does not group, so Acer shows once per city.
-- The gate backfill skips a total an atom reads beside a membership
-  (`total > x or tag in <set>`): backfilling the OR raised 182674, 185850 and
-  186115 with `Could not resolve connections`. 0.3.543 removed a cause of that
-  error (`all_rows_marker_is_no_key`), so retry the OR backfill.
 - **A set over nullable content keeps the filter's padding NULLs.** The set
   of `x ? c` is the values of the rows `c` passes, a NULL included where a
   passing row's `x` is NULL; matched by identity (`_null_free_set`). The set
@@ -860,8 +857,8 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
   the rest, each failing on main too):
   - 613847 (raise, keyless join), 593893 (invalid, both models), 587999
     (invalid, summary).
-  - Still wrong from older ranges: 466642, 472860, 508385, 534766; 549799
-    raises (summary).
+  - Still wrong from older ranges: 472860, 508385; 549799 raises
+    (summary). 466642 answers on main since 0.3.590; 0.3.591 fixes 534766.
 - **Left after 0.3.553** (seeds 540,000-580,000 on main at 91a561b: 6
   wrong, 1 raise, 2 invalid of 80,000; the round fixes the 6 and leaves the
   raise and the invalid one, each failing on main too):
@@ -873,11 +870,6 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.552** (seeds 500,000-540,000 on main at 0e10a6a: 19
   wrong, 4 raises of 80,000; the round leaves 8 and 4, each failing on main
   too):
-  - 534766: the WHERE `count(tree_id) by city, species - count(tree_id) by *
-    = 0 or tree_id in (tree_id ? avg(height) by * is null)` keeps nothing,
-    yet `fc` and a filter over a set with an OR of aggregates at three
-    grains show two rows. It needs the subtraction, the OR and the set; not
-    reduced further.
   - 508385 (a HAVING on a filtered aggregate under an OR gate, limited).
     513155 (a window numbering rows a set gate drops) is fixed in 0.3.589.
   - Raises: 502563, 529058 (summary), 530670 (keyless joins).
@@ -891,24 +883,18 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.551** (seeds 460,000-500,000 on main at cac0876: 11
   wrong, 3 raises, 7 invalid of 80,000; the round leaves 4, 3, 7, each
   failing on main too):
-  - 466642, reduced: `select tall, city ? city in ('B') as v0, tree_form ?
-    not (tree_form in (tree_form ? city in ('B'))) as v1, count(tree_id) as
-    v2 where count_distinct(tag) by city < 1 or (tree_form in (tree_form ?
-    city in ('B')) and tag = 'x')` shows NULL `v1` for A's broadleafs: the
-    select's set is the WHERE's own concept, so `_CleanFeederCache.in_where`
-    keeps it off the WHERE-kept rows and it reads every row (B's broadleaf
-    b1 included). Planning it under the WHERE anyway binds the nested plan's
-    own WHERE membership to the kept set it is computing: the nested plan
-    needs the WHERE's set and the output set as two nodes, as 0.3.551 gives
-    a set read as a value (`_set_read_as_value`). With `city = 'B'` in one
-    of the two it is right.
   - 472860: a window over an aggregate under a total gate reads ungated
     rows (the "window over an aggregate is not gated" lead below). Reduced:
     `select city, tree_form, city ? not (city in (city ? count_distinct(tag)
     by city, tree_form = count_distinct(tag) by *)) as v0, min(min(height) by
     city, tree_form, v0) over (partition by tree_form, v0) as v1 where
     count_distinct(tag) by * <= count(tree_id) by city, species` keeps
-    every city; without the window it is right.
+    every city; without the window it is right. Smaller (0.3.591): `select
+    city, tree_form, city ? city in (city ? count_distinct(tag) by city,
+    tree_form = 2) as v0, min(min(height) by city, tree_form, v0) over
+    (partition by tree_form, v0) as v1` under the same WHERE shows four rows
+    for `('A', 'broadleaf', 'A', 3)`; with the set's aggregate `by city`
+    alone it is right.
   - 468556: `Missing source reference to tag` for a set under `tag in
     <set> or avg(height) by species > 3` beside a derived key
     (`coalesce(tree_form, 'none') as form0`); with `tree_form` in its place
@@ -940,8 +926,7 @@ recursions, 8 `Could not resolve connections`, 8 `Missing source`, 8
 - **Left after 0.3.549** (seeds 380,000-420,000 on main at a5c6d24: 11
   wrong, 4 raises, 4 invalid of 80,000; the round leaves 7, 4, 4, each
   failing on main too; 0.3.550 fixed 399191 and 380776):
-  - Wrong also 382884, 398329; raises 409042 (`renders no column`);
-    invalid 381187, 391379 (summary), 392700 (nested aggregates).
+  - Wrong also 382884, 398329; invalid 381187, 391379 (summary), 392700 (nested aggregates).
 - **Left after 0.3.545** (seeds 0-320,000, every query swept on main and
   the branch; each fails on main too: 57 wrong, 57 raises, 16 invalid):
   - Sweep the full range against a full main record before calling a round
@@ -1044,19 +1029,13 @@ question of whether the inner select alone is right: run it bare.
   oracle rows into a query's text goes through `shown` (six decimals), or the
   generated queries change. Check a change to the oracle's values by hashing
   every family's query text over 100,000 seeds before and after.
-- `joins` 240,000-300,000: 0.3.590 fixed 250095, 277059, 255598 and 275742
-  (`formal/README.md`). 259271 still raises on base (`renders no column for
-  _virt_filter_species...`), and is 466642's shape (area 4b), not a join's:
-  `select tree_form, tag ? species in (species ? sum(height) by species > 4)
-  as v1 where species in (species ? sum(height) by species > 4) and
-  count(tree_id) by * <= 30`. The select's set is the WHERE's own concept and
-  its condition reads an aggregate, so under any WHERE aggregate the set is
-  built once ungated (the WHERE's) and once off the kept rows (the select's)
-  under one address, and the second reads itself. With `sum(height) by
-  species <= 30` as the gate it renders a FROM-less CTE read instead; with a
-  row condition in the set, or a `by city` gate, it plans. It needs the two
-  nodes 466642 asks for. Raise the workflow's `RECORDS_SEEDS` once it is
-  fixed.
+- `joins` 240,000-300,000: 0.3.590 fixed 250095, 277059, 255598 and 275742,
+  and 0.3.591 fixed 259271 (`formal/README.md`, `Filters.set_twin_feeds_no_value`):
+  a select-phase aggregate took its WHERE-phase twin, upstream only through a
+  set. Twins are now reused only along row edges. The same round's backfill
+  of a `by *` total beside a membership (534766) costs `joins` 259723 two
+  joins on the summary model and `windows` 793 one
+  (`accepted_regressions.json`): both gate where main did not need to.
 - A group standing in for a rowset (`_drops_relation_side`) is held to the
   rowset's key only for a window beside a sibling it meets on a column short
   of that sibling's key (277059). An aggregate consumer is excused because
