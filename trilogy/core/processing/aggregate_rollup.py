@@ -362,9 +362,40 @@ def at_own_grain(
     another grain (`count(x) by *` beside per-city rows) is a separate value
     the request joins, never one it groups. A rename is the value it names
     (`species as s` groups as `species`)."""
+    if concepts_by_address is None:
+        renames = _renamed_bys(concept)
+        return _renamed(concept.grain, renames) == _renamed(grain, renames)
     return _grain_identity(concept.grain, concepts_by_address) == _grain_identity(
         grain, concepts_by_address
     )
+
+
+def _rename_end(concept: BuildConcept) -> str:
+    seen = {concept.address}
+    while (
+        isinstance(concept.lineage, BuildFunction)
+        and concept.lineage.operator == FunctionType.ALIAS
+        and len(concept.lineage.concept_arguments) == 1
+        and concept.lineage.concept_arguments[0].address not in seen
+    ):
+        concept = concept.lineage.concept_arguments[0]
+        seen.add(concept.address)
+    return concept.address
+
+
+def _renamed_bys(concept: BuildConcept) -> dict[str, str]:
+    """The renames an aggregate is grouped by, each to the address it names:
+    `sum(x) by k` under `city as k` is final on rows at `city`
+    (`Rollup.renamed_grain_is_final`)."""
+    if not isinstance(concept.lineage, BuildAggregateWrapper):
+        return {}
+    return {by.address: _rename_end(by) for by in concept.lineage.by}
+
+
+def _renamed(grain: BuildGrain, renames: Mapping[str, str]) -> frozenset[str]:
+    if grain.abstract:
+        return frozenset()
+    return frozenset(renames.get(c, c) for c in grain.components)
 
 
 def renamed_source(

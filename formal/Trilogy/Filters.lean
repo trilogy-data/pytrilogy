@@ -1905,4 +1905,25 @@ theorem condition_twin_reads_other_rows :
     avg acer = 5 ∧ avg kept = 7 ∧ avg acer ≠ avg kept := by
   decide
 
+/-- `select height > 2 as big, tree_form ? min(height) by tree_form != 1 as
+v0, sum(height) by big as v1`: the filter's condition reads only an aggregate
+by `tree_form`, so it was built off that aggregate's groups, one row per form,
+while its group claimed the select's rows. Read by that claim, the tree rows
+holding `big` and `tree_form` paired with it on a key that identified neither
+side, no bridge was elected, and the sum by `big` was crossed with the filter
+on nothing: nine rows for four (`filter_over_groups_keys_them`, the reduction
+of `filters` 204389, on main too). A filter built off one group's rows is
+unique at that group's keys, so a row stream meets one row of it per row.
+Trees are `(big, form)`: `big` 0 false, 1 true, 2 unknown; broadleaf 0,
+linden 1, none 2. -/
+theorem filter_over_groups_keys_them :
+    let trees : List (Nat × Nat) := [(1, 0), (2, 0), (1, 0), (2, 2), (1, 0), (0, 1)]
+    let bigs := (trees.map (·.1)).eraseDups
+    let forms := (trees.map (·.2)).eraseDups
+    let paired := trees.flatMap fun t => (forms.filter (· == t.2)).map fun f => (t.1, f)
+    trees.eraseDups.length = 4 ∧
+      (bigs.flatMap fun b => forms.map fun f => (b, f)).length = 9 ∧
+      paired = trees := by
+  decide
+
 end Trilogy.Filters

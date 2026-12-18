@@ -28,7 +28,7 @@ from .final_facts import _final_facts
 from .final_merge import _merged_final
 from .final_parts import _FinalAssembly, _FinalExtras
 from .final_sole_contributor import _assemble_sole_contributor
-from .grain_contract import _filter_built_columns
+from .grain_contract import _filter_built_columns, _filter_group_keys
 from .group_parts import RootRequest, _GroupBuild
 from .history import V4History
 from .join_plan import elect_bridges, plan_final_join
@@ -295,6 +295,11 @@ def _final_assembly(
         for gid, node in built.items()
         if gid in attrs and attrs[gid].derivation == Derivation.FILTER
     }
+    grouped_filters = {
+        gid: keys
+        for gid in built_filters
+        if (keys := _filter_group_keys(built[gid])) is not None
+    }
     bridged = elect_bridges(
         group_graph,
         attrs,
@@ -305,6 +310,7 @@ def _final_assembly(
         facts.contract.authored_axes,
         reader_grain=pairing_keys(facts.contract.required_grain),
         built=built_filters,
+        grouped=grouped_filters,
     )
     extras = _final_extra_sides(
         group_graph,
@@ -325,6 +331,7 @@ def _final_assembly(
         facts.contract.authored_axes,
         extras=bridged.extras + extras.groups,
         built=built_filters,
+        grouped=grouped_filters,
     )
     return _FinalAssembly(
         group_graph=group_graph,
