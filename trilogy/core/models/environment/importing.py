@@ -4,7 +4,7 @@ projected into the namespace, and what rides along with them."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import INTERNAL_NAMESPACE, WORKING_PATH_CONCEPT
@@ -32,13 +32,36 @@ class EnvironmentImports(EnvironmentBuilds):
     ):
         if self.frozen:
             raise ValueError("Environment is frozen, cannot add imports")
-        exists = False
+        imp_stm, concepts = self._record_import(alias, source, imp_stm, concepts)
+        # The bare merge shares source objects outright and needs no
+        # projection, so one handed in alongside DEFAULT_NAMESPACE is
+        # discarded rather than allowed to namespace concepts that must stay
+        # bare.
+        if alias == DEFAULT_NAMESPACE:
+            return self._merge_bare_import(source, concepts)
+        # The aliased merge reads entirely off a NamespaceProjection — the
+        # `with_namespace(alias)` product of the source env. Callers that can
+        # prove the source env is unchanged (the import store) pass a cached
+        # one; everyone else builds it here.
+        if projection is None:
+            projection = build_namespace_projection(source, alias)
+        self._record_namespace_sources(alias, imp_stm, projection)
+        return self._merge_projected_import(projection, concepts)
+
+    def _record_import(
+        self,
+        alias: str,
+        source: Environment,
+        imp_stm: Import | None,
+        concepts: list[str] | None,
+    ) -> tuple[Import, list[str] | None]:
+        """The import's record, appended unless this alias already holds it,
+        and the concepts it names."""
         existing = self.imports[alias]
         if imp_stm:
-            if any(
+            exists = any(
                 x.path == imp_stm.path and x.alias == imp_stm.alias for x in existing
-            ):
-                exists = True
+            )
             if concepts is None:
                 concepts = imp_stm.concepts
         else:
@@ -48,78 +71,73 @@ class EnvironmentImports(EnvironmentBuilds):
             # ``namespace_source`` already prefers) rather than masquerading as
             # the import path — keeps the value re-parseable and host-portable.
             working_path = Path(source.working_path)
-            if any(x.input_path == working_path and x.alias == alias for x in existing):
-                exists = True
+            exists = any(
+                x.input_path == working_path and x.alias == alias for x in existing
+            )
             imp_stm = Import(alias=alias, path=Path(alias), input_path=working_path)
-        same_namespace = alias == DEFAULT_NAMESPACE
-
         if not exists:
-            self.imports[alias].append(imp_stm)
+            existing.append(imp_stm)
+        return imp_stm, concepts
+
+    def _record_namespace_sources(
+        self, alias: str, imp_stm: Import, projection: NamespaceProjection
+    ) -> None:
         # Record namespace -> source file lineage. The direct alias maps to
         # this import's source file; nested aliases (the sub-environment's own
         # imports) are re-prefixed under it so a deep role like
         # `billing_customer.first_sales_date` resolves to `raw/date.preql`.
-        # Skip the default-namespace case (the file's own/std `import` lines):
-        # those concepts are the importer's own, not a role-played dimension.
-        # The aliased merge reads entirely off a NamespaceProjection — the
-        # `with_namespace(alias)` product of the source env. Callers that can
-        # prove the source env is unchanged (the import store) pass a cached
-        # one; everyone else builds it here, which is what the loop used to do
-        # inline. The bare merge shares source objects outright and needs none,
-        # so a projection handed in alongside DEFAULT_NAMESPACE is discarded
-        # rather than allowed to namespace concepts that must stay bare.
-        if same_namespace:
-            projection = None
-        elif projection is None:
-            projection = build_namespace_projection(source, alias)
+        # The default-namespace case (the file's own/std `import` lines) never
+        # gets here: those concepts are the importer's own, not a role-played
+        # dimension.
+        origin = imp_stm.input_path or imp_stm.path
+        if origin is not None:
+            self.namespace_source[alias] = Path(origin)
+        for sub_ns, sub_path in projection.namespace_sources:
+            self.namespace_source[sub_ns] = sub_path
 
-        if projection is not None:
-            origin = imp_stm.input_path or imp_stm.path
-            if origin is not None:
-                self.namespace_source[alias] = Path(origin)
-            for sub_ns, sub_path in projection.namespace_sources:
-                self.namespace_source[sub_ns] = sub_path
-        # we can't exit early
-        # as there may be new concepts
-        if projection is None:
-            if source is not self:
-                self.imported.absorb_superseded(source.imported)
-            for k, concept in list(source.concepts.all_items()):
-                if INTERNAL_NAMESPACE in concept.namespace:
-                    continue
-                # don't overwrite working path
-                if concept.name == WORKING_PATH_CONCEPT:
-                    continue
-                self._merge_imported_concept(
-                    k, concept.name, k, concept, k in source.concepts.hidden, concepts
-                )
-        elif not self._bulk_merge_projected_concepts(projection, concepts):
+    def _merge_bare_import(
+        self, source: Environment, concepts: list[str] | None
+    ) -> Self:
+        if source is not self:
+            self.imported.absorb_superseded(source.imported)
+        # we can't exit early as there may be new concepts
+        for k, concept in list(source.concepts.all_items()):
+            if INTERNAL_NAMESPACE in concept.namespace:
+                continue
+            # don't overwrite working path
+            if concept.name == WORKING_PATH_CONCEPT:
+                continue
+            self._merge_imported_concept(
+                k, concept.name, k, concept, k in source.concepts.hidden, concepts
+            )
+        # Copy to list to avoid mutation issues during self-import
+        for _, datasource in list(source.datasources.items()):
+            self.add_datasource(datasource, imported=True)
+            self.imported.datasources.add(datasource.identifier)
+        for key, val in list(source.alias_origin_lookup.items()):
+            self.alias_origin_lookup[key] = val
+        for pair in list(source.merges):
+            self.imported.merges.add(pair)
+            if pair not in self.merges:
+                self.merges.append(pair)
+        for key, function in list(source.functions.items()):
+            self.functions[key] = function
+            self.imported.functions.add(key)
+        for key, type in list(source.data_types.items()):
+            self.data_types[key] = type
+            self.imported.data_types.add(key)
+        for key, template in list(source.datasource_templates.items()):
+            self.datasource_templates[key] = template
+        return self
+
+    def _merge_projected_import(
+        self, projection: NamespaceProjection, concepts: list[str] | None
+    ) -> Self:
+        if not self._bulk_merge_projected_concepts(projection, concepts):
             for k, name, target_k, namespaced, is_hidden in projection.concepts:
                 self._merge_imported_concept(
                     k, name, target_k, namespaced, is_hidden, concepts
                 )
-
-        # Copy to list to avoid mutation issues during self-import
-        if projection is None:
-            for _, datasource in list(source.datasources.items()):
-                self.add_datasource(datasource, imported=True)
-                self.imported.datasources.add(datasource.identifier)
-            for key, val in list(source.alias_origin_lookup.items()):
-                self.alias_origin_lookup[key] = val
-            for pair in list(source.merges):
-                self.imported.merges.add(pair)
-                if pair not in self.merges:
-                    self.merges.append(pair)
-            for key, function in list(source.functions.items()):
-                self.functions[key] = function
-                self.imported.functions.add(key)
-            for key, type in list(source.data_types.items()):
-                self.data_types[key] = type
-                self.imported.data_types.add(key)
-            for key, template in list(source.datasource_templates.items()):
-                self.datasource_templates[key] = template
-            return self
-
         for datasource in projection.datasources:
             self.add_datasource(datasource, imported=True)
             self.imported.datasources.add(datasource.identifier)
