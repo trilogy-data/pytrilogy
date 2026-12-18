@@ -10522,7 +10522,26 @@ election, not the padded fallback.
      query generation.
 
      **Gate** (seams 221 to 235 together, against `08704f5`):
-GATE_PLACEHOLDER
+     - **Corpus** (208 statements): 0 SQL moved, after each seam.
+     - **Suite** (`-n 4`): 63,102 passed, none failed (63,099 on
+       `08704f5`; the three more are seam 234's layering tests). SQL
+       capture against `08704f5`: 114 of 63,363 keys move, all the README's
+       known noise: the dashboard's statement count (51), the grain check's
+       column order (40 in `test_validation_laws`, 3 in
+       `test_fixed_value_lifecycle_laws`, which two hash seeds on one tree
+       move too, now on the README's list), union-arm order
+       (`test_input_narrowing`, 10), ephemeral ports
+       (`test_unbuilt_sources`, 4), the CLI tests' statement sets, a
+       composite-grain mock, `test_gcat`'s validation query, and the
+       Rust-binary source test, skipped before its example was built.
+     - **Oracle A/B** against `08704f5`: 6 families (`first`, `spellings`,
+       `joins`, `rowsets`, `filters`, `compositions`), seeds 0 to 1,000.
+       0 broken, 0 still bad, 0 SQL changed.
+     - **Fuzzer:** 540/540.
+     - **Definitions:** every top-level definition AST-identical in
+       exactly one module for both splits (70 and 53).
+     - `mypy trilogy` and `black` are clean; `ruff check` finds nothing in
+       the files this changes.
 
 ## Gate used
 
