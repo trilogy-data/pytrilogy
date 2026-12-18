@@ -13,13 +13,13 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.594.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.595.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
-of those selects as `with r as <select>`, read back as a table) to 96,000,
-`nested` (that read itself named `s` and read back) to 40,000 and `joins`
-(two rowsets under a query-scoped join) to 300,000; the PR of each round holds
+of those selects as `with r as <select>`, read back as a table) to 110,000,
+`nested` (that read itself named `s` and read back) to 52,000 and `joins`
+(two rowsets under a query-scoped join) to 339,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
@@ -572,11 +572,17 @@ See `docs/handoff_summary_cover_next.md` for the approach.
 
 ### 3. Functions and types (`Functions.lean`, `Scalars.lean`, `Types.lean`)
 
-- `random`: drawn once per reference, so `select x, cast(x as string)`
-  disagrees with itself and a WHERE filters one draw and returns another; it
-  is a fraction on DuckDB and an integer below `n` on SQLite. Decide what it
-  means (per row, or one value per query); either way a volatile concept is
-  computed once in a CTE and read thereafter.
+- `random` is one draw per row since 0.3.595 (`Sharing.select_twice_redraws`,
+  `optimizations/volatile_draws.py`). Left: what it means. It is a fraction
+  on DuckDB and ClickHouse and an integer below `n` on SQLite and BigQuery,
+  though typed `float`; `random(0)` is NULL on SQLite, though `RANDOM` is in
+  `NEVER_NULL_FUNCTIONS`; and a draw reading no column (`random(10)` alone)
+  has no row, so per row or per query is undecided. The pass unifies two
+  branches' draws only through a table: a CTE scanning it, folding it in, or
+  passing rows whose key the draw reads. A draw over a rowset's or a join's
+  derived column drawn in two branches is not unified (no shape found yet).
+  BigQuery and Snowflake run a CTE again at each reference and have no
+  MATERIALIZED, so a drawing CTE read twice still draws twice there.
 - A decimal sum keeps its operands' precision, so a persisted sum can
   overflow (loud).
 - `null::int` on ClickHouse renders an invalid cast.
@@ -961,7 +967,10 @@ question of whether the inner select alone is right: run it bare.
   joins on the summary model and `windows` 793 one
   (`accepted_regressions.json`): both gate where main did not need to.
 - `joins` 300,000-319,000 on main at ed7d971 (0.3.594's probe): no wrong
-  seed; 307707 raises on both models. 319,000 on is unswept.
+  seed; 307707 raises on both models. 319,000-339,000 at b69bcc2 (0.3.595's
+  probe): 325328 and 336500 are wrong on both models (unreduced; each a
+  `union join` beside a `having`); 339,000 on is unswept. `nested`
+  40,000-52,000 and `rowsets` 96,000-110,000 hold no failing query.
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
   c`, so the old reading (the total on every row if any row passes) is gone,
@@ -1234,7 +1243,7 @@ question of whether the inner select alone is right: run it bare.
   - The engine's aggregate of a side reads each of that side's rows once
     (per-side dedupe), not once per joined row; the oracle follows it
     (`agg_value` over `side_rows`).
-  - `nested` past 40,000 is unswept.
+  - `nested` past 52,000 is unswept.
   - Read main's nightly `joins` records, not only the handoff: at 0dd90cb
     they held 31210, 57199 and 72242 wrong (each fixed in 0.3.588), none of
     them listed here. A records job never fails on a wrong seed.
@@ -1305,8 +1314,6 @@ question of whether the inner select alone is right: run it bare.
 
 ### 12. Sharing (`Sharing.lean`)
 
-- `random` (area 3) is the wrong-answer lead; a column-free volatile operand
-  on SQLite resolves with it.
 - CI does not run `test_sqlite_reads_parse_before_3_46` (its SQLite is too
   new). Three nested instant reads still overflow SQLite 3.45's parser.
 - DuckDB names an instant read's operand four times, so nested reads grow

@@ -621,6 +621,10 @@ NEVER_NULL_FUNCTIONS: frozenset[FunctionType] = frozenset(
     }
 )
 
+# Functions drawn anew at each call: a concept over one is computed once per
+# row and read thereafter (`isolate_volatile_draws`).
+VOLATILE_FUNCTIONS: frozenset[FunctionType] = frozenset({FunctionType.RANDOM})
+
 # `x / 0` and `x % 0` are NULL on every dialect (`guard_divisor`); a nonzero
 # literal divisor is the one case that cannot be.
 ZERO_DIVISOR_FUNCTIONS: frozenset[FunctionType] = frozenset(

@@ -15,6 +15,9 @@ from trilogy.core.casts import (
 from trilogy.core.enums import ComparisonOperator, FunctionType, NullSort
 from trilogy.core.like_patterns import to_glob
 from trilogy.core.models.core import DataType, NumericType, base_type
+from trilogy.core.models.execute.cte import CompiledCTE
+from trilogy.core.optimizations.volatile_draws import draws_volatile
+from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_datatypes import INLINE_SAFE_PARAM_DATATYPES, TableColumn
 from trilogy.dialect.base_functions import (
@@ -590,6 +593,14 @@ class SQLiteDialect(BaseDialect):
     INLINE_PARAM_DATATYPES: ClassVar[frozenset[DataType]] = (
         INLINE_SAFE_PARAM_DATATYPES | {DataType.DATETIME, DataType.TIMESTAMP}
     )
+
+    def generate_ctes(self, query: ProcessedQuery) -> list[CompiledCTE]:
+        # The flattener inlines a CTE's expression into each column of its
+        # consumer that names it: a draw read twice would be drawn twice.
+        compiled = super().generate_ctes(query)
+        for cte, out in zip(query.ctes[:-1], compiled[:-1]):
+            out.materialized = draws_volatile(cte)
+        return compiled
 
     def render_non_finite(self, value: float) -> str:
         """CAST('inf' AS REAL) is 0 here; 9e999 overflows to an infinity, and
