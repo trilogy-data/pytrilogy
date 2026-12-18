@@ -3,7 +3,8 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.utils import output_addresses, render_cte_used_map
+from trilogy.core.optimizations.render_probe import render_cte_used_map
+from trilogy.core.optimizations.utils import output_addresses
 
 
 class HideUnusedConcepts(OptimizationRule):

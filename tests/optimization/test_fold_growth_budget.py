@@ -11,7 +11,7 @@ from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.optimizations.fold_size import _rendered
+from trilogy.core.optimizations.render_probe import _rendered
 from trilogy.dialect.base import BaseDialect
 
 MODEL = """

@@ -275,20 +275,6 @@ def datasource_providing(
     return None
 
 
-def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
-    """Render ``cte`` against a throwaway dialect and return the per-parent map
-    of addresses it actually consumed. The renderer follows alias/lineage
-    chains, so it captures concepts reached via ``output_column.lineage`` that
-    a shallow ``output_columns`` scan would miss."""
-    from trilogy.dialect.base import BaseDialect
-
-    renderer = BaseDialect()
-    renderer.SUPPORTS_AGGREGATE_GROUPING_MODES = True
-    renderer.SUPPORTS_QUALIFY = True
-    renderer.render_cte(cte)
-    return dict(renderer.used_map)
-
-
 def condition_contains_atom(atom: object, condition: object | None) -> bool:
     if condition is None:
         return False
@@ -396,33 +382,6 @@ def rename_reference(column: BuildConcept) -> BuildConcept | None:
         if args:
             return args[0]
     return None
-
-
-def consumed_parent_column(
-    column: BuildConcept, cte: CTE, parent: CTE
-) -> BuildConcept | None:
-    """The parent output column `cte` actually renders `column` from, when that
-    render is a bare parent-column reference (`"parent"."T"`); None otherwise.
-
-    Pseudonym recovery may pick any exposed twin T, including a scoped-join
-    canonical whose coalesce expression the lineage chain never mentions, so T
-    is recovered from the actual render rather than predicted from lineage."""
-    from trilogy.dialect.base import BaseDialect
-
-    renderer = BaseDialect()
-    try:
-        with renderer.one_render_per_concept():
-            rendered = renderer.render_concept_sql(column, cte, alias=False)
-    except Exception:  # unrenderable: not a bare reference
-        return None
-    q = renderer.QUOTE_CHARACTER
-    prefix = f"{q}{parent.safe_identifier}{q}.{q}"
-    if not (rendered.startswith(prefix) and rendered.count(q) == 4):
-        return None
-    consumed_name = rendered[len(prefix) : -1]
-    return next(
-        (c for c in parent.output_columns if c.safe_address == consumed_name), None
-    )
 
 
 def rebind_rename_to_consumed(

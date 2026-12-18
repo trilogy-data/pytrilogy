@@ -13,13 +13,15 @@ from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
+from trilogy.core.optimizations.render_probe import (
+    consumed_parent_column,
+    render_cte_used_map,
+)
 from trilogy.core.optimizations.utils import (
     append_condition,
-    consumed_parent_column,
     is_sole_consumer,
     rebind_rename_to_consumed,
     rename_reference,
-    render_cte_used_map,
 )
 
 _FoldPlan = tuple[list[tuple[int, BuildConcept]], set[str]]

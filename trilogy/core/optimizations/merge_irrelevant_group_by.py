@@ -11,6 +11,7 @@ from trilogy.core.models.execute.filters import collapses_at
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
+from trilogy.core.optimizations.render_probe import render_cte_used_map
 from trilogy.core.optimizations.utils import (
     SENSITIVE_DERIVATIONS,
     carry_child_state,
@@ -19,7 +20,6 @@ from trilogy.core.optimizations.utils import (
     is_sole_consumer,
     output_addresses,
     prune_strands_pseudonym_twin,
-    render_cte_used_map,
     repoint_consumers,
 )
 from trilogy.core.processing.grain_utility import rows_identity_at
