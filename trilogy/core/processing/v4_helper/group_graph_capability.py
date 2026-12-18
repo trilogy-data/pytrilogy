@@ -160,6 +160,7 @@ def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> se
                     demand.concept_attrs,
                     fact.native_grain,
                     addr,
+                    demand.attr_closures,
                 )
                 or _model_fd_preserves(
                     fact,

@@ -44,6 +44,7 @@ from trilogy.core.processing.v4_helper import (
     build_cover,
     final_merge,
     final_parts,
+    functional_dependency,
     group_merge,
 )
 from trilogy.core.processing.v4_helper.build_cover import _merge_sides
@@ -62,6 +63,7 @@ from trilogy.core.processing.v4_helper.final_parts import _group_to_grain_if_req
 from trilogy.core.processing.v4_helper.final_sole_contributor import (
     _hide_final_only_grain_keys,
 )
+from trilogy.core.processing.v4_helper.functional_dependency import AttrClosures
 from trilogy.core.processing.v4_helper.grain_contract import (
     _input_contract_carry_demands,
     _input_contract_projection_grain,
@@ -124,6 +126,9 @@ from trilogy.core.processing.v4_helper.strategy_common import (
 )
 
 _NO_READS: defaultdict[int, frozenset[str]] = defaultdict(frozenset)
+
+
+GROUP_PRESERVERS = [can_preserve_grain_subset, can_preserve_grouping]
 
 
 def _demand(
@@ -2506,3 +2511,59 @@ def test_a_side_carries_what_the_bridge_its_merge_joins_carries(monkeypatch):
     assert final_parts._bridged_carryable(
         nx.DiGraph(), attrs, "value", keys, BuildEnvironment()
     ) == {"city"}
+
+
+# ----- AttrClosures ----------------------------------------------------
+
+
+@pytest.mark.parametrize("can_preserve", GROUP_PRESERVERS)
+@pytest.mark.parametrize(
+    "grain,address",
+    [
+        (frozenset({"customer.id"}), "text_id"),
+        (frozenset({"customer.id"}), "customer.id"),
+        (frozenset({"week_seq"}), "text_id"),
+        (frozenset({"week_seq"}), "constant"),
+        (frozenset(), "phantom"),
+    ],
+)
+def test_stored_closures_preserve_what_a_fresh_closure_does(
+    can_preserve, grain: frozenset[str], address: str
+):
+    cg, ce, ca = _cg(
+        {
+            "text_id": {"grain": {"customer.id"}},
+            "customer.id": {"grain": {"customer.id"}},
+            "week_seq": {"grain": {"date.id"}},
+            "constant": {"derivation": Derivation.CONSTANT},
+        }
+    )
+    closures = AttrClosures(ca)
+    assert can_preserve(cg, ce, ca, grain, address, closures) is can_preserve(
+        cg, ce, ca, grain, address
+    )
+
+
+def test_a_closure_is_computed_once_per_grain(monkeypatch):
+    cg, ce, ca = _cg(
+        {
+            "text_id": {"grain": {"customer.id"}},
+            "customer.id": {"grain": {"customer.id"}},
+        }
+    )
+    computed: list[frozenset[str]] = []
+    closure = functional_dependency.concept_attr_fd_closure
+
+    def counted(concept_attrs, determinants, *, include_empty_grain=True):
+        computed.append(frozenset(determinants))
+        return closure(
+            concept_attrs, determinants, include_empty_grain=include_empty_grain
+        )
+
+    monkeypatch.setattr(functional_dependency, "concept_attr_fd_closure", counted)
+    closures = AttrClosures(ca)
+    grain = frozenset({"customer.id"})
+    for address in ("text_id", "customer.id", "text_id", "missing"):
+        can_preserve_grouping(cg, ce, ca, grain, address, closures)
+        can_preserve_grain_subset(cg, ce, ca, grain, address, closures)
+    assert len(computed) == 2

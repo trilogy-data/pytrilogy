@@ -560,7 +560,9 @@ def _nested_rollup_roots(
     mandatory = {c.address for c in mandatory_list}
     exact: set[str] = set()
     out: dict[str, list[BuildDatasource]] = {}
-    rows = _nested_row_grains(mandatory_list, roots, environment)
+    # read only for an aggregate some summary stores: a walk of the whole
+    # demand, with a grain per set of columns a concept is read beside
+    rows: dict[str, list[BuildGrain]] | None = None
     finer = _filtered_at_finer_rows(mandatory_list, environment)
     for concept in walk_lineage(
         mandatory_list,
@@ -573,21 +575,36 @@ def _nested_rollup_roots(
             or concept.address in finer
             or concept.derivation != Derivation.AGGREGATE
             or not _is_rollable_aggregate(concept)
-            or not all(
-                at_own_grain(concept, grain, environment.concepts)
-                for grain in rows[concept.address]
-            )
         ):
             continue
-        if _exactly_materialized(
+        stored = _exactly_materialized(
             concept, concept.grain, where, environment, datasources, unions
-        ):
-            exact.add(concept.address)
-            continue
-        sources = _rollup_sources(
-            concept, [concept], concept.grain, where, environment, datasources, unions
         )
-        if sources:
+        sources = (
+            []
+            if stored
+            else _rollup_sources(
+                concept,
+                [concept],
+                concept.grain,
+                where,
+                environment,
+                datasources,
+                unions,
+            )
+        )
+        if not stored and not sources:
+            continue
+        if rows is None:
+            rows = _nested_row_grains(mandatory_list, roots, environment)
+        if not all(
+            at_own_grain(concept, grain, environment.concepts)
+            for grain in rows[concept.address]
+        ):
+            continue
+        if stored:
+            exact.add(concept.address)
+        else:
             out[concept.address] = sources
     return exact, out
 
