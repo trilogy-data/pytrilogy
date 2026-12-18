@@ -9,12 +9,12 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines_all,
+)
 from trilogy.core.models.build.functions import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
-)
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines_all,
 )
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,

@@ -1,13 +1,13 @@
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildAggregateWrapper
-from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     joined_fd_closure,
     reads_padded_rows,
     strict_fd_closure,
 )
+from trilogy.core.models.build.functions import BuildAggregateWrapper
+from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
 from trilogy.core.processing.nodes import GroupNode, StrategyNode
 from trilogy.core.processing.v4_helper.constants import (
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,

@@ -12,11 +12,11 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_utility import membership_set_addresses
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_closure,
     strict_fd_closure,
 )
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.nodes import MergeNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import readable_outputs
 

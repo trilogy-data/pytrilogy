@@ -15,6 +15,10 @@ from trilogy.core.models.build.condition_utility import (
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    joined_fd_closure,
+    strict_fd_determines,
+)
 from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import handle_content
@@ -22,10 +26,6 @@ from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.processing.functional_dependency import (
-    joined_fd_closure,
-    strict_fd_determines,
-)
 from trilogy.core.processing.opaque_bindings import opaque_binding_addresses
 from trilogy.core.processing.utility import (
     equivalent_addresses,

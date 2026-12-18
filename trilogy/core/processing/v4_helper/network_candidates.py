@@ -16,7 +16,7 @@ from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import origin_relation_stored
+from trilogy.core.models.build.functional_dependency import origin_relation_stored
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,

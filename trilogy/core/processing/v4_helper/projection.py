@@ -13,12 +13,12 @@ from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines,
+)
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import handle_content
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines,
-)
 from trilogy.core.processing.nodes import SelectNode, StrategyNode, UnionNode
 from trilogy.core.processing.nodes.select_node_v2 import RowsetNode
 from trilogy.utility import append_new

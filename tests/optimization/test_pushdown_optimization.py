@@ -2,6 +2,7 @@ from pathlib import Path
 
 from trilogy import Dialects, Environment, parse
 from trilogy.core.enums import BooleanOperator, ComparisonOperator, Purpose
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -9,7 +10,6 @@ from trilogy.core.models.build.conditions import (
 )
 from trilogy.core.models.execute.cte import UnionCTE
 from trilogy.core.optimizations.utils import condition_contains_atom, reaches
-from trilogy.core.models.build.condition_atoms import decompose_condition
 
 
 def test_pushdown():

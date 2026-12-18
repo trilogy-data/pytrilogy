@@ -14,11 +14,11 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
-from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing import plan_trace
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     strict_fd_determines_all,
 )
+from trilogy.core.models.keyspace import Keyspace
+from trilogy.core.processing import plan_trace
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .concept_graph_relations import computed_origin_relation_members

@@ -12,11 +12,11 @@ from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
-from trilogy.core.models.build.lineage import BuildRowsetItem
-from trilogy.core.models.build.rowsets import handle_content, rowset_of, rowsets_read_by
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     strict_fd_determines,
 )
+from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.build.rowsets import handle_content, rowset_of, rowsets_read_by
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .constants import (

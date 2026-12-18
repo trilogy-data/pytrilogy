@@ -10,12 +10,12 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_determines,
     build_fd_determines_all,
     strict_fd_determines,
 )
+from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.utility import walk_lineage
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel

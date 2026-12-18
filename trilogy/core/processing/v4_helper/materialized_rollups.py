@@ -14,6 +14,10 @@ from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    strict_fd_closure,
+    strict_fd_determines_all,
+)
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     _concepts_reachable,
@@ -28,10 +32,6 @@ from trilogy.core.processing.aggregate_rollup import (
     source_rollup_concepts,
     sourced_arguments,
     total_gate_beside_rows,
-)
-from trilogy.core.processing.functional_dependency import (
-    strict_fd_closure,
-    strict_fd_determines_all,
 )
 from trilogy.core.processing.relation_rollup import (
     relation_rollup_concepts,

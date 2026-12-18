@@ -5,12 +5,12 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.condition_implication import _pinned_values
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.condition_absence import args_holding_on_absent
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     joined_fd_closure,
     reads_select_grain,
     strict_fd_closure,
 )
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS, EdgeKind

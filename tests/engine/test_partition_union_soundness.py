@@ -12,9 +12,6 @@ from trilogy import Dialects
 from trilogy.core.enums import ComparisonOperator, FunctionType, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.conditions import BuildComparison
-from trilogy.core.models.build.functions import BuildFunction
-from trilogy.core.models.core import DataType
 from trilogy.core.models.build.condition_domains import (
     MAX_EXACT_COVERS,
     conditions_partition_domain,
@@ -24,6 +21,9 @@ from trilogy.core.models.build.condition_domains import (
     reduce_expression,
     simplify_conditions,
 )
+from trilogy.core.models.build.conditions import BuildComparison
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.core import DataType
 
 LT, LTE, GT, GTE, EQ, IS, IS_NOT = (
     ComparisonOperator.LT,

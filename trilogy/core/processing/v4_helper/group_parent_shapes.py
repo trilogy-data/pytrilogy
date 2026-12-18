@@ -17,6 +17,10 @@ from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildComparison
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines_all,
+    strict_fd_closure,
+)
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildCaseWhen,
@@ -28,10 +32,6 @@ from trilogy.core.models.build.functions import (
 from trilogy.core.models.build.naming import generate_concept_name
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.processing.aggregate_rollup import pending_rollups
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines_all,
-    strict_fd_closure,
-)
 from trilogy.core.processing.nodes import GroupNode, StrategyNode, WindowNode
 from trilogy.core.processing.nodes.base_node import readable_outputs
 from trilogy.utility import unique

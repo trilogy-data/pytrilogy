@@ -274,7 +274,7 @@ def concepts_to_build_grain_concepts(
     # Drop a component the others determine: a key chain (nation.id ->
     # customer.id -> order.id), or a key a table binds beside its grain.
     if environment is not None:
-        from trilogy.core.processing.functional_dependency import joined_fd_closure
+        from trilogy.core.models.build.functional_dependency import joined_fd_closure
 
         reduced = set(final)
         for addr in sorted(final):

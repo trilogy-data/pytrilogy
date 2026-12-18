@@ -13,7 +13,7 @@ from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.graph_models import ScopeDatasources
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import minimize_build_grain
+from trilogy.core.models.build.functional_dependency import minimize_build_grain
 
 from .group_rule_base import overlap_components
 

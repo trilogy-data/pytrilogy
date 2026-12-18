@@ -17,14 +17,14 @@ from trilogy.core.enums import (
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.aggregate_rollup import (
-    _is_rollable_aggregate,
-    pending_rollups,
-)
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     strict_fd_closure,
     strict_fd_determines,
     strict_fd_determines_all,
+)
+from trilogy.core.processing.aggregate_rollup import (
+    _is_rollable_aggregate,
+    pending_rollups,
 )
 from trilogy.core.processing.nodes import (
     GroupNode,

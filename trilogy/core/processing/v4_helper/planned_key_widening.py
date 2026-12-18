@@ -5,8 +5,8 @@ from collections.abc import Collection
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import strict_fd_determines_all
 from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
-from trilogy.core.processing.functional_dependency import strict_fd_determines_all
 from trilogy.core.processing.nodes import (
     FilterNode,
     GroupNode,

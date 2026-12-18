@@ -28,15 +28,15 @@ from trilogy.core.models.build.conditions import (
 )
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines_all,
+)
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.basic_graph import (
     build_basic_concept_graph,
     get_derivable_concepts,
-)
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines_all,
 )
 
 

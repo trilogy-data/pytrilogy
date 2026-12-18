@@ -5,14 +5,6 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.conditions import (
-    BuildComparison,
-    BuildConditional,
-    BuildParenthetical,
-    BuildWhereClause,
-)
-from trilogy.core.models.build.functions import BuildFunction
-from trilogy.core.models.core import DataType, EnumType
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_domains import (
     conditions_partition_covers,
@@ -31,6 +23,14 @@ from trilogy.core.models.build.condition_utility import (
     merge_conditions,
     strip_condition_atoms,
 )
+from trilogy.core.models.build.conditions import (
+    BuildComparison,
+    BuildConditional,
+    BuildParenthetical,
+    BuildWhereClause,
+)
+from trilogy.core.models.build.functions import BuildFunction
+from trilogy.core.models.core import DataType, EnumType
 
 
 def _enum_concept(name: str, values: list[str]) -> BuildConcept:

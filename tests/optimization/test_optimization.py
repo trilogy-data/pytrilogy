@@ -10,6 +10,7 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
@@ -38,7 +39,6 @@ from trilogy.core.optimizations.predicate_pushdown_removal import (
 )
 from trilogy.core.optimizations.predicate_pushdown_safety import _parent_nullable_in_cte
 from trilogy.core.optimizations.utils import condition_contains_atom, null_padded_nodes
-from trilogy.core.models.build.condition_atoms import decompose_condition
 
 
 def _simple_cte(

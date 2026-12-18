@@ -8,8 +8,8 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.functional_dependency import strict_fd_determines
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .edges import EdgeMap

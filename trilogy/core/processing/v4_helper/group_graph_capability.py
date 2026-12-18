@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     joined_fd_closure,
     strict_fd_determines,
 )

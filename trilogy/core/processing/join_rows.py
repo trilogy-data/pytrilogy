@@ -28,13 +28,13 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.build.functional_dependency import (
+    strict_fd_closure,
+)
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.pairs import ConceptPair, preserved_key_pairs
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.processing.functional_dependency import (
-    strict_fd_closure,
-)
 from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
     is_coalescing_axis,

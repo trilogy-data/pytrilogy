@@ -9,7 +9,7 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.functional_dependency import strict_fd_closure
+from trilogy.core.models.build.functional_dependency import strict_fd_closure
 
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .join_plan_identity import _group_parents

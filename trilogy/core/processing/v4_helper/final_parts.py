@@ -20,13 +20,13 @@ from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, LooseBuildConceptList
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import (
+    build_fd_determines,
+    strict_fd_closure,
+)
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.processing.aggregate_rollup import (
     pending_rollups,
-)
-from trilogy.core.processing.functional_dependency import (
-    build_fd_determines,
-    strict_fd_closure,
 )
 from trilogy.core.processing.group_required import check_if_group_required
 from trilogy.core.processing.nodes import (

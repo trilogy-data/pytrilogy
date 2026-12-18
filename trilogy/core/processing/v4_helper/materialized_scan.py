@@ -10,11 +10,11 @@ from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.processing.aggregate_rollup import (
     _conditions_supported,
     holds_every_kept_row,
 )
-from trilogy.core.processing.functional_dependency import strict_fd_determines
 from trilogy.core.processing.node_generators.select_node import root_is_unsourced
 from trilogy.core.processing.utility import walk_lineage
 

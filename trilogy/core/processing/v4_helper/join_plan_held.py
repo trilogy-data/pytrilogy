@@ -8,12 +8,12 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept, get_concept_row_arguments
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildFilterItem
-from trilogy.core.models.build.rowsets import rowset_of
-from trilogy.core.processing.functional_dependency import (
+from trilogy.core.models.build.functional_dependency import (
     build_fd_closure,
     strict_fd_closure,
 )
+from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.rowsets import rowset_of
 
 from .concept_graph_relations import _memberships
 from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS

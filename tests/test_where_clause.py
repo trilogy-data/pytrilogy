@@ -1,8 +1,8 @@
 # from trilogy.compiler import compile
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.conditions import Parenthetical
-from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.build.condition_utility import is_scalar_condition
+from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import SelectStatement
 from trilogy.dialect.base import BaseDialect
