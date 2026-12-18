@@ -114,3 +114,21 @@ def test_window_over_a_joined_key_shares_its_sibling_cte():
         [("a3", 5, 5, 1, 1), ("a4", None, None, 1, 1), ("b2", 2, 2, 1, 1)]
     ), sql
     assert sql.count("JOIN") == 1, sql
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+def test_window_keeps_its_rowsets_rows_under_a_group(model: str):
+    """`s` is at (species, tree_form), but its window is computed over `r`'s
+    rows, one per city: `count(s.species)` must count Acer once (nested 111)."""
+    query = (
+        "rowset r <- select species, tree_form, city ? city in (city ? "
+        "coalesce(tree_form, 'none') = 'none' or tag = 'x') as v0, count(tree_id ? "
+        "city in (city ? height between 3 and 7)) as v1; "
+        "with s as select r.species, r.tree_form, count(r.species) as o0, rank "
+        "r.tree_form over r.species order by max(r.v0) by r.species, r.tree_form "
+        "desc nulls last as o1; select s.o1, s.tree_form, count(s.species) as p0;"
+    )
+    rows, sql = rows_of(Dialects.DUCK_DB, model, query)
+    assert normalize(rows) == normalize(
+        [(1, "broadleaf", 2), (1, "linden", 1), (1, None, 1)]
+    ), sql
