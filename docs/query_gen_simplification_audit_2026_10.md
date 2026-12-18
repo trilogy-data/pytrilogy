@@ -10733,7 +10733,7 @@ election, not the padded fallback.
        alone): 9 row failures, seven `test_an_unflown_tail_adds_no_flight_values`
        seeds and two discovery pins (`test_a_narrowing_that_widens_a_consumer_is_backed_out`,
        `test_a_witness_own_partial_binding_pads_its_region`); 6 tests' plans
-       grow and 8 shrink, the shrinking ones among the wrong-row plans.
+       grow and 8 shrink.
 
      The other failures in the ablated trees are the worktrees', not the
      cuts': `tests/scripts/test_dependency.py`'s two path-case tests fail in
