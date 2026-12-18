@@ -36,6 +36,8 @@ from trilogy.dialect.base_functions import (
 )
 
 if TYPE_CHECKING:
+    from trilogy.core.models.build.concept import BuildConcept
+    from trilogy.core.models.execute.cte import CTE, UnionCTE
     from trilogy.dialect.config import DialectConfig
     from trilogy.staging import StagingConfig
 
@@ -294,6 +296,10 @@ class DialectSettings:
         # the query being rendered's CTE names, as one alternation: see stable_key
         self._cte_names: re.Pattern[str] | None = None
         self._cte_plans: dict[str, str] = {}
+        # a concept's render inside the CTE being rendered: see render_cte
+        self._concept_renders: (
+            dict[tuple[Any, ...], tuple[BuildConcept, CTE | UnionCTE, str]] | None
+        ) = None
 
     def render_null_flag(self, rendered: str) -> str:
         return f"CASE WHEN {rendered} IS NULL THEN 1 ELSE 0 END"

@@ -101,8 +101,13 @@ def _merge_origin_intermediates(
     emitted = {c.address for c in outputs}
     found: list[BuildConcept] = []
     stack = [c for c in outputs if c.address in primary_addrs and c.lineage]
+    # lineage is a DAG: expanding a shared arg per path is exponential
+    seen: set[str] = set()
     while stack:
         concept = stack.pop()
+        if concept.address in seen:
+            continue
+        seen.add(concept.address)
         assert concept.lineage is not None
         for arg in concept.lineage.concept_arguments:
             if arg.lineage is not None:

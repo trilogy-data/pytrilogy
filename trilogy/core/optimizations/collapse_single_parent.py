@@ -81,12 +81,14 @@ def computes_sensitive_derivation(cte: CTE) -> bool:
     folded in from a child would then apply before that derivation instead of
     over its output."""
     materialized = {addr for addr, sources in cte.source_map.items() if sources}
+    # shared: lineage walked for an earlier column held no window
+    seen: set[str] = set()
     for column in cte.output_columns:
         if column.address in materialized:
             continue
         if column.derivation in SENSITIVE_DERIVATIONS:
             return True
-        if gather_windows(column.lineage, materialized):
+        if gather_windows(column.lineage, materialized, seen):
             return True
     return False
 

@@ -411,7 +411,8 @@ def consumed_parent_column(
 
     renderer = BaseDialect()
     try:
-        rendered = renderer.render_concept_sql(column, cte, alias=False)
+        with renderer.one_render_per_concept():
+            rendered = renderer.render_concept_sql(column, cte, alias=False)
     except Exception:  # unrenderable: not a bare reference
         return None
     q = renderer.QUOTE_CHARACTER
