@@ -75,7 +75,9 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class Environment:
+class EnvironmentFields:
+    """An environment's fields. `Environment` is the one class over them."""
+
     concepts: EnvironmentConceptDict = field(default_factory=EnvironmentConceptDict)
     datasources: EnvironmentDatasourceDict = field(
         default_factory=EnvironmentDatasourceDict
@@ -140,6 +142,8 @@ class Environment:
     _merge_lint_graph: tuple[int, DomainGraph] | None = None
     _origin: DuplicateOrigin | None = field(default=None, repr=False, compare=False)
 
+
+class Environment(EnvironmentFields):
     def freeze(self):
         self.frozen = True
 
