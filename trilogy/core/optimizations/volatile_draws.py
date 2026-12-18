@@ -86,21 +86,29 @@ def _walk(
     sets: dict[str, list[str]],
     uses: Counter[str],
     reads: dict[str, BuildConcept],
-) -> None:
-    """Count each draw `concept` renders here; collect the columns it reads."""
+    below: dict[str, set[str]],
+) -> set[str]:
+    """Count each draw `concept` renders here; collect the columns it reads.
+    Lineage is a DAG: a concept met again renders the draws under it again,
+    counted from `below` without walking it again."""
+    if concept.address in below:
+        uses.update(below[concept.address])
+        return below[concept.address]
+    found: set[str] = set()
+    below[concept.address] = found
     if concept.address in sets:
-        return
+        return found
     if not _computed(cte, concept):
         reads.setdefault(concept.address, concept)
-        return
+        return found
     assert concept.lineage is not None
     if concept.derivation == Derivation.BASIC and draws(concept.lineage):
         uses[concept.address] += 1
         reads.setdefault(concept.address, concept)
-        if uses[concept.address] > 1:
-            return
+        found.add(concept.address)
     for arg in concept.lineage.concept_arguments:
-        _walk(cte, arg, sets, uses, reads)
+        found |= _walk(cte, arg, sets, uses, reads, below)
+    return found
 
 
 def _redrawn(cte: CTE) -> dict[str, BuildConcept] | None:
@@ -109,8 +117,9 @@ def _redrawn(cte: CTE) -> dict[str, BuildConcept] | None:
     uses: Counter[str] = Counter()
     reads: dict[str, BuildConcept] = {}
     sets = _sets(cte)
+    below: dict[str, set[str]] = {}
     for root in _roots(cte):
-        _walk(cte, root, sets, uses, reads)
+        _walk(cte, root, sets, uses, reads, below)
     if not uses:
         return None
     if cte.group_to_grain or max(uses.values()) > 1:
