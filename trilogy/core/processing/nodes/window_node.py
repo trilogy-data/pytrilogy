@@ -25,6 +25,7 @@ def window_can_be_null(concept: BuildConcept, nullable: set[str]) -> bool:
 
 class WindowNode(StrategyNode):
     source_type = SourceType.WINDOW
+    inherits_parent_grain = True
 
     def __init__(
         self,

@@ -220,12 +220,16 @@ def zero_tested_count(e: BuildComparison) -> str | None:
     return left.address if len(answers) == 1 else None
 
 
-def _constant_column(c: BuildConcept) -> bool:
-    """A constant, a rowset's column of one, or a scalar over constants."""
+def _constant_column(c: BuildConcept, cte: CTE | UnionCTE) -> bool:
+    """A constant, a rowset's column of one, or a scalar over constants, that
+    this CTE renders itself: one read off a parent may be NULL on the rows a
+    join pads (`union join`), so it is a column there."""
+    if cte.source_map.get(c.address):
+        return False
     c = body_column(c)
     if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
         args = c.lineage.rendered_concept_arguments
-        return bool(args) and all(_constant_column(a) for a in args)
+        return bool(args) and all(_constant_column(a, cte) for a in args)
     return c.derivation == Derivation.CONSTANT
 
 
@@ -382,7 +386,7 @@ class ExpressionRenderer(DialectCatalog):
         items = [
             i
             for i in (cte.order_by.items if cte.order_by else [])
-            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr))
+            if not (isinstance(i.expr, BuildConcept) and _constant_column(i.expr, cte))
         ]
         return [self.render_order_item(i, cte) for i in items] or None
 
