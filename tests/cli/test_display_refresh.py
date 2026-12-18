@@ -96,7 +96,7 @@ def rich_mode(request):
 
 
 def _make_watermarks():
-    from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+    from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
     from trilogy.execution.state.watermarks import DatasourceWatermark
 
     return {
@@ -114,7 +114,7 @@ def _make_watermarks():
 
 
 def _make_env_max():
-    from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+    from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 
     return {
         "ts_field": UpdateKey(
@@ -255,7 +255,7 @@ class TestShowGroupedRefreshAssets:
 
 class TestShowRootProbeBreakdown:
     def test_shows_concept_and_max(self, rich_mode):
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
         from trilogy.execution.state.watermarks import DatasourceWatermark
 
         root_watermarks = {
@@ -269,7 +269,7 @@ class TestShowRootProbeBreakdown:
                 }
             )
         }
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 
         concept_max = {
             "ts_field": UpdateKey(
@@ -293,7 +293,7 @@ class TestShowRootProbeBreakdown:
 
 class TestShowAssetStatusSummary:
     def test_shows_status(self, rich_mode):
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
         from trilogy.execution.state.watermarks import DatasourceWatermark
 
         watermarks = {
@@ -323,7 +323,7 @@ class TestShowAssetStatusSummary:
         assert "too old" in captured
 
     def test_up_to_date_status(self, rich_mode):
-        from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+        from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
         from trilogy.execution.state.watermarks import DatasourceWatermark
 
         watermarks = {

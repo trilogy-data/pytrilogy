@@ -21,7 +21,7 @@ from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionData
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import EnumType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.basic_graph import (
     build_basic_concept_graph,
     get_derivable_concepts,

@@ -34,7 +34,7 @@ from trilogy.core.models.build.conditions import (
     BuildSubselectComparison,
 )
 from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.models.datasource import Address, AddressArgument
+from trilogy.core.models.datasource.address import Address, AddressArgument
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join

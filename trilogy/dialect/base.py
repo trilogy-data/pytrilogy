@@ -16,7 +16,7 @@ from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, logger
 from trilogy.core.enums import CreateMode, PersistMode, ShowCategory
 from trilogy.core.internal import DEFAULT_CONCEPTS
 from trilogy.core.models.author.concept import ConceptRef
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.query_persist import process_persist

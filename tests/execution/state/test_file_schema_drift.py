@@ -15,7 +15,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import AddressType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.base import BaseDialect
 from trilogy.execution.state.state_store import (

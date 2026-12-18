@@ -32,20 +32,19 @@ from trilogy.core.models.author.conditions import WhereClause
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.author.lineage import Comment, OrderBy
 from trilogy.core.models.core import DataType, ListWrapper
-from trilogy.core.models.datasource import (
-    LAG_UNIT_SECONDS,
+from trilogy.core.models.datasource.address import (
     Address,
     AddressArgument,
-    ColumnAssignment,
-    Datasource,
+    StorageValue,
+    validate_storage,
+)
+from trilogy.core.models.datasource.columns import ColumnAssignment, RawColumnExpr
+from trilogy.core.models.datasource.datasource import Datasource, resolves_from
+from trilogy.core.models.datasource.freshness import LAG_UNIT_SECONDS, FreshnessLag
+from trilogy.core.models.datasource.template import (
     DatasourceAssertion,
     DatasourceTemplate,
-    FreshnessLag,
-    RawColumnExpr,
-    StorageValue,
     compose_datasource,
-    resolves_from,
-    validate_storage,
 )
 from trilogy.parsing.helpers import comment_body
 from trilogy.parsing.v2.rules.token_rules import is_constant, named_concept

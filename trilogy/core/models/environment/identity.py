@@ -9,7 +9,7 @@ from weakref import ReferenceType
 
 from trilogy.core.enums import JoinType
 from trilogy.core.models.author.concept import Concept
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 
 if TYPE_CHECKING:
     from trilogy.core.models.environment.environment import Environment

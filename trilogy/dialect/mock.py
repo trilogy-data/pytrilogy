@@ -33,7 +33,9 @@ from trilogy.core.models.core import (
     TraitDataType,
     ValidatedType,
 )
-from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.execute import ProcessedMockStatement
 from trilogy.core.union_find import find

@@ -17,7 +17,9 @@ from trilogy.core.models.build.concept import (
 )
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
-from trilogy.core.models.datasource import Address, DatasourceMetadata, RawColumnExpr
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import RawColumnExpr
+from trilogy.core.models.datasource.datasource import DatasourceMetadata
 
 LOGGER_PREFIX = "[MODELS_BUILD]"
 

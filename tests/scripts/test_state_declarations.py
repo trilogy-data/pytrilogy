@@ -18,7 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from trilogy import Dialects, Environment
-from trilogy.core.models.datasource import UpdateKey, UpdateKeyType
+from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 from trilogy.execution.state import StateSnapshot
 from trilogy.execution.state.declaration import (
     canonical,

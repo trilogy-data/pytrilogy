@@ -61,7 +61,9 @@ from trilogy.core.models.author.lineage import (
 )
 from trilogy.core.models.author.select_grain import set_select_grain
 from trilogy.core.models.core import DataType, TraitDataType, ValidatedType
-from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.cache import validate_concepts
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.environment.environment import Environment

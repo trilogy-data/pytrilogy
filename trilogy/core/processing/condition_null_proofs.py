@@ -29,7 +29,7 @@ from trilogy.core.models.build.functions import (
     is_grain_pinned,
 )
 from trilogy.core.models.core import ListWrapper, TupleWrapper
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.processing.condition_atoms import (
     CONDITION_TYPES,

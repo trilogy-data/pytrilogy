@@ -21,7 +21,7 @@ from click import UNPROCESSED, argument, option, pass_context
 from click import Path as ClickPath
 from click.exceptions import Exit
 
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.dialect.enums import Dialects
 from trilogy.execution.config import RuntimeConfig
 from trilogy.execution.report import emit_report, get_report_sink, report_run

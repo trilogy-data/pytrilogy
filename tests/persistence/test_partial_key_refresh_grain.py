@@ -8,7 +8,11 @@ built from its grain's rows, so the refresh must write only the fact's rows.
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.datasource import UpdateKey, UpdateKeys, UpdateKeyType
+from trilogy.core.models.datasource.freshness import (
+    UpdateKey,
+    UpdateKeys,
+    UpdateKeyType,
+)
 
 DIRECT = """
 key k string;

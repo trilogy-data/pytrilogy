@@ -25,7 +25,7 @@ from trilogy.core.models.core import (
     ListWrapper,
     TupleWrapper,
 )
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.models.execute.datasource import QueryDatasource

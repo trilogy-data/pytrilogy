@@ -37,7 +37,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from trilogy.core.models.datasource import UpdateKey
+from trilogy.core.models.datasource.freshness import UpdateKey
 from trilogy.execution.state.declaration import DeclarationKey, declaration_key
 from trilogy.execution.state.watermarks import DatasourceWatermark
 from trilogy.utility import utc_now_iso

@@ -13,7 +13,8 @@ from trilogy.core.enums import JoinType
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.author.custom import CustomFunctionFactory, CustomType
 from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
-from trilogy.core.models.datasource import DatasourceTemplate, EnvironmentDatasourceDict
+from trilogy.core.models.datasource.datasource import EnvironmentDatasourceDict
+from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.cache import get_version
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.environment.identity import DuplicateOrigin

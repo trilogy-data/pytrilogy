@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from click.testing import CliRunner
 
 from tests.scripts._fault_dialect import FailingExecutor
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.enums import Dialects

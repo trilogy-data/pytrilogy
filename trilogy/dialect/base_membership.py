@@ -23,7 +23,7 @@ from trilogy.core.models.core import (
     ListWrapper,
     TupleWrapper,
 )
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_concepts import (
     BASE_INVALID,

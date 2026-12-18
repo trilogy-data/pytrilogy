@@ -6,7 +6,7 @@ import pytest
 from trilogy import Dialects, Environment, Executor
 from trilogy.constants import CONFIG, ParserBackend
 from trilogy.core.address_inputs import MissingSourceArgumentException
-from trilogy.core.models.datasource import AddressArgument
+from trilogy.core.models.datasource.address import AddressArgument
 from trilogy.core.models.execute.cte import CTE
 from trilogy.parsing.v2.model import HydrationError
 from trilogy.utility import field_values

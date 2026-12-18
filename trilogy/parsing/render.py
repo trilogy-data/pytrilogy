@@ -89,15 +89,10 @@ from trilogy.core.models.core import (
     TupleWrapper,
     ValidatedType,
 )
-from trilogy.core.models.datasource import (
-    Address,
-    AddressArgument,
-    ColumnAssignment,
-    Datasource,
-    DatasourceTemplate,
-    Query,
-    RawColumnExpr,
-)
+from trilogy.core.models.datasource.address import Address, AddressArgument, Query
+from trilogy.core.models.datasource.columns import ColumnAssignment, RawColumnExpr
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (

@@ -32,13 +32,10 @@ from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper
-from trilogy.core.models.datasource import (
-    Address,
-    Datasource,
-    DatasourceTemplate,
-    StorageValue,
-    UpdateKeys,
-)
+from trilogy.core.models.datasource.address import Address, StorageValue
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import UpdateKeys
+from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.statements.author import (

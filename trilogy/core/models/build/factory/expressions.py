@@ -62,7 +62,7 @@ from trilogy.core.models.build.functions import (
 )
 from trilogy.core.models.build.lineage import BuildAlignItem, BuildRowsetLineage
 from trilogy.core.models.core import ListWrapper, MapWrapper
-from trilogy.core.models.datasource import ColumnAssignment
+from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.utility import string_to_hash
 
 

@@ -20,7 +20,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.rowsets import body_column
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE

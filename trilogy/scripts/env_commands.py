@@ -17,7 +17,7 @@ from click.exceptions import Exit
 
 from trilogy import Executor
 from trilogy.constants import logger
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.dialect.enums import Dialects
 from trilogy.execution.config import RuntimeConfig
 from trilogy.execution.envs import (
@@ -221,7 +221,7 @@ def _collect_publish_assets(
     through ``rewritable_address``, the same predicate the build's transform
     uses: publish must consider exactly what a build would have prefixed.
     """
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.core.statements.execute import ProcessedQueryPersist
     from trilogy.scripts.common import create_executor_for_script
     from trilogy.scripts.dependency import ScriptNode

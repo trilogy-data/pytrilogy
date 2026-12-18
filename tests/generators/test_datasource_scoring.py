@@ -25,7 +25,7 @@ from trilogy.core.models.build.conditions import (
 )
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.core import DataType, EnumType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.node_generators.select_helpers.datasource_injection import (
     _best_enum_union,
     _claim_atoms,

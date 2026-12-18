@@ -9,7 +9,7 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.enums import ChartType, IOType
 from trilogy.core.models.core import DataType, NumericType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.statements.execute import (
     ProcessedChartLayer,
     ProcessedChartStatement,

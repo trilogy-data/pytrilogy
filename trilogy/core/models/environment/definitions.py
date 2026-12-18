@@ -27,7 +27,8 @@ from trilogy.core.models.author.lineage import (
     SelectLineage,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import Datasource, DatasourceTemplate
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.fields import EnvironmentFields
 from trilogy.core.models.environment.identity import datasource_structural_signature
 

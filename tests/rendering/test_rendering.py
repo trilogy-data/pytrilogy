@@ -36,7 +36,9 @@ from trilogy.core.models.core import (
     NumericType,
     TupleWrapper,
 )
-from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.environment.imports import Import
 from trilogy.core.statements.author import (
@@ -1022,11 +1024,9 @@ address `bigquery-public-data.iowa_liquor_sales.sales`;
 
 
 def test_render_unquoted_table_address_stays_bare():
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     id = Concept(name="id", datatype=DataType.INTEGER, purpose=Purpose.KEY)
     ds = Datasource(
@@ -1040,11 +1040,9 @@ def test_render_unquoted_table_address_stays_bare():
 
 def test_render_unquoted_address_with_hyphen_gets_quoted():
     """Addresses built programmatically without ``quoted`` still render parseably."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     id = Concept(name="id", datatype=DataType.INTEGER, purpose=Purpose.KEY)
     ds = Datasource(
@@ -1066,11 +1064,9 @@ def test_render_unquoted_address_with_hyphen_gets_quoted():
 
 def test_render_file_address_single_path():
     """Single-file `file `path`` form preserves the literal location."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",
@@ -1091,11 +1087,9 @@ def test_render_file_address_single_path():
 
 def test_render_file_address_array_form():
     """Multi-file `file [`a`, `b`]` form round-trips."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",
@@ -1118,11 +1112,9 @@ def test_render_file_address_array_form():
 
 def test_render_file_address_write_location():
     """`file `read`:`write`` form is preserved."""
-    from trilogy.core.models.datasource import (
-        Address,
-        ColumnAssignment,
-        Datasource,
-    )
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.columns import ColumnAssignment
+    from trilogy.core.models.datasource.datasource import Datasource
 
     user_id = Concept(
         name="user_id",

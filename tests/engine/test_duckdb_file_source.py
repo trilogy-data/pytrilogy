@@ -8,7 +8,7 @@ from trilogy import Dialects
 from trilogy.core.enums import AddressType, FunctionType, Purpose
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.environment.environment import Environment
 from trilogy.dialect.config import DuckDBConfig
 from trilogy.dialect.duckdb import DuckDBDialect

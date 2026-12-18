@@ -14,7 +14,7 @@ from trilogy.core.models.build.concept import (
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
-from trilogy.core.models.datasource import RawColumnExpr
+from trilogy.core.models.datasource.columns import RawColumnExpr
 
 if TYPE_CHECKING:
     from trilogy.core.models.execute.cte import CTE, UnionCTE

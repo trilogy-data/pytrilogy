@@ -208,7 +208,7 @@ def _mock_name(datasource) -> str:
     its physical address. The same key is derived from the flattened-env
     datasource (for materialization) and the per-file datasource statement (for
     repointing), so the two always agree."""
-    from trilogy.core.models.datasource import Address
+    from trilogy.core.models.datasource.address import Address
 
     address = datasource.address
     if isinstance(address, Address):
@@ -294,7 +294,7 @@ def build_mock_image(
     query, and script datasources all become mock tables, so the unit tier has
     no address-shape restrictions."""
     from trilogy.core.exceptions import ConfigurationException
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.core.models.environment.environment import Environment
     from trilogy.parser import parse_text
     from trilogy.parsing.render import Renderer

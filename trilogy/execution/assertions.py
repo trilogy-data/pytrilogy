@@ -47,7 +47,9 @@ from trilogy.core.exceptions import (
     UnresolvableQueryException,
 )
 from trilogy.core.models.author.concept import ConceptRef, Grain
-from trilogy.core.models.datasource import Address, Datasource, DatasourceAssertion
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.template import DatasourceAssertion
 from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.exceptions import (
     is_missing_source_error,

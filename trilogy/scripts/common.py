@@ -42,7 +42,7 @@ from trilogy.scripts.project_config import (  # noqa: F401
 from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.execution.state import DatasourceWatermark, RefreshPolicy
 
 # Default stat types to display in output; easily configurable

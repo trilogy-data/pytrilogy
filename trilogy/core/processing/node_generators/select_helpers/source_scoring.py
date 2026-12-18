@@ -14,7 +14,7 @@ from trilogy.core.graph_models import (
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.processing.condition_atoms import decompose_condition
 from trilogy.core.processing.condition_implication import condition_implies
 from trilogy.core.processing.condition_utility import condition_required_addresses

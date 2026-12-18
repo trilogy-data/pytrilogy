@@ -7,7 +7,7 @@ from trilogy.core.exceptions import ModelValidationError
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import BuildComparison, BuildConditional
 from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.execute.cte import CTE
 from trilogy.core.models.execute.datasource import QueryDatasource

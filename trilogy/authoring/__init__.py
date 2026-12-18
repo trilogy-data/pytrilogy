@@ -52,7 +52,8 @@ from trilogy.core.models.core import (
     ValidatedType,
     ValueRange,
 )
-from trilogy.core.models.datasource import Address, Datasource, DatasourceMetadata
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.datasource import Datasource, DatasourceMetadata
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.environment.imports import DictImportResolver
 from trilogy.core.statements.author import (
@@ -84,7 +85,7 @@ __all__ = [
     # trilogy.constants
     "DEFAULT_NAMESPACE",
     "STATEMENT_TYPES",
-    # trilogy.core.models.datasource
+    # trilogy.core.models.datasource.datasource
     "Address",
     # trilogy.core.models.author
     "AggregateWrapper",

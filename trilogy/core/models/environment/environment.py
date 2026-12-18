@@ -11,7 +11,7 @@ from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.exceptions import FrozenEnvironmentException
 from trilogy.core.models.author.concept import Concept, UndefinedConcept
 from trilogy.core.models.author.custom import CustomFunctionFactory
-from trilogy.core.models.datasource import EnvironmentDatasourceDict
+from trilogy.core.models.datasource.datasource import EnvironmentDatasourceDict
 from trilogy.core.models.environment.cache import (
     _concept_adapter,
     _custom_type_adapter,

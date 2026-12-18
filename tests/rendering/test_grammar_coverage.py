@@ -23,11 +23,9 @@ from trilogy.core.enums import (
 from trilogy.core.models.author.concept import Concept, ConceptRef
 from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import (
-    Address,
-    ColumnAssignment,
-    Datasource,
-)
+from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,

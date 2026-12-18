@@ -43,13 +43,9 @@ from trilogy.core.models.author.conditions import (
 )
 from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.core import DataType, ListWrapper
-from trilogy.core.models.datasource import (
-    ColumnAssignment,
-    Datasource,
-    RawColumnExpr,
-    UpdateKey,
-    UpdateKeyType,
-)
+from trilogy.core.models.datasource.columns import ColumnAssignment, RawColumnExpr
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.freshness import UpdateKey, UpdateKeyType
 from trilogy.core.models.execute.cte import CTE
 from trilogy.execution.state.exceptions import (
     UNRESOLVABLE_ERRORS,

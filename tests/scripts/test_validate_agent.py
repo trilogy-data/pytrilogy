@@ -78,7 +78,8 @@ def test_seed_workspace_leaves_remote_paths(model_dir, tmp_path):
 
 
 def test_repoint_datasource_address():
-    from trilogy.core.models.datasource import Address, Datasource
+    from trilogy.core.models.datasource.address import Address
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     env = Environment()
@@ -95,7 +96,7 @@ def test_repoint_datasource_address():
 
 
 def test_mock_name_keyed_by_address():
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     def ds_of(src):
@@ -385,7 +386,7 @@ def test_seed_workspace_honors_exclude(model_dir, tmp_path):
 
 
 def test_mock_name_for_non_address_location():
-    from trilogy.core.models.datasource import Datasource
+    from trilogy.core.models.datasource.datasource import Datasource
     from trilogy.parser import parse_text
 
     _, stmts = parse_text(

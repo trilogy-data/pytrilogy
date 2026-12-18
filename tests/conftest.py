@@ -23,7 +23,8 @@ from trilogy.core.models.author.functions import (
     OrderItem,
 )
 from trilogy.core.models.core import DataType
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.environment import Environment
 from trilogy.scripts import display_core
 

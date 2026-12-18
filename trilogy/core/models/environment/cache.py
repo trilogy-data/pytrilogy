@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pydantic import TypeAdapter as _TypeAdapter
 
-from trilogy.core.models.datasource import Datasource
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 
 _concept_ta: _TypeAdapter | None = None

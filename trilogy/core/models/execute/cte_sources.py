@@ -16,7 +16,7 @@ from trilogy.core.models.build.concept import (
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
-from trilogy.core.models.datasource import Address
+from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.filters import collapsed_filters
 from trilogy.core.models.execute.joins import Join, NamedSource

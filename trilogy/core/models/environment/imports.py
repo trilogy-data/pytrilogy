@@ -18,7 +18,8 @@ from trilogy.core.models.author.concept import (
 )
 from trilogy.core.models.author.custom import CustomFunctionFactory, CustomType
 from trilogy.core.models.core import StructType
-from trilogy.core.models.datasource import Datasource, DatasourceTemplate
+from trilogy.core.models.datasource.datasource import Datasource
+from trilogy.core.models.datasource.template import DatasourceTemplate
 
 if TYPE_CHECKING:
     from trilogy.core.models.environment.environment import Environment

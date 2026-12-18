@@ -123,7 +123,8 @@ from trilogy.core.models.core import (
     ValidatedType,
     arg_to_datatype,
 )
-from trilogy.core.models.datasource import ColumnAssignment, Datasource
+from trilogy.core.models.datasource.columns import ColumnAssignment
+from trilogy.core.models.datasource.datasource import Datasource
 from trilogy.core.models.derivation import (
     calculate_derivation,
     calculate_granularity,
