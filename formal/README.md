@@ -4685,11 +4685,13 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   a CTE naming a draw twice into an inner CTE drawing it as a column, points
   a CTE that scans a table (or folded it in) at that table's drawing scan,
   looks a draw up there by the table's key where a CTE draws over rows a
-  parent passed it, and folds two drawing scans of the same rows into one.
+  parent passed it (whether or not the draw reads that key: `z <-
+  random(1000) + g * 0` is one value per row too), and folds two drawing
+  scans of the same rows into one.
   SQLite and ClickHouse materialize a CTE that draws (ClickHouse under
   `enable_materialized_cte`). A draw named once is left inline
   (`Sharing.inlined_once_is_drawn`). On main, 85 of the 90 cases of
-  `tests/core/test_volatile_concept_laws.py` fail, and 21 of the 22 of
+  `tests/core/test_volatile_concept_laws.py` fail, and 29 of the 31 of
   `test_volatile_concept_shapes.py`.
 
 ## Limits

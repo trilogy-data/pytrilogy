@@ -2,8 +2,8 @@
 (formal/Trilogy/Sharing.lean, 0.3.595), on DuckDB, SQLite and ClickHouse
 through chdb where it installs.
 
-Each case shows `x <- random(1000) + id * 0` beside expressions of it, and
-maybe a WHERE on it, and checks every output against the row's own `x`:
+Each case shows `x <- random(1000) + k * 0`, over the row's key or its group,
+beside expressions of it, and maybe a WHERE on it, and checks every output against the row's own `x`:
 
 - an expression of `x` is that expression of the shown `x`
   (`Sharing.drawn_outputs_agree`; main drew `x` again per column,
@@ -34,7 +34,7 @@ MODEL = """
 key id int;
 property id.g int;
 datasource draws (id: id, g: g) grain (id) address draws;
-auto x <- random(1000) + id * 0;
+auto x <- random(1000) + {reads} * 0;
 """
 DDL = {
     Dialects.DUCK_DB: "create table draws (id int, g int)",
@@ -81,21 +81,24 @@ OUTPUTS: dict[str, tuple[str, Check]] = {
 
 # a WHERE keeping the rows whose `x` passes, plain or through a set
 WHERES = ["", " where x > {t}", " where id in (id ? x > {t})"]
+# a draw reading only the group is still one value per row (main drew it
+# again under a set of its rows: the lookup by `id` once needed it to read `id`)
+READS = ["id", "g"]
 
 
-def _case(seed: int) -> tuple[list[str], str]:
+def _case(seed: int) -> tuple[list[str], str, str]:
     rng = random.Random(seed)
     names = rng.sample(sorted(OUTPUTS), rng.randint(1, 3))
-    return names, rng.choice(WHERES)
+    return names, rng.choice(WHERES), rng.choice(READS)
 
 
-def _executor(dialect: Dialects) -> Executor:
+def _executor(dialect: Dialects, reads: str) -> Executor:
     executor = new_executor(dialect)
     executor.execute_raw_sql("drop table if exists draws")
     executor.execute_raw_sql(DDL[dialect])
     rows = ", ".join(f"({k}, {k % 4})" for k in range(ROWS))
     executor.execute_raw_sql(f"insert into draws values {rows}")
-    executor.parse_text(MODEL)
+    executor.parse_text(MODEL.format(reads=reads))
     return executor
 
 
@@ -116,9 +119,9 @@ def _query(names: list[str], where: str, t: float) -> str:
     ],
 )
 def test_volatile_concept_is_one_value(dialect: Dialects, seed: int) -> None:
-    names, where = _case(seed)
+    names, where, reads = _case(seed)
     t = MEDIAN[dialect]
-    executor = _executor(dialect)
+    executor = _executor(dialect, reads)
     got = executor.execute_text(_query(names, where, t))[-1].fetchall()
     rows = [{"id": r[0], "g": r[1], "x": r[2], "v": r[3:]} for r in got]
     if where:

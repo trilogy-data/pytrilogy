@@ -11,10 +11,10 @@ from trilogy import Dialects, Environment
 
 ROWS = 200
 TABLE = {
-    Dialects.DUCK_DB: f"select id, id % 3 as g from range({ROWS}) t(id)",
+    Dialects.DUCK_DB: f"select id, id % 3 as g, nullif(id % 5, 0) as n from range({ROWS}) t(id)",
     Dialects.SQLITE: (
         "with recursive r(id) as (select 0 union all select id + 1 from r "
-        f"where id < {ROWS - 1}) select id, id % 3 as g from r"
+        f"where id < {ROWS - 1}) select id, id % 3 as g, nullif(id % 5, 0) as n from r"
     ),
 }
 # random(n) is a fraction on DuckDB and an integer below n on SQLite
@@ -25,9 +25,17 @@ Rows = list[tuple]
 
 def _model(dialect: Dialects) -> str:
     return (
-        "key id int; property id.g int; "
-        f"datasource d (id: id, g: g) grain (id) query '''{TABLE[dialect]}'''; "
-        "auto x <- random(1000) + id * 0; "
+        "key id int; property id.g int; property id.n int?; "
+        f"datasource d (id: id, g: g, n: ?n) grain (id) "
+        f"query '''{TABLE[dialect]}'''; "
+        "auto x <- random(1000) + id * 0; auto w <- random(1000) + n * 0; "
+        "auto z <- random(1000) + g * 0; "
+    )
+
+
+def _ranked(rows: Rows) -> bool:
+    return all(
+        r[3] == 1 + sum(1 for q in rows if q[1] == r[1] and q[2] < r[2]) for r in rows
     )
 
 
@@ -75,11 +83,32 @@ SHAPES: dict[str, tuple[str, Callable[[Rows, float], bool]]] = {
             "select id, g, x, rank id over g order by x asc as k "
             "where id in (id ? x > {t});"
         ),
-        lambda rows, t: all(
-            r[2] > t
-            and r[3] == 1 + sum(1 for q in rows if q[1] == r[1] and q[2] < r[2])
-            for r in rows
+        lambda rows, t: all(r[2] > t for r in rows) and _ranked(rows),
+    ),
+    "ranked_by_a_group_draw_under_a_set": (
+        (
+            "select id, g, z, rank id over g order by z asc as k "
+            "where id in (id ? z > {t});"
         ),
+        lambda rows, t: all(r[2] > t for r in rows) and _ranked(rows),
+    ),
+    "nullable_under_a_set_of_its_rows": (
+        "select id, g, w where id in (id ? w > {t});",
+        lambda rows, t: all(r[2] > t for r in rows),
+    ),
+    "ordered_by_it": (
+        "select id, g, x, x * 2 as y order by x asc;",
+        lambda rows, t: [r[2] for r in rows] == sorted(r[2] for r in rows)
+        and all(r[3] == 2 * r[2] for r in rows),
+    ),
+    "in_a_union": (
+        (
+            "with u as union((select id, x, x * 2 as y), "
+            "(select id, x, x * 3 as y)) -> (uid, ux, uy); "
+            "select u.uid, u.ux, u.uy;"
+        ),
+        lambda rows, t: {r[0] for r in rows} == set(range(ROWS))
+        and all(r[2] in (2 * r[1], 3 * r[1]) for r in rows),
     ),
     "written_as_text": (
         "select id, g, x, cast(x as string) as s;",
@@ -113,3 +142,16 @@ def test_one_draw_needs_no_split() -> None:
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
     sql = executor.generate_sql(_model(Dialects.DUCK_DB) + "select id, x;")[-1]
     assert "WITH" not in sql
+
+
+def test_a_rollup_totals_its_groups_draws() -> None:
+    executor = Dialects.DUCK_DB.default_executor(environment=Environment())
+    rows = executor.execute_text(
+        _model(Dialects.DUCK_DB)
+        + "select *rollup((select g, max(x) as m, sum(x) as s), g);"
+    )[-1].fetchall()
+    total = next(r for r in rows if r[0] is None)
+    groups = [r for r in rows if r[0] is not None]
+    assert len(groups) == 3
+    assert total[1] == max(r[1] for r in groups)
+    assert abs(total[2] - sum(r[2] for r in groups)) < 1e-9

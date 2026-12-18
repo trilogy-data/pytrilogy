@@ -211,19 +211,9 @@ def _drawn(cte: CTE) -> frozenset[str]:
     )
 
 
-def _absorb(keep: CTE, drop: CTE) -> None:
+def _covers(keep: CTE, drop: CTE) -> bool:
     present = {c.address for c in keep.output_columns}
-    for column in drop.output_columns:
-        if column.address in present:
-            continue
-        append_new(keep.output_columns, column)
-        keep.source_map.setdefault(column.address, drop.source_map[column.address])
-        append_new(keep.source.output_concepts, column)
-        if column.address in drop.source.source_map:
-            keep.source.source_map.setdefault(
-                column.address, drop.source.source_map[column.address]
-            )
-    keep.hidden_concepts = keep.hidden_concepts & drop.hidden_concepts
+    return all(c.address in present for c in drop.output_columns)
 
 
 def _drawer_of(cte: CTE) -> tuple[BuildDatasource, str] | None:
@@ -341,9 +331,9 @@ def _node_for(cte: CTE, token: str) -> CTE | UnionCTE | None:
 
 
 def _look_up(cte: CTE, drawers: dict[str, tuple[CTE, str]]) -> None:
-    """A CTE drawing over rows a parent passes it, where the draw reads only
-    a key of a table that has a drawer, looks the draw up there by that key:
-    the draw is one value per key."""
+    """A CTE drawing over rows a parent passes it, carrying the grain key of
+    a table that has a drawer, looks the draw up there by that key: the draw
+    is one value per row of the table."""
     for drawer, token in drawers.values():
         table = _scanned(drawer)
         if drawer is cte or table is None:
@@ -353,7 +343,8 @@ def _look_up(cte: CTE, drawers: dict[str, tuple[CTE, str]]) -> None:
             if concept.address not in _drawn(cte) & _drawn(drawer):
                 continue
             assert concept.lineage is not None
-            keys = [k for k in concept.lineage.concept_arguments if k.address in grain]
+            carried = [*concept.lineage.concept_arguments, *cte.output_columns]
+            keys = list({k.address: k for k in carried if k.address in grain}.values())
             sources = [cte.source_map.get(k.address, []) for k in keys]
             if {k.address for k in keys} != grain or any(len(s) != 1 for s in sources):
                 continue
@@ -387,7 +378,8 @@ def _fold_twin_draws(
     output: list[CTE | UnionCTE], root_cte: CTE | UnionCTE, inlined: set[str]
 ) -> list[CTE | UnionCTE]:
     """Two CTEs drawing one value over the same rows (a row read beside a
-    group of those rows) draw it once: the second folds into the first."""
+    group of those rows) draw it once: the second folds into the first, when
+    the first outputs every column the second does."""
     kept: dict[tuple, CTE] = {}
     dropped: list[CTE] = []
     for cte in output:
@@ -398,10 +390,10 @@ def _fold_twin_draws(
         if rows is None or not drawn:
             continue
         twin = next((k for r, k in kept.items() if r == rows), None)
-        if twin is None or not drawn & _drawn(twin):
+        if twin is None or not drawn & _drawn(twin) or not _covers(twin, cte):
             kept.setdefault(rows, cte)
             continue
-        _absorb(twin, cte)
+        twin.hidden_concepts &= cte.hidden_concepts
         for consumer in output:
             if isinstance(consumer, CTE) and any(
                 p.name == cte.name for p in consumer.parent_ctes
