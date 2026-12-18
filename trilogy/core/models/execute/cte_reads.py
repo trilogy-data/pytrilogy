@@ -140,7 +140,7 @@ class CTEReads(CTESources):
         join = self.joins[0]
         right = self.alias_of(join.right)
         if join.join_type is JoinType.RIGHT_OUTER:
-            preserved = {right}
+            preserved = frozenset({right})
         elif join.join_type is JoinType.LEFT_OUTER:
             preserved = self.from_scope_aliases() - {right}
         else:
@@ -149,17 +149,25 @@ class CTEReads(CTESources):
         own = [r for r in kept if r[0].address == concept.address]
         return own[:1] or kept or reads
 
-    def from_scope_aliases(self) -> set[str]:
+    def from_scope_aliases(self) -> frozenset[str]:
         """Alias tokens referenceable in this CTE's rendered FROM clause: the
         base plus every join participant. A parent wired in only through an
         EXISTS subquery (the post-aggregation HAVING semijoin) is in
         parent_ctes, and can appear in source_map, but is not in scope."""
+        held = self._render_scope
+        if held is None:
+            return self._from_scope_aliases()
+        if held.from_scope_aliases is None:
+            held.from_scope_aliases = self._from_scope_aliases()
+        return held.from_scope_aliases
+
+    def _from_scope_aliases(self) -> frozenset[str]:
         scope = {self.base_alias}
         for join in self.joins:
             if not isinstance(join, Join):
                 continue
             scope.update(self.alias_of(c) for c in join.participants())
-        return scope
+        return frozenset(scope)
 
     def get_alias(
         self, concept: BuildConcept, source: str | None = None

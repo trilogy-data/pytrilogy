@@ -250,6 +250,7 @@ _UNTRACED = {
     "QueryDatasource.source_map": "per-column routing; the tree's joins show it",
     "CTE.source_map": "per-column routing; the CTE's joins show it",
     "CTE.input_values": "read when the query runs, after planning",
+    "CTE._render_scope": "held only while a render runs, never plan state",
 }
 
 

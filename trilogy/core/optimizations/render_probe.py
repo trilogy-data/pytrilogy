@@ -7,8 +7,11 @@ dialect layer."""
 
 from typing import TYPE_CHECKING
 
+from trilogy.constants import CONFIG
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 
 if TYPE_CHECKING:
     from trilogy.dialect.base import BaseDialect
@@ -55,6 +58,54 @@ def fold_growth(cte: CTE, parent: CTE) -> int:
     return growth
 
 
+def may_read(cte: CTE, parent: CTE | UnionCTE) -> set[str] | None:
+    """Every address a render of `cte` could read off `parent`, without the
+    render: a bound on `render_cte_used_map(cte)[parent.name]`, so an address
+    outside it is provably unread. None when no bound is known.
+
+    The renderer attributes a read to a parent from only four places: a
+    column or existence read off a source its maps name (a composite
+    membership may instead pick any parent carrying the whole tuple), a join
+    key or guard, and a semi-join feeder. The maps over-attribute (an entry
+    the consumer never renders is metadata), so this proves a column unread,
+    never read."""
+    if isinstance(cte, RecursiveCTE) or cte.renders_inline(parent):
+        return None
+    if any(semi.source is not None for semi in cte.semi_join_filters):
+        return None  # a feeder rendered in place reads its own parents here
+    carried = {c.address for c in parent.output_columns}
+    bound: set[str] = set()
+    for mapping in (cte.source_map, cte.existence_source_map):
+        bound.update(
+            address
+            for address, sources in mapping.items()
+            if parent.name in sources or address in carried
+        )
+    for join in cte.joins:
+        if not isinstance(join, Join):
+            continue
+        for pair in join.pairs or []:
+            bound.update((pair.left.address, pair.right.address))
+        bound.update(term.concept.address for clause in join.guard for term in clause)
+    for semi in cte.semi_join_filters:
+        if semi.feeder == parent.name:
+            bound.update(member.address for _, member in semi.keys)
+    return bound
+
+
+def _check_read_bounds(cte: CTE, used: dict[str, set[str]]) -> None:
+    for parent in cte.parent_ctes:
+        bound = may_read(cte, parent)
+        if bound is None:
+            continue
+        escaped = used.get(parent.name, set()) - bound
+        if escaped:
+            raise RuntimeError(
+                f"{cte.name} renders {sorted(escaped)} off {parent.name}, "
+                "outside may_read's bound"
+            )
+
+
 def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
     """Render ``cte`` against a throwaway dialect and return the per-parent map
     of addresses it actually consumed. The renderer follows alias/lineage
@@ -64,7 +115,10 @@ def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
     renderer.SUPPORTS_AGGREGATE_GROUPING_MODES = True
     renderer.SUPPORTS_QUALIFY = True
     renderer.render_cte(cte)
-    return dict(renderer.used_map)
+    used = dict(renderer.used_map)
+    if CONFIG.optimizations.enforce_fixpoint_contract and isinstance(cte, CTE):
+        _check_read_bounds(cte, used)
+    return used
 
 
 def consumed_parent_column(

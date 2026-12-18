@@ -274,7 +274,7 @@ class CTERenderer(GroupByRenderer):
                 [self.render_cte(child, False).statement for child in cte.internal_ctes]
             )
             return CompiledCTE(name=cte.name, statement=base_statement)
-        with self.one_render_per_concept():
+        with self.one_render_per_concept(), cte.frozen_scope():
             return self._render_select_cte(cte, auto_sort)
 
     def _render_select_cte(self, cte: CTE, auto_sort: bool) -> CompiledCTE:
