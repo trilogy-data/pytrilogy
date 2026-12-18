@@ -114,6 +114,7 @@ operator.
 
 from __future__ import annotations
 
+import csv
 import fnmatch
 import gzip
 import hashlib
@@ -435,6 +436,65 @@ def _cpus_setting(table: Mapping[str, Any], source: Path) -> float | None:
     return float(value)
 
 
+# Mirrors the API's `job_limits::validate_parameters`, checked before any job
+# is written so one bad row of a `for_each` cannot leave half its jobs deployed.
+_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+MAX_PARAMETERS = 64
+MAX_PARAMETER_NAME_LEN = 128
+MAX_PARAMETER_VALUE_LEN = 4096
+
+
+def _parameter_text(value: Any) -> str | None:
+    """A declared parameter value as the string a job stores, or None when it
+    is not a scalar. A run gets every parameter as ``--param name=value``."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    return None
+
+
+def _parameters_setting(
+    table: Mapping[str, Any], source: Path, key: str = "parameters"
+) -> tuple[tuple[str, str], ...] | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _setting_error(source, key, "must be a table of name = value")
+    parameters: dict[str, str] = {}
+    for name, raw in value.items():
+        if len(name) > MAX_PARAMETER_NAME_LEN or not _PARAMETER_NAME_RE.fullmatch(name):
+            raise _setting_error(
+                source,
+                key,
+                f"names {name!r}; a parameter name is letters, digits, '_', "
+                "'.' or '-', starting with a letter or '_'",
+            )
+        text = _parameter_text(raw)
+        if text is None:
+            raise _setting_error(
+                source, key, f"{name!r} must be a string, number or boolean"
+            )
+        if len(text) > MAX_PARAMETER_VALUE_LEN:
+            raise _setting_error(
+                source,
+                key,
+                f"{name!r} is longer than {MAX_PARAMETER_VALUE_LEN} characters",
+            )
+        if "${secret:" in text:
+            raise _setting_error(
+                source,
+                key,
+                f"{name!r} references a secret; parameters are stored in the "
+                "clear, so name the secret in secret_env instead",
+            )
+        parameters[name] = text
+    if len(parameters) > MAX_PARAMETERS:
+        raise _setting_error(source, key, f"must hold at most {MAX_PARAMETERS}")
+    return tuple(sorted(parameters.items()))
+
+
 @dataclass(frozen=True)
 class DeploySettings:
     """One project's declared job settings, parsed out of its ``[cloud]`` block.
@@ -500,6 +560,12 @@ class DeploySettings:
     #: replaces the block's rather than adding to it.
     labels: tuple[str, ...] | None = None
 
+    #: The job's own ``--param`` values, as sorted ``(name, value)`` pairs. An
+    #: entry's are merged over the block's, name by name. Every run of the job
+    #: receives them; a schedule's or a trigger's parameters win over them.
+    #: With ``for_each`` they are what makes one script many jobs.
+    parameters: tuple[tuple[str, str], ...] | None = None
+
     def merged_over(self, defaults: DeploySettings) -> DeploySettings:
         """This entry's settings with *defaults* filling every unset field.
 
@@ -512,6 +578,15 @@ class DeploySettings:
         merged["key"] = self.key
         # `labels = []` on an entry clears what the block declares.
         merged["labels"] = self.labels if self.labels is not None else defaults.labels
+        if self.parameters is not None or defaults.parameters is not None:
+            merged["parameters"] = tuple(
+                sorted(
+                    {
+                        **dict(defaults.parameters or ()),
+                        **dict(self.parameters or ()),
+                    }.items()
+                )
+            )
         return DeploySettings(**merged)
 
     @classmethod
@@ -545,6 +620,7 @@ class DeploySettings:
             priority=priority,
             deadline_seconds=_positive_int_setting(table, source, "deadline_seconds"),
             labels=_labels_setting(table, source),
+            parameters=_parameters_setting(table, source),
         )
 
     def declared_fields(self) -> dict[str, Any]:
@@ -567,6 +643,7 @@ class DeploySettings:
             "vm_class": self.vm_class,
             "priority": self.priority,
             "deadline_seconds": self.deadline_seconds,
+            "parameters": dict(self.parameters) if self.parameters else None,
         }
         return {key: value for key, value in declared.items() if value is not None}
 
@@ -616,6 +693,33 @@ JOB_DECLARING_KEYS: tuple[str, ...] = tuple(
 #: in — so ``[cloud]`` keeps holding the org, the API and whatever every job
 #: shares, and each ``[[cloud.job]]`` says only what makes it different.
 JOB_ARRAY_KEY = "job"
+
+
+#: The key that turns one ``[[cloud.job]]`` entry into a job per row: a path
+#: to a CSV beside the toml, or an inline array of tables. See `_for_each_rows`.
+FOR_EACH_KEY = "for_each"
+
+#: Settings a `for_each` row may set for its own job, by naming a column after
+#: them. Every other column is a parameter.
+FOR_EACH_SETTINGS = (
+    "schedule",
+    "timeout_seconds",
+    "memory_mb",
+    "cpus",
+    "vm_class",
+    "priority",
+    "deadline_seconds",
+)
+_FOR_EACH_INT_SETTINGS = (
+    "timeout_seconds",
+    "memory_mb",
+    "priority",
+    "deadline_seconds",
+)
+
+#: Entry fields a `for_each` row is substituted into, as ``{column}``.
+FOR_EACH_TEMPLATED = ("key", "name", "entrypoint")
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 
 
 def resolve_api_url(explicit: str | None) -> str:
@@ -3828,6 +3932,125 @@ def _reject_duplicate_names(found: Sequence[DeployableProject]) -> None:
             )
 
 
+def _for_each_rows(value: Any, source: Path, where: str) -> list[dict[str, Any]]:
+    """The rows one ``for_each`` names: a CSV's, or an inline array's.
+
+    A CSV is read with its header as the column names and every cell as text;
+    an empty cell is a column the row does not set. The path is relative to
+    the toml. No rows is an error rather than no jobs: a truncated file would
+    otherwise read as "delete every one of these" under ``--prune``.
+    """
+    if isinstance(value, str):
+        path = source.parent / value
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                reader = csv.DictReader(handle)
+                rows: list[dict[str, Any]] = [
+                    {k: v for k, v in row.items() if k and v not in (None, "")}
+                    for row in reader
+                ]
+                columns = reader.fieldnames
+        except (OSError, UnicodeDecodeError, csv.Error) as exc:
+            raise _setting_error(
+                source, where, f"could not read {FOR_EACH_KEY} file {value!r}: {exc}"
+            ) from exc
+        if not columns or any(not c or not c.strip() for c in columns):
+            raise _setting_error(
+                source, where, f"{value!r} needs a header row naming every column"
+            )
+    elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
+        rows = [dict(row) for row in value]
+    else:
+        raise _setting_error(
+            source,
+            where,
+            f"{FOR_EACH_KEY} must be the path of a CSV or an array of tables",
+        )
+    if not rows:
+        raise _setting_error(source, where, f"{FOR_EACH_KEY} names no rows")
+    return rows
+
+
+def _row_setting(name: str, value: Any, source: Path, where: str) -> Any:
+    """A `for_each` cell for a job setting, as the type the setting takes. A
+    CSV cell is text, so numbers are read out of it here."""
+    if not isinstance(value, str):
+        return value
+    try:
+        if name in _FOR_EACH_INT_SETTINGS:
+            return int(value)
+        if name == "cpus":
+            return float(value)
+    except ValueError:
+        raise _setting_error(
+            source, where, f"{name} must be a number, got {value!r}"
+        ) from None
+    return value
+
+
+def _fill_placeholders(
+    text: str, values: Mapping[str, str | None], source: Path, where: str
+) -> str:
+    """*text* with each ``{column}`` replaced by the row's value for it."""
+
+    def fill(match: re.Match[str]) -> str:
+        value = values.get(match.group(1))
+        if value is None:
+            raise _setting_error(
+                source,
+                where,
+                f"has no {match.group(1)!r} for the placeholder {match.group(0)}",
+            )
+        return value
+
+    return _PLACEHOLDER_RE.sub(fill, text)
+
+
+def _expand_for_each(
+    entry: Mapping[str, Any], source: Path, where: str
+) -> list[dict[str, Any]]:
+    """One ``[[cloud.job]]`` entry as the entries it stands for.
+
+    Without ``for_each`` that is the entry itself. With it, one entry per row:
+    a column named for a job setting (`FOR_EACH_SETTINGS`) sets it for that
+    row's job, every other column becomes a parameter over the entry's own,
+    and ``{column}`` in `key`, `name` and `entrypoint` takes the row's value.
+    The jobs are ordinary jobs, each with its own identity, history and
+    schedule binding; only the declaration is shared.
+    """
+    if FOR_EACH_KEY not in entry:
+        return [dict(entry)]
+    base = {k: v for k, v in entry.items() if k != FOR_EACH_KEY}
+    shared = base.get("parameters") or {}
+    if not isinstance(shared, dict):
+        raise _setting_error(
+            source, where, "parameters must be a table of name = value"
+        )
+    expanded: list[dict[str, Any]] = []
+    for number, row in enumerate(_for_each_rows(entry[FOR_EACH_KEY], source, where), 1):
+        row_where = f"{where} {FOR_EACH_KEY} row {number}"
+        values = {column: _parameter_text(cell) for column, cell in row.items()}
+        bad = sorted(column for column, text in values.items() if text is None)
+        if bad:
+            raise _setting_error(
+                source, row_where, f"{bad[0]!r} must be a string, number or boolean"
+            )
+
+        job = dict(base)
+        for field in FOR_EACH_TEMPLATED:
+            if isinstance(job.get(field), str):
+                job[field] = _fill_placeholders(job[field], values, source, row_where)
+        for column, cell in row.items():
+            if column in FOR_EACH_SETTINGS:
+                job[column] = _row_setting(column, cell, source, row_where)
+        job["parameters"] = {
+            **shared,
+            **{c: cell for c, cell in row.items() if c not in FOR_EACH_SETTINGS},
+        }
+        expanded.append(job)
+    return expanded
+
+
 def _job_entries(
     table: Mapping[str, Any], defaults: DeploySettings, source: Path
 ) -> list[DeploySettings]:
@@ -3852,9 +4075,14 @@ def _job_entries(
             source, JOB_ARRAY_KEY, "declares no jobs; remove it or add an entry"
         )
 
+    tables: list[tuple[int, dict[str, Any]]] = [
+        (index, table)
+        for index, entry in enumerate(raw)
+        for table in _expand_for_each(entry, source, f"{JOB_ARRAY_KEY}[{index}]")
+    ]
     entries: list[DeploySettings] = []
     seen: dict[str, int] = {}
-    for index, entry in enumerate(raw):
+    for index, entry in tables:
         settings = DeploySettings.from_table(entry, source).merged_over(defaults)
         if not settings.key:
             raise _setting_error(
@@ -3883,7 +4111,12 @@ def _job_entries(
                 source,
                 f"{JOB_ARRAY_KEY}[{index}]",
                 f"reuses key {settings.key!r} from entry {seen[settings.key]}; "
-                "keys are identities and two jobs sharing one would deploy as one",
+                "keys are identities and two jobs sharing one would deploy as one"
+                + (
+                    f". Put a {FOR_EACH_KEY} column in the key, as in " '"tile-{x}-{y}"'
+                    if seen[settings.key] == index
+                    else ""
+                ),
             )
         seen[settings.key] = index
         entries.append(settings)

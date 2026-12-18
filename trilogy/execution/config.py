@@ -305,6 +305,7 @@ _KNOWN_SECTIONS: dict[str, set[str] | None] = {
         "priority",
         "deadline_seconds",
         "labels",
+        "parameters",
     },
     "cloud.job": {
         "name",
@@ -322,6 +323,8 @@ _KNOWN_SECTIONS: dict[str, set[str] | None] = {
         "priority",
         "deadline_seconds",
         "labels",
+        "parameters",
+        "for_each",
     },
     "agent": {
         "provider",

@@ -2964,6 +2964,7 @@ class TestDeploySettings:
             "cpus": 1.0,
             "schedule": "* * * * * *",
             "entrypoint": "main.preql",
+            "parameters": {"region": "USBEL"},
         }.get(key, 1)
         if key in ("operation", "vm_class"):
             value = {"operation": "run", "vm_class": "shared"}[key]
@@ -5835,6 +5836,181 @@ class TestEnvironmentCommands:
         assert result.output.strip() == ""
 
 
+class TestJobParametersAndForEach:
+    """`parameters` gives a job its own `--param` values, and `for_each` turns
+    one `[[cloud.job]]` entry into a job per row: one script, one declaration,
+    many jobs that differ only in what they are handed."""
+
+    FACTORY = """
+[cloud]
+parameters = { data_version = "2" }
+
+[[cloud.job]]
+key = "tile-{x}-{y}"
+name = "tree-tile-{x}-{y}"
+entrypoint = "tile.preql"
+operation = "refresh"
+schedule = "0 0 1 * * *"
+memory_mb = 2048
+for_each = "tiles.csv"
+"""
+
+    def _project(self, root: Path, toml: str, rows: str | None = None) -> Path:
+        directory = root / "data"
+        directory.mkdir(parents=True)
+        (directory / "trilogy.toml").write_text(toml, encoding="utf-8")
+        (directory / "tile.preql").write_text("key id int;", encoding="utf-8")
+        if rows is not None:
+            (directory / "tiles.csv").write_text(rows, encoding="utf-8")
+        return root
+
+    def test_a_job_declares_its_parameters(self, tmp_path):
+        self._project(
+            tmp_path,
+            '[cloud]\noperation = "run"\nparameters = { region = "USBEL", depth = 3, dry = true }\n',
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.job_fields()["parameters"] == {
+            "region": "USBEL",
+            "depth": "3",
+            "dry": "true",
+        }
+
+    def test_an_entry_merges_its_parameters_over_the_blocks(self, tmp_path):
+        self._project(
+            tmp_path,
+            '[cloud]\nparameters = { a = "block", b = "block" }\n\n'
+            '[[cloud.job]]\nkey = "k"\nname = "n"\nentrypoint = "tile.preql"\n'
+            'operation = "run"\nparameters = { b = "entry" }\n',
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert dict(project.settings.parameters) == {"a": "block", "b": "entry"}
+
+    @pytest.mark.parametrize(
+        "table, message",
+        [
+            ('{ "bad name" = "x" }', "parameter name"),
+            ("{ a = [1] }", "string, number or boolean"),
+            ('{ a = "${secret:TOKEN}" }', "references a secret"),
+        ],
+    )
+    def test_a_bad_parameter_is_refused(self, tmp_path, table, message):
+        self._project(tmp_path, f'[cloud]\noperation = "run"\nparameters = {table}\n')
+        with pytest.raises(CloudError, match=message):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_a_csv_row_is_a_job(self, tmp_path):
+        """A column named for a setting sets it on that row's job; every other
+        column is a parameter; a blank cell leaves the entry's value."""
+        self._project(
+            tmp_path,
+            self.FACTORY,
+            'x,y,inputs,memory_mb\n321,707,"z11_321_707|CAVIC,CAVAN|",\n322,699,z11_322_699|CAVIC|,8192\n',
+        )
+        first, second = cloud_mod.discover_projects(tmp_path)
+        assert (first.settings.key, first.name) == ("tile-321-707", "tree-tile-321-707")
+        assert first.source_key.endswith("::tile-321-707")
+        assert first.settings.entrypoint == "tile.preql"
+        assert first.settings.memory_mb == 2048
+        assert first.settings.job_fields()["parameters"] == {
+            "data_version": "2",
+            "inputs": "z11_321_707|CAVIC,CAVAN|",
+            "x": "321",
+            "y": "707",
+        }
+        assert second.settings.memory_mb == 8192
+        assert "memory_mb" not in dict(second.settings.parameters)
+        assert second.settings.schedule == "0 0 1 * * *"
+
+    def test_inline_rows_do_the_same(self, tmp_path):
+        toml = self.FACTORY.replace(
+            'for_each = "tiles.csv"',
+            "for_each = [{ x = 1, y = 2 }, { x = 3, y = 4, timeout_seconds = 60 }]",
+        )
+        self._project(tmp_path, toml)
+        first, second = cloud_mod.discover_projects(tmp_path)
+        assert [p.settings.key for p in (first, second)] == ["tile-1-2", "tile-3-4"]
+        assert dict(first.settings.parameters)["x"] == "1"
+        assert second.settings.timeout_seconds == 60
+
+    def test_the_entrypoint_takes_a_column_too(self, tmp_path):
+        toml = self.FACTORY.replace('"tile.preql"', '"raw/{x}/city.preql"')
+        self._project(tmp_path, toml, "x,y\nusbel,1\n")
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.entrypoint == "raw/usbel/city.preql"
+
+    def test_a_placeholder_without_a_column_names_the_row(self, tmp_path):
+        self._project(tmp_path, self.FACTORY, "x\n321\n")
+        with pytest.raises(CloudError, match=r"row 1.*no 'y'"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_rows_that_share_a_key_are_refused(self, tmp_path):
+        toml = self.FACTORY.replace("tile-{x}-{y}", "tile")
+        self._project(tmp_path, toml, "x,y\n1,2\n3,4\n")
+        with pytest.raises(CloudError, match="reuses key 'tile'.*column in the key"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_no_rows_is_an_error_not_no_jobs(self, tmp_path):
+        """With `--prune`, reading a truncated file as "none" would delete
+        every job the entry stood for."""
+        self._project(tmp_path, self.FACTORY, "x,y\n")
+        with pytest.raises(CloudError, match="names no rows"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_a_missing_file_names_itself(self, tmp_path):
+        self._project(tmp_path, self.FACTORY)
+        with pytest.raises(CloudError, match="tiles.csv"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_a_setting_cell_must_be_a_number(self, tmp_path):
+        self._project(tmp_path, self.FACTORY, "x,y,memory_mb\n1,2,lots\n")
+        with pytest.raises(CloudError, match="memory_mb must be a number"):
+            cloud_mod.discover_projects(tmp_path)
+
+    def test_braces_outside_for_each_are_literal(self, tmp_path):
+        toml = self.FACTORY.replace('for_each = "tiles.csv"\n', "")
+        self._project(tmp_path, toml)
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.key == "tile-{x}-{y}"
+
+    def test_a_sync_sends_each_jobs_parameters(self, logged_in, run_cloud, tmp_path):
+        root = self._project(tmp_path, self.FACTORY, "x,y\n321,707\n322,699\n")
+        api = logged_in
+        api.set("GET", f"/orgs/{api.org}/workspaces", [])
+        api.set(
+            "POST",
+            f"/orgs/{api.org}/workspaces",
+            {"id": "ws-1", "org_id": "org-acme", "name": "data"},
+        )
+        api.set("PATCH", f"/orgs/{api.org}/jobs/*", {})
+        api.set("GET", f"/orgs/{api.org}/jobs", [])
+        api.set_steps(
+            "POST",
+            f"/orgs/{api.org}/jobs",
+            [
+                _job_payload("job-a", "tree-tile-321-707"),
+                _job_payload("job-b", "tree-tile-322-699"),
+            ],
+        )
+        api.set("GET", f"/orgs/{api.org}/schedules", [])
+        api.set(
+            "POST",
+            f"/orgs/{api.org}/schedules",
+            _schedule_payload("tree-tile-321-707-+1-schedule", "0 0 1 * * *"),
+        )
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+
+        jobs = api.requests_for("POST", f"/orgs/{api.org}/jobs")
+        assert {job["name"]: job["parameters"] for job in jobs} == {
+            "tree-tile-321-707": {"data_version": "2", "x": "321", "y": "707"},
+            "tree-tile-322-699": {"data_version": "2", "x": "322", "y": "699"},
+        }
+        assert {job["entrypoint"] for job in jobs} == {"tile.preql"}
+        schedule = api.body_for("POST", f"/orgs/{api.org}/schedules")
+        assert sorted(schedule["job_ids"]) == ["job-a", "job-b"], "one tick for all"
+
+
 class TestDeployKeysArePinned:
     def test_the_config_auditor_accepts_every_deployment_key(self):
         """`execution.config` restates these rather than importing them, to keep
@@ -5854,9 +6030,10 @@ class TestDeployKeysArePinned:
         # `workspace` is block-level: there is one per toml, holding the tree
         # its jobs share, so an entry declaring its own would be declaring a
         # workspace nobody else is in.
-        assert _KNOWN_SECTIONS[f"cloud.{JOB_ARRAY_KEY}"] == set(DEPLOY_KEYS) - {
-            "workspace"
-        }
+        # `for_each` is entry-only: it says how many jobs the entry is.
+        assert _KNOWN_SECTIONS[f"cloud.{JOB_ARRAY_KEY}"] == (
+            set(DEPLOY_KEYS) - {"workspace"}
+        ) | {cloud_mod.FOR_EACH_KEY}
 
     def test_the_keys_are_the_settings(self):
         assert set(DEPLOY_KEYS) == set(
