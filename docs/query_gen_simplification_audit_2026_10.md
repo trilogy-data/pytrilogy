@@ -10711,7 +10711,7 @@ election, not the padded fallback.
 
      So the read stays, named and in one module, like the plan trace's
      display renderer. **Gate** (against `4e9e0d2`): corpus 204 statements,
-     0 moved; full suite: pending.
+     0 moved; suite (`-n 4`) 64,159 passed, none failed.
 
 ## Gate used
 
