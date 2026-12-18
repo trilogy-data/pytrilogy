@@ -51,6 +51,7 @@ from trilogy.core.models.author.functions import (
 from trilogy.core.models.author.lineage import SubqueryItem, SubselectItem
 from trilogy.core.models.author.naming import generate_concept_name
 from trilogy.core.models.author.nested_windows import _window_over_refs
+from trilogy.core.models.author.select_grain import reads_bare_aggregate
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper, arg_to_datatype
 
 if TYPE_CHECKING:
@@ -177,7 +178,17 @@ def filter_item_to_concept(
     modifiers = get_lineage_modifiers(parent, environment)
     grain = cparent.grain if cparent.purpose == Purpose.PROPERTY else Grain()
     granularity = cparent.granularity
-    if (cparent.purpose == Purpose.CONSTANT and grain.abstract) or (
+    if (
+        grain.abstract
+        and (
+            cparent.purpose == Purpose.CONSTANT
+            # a written total; a bare aggregate takes the select's grain later
+            or (
+                cparent.granularity == Granularity.SINGLE_ROW
+                and not reads_bare_aggregate(parent.content, environment)
+            )
+        )
+    ) or (
         cparent.derivation == Derivation.BASIC and cparent.purpose == Purpose.PROPERTY
     ):
         # A filter over a grainless *constant* (`1 ? cond`) still produces a

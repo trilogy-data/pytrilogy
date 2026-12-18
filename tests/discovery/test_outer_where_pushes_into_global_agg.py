@@ -118,7 +118,9 @@ def _cte_body(sql: str, at: int) -> str:
     return sql[at:next_cte] if next_cte != -1 else sql[at:]
 
 
-def test_gated_global_agg_is_one_value_beside_rows():
+# `a` is a value of each row, like `1 ? yr = 1999`: the total where the row's
+# year is 1999, NULL elsewhere (`Filters.filtered_total_is_per_row`).
+def test_gated_global_agg_is_a_value_of_each_row():
     model = CROSS_GRAIN.replace(
         "union all select 3, 5.0, 9, 100",
         "union all select 3, 5.0, 9, 100\nunion all select 4, 7.0, 7, 200",
@@ -127,9 +129,12 @@ def test_gated_global_agg_is_one_value_beside_rows():
     rows = exec.execute_query(
         model + "select brand as b, sum(x) as s, a as _avg order by b;"
     ).fetchall()
-    assert [(r[0], float(r[1]), r[2]) for r in rows] == [
-        ("A", 17.0, 10.5),
-        ("B", 20.0, 10.5),
+    assert sorted(
+        [(r[0], float(r[1]), r[2]) for r in rows], key=lambda r: (r[0], r[2] is None)
+    ) == [
+        ("A", 10.0, 10.5),
+        ("A", 7.0, None),
+        ("B", 20.0, None),
         ("C", 5.0, 10.5),
     ]
 
@@ -138,9 +143,9 @@ def test_gated_global_agg_beside_its_gate_column():
     exec = Dialects.DUCK_DB.default_executor(environment=Environment())
     for query in ("select yr, a order by yr;", "select yr, a as _avg order by yr;"):
         rows = exec.execute_query(CROSS_GRAIN + query).fetchall()
-        assert [(r[0], round(r[1], 4)) for r in rows] == [
+        assert [(r[0], r[1] and round(r[1], 4)) for r in rows] == [
             (1999, 11.6667),
-            (2000, 11.6667),
+            (2000, None),
         ], query
 
 

@@ -367,7 +367,7 @@ the one filtered by built outputs):
 - a row stream exposes the grain keys its rows hold (`emitted_grain`), not
   the grain it is computable at (`f_byitem` at `(item, rid)` holds no `rid`);
   an UNNEST's element grain is no column of it under the merged key's name;
-- a filter whose every value is one row (`avg(x) by * ? yr = 1999`) exposes
+- a filter whose every value is one row (`avg(x) by * ? count(x) by * > 0`) exposes
   no grain;
 - a recursive walk carries its own value and the edge it walks, nothing its
   grain key determines (`gen_recursive`);
@@ -394,8 +394,8 @@ concepts the cover gave it; grouping rows read off rendered lineage; a
 source fed by an EXISTENCE edge is never promoted). Each rule is a measured
 shape (computed both ways over all of `tests/`, zero disagreements):
 
-- a one-value group renders its value alone (`avg(x) by * ? yr = 1999`
-  holds no `yr`);
+- a one-value group renders its value alone (`avg(x) by * ? count(x) by * > 0`
+  holds no `x`);
 - a reader's preserve key is a column only where the group can hold it
   (`join_plan._widenable`), and a rowset handle or relation member only
   under a name the group reads: the basic over side a renders the axis as
