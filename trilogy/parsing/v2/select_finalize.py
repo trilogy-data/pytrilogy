@@ -85,6 +85,7 @@ from trilogy.core.models.author import (
     RowsetItem,
     UndefinedConcept,
     UndefinedConceptFull,
+    set_select_grain,
 )
 from trilogy.core.models.environment import UndefinedConceptException
 from trilogy.core.statements.author import (
@@ -1645,7 +1646,8 @@ def finalize_select_statement(
                         ConceptUpdateKind.TOP_LEVEL_DECLARATION,
                         meta=meta,
                     )
-            adjusted = x.content.output.set_select_grain(
+            adjusted = set_select_grain(
+                x.content.output,
                 select.grain,
                 context.environment,
                 # under a select-level grouping spec, bare aggregates stay

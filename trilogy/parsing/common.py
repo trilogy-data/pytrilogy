@@ -74,6 +74,10 @@ from trilogy.core.models.core import (
     is_compatible_datatype,
     merge_datatypes,
 )
+from trilogy.core.models.derivation import (
+    calculate_granularity,
+    lineage_has_inline_aggregate,
+)
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import SelectStatement
 from trilogy.parsing.helpers import Meta
@@ -1285,7 +1289,7 @@ def function_to_concept(
         if (
             grain is not None
             and grain.abstract
-            and Concept._lineage_has_inline_aggregate(parent)
+            and lineage_has_inline_aggregate(parent)
         ) or (
             concrete_args
             and all(x.granularity == Granularity.SINGLE_ROW for x in concrete_args)
@@ -1813,7 +1817,7 @@ def agg_wrapper_to_concept(
     aggfunction = parent.function
     modifiers = get_lineage_modifiers(parent, environment)
     grain = Grain.from_concepts(by_refs, environment) if by_refs else Grain()
-    granularity = Concept.calculate_granularity(Derivation.AGGREGATE, grain, parent)
+    granularity = calculate_granularity(Derivation.AGGREGATE, grain, parent)
 
     out = Concept(
         name=name,

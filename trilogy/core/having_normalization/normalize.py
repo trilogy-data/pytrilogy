@@ -71,6 +71,7 @@ from trilogy.core.models.author import (
     UndefinedConcept,
     UndefinedConceptFull,
     WhereClause,
+    set_select_grain,
 )
 from trilogy.core.models.environment import Environment
 from trilogy.core.statements.author import _row_grain_arguments
@@ -208,7 +209,8 @@ class _HavingNormalization:
                 concept, base_targets, base_components, self.environment
             ):
                 continue
-            adjusted = concept.set_select_grain(
+            adjusted = set_select_grain(
+                concept,
                 self.base.grain,
                 self.environment,
                 # under a select-level grouping spec, bare aggregates stay

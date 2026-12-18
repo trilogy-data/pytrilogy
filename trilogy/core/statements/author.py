@@ -53,6 +53,7 @@ from trilogy.core.models.author import (
     WindowItem,
     combine_staged_wheres,
     get_concept_arguments,
+    set_select_grain,
 )
 from trilogy.core.models.core import DataType, TraitDataType, ValidatedType
 from trilogy.core.models.datasource import Address, ColumnAssignment, Datasource
@@ -334,8 +335,8 @@ class SelectStatement(HasUUID, SelectTypeMixin):
                         version = environment.concepts[x.concept.address]
                         if version.metadata.concept_source == ConceptSource.SELECT:
                             environment.add_concept(x.content.output, force=True)
-                x.content.output = x.content.output.set_select_grain(
-                    output.grain, environment
+                x.content.output = set_select_grain(
+                    x.content.output, output.grain, environment
                 )
                 # we might not need this
                 output.local_concepts[x.content.output.address] = x.content.output

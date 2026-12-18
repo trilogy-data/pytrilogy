@@ -59,6 +59,7 @@ from trilogy.core.models.author import (
     UnionSelectLineage,
     WhereClause,
     WindowItem,
+    select_grain_and_keys,
 )
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.conditions import (
@@ -122,6 +123,10 @@ from trilogy.core.models.core import (
     arg_to_datatype,
 )
 from trilogy.core.models.datasource import ColumnAssignment, Datasource
+from trilogy.core.models.derivation import (
+    calculate_derivation,
+    calculate_granularity,
+)
 from trilogy.core.models.environment import Environment
 
 
@@ -294,9 +299,9 @@ class Factory(FactoryEnvironment):
 
         new_grain = self._build_grain(final_grain)
 
-        derivation = Concept.calculate_derivation(build_lineage, base.purpose)
+        derivation = calculate_derivation(build_lineage, base.purpose)
 
-        granularity = Concept.calculate_granularity(
+        granularity = calculate_granularity(
             derivation, final_grain, build_lineage
         )
 
@@ -352,8 +357,8 @@ class Factory(FactoryEnvironment):
             self.local_concepts[base.address] = cached
             return cached
         new_grain = self._build_grain(base.grain)
-        derivation = Concept.calculate_derivation(None, base.purpose)
-        granularity = Concept.calculate_granularity(derivation, base.grain, None)
+        derivation = calculate_derivation(None, base.purpose)
+        granularity = calculate_granularity(derivation, base.grain, None)
         if (
             base.granularity == Granularity.SINGLE_ROW
             and base.purpose == Purpose.PROPERTY
@@ -400,8 +405,8 @@ class Factory(FactoryEnvironment):
         resolution_grain = (
             self._abstract_resolution_grain() if base.is_aggregate else self.grain
         )
-        new_lineage, final_grain, _ = base.get_select_grain_and_keys(
-            resolution_grain, self.environment
+        new_lineage, final_grain, _ = select_grain_and_keys(
+            base, resolution_grain, self.environment
         )
         stamped_lineage = self._apply_select_grouping_to_resolved(base, new_lineage)
         if stamped_lineage is not new_lineage:

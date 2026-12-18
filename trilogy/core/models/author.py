@@ -58,7 +58,7 @@ from trilogy.core.models.core import (
     constant_domain_violation,
     is_compatible_datatype,
 )
-from trilogy.utility import unique
+from trilogy.utility import string_to_hash, unique
 
 # TODO: refactor to avoid these
 if TYPE_CHECKING:
@@ -87,6 +87,25 @@ class ConceptArgs:
     @property
     def row_arguments(self) -> Sequence[ConceptRef]:
         return self.concept_arguments
+
+    @property
+    def unwrapped(self) -> Any:
+        """This lineage with an `@fn(...)` call marker looked through."""
+        return self
+
+    @property
+    def pinned_grain(self) -> set[str] | None:
+        """The grain an explicit `by` pins a concept with this lineage to."""
+        return None
+
+    @property
+    def alias_arguments(self) -> Sequence[ConceptRef]:
+        """The concepts a concept with this lineage is another name for."""
+        return []
+
+    @property
+    def is_aggregate_lineage(self) -> bool:
+        return False
 
 
 class HasUUID:
@@ -171,7 +190,9 @@ class ConceptRef(Addressable, Namespaced, DataTyped, ReferenceReplaceable):
     def with_reference_replacement(self, replacements: ReferenceReplacements):
         # a reference might be to an attribute of a struct that is bound late;
         # if a replacement source is a parent in the access path, replace the
-        # reference with an attribute access call
+        # reference with an attribute access call. Functions sit above refs.
+        from trilogy.core.models.author import Function
+
         candidates = (f"{DEFAULT_NAMESPACE}.{self.address}", self.address)
         for source, target in replacements:
             for candidate in candidates:
@@ -429,6 +450,16 @@ class WhereClause(ReferenceReplaceable, ConceptArgs, Namespaced):
             conditional=self.conditional.with_reference_replacement(replacements)
         )
 
+    def conjoined(self, other: WhereClause) -> WhereClause:
+        """A WHERE holding both clauses, ANDed."""
+        return WhereClause(
+            conditional=Conditional(
+                left=self.conditional,
+                right=other.conditional,
+                operator=BooleanOperator.AND,
+            )
+        )
+
 
 def combine_staged_wheres(stages: Sequence[WhereClause]) -> WhereClause | None:
     """AND-fold a `then where` stage chain into the single combined row gate.
@@ -464,14 +495,7 @@ def prepend_where_stage(
     """
     if not stages:
         return [clause]
-    first = WhereClause(
-        conditional=Conditional(
-            left=clause.conditional,
-            right=stages[0].conditional,
-            operator=BooleanOperator.AND,
-        )
-    )
-    return [first, *stages[1:]]
+    return [clause.conjoined(stages[0]), *stages[1:]]
 
 
 @dataclass
@@ -558,13 +582,7 @@ class Grain(Namespaced):
             if not self.where_clause:
                 where = other.where_clause
             elif other.where_clause != self.where_clause:
-                where = WhereClause(
-                    conditional=Conditional(
-                        left=self.where_clause.conditional,
-                        right=other.where_clause.conditional,
-                        operator=BooleanOperator.AND,
-                    )
-                )
+                where = self.where_clause.conjoined(other.where_clause)
         order = self.component_order + [
             item for item in other.component_order if item not in self.components
         ]
@@ -1195,29 +1213,20 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
         # through it for grain/pseudonym derivation, which depend on the
         # inlined body's shape.
         effective_lineage = (
-            self.lineage.content
-            if isinstance(self.lineage, FunctionCallWrapper)
+            self.lineage.unwrapped
+            if isinstance(self.lineage, ConceptArgs)
             else self.lineage
         )
+        lineage_args = (
+            effective_lineage if isinstance(effective_lineage, ConceptArgs) else None
+        )
+        pinned = lineage_args.pinned_grain if lineage_args else None
         if not self.grain and self.purpose == Purpose.KEY:
             self.grain = Grain(components={f"{self.namespace}.{self.name}"})
         elif not self.grain and self.purpose == Purpose.PROPERTY:
             self.grain = Grain(components=self.keys or set())
-        elif (
-            effective_lineage
-            and isinstance(effective_lineage, AggregateWrapper)
-            and effective_lineage.by
-        ):
-            # `by` may carry arbitrary expressions; flatten expression entries
-            # to their dependent concept addresses for grain purposes (matches
-            # the window over-list handling).
-            grain_addrs: set[str] = set()
-            for c in effective_lineage.by:
-                if isinstance(c, (Concept, ConceptRef)):
-                    grain_addrs.add(c.address)
-                else:
-                    grain_addrs.update(a.address for a in get_concept_arguments(c))
-            self.grain = Grain(components=grain_addrs)
+        elif pinned is not None:
+            self.grain = Grain(components=pinned)
         elif not self.grain:
             self.grain = Grain(components=set())
         elif isinstance(self.grain, Grain):
@@ -1226,13 +1235,8 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
             self.grain = Grain(components={self.grain.address})
         else:
             raise SyntaxError(f"Invalid grain {self.grain} for concept {self.name}")
-        if (
-            isinstance(effective_lineage, Function)
-            and effective_lineage.operator == FunctionType.ALIAS
-        ):
-            self.pseudonyms.update(
-                arg.address for arg in effective_lineage.concept_arguments
-            )
+        if lineage_args:
+            self.pseudonyms.update(arg.address for arg in lineage_args.alias_arguments)
 
     def duplicate(self) -> Concept:
         return copy.deepcopy(self)
@@ -1262,23 +1266,11 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
     def output_datatype(self):
         return self.datatype
 
-    @classmethod
-    def calculate_is_aggregate(cls, lineage):
-        if (
-            lineage
-            and isinstance(lineage, Function)
-            and lineage.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-        ):
-            return True
-        return bool(
-            lineage
-            and isinstance(lineage, AggregateWrapper)
-            and lineage.function.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-        )
-
     @cached_property
-    def is_aggregate(self):
-        return self.calculate_is_aggregate(self.lineage)
+    def is_aggregate(self) -> bool:
+        return isinstance(self.lineage, ConceptArgs) and (
+            self.lineage.is_aggregate_lineage
+        )
 
     def __eq__(self, other: object):
         if isinstance(other, str) and self.address == other:
@@ -1352,239 +1344,6 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
             self.purpose == Purpose.KEY and not self.keys
         )
 
-    def get_select_grain_and_keys(
-        self,
-        grain: Grain,
-        environment: Environment,
-        pin_bare_aggregates: bool = True,
-        _memo: dict[tuple[str, bool], Any] | None = None,
-    ) -> tuple[
-        Function
-        | WindowItem
-        | FilterItem
-        | AggregateWrapper
-        | RowsetItem
-        | SubselectItem
-        | MultiSelectLineage
-        | Comparison
-        | None,
-        Grain,
-        set[str] | None,
-    ]:
-        # One walk shares its parents' answers: the grain does not change
-        # down the recursion, and a lineage that reuses a parent along several
-        # paths (`b <- a + a`) would otherwise be expanded as a tree, 2**depth.
-        memo: dict[tuple[str, bool], Any] = {} if _memo is None else _memo
-        memo_key = (self.address, pin_bare_aggregates)
-        if memo_key not in memo:
-            memo[memo_key] = self._get_select_grain_and_keys(
-                grain, environment, pin_bare_aggregates, memo
-            )
-        return memo[memo_key]
-
-    def _get_select_grain_and_keys(
-        self,
-        grain: Grain,
-        environment: Environment,
-        pin_bare_aggregates: bool,
-        memo: dict[tuple[str, bool], Any],
-    ) -> tuple[
-        Function
-        | WindowItem
-        | FilterItem
-        | AggregateWrapper
-        | RowsetItem
-        | SubselectItem
-        | MultiSelectLineage
-        | Comparison
-        | None,
-        Grain,
-        set[str] | None,
-    ]:
-        # The wrapper is a syntactic marker; semantic shape comes from its
-        # inlined body. The build phase will strip the wrapper via
-        # `_build_function_call_wrapper`, so we can unwrap here too.
-        new_lineage = cast(
-            Function
-            | WindowItem
-            | FilterItem
-            | AggregateWrapper
-            | RowsetItem
-            | SubselectItem
-            | MultiSelectLineage
-            | Comparison
-            | None,
-            (
-                self.lineage.content
-                if isinstance(self.lineage, FunctionCallWrapper)
-                else self.lineage
-            ),
-        )
-        final_grain = grain if not self.grain.components else self.grain
-        keys = self.keys
-        # a constant is at the select's grain, unless that grain is computed
-        # from it (`union(amt, zero)` selected beside `zero`): it keeps its own
-        if self.purpose == Purpose.CONSTANT and _grain_reads(
-            grain, self.address, environment
-        ):
-            final_grain = self.grain
-        if not new_lineage:
-            return new_lineage, final_grain, keys
-
-        if isinstance(new_lineage, RowsetItem):
-            # A rowset/union output defines its own row identity and must not
-            # inherit the consuming select's grain. When that select aggregates
-            # over this very output (e.g. `sum(u.v) by u.k`), the inherited grain
-            # would be the aggregate itself — a cyclic grain whose parent-concept
-            # walk re-adds the aggregate forever (planner RecursionError, q05).
-            # Keep the rowset's own grain (abstract for a union, since its stack
-            # has no narrower key than the full row).
-            return new_lineage, self.grain, keys
-        inherited = self._grain_inherited_lineage(
-            new_lineage, grain, environment, pin_bare_aggregates
-        )
-        if inherited is not None:
-            return inherited, grain, set(grain.components)
-        if (
-            raw := _window_select_grain(new_lineage, keys, grain, environment)
-        ) is not None:
-            # ordered by an aggregate with no `by`, the window reads values
-            # at the select grain (`SelectGrain.bare_expression_on_grain`):
-            # it is one value per select-grain tuple, not per its arguments
-            final_grain = Grain(
-                components=set(raw),
-                component_order=raw,
-                where_clause=grain.where_clause,
-            )
-            return new_lineage, final_grain, set(keys or ()) | set(raw)
-        if (
-            self.derivation == Derivation.BASIC
-            and self.purpose == Purpose.KEY
-            and not _renames_key(new_lineage, environment)
-        ):
-            # a derived key is its own grain, whatever its inputs are keyed on;
-            # a renamed key keeps its source's rows
-            return new_lineage, Grain(components={self.address}), None
-        # an expression of constants (`1 - 10`) is a constant: at the
-        # select's grain, as `1` is, never at the empty grain of no inputs
-        if self.derivation == Derivation.BASIC and self.purpose != Purpose.CONSTANT:
-            final_grain = self._basic_row_grain(new_lineage, grain, environment, memo)
-            return new_lineage, final_grain, final_grain.components
-        return new_lineage, final_grain, keys
-
-    def _grain_inherited_lineage(
-        self,
-        new_lineage: Any,
-        grain: Grain,
-        environment: Environment,
-        pin_bare_aggregates: bool,
-    ) -> Any:
-        """A lineage resolving to the select's grain, rewritten to name it, or
-        None. A bare aggregate function is a responsive aggregate like an empty
-        `by`: it resolves to this statement's grain, the abstract grain
-        included; so does an aggregate wrapper with no `by` (pinned to the
-        grain's refs only under `pin_bare_aggregates`), and a numbering window
-        with no arguments."""
-        if isinstance(new_lineage, Function) and self.is_aggregate:
-            aggregate_grain_components = cast(
-                list[ConceptRef | Concept],
-                _aggregate_pinnable_grain_refs(grain, environment),
-            )
-            return AggregateWrapper(
-                function=new_lineage,
-                by=aggregate_grain_components,
-                grain_inherited=True,
-            )
-        if isinstance(new_lineage, AggregateWrapper) and not new_lineage.by:
-            if not pin_bare_aggregates:
-                return new_lineage
-            wrapper_grain_components = cast(
-                list[ConceptRef | Concept],
-                _aggregate_pinnable_grain_refs(grain, environment),
-            )
-            return AggregateWrapper(
-                function=new_lineage.function,
-                by=wrapper_grain_components,
-                grouping=new_lineage.grouping,
-                grouping_sets=new_lineage.grouping_sets,
-                grain_inherited=True,
-            )
-        if isinstance(new_lineage, NumberingWindowItem) and not new_lineage.arguments:
-            return NumberingWindowItem(
-                type=new_lineage.type,
-                arguments=_grain_concept_refs(grain, environment),
-                over=new_lineage.over,
-                order_by=new_lineage.order_by,
-            )
-        return None
-
-    def _basic_row_grain(
-        self,
-        new_lineage: Any,
-        grain: Grain,
-        environment: Environment,
-        memo: dict[tuple[str, bool], Any],
-    ) -> Grain:
-        """The rows a row-level expression is read on. A row-wise combination
-        of aggregates is a metric whose grain is the union of its aggregates'
-        `by` keys — not the keys of the aggregate inputs (see
-        `_aggregate_by_grain_refs`). A row-scalar PEER of those aggregates
-        (`sum(z) by x + w`, w at id grain) keeps its own row identity in the
-        grain: the sum is constant within x but the expression still varies
-        per w's row. Any other expression is at its parents' keys."""
-        assert new_lineage
-        by_refs, has_by_aggregate = _aggregate_by_grain_refs(new_lineage, environment)
-        reads_bare = _reads_bare_aggregate(new_lineage, environment)
-        if has_by_aggregate or reads_bare:
-            pkeys: set[str] = set(by_refs)
-            if reads_bare:
-                pkeys |= set(grain.components) - {self.address}
-            pkeys |= _aggregate_peer_keys(new_lineage, pkeys, grain, environment, memo)
-            return _row_grain(pkeys, grain, environment)
-        pkeys = set()
-        for x_ref in _row_grain_concept_refs(new_lineage):
-            x = environment.concepts[x_ref.address]
-            if isinstance(x, UndefinedConcept):
-                continue
-            if x.derivation == Derivation.UNNEST:
-                pkeys.add(x.address)
-                continue
-            _, _, parent_keys = x.get_select_grain_and_keys(
-                grain, environment, _memo=memo
-            )
-            if parent_keys:
-                pkeys.update(parent_keys)
-            elif x.purpose == Purpose.KEY and _is_alias(new_lineage):
-                # a renamed key has its origin's grain: the rows that
-                # bind it, or the key itself where only its table does
-                pkeys |= environment.bound_on(x.address) or {x.address}
-        return _row_grain(pkeys, grain, environment)
-
-    def set_select_grain(
-        self,
-        grain: Grain,
-        environment: Environment,
-        pin_bare_aggregates: bool = True,
-    ) -> Self:
-        """Assign a mutable concept the appropriate grain/keys for a select"""
-        new_lineage, final_grain, keys = self.get_select_grain_and_keys(
-            grain, environment, pin_bare_aggregates=pin_bare_aggregates
-        )
-        return self.__class__(
-            name=self.name,
-            datatype=self.datatype,
-            purpose=self.purpose,
-            granularity=self.granularity,
-            derivation=self.derivation,
-            metadata=self.metadata,
-            lineage=new_lineage,
-            grain=final_grain,
-            namespace=self.namespace,
-            keys=keys,
-            modifiers=self.modifiers,
-            pseudonyms=self.pseudonyms,
-        )
-
     def with_grain(self, grain: Grain | None = None) -> Self:
 
         return self.__class__(
@@ -1642,180 +1401,9 @@ class Concept(Addressable, DataTyped, ConceptArgs, ReferenceReplaceable, Namespa
     def concept_arguments(self) -> list[ConceptRef]:
         return list(self.lineage.concept_arguments) if self.lineage else []
 
-    @classmethod
-    def calculate_derivation(self, lineage, purpose: Purpose) -> Derivation:
-        from trilogy.core.models.build.conditions import (
-            BuildBetween,
-            BuildComparison,
-            BuildConditional,
-        )
-        from trilogy.core.models.build.functions import (
-            BuildAggregateWrapper,
-            BuildFilterItem,
-            BuildFunction,
-            BuildWindowItem,
-        )
-        from trilogy.core.models.build.lineage import (
-            BuildMultiSelectLineage,
-            BuildRowsetItem,
-            BuildSubselectItem,
-            BuildUnionSelectLineage,
-        )
-
-        # FunctionCallWrapper is a syntactic marker for `@fn(...)` — derivation
-        # is determined by the inlined body, not the wrapper itself.
-        if isinstance(lineage, FunctionCallWrapper):
-            lineage = lineage.content
-        if not lineage:
-            return (
-                Derivation.CONSTANT if purpose == Purpose.CONSTANT else Derivation.ROOT
-            )
-        # in order: a union select is a multiselect, and is the narrower answer
-        by_class: list[tuple[tuple[Any, ...], Derivation]] = [
-            ((BuildWindowItem, WindowItem), Derivation.WINDOW),
-            ((BuildFilterItem, FilterItem), Derivation.FILTER),
-            ((BuildAggregateWrapper, AggregateWrapper), Derivation.AGGREGATE),
-            ((BuildRowsetItem, RowsetItem), Derivation.ROWSET),
-            ((BuildSubselectItem, SubselectItem), Derivation.SUBSELECT),
-            # A boolean predicate (`a and b`, `between`) is a row-level basic
-            # derivation, just like a single comparison — its parents are
-            # sourced and the predicate is computed inline. Without this a
-            # Conditional/Between lineage falls through to ROOT and the
-            # planner can't source it.
-            (
-                (
-                    BuildComparison,
-                    Comparison,
-                    BuildConditional,
-                    Conditional,
-                    BuildBetween,
-                    Between,
-                ),
-                Derivation.BASIC,
-            ),
-            ((BuildUnionSelectLineage, UnionSelectLineage), Derivation.TVF_UNION),
-            ((BuildMultiSelectLineage, MultiSelectLineage), Derivation.MULTISELECT),
-        ]
-        for classes, derivation in by_class:
-            if isinstance(lineage, classes):
-                return derivation
-        if isinstance(lineage, (BuildFunction, Function)):
-            operated = _function_derivation(lineage.operator)
-            if operated is not None:
-                return operated
-        if isinstance(lineage, BuildFunction):
-            if not lineage.concept_arguments or all(
-                x.derivation == Derivation.CONSTANT for x in lineage.concept_arguments
-            ):
-                return Derivation.CONSTANT
-            return Derivation.BASIC
-        if purpose == Purpose.CONSTANT:
-            return Derivation.CONSTANT
-        return Derivation.ROOT
-
-    @classmethod
-    def _lineage_has_inline_aggregate(cls, node) -> bool:
-        # True if the lineage tree contains an aggregate anywhere (e.g. the inline
-        # sums in `sum(x)/greatest(sum(1),1)`). Named concepts are NOT recursed
-        # into — their granularity is already reflected via concept_arguments.
-        from trilogy.core.models.build.functions import (
-            BuildAggregateWrapper,
-            BuildFunction,
-        )
-
-        if isinstance(node, (AggregateWrapper, BuildAggregateWrapper)):
-            return True
-        if isinstance(node, (Function, BuildFunction)):
-            if node.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
-                return True
-            return any(cls._lineage_has_inline_aggregate(a) for a in node.arguments)
-        return False
-
-    @classmethod
-    def calculate_granularity(cls, derivation: Derivation, grain: Grain, lineage):
-        from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
-        from trilogy.core.models.build.lineage import BuildRowsetItem
-
-        if derivation == Derivation.CONSTANT:
-            return Granularity.SINGLE_ROW
-        elif (
-            isinstance(lineage, (RowsetItem, BuildRowsetItem)) and lineage.rowset.scalar
-        ):
-            # an inline `(select ...)` scalar subquery is one row by construct,
-            # whatever its body's grain: it cross-joins beside anything
-            return Granularity.SINGLE_ROW
-        elif isinstance(lineage, (RowsetItem, BuildRowsetItem)) and grain.components:
-            # a total's handle is a column of each body row: a join pads it
-            return Granularity.MULTI_ROW
-        elif derivation == Derivation.AGGREGATE:
-            if all(x == ALL_ROWS_ADDRESS for x in grain.components):
-                return Granularity.SINGLE_ROW
-        elif derivation == Derivation.FILTER and isinstance(lineage, BuildFilterItem):
-            # Filtering rows never changes single-row-ness; inherit the filtered
-            # content's granularity, ignoring the (multi-row) where-condition args.
-            content_args = lineage.content_concept_arguments
-            if content_args and all(
-                x.granularity == Granularity.SINGLE_ROW for x in content_args
-            ):
-                return Granularity.SINGLE_ROW
-        elif (
-            lineage
-            and isinstance(lineage, (Function, BuildFunction))
-            and lineage.operator
-            in (FunctionType.UNNEST, FunctionType.UNION, FunctionType.DATE_SPINE)
-        ):
-            return Granularity.MULTI_ROW
-        elif lineage and all(
-            x.granularity == Granularity.SINGLE_ROW for x in lineage.concept_arguments
-        ):
-            return Granularity.SINGLE_ROW
-        elif grain.abstract and cls._lineage_has_inline_aggregate(lineage):
-            # A grand-total grain reached BY AGGREGATION is single-row — covers
-            # BASIC-over-aggregate scalars (e.g. sum(x)/greatest(sum(1),1)) whose
-            # flattened concept_arguments look multi-row. Gate on an inline
-            # aggregate so an abstract grain produced by a multi-row UNION/bag
-            # passthrough (e.g. renaming a union output) stays multi-row.
-            return Granularity.SINGLE_ROW
-        return Granularity.MULTI_ROW
-
     # @property
     # def granularity(self) -> Granularity:
     #     return self.calculate_granularity(self.derivation, self.grain, self.lineage)
-
-    def with_filter(
-        self,
-        condition: Conditional | Comparison | Parenthetical | Between,
-        environment: Environment | None = None,
-    ) -> Concept:
-        from trilogy.utility import string_to_hash
-
-        if (
-            self.lineage
-            and isinstance(self.lineage, FilterItem)
-            and self.lineage.where.conditional == condition
-        ):
-            return self
-        hash = string_to_hash(self.name + str(condition))
-        new_lineage = FilterItem(
-            content=self.reference, where=WhereClause(conditional=condition)
-        )
-        new = Concept(
-            name=f"{self.name}_filter_{hash}",
-            datatype=self.datatype,
-            purpose=self.purpose,
-            derivation=Derivation.FILTER,
-            granularity=self.granularity,
-            metadata=self.metadata,
-            lineage=new_lineage,
-            keys=(self.keys if self.purpose == Purpose.PROPERTY else None),
-            grain=self.grain if self.grain else Grain(components=set()),
-            namespace=self.namespace,
-            modifiers=self.modifiers,
-            pseudonyms=self.pseudonyms,
-        )
-        if environment:
-            environment.add_concept(new)
-        return new
 
 
 @dataclass(eq=False)
@@ -2468,6 +2056,16 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
             base += get_concept_arguments(arg)
         return base
 
+    @property
+    def alias_arguments(self) -> Sequence[ConceptRef]:
+        if self.operator == FunctionType.ALIAS:
+            return self.concept_arguments
+        return []
+
+    @property
+    def is_aggregate_lineage(self) -> bool:
+        return self.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+
 
 @dataclass
 class FunctionCallWrapper(
@@ -2528,6 +2126,10 @@ class FunctionCallWrapper(
     @property
     def output_datatype(self):
         return arg_to_datatype(self.content)
+
+    @property
+    def unwrapped(self) -> Any:
+        return self.content
 
 
 def _concept_to_ref(item: ConceptRef | Concept) -> ConceptRef:
@@ -3004,6 +2606,25 @@ class AggregateWrapper(ReferenceReplaceable, DataTyped, ConceptArgs, Namespaced)
     def output_purpose(self):
         return self.function.output_purpose
 
+    @property
+    def is_aggregate_lineage(self) -> bool:
+        return self.function.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+
+    @property
+    def pinned_grain(self) -> set[str] | None:
+        # `by` may carry arbitrary expressions; flatten expression entries
+        # to their dependent concept addresses for grain purposes (matches
+        # the window over-list handling).
+        if not self.by:
+            return None
+        grain_addrs: set[str] = set()
+        for c in self.by:
+            if isinstance(c, (Concept, ConceptRef)):
+                grain_addrs.add(c.address)
+            else:
+                grain_addrs.update(a.address for a in get_concept_arguments(c))
+        return grain_addrs
+
     def with_reference_replacement(self, replacements: ReferenceReplacements):
         return AggregateWrapper(
             function=self.function.with_reference_replacement(replacements),
@@ -3077,6 +2698,41 @@ class FilterItem(ReferenceReplaceable, DataTyped, Namespaced, ConceptArgs):
         elif isinstance(self.content, ConceptArgs):
             return self.content.concept_arguments + self.where.concept_arguments
         return self.where.concept_arguments
+
+
+def filtered_concept(
+    concept: Concept,
+    condition: Conditional | Comparison | Parenthetical | Between,
+    environment: Environment | None = None,
+) -> Concept:
+    """The concept's values where `condition` holds, as a filter concept."""
+    if (
+        concept.lineage
+        and isinstance(concept.lineage, FilterItem)
+        and concept.lineage.where.conditional == condition
+    ):
+        return concept
+    hash = string_to_hash(concept.name + str(condition))
+    new_lineage = FilterItem(
+        content=concept.reference, where=WhereClause(conditional=condition)
+    )
+    new = Concept(
+        name=f"{concept.name}_filter_{hash}",
+        datatype=concept.datatype,
+        purpose=concept.purpose,
+        derivation=Derivation.FILTER,
+        granularity=concept.granularity,
+        metadata=concept.metadata,
+        lineage=new_lineage,
+        keys=(concept.keys if concept.purpose == Purpose.PROPERTY else None),
+        grain=concept.grain if concept.grain else Grain(components=set()),
+        namespace=concept.namespace,
+        modifiers=concept.modifiers,
+        pseudonyms=concept.pseudonyms,
+    )
+    if environment:
+        environment.add_concept(new)
+    return new
 
 
 @dataclass
@@ -3959,25 +3615,228 @@ from trilogy.core.models.copying import install_dataclass_deepcopy
 install_dataclass_deepcopy(globals())
 
 
-def _function_derivation(operator: FunctionType) -> Derivation | None:
-    """What a function's operator alone derives, tested in order: an
-    aggregate, an unnest, a recursion edge, a union, a `group`, an alias and a
-    single-row function."""
-    if operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
-        return Derivation.AGGREGATE
-    if operator in FunctionClass.ONE_TO_MANY.value:
-        return Derivation.UNNEST
-    by_operator = {
-        FunctionType.RECURSE_EDGE: Derivation.RECURSIVE,
-        FunctionType.UNION: Derivation.UNION,
-        FunctionType.GROUP: Derivation.GROUP_TO,
-        FunctionType.ALIAS: Derivation.BASIC,
-    }
-    if operator in by_operator:
-        return by_operator[operator]
-    if operator in FunctionClass.SINGLE_ROW.value:
-        return Derivation.CONSTANT
+# the lineage a concept is read with at a select's grain
+SelectGrainLineage = (
+    Function
+    | WindowItem
+    | FilterItem
+    | AggregateWrapper
+    | RowsetItem
+    | SubselectItem
+    | MultiSelectLineage
+    | Comparison
+    | None
+)
+
+
+def select_grain_and_keys(
+    concept: Concept,
+    grain: Grain,
+    environment: Environment,
+    pin_bare_aggregates: bool = True,
+    _memo: dict[tuple[str, bool], Any] | None = None,
+) -> tuple[
+    SelectGrainLineage,
+    Grain,
+    set[str] | None,
+]:
+    # One walk shares its parents' answers: the grain does not change
+    # down the recursion, and a lineage that reuses a parent along several
+    # paths (`b <- a + a`) would otherwise be expanded as a tree, 2**depth.
+    memo: dict[tuple[str, bool], Any] = {} if _memo is None else _memo
+    memo_key = (concept.address, pin_bare_aggregates)
+    if memo_key not in memo:
+        memo[memo_key] = _select_grain_and_keys(
+            concept, grain, environment, pin_bare_aggregates, memo
+        )
+    return memo[memo_key]
+
+
+def _select_grain_and_keys(
+    concept: Concept,
+    grain: Grain,
+    environment: Environment,
+    pin_bare_aggregates: bool,
+    memo: dict[tuple[str, bool], Any],
+) -> tuple[
+    SelectGrainLineage,
+    Grain,
+    set[str] | None,
+]:
+    # The wrapper is a syntactic marker; semantic shape comes from its
+    # inlined body. The build phase will strip the wrapper via
+    # `_build_function_call_wrapper`, so we can unwrap here too.
+    new_lineage = cast(
+        SelectGrainLineage,
+        (
+            concept.lineage.content
+            if isinstance(concept.lineage, FunctionCallWrapper)
+            else concept.lineage
+        ),
+    )
+    final_grain = grain if not concept.grain.components else concept.grain
+    keys = concept.keys
+    # a constant is at the select's grain, unless that grain is computed
+    # from it (`union(amt, zero)` selected beside `zero`): it keeps its own
+    if concept.purpose == Purpose.CONSTANT and _grain_reads(
+        grain, concept.address, environment
+    ):
+        final_grain = concept.grain
+    if not new_lineage:
+        return new_lineage, final_grain, keys
+
+    if isinstance(new_lineage, RowsetItem):
+        # A rowset/union output defines its own row identity and must not
+        # inherit the consuming select's grain. When that select aggregates
+        # over this very output (e.g. `sum(u.v) by u.k`), the inherited grain
+        # would be the aggregate itself — a cyclic grain whose parent-concept
+        # walk re-adds the aggregate forever (planner RecursionError, q05).
+        # Keep the rowset's own grain (abstract for a union, since its stack
+        # has no narrower key than the full row).
+        return new_lineage, concept.grain, keys
+    inherited = _grain_inherited_lineage(
+        concept, new_lineage, grain, environment, pin_bare_aggregates
+    )
+    if inherited is not None:
+        return inherited, grain, set(grain.components)
+    if (raw := _window_select_grain(new_lineage, keys, grain, environment)) is not None:
+        # ordered by an aggregate with no `by`, the window reads values
+        # at the select grain (`SelectGrain.bare_expression_on_grain`):
+        # it is one value per select-grain tuple, not per its arguments
+        final_grain = Grain(
+            components=set(raw),
+            component_order=raw,
+            where_clause=grain.where_clause,
+        )
+        return new_lineage, final_grain, set(keys or ()) | set(raw)
+    if (
+        concept.derivation == Derivation.BASIC
+        and concept.purpose == Purpose.KEY
+        and not _renames_key(new_lineage, environment)
+    ):
+        # a derived key is its own grain, whatever its inputs are keyed on;
+        # a renamed key keeps its source's rows
+        return new_lineage, Grain(components={concept.address}), None
+    # an expression of constants (`1 - 10`) is a constant: at the
+    # select's grain, as `1` is, never at the empty grain of no inputs
+    if concept.derivation == Derivation.BASIC and concept.purpose != Purpose.CONSTANT:
+        final_grain = _basic_row_grain(concept, new_lineage, grain, environment, memo)
+        return new_lineage, final_grain, final_grain.components
+    return new_lineage, final_grain, keys
+
+
+def _grain_inherited_lineage(
+    concept: Concept,
+    new_lineage: Any,
+    grain: Grain,
+    environment: Environment,
+    pin_bare_aggregates: bool,
+) -> Any:
+    """A lineage resolving to the select's grain, rewritten to name it, or
+    None. A bare aggregate function is a responsive aggregate like an empty
+    `by`: it resolves to this statement's grain, the abstract grain
+    included; so does an aggregate wrapper with no `by` (pinned to the
+    grain's refs only under `pin_bare_aggregates`), and a numbering window
+    with no arguments."""
+    if isinstance(new_lineage, Function) and concept.is_aggregate:
+        aggregate_grain_components = cast(
+            list[ConceptRef | Concept],
+            _aggregate_pinnable_grain_refs(grain, environment),
+        )
+        return AggregateWrapper(
+            function=new_lineage,
+            by=aggregate_grain_components,
+            grain_inherited=True,
+        )
+    if isinstance(new_lineage, AggregateWrapper) and not new_lineage.by:
+        if not pin_bare_aggregates:
+            return new_lineage
+        wrapper_grain_components = cast(
+            list[ConceptRef | Concept],
+            _aggregate_pinnable_grain_refs(grain, environment),
+        )
+        return AggregateWrapper(
+            function=new_lineage.function,
+            by=wrapper_grain_components,
+            grouping=new_lineage.grouping,
+            grouping_sets=new_lineage.grouping_sets,
+            grain_inherited=True,
+        )
+    if isinstance(new_lineage, NumberingWindowItem) and not new_lineage.arguments:
+        return NumberingWindowItem(
+            type=new_lineage.type,
+            arguments=_grain_concept_refs(grain, environment),
+            over=new_lineage.over,
+            order_by=new_lineage.order_by,
+        )
     return None
+
+
+def _basic_row_grain(
+    concept: Concept,
+    new_lineage: Any,
+    grain: Grain,
+    environment: Environment,
+    memo: dict[tuple[str, bool], Any],
+) -> Grain:
+    """The rows a row-level expression is read on. A row-wise combination
+    of aggregates is a metric whose grain is the union of its aggregates'
+    `by` keys — not the keys of the aggregate inputs (see
+    `_aggregate_by_grain_refs`). A row-scalar PEER of those aggregates
+    (`sum(z) by x + w`, w at id grain) keeps its own row identity in the
+    grain: the sum is constant within x but the expression still varies
+    per w's row. Any other expression is at its parents' keys."""
+    assert new_lineage
+    by_refs, has_by_aggregate = _aggregate_by_grain_refs(new_lineage, environment)
+    reads_bare = _reads_bare_aggregate(new_lineage, environment)
+    if has_by_aggregate or reads_bare:
+        pkeys: set[str] = set(by_refs)
+        if reads_bare:
+            pkeys |= set(grain.components) - {concept.address}
+        pkeys |= _aggregate_peer_keys(new_lineage, pkeys, grain, environment, memo)
+        return _row_grain(pkeys, grain, environment)
+    pkeys = set()
+    for x_ref in _row_grain_concept_refs(new_lineage):
+        x = environment.concepts[x_ref.address]
+        if isinstance(x, UndefinedConcept):
+            continue
+        if x.derivation == Derivation.UNNEST:
+            pkeys.add(x.address)
+            continue
+        _, _, parent_keys = select_grain_and_keys(x, grain, environment, _memo=memo)
+        if parent_keys:
+            pkeys.update(parent_keys)
+        elif x.purpose == Purpose.KEY and _is_alias(new_lineage):
+            # a renamed key has its origin's grain: the rows that
+            # bind it, or the key itself where only its table does
+            pkeys |= environment.bound_on(x.address) or {x.address}
+    return _row_grain(pkeys, grain, environment)
+
+
+def set_select_grain(
+    concept: Concept,
+    grain: Grain,
+    environment: Environment,
+    pin_bare_aggregates: bool = True,
+) -> Concept:
+    """Assign a mutable concept the appropriate grain/keys for a select"""
+    new_lineage, final_grain, keys = select_grain_and_keys(
+        concept, grain, environment, pin_bare_aggregates=pin_bare_aggregates
+    )
+    return concept.__class__(
+        name=concept.name,
+        datatype=concept.datatype,
+        purpose=concept.purpose,
+        granularity=concept.granularity,
+        derivation=concept.derivation,
+        metadata=concept.metadata,
+        lineage=new_lineage,
+        grain=final_grain,
+        namespace=concept.namespace,
+        keys=keys,
+        modifiers=concept.modifiers,
+        pseudonyms=concept.pseudonyms,
+    )
 
 
 def _aggregate_peer_keys(
@@ -4003,7 +3862,7 @@ def _aggregate_peer_keys(
         if x.derivation == Derivation.UNNEST:
             pkeys.add(x.address)
             continue
-        _, _, parent_keys = x.get_select_grain_and_keys(grain, environment, _memo=memo)
+        _, _, parent_keys = select_grain_and_keys(x, grain, environment, _memo=memo)
         if parent_keys:
             pkeys.update(parent_keys)
         elif x.purpose == Purpose.KEY:

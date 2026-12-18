@@ -17,7 +17,7 @@ from collections import defaultdict
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.models.author import Grain
+from trilogy.core.models.author import Grain, select_grain_and_keys
 from trilogy.core.models.environment import Environment
 
 TREES = [(1, "a", 10.0), (2, "a", 20.0), (3, "b", 5.0), (4, "c", 7.0), (5, "b", 1.0)]
@@ -154,6 +154,6 @@ def test_element_beside_by_aggregate_select_grain_is_element():
         + "auto gap <- tree_eco_region - (min(tree_eco_region) by species);"
     )
     grain = Grain(components={"local.species", "local.tree_eco_region"})
-    _, select_grain, keys = env.concepts["gap"].get_select_grain_and_keys(grain, env)
+    _, select_grain, keys = select_grain_and_keys(env.concepts["gap"], grain, env)
     assert select_grain.components == {"local.species", "local.tree_eco_region"}
     assert keys == {"local.species", "local.tree_eco_region"}
