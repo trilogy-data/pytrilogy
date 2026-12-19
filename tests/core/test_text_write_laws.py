@@ -82,9 +82,14 @@ Row = tuple[int, float | None, Decimal | None]
 
 
 def _float_literal(dialect: Dialects, value: float) -> str:
-    """inf, NaN and -0.0 have no literal (DuckDB's `-0.0` is a DECIMAL)."""
+    """inf, NaN and -0.0 have no literal (DuckDB's `-0.0` is a DECIMAL).
+    SQLite 3.45 reads some numerals an ulp off (#1308): there the value is
+    its mantissa times a power of two."""
     if math.isfinite(value) and not (value == 0 and math.copysign(1, value) < 0):
-        return repr(value)
+        if dialect != Dialects.SQLITE or value == 0:
+            return repr(value)
+        mantissa, exponent = math.frexp(value)
+        return f"({int(mantissa * 2**53)} * power(2.0, {exponent - 53}))"
     if dialect == Dialects.SQLITE:
         return "-9e999" if value < 0 else "9e999"
     if dialect == Dialects.CLICKHOUSE:
