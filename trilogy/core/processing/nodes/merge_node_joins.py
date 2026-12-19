@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType, Modifier, SourceType
-from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildConceptArgs,
+    BuildGrain,
+)
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
@@ -229,6 +233,7 @@ def _request_filtered(
         for atom in decompose_condition(preexisting_conditions)
         if not any(atom == r for r in rendered)
     ] + [atom for atom in rendered if holds_on_absent_group(atom)]
+    request_atoms = [a for a in request_atoms if not _reads_no_row(a)]
     filtered_ids: set[str] = set()
     padding_proofs: dict[str, list[list[set[str]]]] = {}
     for source in final_datasets:
@@ -241,6 +246,12 @@ def _request_filtered(
                 side_padding_proofs(atom, columns) for atom in own
             ]
     return filtered_ids, padding_proofs
+
+
+def _reads_no_row(atom: BoolExpr) -> bool:
+    """A constant atom (`1 = 1`) passes a side's padding as it passes its
+    rows: it makes no side the population."""
+    return isinstance(atom, BuildConceptArgs) and not atom.concept_arguments
 
 
 def _drop_self_joins(node_joins: list[NodeJoin]) -> list[NodeJoin]:

@@ -493,4 +493,38 @@ theorem gated_side_padding_passes_gate :
       (keep gate (leftJoin on [fun _ => some 1] gated)).length = 1 := by
   simp [keep, leftJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool]
 
+/-! ## The WHERE's population (0.3.598)
+
+A side that applied the WHERE is its population: every row the WHERE keeps
+must have a match there, so the join to it is INNER. That holds only where
+the WHERE rejects the side's padding (`upgrade_sound`); an atom with no proof
+(`proofs = []`) is no witness. -/
+
+/-- A constant atom reads no row: it keeps every row or none, whatever the
+join padded, so it names no side the population. -/
+theorem constant_keeps_all_or_none (op : Cmp) (a b : Int) (js : List JRow) :
+    keep (.cmp op (.lit a) (.lit b)) js = if op.ev a b then js else [] := by
+  cases h : op.ev a b <;> simp [keep, Cond.eval, Expr.eval, ofBool, isT, h]
+
+/-- `1 = 1` beside a side with no partner row: the left join keeps the padded
+row and the inner join, which main chose for a side that applied it, loses it. -/
+theorem constant_names_no_population :
+    let c := Cond.cmp .eq (.lit 1) (.lit 1)
+    c.proofs = [] ∧
+      (keep c (leftJoin (fun _ _ => true) [fun _ => none] [])).length = 1 ∧
+      keep c (innerJoin (fun _ _ => true) [fun _ => none] []) = [] := by
+  refine ⟨rfl, ?_, rfl⟩
+  simp [keep, leftJoin, Cond.eval, Expr.eval, isT, ofBool, Cmp.ev]
+
+/-- `x in (1, 2, 3) or x is null` over the padded side's `x` holds on the
+padding, as `x = 1 or x is null` does: the literal list is no set, and the
+side that applied the atom is no population. -/
+theorem literal_in_or_null_keeps_padding :
+    let c := Cond.or (.mem (.col 1) [some 1, some 2, some 3]) (.isNull (.col 1))
+    c.proofs = [] ∧
+      (keep c (leftJoin (fun _ _ => true) [fun _ => none] [])).length = 1 ∧
+      keep c (innerJoin (fun _ _ => true) [fun _ => none] []) = [] := by
+  refine ⟨rfl, ?_, rfl⟩
+  simp [keep, leftJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool, or3]
+
 end Trilogy.NullReject

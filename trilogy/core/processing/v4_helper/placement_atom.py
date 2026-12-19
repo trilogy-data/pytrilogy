@@ -39,7 +39,9 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     restricted, placed = _within_producer_closures(atom, row_inputs, candidates, scope)
     if placed is not None:
         return placed
-    if not atom.existence_arguments and _reads_past_region_domain(row_inputs, scope):
+    if not any(atom.existence_arguments) and _reads_past_region_domain(
+        row_inputs, scope
+    ):
         return [_region_domain_placement(atom, row_inputs, candidates, scope)]
     if (placed := _disconnected_gate(atom, row_inputs, candidates, scope)) is not None:
         return placed
