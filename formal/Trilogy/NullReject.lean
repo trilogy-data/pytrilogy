@@ -552,4 +552,35 @@ theorem final_restate_reads_padding :
       keep atFinal (leftJoin (fun l r => l 0 == r 0) [host] []) = [] := by
   simp [keep, leftJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool, or3, Cmp.ev]
 
+/-! ## A set feeds no rows (0.3.600)
+
+`x in S` reads `S` through a subselect: the set is the values of its own
+rows, not of any rows the statement joins it to, and what its condition
+proves holds of the set's rows only. -/
+
+/-- `product_id ? cost > 2` over the products is `{3}`. Defined instead over
+products joined to the lines (main gave its scan the line rows' span), it is
+empty: product 3 has no line. -/
+theorem joined_set_loses_member :
+    let prods : List Row := [fun _ => some 1, fun _ => some 2, fun _ => some 3]
+    let lines : List Row := [fun _ => some 1, fun _ => some 2]
+    let own := (prods.filter fun r => isT ((Cond.cmp .lt (.lit 2) (.col 1)).eval r)).map (· 0)
+    let joined := ((innerJoin (fun p l => p 0 == l 0) prods lines).filter fun j =>
+      isT ((Cond.cmp .lt (.lit 2) (.col 2)).eval j.view)).map fun j => j.view 0
+    own = [some 3] ∧ joined = [] := by
+  simp [innerJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool, Cmp.ev]
+
+/-- `user_id = 3 or product_id in S` keeps user 3's padded row, whose
+`product_id` and `cost` are NULL. The membership proves nothing beside the
+other family's atom, so the placement tests it where the padded rows join
+back; and the set's own `cost > 2`, which proves `cost`, proves nothing of
+the rows the WHERE keeps (main read it as a branch's proof and typed the
+`cost` lookup INNER). -/
+theorem set_condition_proves_no_row :
+    let c := Cond.or (.cmp .eq (.col 0) (.lit 3)) (.mem (.col 1) [some 3])
+    let setCond := Cond.cmp .lt (.lit 2) (.col 2)
+    let padded : Row := fun i => if i = 0 then some 3 else none
+    c.proofs = [] ∧ setCond.proofs = [2] ∧ isT (c.eval padded) ∧ padded 2 = none := by
+  decide
+
 end Trilogy.NullReject
