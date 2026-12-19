@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from trilogy.core.enums import DatePart, FunctionType
-from trilogy.core.functions.output_types import get_date_trunc_output
+from trilogy.core.functions.rust_typing import function_output_type
 from trilogy.core.models.core import DataType, arg_to_datatype
 from trilogy.dialect.bigquery import BigqueryDialect
 from trilogy.dialect.clickhouse import ClickhouseDialect
@@ -115,9 +115,18 @@ def test_type_check_distinguishes_awareness():
     assert not type_check(AWARE, DataType.DATETIME)
 
 
+def no_types(name: str) -> None:
+    return None
+
+
 def test_sub_day_trunc_keeps_awareness():
-    assert get_date_trunc_output([AWARE, DatePart.HOUR]) == DataType.TIMESTAMP
-    assert get_date_trunc_output([NAIVE, DatePart.HOUR]) == DataType.DATETIME
+    trunc = FunctionType.DATE_TRUNCATE
+    assert function_output_type(trunc, [AWARE, DatePart.HOUR], no_types) == (
+        DataType.TIMESTAMP
+    )
+    assert function_output_type(trunc, [NAIVE, DatePart.HOUR], no_types) == (
+        DataType.DATETIME
+    )
 
 
 def test_mock_timestamps_are_aware():

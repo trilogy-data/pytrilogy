@@ -13,6 +13,7 @@ from _preql_import_resolver import function_output_type_json
 from trilogy.constants import MagicConstants
 from trilogy.core.enums import DatePart, FunctionType
 from trilogy.core.exceptions import InvalidSyntaxException
+from trilogy.core.functions.output_types import LITERAL_CONSTANT_TYPES
 from trilogy.core.models.author.custom import CustomType
 from trilogy.core.models.author.functions import CaseElse, CaseSimpleWhen, CaseWhen
 from trilogy.core.models.core import (
@@ -30,7 +31,6 @@ from trilogy.core.models.core import (
     arg_to_datatype,
 )
 
-LITERAL_CONSTANT_TYPES = (bool, int, float, str, bytes, date, datetime)
 CASE_BRANCHES = (CaseWhen, CaseElse, CaseSimpleWhen)
 CASES = (FunctionType.CASE, FunctionType.SIMPLE_CASE)
 TEMPORAL = {
