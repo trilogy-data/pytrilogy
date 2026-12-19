@@ -1,7 +1,7 @@
 """The optimizer's probes of a CTE's render: which parent columns it
-consumes and how much a fold repeats (resolved, never rendered:
-`trilogy.dialect.read_resolution`), and which parent column a bare
-reference renders to (rendered).
+consumes, how much a fold repeats and which parent column a bare reference
+renders to. All are resolved, never rendered
+(`trilogy.dialect.read_resolution`).
 
 Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the
@@ -162,18 +162,40 @@ def consumed_parent_column(
 
     Pseudonym recovery may pick any exposed twin T, including a scoped-join
     canonical whose coalesce expression the lineage chain never mentions, so T
-    is recovered from the actual render rather than predicted from lineage."""
-    renderer = _probe_dialect()
-    try:
-        with renderer.one_render_per_concept():
-            rendered = renderer.render_concept_sql(column, cte, alias=False)
-    except Exception:  # unrenderable: not a bare reference
+    is the column the read tree resolves, not one predicted from lineage."""
+    from trilogy.dialect.read_resolution import ReadResolver
+
+    bare: tuple[str, str] | None = None
+    with suppress(Exception):  # unresolvable: not a bare reference
+        bare = ReadResolver(_probe_dialect()).concept(column, cte).bare
+    consumed = _parent_output(bare, parent)
+    if CONFIG.optimizations.enforce_fixpoint_contract:
+        _check_rendered_column(column, cte, parent, consumed)
+    return consumed
+
+
+def _parent_output(bare: tuple[str, str] | None, parent: CTE) -> BuildConcept | None:
+    if bare is None or bare[0] != parent.safe_identifier:
         return None
+    return next((c for c in parent.output_columns if c.safe_address == bare[1]), None)
+
+
+def _check_rendered_column(
+    column: BuildConcept, cte: CTE, parent: CTE, resolved: BuildConcept | None
+) -> None:
+    """The resolved bare column must be the one a render writes."""
+    renderer = _probe_dialect()
+    rendered = ""
+    with suppress(Exception), renderer.one_render_per_concept():
+        rendered = renderer.render_concept_sql(column, cte, alias=False)
     q = renderer.QUOTE_CHARACTER
     prefix = f"{q}{parent.safe_identifier}{q}.{q}"
-    if not (rendered.startswith(prefix) and rendered.count(q) == 4):
-        return None
-    consumed_name = rendered[len(prefix) : -1]
-    return next(
-        (c for c in parent.output_columns if c.safe_address == consumed_name), None
+    bare = rendered.startswith(prefix) and rendered.count(q) == 4
+    expected = _parent_output(
+        (parent.safe_identifier, rendered[len(prefix) : -1]) if bare else None, parent
     )
+    if expected is not resolved:
+        raise AssertionError(
+            f"bare column of {column.address} in {cte.name} resolved"
+            f" {resolved and resolved.address}, rendered {rendered!r}"
+        )
