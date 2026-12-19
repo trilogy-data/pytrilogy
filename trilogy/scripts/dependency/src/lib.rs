@@ -31,7 +31,7 @@ pub use directory_resolver::{
 pub use graph::GraphCore;
 pub use network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 pub use semantic::{
-    resolve_concepts, resolve_concepts_in_file, ConceptInfo, ConceptOrigin, DataType, Derivation,
+    function_output_type, BridgeArg, resolve_concepts, resolve_concepts_in_file, ConceptInfo, ConceptOrigin, DataType, Derivation,
     Diagnostic, FileSystemLoader, Purpose, Resolution, ScalarType, SourceLoader, StructField,
     ValueRange,
 };

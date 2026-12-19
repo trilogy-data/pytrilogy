@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use crate::graph::GraphCore;
 use crate::network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 use crate::resolver::ImportResolver;
-use crate::semantic::bridge::{function_output_type, BridgeArg};
-use crate::semantic::{resolve_concepts, FileSystemLoader};
+use crate::semantic::{function_output_type, resolve_concepts, BridgeArg, FileSystemLoader};
 use crate::trilogy_parser::{
     parse_trilogy_syntax, parse_trilogy_syntax_calls, parse_trilogy_syntax_count,
     parse_trilogy_syntax_tuple, PestNode, PestToken,
