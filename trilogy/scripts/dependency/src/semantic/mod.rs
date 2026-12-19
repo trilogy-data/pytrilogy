@@ -1,6 +1,7 @@
 // Semantic resolution of a Trilogy file: each concept it defines, resolved
 // through to its datatype, without python.
 
+pub(crate) mod bridge;
 mod expr;
 mod functions;
 mod resolver;

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::graph::GraphCore;
 use crate::network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 use crate::resolver::ImportResolver;
+use crate::semantic::bridge::{function_output_type, BridgeArg};
 use crate::semantic::{resolve_concepts, FileSystemLoader};
 use crate::trilogy_parser::{
     parse_trilogy_syntax, parse_trilogy_syntax_calls, parse_trilogy_syntax_count,
@@ -26,6 +27,7 @@ fn _preql_import_resolver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(enumerate_network_covers, m)?)?;
     m.add_function(wrap_pyfunction!(unique_by_attr, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_concepts_json, m)?)?;
+    m.add_function(wrap_pyfunction!(function_output_type_json, m)?)?;
     Ok(())
 }
 
@@ -40,6 +42,23 @@ fn resolve_concepts_json(text: &str, path: Option<PathBuf>, internal: bool) -> P
     resolved.concepts.retain(|x| internal || !x.is_internal());
     serde_json::to_string(&resolved)
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+/// The JSON datatype `operator` returns over `args`, each a
+/// `(datatype json, literal, null, falsy, text)`; `drops` lists the
+/// operators each trait is shed on. The typing rules python's function
+/// factory delegates to.
+#[pyfunction]
+fn function_output_type_json(
+    operator: &str,
+    args: Vec<(String, bool, bool, bool, Option<String>)>,
+    drops: Vec<(String, Vec<String>)>,
+) -> PyResult<String> {
+    let args: Vec<BridgeArg> = args
+        .into_iter()
+        .map(|(datatype, literal, null, falsy, text)| BridgeArg { datatype, literal, null, falsy, text })
+        .collect();
+    function_output_type(operator, &args, drops).map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
 /// `trilogy.utility.unique` for an attribute name: the first item holding

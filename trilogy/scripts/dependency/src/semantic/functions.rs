@@ -521,6 +521,24 @@ fn refine(op: &str, ty: DataType, lookup: &dyn TypeLookup) -> DataType {
     DataType::Trait { ty: inner.clone(), traits: kept }
 }
 
+impl TypeLookup for std::collections::HashMap<String, CustomType> {
+    fn custom_type(&self, name: &str) -> Option<&CustomType> {
+        self.get(name)
+    }
+}
+
+/// The type `op` returns over `args`: the one rule python's function
+/// factory and this crate's resolver both type a call by. A case is given
+/// the value of each branch.
+pub fn output_type(op: &str, args: &[Val], lookup: &dyn TypeLookup) -> Result<DataType, String> {
+    let op = operator(op).ok_or_else(|| format!("Function {op} has no typing rule"))?;
+    let ty = match op {
+        "case" | "simple_case" => case_type(args)?,
+        _ => derived_type(op, args)?,
+    };
+    Ok(refine(op, ty, lookup))
+}
+
 /// `date(s)`, `datetime(s)` and `timestamp(s)` of a string are its cast.
 fn read_target(op: &str, args: &[Val]) -> Option<DataType> {
     let target = match op {
