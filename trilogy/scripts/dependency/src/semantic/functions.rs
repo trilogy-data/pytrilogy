@@ -365,9 +365,8 @@ fn multiply_type(args: &[Val]) -> DataType {
 
 fn divide_type(args: &[Val]) -> DataType {
     let all = types(args);
-    let whole = |x: &DataType| {
-        matches!(x.untraited(), DataType::Scalar { ty: ScalarType::Integer | ScalarType::Bigint })
-    };
+    let whole =
+        |x: &DataType| x.untraited().eq_any(&[ScalarType::Integer, ScalarType::Bigint]);
     if all.iter().all(whole) {
         return DOUBLE;
     }
@@ -606,6 +605,8 @@ mod tests {
     #[test]
     fn integer_division_is_a_double() {
         assert_eq!(typed("divide", &[value(INTEGER), value(INTEGER)]), DOUBLE);
+        let ranged = DataType::Validated { ty: Box::new(INTEGER), ranges: vec![], pattern: None };
+        assert_eq!(typed("divide", &[value(ranged), value(INTEGER)]), DOUBLE);
         let money = DataType::Numeric { precision: 15, scale: 2 };
         assert_eq!(typed("divide", &[value(money.clone()), value(INTEGER)]), DOUBLE);
         let usd = DataType::with_traits(money, &["usd"]);
