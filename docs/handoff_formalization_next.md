@@ -19,7 +19,7 @@ History lives elsewhere, so this file stays short:
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
 of those selects as `with r as <select>`, read back as a table) to 110,000,
 `nested` (that read itself named `s` and read back) to 52,000 and `joins`
-(two rowsets under a query-scoped join) to 359,000; the PR of each round holds
+(two rowsets under a query-scoped join) to 379,000; the PR of each round holds
 its sweep totals. `filters` and `windows` are nearly spent (9 and 15 failing
 queries per 80,000 on main), `rowsets` holds 16 of 192,000 and `nested` 5 of
 80,000 (each a wrapped select's). `joins` is not spent: 0-180,000 holds no
@@ -974,7 +974,9 @@ question of whether the inner select alone is right: run it bare.
   seed; 307707 raises on both models. 319,000-339,000 at b69bcc2 (0.3.595's
   probe): 325328 and 336500 were wrong on both models, fixed in 0.3.596
   (`formal/README.md`); 339,000-359,000 at 03fa87f (0.3.597's probe) holds
-  no failing query on either model, and 359,000 on is unswept. The window fix also
+  no failing query on either model; 359,000-379,000 at be15f8e (0.3.598's
+  probe) holds no wrong query, and 378167 raises on both models (`filters`
+  378167, the select it wraps as `r`); 379,000 on is unswept. The window fix also
   corrects `nested` 111 with its WHERE dropped (`count(s.species)` over a
   window counted a species once per city of the rowset under it); the seed
   itself shows `[]` either way, so a law with such filters reads no row.
