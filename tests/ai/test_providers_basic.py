@@ -301,12 +301,12 @@ def test_basic_google_completion():
         run_provider_test("GOOGLE_API_KEY", Provider.GOOGLE, GOOGLE_LATEST_MODEL)
     except Exception as exc:
         message = str(exc)
-        if "429" in message and (
+        quota = "429" in message and (
             "RESOURCE_EXHAUSTED" in message
             or "quota" in message.lower()
             or "rate limit" in message.lower()
-        ):
-            pytest.skip(
-                f"Skipping Google integration test due to quota/rate limit: {exc}"
-            )
+        )
+        overloaded = "503" in message and "UNAVAILABLE" in message
+        if quota or overloaded:
+            pytest.skip(f"Skipping Google integration test, provider busy: {exc}")
         raise
