@@ -8,6 +8,7 @@ decisions alone."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -135,6 +136,23 @@ class ReadNode:
                 used.setdefault(source, set()).add(address)
             pending.extend(node.children)
         return used
+
+    def read_counts(self) -> Counter[tuple[str, str]]:
+        """Each read as often as the render writes it: a node shared by two
+        parents is rendered into both."""
+        return _read_counts(self, {})
+
+
+def _read_counts(
+    node: ReadNode, counted: dict[int, Counter[tuple[str, str]]]
+) -> Counter[tuple[str, str]]:
+    hit = counted.get(id(node))
+    if hit is None:
+        hit = Counter(node.reads)
+        for child in node.children:
+            hit.update(_read_counts(child, counted))
+        counted[id(node)] = hit
+    return hit
 
 
 def _null_literal(value: Any) -> bool:

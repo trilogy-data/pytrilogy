@@ -61,10 +61,12 @@ class Optimizations:
     constant_inline_cutoff: int = 10
     hide_unused_concepts: bool = True
     merge_aggregate: bool = True
-    # Characters of SQL a single-parent fold may repeat (fold_size.fold_growth);
-    # past it the parent stays a CTE. DuckDB plans ~2.4us a character and
-    # runs a fold no faster, so this is ~10ms of planning.
-    fold_growth_budget: int = 4096
+    # Column reads a single-parent fold may repeat (render_probe.fold_growth:
+    # each read past the first of a computed column, times the reads in its
+    # expression); past it the parent stays a CTE. A read renders to ~30
+    # characters and DuckDB plans ~2.4us a character and runs a fold no
+    # faster, so this is ~10ms of planning.
+    fold_growth_budget: int = 128
     merge_irrelevant_group_by: bool = True
     push_filtered_aggregate_input: bool = True
     push_filtered_count_into_join: bool = True

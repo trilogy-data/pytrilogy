@@ -6,6 +6,9 @@ Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the
 dialect layer."""
 
+import os
+from collections import Counter
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG
@@ -38,25 +41,56 @@ def _rendered(
 
 
 def fold_growth(cte: CTE, parent: CTE) -> int:
-    """Characters of SQL `cte` folded into `parent` repeats: every read past
-    the first of a column the parent computes becomes a copy of its
-    expression."""
+    """How much `cte` folded into `parent` repeats, counted off the read
+    tree with nothing rendered: every read past the first of a column the
+    parent computes becomes a copy of its expression, weighed by the columns
+    that expression reads."""
     computed = [
         c for c in parent.output_columns if not parent.source_map.get(c.address)
     ]
     if not computed:
         return 0
+    counts = _read_counts(_fold_reads(cte), cte)
+    growth = 0
+    for column in computed:
+        repeats = counts[(parent.name, column.address)] - 1
+        if repeats > 0:
+            growth += repeats * (1 + _read_counts([column], parent).total())
+    if os.environ.get("TRILOGY_CHECK_FOLD"):
+        _check_fold(cte, parent, computed, growth)
+    return growth
+
+
+def _check_fold(cte: CTE, parent: CTE, computed: list[BuildConcept], growth: int) -> None:
+    renderer = _probe_dialect()
+    q = renderer.QUOTE_CHARACTER
+    child_sql = "\n".join(_rendered(renderer, _fold_reads(cte), cte))
+    rendered = 0
+    for column, expression in zip(computed, _rendered(renderer, computed, parent)):
+        reference = f"{q}{parent.safe_identifier}{q}.{q}{column.safe_address}{q}"
+        rendered += max(child_sql.count(reference) - 1, 0) * len(expression)
+    with open(os.environ["TRILOGY_CHECK_FOLD"], "a") as f:
+        f.write(f"{rendered} {growth}\n")
+
+
+def _fold_reads(cte: CTE) -> list[BuildConcept]:
     reads = [c for c in cte.output_columns if c.address not in cte.hidden_concepts]
     if cte.condition is not None:
         reads += cte.condition.rendered_concept_arguments
-    renderer = _probe_dialect()
-    q = renderer.QUOTE_CHARACTER
-    child_sql = "\n".join(_rendered(renderer, reads, cte))
-    growth = 0
-    for column, expression in zip(computed, _rendered(renderer, computed, parent)):
-        reference = f"{q}{parent.safe_identifier}{q}.{q}{column.safe_address}{q}"
-        growth += max(child_sql.count(reference) - 1, 0) * len(expression)
-    return growth
+    return reads
+
+
+def _read_counts(columns: list[BuildConcept], cte: CTE) -> Counter[tuple[str, str]]:
+    """Each parent column the render of `columns` in `cte` reads, as often
+    as it reads it."""
+    from trilogy.dialect.read_resolution import ReadNode, ReadResolver
+
+    resolver = ReadResolver(_probe_dialect())
+    node = ReadNode()
+    for column in columns:
+        with suppress(Exception):  # unrenderable here: nothing to repeat
+            node.children.append(resolver.concept(column, cte))
+    return node.read_counts()
 
 
 def may_read(cte: CTE, parent: CTE | UnionCTE) -> set[str] | None:
