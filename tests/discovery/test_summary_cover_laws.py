@@ -482,3 +482,50 @@ def test_finer_shape_reads_the_trees(select: str, where: str):
 )
 def test_rewritten_partials_read_the_summary(query: str):
     _assert_same_answer(query, served=True)
+
+
+PARTITIONED = BASE.replace(
+    "datasource trees (",
+    f"""partial datasource trees_a (tree_id, city, species, dbh: ?dbh, plant_date: ?plant_date)
+grain (tree_id)
+complete where city = 'A'
+query '''select * from ({TREES}) where city = 'A' ''';
+
+datasource trees (""",
+)
+
+DISTINCT_UNDER_YEAR = (
+    "a distinct count of a summary key under a WHERE on the stored year reads "
+    "the trees, partition or not"
+)
+
+PARTITION_SHAPES = {
+    "distinct_city": "count_distinct(city) as n",
+    "city": "city",
+    "by_species": "species, count(tree_id) as n",
+    "by_city": "city, count(tree_id) as n",
+}
+
+
+@pytest.mark.parametrize(
+    "select,where",
+    [
+        pytest.param(
+            PARTITION_SHAPES[shape],
+            FILTERS[where],
+            id=f"{shape}-{where}",
+            marks=(
+                [pytest.mark.xfail(strict=True, reason=DISTINCT_UNDER_YEAR)]
+                if (shape, where) == ("distinct_city", "year")
+                else []
+            ),
+        )
+        for shape, where in itertools.product(PARTITION_SHAPES, FILTERS)
+    ],
+)
+def test_summary_over_a_complete_partition(select: str, where: str):
+    query = _query(select, where)
+    _, without = _run(BASE, query)
+    sql, with_summary = _run(PARTITIONED + SUMMARY, query)
+    assert with_summary == without, sql
+    assert '"summary_' in sql and '"trees' not in sql, sql

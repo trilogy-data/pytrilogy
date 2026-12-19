@@ -150,6 +150,16 @@ scalar whose inputs no one chosen scan binds together on the joined rows
 `DERIVED_BESIDE_FILTERED`, a derived key property beside `agg(x ? c)` under a
 WHERE on `plant_year` reads the trees, one lookup or two.
 
+### 4c. A summary beside a complete partition (DONE after 0.3.598)
+
+`count_distinct(city) where city = 'A'` with a `complete where city = 'A'`
+partition: the network search picks the summary, but a one-scan answer went
+to `_direct_source`, whose select scoring re-chose the partition (it needs no
+filter). The deferral now carries the search's scan and `_direct_source`
+renders that one first (`test_summary_over_a_complete_partition`). Left:
+`DISTINCT_UNDER_YEAR`, `count_distinct(city) where plant_year > 2000` reads
+the trees, partition or not.
+
 ### 5. Small ones
 
 - Rule 1 corner: a scalar of a key (`split(species, ' ')[1]`) under a WHERE

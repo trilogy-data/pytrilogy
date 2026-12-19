@@ -176,6 +176,7 @@ class V4History:
         accept_partial: bool = False,
         conditions: BuildWhereClause | None = None,
         outputs: list[BuildConcept] | None = None,
+        source: str | None = None,
     ) -> StrategyNode | None:
         from trilogy.core.processing.node_generators.select_node import gen_select_node
 
@@ -187,6 +188,8 @@ class V4History:
         )
         if outputs is not None:
             fingerprint += f"|outputs={sorted(c.address for c in outputs)}"
+        if source is not None:
+            fingerprint += f"|source={source}"
         if fingerprint in self.select_history:
             rval = self.select_history[fingerprint]
             if rval:

@@ -163,18 +163,20 @@ def _concepts_with_grain_keys(
     return unique(expanded, "address")
 
 
-def _direct_source(request: SourceRequest, accept_partial: bool) -> StrategyNode | None:
+def _direct_source(
+    request: SourceRequest, accept_partial: bool, source: str | None = None
+) -> StrategyNode | None:
+    """Render a single-scan answer, reading `source` (the search's pick) when
+    given and it renders: the select's own scoring would otherwise re-choose
+    among the scans and may prefer a finer partition to the summary."""
+    node = None
+    if source is not None and source in request.graph.datasources:
+        node = _select(
+            request, accept_partial, _scan_graph(request.graph, source), source
+        )
+    if node is None:
+        node = _select(request, accept_partial, request.graph, None)
     outputs = _requested_concepts(request)
-    node = request.history.gen_select_node(
-        outputs,
-        request.environment,
-        request.graph,
-        request.depth,
-        fail_if_not_found=False,
-        conditions=request.conditions,
-        accept_partial=accept_partial,
-        outputs=request.outputs if request.conditions else None,
-    )
     if node is None or {c.address for c in outputs} == {
         c.address for c in request.outputs
     }:
@@ -185,6 +187,31 @@ def _direct_source(request: SourceRequest, accept_partial: bool) -> StrategyNode
         environment=request.environment,
         parents=[node],
     )
+
+
+def _select(
+    request: SourceRequest,
+    accept_partial: bool,
+    graph: ReferenceGraph,
+    source: str | None,
+) -> StrategyNode | None:
+    return request.history.gen_select_node(
+        _requested_concepts(request),
+        request.environment,
+        graph,
+        request.depth,
+        fail_if_not_found=False,
+        conditions=request.conditions,
+        accept_partial=accept_partial,
+        outputs=request.outputs if request.conditions else None,
+        source=source,
+    )
+
+
+def _scan_graph(graph: ReferenceGraph, source: str) -> ReferenceGraph:
+    scoped = graph.copy()
+    scoped.remove_reference_nodes([n for n in graph.datasources if n != source])
+    return scoped
 
 
 def _condition_arg_lineage_roots(request: SourceRequest) -> list[BuildConcept]:

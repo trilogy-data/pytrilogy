@@ -14,7 +14,10 @@ from dataclasses import dataclass
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity, JoinType
-from trilogy.core.graph_models import datasource_to_node
+from trilogy.core.graph_models import (
+    datasource_has_aggregate_output,
+    datasource_to_node,
+)
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.conditions import BuildWhereClause
@@ -116,6 +119,8 @@ class NetworkDecision:
     # whether that scan binds some terminal only partially.
     searched: bool = False
     partial_terminals: bool = False
+    # That scan's node, when it is a summary `_direct_source` must read.
+    source: str | None = None
 
 
 def _report_truncation(network: SourceNetwork, result: SearchResult) -> None:
@@ -140,12 +145,30 @@ def _report_truncation(network: SourceNetwork, result: SearchResult) -> None:
     )
 
 
+def _summary_pick(network: SourceNetwork, node: str) -> str | None:
+    """The search's scan, handed to `_direct_source` only when it is a summary:
+    the select's scoring is not aggregate aware and may re-choose a finer scan
+    for it (a `complete where` partition), but elsewhere it weighs reuse the
+    search does not."""
+    datasource = network.candidates[node].datasource
+    if isinstance(datasource, BuildDatasource) and datasource_has_aggregate_output(
+        datasource
+    ):
+        return node
+    return None
+
+
 def _cached_decision(verdict: str) -> NetworkDecision | None:
-    """Replay a recorded verdict: `none`, `defer` or `defer_partial`."""
+    """Replay a recorded verdict: `none`, or `defer`/`defer_partial` with the
+    scan's node after a `|`."""
     if verdict == "none":
         return None
+    kind, _, source = verdict.partition("|")
     return NetworkDecision(
-        bridge=None, searched=True, partial_terminals=verdict == "defer_partial"
+        bridge=None,
+        searched=True,
+        partial_terminals=kind == "defer_partial",
+        source=source or None,
     )
 
 
@@ -201,8 +224,15 @@ def _network_source(
         return None
     if defer_single_scan and _defers_to_direct(network, solution, request.environment):
         partial = bool(solution.partial_terminals)
-        verdicts[verdict_key] = "defer_partial" if partial else "defer"
-        return NetworkDecision(bridge=None, searched=True, partial_terminals=partial)
+        source = _summary_pick(network, solution.sources[0])
+        kind = "defer_partial" if partial else "defer"
+        verdicts[verdict_key] = f"{kind}|{source or ''}"
+        return NetworkDecision(
+            bridge=None,
+            searched=True,
+            partial_terminals=partial,
+            source=source,
+        )
     graph = request.graph.copy()
     chosen = set(solution.sources)
     rollup_nodes = _inject_rollup_edges(graph, concepts, request, chosen)
@@ -754,7 +784,7 @@ def _plan_source(request: SourceRequest) -> StrategyNode | None:
             decision.partial_terminals or not decision.searched
         )
         for accept_partial in (False, True) if escalate else (False,):
-            direct = _direct_source(request, accept_partial)
+            direct = _direct_source(request, accept_partial, decision.source)
             if direct is not None:
                 return direct
     if decision is not None and decision.bridge is None:
