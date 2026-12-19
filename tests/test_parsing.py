@@ -285,13 +285,13 @@ def test_purpose_and_keys():
     env, _parsed = parse_text("""key id int;
 property id.name string;
 
-auto name_alphabetical <- row_number id order by name asc;
+auto name_alphabetical <- rank id order by name asc;
 
 
 select
     id,
     name,
-    row_number id order by name asc -> name_alphabetical_2
+    rank id order by name asc -> name_alphabetical_2
     ;
 """)
 
@@ -326,12 +326,12 @@ def test_output_purpose():
     env, _parsed = parse_text("""key id int;
 property id.name string;
 
-auto name_alphabetical <- row_number id order by name asc;
+auto name_alphabetical <- rank id order by name asc;
 
 
 rowset test<- select
     name,
-    row_number id order by name asc -> name_alphabetical_2
+    rank id order by name asc -> name_alphabetical_2
     ;
 
 auto test_name_count <- count(test.name);

@@ -890,7 +890,7 @@ select
     event_id,
     group_id,
     event_amount,
-    row_number() over (
+    rank() over (
         partition by group_id
         order by event_amount desc, event_id asc
     ) as group_row
@@ -993,7 +993,7 @@ order by gid
             seed,
             "window",
             "partitioned_row_number",
-            "ROW_NUMBER partitions raw rows and uses a deterministic tie-breaker.",
+            "A rank partitions raw rows and uses a deterministic tie-breaker.",
             ("window", "row_number", "partition"),
             row_number_body,
             row_number_oracle,
@@ -2547,7 +2547,7 @@ select
     boundary.subordinate.k,
     boundary.anchor_total,
     boundary.subordinate_total,
-    row_number() over (
+    rank() over (
         order by boundary.subordinate.k asc
     ) as key_row
 order by boundary.subordinate.k asc nulls last;

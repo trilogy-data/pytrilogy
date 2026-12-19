@@ -48,7 +48,7 @@ metric post_count <-count(post_id);
 
 property user_id.user_country_rank <- rank user_id over country;
 
-property user_id.rank_derived <- 100 + row_number user_id over country;
+property user_id.rank_derived <- 100 + rank user_id over country;
 
 datasource posts (
     user_id: user_id,
@@ -110,7 +110,7 @@ const x <- unnest([1,2,3,4]);
 
 select
     x,
-    row_number x order by x asc -> z,
+    rank x order by x asc -> z,
 order by x desc;"""
     exec = Dialects.DUCK_DB.default_executor()
     results = exec.execute_text(declarations)
@@ -120,13 +120,13 @@ order by x desc;"""
 
 
 def test_sql_window_syntax_basic():
-    """Test SQL-like window function syntax: row_number(field) over (order by field)"""
+    """Test SQL-like window function syntax: rank(field) over (order by field)"""
     declarations = """
 const x <- unnest([1,2,3,4]);
 
 select
     x,
-    row_number(x) over (order by x asc) -> z,
+    rank(x) over (order by x asc) -> z,
 order by x desc;"""
     exec = Dialects.DUCK_DB.default_executor()
     results = exec.execute_text(declarations)
@@ -251,11 +251,11 @@ order by x asc;"""
 def test_sql_window_error_missing_field():
     """Test helpful error when window function is called without a field"""
     # Note: The grammar requires an expression inside the parentheses,
-    # so row_number() without any argument would be a parse error
+    # so rank() without any argument would be a parse error
     # But we can test that a constant still gives a good error
     declarations = """
 const x <- unnest([1,2,3]);
-auto z <- row_number(1) over (order by x asc);
+auto z <- rank(1) over (order by x asc);
 """
     with raises(ParseError) as exc_info:
         parse(declarations)
@@ -406,13 +406,13 @@ order by id asc;
 
 
 def test_window_self_keyed_no_recursion() -> None:
-    """Regression for q57: a `row_number()` window concept is keyed by itself
+    """Regression for q57: a `rank()` window concept is keyed by itself
     (concept.keys == {concept.address}). resolve_window_parent_concepts used
     to feed `concept.keys` back as parent concepts, so source_concepts kept
     re-dispatching to _generate_window_node on the same concept and the
     planner ran out of stack.
 
-    Trigger: row_number() + lag()/lead() over an aggregate-auto in the same
+    Trigger: rank() + lag()/lead() over an aggregate-auto in the same
     SELECT, with HAVING referencing an aggregate-auto. Shape mirrors TPC-DS q57.
     """
     exec = Dialects.DUCK_DB.default_executor()
@@ -454,7 +454,7 @@ auto monthly_total <- sum(ext_sales_price ?
 ) by item.category, item.brand_name, call_center.name,
      sold_date.year, sold_date.month_of_year, sold_date.month_seq;
 auto avg_monthly_overall <- avg(monthly_total) by item.category, item.brand_name, call_center.name;
-auto seq_num <- row_number() over (partition by item.category, item.brand_name, call_center.name order by sold_date.year asc, sold_date.month_of_year asc);
+auto seq_num <- rank() over (partition by item.category, item.brand_name, call_center.name order by sold_date.year asc, sold_date.month_of_year asc);
 auto rel_deviation <- abs(monthly_total - avg_monthly_overall) / avg_monthly_overall;
 """
     query = """
@@ -599,3 +599,16 @@ def test_space_before_paren_is_a_call(
     finally:
         CONFIG.parser_backend = prior
     assert [tuple(r) for r in rows] == expected
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        "row_number(x) over (order by x asc)",
+        "row_number x order by x asc",
+        "ROW_NUMBER() over (order by x)",
+    ],
+)
+def test_row_number_is_refused(window: str) -> None:
+    with raises(ParseError, match="Use rank or dense_rank"):
+        parse(f"key x int;\nauto z <- {window};")

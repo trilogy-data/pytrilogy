@@ -26,14 +26,14 @@ LINE_CASES = [
     ),
     (
         (
-            "select user_id, product_id, row_number(user_id) over "
+            "select user_id, product_id, dense_rank(user_id) over "
             "(order by user_id asc nulls last) as rn;"
         ),
         [(1, 1, 1), (1, 2, 1), (2, 1, 2), (3, None, 3), (None, 3, None)],
     ),
     (
         (
-            "select user_id, product_id, row_number(user_id) over "
+            "select user_id, product_id, rank(user_id) over "
             "(order by user_id asc nulls last, product_id asc nulls last) as rn;"
         ),
         [(1, 1, 1), (1, 2, 2), (2, 1, 3), (3, None, None), (None, 3, None)],
@@ -62,7 +62,7 @@ CUSTOMER_CASES = [
     ),
     (
         (
-            "select customer_id, order_id, row_number(customer_id) over "
+            "select customer_id, order_id, rank(customer_id) over "
             "(order by customer_id asc, order_id asc nulls last) as rn;"
         ),
         [(1, 100, 1), (1, 101, 2), (2, 102, 3), (3, None, None)],

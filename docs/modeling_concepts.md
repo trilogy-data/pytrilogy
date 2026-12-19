@@ -109,11 +109,14 @@ auto prev_species <- lag(distinct(species), 1) over (order by dominance_rank asc
 `order by` a property of `tree_id` (say `planted`) would still bring
 `tree_id` back in, because one species has many planted years.
 
-`rank`, `dense_rank` and `row_number` rank the distinct tuples of their
+`rank` and `dense_rank` rank the distinct tuples of their
 argument, partition and order fields, not the rows the argument lives on:
 `rank(species) over (order by count(tree_id) by species desc)` ranks species,
 and a select of `tree_id` beside it reads each tree's species' rank. The rank
 is the same whatever else the select projects (`formal/Trilogy/Windows.lean`).
+There is no `row_number`: numbering tuples, it would repeat a number
+wherever a tuple repeats and break ties in whatever order the engine reads
+them, so the parser refuses it.
 
 ## A list's elements, and `::unique`
 

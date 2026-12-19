@@ -878,7 +878,7 @@ def test_join_type_is_an_identifier_unless_before_join(
         ("[(amount + 1), 0]", [[6, 0], [8, 0]]),
         ("[sum(amount), 0]", [[5, 0], [7, 0]]),
         ("[amount ? amount > 5, 0]", [[None, 0], [7, 0]]),
-        ("[row_number() over (order by amount desc), 0]", [[2, 0], [1, 0]]),
+        ("[rank() over (order by amount desc), 0]", [[2, 0], [1, 0]]),
     ],
 )
 def test_array_literal_of_any_row_expression_executes_and_round_trips(

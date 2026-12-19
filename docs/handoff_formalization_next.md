@@ -1015,8 +1015,9 @@ question of whether the inner select alone is right: run it bare.
   its argument, partition and order fields (`docs/modeling_concepts.md`), so
   it is NULL on a padded row lacking one of their entities (`rank(user_id)
   over (order by cost desc)` on both) and a value on one holding them all
-  (`rank(user_id) over (order by state desc)` ranks user 3). Not a bug:
-  `row_number(user_id)` numbers users, not output rows. Not yet probed: a grain coarser than both
+  (`rank(user_id) over (order by state desc)` ranks user 3). Numbering
+  tuples, `row_number` repeated a number per tuple and broke ties by engine
+  order; 0.3.601 refuses it for `rank`/`dense_rank`. Not yet probed: a grain coarser than both
   keys (`select state, count(line_id)` under a product-side WHERE, whose
   reading of the padded row is undecided).
 - A `?` over a `by *` total is a value of each row (0.3.594,

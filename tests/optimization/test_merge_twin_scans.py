@@ -161,7 +161,7 @@ def test_grouped_scan_keeps_its_having_over_its_row_twin(
 
 
 ROWSET_OVER_GROUP = (
-    "with r as select city, row_number() over (partition by city) as v0, "
+    "with r as select city, rank() over (partition by city) as v0, "
     "max(max(height) by city, species, tree_form) as v1, count max(height) by "
     "city order by min(height) by city asc nulls last, city asc nulls first as v2 "
     "where city in (city ? max(height) by city, species - count_distinct(tag) by "

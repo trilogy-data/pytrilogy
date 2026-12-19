@@ -48,7 +48,7 @@ SHAPES = [
     (
         (
             "select tree_id, count_distinct(tag) by city, tree_form + 1 as v0,"
-            " row_number tree_id order by sum(height) desc, tree_id asc as v2;"
+            " rank tree_id order by sum(height) desc, tree_id asc as v2;"
         ),
         [
             ("a1", 3, 3),
@@ -165,7 +165,7 @@ SHAPES = [
     (
         (
             "select species, tree_form, count(tree_id ? height is not null) as v0,"
-            " row_number() over (partition by tree_form order by species asc nulls"
+            " rank() over (partition by tree_form order by species asc nulls"
             " first) as v1 where (tree_id in (tree_id ? max(height) by city,"
             " species >= 0) or city in (city ? tree_form = 'linden'));"
         ),
@@ -250,7 +250,7 @@ SHAPES = [
     (
         (
             "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end"
-            " as fc, row_number() over (partition by city order by fc desc nulls"
+            " as fc, rank() over (partition by city order by fc desc nulls"
             " last) as v0 where tree_id in (tree_id ? height is not null);"
         ),
         [("A", "b", 1), ("B", "b", 2), ("B", "o", 1)],
@@ -259,7 +259,7 @@ SHAPES = [
     # (415104): only A's Ulmus averages to NULL
     (
         (
-            "select tree_id, max(height) by city, tree_form as v1, row_number()"
+            "select tree_id, max(height) by city, tree_form as v1, rank()"
             " over (order by tree_id) as v2 where avg(height) by city, species"
             " is null;"
         ),

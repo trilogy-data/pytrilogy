@@ -1344,7 +1344,7 @@ theorem set_source_is_no_grain :
       trees.length = 6 := by
   decide
 
-/-- `select id, count_distinct(tag) by city, tree_form + 1, row_number id
+/-- `select id, count_distinct(tag) by city, tree_form + 1, rank id
 order by sum(h), id`: the value has a row per `(city, tree_form)`, and city A
 holds two forms. Joined to the trees on `city` alone, as the window's merge
 did once it dropped the bridge holding both keys, each of A's four trees

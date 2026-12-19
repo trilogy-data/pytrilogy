@@ -106,9 +106,7 @@ def test_resolve_concept_of_a_missing_reference(env):
 
 def test_an_inline_aggregate_function_reads_the_select(env):
     x = env.concepts["local.x"]
-    concept = parse("key x int;\nauto w <- row_number x order by x;")[0].concepts[
-        "local.w"
-    ]
+    concept = parse("key x int;\nauto w <- rank x order by x;")[0].concepts["local.w"]
     concept.lineage = _fn(FunctionType.SUM, x.reference)
     assert reads_select_aggregate(concept, env.concepts.get)
 

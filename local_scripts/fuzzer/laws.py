@@ -398,7 +398,7 @@ select wide.gid, wide.z order by wide.gid asc;
             "select group_id, sale_or_zero order by group_id asc;",
             """
 rowset wide <- select group_id as gid, sale_or_zero as z,
-    row_number sale_id over group_id order by sale_id asc as rn;
+    rank sale_id over group_id order by sale_id asc as rn;
 select wide.gid, wide.z order by wide.gid asc;
 """,
             model_extra=named,
