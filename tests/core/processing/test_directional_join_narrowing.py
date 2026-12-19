@@ -1,5 +1,5 @@
 """The two statements `narrow_directional_join_types` narrows that no other
-pass does (seam 93 of docs/query_gen_simplification_audit_2026_10.md)."""
+pass does."""
 
 import re
 

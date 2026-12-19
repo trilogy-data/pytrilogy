@@ -1,8 +1,8 @@
-"""A region with rows of its own and no domain is held by one source (seam 83
-of `docs/query_gen_simplification_audit_2026_10.md`): the exposer no other
+"""A region with rows of its own and no domain is held by one source: the
+exposer no other
 exposer of the span is upstream of, or among several the statement's row
 stream. It and its readers extend the span, and every other source holds
-it. Seams 66 to 82 owned the copies several sources padded where they met."""
+it."""
 
 import pytest
 

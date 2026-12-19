@@ -1,8 +1,7 @@
 """Two aggregates by `tail_num`, neither reading the other, and the model's
 rows. A model no aircraft flies (`{model_code}`) and its twin kept by a
 completion share their spans, so the model domain owns both and only what
-reads it pads (seam 65); before, a partial order (since deleted) elected
-the aggregate reading the domain (`max(seats)`). The per-flight sum pairs on
+reads it pads. The per-flight sum pairs on
 solid keys, so a tail with no flights and a model with no aircraft sum
 nothing, whether or not `max(seats)` is selected beside it. Elected by how
 many exposers each read, the sum padded flights onto the models and summed
@@ -90,7 +89,7 @@ def test_one_aggregate_pads_and_nothing_is_reunited():
 def test_an_undemanded_span_reads_the_scan_the_sum_reads():
     """`model_code` is a span of a region nothing here demands, so the tails
     are read off the `~model_code` scan the per-flight sum already joins, not
-    a second aircraft table that binds nothing the first lacks (seam 78)."""
+    a second aircraft table that binds nothing the first lacks."""
     sql = _executor().generate_sql("select tail_num, sum(group(seats) by id) as s;")[-1]
     assert "aircraft_by_aircraft_id" not in sql
     assert sql.count("WITH") == 1 and sql.count(" as (") == 5

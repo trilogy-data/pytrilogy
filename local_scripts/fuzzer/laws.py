@@ -390,6 +390,21 @@ select wide.gid, wide.z order by wide.gid asc;
         ),
         _law(
             seed,
+            "pin_beside_window_invariant",
+            "Pin.lookup_drops_padded_anchor",
+            "A window beside a pinned value, over its reads' rows, leaves the "
+            "value on padded rows alone.",
+            ("pin", "partial", "rowset", "window"),
+            "select group_id, sale_or_zero order by group_id asc;",
+            """
+rowset wide <- select group_id as gid, sale_or_zero as z,
+    row_number sale_id over group_id order by sale_id asc as rn;
+select wide.gid, wide.z order by wide.gid asc;
+""",
+            model_extra=named,
+        ),
+        _law(
+            seed,
             "pin_where_reads_projected_value",
             "Pin.one_address_one_value",
             "A WHERE reads the value the select would project.",
