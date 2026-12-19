@@ -1010,13 +1010,13 @@ question of whether the inner select alone is right: run it bare.
   `cost`, a count and `revenue` (378 crossed): the OR lost a padded row when
   FINAL restated it beside a lookup (fixed). 0.3.600 probed a set in that
   OR (`test_two_family_set_laws.py`, 240 crossed; 150 failed on main): fixed.
-  **Windows over the padded rows are wrong on main** (not yet fixed): with no
-  WHERE, `select user_id, product_id, state, rank(user_id) over (order by
-  cost desc) as r` ranks the lines only and gives the padded rows NULL;
-  `sum(count(line_id)) over (order by user_id asc nulls last, product_id
-  asc)` is NULL on them; `lag(state) over (order by product_id asc nulls
-  first, user_id asc nulls first)` skips them. The window is computed before
-  the domains pad the rows back. Not yet probed: a grain coarser than both
+  Windows over the padded rows follow the decided reading (0.3.601,
+  `test_window_padding_reading.py`): a window ranks the distinct tuples of
+  its argument, partition and order fields (`docs/modeling_concepts.md`), so
+  it is NULL on a padded row lacking one of their entities (`rank(user_id)
+  over (order by cost desc)` on both) and a value on one holding them all
+  (`rank(user_id) over (order by state desc)` ranks user 3). Not a bug:
+  `row_number(user_id)` numbers users, not output rows. Not yet probed: a grain coarser than both
   keys (`select state, count(line_id)` under a product-side WHERE, whose
   reading of the padded row is undecided).
 - A `?` over a `by *` total is a value of each row (0.3.594,
