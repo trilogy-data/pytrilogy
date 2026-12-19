@@ -1,10 +1,23 @@
 """`ReadResolver` reads what the renderer reads, with none of its SQL."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from trilogy import Dialects, Environment
+from trilogy.core.models.build.conditions import BuildParenthetical
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildFilterItem,
+    BuildFunction,
+    BuildNumberingWindowItem,
+)
 from trilogy.core.models.execute.cte import CTE, UnionCTE
+from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
+from trilogy.core.models.execute.sources import SemiJoinFilter
 from trilogy.dialect.base import BaseDialect
+from trilogy.dialect.base_membership import common_existence_source
+from trilogy.dialect.read_decisions import ExistenceSource, union_arm
 from trilogy.dialect.read_resolution import ReadNode, ReadResolver, Unresolvable
 
 MODEL = """
@@ -97,3 +110,105 @@ def test_a_strict_read_with_no_source_is_unresolvable():
         resolver.concept(region, orders, strict=True)
     with pytest.raises(Unresolvable):
         resolver.concept(region, orders, strict=True)
+
+
+def literal_node(expression: object) -> ReadNode:
+    node = ReadNode()
+    ReadResolver(probe()).expr(node, expression, None)
+    return node
+
+
+@pytest.mark.parametrize(
+    "expression, terms",
+    [
+        (Mock(spec=BuildParenthetical, content=[1, 2]), 3),
+        (Mock(spec=BuildAggregateWrapper, function=1), 2),
+        (Mock(spec=BuildFilterItem, where=Mock(conditional=1), content=2), 3),
+        (Mock(spec=BuildNumberingWindowItem, over=[1], order_by=[Mock(expr=2)]), 3),
+        ([1, 2], 3),
+    ],
+)
+def test_an_expression_is_sized_by_its_terms(expression: object, terms: int):
+    node = literal_node(expression)
+    assert node.terms == terms
+    assert node.used_map() == {}
+
+
+def test_a_materialized_alias_is_not_read_again():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    node = ReadNode()
+    ReadResolver(probe()).expr(node, amount, orders, aliases={amount.address})
+    assert node.used_map() == {}
+
+
+def test_an_override_bypasses_the_concept_memo():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    resolver = ReadResolver(probe())
+    assert resolver.choice(amount, orders, False, frozenset({"local.x"})) == (
+        amount,
+        False,
+    )
+    assert not resolver._concepts
+
+
+def test_a_strict_invalid_alias_is_unresolvable():
+    (orders,) = ctes("select order_id, amount;")
+    resolver = ReadResolver(probe())
+    resolver._alias(ReadNode(), orders, f"{INVALID_ALIAS_PREFIX}: gone", False)
+    with pytest.raises(Unresolvable):
+        resolver._alias(ReadNode(), orders, f"{INVALID_ALIAS_PREFIX}: gone", True)
+
+
+def test_a_semi_join_rendered_in_place_reads_its_source():
+    (orders,) = ctes("select order_id, amount;")
+    node = ReadNode()
+    semi = Mock(spec=SemiJoinFilter, keys=[], source=orders)
+    resolver = ReadResolver(probe())
+    resolver._semi_join(node, orders, semi)
+    assert node.used_map() == resolver.cte(orders).used_map()
+
+
+def test_an_expression_membership_needs_existence_sources():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    resolver = ReadResolver(probe())
+    constant = Mock(spec=BuildFunction, concept_arguments=[])
+    local = Mock(spec=BuildFunction, concept_arguments=[amount])
+    assert not resolver._expression_membership(ReadNode(), constant, orders, False)
+    assert not resolver._expression_membership(ReadNode(), local, orders, False)
+
+
+def source_cte(
+    existence: dict[str, list[str]], parents: list[Mock] | None = None
+) -> Mock:
+    return Mock(
+        spec=CTE,
+        existence_source_map=existence,
+        source_map={},
+        parent_ctes=parents or [],
+    )
+
+
+def test_a_tuple_reads_one_existence_source():
+    (orders,) = ctes("select order_id, amount;")
+    pair = [
+        c
+        for c in orders.output_columns
+        if c.address in ("local.order_id", "local.amount")
+    ]
+    split = {"local.order_id": ["a"], "local.amount": ["b"]}
+    carrier = Mock(output_columns=pair)
+    carrier.name = "carrier"
+    assert common_existence_source(pair, None) is None
+    assert common_existence_source(pair, source_cte({})) is None
+    assert common_existence_source([], source_cte({})) is None
+    assert common_existence_source(pair, source_cte(split)) is None
+    assert common_existence_source(pair, source_cte(split, [carrier])) == "carrier"
+
+
+def test_a_union_with_no_local_arm_and_a_missing_existence_source():
+    (orders,) = ctes("select order_id, amount;")
+    assert union_arm(Mock(spec=BuildFunction, arguments=[]), orders) is None
+    assert ExistenceSource(target=None).from_clause is None
