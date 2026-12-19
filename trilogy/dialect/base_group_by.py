@@ -5,6 +5,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_expressions import _constant_column
 from trilogy.dialect.base_membership import MembershipRenderer
+from trilogy.dialect.read_decisions import grouping_keys, renders_group_key
 
 
 class GroupByRenderer(MembershipRenderer):
@@ -17,10 +18,12 @@ class GroupByRenderer(MembershipRenderer):
         select_index: dict[str, int],
         rendered_to_index: dict[str, int],
     ) -> str:
-        if self.GROUP_MODE == GroupMode.AUTO:
-            return self.render_concept_sql(concept, cte, alias=False)
-        if concept.address in select_index:
+        by_position = self.GROUP_MODE != GroupMode.AUTO
+        if not renders_group_key(concept, by_position, select_index):
             return str(select_index[concept.address])
+        sql = self.render_concept_sql(concept, cte, alias=False)
+        if not by_position:
+            return sql
         sql = self.render_concept_sql(concept, cte, alias=False)
         existing_idx = rendered_to_index.get(sql)
         if existing_idx is not None:
@@ -45,15 +48,10 @@ class GroupByRenderer(MembershipRenderer):
         cte: CTE | UnionCTE,
         select_index: dict[str, int],
     ) -> list[str] | None:
-        spec = cte.grouping_sets if isinstance(cte, CTE) else None
-        if spec is None:
+        keys = grouping_keys(cte)
+        if keys is None or not isinstance(cte, CTE) or cte.grouping_sets is None:
             return None
-        mode, by, grouping_sets = spec.mode, spec.by, spec.sets
-        if not by and not grouping_sets:
-            # `ROLLUP ()`/`CUBE ()`/`GROUPING SETS ()` are syntax errors; a
-            # keyless grouping mode is one grand-total set, so defer to the
-            # standard keyless rendering below.
-            return None
+        mode = cte.grouping_sets.mode
         if not self.SUPPORTS_AGGREGATE_GROUPING_MODES:
             raise NotImplementedError(
                 f"{self.__class__.__name__} does not support aggregate grouping mode {mode.value}"
@@ -68,13 +66,11 @@ class GroupByRenderer(MembershipRenderer):
             )
 
         if mode == AggregateGroupingMode.ROLLUP:
-            return [f"ROLLUP ({render_concepts(by)})"]
+            return [f"ROLLUP ({render_concepts(keys[0])})"]
         if mode == AggregateGroupingMode.CUBE:
-            return [f"CUBE ({render_concepts(by)})"]
+            return [f"CUBE ({render_concepts(keys[0])})"]
         if mode == AggregateGroupingMode.GROUPING_SETS:
-            rendered_sets = []
-            for grouping_set in grouping_sets:
-                rendered_sets.append(f"({render_concepts(grouping_set)})")
+            rendered_sets = [f"({render_concepts(key_set)})" for key_set in keys]
             return [f"GROUPING SETS ({', '.join(rendered_sets)})"]
         raise ValueError(f"Unsupported aggregate grouping mode {mode}")
 

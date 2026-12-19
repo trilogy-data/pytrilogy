@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from typing import Any
 
-from trilogy.constants import PRESENCE_MARKER_PREFIX
 from trilogy.core.casts import (
     DATE_PATTERN,
     DATETIME_PATTERN,
@@ -21,7 +20,6 @@ from trilogy.core.models.build.concept import (
     BuildParamaterizedConceptReference,
 )
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.core import DataType, NumericType, base_type
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -31,9 +29,12 @@ from trilogy.core.models.execute.pairs import (
     coalesced_key_groups,
     pair_modifiers,
 )
-from trilogy.core.models.execute.sources import (
-    UnnestJoin,
-    _datasource_column_for_concept,
+from trilogy.core.models.execute.sources import UnnestJoin
+from trilogy.dialect.read_decisions import (
+    JoinSide,
+    guard_side,
+    join_side,
+    local_left_key,
 )
 
 # Renders one join key. The join type is passed because dialects may restrict
@@ -137,44 +138,41 @@ def _render_left_concept(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = consumer.parent_instance(pair.node)
     if join.left_local is not None:
         # LHS key is the rendering branch's own base column (no self-alias).
-        # If the key also resolves through a hoisted dim, the generic concept
-        # render would COALESCE the fact FK with the dim's own key into a
-        # tautological ON clause (cross join). Pin the LHS to its own
-        # left-base datasource column in that case.
-        ds = join.left_local
-        sources = (
-            consumer.source_map.get(pair.left.address)
-            if isinstance(consumer, CTE)
-            else None
-        )
-        if isinstance(ds, BuildDatasource) and sources and len(sources) > 1:
-            col = _datasource_column_for_concept(ds, pair.left)
-            if isinstance(col, str):
-                use_map[ds.safe_identifier].add(pair.left.address)
-                return (
-                    f"{quote_character}{ds.safe_identifier}{quote_character}"
-                    f".{quote_character}{col}{quote_character}"
-                )
+        local = local_left_key(consumer, join, pair)
+        if local is not None:
+            use_map[local[0]].add(pair.left.address)
+            return (
+                f"{quote_character}{local[0]}{quote_character}"
+                f".{quote_character}{local[1]}{quote_character}"
+            )
         return render_expr_func(pair.left, consumer)
-    if isinstance(consumer, CTE) and not _renders_in_from(consumer, join, node):
+    side = join_side(consumer, pair.node, pair.left)
+    if isinstance(consumer, CTE) and not _renders_in_from(consumer, join, side.parent):
         raise ValueError(
-            f"Join key {pair.left.address} of {consumer.name} references {node.name},"
-            f" which is not in its FROM scope (base {consumer.base_alias})"
+            f"Join key {pair.left.address} of {consumer.name} references"
+            f" {side.parent.name}, which is not in its FROM scope"
+            f" (base {consumer.base_alias})"
         )
-    col = (
-        consumer.column_for(node, pair.left)
-        if isinstance(consumer, CTE)
-        else pair.left.safe_address
+    return _render_join_side(
+        side, pair.left, quote_character, render_expr_func, use_map
     )
+
+
+def _render_join_side(
+    side: JoinSide,
+    concept: BuildConcept,
+    quote_character: str,
+    render_expr_func: Callable,
+    use_map: dict[str, set[str]],
+) -> str:
     return render_join_concept(
-        consumer.alias_of(node),
+        side.alias,
         quote_character,
-        node,
-        pair.left,
-        col,
+        side.parent,
+        concept,
+        side.column,
         render_expr_func,
         use_map=use_map,
     )
@@ -188,20 +186,9 @@ def _render_right_concept(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = consumer.parent_instance(join.right)
-    col = (
-        consumer.column_for(node, pair.right)
-        if isinstance(consumer, CTE)
-        else pair.right.safe_address
-    )
-    return render_join_concept(
-        consumer.alias_of(node),
-        quote_character,
-        node,
-        pair.right,
-        col,
-        render_expr_func,
-        use_map=use_map,
+    side = join_side(consumer, join.right, pair.right)
+    return _render_join_side(
+        side, pair.right, quote_character, render_expr_func, use_map
     )
 
 
@@ -213,23 +200,9 @@ def render_guard_term(
     render_expr_func: Callable,
     use_map: dict[str, set[str]],
 ) -> str:
-    node = consumer.parent_instance(term.node)
-    col = (
-        consumer.column_for(node, term.concept)
-        if isinstance(consumer, CTE)
-        else term.concept.safe_address
-    )
-    if PRESENCE_MARKER_PREFIX in term.concept.address and not isinstance(col, str):
-        # inlined, the constant would test itself, not the side's row
-        raise ValueError(f"Presence marker {term.concept.address} lost its column")
-    column = render_join_concept(
-        consumer.alias_of(node),
-        quote_character,
-        node,
-        term.concept,
-        col,
-        render_expr_func,
-        use_map=use_map,
+    side = guard_side(consumer, term)
+    column = _render_join_side(
+        side, term.concept, quote_character, render_expr_func, use_map
     )
     return f"{column} is {'not ' if term.present else ''}null"
 

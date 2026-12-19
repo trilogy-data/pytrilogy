@@ -3,7 +3,7 @@ lineage (`ConceptRenderer`)."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import logger
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -47,6 +47,15 @@ from trilogy.dialect.base_expressions import (
     _needs_arithmetic_parentheses,
 )
 from trilogy.dialect.base_settings import LOGGER_PREFIX
+from trilogy.dialect.read_decisions import (
+    ConceptForm,
+    column_read,
+    concept_form,
+    union_arm,
+)
+
+if TYPE_CHECKING:
+    from trilogy.dialect.read_resolution import ReadResolver
 
 
 def _aggregate_collapse_safe(cte: "CTE | UnionCTE", agg: BuildAggregateWrapper) -> bool:
@@ -177,13 +186,6 @@ def union_arm_cast_target(
     return None
 
 
-def _planned_rollup(cte: CTE | UnionCTE, c: BuildConcept) -> BuildConcept | None:
-    """The copy of `c` this CTE planned the rollup of, when it rolls one up."""
-    if not cte.group_to_grain:
-        return None
-    return next((r for r in cte.rollup_concepts if r.address == c.address), None)
-
-
 def _reads_unfiltered_partial(cte: CTE | UnionCTE, concept: BuildConcept) -> bool:
     """`cte` re-aggregates the stored `agg(x)` that `concept`, an `agg(x ? c)`,
     was matched to, so its filter is applied here. A table storing
@@ -214,49 +216,19 @@ class ConceptRenderer(ExpressionRenderer):
     """Rendering a concept in a CTE: read from a source, or computed from
     its lineage."""
 
-    def _canonical_render_siblings(
-        self, c: BuildConcept, cte: CTE | UnionCTE
-    ) -> list[BuildConcept]:
-        """Concepts in this CTE sharing ``c``'s canonical lineage but bound under
-        a different address. A concept materialized-as-root (lineage stripped
-        because its canonical lineage is precomputed) has no source_map entry of
-        its own when the plan binds a canonical sibling instead, e.g. an inline
-        ``year(d)`` selected alongside a named concept with the same lineage.
-        The sibling produces the same SQL expression, so rendering through it
-        satisfies ``c``. A canonically-equivalent concept under the *same*
-        address but carrying lineage (the un-stripped duplicate) also qualifies."""
-        siblings: list[BuildConcept] = []
-        for source in (cte.output_columns, cte.source.output_concepts):
-            for other in source:
-                if other is c or any(other is s for s in siblings):
-                    continue
-                if other.canonical_address != c.canonical_address:
-                    continue
-                if other.lineage is None and not cte.source_map.get(other.address, []):
-                    continue
-                siblings.append(other)
-        return siblings
-
     def safe_get_cte_value(
         self, cte: CTE | UnionCTE, c: BuildConcept, raise_invalid: bool = False
     ) -> str | None:
-        if isinstance(cte, CTE):
-            reads = cte.column_reads(c)
-        else:
-            reads = [(c, s) for s in cte.source_map.get(c.address, [])]
-        if not reads:
-            # No explicit source, but an inlined datasource may still expose this
-            # concept as a raw column (not in its pruned projection).
-            if isinstance(cte, CTE):
-                inlined = cte.inlined_parent_providing(c)
-                if inlined is not None:
-                    self.used_map[inlined.name].add(c.address)
-                    return self._format_cte_column(
-                        cte, inlined.name, inlined.consumer_column(c), raise_invalid
-                    )
+        read = column_read(cte, c)
+        if read is None:
             return None
+        if read.inlined is not None:
+            self.used_map[read.inlined.name].add(c.address)
+            return self._format_cte_column(
+                cte, read.inlined.name, read.inlined.consumer_column(c), raise_invalid
+            )
         renders = set()
-        for member, source in reads:
+        for member, source in read.reads:
             self.used_map[source].add(member.address)
             renders.add(
                 self._format_cte_column(
@@ -268,26 +240,6 @@ class ConceptRenderer(ExpressionRenderer):
         return self.FUNCTION_MAP[FunctionType.COALESCE](
             sorted(renders, key=self.stable_key), []
         )
-
-    def _ungrouped_rollup_read(
-        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
-    ) -> str | None:
-        """A rollup whose group was skipped (its parent already sits at the
-        target grain, one partial per group) is its partial's value; a parent
-        holding the rollup itself is read as usual."""
-        if not isinstance(cte, CTE) or cte.group_to_grain:
-            return None
-        partial = cte.partial_sources.get(c.address)
-        if partial is None:
-            return None
-        parents = {p.name: p for p in cte.parent_ctes}
-        sources = cte.source_map.get(c.address, [])
-        if not sources or any(
-            (p := parents.get(s)) is None or p.get_concept(c.address) is not None
-            for s in sources
-        ):
-            return None
-        return self.safe_get_cte_value(cte, partial, raise_invalid)
 
     def _format_cte_column(
         self, cte: CTE | UnionCTE, source: str, rendered: Any, raise_invalid: bool
@@ -314,12 +266,15 @@ class ConceptRenderer(ExpressionRenderer):
         shared by several columns is inlined in each, and re-rendering it per
         use is exponential in the depth of the lineage. Sound while the CTEs
         rendered do not change, as under one `render_cte`."""
-        prior = self._concept_renders
+        from trilogy.dialect.read_resolution import ReadResolver
+
+        prior = self._concept_renders, self._reads
         self._concept_renders = {}
+        self._reads = ReadResolver(self)
         try:
             yield
         finally:
-            self._concept_renders = prior
+            self._concept_renders, self._reads = prior
 
     def render_concept_sql(
         self,
@@ -343,6 +298,13 @@ class ConceptRenderer(ExpressionRenderer):
             renders[key] = hit
         return hit[2]
 
+    def _read_resolver(self) -> "ReadResolver":
+        from trilogy.dialect.read_resolution import ReadResolver
+
+        if self._reads is None:
+            return ReadResolver(self)
+        return self._reads
+
     def _render_concept_candidates(
         self,
         c: BuildConcept,
@@ -350,46 +312,15 @@ class ConceptRenderer(ExpressionRenderer):
         alias: bool,
         raise_invalid: bool,
     ) -> str:
-        result = None
         if not isinstance(c, BuildConcept):
             raise SyntaxError(  # noqa: TRY004
                 f"Expected BuildConcept, got {type(c)} {c}"
             )
-        candidates: list[BuildConcept] = []
-        if c.pseudonyms:
-            candidates += [y for y in [cte.get_concept(x) for x in c.pseudonyms] if y]
-            for candidate in list(candidates):
-                candidates += [
-                    y
-                    for y in [cte.get_concept(x) for x in candidate.pseudonyms]
-                    if y and y.address != c.address and y not in candidates
-                ]
-        if c.lineage is None and not cte.source_map.get(c.address, []):
-            candidates += self._canonical_render_siblings(c, cte)
-        if candidates:
-            logger.debug(
-                f"{LOGGER_PREFIX} [{c.address}] render candidates are {[x.address for x in candidates]}"
-            )
-            for candidate in [c] + candidates:
-                try:
-                    logger.debug(
-                        f"{LOGGER_PREFIX} [{c.address}] Attempting rendering w/ candidate {candidate.address}"
-                    )
-                    result = self._render_concept_sql(
-                        candidate,
-                        cte,
-                        raise_invalid=True,
-                    )
-                    if result:
-                        break
-                except ValueError:
-                    continue
-        if not result:
-            result = self._render_concept_sql(
-                c,
-                cte,
-                raise_invalid=raise_invalid,
-            )
+        # `c` itself, or the twin this CTE can render in its place
+        chosen, strict = self._read_resolver().choice(
+            c, cte, raise_invalid, frozenset(self._existence_ref_overrides)
+        )
+        result = self._render_concept_sql(chosen, cte, raise_invalid=strict)
         if (
             result is not None
             and BASE_INVALID not in result
@@ -412,20 +343,12 @@ class ConceptRenderer(ExpressionRenderer):
         logger.debug(
             f"{LOGGER_PREFIX} [{c.address}] Starting rendering loop on cte: {cte.name}"
         )
-        planned = _planned_rollup(cte, c)
-        if planned is not None:
-            return self._render_planned_rollup(planned, cte, raise_invalid)
-        unrolled = self._ungrouped_rollup_read(c, cte, raise_invalid)
-        if unrolled is not None:
-            return unrolled
-
-        # not sourced directly -> render from lineage. A pseudonym twin that IS
-        # sourced is not consulted here: render_concept_sql probes it as a
-        # fallback candidate when this render raises ValueError.
-        if c.lineage and cte.source_map.get(c.address, []) == []:
-            logger.debug(
-                f"{LOGGER_PREFIX} [{c.address}] rendering concept with lineage that is not already existing"
-            )
+        form, read = concept_form(cte, c)
+        if form is ConceptForm.PLANNED_ROLLUP:
+            return self._render_planned_rollup(read, cte, raise_invalid)
+        if form is ConceptForm.UNGROUPED_ROLLUP:
+            return self._render_sourced_concept(read, cte, raise_invalid)
+        if form is ConceptForm.LINEAGE and c.lineage:
             rval = self._render_from_lineage(c, c.lineage, cte, raise_invalid)
         else:
             rval = self._render_sourced_concept(c, cte, raise_invalid)
@@ -598,16 +521,11 @@ class ConceptRenderer(ExpressionRenderer):
     def _render_union_arm(
         self, c: BuildConcept, lineage: BuildFunction, cte: CTE | UnionCTE
     ) -> str:
-        local_matched = [
-            x
-            for x in lineage.arguments
-            if isinstance(x, BuildConcept) and x.address in cte.output_columns
-        ]
+        arm = union_arm(lineage, cte)
         # no arm is local here (e.g. ordering by the union output):
         # reference the union column by name
-        if not local_matched:
+        if arm is None:
             return c.safe_address
-        arm = local_matched[0]
         rval = self.render_expr(arm, cte)
         # coerce the arm to the union's derived type so the engine
         # cannot downgrade the column to the narrowest arm (e.g. a

@@ -426,7 +426,7 @@ def test_stored_derived_columns_are_read_not_rederived(tmp_path: Path) -> None:
 
 def test_a_watermark_column_beside_the_sort_key(tmp_path: Path) -> None:
     """A `<*>` column puts the sort key through `hide_unused_concept`, whose
-    `render_cte_used_map` walks CTEs with the base dialect. The base dialect
+    `cte_used_map` walks CTEs with the base dialect. The base dialect
     refused `array_reduce` (inside `@hilbert_index`) instead of giving it a
     generic form like `array_transform`'s, so the walk raised."""
     target = tmp_path / "points.parquet"

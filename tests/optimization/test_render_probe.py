@@ -8,7 +8,7 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.optimizations import inline_datasource, render_probe
-from trilogy.core.optimizations.render_probe import may_read, render_cte_used_map
+from trilogy.core.optimizations.render_probe import cte_used_map, may_read
 
 MODEL = """
 key order_id int;
@@ -38,14 +38,14 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[CTE | UnionCTE]]:
 
     def record(cte: CTE | UnionCTE) -> dict[str, set[str]]:
         seen.append(cte)
-        used = render_cte_used_map(cte)
+        used = cte_used_map(cte)
         if isinstance(cte, CTE):
             for parent in cte.parent_ctes:
                 bound = may_read(cte, parent)
                 assert bound is None or used.get(parent.name, set()) <= bound
         return used
 
-    monkeypatch.setattr(inline_datasource, "render_cte_used_map", record)
+    monkeypatch.setattr(inline_datasource, "cte_used_map", record)
     yield seen
 
 
