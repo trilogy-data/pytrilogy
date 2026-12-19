@@ -194,7 +194,6 @@ def test_padded_key_does_not_fold_the_merge_grain():
 
 # an ungrained `lines` binds line (100, 1) on two products; `qty` is a value of
 # the line, so the dedup at `(order_id, line_no)` before `sum` is no identity
-# (seam 48)
 REPEATED_LINE = UNGRAINED.replace(
     "select 100, 2, 20, 7 union all",
     "select 100, 1, 20, 5 union all select 100, 2, 20, 7 union all",

@@ -36,7 +36,7 @@ def test_a_lookup_does_not_own_a_completion_kept_span(query: str, expected: list
     """`notes` lacks some customers, every one of which `customers` holds, so
     the region it keeps apart has no rows of its own. The notes lookup is
     left-joined onto the gated rows, which already hold each customer: it is
-    not completed against `customers` first (seam 57)."""
+    not completed against `customers` first."""
     env = Environment()
     env.parse(MODEL)
     executor = Dialects.DUCK_DB.default_executor(environment=env)

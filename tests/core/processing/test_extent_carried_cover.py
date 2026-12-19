@@ -1,6 +1,6 @@
 """A column a region domain carries is no span: FINAL reads it off whichever
-group its cover ranks first, not off the domain because the domain carries it
-(seam 67 of `docs/query_gen_simplification_audit_2026_10.md`)."""
+group its cover ranks first, not off the domain because the domain carries
+it."""
 
 from tests.discovery.test_dimension_chain_oracle_laws import (
     _assert_flight_values,

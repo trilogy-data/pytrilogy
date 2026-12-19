@@ -82,8 +82,7 @@ def test_span_reached_only_through_joins_is_owned_by_its_domain():
 def test_a_base_region_completion_is_held_by_no_group():
     """`returns` completes `lines` on the base region alone: each line is a
     row of `lines`, so whatever pads the span holds every member. No group
-    holds it, each source pads its own copy, and every line shows once
-    (seams 71, 83, 87)."""
+    holds it, each source pads its own copy, and every line shows once."""
     query = "select order_id, item_id, ret_order;"
     info, ownership = _ownership(PARTIAL_PROPERTY_SOURCE, query)
     assert ownership is not None

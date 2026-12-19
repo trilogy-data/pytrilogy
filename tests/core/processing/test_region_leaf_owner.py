@@ -1,8 +1,6 @@
 """A region with rows of its own and no domain is held by the source padding
 it: its lone source (the row stream, or the rowset boundary whose body padded
-it), or among several the statement's row stream (seams 82 and 83 of
-`docs/query_gen_simplification_audit_2026_10.md`; seam 63 named it off the
-region's `DomainKind`). That leaf holds the rows as a domain holds
+it), or among several the statement's row stream. That leaf holds the rows as a domain holds
 its own: it and its readers extend the span, every other group holds it, and
 FINAL reads it off the leaf or a reader of it."""
 
@@ -77,7 +75,7 @@ def test_a_gate_reading_the_boundary_stands_in_for_it():
 def test_a_relation_region_is_held_by_the_row_stream(monkeypatch):
     """A key an authored relation coalesces: the rowset and the statement's
     rows each pad it and meet past both. The statement's row stream holds
-    the region's rows (seam 83; it was sunk where the copies met)."""
+    the region's rows."""
     elections: list[tuple[ExtentOwnership, dict]] = []
 
     def recording(*args, **kwargs):
@@ -99,7 +97,7 @@ def test_a_relation_region_is_held_by_the_row_stream(monkeypatch):
 def test_the_lone_source_of_a_region_is_its_leaf(monkeypatch):
     """The rowset `r` and the users each pad the region the union keeps
     apart, and nothing else pads it: each is the lone source of its span, so
-    each holds the region's rows (seam 82; both were sinks)."""
+    each holds the region's rows."""
     spy = Spy(
         elect_extent_owners,
         lambda ownership, _, attrs, *args, **kwargs: (ownership, attrs),

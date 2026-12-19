@@ -1,5 +1,4 @@
-"""A model no aircraft flies, beside the flights' own NULL groups (seam 62 of
-`docs/query_gen_simplification_audit_2026_10.md`). The aircraft bind
+"""A model no aircraft flies, beside the flights' own NULL groups. The aircraft bind
 `model_code` `~?`, so one flown tail has no model and one flight has no tail:
 those are value NULLs, while the unflown model's row has `tail_num` absent.
 Each shows once, with its own count and `max(seats)`."""

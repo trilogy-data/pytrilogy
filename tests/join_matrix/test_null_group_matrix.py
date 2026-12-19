@@ -2,8 +2,7 @@
 
 A complete binding (`?k`) says a side carries every value of the key's domain,
 and a `~?k` binding a subset of them. Neither says the side holds a NULL group:
-that is data. So no NULL placement may lose a row, whichever side holds it
-(`docs/query_gen_simplification_audit_2026_10.md`, seam 2's fifth slice). The
+that is data. So no NULL placement may lose a row, whichever side holds it. The
 declared-relation matrix (`test_two_source_matrix.py`) puts a NULL row on every
 side, so it cannot see this.
 

@@ -4,8 +4,7 @@ into a parent's HAVING, wholly or atom by atom, or into a grandparent's that
 a projection passes through; the guarantee is the same after the move. With
 `MergeIrrelevantGroupBy` off, the planned set's distinct over the per-key
 group stays, and that group collapsed the filter (`MAX(CASE ...)`) once its
-WHERE had moved, a collapse decided by pushdown rather than by the plan
-(seam 49)."""
+WHERE had moved, a collapse decided by pushdown rather than by the plan."""
 
 import pytest
 

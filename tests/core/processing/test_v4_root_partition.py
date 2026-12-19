@@ -502,6 +502,6 @@ def test_an_absence_atom_precedes_the_selects_own_aggregation(
 ):
     """`order_id is null` keeps the orderless customer; a domain would restate
     it at its join back, after `count(customer_id)` counted. Without a gate
-    beside it the planner raised (seam 116)."""
+    beside it the planner raised."""
     _, rows = _trace(query, _SCALAR)
     assert rows == expected
