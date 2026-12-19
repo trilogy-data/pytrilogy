@@ -3,6 +3,8 @@ and the datasources folded into it."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +32,15 @@ if TYPE_CHECKING:
         SemiJoinFilter,
         UnnestJoin,
     )
+
+
+@dataclass
+class RenderScope:
+    """What a CTE's FROM clause names, held for one render: every column
+    read asks for it, and deriving it walks every join and parent."""
+
+    inlined_alias_map: dict[str, str] | None = None
+    from_scope_aliases: frozenset[str] | None = None
 
 
 @dataclass
@@ -84,6 +95,9 @@ class CTEFields(NamedSource):
     # the distinct input values, one dict of input column -> value each.
     input_provider: InputProvider | None = None
     input_values: list[dict[str, Any]] | None = None
+    _render_scope: RenderScope | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self):
         if len(self.join_derived_concepts) > 1:
@@ -235,6 +249,27 @@ class CTESources(CTEFields):
     @property
     def inlined_alias_map(self) -> dict[str, str]:
         """Map inlined CTE names to the raw table aliases this consumer emits."""
+        scope = self._render_scope
+        if scope is None:
+            return self._inlined_alias_map()
+        if scope.inlined_alias_map is None:
+            scope.inlined_alias_map = self._inlined_alias_map()
+        return scope.inlined_alias_map
+
+    @contextmanager
+    def frozen_scope(self) -> Iterator[None]:
+        """Derive this CTE's FROM scope once inside the block. Sound while
+        its joins and parents do not change, as under one render."""
+        if self._render_scope is not None:
+            yield
+            return
+        self._render_scope = RenderScope()
+        try:
+            yield
+        finally:
+            self._render_scope = None
+
+    def _inlined_alias_map(self) -> dict[str, str]:
         used: set[str] = {p.name for p in self.parent_ctes}
         mapping: dict[str, str] = {}
         for p in sorted(self.inlined_parents, key=lambda x: x.name):
