@@ -99,6 +99,42 @@ theorem Pin.named_eq_inline (e : Val → Val) (anchors : List Anchor) :
 theorem Pin.one_address_one_value (e : Val → Val) (anchors : List Anchor)
     (p : Val → Bool) : p (paddedValue e anchors) = p (paddedValue e anchors) := rfl
 
+/-- A window is an order-grain output, so beside it the padded customer still
+pins (`projection_invariant`). The planner instead looked the pinned value up
+at its reads' own key, the order, which holds no row for a customer with no
+order: the lookup reads the own-grain value, NULL, where the pin gives the
+fallback. -/
+theorem Pin.lookup_drops_padded_anchor :
+    ownGrain coalesce0 [] ≠ [paddedValue coalesce0 [Anchor.customer, Anchor.order]] := by
+  decide
+
+/-! ### Reads elected together
+
+Each group may be re-homed onto a sibling holding its inputs. Every read is
+elected over one graph before any is applied, so two siblings holding each
+other's inputs (two windows over the same order rows) elect each other, and
+applying both closes a cycle. Applying them in order, skipping a read whose
+parent already reads the group, keeps the reads a forest. -/
+
+/-- `g` reads `p` through `reads`, within `fuel` steps. -/
+def readsThrough (reads : List (Nat × Nat)) : Nat → Nat → Nat → Bool
+  | 0, _, _ => false
+  | fuel + 1, g, p =>
+    g == p || reads.any (fun e => e.1 == g && readsThrough reads fuel e.2 p)
+
+def applyReads (elected : List (Nat × Nat)) : List (Nat × Nat) :=
+  elected.foldl
+    (fun acc e => if readsThrough acc (acc.length + 1) e.2 e.1 then acc else acc ++ [e])
+    []
+
+def cyclic (reads : List (Nat × Nat)) : Bool :=
+  reads.any (fun e => readsThrough reads (reads.length + 1) e.2 e.1)
+
+theorem Reads.mutual_reads_cycle : cyclic [(0, 1), (1, 0)] = true := by decide
+
+theorem Reads.ordered_reads_acyclic : cyclic (applyReads [(0, 1), (1, 0)]) = false := by
+  decide
+
 /-- SQL `sum` ignores NULLs and is NULL over no values. -/
 def osum (vs : List Val) : Val :=
   match vs.filterMap id with
