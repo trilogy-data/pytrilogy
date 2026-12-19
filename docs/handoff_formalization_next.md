@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.597.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.598.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -370,7 +370,11 @@ or fix their planning beyond keeping existing tests green.
   a stored value a column of a host over another stored value, nor what a
   merged aggregate groups by a partial of its parent (0.3.526).
 - `existence_arguments` of a literal `in (...)` is `[()]`, truthy: test with
-  `any(...)`. Three sites in `condition_placement.py` still test truthiness.
+  `any(...)`. 0.3.598 fixed the region-domain placement's test (a literal `in`
+  OR'd with `is null` dropped padded rows); `placement_host_filters.py`
+  (`_disconnected_gate`, `_within_producer_closures`), `inline_datasource.py`,
+  `final_sole_contributor.py` and `concept_strategies_v4.py` still test
+  truthiness, with no shape found yet.
 - A filtered column (`x ? c`) and a set claim the grain of the select they
   were built in; their rows are the ones they filter. Read `keys`, the
   contract's asks or the node, never that grain. That grain names the
@@ -992,9 +996,14 @@ question of whether the inner select alone is right: run it bare.
 - `nested` 40,000-52,000 and `rowsets` 96,000-110,000 hold no failing query.
 - The oracle families read the trees model, which has no `~` binding: a
   value is pinned (`docs/grain_pin.md`) only under a join that pads. 0.3.597's
-  pin bug (a window beside it, `Pin.lookup_drops_padded_anchor`) came from
-  probing `CUSTOMERS_DERIVED` by hand; a family over a `~`-bound model is a
-  lead.
+  pin bug came from probing `CUSTOMERS_DERIVED` by hand, 0.3.598's two from
+  `LINE_ITEMS` (two `~` families meeting in a FULL join): a WHERE that holds
+  on a padded row (`1 = 1`, `x in (...) or x is null`) dropped it. A family
+  over a `~`-bound model is still a lead, two families meeting first: one
+  family (`CUSTOMERS_*`) answered 273 probes of value, extra and WHERE
+  crossed alike on both twins. Probe a WHERE that holds on NULL in every
+  spelling the parser has (`between`, `like`, a set, a CASE), against
+  `= 1 or is null`.
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
   c`, so the old reading (the total on every row if any row passes) is gone,
