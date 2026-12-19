@@ -33,6 +33,7 @@ from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.joins import GuardTerm, Join
 from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.models.execute.sources import _datasource_column_for_concept
+from trilogy.core.processing.aggregate_rollup import at_own_grain
 
 ColumnAlias = str | RawColumnExpr | BuildFunction | BuildAggregateWrapper
 
@@ -64,6 +65,7 @@ def column_read(cte: CTE | UnionCTE, c: BuildConcept) -> ColumnRead | None:
 class ConceptForm(Enum):
     PLANNED_ROLLUP = "planned_rollup"
     UNGROUPED_ROLLUP = "ungrouped_rollup"
+    FILTERED_PARTIAL = "filtered_partial"
     LINEAGE = "lineage"
     COLUMN = "column"
 
@@ -96,6 +98,39 @@ def _ungrouped_rollup_partial(
     return partial if column_read(cte, partial) is not None else None
 
 
+def stored_unfiltered_partial(
+    cte: CTE | UnionCTE, concept: BuildConcept
+) -> bool | None:
+    """Whether the table `cte` scans `concept`, an `agg(x ? c)`, off stores
+    the unfiltered `agg(x)` and not the value; None when it scans none."""
+    sources = set(cte.source_map.get(concept.address, []))
+    for datasource in cte.source.datasources:
+        if isinstance(datasource, BuildDatasource) and (
+            {datasource.name, datasource.safe_identifier} & sources
+        ):
+            return (
+                datasource.aggregate_column_for(concept) is None
+                and datasource.filtered_column_for(concept) is not None
+            )
+    return None
+
+
+def filtered_partial(cte: CTE | UnionCTE, c: BuildConcept) -> bool:
+    """`agg(x ? c)` at the grain of the summary rows this CTE scans without
+    grouping: each row is its group's one partial, so the value is the CASE
+    over it (`Cover.filtered_own_grain_exact`)."""
+    return (
+        isinstance(cte, CTE)
+        and not cte.group_to_grain
+        and c.filtered_rollup is not None
+        and any(
+            r.address == c.address and at_own_grain(r, cte.grain)
+            for r in cte.rollup_concepts
+        )
+        and stored_unfiltered_partial(cte, c) is True
+    )
+
+
 def concept_form(
     cte: CTE | UnionCTE, c: BuildConcept
 ) -> tuple[ConceptForm, BuildConcept]:
@@ -109,6 +144,8 @@ def concept_form(
     partial = _ungrouped_rollup_partial(cte, c)
     if partial is not None:
         return ConceptForm.UNGROUPED_ROLLUP, partial
+    if filtered_partial(cte, c):
+        return ConceptForm.FILTERED_PARTIAL, c
     if c.lineage and not cte.source_map.get(c.address, []):
         return ConceptForm.LINEAGE, c
     return ConceptForm.COLUMN, c

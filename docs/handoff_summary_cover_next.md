@@ -165,9 +165,42 @@ the trees, partition or not.
 
 - Rule 1 corner: a scalar of a key (`split(species, ' ')[1]`) under a WHERE
   on `plant_year` isn't read from the year summary.
-- Rule 7 corner (`over_aggregate/key_property`): a species property inside
-  the CASE (`case when common_names[1] = ... then count(x) by species end`)
-  answers right but reads the trees.
+- Rule 7 corner (`over_aggregate/key_property`): DONE after 0.3.601, with 6.
+
+### 6. The summary's own grain, and the satisfaction sweep (after 0.3.601)
+
+`tests/discovery/test_summary_satisfaction_laws.py` runs the random selects of
+the oracle sweep's first family and decides, per seed, `Cover.lean` rule 10
+(`gated_where_exact`): every aggregate is one the summary stores and every
+condition a key atom or a gate on a stored aggregate. Such a select must read
+the summary and never the trees. On seeds 0:1500, 736 are covered; main served
+481 of them.
+
+Done (551 served):
+- `agg(x ? c)` at the summary's own grain was neither the stored column nor a
+  re-aggregate, so it read the trees. `get_rollup_concepts` now offers it at
+  equal grain, and a scan that skips its group renders the CASE over the
+  partial (`ConceptForm.FILTERED_PARTIAL`, `Cover.filtered_own_grain_exact`).
+- A nested aggregate read beside columns its grain determines
+  (`max(sum(x) by species)` by `tree_form`) failed `at_own_grain` on rows at
+  `(species, tree_form)` (`_one_row_per_group`,
+  `Cover.determined_column_adds_no_row`).
+- Both are elected only where the rest of the select rides the summary's scan
+  (`rest_rides_summary`): beside a demand that still scans the trees the read
+  was one more join, which `oracle_sweep ab` rejects.
+
+Open, 185 seeds pinned by reason in the suite's `OPEN`; the largest first:
+- `NESTED_UNDER_GATE` (83): `_finer_filter_reaches_rollup` declines a
+  non-scalar WHERE unless every other demand is a column of the pinned scan
+  (`_rides_summary_scan`); a value over the re-summed partials is not one.
+- `BY_OFF_GRAIN` (24): `sum(x) by tree_form` beside `(city, species)` rows,
+  and `count(x) by *` beside a key under a WHERE on another key.
+- `BY_BESIDE_GATE`, `GATE_BESIDE_FILTERED`, `HAVING_BESIDE_GATE`,
+  `HAVING_BESIDE_WHERE`, `NESTED_BESIDE_FILTERED`.
+
+The probe: import the suite, run `covered(seed)` and `_reads_trees` over a
+seed range, and group by `parts(seed)`. The other sweep families have no
+`parts` yet; give each one before extending the suite to it.
 
 ## Done means
 

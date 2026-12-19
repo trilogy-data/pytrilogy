@@ -567,19 +567,29 @@ class ReadResolver:
             self._planned_rollup(node, read, cte, strict)
         elif form is ConceptForm.UNGROUPED_ROLLUP:
             self._column(node, cte, read, strict)
+        elif form is ConceptForm.FILTERED_PARTIAL:
+            self._filtered_partial(node, c, cte, strict)
         elif form is ConceptForm.LINEAGE and c.lineage:
             self._lineage(node, c, c.lineage, cte, strict)
         elif not self._column(node, cte, c, strict) and (
             strict and not isinstance(cte, UnionCTE)
         ):
             raise Unresolvable(f"Missing source reference to {c.address}")
-        if form is ConceptForm.PLANNED_ROLLUP or (
+        if form in (ConceptForm.PLANNED_ROLLUP, ConceptForm.FILTERED_PARTIAL) or (
             form is not ConceptForm.UNGROUPED_ROLLUP
             and isinstance(cte, CTE)
             and cte.zero_fills_count(c)
         ):
             node.bare = None
         return node
+
+    def _filtered_partial(
+        self, node: ReadNode, c: BuildConcept, cte: CTE | UnionCTE, strict: bool
+    ) -> None:
+        self._column(node, cte, c, strict)
+        filtered = c.filtered_rollup
+        assert filtered is not None
+        self.expr(node, filtered[1].conditional, cte, strict)
 
     def _planned_rollup(
         self, node: ReadNode, c: BuildConcept, cte: CTE | UnionCTE, strict: bool
