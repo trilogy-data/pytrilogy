@@ -11,7 +11,7 @@ from trilogy.core.models.execute.filters import collapses_at
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.render_probe import render_cte_used_map
+from trilogy.core.optimizations.render_probe import cte_used_map
 from trilogy.core.optimizations.utils import (
     SENSITIVE_DERIVATIONS,
     carry_child_state,
@@ -132,7 +132,7 @@ def _active_parent_ctes(cte: CTE) -> list[CTE | UnionCTE]:
     # Every path below falls back to `parents`; skip the render.
     if len(parents) < 2:
         return parents
-    referenced = set(render_cte_used_map(cte))
+    referenced = set(cte_used_map(cte))
     active = [parent for parent in parents if parent.name in referenced]
     if active:
         return active

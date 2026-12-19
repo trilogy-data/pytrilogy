@@ -1,10 +1,8 @@
 """Rendering a membership test: a value list, an array, an existence
 source or a composite key (`MembershipRenderer`)."""
 
-from datetime import date, datetime
 from typing import Any
 
-from trilogy.constants import MagicConstants
 from trilogy.core.enums import ComparisonOperator, FunctionType, Modifier
 from trilogy.core.exceptions import UnsupportedDialectFeature
 from trilogy.core.models.build.concept import (
@@ -30,21 +28,16 @@ from trilogy.dialect.base_concepts import (
     INVALID_REFERENCE_STRING,
     ConceptRenderer,
 )
-from trilogy.dialect.base_expressions import _unwrap_parenthetical
-
-
-def _existence_alias(target: str, cte: "CTE | UnionCTE | None") -> str:
-    """The name a membership subselect reads its set under. Reusing an alias
-    the outer FROM already binds would shadow it, so the probe would read the
-    subselect's own rows instead of the outer row."""
-    if isinstance(cte, CTE) and target in cte.from_scope_aliases():
-        return f"{target}_set"
-    return target
-
-
-def _is_build_row_tuple(x: Any) -> bool:
-    """True for a ROW_TUPLE operand of composite (row-wise) membership."""
-    return isinstance(x, BuildFunction) and x.operator == FunctionType.ROW_TUPLE
+from trilogy.dialect.read_decisions import (
+    MembershipForm,
+    existence_expression_concepts,
+    existence_source,
+    membership_form,
+    null_literal,
+    one_existence_from,
+    parameterized_list_value,
+    value_list,
+)
 
 
 def _composite_set_concepts(right: BuildFunction) -> list[BuildConcept]:
@@ -95,17 +88,44 @@ def _composite_exists_prefix(operator: ComparisonOperator) -> str:
     raise ValueError(f"composite membership only supports IN/NOT IN, got {operator}")
 
 
-def _parameterized_list_value(
-    ref: BuildParamaterizedConceptReference,
-) -> "ListWrapper[Any] | TupleWrapper[Any] | None":
-    """The literal element list behind a parameterized array constant, if any."""
-    lineage = ref.concept.lineage
-    if (
-        isinstance(lineage, BuildFunction)
-        and lineage.arguments
-        and isinstance(lineage.arguments[0], (ListWrapper, TupleWrapper))
-    ):
-        return lineage.arguments[0]
+def common_existence_source(
+    concepts: list[BuildConcept], cte: CTE | UnionCTE | None
+) -> str | None:
+    """A single source name able to supply EVERY component of a composite
+    membership tuple. Each component resolves independently, so a shared row
+    parent can shadow the tuple's common feeder for a subset of components,
+    for example when one component's key also serves as a coalesced join
+    axis, but composite membership must render against ONE subselect
+    source. Prefer a name common to every component's candidate list; else
+    a parent CTE carrying all components. None when no common source
+    exists (caller raises)."""
+    candidate_lists: list[list[str]] = []
+    for rc in concepts:
+        lookup_cte = cte
+        if not lookup_cte:
+            return None
+        candidates = list(
+            lookup_cte.existence_source_map.get(rc.address)
+            or lookup_cte.source_map.get(rc.address)
+            or []
+        )
+        if not candidates:
+            return None
+        candidate_lists.append(candidates)
+    if not candidate_lists:
+        return None
+    common = [
+        name
+        for name in candidate_lists[0]
+        if all(name in others for others in candidate_lists[1:])
+    ]
+    if common:
+        return common[0]
+    if isinstance(cte, CTE):
+        addresses = {rc.address for rc in concepts}
+        for parent in cte.parent_ctes:
+            if addresses <= {o.address for o in parent.output_columns}:
+                return parent.name
     return None
 
 
@@ -155,48 +175,6 @@ class MembershipRenderer(ConceptRenderer):
         )
         return self._render_membership_exists(left_sql, member, source, operator)
 
-    def _common_existence_source(
-        self,
-        concepts: list[BuildConcept],
-        cte: CTE | UnionCTE | None,
-    ) -> str | None:
-        """A single source name able to supply EVERY component of a composite
-        membership tuple. Each component resolves independently, so a shared row
-        parent can shadow the tuple's common feeder for a subset of components,
-        for example when one component's key also serves as a coalesced join
-        axis, but composite membership must render against ONE subselect
-        source. Prefer a name common to every component's candidate list; else
-        a parent CTE carrying all components. None when no common source
-        exists (caller raises)."""
-        candidate_lists: list[list[str]] = []
-        for rc in concepts:
-            lookup_cte = cte
-            if not lookup_cte:
-                return None
-            candidates = list(
-                lookup_cte.existence_source_map.get(rc.address)
-                or lookup_cte.source_map.get(rc.address)
-                or []
-            )
-            if not candidates:
-                return None
-            candidate_lists.append(candidates)
-        if not candidate_lists:
-            return None
-        common = [
-            name
-            for name in candidate_lists[0]
-            if all(name in others for others in candidate_lists[1:])
-        ]
-        if common:
-            return common[0]
-        if isinstance(cte, CTE):
-            addresses = {rc.address for rc in concepts}
-            for parent in cte.parent_ctes:
-                if addresses <= {o.address for o in parent.output_columns}:
-                    return parent.name
-        return None
-
     def _resolve_existence_column(
         self,
         rc: BuildConcept,
@@ -208,45 +186,27 @@ class MembershipRenderer(ConceptRenderer):
         against its existence source, mirroring the single-column path (including
         inlined-parent physical columns). ``preferred`` pins the source (a
         composite tuple's common source, validated by the caller)."""
-        lookup_cte = cte
-        assert lookup_cte, "Subselects must be rendered with a CTE in context"
-        if rc.address not in lookup_cte.existence_source_map:
-            lookup = lookup_cte.source_map.get(
-                rc.address,
-                [INVALID_REFERENCE_STRING(f"Missing source reference to {rc.address}")],
-            )
-        else:
-            lookup = lookup_cte.existence_source_map[rc.address]
-        if preferred is not None:
-            target = preferred
-        else:
-            target = (
-                lookup[0]
-                if lookup
-                else INVALID_REFERENCE_STRING(f"Missing source CTE for {rc.address}")
-            )
-        inlined_parent = (
-            cte.inlined_parent_for_source(target) if isinstance(cte, CTE) else None
-        )
-        if inlined_parent is not None:
-            assert isinstance(cte, CTE)
-            target = cte.source_key_for(target)
+        assert cte, "Subselects must be rendered with a CTE in context"
+        source = existence_source(rc, cte, preferred)
+        if source.target is None:
+            reason = "CTE for" if source.mapped else "reference to"
+            target = INVALID_REFERENCE_STRING(f"Missing source {reason} {rc.address}")
             self.used_map[target].add(rc.address)
-            alias = _existence_alias(target, cte)
-            phys = inlined_parent.consumer_column(rc)
-            if isinstance(phys, str):
-                col_ref = f"{alias}.{self.QUOTE_CHARACTER}{phys}{self.QUOTE_CHARACTER}"
-            elif isinstance(phys, RawColumnExpr):
-                col_ref = phys.text
-            else:
-                col_ref = self.render_expr(phys, cte=cte, raise_invalid=raise_invalid)
-            return f"{inlined_parent.datasource.safe_location} as {alias}", col_ref
-        self.used_map[target].add(rc.address)
-        alias = _existence_alias(target, cte)
-        col_ref = (
-            f"{alias}.{self.QUOTE_CHARACTER}{rc.safe_address}{self.QUOTE_CHARACTER}"
-        )
-        return (target if alias == target else f"{target} as {alias}"), col_ref
+            return target, f"{target}.{self._quote(rc.safe_address)}"
+        self.used_map[source.target].add(rc.address)
+        from_clause = source.from_clause
+        assert from_clause is not None
+        if source.inlined is None:
+            return from_clause, f"{source.alias}.{self._quote(rc.safe_address)}"
+        phys = source.inlined.consumer_column(rc)
+        if isinstance(phys, str):
+            return from_clause, f"{source.alias}.{self._quote(phys)}"
+        if isinstance(phys, RawColumnExpr):
+            return from_clause, phys.text
+        return from_clause, self.render_expr(phys, cte=cte, raise_invalid=raise_invalid)
+
+    def _quote(self, name: str) -> str:
+        return f"{self.QUOTE_CHARACTER}{name}{self.QUOTE_CHARACTER}"
 
     def render_composite_membership(
         self,
@@ -273,7 +233,7 @@ class MembershipRenderer(ConceptRenderer):
             for a in left.arguments
         ]
         resolved_concepts = _composite_set_concepts(right)
-        preferred = self._common_existence_source(resolved_concepts, cte)
+        preferred = common_existence_source(resolved_concepts, cte)
         from_clauses: set[str] = set()
         cols: list[str] = []
         for rc in right.arguments:
@@ -386,27 +346,22 @@ class MembershipRenderer(ConceptRenderer):
             materialized_addresses=materialized_addresses,
         )
 
-        def is_null_literal(x: Any) -> bool:
-            return x is None or x is MagicConstants.NULL
-
-        # TupleWrapper carries its elements on .val; ListWrapper IS a list
-        elements = list(right.val) if isinstance(right, TupleWrapper) else list(right)
-        literal_types = (int, float, str, bool, date, datetime)
-        if all(isinstance(x, literal_types) or is_null_literal(x) for x in elements):
+        elements, literal = value_list(right)
+        if literal:
             non_null = [
-                self.render_expr(x, cte=cte) for x in elements if not is_null_literal(x)
+                self.render_expr(x, cte=cte) for x in elements if not null_literal(x)
             ]
             has_null = len(non_null) != len(elements)
             if not non_null:
                 return f"{left_sql} is null" if is_in else f"{left_sql} is not null"
-            value_list = f"({','.join(non_null)})"
+            flat = f"({','.join(non_null)})"
             if is_in:
                 if has_null:
-                    return f"({left_sql} is null or {left_sql} in {value_list})"
-                return f"({left_sql} is not null and {left_sql} in {value_list})"
+                    return f"({left_sql} is null or {left_sql} in {flat})"
+                return f"({left_sql} is not null and {left_sql} in {flat})"
             if has_null:
-                return f"({left_sql} is not null and {left_sql} not in {value_list})"
-            return f"({left_sql} is null or {left_sql} not in {value_list})"
+                return f"({left_sql} is not null and {left_sql} not in {flat})"
+            return f"({left_sql} is null or {left_sql} not in {flat})"
         # expression elements: element-wise null-safe equality
         pieces = " or ".join(
             self.NULL_WRAPPER(
@@ -438,31 +393,20 @@ class MembershipRenderer(ConceptRenderer):
         FROM (Binder: table not found). Returns None when this isn't an
         existence membership, so the caller falls back to the default inline
         rendering."""
-        concepts = list(right.concept_arguments)
+        concepts = existence_expression_concepts(right, cte)
         if not concepts:
-            return None
-        lookup_cte = cte
-        if lookup_cte is None:
-            return None
-        # Only a genuine existence membership (every referenced concept sourced
-        # via the existence map) needs subselect-wrapping; a local scalar
-        # expression must keep the default inline rendering.
-        if any(c.address not in lookup_cte.existence_source_map for c in concepts):
             return None
         from_clauses: set[str] = set()
         for rc in concepts:
             from_clause, _ = self._resolve_existence_column(rc, cte, raise_invalid)
-            # inlined-parent physical-column form ("<base> as <target>"); the
-            # full-expression render below can't redirect to physical columns,
-            # so let it fall back rather than emit inconsistent SQL.
-            if " as " in from_clause:
+            if one_existence_from({from_clause}) is None:
                 return None
             from_clauses.add(from_clause)
-        if len(from_clauses) != 1:
+        one_from = one_existence_from(from_clauses)
+        if one_from is None:
             return None
-        from_clause = next(iter(from_clauses))
         inner = self.render_expr(right, cte=cte, raise_invalid=raise_invalid)
-        return self._render_membership_exists(left_sql, inner, from_clause, operator)
+        return self._render_membership_exists(left_sql, inner, one_from, operator)
 
     def _render_membership(
         self,
@@ -471,12 +415,9 @@ class MembershipRenderer(ConceptRenderer):
         raise_invalid: bool,
         aliases: set[str] | None,
     ) -> str:
-        right: Any = _unwrap_parenthetical(e.right)
-        if (
-            isinstance(e.left, BuildFunction)
-            and _is_build_row_tuple(e.left)
-            and _is_build_row_tuple(right)
-        ):
+        form, right = membership_form(e, self._renders_as_parameter)
+        if form is MembershipForm.COMPOSITE:
+            assert isinstance(e.left, BuildFunction)
             return self.render_composite_membership(
                 e.left,
                 right,
@@ -485,15 +426,24 @@ class MembershipRenderer(ConceptRenderer):
                 raise_invalid=raise_invalid,
                 materialized_addresses=aliases,
             )
-        if isinstance(right, BuildConcept):
+        if form is MembershipForm.ROW_ARRAY:
+            # comparing a scalar to an array directly is rejected by the DB;
+            # unnest so the identity predicate compares one scalar an element
+            return self.render_array_membership(
+                self.render_expr(e.left, cte, raise_invalid, aliases),
+                self.render_expr(right, cte, raise_invalid, aliases),
+                e.operator,
+                arg_to_datatype(e.left),
+            )
+        if form is MembershipForm.EXISTENCE:
             return self._render_concept_membership(
                 e, right, cte, raise_invalid, aliases
             )
-        elif isinstance(right, BuildParamaterizedConceptReference):
+        if form is MembershipForm.PARAMETER:
             return self._render_parameter_membership(
                 e, right, cte, raise_invalid, aliases
             )
-        elif isinstance(right, (ListWrapper, TupleWrapper)):
+        if form is MembershipForm.VALUE_LIST:
             return self._render_value_list_membership(
                 e.left,
                 right,
@@ -527,19 +477,7 @@ class MembershipRenderer(ConceptRenderer):
         raise_invalid: bool,
         aliases: set[str] | None,
     ) -> str:
-        # An array-valued RHS (e.g. `x in split(s, ',')`) holds a list per
-        # row; comparing a scalar to an array directly is rejected by the
-        # DB. Unnest into a derived table so the identity predicate
-        # compares one scalar per element.
         rhs_is_array = isinstance(right.datatype, ArrayType)
-        if rhs_is_array and not isinstance(e, BuildSubselectComparison):
-            # row-scoped: the list is a column of this row
-            return self.render_array_membership(
-                self.render_expr(e.left, cte, raise_invalid, aliases),
-                self.render_expr(right, cte, raise_invalid, aliases),
-                e.operator,
-                arg_to_datatype(e.left),
-            )
         from_clause, col_ref = self._resolve_existence_column(right, cte, raise_invalid)
         left_sql = self.render_expr(e.left, cte, raise_invalid, aliases)
         if rhs_is_array:
@@ -566,18 +504,7 @@ class MembershipRenderer(ConceptRenderer):
         raise_invalid: bool,
         aliases: set[str] | None,
     ) -> str:
-        literal = _parameterized_list_value(right)
-        if literal is not None and not self._renders_as_parameter(right):
-            # inlined rather than bound: it is a plain value list, and the
-            # portable `in (a, b, c)` beats unnesting an array literal
-            return self._render_value_list_membership(
-                e.left,
-                literal,
-                e.operator,
-                cte=cte,
-                raise_invalid=raise_invalid,
-                materialized_addresses=aliases,
-            )
+        literal = parameterized_list_value(right)
         left_sql = self.render_expr(e.left, cte, raise_invalid, aliases)
         right_sql = self.render_expr(right, cte, raise_invalid)
         if literal is not None:

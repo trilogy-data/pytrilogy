@@ -96,7 +96,7 @@ def test_array_reduce_is_refused_where_there_is_no_fold(
 
 def test_array_reduce_has_a_generic_form() -> None:
     """Like array_transform's: the base dialect renders every function, so a
-    walk over a CTE with it (`render_cte_used_map`) never raises."""
+    walk over a CTE with it (`cte_used_map`) never raises."""
     assert (
         BaseDialect.FUNCTION_MAP[FunctionType.ARRAY_REDUCE](
             ["arr", "acc", "x", "body", "0"], []

@@ -15,8 +15,8 @@ from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.core.optimizations.render_probe import (
     consumed_parent_column,
+    cte_used_map,
     may_read,
-    render_cte_used_map,
 )
 from trilogy.core.optimizations.utils import (
     append_condition,
@@ -128,7 +128,7 @@ def _raw_columns_inline_safely(
     possible = may_read(cte, parent)
     if possible is not None and possible.isdisjoint(raw_text):
         return True
-    consumed = render_cte_used_map(cte).get(parent.name, set()) | _join_key_demand(
+    consumed = cte_used_map(cte).get(parent.name, set()) | _join_key_demand(
         cte, parent.name
     )
     rendered = [raw_text[address] for address in consumed if address in raw_text]
@@ -302,7 +302,7 @@ def _fold_plan(
     # metadata, not a requirement: derived concepts get attached to the scan
     # that could compute them while the consumer computes them from raw columns
     # itself. Hiding runs after this rule, so consult the rendered used-map.
-    consumed = render_cte_used_map(cte).get(parent.name, set())
+    consumed = cte_used_map(cte).get(parent.name, set())
     missing = (inherited & consumed) - root_outputs
     if not missing:
         return set(), ([], set())

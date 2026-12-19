@@ -305,7 +305,8 @@ def collect_applied_conditions(
 ) -> list[BoolExpr]:
     """The filter conditions every row of a parent branch passed: applied
     anywhere within its tree, but not under a side a join there pads, whose
-    padded rows passed nothing."""
+    padded rows passed nothing, nor in a set's subselect, which feeds no
+    rows."""
     out: list[BoolExpr] = []
     _collect_applied_conditions(source, out)
     return out
@@ -318,10 +319,11 @@ def _collect_applied_conditions(
         return
     if source.condition is not None:
         out.append(source.condition)
-    joins = source.joins
-    padded = padded_sources(joins) if joins else None
+    skipped = (padded_sources(source.joins) if source.joins else set()) | set_sources(
+        source
+    )
     for parent in source.datasources:
-        if not padded or parent.identifier not in padded:
+        if parent.identifier not in skipped:
             _collect_applied_conditions(parent, out)
 
 

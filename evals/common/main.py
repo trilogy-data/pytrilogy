@@ -50,7 +50,7 @@ OPENROUTER_ROUTING = {
 # omits it for V4 models and replays the required `reasoning_content` across tool
 # turns, so the eval can use the current Flash model without a legacy alias.
 DEFAULT_PROVIDER = "deepseek"
-DEFAULT_MODEL = "deepseek-v4-flash"
+DEFAULT_MODEL = "deepseek-flash"
 
 # Hard ceiling for scoring ONE query (generate_sql + execute + reference), run
 # in a child process so it can be killed. Legit scoring is seconds; this only

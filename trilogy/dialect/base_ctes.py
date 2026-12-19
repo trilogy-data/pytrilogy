@@ -32,6 +32,7 @@ from trilogy.dialect.base_group_by import GroupByRenderer
 from trilogy.dialect.base_settings import LOGGER_PREFIX
 from trilogy.dialect.common import render_join as render_join_clause
 from trilogy.dialect.common import render_unnest
+from trilogy.dialect.read_decisions import select_columns
 from trilogy.utility import assume_unique, safe_open
 
 if TYPE_CHECKING:
@@ -339,40 +340,22 @@ class CTERenderer(GroupByRenderer):
         return CompiledCTE(name=cte.name, statement=base_statement)
 
     def _cte_select_columns(self, cte: CTE) -> dict[str, str]:
-        if self.UNNEST_MODE not in (
-            UnnestMode.CROSS_APPLY,
-            UnnestMode.SNOWFLAKE,
-            UnnestMode.CROSS_JOIN_UNNEST,
-            UnnestMode.PRESTO,
-        ):
-            # otherwise, assume we are unnesting directly in the select
-            return {
-                c.address: self.render_concept_sql(c, cte)
-                for c in cte.output_columns
-                if c.address not in cte.hidden_concepts
-            }
+        rendered, aliased = select_columns(cte, self.UNNEST_MODE)
+        columns = {c.address: self.render_concept_sql(c, cte) for c in rendered}
         # for a cross apply, derivation happens in the join
         # so we only use the alias to select
-        join_derived_addresses = {c.address for c in cte.join_derived_concepts}
-        select_columns = {
-            c.address: self.render_concept_sql(c, cte)
-            for c in cte.output_columns
-            if c.address not in join_derived_addresses
-            and c.address not in cte.hidden_concepts
-        }
         derived_prefix = (
             ""
             if self.UNNEST_MODE in (UnnestMode.CROSS_APPLY, UnnestMode.SNOWFLAKE)
             else f"{UNNEST_NAME} as "
         )
-        select_columns.update(
+        columns.update(
             {
                 c.address: f"{derived_prefix}{self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
-                for c in cte.join_derived_concepts
-                if c.address not in cte.hidden_concepts
+                for c in aliased
             }
         )
-        return select_columns
+        return columns
 
     def _cte_render_columns(
         self, select_columns: dict[str, str], auto_sort: bool

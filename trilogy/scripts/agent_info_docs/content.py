@@ -536,7 +536,7 @@ sql = ["init.sql"]
 
 [agent]
 # Default LLM provider for AI features
-# Valid values: openai, anthropic, google, openrouter
+# Valid values: openai, anthropic, google, openrouter, deepseek
 provider = "anthropic"
 
 # Default model for the chosen provider

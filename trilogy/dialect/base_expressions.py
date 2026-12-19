@@ -66,6 +66,7 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_catalog import DialectCatalog
+from trilogy.dialect.read_decisions import unwrap_parenthetical as _unwrap_parenthetical
 
 LIKE_OPERATORS = (
     ComparisonOperator.LIKE,
@@ -189,12 +190,6 @@ _ZERO_TEST_OPERATORS: dict[str, Callable[[int, int], bool]] = {
 
 
 _MIRRORED = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
-
-
-def _unwrap_parenthetical(e: Any) -> Any:
-    while isinstance(e, BuildParenthetical):
-        e = e.content
-    return e
 
 
 def zero_tested_count(e: BuildComparison) -> str | None:
@@ -666,9 +661,14 @@ class ExpressionRenderer(DialectCatalog):
         # types come from the unrendered arguments; `arguments` at this
         # point are SQL strings, which would type every argument as STRING
         arg_types = [arg_to_datatype(x) for x in e.arguments]
+        return self._function_template(e, cte)(arguments, arg_types)
+
+    def _function_template(
+        self, e: BuildFunction, cte: CTE | UnionCTE | None
+    ) -> Callable[[list[Any], list[Any]], str]:
         if cte and cte.group_to_grain and not _aggregates_a_constant(e):
-            return self.FUNCTION_MAP[e.operator](arguments, arg_types)
-        return self.FUNCTION_GRAIN_MATCH_MAP[e.operator](arguments, arg_types)
+            return self.FUNCTION_MAP[e.operator]
+        return self.FUNCTION_GRAIN_MATCH_MAP[e.operator]
 
     def _render_concept_reference(
         self,

@@ -1,10 +1,13 @@
-"""The optimizer's render probes: questions about a CTE that only its SQL
-answers (which parent columns a render consumes, what a column renders to).
+"""The optimizer's probes of a CTE's render: which parent columns it
+consumes, how much a fold repeats and which parent column a bare reference
+renders to. All are resolved, never rendered
+(`trilogy.dialect.read_resolution`).
 
 Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the
 dialect layer."""
 
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG
@@ -15,6 +18,7 @@ from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 
 if TYPE_CHECKING:
     from trilogy.dialect.base import BaseDialect
+    from trilogy.dialect.read_resolution import ReadNode
 
 
 def _probe_dialect() -> "BaseDialect":
@@ -23,44 +27,46 @@ def _probe_dialect() -> "BaseDialect":
     return BaseDialect()
 
 
-def _rendered(
-    renderer: "BaseDialect", columns: list[BuildConcept], cte: CTE
-) -> list[str]:
-    out: list[str] = []
-    with renderer.one_render_per_concept():
-        for column in columns:
-            try:
-                out.append(renderer.render_concept_sql(column, cte, alias=False))
-            except Exception:  # unrenderable here: nothing to repeat
-                out.append("")
-    return out
-
-
 def fold_growth(cte: CTE, parent: CTE) -> int:
-    """Characters of SQL `cte` folded into `parent` repeats: every read past
-    the first of a column the parent computes becomes a copy of its
-    expression."""
+    """How much `cte` folded into `parent` repeats, counted off the read
+    tree with nothing rendered: every read past the first of a column the
+    parent computes becomes a copy of its expression, weighed by the terms
+    that expression renders."""
     computed = [
         c for c in parent.output_columns if not parent.source_map.get(c.address)
     ]
     if not computed:
         return 0
+    counts = _read_tree(_fold_reads(cte), cte).read_counts()
+    growth = 0
+    for column in computed:
+        repeats = counts[(parent.name, column.address)] - 1
+        if repeats > 0:
+            growth += repeats * _read_tree([column], parent).size()
+    return growth
+
+
+def _fold_reads(cte: CTE) -> list[BuildConcept]:
     reads = [c for c in cte.output_columns if c.address not in cte.hidden_concepts]
     if cte.condition is not None:
         reads += cte.condition.rendered_concept_arguments
-    renderer = _probe_dialect()
-    q = renderer.QUOTE_CHARACTER
-    child_sql = "\n".join(_rendered(renderer, reads, cte))
-    growth = 0
-    for column, expression in zip(computed, _rendered(renderer, computed, parent)):
-        reference = f"{q}{parent.safe_identifier}{q}.{q}{column.safe_address}{q}"
-        growth += max(child_sql.count(reference) - 1, 0) * len(expression)
-    return growth
+    return reads
+
+
+def _read_tree(columns: list[BuildConcept], cte: CTE) -> "ReadNode":
+    from trilogy.dialect.read_resolution import ReadNode, ReadResolver
+
+    resolver = ReadResolver(_probe_dialect())
+    node = ReadNode()
+    for column in columns:
+        with suppress(Exception):  # unrenderable here: nothing to repeat
+            node.children.append(resolver.concept(column, cte))
+    return node
 
 
 def may_read(cte: CTE, parent: CTE | UnionCTE) -> set[str] | None:
     """Every address a render of `cte` could read off `parent`, without the
-    render: a bound on `render_cte_used_map(cte)[parent.name]`, so an address
+    render: a bound on `cte_used_map(cte)[parent.name]`, so an address
     outside it is provably unread. None when no bound is known.
 
     The renderer attributes a read to a parent from only four places: a
@@ -106,19 +112,46 @@ def _check_read_bounds(cte: CTE, used: dict[str, set[str]]) -> None:
             )
 
 
-def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
-    """Render ``cte`` against a throwaway dialect and return the per-parent map
-    of addresses it actually consumed. The renderer follows alias/lineage
-    chains, so it captures concepts reached via ``output_column.lineage`` that
-    a shallow ``output_columns`` scan would miss."""
+def cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
+    """The per-parent map of addresses a render of ``cte`` consumes, resolved
+    without rendering it. The resolver follows alias/lineage chains as the
+    renderer does, so it captures concepts reached via
+    ``output_column.lineage`` that a shallow ``output_columns`` scan would
+    miss."""
+    from trilogy.dialect.read_resolution import ReadResolver
+
+    used = ReadResolver(_used_map_dialect()).cte(cte).used_map()
+    if CONFIG.optimizations.enforce_fixpoint_contract:
+        _check_rendered_reads(cte, used)
+        if isinstance(cte, CTE):
+            _check_read_bounds(cte, used)
+    return used
+
+
+def _used_map_dialect() -> "BaseDialect":
     renderer = _probe_dialect()
     renderer.SUPPORTS_AGGREGATE_GROUPING_MODES = True
     renderer.SUPPORTS_QUALIFY = True
+    return renderer
+
+
+def _check_rendered_reads(cte: CTE | UnionCTE, resolved: dict[str, set[str]]) -> None:
+    """The resolver decides as the renderer does: every probe under the
+    contract renders too, and the two must read alike."""
+    renderer = _used_map_dialect()
     renderer.render_cte(cte)
-    used = dict(renderer.used_map)
-    if CONFIG.optimizations.enforce_fixpoint_contract and isinstance(cte, CTE):
-        _check_read_bounds(cte, used)
-    return used
+    rendered = {k: v for k, v in renderer.used_map.items() if v and "INVALID" not in k}
+    if resolved == rendered:
+        return
+    raise RuntimeError(
+        f"{cte.name} resolves reads its render does not make: "
+        + "; ".join(
+            f"{k}: +{sorted(resolved.get(k, set()) - rendered.get(k, set()))}"
+            f" -{sorted(rendered.get(k, set()) - resolved.get(k, set()))}"
+            for k in sorted(set(resolved) | set(rendered))
+            if resolved.get(k) != rendered.get(k)
+        )
+    )
 
 
 def consumed_parent_column(
@@ -129,18 +162,40 @@ def consumed_parent_column(
 
     Pseudonym recovery may pick any exposed twin T, including a scoped-join
     canonical whose coalesce expression the lineage chain never mentions, so T
-    is recovered from the actual render rather than predicted from lineage."""
-    renderer = _probe_dialect()
-    try:
-        with renderer.one_render_per_concept():
-            rendered = renderer.render_concept_sql(column, cte, alias=False)
-    except Exception:  # unrenderable: not a bare reference
+    is the column the read tree resolves, not one predicted from lineage."""
+    from trilogy.dialect.read_resolution import ReadResolver
+
+    bare: tuple[str, str] | None = None
+    with suppress(Exception):  # unresolvable: not a bare reference
+        bare = ReadResolver(_probe_dialect()).concept(column, cte).bare
+    consumed = _parent_output(bare, parent)
+    if CONFIG.optimizations.enforce_fixpoint_contract:
+        _check_rendered_column(column, cte, parent, consumed)
+    return consumed
+
+
+def _parent_output(bare: tuple[str, str] | None, parent: CTE) -> BuildConcept | None:
+    if bare is None or bare[0] != parent.safe_identifier:
         return None
+    return next((c for c in parent.output_columns if c.safe_address == bare[1]), None)
+
+
+def _check_rendered_column(
+    column: BuildConcept, cte: CTE, parent: CTE, resolved: BuildConcept | None
+) -> None:
+    """The resolved bare column must be the one a render writes."""
+    renderer = _probe_dialect()
+    rendered = ""
+    with suppress(Exception), renderer.one_render_per_concept():
+        rendered = renderer.render_concept_sql(column, cte, alias=False)
     q = renderer.QUOTE_CHARACTER
     prefix = f"{q}{parent.safe_identifier}{q}.{q}"
-    if not (rendered.startswith(prefix) and rendered.count(q) == 4):
-        return None
-    consumed_name = rendered[len(prefix) : -1]
-    return next(
-        (c for c in parent.output_columns if c.safe_address == consumed_name), None
+    bare = rendered.startswith(prefix) and rendered.count(q) == 4
+    expected = _parent_output(
+        (parent.safe_identifier, rendered[len(prefix) : -1]) if bare else None, parent
     )
+    if expected is not resolved:
+        raise AssertionError(
+            f"bare column of {column.address} in {cte.name} resolved"
+            f" {resolved and resolved.address}, rendered {rendered!r}"
+        )

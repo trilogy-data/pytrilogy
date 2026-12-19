@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.598.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.600.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -501,9 +501,10 @@ Reads the summary could serve:
   `GROUP_VALUE_GRAINS`, `form_case`, `form_nested`.
 - `collect_applied_conditions` counts a condition applied under a padded
   side; fixed where it bit (0.3.500), not in general. It also counts one
-  applied below a group joined back to finer rows, and a set's subselect:
-  FINAL's population test reads `row_applied_atoms` instead (0.3.539), the
-  other readers (`_partner_facts`, `_rejects_padding`) do not yet.
+  applied below a group joined back to finer rows: FINAL's population test
+  reads `row_applied_atoms` instead (0.3.539), the other readers
+  (`_partner_facts`, `_rejects_padding`) do not yet. A set's subselect is
+  skipped since 0.3.600 (`set_sources`).
 - TPC-DS q83's RIGHT JOIN date pin (on main too).
 
 ### 1b. Cheapest source (`Cost.lean`)
@@ -1003,9 +1004,21 @@ question of whether the inner select alone is right: run it bare.
   on a padded row (`1 = 1`, `x in (...) or x is null`) dropped it. A family
   over a `~`-bound model is still a lead, two families meeting first: one
   family (`CUSTOMERS_*`) answered 273 probes of value, extra and WHERE
-  crossed alike on both twins. Probe a WHERE that holds on NULL in every
-  spelling the parser has (`between`, `like`, a set, a CASE), against
-  `= 1 or is null`.
+  crossed alike on both twins. 0.3.599 probed a WHERE that holds on a padded
+  row in `between`, `like`, literal `in`, `coalesce`, CASE and `is null`
+  spellings, and ORs of one family's atom with the other's, beside `state`,
+  `cost`, a count and `revenue` (378 crossed): the OR lost a padded row when
+  FINAL restated it beside a lookup (fixed). 0.3.600 probed a set in that
+  OR (`test_two_family_set_laws.py`, 240 crossed; 150 failed on main): fixed.
+  **Windows over the padded rows are wrong on main** (not yet fixed): with no
+  WHERE, `select user_id, product_id, state, rank(user_id) over (order by
+  cost desc) as r` ranks the lines only and gives the padded rows NULL;
+  `sum(count(line_id)) over (order by user_id asc nulls last, product_id
+  asc)` is NULL on them; `lag(state) over (order by product_id asc nulls
+  first, user_id asc nulls first)` skips them. The window is computed before
+  the domains pad the rows back. Not yet probed: a grain coarser than both
+  keys (`select state, count(line_id)` under a product-side WHERE, whose
+  reading of the padded row is undecided).
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
   c`, so the old reading (the total on every row if any row passes) is gone,

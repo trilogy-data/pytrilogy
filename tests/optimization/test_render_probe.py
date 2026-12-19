@@ -8,7 +8,12 @@ import pytest
 from trilogy import Dialects, Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.optimizations import inline_datasource, render_probe
-from trilogy.core.optimizations.render_probe import may_read, render_cte_used_map
+from trilogy.core.optimizations.render_probe import (
+    _check_rendered_column,
+    consumed_parent_column,
+    cte_used_map,
+    may_read,
+)
 
 MODEL = """
 key order_id int;
@@ -38,14 +43,14 @@ def probes(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[CTE | UnionCTE]]:
 
     def record(cte: CTE | UnionCTE) -> dict[str, set[str]]:
         seen.append(cte)
-        used = render_cte_used_map(cte)
+        used = cte_used_map(cte)
         if isinstance(cte, CTE):
             for parent in cte.parent_ctes:
                 bound = may_read(cte, parent)
                 assert bound is None or used.get(parent.name, set()) <= bound
         return used
 
-    monkeypatch.setattr(inline_datasource, "render_cte_used_map", record)
+    monkeypatch.setattr(inline_datasource, "cte_used_map", record)
     yield seen
 
 
@@ -112,3 +117,12 @@ def test_a_render_holds_its_from_scope(monkeypatch: pytest.MonkeyPatch):
             assert cte.from_scope_aliases() is first
         assert cte.from_scope_aliases() is first
     assert cte.from_scope_aliases() is not first
+
+
+def test_a_bare_column_the_render_disagrees_with_fails():
+    executor = Dialects.DUCK_DB.default_executor(environment=Environment())
+    cte = next(c for c in executor.parse_text(UNREAD)[-1].ctes if isinstance(c, CTE))
+    column = cte.output_columns[0]
+    assert consumed_parent_column(column, cte, cte) is None
+    with pytest.raises(AssertionError, match="bare column"):
+        _check_rendered_column(column, cte, cte, column)
