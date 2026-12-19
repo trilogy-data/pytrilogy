@@ -80,6 +80,13 @@ def test_a_read_node_counts_a_shared_child_once():
     assert root.used_map() == {"p": {"a", "b"}, "q": {"a"}}
 
 
+def test_a_read_node_sizes_a_shared_child_at_each_use():
+    shared = ReadNode(reads=[("p", "a")], terms=2)
+    root = ReadNode(reads=[("p", "b")], children=[shared, shared], terms=1)
+    assert root.read_counts() == {("p", "a"): 2, ("p", "b"): 1}
+    assert root.size() == 8
+
+
 def test_a_strict_read_with_no_source_is_unresolvable():
     (stores,) = ctes("select store_id, region;")
     region = next(c for c in stores.output_columns if c.address == "local.region")

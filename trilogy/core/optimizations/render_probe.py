@@ -6,8 +6,6 @@ Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the
 dialect layer."""
 
-import os
-from collections import Counter
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
@@ -28,24 +26,11 @@ def _probe_dialect() -> "BaseDialect":
     return BaseDialect()
 
 
-def _rendered(
-    renderer: "BaseDialect", columns: list[BuildConcept], cte: CTE
-) -> list[str]:
-    out: list[str] = []
-    with renderer.one_render_per_concept():
-        for column in columns:
-            try:
-                out.append(renderer.render_concept_sql(column, cte, alias=False))
-            except Exception:  # unrenderable here: nothing to repeat
-                out.append("")
-    return out
-
-
 def fold_growth(cte: CTE, parent: CTE) -> int:
     """How much `cte` folded into `parent` repeats, counted off the read
     tree with nothing rendered: every read past the first of a column the
-    parent computes becomes a copy of its expression, weighed by the columns
-    that expression reads."""
+    parent computes becomes a copy of its expression, weighed by the terms
+    that expression renders."""
     computed = [
         c for c in parent.output_columns if not parent.source_map.get(c.address)
     ]
@@ -57,21 +42,7 @@ def fold_growth(cte: CTE, parent: CTE) -> int:
         repeats = counts[(parent.name, column.address)] - 1
         if repeats > 0:
             growth += repeats * _read_tree([column], parent).size()
-    if os.environ.get("TRILOGY_CHECK_FOLD"):
-        _check_fold(cte, parent, computed, growth)
     return growth
-
-
-def _check_fold(cte: CTE, parent: CTE, computed: list[BuildConcept], growth: int) -> None:
-    renderer = _probe_dialect()
-    q = renderer.QUOTE_CHARACTER
-    child_sql = "\n".join(_rendered(renderer, _fold_reads(cte), cte))
-    rendered = 0
-    for column, expression in zip(computed, _rendered(renderer, computed, parent)):
-        reference = f"{q}{parent.safe_identifier}{q}.{q}{column.safe_address}{q}"
-        rendered += max(child_sql.count(reference) - 1, 0) * len(expression)
-    with open(os.environ["TRILOGY_CHECK_FOLD"], "a") as f:
-        f.write(f"{rendered} {growth}\n")
 
 
 def _fold_reads(cte: CTE) -> list[BuildConcept]:

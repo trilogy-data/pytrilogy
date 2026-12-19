@@ -1,18 +1,13 @@
 """`CollapseSingleParent` folds a child into its parent unless that repeats
-more SQL than `fold_growth_budget`: a computed column read N times becomes N
+more than `fold_growth_budget`: a computed column read N times becomes N
 copies of its expression."""
 
 from collections.abc import Iterator
-from unittest.mock import Mock
 
 import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG
-from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.optimizations.render_probe import _rendered
-from trilogy.dialect.base import BaseDialect
 
 MODEL = """
 key id int;
@@ -69,21 +64,3 @@ def test_a_small_repeat_still_folds():
     assert generate(NARROW) == unbounded
     assert " as (\n" not in unbounded
     assert " as (\n" in generate(NARROW, 0)
-
-
-class Unrenderable(BaseDialect):
-    def render_concept_sql(
-        self,
-        c: BuildConcept,
-        cte: CTE | UnionCTE,
-        alias: bool = True,
-        raise_invalid: bool = False,
-    ) -> str:
-        raise ValueError(c.address)
-
-
-def test_an_unrenderable_column_repeats_nothing():
-    environment = Environment()
-    environment.parse(MODEL)
-    column = environment.materialize_for_select().concepts["x"]
-    assert _rendered(Unrenderable(), [column], Mock(spec=CTE)) == [""]
