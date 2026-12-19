@@ -24,10 +24,11 @@ from trilogy.authoring import (
 
 env_path = Path(__file__).parent.parent / "modeling" / "faa"
 
-GOOGLE_LATEST_MODEL = "gemini-2.5-flash"
-OPENAI_LATEST_MODEL = "gpt-5.5"
-ANTHROPIC_LATEST_MODEL = "claude-sonnet-5-5"
-OPENROUTER_LATEST_MODEL = "anthropic/claude-sonnet-5.5"
+GOOGLE_LATEST_MODEL = "gemini-3.8-flash"
+OPENAI_LATEST_MODEL = "gpt-6-luna"
+ANTHROPIC_LATEST_MODEL = "claude-haiku-5-5"
+OPENROUTER_LATEST_MODEL = "anthropic/claude-haiku-5.5"
+DEEPSEEK_LATEST_MODEL = "deepseek-flash"
 
 
 def _iter_comparisons(node):
@@ -283,6 +284,10 @@ def test_basic_openai_completion():
 
 def test_basic_anthropic_completion():
     run_provider_test("ANTHROPIC_API_KEY", Provider.ANTHROPIC, ANTHROPIC_LATEST_MODEL)
+
+
+def test_basic_deepseek_completion():
+    run_provider_test("DEEPSEEK_API_KEY", Provider.DEEPSEEK, DEEPSEEK_LATEST_MODEL)
 
 
 def test_basic_openrouter_completion():

@@ -15,6 +15,8 @@ from .base import RETRYABLE_CODES
 from .openai import OpenAIProvider
 from .utils import RetryOptions
 
+THINKING_MODEL_PREFIXES = ("deepseek-v4-", "deepseek-flash")
+
 
 class DeepSeekProvider(OpenAIProvider):
     """OpenAI-compatible client pointed at DeepSeek's API.
@@ -39,10 +41,12 @@ class DeepSeekProvider(OpenAIProvider):
             raise ValueError(
                 "API key argument or environment variable DEEPSEEK_API_KEY is required"
             )
-        # Explicit V4 model IDs default to thinking mode. Legacy aliases choose
-        # their mode server-side, so leave the toggle absent for those.
+        # V4+ model IDs default to thinking mode. Legacy aliases choose their
+        # mode server-side, so leave the toggle absent for those.
         self.thinking = (
-            True if thinking is None and model.startswith("deepseek-v4-") else thinking
+            True
+            if thinking is None and model.startswith(THINKING_MODEL_PREFIXES)
+            else thinking
         )
         if request_timeout is None:
             request_timeout = 120.0 if self.thinking else 45.0
