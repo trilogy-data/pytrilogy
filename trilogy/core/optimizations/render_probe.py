@@ -1,5 +1,6 @@
-"""The optimizer's render probes: questions about a CTE that only its SQL
-answers (which parent columns a render consumes, what a column renders to).
+"""The optimizer's probes of a CTE's render: which parent columns it
+consumes (resolved, never rendered: `trilogy.dialect.read_resolution`) and
+what a column renders to (rendered).
 
 Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the
@@ -60,7 +61,7 @@ def fold_growth(cte: CTE, parent: CTE) -> int:
 
 def may_read(cte: CTE, parent: CTE | UnionCTE) -> set[str] | None:
     """Every address a render of `cte` could read off `parent`, without the
-    render: a bound on `render_cte_used_map(cte)[parent.name]`, so an address
+    render: a bound on `cte_used_map(cte)[parent.name]`, so an address
     outside it is provably unread. None when no bound is known.
 
     The renderer attributes a read to a parent from only four places: a
@@ -106,19 +107,46 @@ def _check_read_bounds(cte: CTE, used: dict[str, set[str]]) -> None:
             )
 
 
-def render_cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
-    """Render ``cte`` against a throwaway dialect and return the per-parent map
-    of addresses it actually consumed. The renderer follows alias/lineage
-    chains, so it captures concepts reached via ``output_column.lineage`` that
-    a shallow ``output_columns`` scan would miss."""
+def cte_used_map(cte: CTE | UnionCTE) -> dict[str, set[str]]:
+    """The per-parent map of addresses a render of ``cte`` consumes, resolved
+    without rendering it. The resolver follows alias/lineage chains as the
+    renderer does, so it captures concepts reached via
+    ``output_column.lineage`` that a shallow ``output_columns`` scan would
+    miss."""
+    from trilogy.dialect.read_resolution import ReadResolver
+
+    used = ReadResolver(_used_map_dialect()).cte(cte).used_map()
+    if CONFIG.optimizations.enforce_fixpoint_contract:
+        _check_rendered_reads(cte, used)
+        if isinstance(cte, CTE):
+            _check_read_bounds(cte, used)
+    return used
+
+
+def _used_map_dialect() -> "BaseDialect":
     renderer = _probe_dialect()
     renderer.SUPPORTS_AGGREGATE_GROUPING_MODES = True
     renderer.SUPPORTS_QUALIFY = True
+    return renderer
+
+
+def _check_rendered_reads(cte: CTE | UnionCTE, resolved: dict[str, set[str]]) -> None:
+    """The resolver decides as the renderer does: every probe under the
+    contract renders too, and the two must read alike."""
+    renderer = _used_map_dialect()
     renderer.render_cte(cte)
-    used = dict(renderer.used_map)
-    if CONFIG.optimizations.enforce_fixpoint_contract and isinstance(cte, CTE):
-        _check_read_bounds(cte, used)
-    return used
+    rendered = {k: v for k, v in renderer.used_map.items() if v and "INVALID" not in k}
+    if resolved == rendered:
+        return
+    raise RuntimeError(
+        f"{cte.name} resolves reads its render does not make: "
+        + "; ".join(
+            f"{k}: +{sorted(resolved.get(k, set()) - rendered.get(k, set()))}"
+            f" -{sorted(rendered.get(k, set()) - resolved.get(k, set()))}"
+            for k in sorted(set(resolved) | set(rendered))
+            if resolved.get(k) != rendered.get(k)
+        )
+    )
 
 
 def consumed_parent_column(

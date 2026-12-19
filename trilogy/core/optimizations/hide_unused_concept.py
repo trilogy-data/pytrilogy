@@ -3,7 +3,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.render_probe import render_cte_used_map
+from trilogy.core.optimizations.render_probe import cte_used_map
 from trilogy.core.optimizations.utils import output_addresses
 
 
@@ -36,7 +36,7 @@ class HideUnusedConcepts(OptimizationRule):
         entry = self._used_maps.get(key)
         if entry is not None and entry[0] is cte:
             return entry[1]
-        used = render_cte_used_map(cte)
+        used = cte_used_map(cte)
         self._used_maps[key] = (cte, used)
         if isinstance(cte, UnionCTE):
             self._register_members(key, cte)

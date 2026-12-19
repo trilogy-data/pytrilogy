@@ -42,7 +42,7 @@ from trilogy.core.optimizations.base_optimization import (
     MergedCTEMap,
     OptimizationRule,
 )
-from trilogy.core.optimizations.render_probe import render_cte_used_map
+from trilogy.core.optimizations.render_probe import cte_used_map
 from trilogy.core.optimizations.utils import (
     add_datasource_sorted,
     append_condition,
@@ -379,7 +379,7 @@ class JoinHoist(OptimizationRule):
             [p for p in original_parents if p.name != join.right.name]
         )
         try:
-            used_map = render_cte_used_map(cte)
+            used_map = cte_used_map(cte)
         finally:
             cte.condition = original_condition
             cte.joins = original_joins

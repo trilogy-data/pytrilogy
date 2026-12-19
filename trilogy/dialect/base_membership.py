@@ -109,6 +109,47 @@ def _parameterized_list_value(
     return None
 
 
+def common_existence_source(
+    concepts: list[BuildConcept], cte: CTE | UnionCTE | None
+) -> str | None:
+    """A single source name able to supply EVERY component of a composite
+    membership tuple. Each component resolves independently, so a shared row
+    parent can shadow the tuple's common feeder for a subset of components,
+    for example when one component's key also serves as a coalesced join
+    axis, but composite membership must render against ONE subselect
+    source. Prefer a name common to every component's candidate list; else
+    a parent CTE carrying all components. None when no common source
+    exists (caller raises)."""
+    candidate_lists: list[list[str]] = []
+    for rc in concepts:
+        lookup_cte = cte
+        if not lookup_cte:
+            return None
+        candidates = list(
+            lookup_cte.existence_source_map.get(rc.address)
+            or lookup_cte.source_map.get(rc.address)
+            or []
+        )
+        if not candidates:
+            return None
+        candidate_lists.append(candidates)
+    if not candidate_lists:
+        return None
+    common = [
+        name
+        for name in candidate_lists[0]
+        if all(name in others for others in candidate_lists[1:])
+    ]
+    if common:
+        return common[0]
+    if isinstance(cte, CTE):
+        addresses = {rc.address for rc in concepts}
+        for parent in cte.parent_ctes:
+            if addresses <= {o.address for o in parent.output_columns}:
+                return parent.name
+    return None
+
+
 class MembershipRenderer(ConceptRenderer):
     """Rendering a membership test: a value list, an array, an existence
     source or a composite key."""
@@ -154,48 +195,6 @@ class MembershipRenderer(ConceptRenderer):
             array_sql, from_clause, member_type
         )
         return self._render_membership_exists(left_sql, member, source, operator)
-
-    def _common_existence_source(
-        self,
-        concepts: list[BuildConcept],
-        cte: CTE | UnionCTE | None,
-    ) -> str | None:
-        """A single source name able to supply EVERY component of a composite
-        membership tuple. Each component resolves independently, so a shared row
-        parent can shadow the tuple's common feeder for a subset of components,
-        for example when one component's key also serves as a coalesced join
-        axis, but composite membership must render against ONE subselect
-        source. Prefer a name common to every component's candidate list; else
-        a parent CTE carrying all components. None when no common source
-        exists (caller raises)."""
-        candidate_lists: list[list[str]] = []
-        for rc in concepts:
-            lookup_cte = cte
-            if not lookup_cte:
-                return None
-            candidates = list(
-                lookup_cte.existence_source_map.get(rc.address)
-                or lookup_cte.source_map.get(rc.address)
-                or []
-            )
-            if not candidates:
-                return None
-            candidate_lists.append(candidates)
-        if not candidate_lists:
-            return None
-        common = [
-            name
-            for name in candidate_lists[0]
-            if all(name in others for others in candidate_lists[1:])
-        ]
-        if common:
-            return common[0]
-        if isinstance(cte, CTE):
-            addresses = {rc.address for rc in concepts}
-            for parent in cte.parent_ctes:
-                if addresses <= {o.address for o in parent.output_columns}:
-                    return parent.name
-        return None
 
     def _resolve_existence_column(
         self,
@@ -273,7 +272,7 @@ class MembershipRenderer(ConceptRenderer):
             for a in left.arguments
         ]
         resolved_concepts = _composite_set_concepts(right)
-        preferred = self._common_existence_source(resolved_concepts, cte)
+        preferred = common_existence_source(resolved_concepts, cte)
         from_clauses: set[str] = set()
         cols: list[str] = []
         for rc in right.arguments:

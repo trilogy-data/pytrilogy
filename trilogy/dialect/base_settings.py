@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from trilogy.core.models.build.concept import BuildConcept
     from trilogy.core.models.execute.cte import CTE, UnionCTE
     from trilogy.dialect.config import DialectConfig
+    from trilogy.dialect.read_resolution import ReadResolver
     from trilogy.staging import StagingConfig
 
 
@@ -300,6 +301,8 @@ class DialectSettings:
         self._concept_renders: (
             dict[tuple[Any, ...], tuple[BuildConcept, CTE | UnionCTE, str]] | None
         ) = None
+        # read resolution for the CTE being rendered: see render_cte
+        self._reads: ReadResolver | None = None
 
     def render_null_flag(self, rendered: str) -> str:
         return f"CASE WHEN {rendered} IS NULL THEN 1 ELSE 0 END"
