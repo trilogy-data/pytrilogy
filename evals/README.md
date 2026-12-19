@@ -57,7 +57,7 @@ the environment). Useful flags:
 
 | Flag | Default | Purpose |
 |---|---|---|
-| `--model` | `deepseek-chat` | LLM model id |
+| `--model` | `deepseek-flash` | LLM model id |
 | `--provider` | `deepseek` | LLM provider (`deepseek`, `openrouter`, `anthropic`, `openai`, `google`) |
 | `--scale-factor` | `1` | TPC-DS scale factor |
 | `--num-queries` | `20` | how many queries to attempt |

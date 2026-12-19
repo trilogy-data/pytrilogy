@@ -23,6 +23,10 @@ def build_provider(
         from trilogy.ai.providers.openrouter import OpenRouterProvider
 
         return OpenRouterProvider(name="openrouter", api_key=secret, model=model)
+    elif provider == Provider.DEEPSEEK:
+        from trilogy.ai.providers.deepseek import DeepSeekProvider
+
+        return DeepSeekProvider(name="deepseek", api_key=secret, model=model)
     raise ValueError(f"Unsupported provider: {provider}")
 
 
