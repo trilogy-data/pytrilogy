@@ -6,17 +6,13 @@ every concept outside the key's functional closure NULL
 (`trilogy/core/processing/partial_bridging.py`).
 
 The semantics say those rows exist. They do not say which part of the plan
-builds them, and for a long time nothing else did either. Each branch that
-touched a `~` key padded its own joins, so the same extension member was
-manufactured two or three times over; the FINAL assembly then picked one copy
-to anchor on and either reunited the rest null-safely or read them through a
-plain equality that threw them away. A plan containing a join whose rows the
-same plan discards is a logical-plan defect, and the only layer that could see
-it was the CTE optimizer, which is why the first fix lived there
-(`PruneInvisibleOuterJoins`; since deleted, the planner no longer builds these
-joins).
+builds them. Left to each branch, every branch that touches a `~` key pads its
+own joins, so the same extension member is manufactured two or three times
+over, and the FINAL assembly either reunites the copies null-safely or reads
+them through a plain equality that throws them away. A plan containing a join
+whose rows the same plan discards is a logical-plan defect.
 
-Extent routing is now a decision, taken once, before any node is built.
+So extent routing is a decision, taken once, before any node is built.
 
 ## The election
 
@@ -24,120 +20,106 @@ Extent routing is now a decision, taken once, before any node is built.
 `build_group_graph` once the FINAL contract is known.
 
 1. **Which spans are in play.** The election does not decide this; it is handed
-   `Keyspace.output_demanded_spans` (`trilogy/core/models/keyspace.py`). A span is in play when the statement's row
-   universe has a live region that span keeps apart (unmatched dimension
-   members, or a needed source holding only part of a region beside one holding
-   all of it), and some output is a function of what the span alone reaches,
-   because an extension row exists to carry one dimension member's own
-   attributes. A `~` FK that only shows up as a join axis, or a `~` on a source
-   the statement never needs, puts nothing in play, so the election returns
-   empty and the whole mechanism is inert (the common case: TPC-DS and TPC-H
-   rarely demand one). A span only a base-region completion pads (`returns`
-   beside `lines`, kept by no extension region) is elected as any other:
-   seam 56 of the audit left it unowned, padded in each branch, and seam 71
-   measured that electing it moves no plan. A region kept only by a
-   completion is elected too: its owner keeps the other branches' joins on
-   solid keys, and padding it everywhere grows about 40 plans by a CTE and a
-   join (seam 56).
-2. **Who owns each span.** No rank: each rule below names one group, a set
-   of groups, or none, and nothing counts or compares (seam 66 of the
-   audit). An elected span is one of two kinds, read off the keyspace.
+   `Keyspace.output_demanded_spans` (`trilogy/core/models/keyspace.py`). A span
+   is in play when the statement's row universe has a live region that span
+   keeps apart (unmatched dimension members, or a needed source holding only
+   part of a region beside one holding all of it), and some output is a
+   function of what the span alone reaches, because an extension row exists to
+   carry one dimension member's own attributes. A `~` FK that only shows up as
+   a join axis, or a `~` on a source the statement never needs, puts nothing
+   in play, so the election returns empty and the whole mechanism is inert
+   (the common case: TPC-DS and TPC-H rarely demand one). A span only a
+   base-region completion pads (`returns` beside `lines`, kept by no extension
+   region) is elected as any other. A region kept only by a completion is
+   elected too: its owner keeps the other branches' joins on solid keys, where
+   padding it everywhere would grow a plan by a CTE and a join.
+2. **Who owns each span.** No rank: each rule below names one group, a set of
+   groups, or none, and nothing counts or compares. An elected span is one of
+   two kinds, read off the keyspace.
+
    A span of a region with **rows of its own** (not only a completion's) is
-   held by the **source** padding them (`_region_source`, seam 83 of the
-   audit): the exposer no other exposer of the span is upstream of (the
-   lone source: the row stream, the rowset boundary whose body padded it,
-   the lone source of a RELATION or PADDED region), or, among several, the
-   statement's row stream (`RootReason.ROW_STREAM`). That source is a
-   **leaf**, and a holder as a domain is. Under `where coalesce(sum(target)
-   by bucket, 0) = 0`, the statement's rows and the WHERE's own scan both
-   expose the bucket no order names: the row stream holds it, so the
-   WHERE's scan pairs on solid keys, and the WHERE's test, reading the row
-   stream, extends it. Where several sources and no row stream expose it,
-   the span is not elected and each branch pads it, as a span no group
-   exposes is padded (seam 84 deleted `ExtentOwnership.unowned`, which only
-   listed them).
-   A span kept only by a completion (`Keyspace.completion_kept_spans`:
-   `notes` beside `customers`), or by a base-region completion (`returns`
-   beside `lines`), has no rows of its own: every row is the complete
-   source's, which whatever pads it joins its partial one onto. Every copy
-   holds every member, so nothing is lost and nothing is padded twice
-   whoever pads, and **no group holds the span** (seam 87). Seams 66 to 82
-   owned these where the copies met (a sink, which padded with its
-   feeders); seam 83 had each source (a scan or rowset boundary exposing
-   it) pad its own copy and every other group hold it, and seam 86 let a
-   source's readers read the copy. Seam 87 measured that none of it decides
-   a row or a plan: a completion has no holder.
+   held by the **source** padding them (`_region_source`): the exposer no
+   other exposer of the span is upstream of (the lone source: the row stream,
+   the rowset boundary whose body padded it, the lone source of a RELATION or
+   PADDED region), or, among several, the statement's row stream
+   (`RootReason.ROW_STREAM`). That source is a **leaf**, and a holder as a
+   domain is. Under `where coalesce(sum(target) by bucket, 0) = 0`, the
+   statement's rows and the WHERE's own scan both expose the bucket no order
+   names: the row stream holds it, so the WHERE's scan pairs on solid keys,
+   and the WHERE's test, reading the row stream, extends it. Where several
+   sources and no row stream expose it, the span is not elected and each
+   branch pads it, as a span no group exposes is padded.
+
+   A span kept only by a completion (`Keyspace.completion_kept_spans`: `notes`
+   beside `customers`), or by a base-region completion (`returns` beside
+   `lines`), has no rows of its own: every row is the complete source's, which
+   whatever pads it joins its partial one onto. Every copy holds every member,
+   so nothing is lost and nothing is padded twice whoever pads, and **no group
+   holds the span**.
+
    A **lookup** (a ROOT group only FINAL reads) does not complete a
-   completion-kept span it exposes. Doing so would complete the
-   lookup's partial source against the complete one, a CTE and a join,
-   where FINAL can join the partial source onto rows that already hold every
-   member. That is a fact of the group, not of the election
-   (`group_build._lookup_spans`, seam 96), and the lookup's scope reads
-   those spans as `SpanScope.unextended`: no row of them is its to make. The rule is for
-   completion-kept spans alone: a region with rows of its own still needs
-   its lookup to pad (seam 57 of the audit).
-3. **Who may pad.** That depends on the span's kind. A **holder** (a
-   region domain, or a leaf) has the region's rows, so the holder and its
-   readers pad: its rows flow down to them. A holder is a leaf the plan
-   reads, not a routed span: `ExtentOwnership.holders` maps each holder
-   group to its spans, its built node is stamped with them, and a group
-   reads the holders a parent it is built from reads (`SpanScope.reads`,
-   seam 88 of the audit). Domains sharing a span (`{tail_num}` and
-   `{model_code, tail_num}`) each hold it, so a group reading either reads
-   it (seam 86). Within a reader, only a merge joining the holder's rows
-   pads: a side reading the stamp (`merge_node_joins.joined_scope`, seam 89).
-   A ROOT that would re-scan the holder's table reads the holder's built
-   node instead (seam 94): source search swaps the node in for a scan
-   binding a span the group reads whole, where the node holds the same
-   rows at the scan's grain (`source_holders._read_holders`), and a ROOT
-   re-asking the holder's own question under a row WHERE is the holder's
-   node, filtered (`group_build._holder_read`). A re-scan no
-   built node can stand in for holds the span, as any other side. Every other
-   group is **extent-free** for the holder's span: it holds it
-   (`SpanScope.held`). A completion has no
-   holder, so any group may pad it, bar a lookup (above).
+   completion-kept span it exposes. Doing so would complete the lookup's
+   partial source against the complete one, a CTE and a join, where FINAL can
+   join the partial source onto rows that already hold every member. That is a
+   fact of the group, not of the election (`group_build._lookup_spans`), and
+   the lookup's scope reads those spans as `SpanScope.unextended`: no row of
+   them is its to make. The rule is for completion-kept spans alone: a region
+   with rows of its own still needs its lookup to pad.
+3. **Who may pad.** That depends on the span's kind. A **holder** (a region
+   domain, or a leaf) has the region's rows, so the holder and its readers
+   pad: its rows flow down to them. A holder is a leaf the plan reads, not a
+   routed span: `ExtentOwnership.holders` maps each holder group to its spans,
+   its built node is stamped with them (`StrategyNode.region_spans`), and a
+   group reads the holders a parent it is built from reads (`SpanScope.reads`).
+   Domains sharing a span (`{tail_num}` and `{model_code, tail_num}`) each
+   hold it, so a group reading either reads it. Within a reader, only a merge
+   joining the holder's rows pads: a side reading the stamp
+   (`merge_node_joins.joined_scope`). A ROOT that would re-scan the holder's
+   table reads the holder's built node instead: source search swaps the node
+   in for a scan binding a span the group reads whole, where the node holds
+   the same rows at the scan's grain (`source_holders._read_holders`), and a
+   ROOT re-asking the holder's own question under a row WHERE is the holder's
+   node, filtered (`group_build._holder_read`). A re-scan no built node can
+   stand in for holds the span, as any other side. Every other group is
+   **extent-free** for the holder's span: it holds it (`SpanScope.held`). A
+   completion has no holder, so any group may pad it, bar a lookup (above).
 
 Before any of this, a region whose rows one group already holds is not
-elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and
-it holds every region those spans keep apart: twins (`{model_code}` and
+elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and it
+holds every region those spans keep apart: twins (`{model_code}` and
 `{model_code, tail_num}`, both `~[model_code]`) are rows of one dimension,
 which the domain is built from, so neither is a region without a domain
-(`Keyspace.regions_of`, seam 65). Nor is a region without a domain kept
-apart by a domain's span (the `tail_num` of an aircraft no flight names,
-beside the model domain): until seam 81 the span was also met where that
-region's copies met (`padded_elsewhere`), two owners on one key, but with a
-declined span read as a full binding (seams 77 to 80) the domain's rows
-alone keep every row. These are the holders (`ExtentOwnership.holders`), beside the leaves below.
+(`Keyspace.regions_of`). Nor is a region without a domain kept apart by a
+domain's span (the `tail_num` of an aircraft no flight names, beside the model
+domain): with a declined span read as a full binding, the domain's rows alone
+keep every row. These are the holders (`ExtentOwnership.holders`), beside the
+leaves.
 
-A leaf is the group that holds its region's rows as any source holds its
-own. Seam 63 named it off the region's bucketless `DomainKind` (ROW_STREAM,
-BOUNDARY); seam 82 found it as the meet that reads no other exposer, which
-also names the lone source of a RELATION or PADDED region; seam 83 names it
-without a meet, and names the row stream where several sources pad the
-region. FINAL reads a leaf's span off the reader of the leaf furthest down
-where one holds it (`elect_cover`: a holder that is not a domain group):
-under the WHERE above, the test reading both the row stream and the WHERE's
-scan, so the sum is not joined back onto the padded customer by its NULL
-bucket.
+A leaf is the group that holds its region's rows as any source holds its own.
+FINAL reads a leaf's span off the reader of the leaf furthest down where one
+holds it (`elect_cover`: a holder that is not a domain group): under the WHERE
+above, the test reading both the row stream and the WHERE's scan, so the sum
+is not joined back onto the padded customer by its NULL bucket.
+
 The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its scope off it and the group graph
-(`group_build._group_span_scope`, the one place a group's scope is
-made): it holds every span it does not read (`ExtentOwnership.unread`:
-a holder or completion source it is not at or below). The plan's scope,
-which FINAL and a region domain build under, reads every span, and holds
-only what the plan reading it does (a rowset body's reader). FINAL re-sources a ROOT contributor under the scope
-its `RootRequest` was built under, not a second derivation of it. A fold after the election rewires a folded group's
-readers onto its parents, which keeps every line between groups that stay:
-over the 19,738 extent-file tests, no build read a set other than the one the
-election would have stored.
+(`group_build._group_span_scope`, the one place a group's scope is made): it
+holds every holder span that neither it nor a parent node it is built from
+reads. The plan's scope, which FINAL and a region domain build under, reads
+every span, and holds only what the plan reading it does (a rowset body's
+reader). FINAL re-sources a ROOT contributor under the scope its `RootRequest`
+was built under, not a second derivation of it. A fold after the election
+rewires a folded group's readers onto its parents, which keeps every line
+between groups that stay.
 
 ## What extent-free means
 
-`build_strategy_node` scopes `environment.extent_free_spans` around each group's
-build, and every `MergeNode` captures it at construction, before the node
-resolves: a routing decided after resolution would leave the padding's nullable
-marks behind. Three things follow, all in
-`trilogy/core/processing/join_resolution.py`:
+Each group's build runs under its scope (`strategy_common.under_span_scope`
+sets `environment.span_scope`), and every `MergeNode` captures the scope at
+construction, before the node resolves: a routing decided after resolution
+would leave the padding's nullable marks behind. Four things follow, in the
+join typing (`trilogy/core/processing/join_typing.py`, `join_sides.py`,
+`join_facts.py`) and source search:
 
 - **`~` grants no row intent.** With a clean fact/dimension split the fact side
   anchors and equality sheds the members it never referenced. When both sides
@@ -147,121 +129,106 @@ marks behind. Three things follow, all in
   their own slice of the group domain) each hold rows the other lacks, and
   dropping either side's is a chasm rather than an extension, so their typing
   stands whoever owns the extent. A side keyed by the span itself is its
-  dimension, not a peer fact (`aircraft_model` beside `aircraft`, both
-  binding `~model_code`): what it holds and the other side lacks are the
-  region's extension rows, so the merge keeps the other side only. Nor is
-  a side partial on the other side's own row keys a fact: it holds a slice of
-  those rows (an unnest of the trees that have a list, partial on `tree_id`
-  beside the trees), so it anchors nothing and the remaining rules type the
-  pair (seam 76 of the audit).
+  dimension, not a peer fact (`aircraft_model` beside `aircraft`, both binding
+  `~model_code`): what it holds and the other side lacks are the region's
+  extension rows, so the merge keeps the other side only. Nor is a side
+  partial on the other side's own row keys a fact: it holds a slice of those
+  rows (an unnest of the trees that have a list, partial on `tree_id` beside
+  the trees), so it anchors nothing and the remaining rules type the pair.
 - **Inherited padding is absence, not content.** A shared ancestor may
-  legitimately pad on the way to the owner (`span_padded_addresses` finds
+  legitimately pad on the way to the owner (`NullProvenance.padded_by` finds
   exactly the addresses it padded: span-keyed joins and lookups chained off a
-  key they padded). Downstream of
-  the owner's branch those NULLs are somebody else's rows, so they do not make a
-  key nullable here and do not drive preservation or null-safe pairing.
+  key they padded). Downstream of the owner's branch those NULLs are somebody
+  else's rows, so they do not make a key nullable here and do not drive
+  preservation or null-safe pairing.
 - **No host, no reunion.** A suppressed span is not a licensed key for hosting
-  (`SideFacts.hosts`, `_sole_host` in `join_resolution.py`), and
-  `_unextended_join` grants its `~` mark no row intent, so an extent-free
-  merge neither hosts extension rows nor preserves to reunite them. The same
-  rule types a span of a region nothing demands and a `~` key the merge never
-  emits, unless an authored relation types the pair (seam 77 of the audit):
-  each is a key this merge does not extend.
+  (`SideFacts.hosts`, `join_typing._sole_host`), and `_unextended_join`
+  grants its `~` mark no row intent, so an extent-free merge neither hosts
+  extension rows nor preserves to reunite them. The same rule types a span of
+  a region nothing demands and a `~` key the merge never emits, unless an
+  authored relation types the pair: each is a key this merge does not extend.
 - **No completion either.** Source search reads the same set
-  (`SpanScope.declined`): a fact's own `~` column on a span the group does
-  not extend binds as fully as the read needs (network build and select
-  merge promote it, `_complete_partial_requested` leaves it alone), whether
-  another group owns the span or nothing demands its region (seam 78).
+  (`SpanScope.declined`): a fact's own `~` column on a span the group does not
+  extend binds as fully as the read needs (network build and select merge
+  promote it, `_complete_partial_requested` leaves it alone), whether another
+  group owns the span or nothing demands its region.
 
 A `group ... by` none of whose values exists on a region
-(`group_build.absent_spans`: `group(seats) by id` beside a model no
-flight reaches) is extent-free for that region's spans whatever the election
-says. Where its ROOT parent emits one of its `by` keys NULL by padding
+(`group_build.absent_spans`: `group(seats) by id` beside a model no flight
+reaches) is extent-free for that region's spans whatever the election says.
+Where its ROOT parent emits one of its `by` keys NULL by padding
 (`_pads_keys`), it reads a slice of that parent (`_slice_scope`) planned
 without the `~` the region's witnesses bind (below); where the parent pads
-none, it reads the parent as any reader does. Its padded rows are NULL on every key it groups by, so
-grouping them makes one NULL group of every extension member's values, and a
-reader pairing back on the key null-safely reads it as theirs. That holds for
-a span no group owns too, where every branch otherwise pads its own copy. An
-aggregate is not included: its row on the region (a count of 0) is the
-region's own. An extent-free reader's other
+none, it reads the parent as any reader does. Its padded rows are NULL on
+every key it groups by, so grouping them makes one NULL group of every
+extension member's values, and a reader pairing back on the key null-safely
+reads it as theirs. That holds for a span no group owns too, where every
+branch otherwise pads its own copy. An aggregate is not included: its row on
+the region (a count of 0) is the region's own. An extent-free reader's other
 inherited padding is absence its merge sheds, and a solid slice there loses
-rows (seam 59 of the audit). What leaves the slice is the `~` each such region's
-witnesses bind on its keys (`Region.witness_spans`, and nothing else: seam
-97): the region is read off
+rows. What leaves the slice is the `~` each such region's witnesses bind on
+its keys (`Region.witness_spans`, and nothing else): the region is read off
 the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
 parent may join through another (`aircraft_by_tail` binding it `~`) and pad
-the same rows (seam 60). Where every binding of a key is `~` (the model table
-and the aircraft both `~model_code`), the keyspace builds the region such a
-group reads only because the group is there (seam 61): elsewhere the join's
-own padding already shows the members, and no reader groups it.
+the same rows. Where every binding of a key is `~` (the model table and the
+aircraft both `~model_code`), the keyspace builds the region such a group
+reads only because the group is there: elsewhere the join's own padding
+already shows the members, and no reader groups it.
 
 Declining to extend narrows the branch, and it has to say so: the merge marks
 every declined span it holds a `~` binding for as PARTIAL
 (`MergeNode._declined_partials`), whether another group owns it or nothing
-demands its region (seam 79 of the audit). That is what makes the assembly
-above preserve the owner instead of INNER-joining it against a branch that no
-longer pads itself to the full domain. A rowset boundary does the same for
-the regions it hands over, read off the same declined set as the spans its
-body is planned without. What an extension row of the span's region carries
-is marked with it only where another group holds those rows
-(`SpanScope.carries`, reading `SpanScope.held`; a merge reads it under
-its joined scope). A span the group's own
-grouping's absence declines (`absent_spans`) is `unextended`, as one of a
-region nothing demands is (seam 80 of the audit): no one holds extension
-rows of it for this group. Marking what an undemanded region carries too
-keeps the same rows but types six
-dimension-chain joins FULL where they were INNER (seam 79). The keyspace says which columns ride a span (`Keyspace.carried_on`), and
-nothing about the carried marks reads the election (seams 68 and 70 of the
-audit). Past the merge, nothing reads the routing
-itself: seam 67 of the audit deleted the extent-free reads of the
-WHERE-population test (`join_filter_narrowing._is_filter_population`), the
-rowset-boundary carry test, the coalesced-key proof and the optimizer's
-value-completeness veto, with `deep_extent_free_spans` and
-`QueryDatasource.extent_free_carried`. None moved a row or a plan.
+demands its region. That is what makes the assembly above preserve the owner
+instead of INNER-joining it against a branch that no longer pads itself to the
+full domain. A rowset boundary does the same for the regions it hands over,
+read off the same declined set as the spans its body is planned without. What
+an extension row of the span's region carries is marked with it only where
+another group holds those rows (`SpanScope.carries`, reading `SpanScope.held`;
+a merge reads it under its joined scope). A span the group's own grouping's
+absence declines (`absent_spans`) is `unextended`, as one of a region nothing
+demands is: no one holds extension rows of it for this group. Marking what an
+undemanded region carries too would keep the same rows but type
+dimension-chain joins FULL where they are INNER. The keyspace says which
+columns ride a span (`Keyspace.carried_on`), and nothing about the carried
+marks reads the election. Past the merge, nothing reads the routing itself.
 
 ## Identity
 
-Extent routing is not part of a source's identity (seam 72 of the audit). It
-used to be (`QueryDatasource.extent_free_spans`, for the reason `limit` is):
-a scan routed to pad and its twin routed not to are different relations. They
-still are, but what differs is their joins, and a preserving join is identity
-on its own (`_preserving_`). Two sources the routing split with the same joins
-are one relation: dropping the stamp lets two groupings of one padded join
-share its CTE, and no row moves.
+Extent routing is not part of a source's identity. A scan routed to pad and
+its twin routed not to are different relations, but what differs is their
+joins, and a preserving join is identity on its own (`_preserving_`). Two
+sources the routing split with the same joins are one relation, so two
+groupings of one padded join share its CTE.
 
 ## One source of truth
 
 `final_cover.elect_cover` reads the election rather than re-deriving
 ownership from built outputs. That is load-bearing, not tidiness: a predicted
-election that diverges from the actual one leaves a contributor dangling and the
-statement fails to bind at render time. It reads the owner of a span only: a
-column a region domain carries is ranked as any other output, so it comes off
-the same read of the domain as its span (seam 67 of the audit).
+election that diverges from the actual one leaves a contributor dangling and
+the statement fails to bind at render time. It reads the owner of a span only:
+a column a region domain carries is ranked as any other output, so it comes
+off the same read of the domain as its span.
 
 ## What this leaves behind
 
-The reunion machinery (the padding-provenance matrix) is now a safety net for plans that still split a
-span across owners, not the mechanism that makes the common case correct.
+The reunion machinery (the padding-provenance matrix) is a safety net for
+plans that still split a span across owners, not the mechanism that makes the
+common case correct.
 
-That net had a hole: it paired any two padded keys null-safely, assuming the
-padding shared provenance. Two sides padded for *different* spans (a product
-never sold, a user who never ordered) name different members, and pairing them
-invents a row. `join_resolution._span_padded_addresses` attributes padding to
-the span that caused it; disjoint attributions join FULL on plain equality.
-The spans it looks for
-are the ones the keyspace has a region for, not every `~` address in the model;
-a rowset body pads for its own regions under its own spelling, and its witness
+It pairs two padded keys null-safely only when the padding shares provenance.
+Two sides padded for *different* spans (a product never sold, a user who never
+ordered) name different members, and pairing them would invent a row, so
+`NullProvenance.padded_by` attributes padding to the span that caused it, and
+disjoint attributions join FULL on plain equality. The spans it looks for are
+the ones the keyspace has a region for, not every `~` address in the model; a
+rowset body pads for its own regions under its own spelling, and its witness
 names each by the handle the plan reads (`Keyspace.witnessed`); the host grain
-reads the plan's own spans. The group graph also
-keeps such families together where it can
-(`root_dimension_clusters._keep_extension_families_together`), so rule 3 above has a
-joint owner to elect.
+reads the plan's own spans. The group graph also keeps such families together
+where it can (`root_dimension_clusters._keep_extension_families_together`), so
+rule 3 above has a joint owner to elect.
 
-`PruneInvisibleOuterJoins` is gone. It survived this landing because it still
-changed two statements outside the tpc corpus (gcat's aggregate query, thelook
-`adhoc04`), and in both the dead join was keyed on something that is not a `~`
-span at all: invisible CONTRIBUTORS, a separate defect class. Both are now
-fixed at the planner (`final_merge_sides._fold_covered_contributors`), and
-`tests/optimization/test_no_invisible_contributor_joins.py` asserts the field
-report's plan joins nothing it does not read.
+A join keyed on something that is not a `~` span at all, whose rows no output
+reads (an invisible CONTRIBUTOR), is a separate defect class, fixed at the
+planner (`final_merge_sides._fold_covered_contributors`);
+`tests/optimization/test_no_invisible_contributor_joins.py` asserts a plan
+joins nothing it does not read.

@@ -1,9 +1,8 @@
 """A WHERE gate's group supplies the select's key (`species`) beside a value
 by a property of it (`avg(height) by tree_form`): the FINAL bridges the two
 through a ROOT holding both keys. The bridge supplies only those keys, so it
-is the species lookup, not the trees joined to it and regrouped (seam 112).
-A literal `in` list reads a count's 0 as `=` does (seam 104's kept case), and
-plans the same."""
+is the species lookup, not the trees joined to it and regrouped. A literal
+`in` list reads a count's 0 as `=` does, and plans the same."""
 
 import pytest
 

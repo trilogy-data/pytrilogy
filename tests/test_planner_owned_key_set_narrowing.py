@@ -1,5 +1,5 @@
 """The five shapes `UpgradeOuterFromKeySetEquivalence` last narrowed, typed by
-the planner alone (seam 92 of docs/query_gen_simplification_audit_2026_10.md)."""
+the planner alone."""
 
 import re
 

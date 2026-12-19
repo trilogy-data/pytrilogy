@@ -437,7 +437,7 @@ def test_a_grouped_filter_reads_its_parents_aggregate_per_row():
     with the per-form minimum before it groups by tag: its WHERE reads the
     minimum on each merge row, so a row padded there is rejected, though the
     filter groups. Both per-form aggregates group the trees' own rows, so
-    each merge of them with the trees is planned INNER (seam 33)."""
+    each merge of them with the trees is planned INNER."""
     query, expected = shape5(20)
     executor, pristine = fresh("summary")
     executor.environment = deepcopy(pristine)

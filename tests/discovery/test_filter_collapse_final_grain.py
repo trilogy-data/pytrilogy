@@ -5,7 +5,7 @@ counting, and the filter collapses (`MAX(CASE ...)`) at that grain.
 `MergeIrrelevantGroupBy` once fused the dedup into the count on the pairs'
 declared grain alone, which counted a tree once per repeat; it now asks the
 planner's identity proof (`rows_identity_at`), so the collapse is decided at
-the grain the plan gave it (seam 48)."""
+the grain the plan gave it."""
 
 import pytest
 

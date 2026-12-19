@@ -143,8 +143,7 @@ class CTEGrouping(CTEReads):
         with, re-decided where the optimizer regroups it (`regroup`), and
         carried where it folds a child in (`carry_child_state`). The WHERE and
         elision half reads the final CTE, since pushdown moves conditions
-        after planning (seams 47-49 of
-        `docs/query_gen_simplification_audit_2026_10.md`)."""
+        after planning."""
         if c.address not in self.collapsed or not isinstance(
             c.lineage, BuildFilterItem
         ):

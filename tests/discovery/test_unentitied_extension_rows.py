@@ -1,6 +1,5 @@
-"""Extension rows the keyspace had no region for (seams 60 and 61 of
-`docs/query_gen_simplification_audit_2026_10.md`). Each per-flight value reads
-the flights alone: a tail or model no flight reaches is an extension row, with
+"""Extension rows from a `~` on a unique property and from peer `~`
+bindings, each a region of the keyspace. Each per-flight value reads the flights alone: a tail or model no flight reaches is an extension row, with
 no per-flight value (NULL) and no flights (count 0)."""
 
 import pytest

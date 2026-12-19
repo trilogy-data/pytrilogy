@@ -19,6 +19,39 @@ Two invariants framed the audit:
    that restates what a ROOT scan or an AGGREGATE barrier already gets from
    the generic rule is a deletion candidate.
 
+## Status: closed (2026-12)
+
+The audit is finished. Seams 1 to 246 below are its record, kept so the next
+reader does not re-measure what is already measured; nothing in it is open.
+
+**What it left.**
+- **One owner per decision.** The planner, the optimizer, the SQL renderer,
+  the build and execute models and the parser's semantic tier are cut into
+  modules by the question each answers (seams 122 to 235), and no function on
+  the query path in `trilogy/core`, `trilogy/parsing` or the dialects' query
+  rendering is over 100 lines (seams 202 to 244). 100 lines is the cutoff: a
+  function under it is not a lead.
+- **Layering held by tests** (`tests/core/test_model_layering.py`): no model
+  imports the planner, `trilogy/core` imports only the parser's leaves and runs
+  no executor, and the optimizer reads the dialect layer only through
+  `optimizations/render_probe`.
+
+**Kept on purpose, each measured.**
+- **Seam 1's three clauses** (`fed_gate`, `_lookup_spans`, `_slice_scope`):
+  re-ablated after the structural work (seam 246), each still fails rows or
+  grows plans `main` answers. Each decides when the padded rows, or a
+  parent's own, are the cheaper or the only right source; removing one needs
+  a rule that answers that question in its place.
+- **The optimizer's render probes** (seam 245): a base dialect on purpose, so
+  no planning decision depends on the target engine.
+- **The other upward reads** (seam 241): the plan trace's display renderer,
+  `Address.static_arg_tokens` (the IO contract's spelling) and
+  `Environment`'s parse entry points are entry points or debug tooling.
+
+**Before re-opening any of it**, read the seam that measured it and run the
+gate at the end of this file; `Closed: do not re-chase` lists the sites a
+corpus-only argument gets wrong.
+
 ## What landed
 
 | axis | files | lines | corpus effect |
@@ -10758,3 +10791,86 @@ python -m pytest tests -m "not adventureworks_execution and not clickhouse_serve
 The corpus misses `tests/modeling/tpc_ds_duckdb/aggregates/` and every shape
 only a unit test builds; the register above is the list of sites that
 difference hid.
+
+A corpus-only gate is not enough: it missed two keyless-join-guard raises the
+full suite caught. Neither corpus nor suite draws a union-TVF arm whose key
+has an optional (`?`) binder elsewhere in the model; the fuzzer does, and one
+change shipped a silent cross join through a byte-identical corpus and a
+green suite. A change to what the planner joins also runs
+`python -m local_scripts.oracle_sweep ab --seeds 0:1000 --base <sha>`.
+
+## Closed: do not re-chase
+
+Verified during this audit and the 2026-08 pass before it, kept here so the
+next pass does not re-open them. That pass's tracker
+(`docs/handoff_query_generation_simplification.md`, sections 1 to 5) is in git
+history.
+
+- **The review's three "known gaps" are fixed**, each pinned by a DuckDB row
+  test: ORDER BY CASE/comparison over an unprojected leaf
+  (`_scalar_order_leaves` walks CASE arms and comparisons;
+  `tests/engine/test_duckdb_order_by_case_unprojected_leaf.py`);
+  `narrow_keyless_joins` ignoring the explicit left after a keyed or unnest
+  join; scoped joins on expression keys between rowsets consumed through
+  projection wrappers (`_widen_merge_join_keys` second pass carries the
+  unprojected expression mates;
+  `tests/engine/test_duckdb_scoped_join_expression_keys_through_wrappers.py`).
+  That mate rule must stay restricted to BASIC-over-rowset-handle members:
+  environment `merge` declarations fold into the same key groups, and
+  widening those re-plans hackernews adhoc05 and breaks the canonical
+  collision merge test.
+
+- **2.6 site B** (`source_planning` bridge merge, 57 relocations) is not a
+  construction-time decision: `InlineDatasource` runs before pushdown and
+  refuses a filtered root scan unless sole-consumer and all-INNER, so
+  planner-hosted scan atoms split scans that are inlined today (75 statements
+  changed, 6 new errors in the prototype). The other 30 are union-arm
+  pushes/prunes that belong in the optimizer.
+- **Not deletable, pinned by a named test**:
+  `strategy_builder._hide_final_only_grain_keys` (multiselect align NULL
+  padding, `test_v4_nested_select_parity::test_multiselect_arm_limit_applies`;
+  `HideUnusedConcepts` does not cover it); the `_elide_passthrough_tree` pass
+  (`test_non_benchmark_queries::test_or_membership_with_projected_aggregate`,
+  `::test_membership_in_having_auto_concept_renders_valid_subselect`) AND the
+  per-group `_elide_single_parent_passthrough` call in the build loop, which is
+  not redundant with that pass: consumers copy a group's node as it is built, so
+  a passthrough the tree pass would later collapse is already the shared parent
+  two consumers regroup over
+  (`test_duckdb_fuzzer_regressions::test_union_arm_partition_with_optional_fk_sibling`).
+  Nor do the two collapse into one call: the publish seam needs one level, the
+  tree pass is recursive and separately pinned, and calling the recursive form
+  at the seam renders identical SQL for 2.6x the walk (9282 vs 3558 helper
+  calls on the corpus, same 6 collapses). Also the
+  second existence-attach loop (new errors on ds:query08, adhoc01,
+  adhoc01_imports); `value_set_join_upgrade._upgrade_to_inner` (live under 46
+  tests).
+- **Corpus-silent but pinned elsewhere**, so a coverage- or corpus-only argument
+  for deleting them is void: LOGICAL `resolve_alternatives` and hub helpers,
+  `_fold_rollup_key_dims`, `_bound_column_components`, `group_rules._lineage_layers`,
+  `partition_roots` single-row arms, `_post_aggregation_producers`, the
+  `source_planning` `_plan_*` family, `then where` stage labels, `_seed_cover`,
+  `_fold_covered_contributors`, `_carry_order_by_concepts`, `_bridge_pseudonyms`;
+  PHYSICAL `gen_multiselect`, `gen_union`, `gen_subselect`, `gen_recursive`,
+  `_interpose_limit_node`, the `condition_utility` predicates, `validate_stack`,
+  `select_merge_node`'s `covered_conditions` retry; OPTIMIZED `JoinHoist`,
+  `_push_having_into_group_parent`, `UnionDimPushdown`, `_narrow_directionally`,
+  `OrderInnerJoinsFirst`, `StripRedundantNotNull`,
+  `_optimization_visit_order`, `lower_full_joins` (MySQL only); RENDER
+  `_canonical_render_siblings`, `_aggregate_collapse_safe`,
+  `_render_expression_membership_exists`, `_constant_output_group_by_fallback`,
+  the `base_alias` / `source_address` fallback chains.
+- **Wrong stage, now one owner each.** COUNT to `coalesce(..., 0)`: the
+  source decides it (`QueryDatasource.zero_filled`, seam 12 of the audit)
+  and the CTE, renderer and pushdown read it. Do not move the decision back
+  into the CTE: an optimizer that changes a CTE's grouping re-decides it
+  through `CTE.regroup`, and that is the only place the CTE recomputes it.
+  Outer-join key, multi-source and join-key COALESCE: `CTE.column_reads`
+  decides which parent columns a key reads and `coalesced_key_groups` which
+  ON pairs coalesce (seam 13); the renderer only formats them. These stay
+  CTE-level on purpose: the optimizer changes join types after planning,
+  and an outer join's key class is a fact about the final joins.
+- **`_narrow_directionally` is closed as planner debt (seams 39-41)**: the
+  handoff's "448 planner FULLs in 59 statements" is stale. Over the whole
+  suite it fires twice, both on hand-built CTEs (the tracker's 2.1). An EQUAL
+  key is one identity, not one value set: no rowset boundary proves it
+  complete (seam 41's tied ranks).

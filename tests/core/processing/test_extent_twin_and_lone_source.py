@@ -1,13 +1,11 @@
-"""Two spans the extent election no longer ranks (seams 65 and 66 of
-`docs/query_gen_simplification_audit_2026_10.md`).
+"""Two spans the extent election holds without a rank.
 
 - Twin regions (two live regions kept apart by the same spans) share one
   domain: it is built from the spans' dimension and holds both kinds of row,
   so neither twin is a region without a domain padded elsewhere.
 - A domain's span is padded by the domain alone, even where it also keeps a
-  region without a domain apart (seam 81): that region's rows are the
-  domain's. Where it carries a shown value (seam 75), it has a domain of its
-  own."""
+  region without a domain apart: that region's rows are the domain's.
+  Where it carries a shown value, it has a domain of its own."""
 
 import pytest
 
@@ -110,7 +108,7 @@ def test_an_unflown_aircraft_a_model_attribute_reads_is_its_own_domain(
 
 def test_domains_sharing_a_span_each_hold_it(monkeypatch: pytest.MonkeyPatch):
     """`{tail_num}` and `{model_code, tail_num}` each have a domain, and both
-    hold `tail_num` (seam 86): a group reading either reads its rows, so two
+    hold `tail_num`: a group reading either reads its rows, so two
     groupings beside different domains share one padded join."""
     ownership, graph, attrs, _, scopes = _elect(224, monkeypatch)
     span = "local.tail_num"

@@ -33,7 +33,7 @@ QUERY = "select tree_id, height_m, genus where tree_id is not null;"
 
 # A NULL key on the heights side keeps its join FULL, so the WHERE reads the
 # coalesced tree_id and survives at the final CTE for pushdown to re-offer.
-# Read as a bare lookup, heights is left-joined onto the trees (seam 57), so
+# Read as a bare lookup, heights is left-joined onto the trees, so
 # the height is read through a scalar.
 NULL_KEYED_SCANS = PARTIAL_SCANS.replace("tree_id: ~tree_id", "tree_id: ~?tree_id")
 SCALED_QUERY = "select tree_id, height_m * 2 -> h2, genus where tree_id is not null;"
