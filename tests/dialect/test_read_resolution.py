@@ -24,6 +24,7 @@ from trilogy.dialect.read_resolution import (
     ReadResolver,
     Unresolvable,
     _bare_column,
+    _whole_argument,
 )
 
 MODEL = """
@@ -130,15 +131,7 @@ def test_a_function_writing_one_argument_whole_keeps_its_bare_column():
 
 
 def test_a_template_that_inspects_its_arguments_is_not_bare():
-    (orders,) = ctes("select order_id, amount;")
-    resolver = ReadResolver(probe())
-    function = Mock(spec=BuildFunction)
-    function.arguments = [1]
-    function.operator = FunctionType.GROUP
-    resolver.dialect.FUNCTION_GRAIN_MATCH_MAP = {
-        FunctionType.GROUP: Mock(side_effect=KeyError)
-    }
-    assert resolver._whole_argument(function, orders) is None
+    assert _whole_argument(Mock(side_effect=KeyError), 1, []) is None
 
 
 def test_a_dotted_or_expression_alias_is_not_bare():

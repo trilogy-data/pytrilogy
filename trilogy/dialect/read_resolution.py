@@ -9,6 +9,7 @@ decisions alone."""
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,6 +63,8 @@ from trilogy.core.models.execute.sources import (
     UnnestJoin,
 )
 from trilogy.dialect.base_concepts import (
+    _aggregate_collapses,
+    _aggregate_operator,
     _own_aggregate_definition,
     _reads_unfiltered_partial,
     union_arm_cast_target,
@@ -71,6 +74,7 @@ from trilogy.dialect.base_expressions import (
     MEMBERSHIP_OPERATORS,
     ExpressionRenderer,
     _constant_column,
+    _needs_arithmetic_parentheses,
     _visible_output,
 )
 from trilogy.dialect.base_membership import (
@@ -168,6 +172,19 @@ def _read_counts(
             hit.update(_read_counts(child, counted))
         counted[id(node)] = hit
     return hit
+
+
+def _whole_argument(
+    template: Callable[[list[Any], list[Any]], str], count: int, types: list[Any]
+) -> int | None:
+    """The argument this template writes and nothing else (ALIAS, GROUP, a
+    collapsed aggregate), by position."""
+    marks = [f"\x00{i}\x00" for i in range(count)]
+    try:
+        written = template(marks, types)
+    except Exception:  # a template that inspects its arguments
+        return None
+    return marks.index(written) if written in marks else None
 
 
 def _bare_column(
@@ -639,10 +656,7 @@ class ReadResolver:
         elif isinstance(lineage, (BuildConditional, BuildBetween)):
             self.expr(node, lineage, cte, strict)
         elif isinstance(lineage, BuildAggregateWrapper):
-            own = _own_aggregate_definition(cte, c).lineage
-            assert isinstance(own, BuildAggregateWrapper)
-            for argument in own.function.arguments:
-                self.expr(node, argument, cte)
+            self._aggregate(node, _own_aggregate_definition(cte, c), cte)
         elif isinstance(lineage, BuildFunction):
             if lineage.operator == FunctionType.UNION:
                 self._union_arm(node, lineage, cte)
@@ -658,28 +672,48 @@ class ReadResolver:
         if isinstance(e, BuildConcept) and len(node.children) == before + 1:
             node.bare = node.children[-1].bare
 
+    def _aggregate(
+        self, node: ReadNode, own: BuildConcept, cte: CTE | UnionCTE
+    ) -> None:
+        lineage = own.lineage
+        assert isinstance(lineage, BuildAggregateWrapper)
+        arguments = lineage.function.arguments
+        whole = None
+        if _aggregate_collapses(cte, lineage):
+            operator = _aggregate_operator(cte, own, self.dialect._zero_tested_counts)
+            template = self.dialect.FUNCTION_GRAIN_MATCH_MAP[operator]
+            whole = _whole_argument(template, len(arguments), [])
+        if whole is not None and _needs_arithmetic_parentheses(arguments[whole]):
+            whole = None
+        self._arguments(node, arguments, whole, cte, False)
+
     def _function_lineage(
         self, node: ReadNode, lineage: BuildFunction, cte: CTE | UnionCTE, strict: bool
     ) -> None:
-        whole = self._whole_argument(lineage, cte)
-        for position, argument in enumerate(lineage.arguments):
+        whole = _whole_argument(
+            self.dialect._function_template(lineage, cte),
+            len(lineage.arguments),
+            [arg_to_datatype(x) for x in lineage.arguments],
+        )
+        if whole is not None and _needs_arithmetic_parentheses(
+            lineage.arguments[whole], lineage.operator
+        ):
+            whole = None
+        self._arguments(node, lineage.arguments, whole, cte, strict)
+
+    def _arguments(
+        self,
+        node: ReadNode,
+        arguments: Sequence[Any],
+        whole: int | None,
+        cte: CTE | UnionCTE,
+        strict: bool,
+    ) -> None:
+        for position, argument in enumerate(arguments):
             if position == whole:
                 self._verbatim(node, argument, cte, strict)
             else:
                 self.expr(node, argument, cte, strict)
-
-    def _whole_argument(
-        self, lineage: BuildFunction, cte: CTE | UnionCTE
-    ) -> int | None:
-        """The argument this function's template writes and nothing else
-        (ALIAS, GROUP), by position."""
-        marks = [f"\x00{i}\x00" for i in range(len(lineage.arguments))]
-        types = [arg_to_datatype(x) for x in lineage.arguments]
-        try:
-            written = self.dialect._function_template(lineage, cte)(marks, types)
-        except Exception:  # a template that inspects its arguments
-            return None
-        return marks.index(written) if written in marks else None
 
     def _union_arm(
         self, node: ReadNode, lineage: BuildFunction, cte: CTE | UnionCTE
