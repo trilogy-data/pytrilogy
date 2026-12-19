@@ -6,6 +6,7 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.core.enums import FunctionType
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildParenthetical
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
@@ -13,9 +14,11 @@ from trilogy.core.models.build.functions import (
     BuildFunction,
     BuildNumberingWindowItem,
 )
+from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.models.execute.sources import SemiJoinFilter
+from trilogy.dialect import read_resolution
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_membership import common_existence_source
 from trilogy.dialect.read_decisions import ExistenceSource, union_arm
@@ -266,3 +269,44 @@ def test_a_union_with_no_local_arm_and_a_missing_existence_source():
     (orders,) = ctes("select order_id, amount;")
     assert union_arm(Mock(spec=BuildFunction, arguments=[]), orders) is None
     assert ExistenceSource(target=None).from_clause is None
+
+
+def test_a_union_arm_is_bare_unless_it_is_cast():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    resolver = ReadResolver(probe())
+    lineage = Mock(spec=BuildFunction, arguments=[amount])
+    plain = ReadNode(concept=amount)
+    resolver._union_arm(plain, lineage, orders)
+    assert plain.bare is not None
+    cast = ReadNode(concept=Mock(spec=BuildConcept, datatype=DataType.INTEGER))
+    resolver._union_arm(cast, lineage, orders)
+    assert cast.bare is None and cast.used_map() == plain.used_map()
+    absent = ReadNode(concept=amount)
+    resolver._union_arm(absent, Mock(spec=BuildFunction, arguments=[]), orders)
+    assert absent.used_map() == {}
+
+
+def test_a_parenthesized_argument_is_not_bare(monkeypatch: pytest.MonkeyPatch):
+    (orders,) = ctes("select order_id, amount, amount + 1 as plus;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    plus = next(c for c in orders.output_columns if c.address == "local.plus")
+    resolver = ReadResolver(probe())
+    monkeypatch.setattr(
+        resolver.dialect, "_function_template", lambda e, cte: lambda x, types: x[0]
+    )
+    monkeypatch.setattr(read_resolution, "_aggregate_collapses", lambda cte, e: True)
+    monkeypatch.setattr(
+        read_resolution, "_aggregate_operator", lambda cte, c, z: FunctionType.SUM
+    )
+    for argument, bare in ((amount, True), (plus, False)):
+        function = Mock(
+            spec=BuildFunction, arguments=[argument], operator=FunctionType.MULTIPLY
+        )
+        node = ReadNode()
+        resolver._function_lineage(node, function, orders, False)
+        assert (node.bare is not None) is bare
+        wrapper = Mock(spec=BuildAggregateWrapper, function=function)
+        node = ReadNode()
+        resolver._aggregate(node, Mock(spec=BuildConcept, lineage=wrapper), orders)
+        assert (node.bare is not None) is bare
