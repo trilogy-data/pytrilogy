@@ -13,7 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from trilogy.constants import logger
-from trilogy.core.enums import Derivation, JoinType
+from trilogy.core.enums import Derivation, Granularity, JoinType
 from trilogy.core.graph_models import datasource_to_node
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_implication import condition_implies
@@ -30,6 +30,7 @@ from trilogy.core.processing.node_generators.select_node import (
     validate_query_is_resolvable,
 )
 from trilogy.core.processing.nodes import MergeNode, SelectNode, StrategyNode
+from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.network_build import build_source_network
 from trilogy.core.processing.v4_helper.network_model import SearchResult, SourceNetwork
 from trilogy.core.processing.v4_helper.projection import widen_projection
@@ -494,7 +495,8 @@ def _plan_joined_filter_rollup(
 def _plan_relation_rollup(request: SourceRequest) -> StrategyNode | None:
     """The summary's rows joined to the DISTINCT pairs of each list's keys and
     the targets it relates them to, then summed to the requested grain
-    (`Cover.distinct_pairs_resum_exact`). LEFT, as the tree plan joins an
+    (`Cover.distinct_pairs_resum_exact`), under a WHERE on the summary's key
+    (`Cover.filtered_relation_resum_exact`). LEFT, as the tree plan joins an
     unnest: a key whose list is empty or NULL keeps its rows under a NULL
     target, and the scan seeds the walk. Otherwise the walk types each join,
     a merged key's pairs and the lookup on the summary's grain alike: a
@@ -509,6 +511,11 @@ def _plan_relation_rollup(request: SourceRequest) -> StrategyNode | None:
     related = {a: concepts[a] for a in relations}
     scan_outputs = unique(
         [c for c in outputs if c.address not in related]
+        + [
+            c
+            for c in condition_row_args(request.conditions)
+            if c.granularity != Granularity.SINGLE_ROW
+        ]
         + [concepts[a] for a in sorted(ds.grain.components)],
         "address",
     )
@@ -537,11 +544,13 @@ def _plan_relation_rollup(request: SourceRequest) -> StrategyNode | None:
         if pairs is None:
             return None
         spokes.append((pairs, keys))
+    # a WHERE on the key keeps whole summary rows, each with all its pairs
     joined = _star_merge(
         scan,
         spokes,
         environment,
         request.depth,
+        conditions=_conditional(request),
         force_join_type=(
             JoinType.LEFT_OUTER
             if all(c.derivation == Derivation.UNNEST for c in related.values())

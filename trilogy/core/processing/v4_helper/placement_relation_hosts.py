@@ -637,6 +637,17 @@ def _never_padded_side(gid: str, scope: _PlacementScope) -> bool:
     return bool(keys) and keys <= scope.kept_side_keys
 
 
+def _filters_its_own_scan(gid: str, scope: _PlacementScope) -> bool:
+    """A group holding a root read under the WHERE on its own scan
+    (`ConceptAttrs.scan_filtered`): hosted anywhere else, the atom never
+    gates the summary rows the root re-sums."""
+    return any(
+        (attrs := scope.attrs_by_address.get(member)) is not None
+        and attrs.scan_filtered
+        for member in scope.group_members.get(gid, ())
+    )
+
+
 def _aggregate_over_rows(gid: str, scope: _PlacementScope, producers: set[str]) -> bool:
     """An aggregate whose rows no aggregate below it gates: one computing the
     atom's own inputs (84357's `min(t.w0) by t.tree_id`) or another WHERE
@@ -792,6 +803,7 @@ def _active_relation_hosts(
         gid
         for gid in candidates
         if not (own_columns and _never_padded_side(gid, scope))
+        and not _filters_its_own_scan(gid, scope)
         and (
             _group_in_active_relation(gid, scope, reads_pin, producers)
             or scope.rowset_boundary_deferred(gid)

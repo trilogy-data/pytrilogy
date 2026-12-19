@@ -231,11 +231,9 @@ def _relation_rollup_source(
     request: SourceRequest,
 ) -> tuple[BuildDatasource, dict[str, frozenset[str]]] | None:
     """The summary whose key relates to a target through a list, rolling up
-    every requested aggregate (`Cover.keyed_relation_count`). None under a
-    WHERE (`relation_rollup_concepts`' callers never mark one), and when a
-    datasource binds a related target itself: the search reads that one."""
-    if request.conditions is not None:
-        return None
+    every requested aggregate (`Cover.keyed_relation_count`) under a WHERE on
+    its key. None when a datasource binds a related target itself: the
+    search reads that one."""
     outputs = request.outputs
     aggregates = [c for c in outputs if c.is_aggregate]
     if not aggregates or not all(_is_rollable_aggregate(c) for c in aggregates):
@@ -257,7 +255,7 @@ def _relation_rollup_source(
         if isinstance(ds, BuildDatasource)
     ]
     for ds in scans:
-        if not holds_every_kept_row(ds, None):
+        if not holds_every_kept_row(ds, request.conditions):
             continue
         relations = relation_targets(ds, target_grain, environment)
         if not relations:
@@ -265,7 +263,12 @@ def _relation_rollup_source(
         rolled = {
             c.address
             for c in relation_rollup_concepts(
-                ds, aggregates, environment, datasources, target_grain
+                ds,
+                aggregates,
+                environment,
+                datasources,
+                target_grain,
+                request.conditions,
             )
         }
         if all(c.address in rolled for c in aggregates):

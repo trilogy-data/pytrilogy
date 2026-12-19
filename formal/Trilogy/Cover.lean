@@ -13,7 +13,8 @@ below is a function of the summary key `k`, so each reduces to
 1. **Value, not spelling** (`target_tuple_count`, `duplicate_target_slice`).
    A target group is any function of the key: a rename (`species as s`), a
    scalar of a stored column (`plant_year::int`, `plant_date.year` against a
-   stored `year(plant_date)`), a tuple, a column listed twice.
+   stored `year(plant_date)`), a tuple, a column listed twice, a value of two
+   tables keyed on the key (`joined_lookups_target`).
 2. **A key predicate inside the aggregate** (`filtered_count_exact`,
    `case_count_exact`). `count(x ? c)` with `c` a function of the key is the
    re-sum of the groups `c` keeps, written `sum(case when c then n end)` when
@@ -34,7 +35,9 @@ below is a function of the summary key `k`, so each reduces to
    predicate. Joining the summary to relation PAIRS and re-summing counts a
    group once per pair, so the joined pairs must be distinct per `(k, t)`
    (`collapsed_fanout_double_counts`, `distinct_pairs_resum_exact`,
-   `repeated_element_counts_once`).
+   `repeated_element_counts_once`). A WHERE on the key filters the summary's
+   rows before the join (`filtered_relation_resum_exact`), never the list's
+   (`relation_filtered_on_list_side_misreads`).
 7. **A scalar over an aggregate's own grain** (`case_on_aggregate_rows`).
    `sum(case when bucket = 'Native' then count(x) by bucket end)` reads
    `bucket` on the aggregate's rows; reading it from the finer table it is a
@@ -94,6 +97,18 @@ theorem target_by_value (g : α → κ) (h₁ h₂ : κ → τ) (heq : ∀ k, h�
     (t : τ) (rows : List α) :
     slice (fun r => h₁ (g r)) t rows = slice (fun r => h₂ (g r)) t rows := by
   simp [slice, heq]
+
+/-- **Two lookups keyed on the summary key make a target.** A value computed
+from columns of two tables keyed on the summary's key (`len(native_ecoregions)
++ len(native_biomes)`, one list per species table) is a function of the key,
+so the summary joined to both lookups groups as the rows do. -/
+theorem joined_lookups_target {μ₁ μ₂ : Type} (g : α → κ) (ks : List κ)
+    (hnd : ks.Nodup) (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks)
+    (v : α → Option Int) (m₁ : κ → μ₁) (m₂ : κ → μ₂) (f : μ₁ → μ₂ → τ) (t : τ)
+    (hne : slice (fun r => f (m₁ (g r)) (m₂ (g r))) t rows ≠ []) :
+    sqlSum (stored g ks rows (countAgg v) (fun k => decide (f (m₁ k) (m₂ k) = t))) =
+      countAgg v (slice (fun r => f (m₁ (g r)) (m₂ (g r))) t rows) :=
+  Rollup.reaggregate_partial_count g ks hnd rows hcov v (fun k => f (m₁ k) (m₂ k)) t hne
 
 /-! ## 2. A key predicate inside the aggregate -/
 
@@ -540,6 +555,30 @@ theorem relation_resum_count_exact (g : α → κ) (ks : List κ) (hnd : ks.Nodu
   simp only [Bool.true_and, keep, hall] at h
   rw [distinct_pairs_resum_exact, ← h, coalesce0_sqlSum, stored]
   simp [List.map_map, Function.comp_def, countAgg]
+
+/-- **A WHERE on the key keeps whole summary rows before the pairs join.**
+Filtering the summary's groups by a key predicate `q` (`city = 'A'`, a
+property of the species) and then re-summing over the DISTINCT pairs counts
+the rows `q` keeps whose key's list names `t`. -/
+theorem filtered_relation_resum_exact (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
+    (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int)
+    (q : κ → Bool) (rel : κ → List τ) (t : τ) :
+    pairResum (fun k => sqlCount ((slice g k rows).map v))
+        (distinctPairs ((groups g ks rows).filter q) rel) t =
+      sqlCount (((keep g q rows).filter (fun r => decide (t ∈ rel (g r)))).map v) := by
+  have h := keyed_relation_count g ks hnd rows hcov v q
+    (fun k t => decide (t ∈ rel k)) t
+  rw [distinct_pairs_resum_exact, ← h, coalesce0_sqlSum, stored, List.filter_filter]
+  simp [List.map_map, Function.comp_def, countAgg, Bool.and_comm]
+
+/-- Filtering the list's side instead reads every summary row of a kept key:
+a species in city 0 keeps its city-1 row too. One tree in city 0 counts 3. -/
+theorem relation_filtered_on_list_side_misreads :
+    let summary : List ((Nat × Nat) × Int) := [((0, 7), 1), ((1, 7), 2)]
+    let kept := (summary.filter (fun p => p.1.1 = 0)).map (fun p => p.1.2)
+    ((summary.filter (fun p => p.1.2 ∈ kept)).map (·.2)).sum = 3 ∧
+      ((summary.filter (fun p => p.1.1 = 0)).map (·.2)).sum = 1 := by
+  decide
 
 omit [DecidableEq κ] in
 /-- A list holding each value once is its own dedup. -/

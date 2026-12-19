@@ -85,14 +85,17 @@ def _relation_side_partitions(
     ]
     # A root the others determine sits on their entity row, so on their side,
     # key or not (`trees` binds `species` beside `tree_id`).
-    links += _property_key_pairs(main_items, properties_only=False)
+    filter_pairs = _filter_column_pairs(main_items)
+    pinned = {column for _, column in filter_pairs}
+    entity_links = _property_key_pairs(main_items, properties_only=False)
     by_key: dict[str, list[str]] = defaultdict(list)
     for node, data in main_items:
         if data.purpose == Purpose.PROPERTY:
             for key_addr in data.keys:
                 by_key[key_addr].append(node)
     for key_mates in by_key.values():
-        links += [(key_mates[0], other) for other in key_mates[1:]]
+        entity_links += [(key_mates[0], other) for other in key_mates[1:]]
+    links += filter_pairs + [(u, v) for u, v in entity_links if not {u, v} & pinned]
     adjacency: dict[str, set[str]] = defaultdict(set)
     for u, v in links:
         adjacency[u].add(v)
@@ -116,6 +119,16 @@ def _relation_side_partitions(
     if not _relation_splits(partitions, relation_pairs, roots, lineage):
         return [main_items]
     return partitions
+
+
+def _filter_column_pairs(main_items: list[NodeItem]) -> list[tuple[str, str]]:
+    """A WHERE column sits on the side of the root whose scan reads the WHERE
+    (`ConceptAttrs.scan_filtered`), not on its entity's: `city`, `species` or
+    `bucket` beside a summary count rolled through a relation filters the
+    summary's rows, not the list's (`Cover.filtered_relation_resum_exact`)."""
+    filtered = [node for node, data in main_items if data.scan_filtered]
+    columns = [node for node, data in main_items if data.where_row_arg]
+    return [(f, c) for f in filtered for c in columns]
 
 
 def _side_roots(node: str, roots: set[str], lineage: nx.DiGraph) -> set[str]:

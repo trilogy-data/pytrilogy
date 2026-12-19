@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from trilogy.core.enums import Derivation
 from trilogy.core.graph_models import is_concept_node, node_address
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import is_grain_pinned
 from trilogy.core.processing.join_key_groups import without_transits
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.select_helpers.datasource_nodes import (
@@ -140,7 +141,65 @@ def _bridge_concepts(
             existing.address == alias for existing in bridge_concepts
         ):
             bridge_concepts.append(concept)
+    _carry_joined_scalars(request, bridge_concepts, network, solution)
     return bridge_concepts
+
+
+def _carry_joined_scalars(
+    request: SourceRequest,
+    bridge_concepts: list[BuildConcept],
+    network: SourceNetwork,
+    solution: SourceSolution,
+) -> None:
+    """A requested scalar of columns no one chosen scan binds together
+    (`len(native_ecoregions) + len(native_biomes)` off two species tables) is
+    no scan's column: the merge computes it on the joined rows."""
+    carried = {concept.address for concept in bridge_concepts}
+    for concept in _requested_concepts(request):
+        if concept.address in carried:
+            continue
+        leaves = _scalar_leaves(concept, carried, request.environment)
+        if not leaves:
+            continue
+        if any(
+            _classes(leaves, network)
+            <= _classes(network.candidates[node].bindings, network)
+            for node in solution.sources
+        ):
+            continue
+        bridge_concepts.append(concept)
+        carried.add(concept.address)
+
+
+def _classes(addresses: Iterable[str], network: SourceNetwork) -> set[str]:
+    return {network.equivalence.get(a, a) for a in addresses}
+
+
+def _scalar_leaves(
+    concept: BuildConcept, carried: set[str], environment: BuildEnvironment
+) -> set[str] | None:
+    """The carried columns a scalar reads, or None when it is no scalar of
+    them."""
+    if concept.address in carried:
+        return {concept.address}
+    # a pinned value is evaluated on the select's rows, not the joined ones
+    if (
+        concept.derivation != Derivation.BASIC
+        or concept.lineage is None
+        or is_grain_pinned(concept)
+    ):
+        return None
+    leaves: set[str] = set()
+    for argument in concept.lineage.concept_arguments:
+        found = _scalar_leaves(
+            environment.concepts.get(argument.address) or argument,
+            carried,
+            environment,
+        )
+        if found is None:
+            return None
+        leaves |= found
+    return leaves
 
 
 def _bridge_answers(
