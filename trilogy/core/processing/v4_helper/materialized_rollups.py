@@ -307,11 +307,11 @@ def _related_unnest_roots(
     aggregate rolls through that relation: read beside the rolled aggregates
     (`relation_rollup_concepts`), not expanded over their rows."""
     aggregates = {c.address for c in mandatory_list if c.is_aggregate}
-    if where is not None or not aggregates or not aggregates <= rolled_roots:
+    if not aggregates or not aggregates <= rolled_roots:
         return set()
     for ds in datasources:
         rolled = relation_rollup_concepts(
-            ds, mandatory_list, environment, datasources, target_grain
+            ds, mandatory_list, environment, datasources, target_grain, where
         )
         if aggregates <= {c.address for c in rolled}:
             return {
@@ -411,11 +411,9 @@ def _rollup_sources(
             conditions=where,
             joined=True,
         )
-        # under a WHERE the group graph filters the list's parent rows, not a
-        # rolled root, so a relation rollup would drop it
-        if isinstance(source, BuildDatasource) and where is None:
+        if isinstance(source, BuildDatasource):
             rolled = rolled + relation_rollup_concepts(
-                source, requested, environment, datasources, target_grain
+                source, requested, environment, datasources, target_grain, where
             )
         if any(r.address == concept.address for r in rolled):
             out.extend(

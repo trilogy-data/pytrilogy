@@ -212,16 +212,6 @@ OPEN: dict[tuple[str, str], tuple[str, tuple[str, ...] | None]] = {
         "rule 7: a species property inside the CASE is not read beside the summary",
         None,
     ),
-    **{
-        ("relation", shape): (
-            (
-                "rule 6 under a WHERE: the group graph filters the list's parent "
-                "rows, not the rolled root"
-            ),
-            ("city", "species", "property", "year"),
-        )
-        for shape in RELATION
-    },
 }
 
 
@@ -313,6 +303,58 @@ def test_target_shared_by_two_keys(select: str, where: str):
     sql, with_summary = _run(SHARED_NAMES + SUMMARY, query)
     assert with_summary == without, sql
     assert len({row[0] for row in without}) == len(without)
+
+
+# `Cover.joined_lookups_target`: a function of two tables keyed on the
+# summary's key is a function of the key, read off both lookups.
+TWO_TABLES = BASE + """
+property species.native_biomes list<string>;
+datasource species_biomes (species, native_biomes) grain (species)
+query '''select 'Acer rubrum' as species, ['forest'] as native_biomes
+union all select 'Acer saccharum', ['forest']
+union all select 'Opuntia ficus', ['desert']
+union all select 'Tilia cordata', ['forest', 'steppe']''';
+property species.range_size <- len(native_ecoregions) + len(native_biomes);
+property species.range_class <- case when len(native_ecoregions) > 1 then 'wide'
+  when len(native_biomes) > 1 then 'mixed' else 'narrow' end;
+"""
+DERIVED_BESIDE_FILTERED = (
+    "rule 1: a derived property of the key beside `agg(x ? c)` under a WHERE on "
+    "a stored column reads the trees, one lookup or two"
+)
+JOINED_LOOKUPS = {
+    "sum": "range_size, count(tree_id) as n",
+    "case": "range_class, count(tree_id) as n",
+    "nested": "range_size * 2 as r, count(tree_id) as n",
+    "filtered": "range_size, count(tree_id ? bucket = 'Native') as n",
+    "inline": "len(native_ecoregions) + len(native_biomes) as r, count(tree_id) as n",
+}
+
+
+@pytest.mark.parametrize(
+    "select,where",
+    [
+        pytest.param(
+            select,
+            where,
+            id=f"{shape}-{key}",
+            marks=(
+                [pytest.mark.xfail(strict=True, reason=DERIVED_BESIDE_FILTERED)]
+                if (shape, key) == ("filtered", "year")
+                else []
+            ),
+        )
+        for (shape, select), (key, where) in itertools.product(
+            JOINED_LOOKUPS.items(), FILTERS.items()
+        )
+    ],
+)
+def test_target_from_two_lookups(select: str, where: str):
+    query = _query(select, where)
+    _, without = _run(TWO_TABLES, query)
+    sql, with_summary = _run(TWO_TABLES + SUMMARY, query)
+    assert with_summary == without, sql
+    assert '"summary_' in sql and '"trees"' not in sql, sql
 
 
 @pytest.mark.parametrize("select,where", _cases("existence", EXISTENCE))

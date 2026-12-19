@@ -113,19 +113,42 @@ summary is never offered as proof that a key value exists in the filtered
 rows (`Cover.exists_by_value`). This is source selection: `source_planning.py`
 and `test_cheapest_source_laws.py`.
 
-### 4. Rule 6, relations keyed on the grain (DONE in 0.3.457 with no WHERE)
+### 4. Rule 6, relations keyed on the grain (DONE in 0.3.457; under a WHERE on the key after 0.3.598)
 
 Done: `_plan_relation_rollup` joins the summary to the DISTINCT pairs and
 re-sums (`Cover.distinct_pairs_resum_exact`). The tree plan's own multiplicity
 was the gotcha above, and it was a bug: a group by `ecoregion_id` now dedups
 `(tree_id, ecoregion_id)` as `by biome` did (`Cover.repeated_element_counts_once`).
-Left: the same shapes under a WHERE (see area 1c in
-`handoff_formalization_next.md`). The original notes:
+Under a WHERE on the summary's key (`city`, `species`, a species property, a
+stored `plant_year`), the summary's rows are filtered before the pairs join
+(`Cover.filtered_relation_resum_exact`; filtering the list's side instead
+reads every summary row of a kept key, `relation_filtered_on_list_side_misreads`).
+Three gates said `where is None`; they now ask `_conditions_supported`. The
+group graph kept the WHERE column with the list's entity, which dragged the
+list's parent into the summary root's bucket: a WHERE column now sits with a
+scan-filtered root (`group_rule_roots._filter_column_pairs`), and a group
+holding one hosts the atom (`placement_relation_hosts._filters_its_own_scan`).
+A WHERE on the related value itself (`ecoregion_id = 1`) still reads the trees.
+Found on the way, open: the merged-key TREE plan inner-joins the list's table
+onto the tree rows under a WHERE, so a species with no list loses its NULL
+element group, which the element spelling and the unfiltered plan keep
+(`test_relation_rollup_laws.UNLISTED_DROPPED`, seed 5). The original notes:
 
 Join the summary to DISTINCT `(species, value)` pairs and re-sum, matching
 the tree plan's multiplicity per element (see the gotcha above). Keep
 `fans_out_rollup` and `_group_fanning_parents` intact: they are what holds the
 answers right today.
+
+### 4b. A value of two species tables (DONE after 0.3.598)
+
+`len(native_ecoregions) + len(native_biomes)`, one list per species table, is
+a function of the key (`Cover.joined_lookups_target`). The summary roots plan
+re-sums in source planning, so the root bridge must deliver the value; no
+scan binds both inputs, so the bridge was refused. It now computes a requested
+scalar whose inputs no one chosen scan binds together on the joined rows
+(`source_bridge._carry_joined_scalars`; never a grain-pinned value). Left:
+`DERIVED_BESIDE_FILTERED`, a derived key property beside `agg(x ? c)` under a
+WHERE on `plant_year` reads the trees, one lookup or two.
 
 ### 5. Small ones
 

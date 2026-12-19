@@ -7,7 +7,8 @@ an empty or NULL list keeps its rows under a NULL value, as the tree rows do.
 
 Random trees and lists (repeats, empty, NULL, unlisted species) are read with
 and without a `(city, species)` summary storing the count, sum and max; both
-must answer alike, and the summary must be read wherever no WHERE applies."""
+must answer alike, and the summary must be read wherever no WHERE applies or
+the WHERE is on the summary's key (`Cover.filtered_relation_resum_exact`)."""
 
 import pytest
 
@@ -94,9 +95,21 @@ FILTERS = {
 }
 
 
-# served with no WHERE once planned: a key beside a merged related value reads
-# the trees (right, a miss)
+# a key beside a merged related value reads the trees (right, a miss)
 OPEN = {(f"merged-{name}", "beside_key") for name in EQUAL_MERGES}
+
+# The merged tree plan inner-joins the list's table onto the tree rows under a
+# WHERE, dropping a species with no list (seed 5's `ash`) where the element
+# spelling, the same declaration, keeps its rows under a NULL element
+# (`Unnest.lean`). The summary answers as the element spelling does.
+UNLISTED_DROPPED = {
+    (5, f"merged-{name}", shape, where)
+    for name in EQUAL_MERGES
+    for shape, where in [
+        *((s, w) for s in ("count", "sum", "max", "two") for w in ("city", "species")),
+        ("beside_city", "species"),
+    ]
+}
 
 
 def _executor(model: str, data: Data, spelling: str):
@@ -127,8 +140,15 @@ def test_relation_reads_the_summary(seed, spelling, shape, where):
     )
     _, expected = _rows(_executor(model, data, sizing), query)
     sql, got = _rows(_executor(model + SUMMARY, data, sizing), query)
-    assert got == expected, (query, sql)
-    served = where == "none" and (spelling, shape) not in OPEN
+    if (seed, spelling, shape, where) in UNLISTED_DROPPED:
+        element = query.replace(value, "tree_eco_region")
+        _, listed = _rows(_executor(BASE, data, "plain"), element)
+        assert got == listed != expected, (query, sql)
+    else:
+        assert got == expected, (query, sql)
+    # `Cover.filtered_relation_resum_exact`: a WHERE on the summary's key
+    # filters its rows; one on the related value does not
+    served = where != "value" and (spelling, shape) not in OPEN
     assert ('"summary"' in sql and '"trees"' not in sql) == served, sql
 
 
