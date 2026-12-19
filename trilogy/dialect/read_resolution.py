@@ -9,6 +9,7 @@ decisions alone."""
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +49,7 @@ from trilogy.core.models.core import (
     ListWrapper,
     MapWrapper,
     TupleWrapper,
+    arg_to_datatype,
 )
 from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, UnionCTE
@@ -61,14 +63,18 @@ from trilogy.core.models.execute.sources import (
     UnnestJoin,
 )
 from trilogy.dialect.base_concepts import (
+    _aggregate_collapses,
+    _aggregate_operator,
     _own_aggregate_definition,
     _reads_unfiltered_partial,
+    union_arm_cast_target,
 )
 from trilogy.dialect.base_ctes import _having_aliases
 from trilogy.dialect.base_expressions import (
     MEMBERSHIP_OPERATORS,
     ExpressionRenderer,
     _constant_column,
+    _needs_arithmetic_parentheses,
     _visible_output,
 )
 from trilogy.dialect.base_membership import (
@@ -116,6 +122,9 @@ class ReadNode:
     strict: bool = False
     # expressions rendered into this node itself: its share of the SQL
     terms: int = 0
+    # (source alias, column) when the render is that one bare column and
+    # nothing else
+    bare: tuple[str, str] | None = None
 
     def read(self, source: str, address: str) -> None:
         self.reads.append((source, address))
@@ -163,6 +172,36 @@ def _read_counts(
             hit.update(_read_counts(child, counted))
         counted[id(node)] = hit
     return hit
+
+
+def _whole_argument(
+    template: Callable[[list[Any], list[Any]], str], count: int, types: list[Any]
+) -> int | None:
+    """The argument this template writes and nothing else (ALIAS, GROUP, a
+    collapsed aggregate), by position."""
+    marks = [f"\x00{i}\x00" for i in range(count)]
+    try:
+        written = template(marks, types)
+    except Exception:  # a template that inspects its arguments
+        return None
+    return marks.index(written) if written in marks else None
+
+
+def _bare_column(
+    cte: CTE | UnionCTE, pairs: list[tuple[str, Any]]
+) -> tuple[str, str] | None:
+    """The one `alias.column` these source reads render as, if they do."""
+    renders: set[tuple[str, str]] = set()
+    for source, alias in pairs:
+        if (
+            not isinstance(alias, str)
+            or "." in alias
+            or alias.startswith(INVALID_ALIAS_PREFIX)
+        ):
+            return None
+        key = cte.source_key_for(source) if isinstance(cte, CTE) else source
+        renders.add((key, alias))
+    return next(iter(renders)) if len(renders) == 1 else None
 
 
 def canonical_render_siblings(
@@ -456,18 +495,26 @@ class ReadResolver:
         """What rendering `c` in `cte` reads. Raises `Unresolvable` where a
         strict render would refuse."""
         if self._overrides:
-            return self._candidates(c, cte, strict)
+            return self._collapsed(c, cte, strict)
         key = (id(c), id(cte), strict)
         hit = self._concepts.get(key)
         if hit is None:
             try:
-                hit = (c, cte, self._candidates(c, cte, strict))
+                hit = (c, cte, self._collapsed(c, cte, strict))
             except Unresolvable as unresolvable:
                 hit = (c, cte, unresolvable)
             self._concepts[key] = hit
         if isinstance(hit[2], Unresolvable):
             raise hit[2]
         return hit[2]
+
+    def _collapsed(
+        self, c: BuildConcept, cte: CTE | UnionCTE, strict: bool
+    ) -> ReadNode:
+        node = self._candidates(c, cte, strict)
+        if isinstance(cte, CTE) and cte.filter_collapses_to_grain(c):
+            node.bare = None
+        return node
 
     def _candidates(
         self, c: BuildConcept, cte: CTE | UnionCTE, strict: bool
@@ -526,6 +573,12 @@ class ReadResolver:
             strict and not isinstance(cte, UnionCTE)
         ):
             raise Unresolvable(f"Missing source reference to {c.address}")
+        if form is ConceptForm.PLANNED_ROLLUP or (
+            form is not ConceptForm.UNGROUPED_ROLLUP
+            and isinstance(cte, CTE)
+            and cte.zero_fills_count(c)
+        ):
+            node.bare = None
         return node
 
     def _planned_rollup(
@@ -545,11 +598,15 @@ class ReadResolver:
         if read is None:
             return False
         if read.inlined is not None:
+            pairs = [(read.inlined.name, read.inlined.consumer_column(c))]
             node.read(read.inlined.name, c.address)
-            self._alias(node, cte, read.inlined.consumer_column(c), strict)
-        for member, source in read.reads:
-            node.read(source, member.address)
-            self._alias(node, cte, cte.get_alias(member, source), strict)
+        else:
+            pairs = [(s, cte.get_alias(member, s)) for member, s in read.reads]
+            for member, source in read.reads:
+                node.read(source, member.address)
+        for _, alias in pairs:
+            self._alias(node, cte, alias, strict)
+        node.bare = _bare_column(cte, pairs)
         return True
 
     def _alias(
@@ -576,11 +633,15 @@ class ReadResolver:
             node.children.extend(self.concept(x, cte, strict) for x in lineage.over)
             self._window(node, lineage, cte, strict, None)
         elif isinstance(lineage, BuildFilterItem):
-            if not filter_case_elided(cte, lineage):
+            if filter_case_elided(cte, lineage):
+                self._verbatim(node, lineage.content, cte, strict)
+            else:
                 self.expr(node, lineage.where.conditional, cte)
-            self.expr(node, lineage.content, cte, strict)
+                self.expr(node, lineage.content, cte, strict)
         elif isinstance(lineage, BuildRowsetItem):
-            node.children.append(self.concept(lineage.content, cte, strict))
+            child = self.concept(lineage.content, cte, strict)
+            node.children.append(child)
+            node.bare = child.bare
         elif isinstance(lineage, BuildSubselectItem):
             self._subselect(node, lineage, cte, strict)
         elif isinstance(lineage, BuildMultiSelectLineage):
@@ -595,21 +656,75 @@ class ReadResolver:
         elif isinstance(lineage, (BuildConditional, BuildBetween)):
             self.expr(node, lineage, cte, strict)
         elif isinstance(lineage, BuildAggregateWrapper):
-            own = _own_aggregate_definition(cte, c).lineage
-            assert isinstance(own, BuildAggregateWrapper)
-            for argument in own.function.arguments:
-                self.expr(node, argument, cte)
+            self._aggregate(node, _own_aggregate_definition(cte, c), cte)
         elif isinstance(lineage, BuildFunction):
             if lineage.operator == FunctionType.UNION:
                 self._union_arm(node, lineage, cte)
             elif not self.dialect._constant_binds_as_parameter(c):
-                self._function(node, lineage, cte, strict, None)
+                self._function_lineage(node, lineage, cte, strict)
+
+    def _verbatim(
+        self, node: ReadNode, e: Any, cte: CTE | UnionCTE, strict: bool = False
+    ) -> None:
+        """`e` rendered as the whole of `node`: a bare column stays one."""
+        before = len(node.children)
+        self.expr(node, e, cte, strict)
+        if isinstance(e, BuildConcept) and len(node.children) == before + 1:
+            node.bare = node.children[-1].bare
+
+    def _aggregate(
+        self, node: ReadNode, own: BuildConcept, cte: CTE | UnionCTE
+    ) -> None:
+        lineage = own.lineage
+        assert isinstance(lineage, BuildAggregateWrapper)
+        arguments = lineage.function.arguments
+        whole = None
+        if _aggregate_collapses(cte, lineage):
+            operator = _aggregate_operator(cte, own, self.dialect._zero_tested_counts)
+            template = self.dialect.FUNCTION_GRAIN_MATCH_MAP[operator]
+            whole = _whole_argument(template, len(arguments), [])
+        if whole is not None and _needs_arithmetic_parentheses(arguments[whole]):
+            whole = None
+        self._arguments(node, arguments, whole, cte, False)
+
+    def _function_lineage(
+        self, node: ReadNode, lineage: BuildFunction, cte: CTE | UnionCTE, strict: bool
+    ) -> None:
+        whole = _whole_argument(
+            self.dialect._function_template(lineage, cte),
+            len(lineage.arguments),
+            [arg_to_datatype(x) for x in lineage.arguments],
+        )
+        if whole is not None and _needs_arithmetic_parentheses(
+            lineage.arguments[whole], lineage.operator
+        ):
+            whole = None
+        self._arguments(node, lineage.arguments, whole, cte, strict)
+
+    def _arguments(
+        self,
+        node: ReadNode,
+        arguments: Sequence[Any],
+        whole: int | None,
+        cte: CTE | UnionCTE,
+        strict: bool,
+    ) -> None:
+        for position, argument in enumerate(arguments):
+            if position == whole:
+                self._verbatim(node, argument, cte, strict)
+            else:
+                self.expr(node, argument, cte, strict)
 
     def _union_arm(
         self, node: ReadNode, lineage: BuildFunction, cte: CTE | UnionCTE
     ) -> None:
         arm = union_arm(lineage, cte)
-        if arm is not None:
+        if arm is None:
+            return
+        assert node.concept is not None
+        if union_arm_cast_target(arm.datatype, node.concept.datatype) is None:
+            self._verbatim(node, arm, cte)
+        else:
             self.expr(node, arm, cte)
 
     def _multiselect(
@@ -623,13 +738,15 @@ class ReadResolver:
         if c.address in lineage.calculated_derivations:
             assert lineage.derive is not None
             derived = next(x for x in lineage.derive.items if x.address == c.address)
-            self.expr(node, derived.expr, cte, strict)
+            self._verbatim(node, derived.expr, cte, strict)
             return
         try:
             source = lineage.find_source(c, cte)
         except ValueError as missing:
             raise Unresolvable(str(missing)) from missing
-        node.children.append(self.concept(source, cte, strict))
+        child = self.concept(source, cte, strict)
+        node.children.append(child)
+        node.bare = child.bare
 
     def _subselect(
         self,

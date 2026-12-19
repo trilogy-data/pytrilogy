@@ -117,6 +117,18 @@ def _own_aggregate_definition(cte: "CTE | UnionCTE", c: BuildConcept) -> BuildCo
     return c
 
 
+def _aggregate_collapses(cte: "CTE | UnionCTE", lineage: BuildAggregateWrapper) -> bool:
+    """The aggregate renders as its single-row formula over its bare
+    arguments, not as an aggregation."""
+    if not cte.group_to_grain:
+        return _aggregate_collapse_safe(cte, lineage)
+    return (
+        _aggregate_over_collapsed_filter(cte, lineage)
+        or _aggregate_over_rollup(cte, lineage)
+        or _aggregates_a_constant(lineage.function)
+    )
+
+
 def _aggregate_operator(
     cte: "CTE | UnionCTE", c: BuildConcept, zero_tested: frozenset[str] = frozenset()
 ) -> FunctionType:
@@ -493,11 +505,11 @@ class ConceptRenderer(ExpressionRenderer):
             for arg, v in zip(args, c.lineage.function.arguments)
         ]
         operator = _aggregate_operator(cte, c, self._zero_tested_counts)
+        if _aggregate_collapses(cte, c.lineage):
+            # at (or beyond) the aggregate's grain: agg(x) == x (the
+            # single-row collapse formula per operator).
+            return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
         if not cte.group_to_grain:
-            if _aggregate_collapse_safe(cte, c.lineage):
-                # at (or beyond) the aggregate's grain: agg(x) == x (the
-                # single-row collapse formula per operator).
-                return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
             # A global (`by *`) aggregate in a keyed, non-grouping CTE:
             # the collapse would silently turn it into each row's own
             # value. Fail loudly instead.
@@ -506,12 +518,6 @@ class ConceptRenderer(ExpressionRenderer):
                 f"{cte.name} at keyed grain {cte.grain}",
                 "AGG_GRAIN_MISMATCH",
             )
-        if (
-            _aggregate_over_collapsed_filter(cte, c.lineage)
-            or _aggregate_over_rollup(cte, c.lineage)
-            or _aggregates_a_constant(c.lineage.function)
-        ):
-            return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
         if isinstance(cte, CTE) and c.address in cte.at_grain_aggregates and args:
             # one input row per group: that row's value
             values = [self.FUNCTION_MAP[FunctionType.MAX]([a], []) for a in args]

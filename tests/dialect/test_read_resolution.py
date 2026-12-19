@@ -5,6 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 from trilogy import Dialects, Environment
+from trilogy.core.enums import FunctionType
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildParenthetical
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
@@ -12,13 +14,21 @@ from trilogy.core.models.build.functions import (
     BuildFunction,
     BuildNumberingWindowItem,
 )
+from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.cte_reads import INVALID_ALIAS_PREFIX
 from trilogy.core.models.execute.sources import SemiJoinFilter
+from trilogy.dialect import read_resolution
 from trilogy.dialect.base import BaseDialect
 from trilogy.dialect.base_membership import common_existence_source
 from trilogy.dialect.read_decisions import ExistenceSource, union_arm
-from trilogy.dialect.read_resolution import ReadNode, ReadResolver, Unresolvable
+from trilogy.dialect.read_resolution import (
+    ReadNode,
+    ReadResolver,
+    Unresolvable,
+    _bare_column,
+    _whole_argument,
+)
 
 MODEL = """
 key order_id int;
@@ -85,6 +95,53 @@ def test_resolved_reads_are_the_rendered_reads(name: str):
         renderer.render_cte(cte)
         rendered = {k: v for k, v in renderer.used_map.items() if v}
         assert ReadResolver(probe()).cte(cte).used_map() == rendered
+
+
+def rendered_bare(renderer: BaseDialect, text: str) -> tuple[str, str] | None:
+    parts = text.split(renderer.QUOTE_CHARACTER)
+    if len(parts) != 5 or parts[0] or parts[2] != "." or parts[4]:
+        return None
+    return parts[1], parts[3]
+
+
+@pytest.mark.parametrize("name", QUERIES)
+def test_a_bare_column_is_the_one_rendered(name: str):
+    for cte in ctes(QUERIES[name]):
+        if not isinstance(cte, CTE):
+            continue
+        for column in cte.output_columns:
+            renderer = probe()
+            text = renderer.render_concept_sql(column, cte, alias=False)
+            resolved = ReadResolver(probe()).concept(column, cte).bare
+            assert resolved == rendered_bare(renderer, text), text
+
+
+def test_a_function_writing_one_argument_whole_keeps_its_bare_column():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    resolver = ReadResolver(probe())
+    function = Mock(spec=BuildFunction)
+    function.arguments = [amount, amount]
+    function.operator = FunctionType.GROUP
+    node = ReadNode()
+    resolver._function_lineage(node, function, orders, False)
+    assert node.bare is not None
+    assert node.bare == resolver.concept(amount, orders).bare
+    function.operator = FunctionType.COALESCE
+    wrapped = ReadNode()
+    resolver._function_lineage(wrapped, function, orders, False)
+    assert wrapped.bare is None and wrapped.used_map() == node.used_map()
+
+
+def test_a_template_that_inspects_its_arguments_is_not_bare():
+    assert _whole_argument(Mock(side_effect=KeyError), 1, []) is None
+
+
+def test_a_dotted_or_expression_alias_is_not_bare():
+    (orders,) = ctes("select order_id, amount;")
+    assert _bare_column(orders, [("orders", "a.b")]) is None
+    assert _bare_column(orders, [("orders", "a"), ("orders", "b")]) is None
+    assert _bare_column(orders, [("orders", "a"), ("orders", "a")]) is not None
 
 
 def test_a_read_node_counts_a_shared_child_once():
@@ -212,3 +269,44 @@ def test_a_union_with_no_local_arm_and_a_missing_existence_source():
     (orders,) = ctes("select order_id, amount;")
     assert union_arm(Mock(spec=BuildFunction, arguments=[]), orders) is None
     assert ExistenceSource(target=None).from_clause is None
+
+
+def test_a_union_arm_is_bare_unless_it_is_cast():
+    (orders,) = ctes("select order_id, amount;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    resolver = ReadResolver(probe())
+    lineage = Mock(spec=BuildFunction, arguments=[amount])
+    plain = ReadNode(concept=amount)
+    resolver._union_arm(plain, lineage, orders)
+    assert plain.bare is not None
+    cast = ReadNode(concept=Mock(spec=BuildConcept, datatype=DataType.INTEGER))
+    resolver._union_arm(cast, lineage, orders)
+    assert cast.bare is None and cast.used_map() == plain.used_map()
+    absent = ReadNode(concept=amount)
+    resolver._union_arm(absent, Mock(spec=BuildFunction, arguments=[]), orders)
+    assert absent.used_map() == {}
+
+
+def test_a_parenthesized_argument_is_not_bare(monkeypatch: pytest.MonkeyPatch):
+    (orders,) = ctes("select order_id, amount, amount + 1 as plus;")
+    amount = next(c for c in orders.output_columns if c.address == "local.amount")
+    plus = next(c for c in orders.output_columns if c.address == "local.plus")
+    resolver = ReadResolver(probe())
+    monkeypatch.setattr(
+        resolver.dialect, "_function_template", lambda e, cte: lambda x, types: x[0]
+    )
+    monkeypatch.setattr(read_resolution, "_aggregate_collapses", lambda cte, e: True)
+    monkeypatch.setattr(
+        read_resolution, "_aggregate_operator", lambda cte, c, z: FunctionType.SUM
+    )
+    for argument, bare in ((amount, True), (plus, False)):
+        function = Mock(
+            spec=BuildFunction, arguments=[argument], operator=FunctionType.MULTIPLY
+        )
+        node = ReadNode()
+        resolver._function_lineage(node, function, orders, False)
+        assert (node.bare is not None) is bare
+        wrapper = Mock(spec=BuildAggregateWrapper, function=function)
+        node = ReadNode()
+        resolver._aggregate(node, Mock(spec=BuildConcept, lineage=wrapper), orders)
+        assert (node.bare is not None) is bare
