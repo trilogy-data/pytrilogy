@@ -13,7 +13,7 @@ History lives elsewhere, so this file stays short:
 - `git log` and the PRs: what each round measured.
 - This file: how to run a round, what the rounds taught, and the leads left.
 
-**State at 0.3.598.** Areas 0-12 below each have a module and a law suite. The
+**State at 0.3.599.** Areas 0-12 below each have a module and a law suite. The
 `first` and `spellings` oracle families were swept to seed 450,000, the
 `expressions` family to 800,000, `compositions` to 260,000, `windows` to
 180,000, `filters` (a `?` as a select target) to 700,000, `rowsets` (one
@@ -1003,9 +1003,13 @@ question of whether the inner select alone is right: run it bare.
   on a padded row (`1 = 1`, `x in (...) or x is null`) dropped it. A family
   over a `~`-bound model is still a lead, two families meeting first: one
   family (`CUSTOMERS_*`) answered 273 probes of value, extra and WHERE
-  crossed alike on both twins. Probe a WHERE that holds on NULL in every
-  spelling the parser has (`between`, `like`, a set, a CASE), against
-  `= 1 or is null`.
+  crossed alike on both twins. 0.3.599 probed a WHERE that holds on a padded
+  row in `between`, `like`, literal `in`, `coalesce`, CASE and `is null`
+  spellings, and ORs of one family's atom with the other's, beside `state`,
+  `cost`, a count and `revenue` (378 crossed): the OR lost a padded row when
+  FINAL restated it beside a lookup (fixed). Not yet probed: a grain coarser
+  than both keys (`select state, count(line_id)` under a product-side WHERE,
+  whose reading of the padded row is undecided), windows, and a set.
 - A `?` over a `by *` total is a value of each row (0.3.594,
   `Filters.filtered_total_is_per_row`), decided: its grain is that of `1 ?
   c`, so the old reading (the total on every row if any row passes) is gone,
