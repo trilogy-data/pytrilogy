@@ -66,6 +66,7 @@ from trilogy.core.models.core import (
 )
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.dialect.base_catalog import DialectCatalog
+from trilogy.dialect.read_decisions import unwrap_parenthetical as _unwrap_parenthetical
 
 LIKE_OPERATORS = (
     ComparisonOperator.LIKE,
@@ -189,12 +190,6 @@ _ZERO_TEST_OPERATORS: dict[str, Callable[[int, int], bool]] = {
 
 
 _MIRRORED = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
-
-
-def _unwrap_parenthetical(e: Any) -> Any:
-    while isinstance(e, BuildParenthetical):
-        e = e.content
-    return e
 
 
 def zero_tested_count(e: BuildComparison) -> str | None:

@@ -10,12 +10,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from typing import Any
 
-from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
-    AggregateGroupingMode,
     FunctionClass,
     FunctionType,
     GroupMode,
@@ -48,7 +45,6 @@ from trilogy.core.models.build.lineage import (
     BuildSubselectItem,
 )
 from trilogy.core.models.core import (
-    ArrayType,
     ListWrapper,
     MapWrapper,
     TupleWrapper,
@@ -73,37 +69,36 @@ from trilogy.dialect.base_expressions import (
     MEMBERSHIP_OPERATORS,
     ExpressionRenderer,
     _constant_column,
-    _unwrap_parenthetical,
     _visible_output,
 )
 from trilogy.dialect.base_membership import (
     _composite_set_concepts,
-    _is_build_row_tuple,
-    _parameterized_list_value,
     common_existence_source,
 )
 from trilogy.dialect.common import _cte_side, _renders_in_from
 from trilogy.dialect.read_decisions import (
     ConceptForm,
     JoinSide,
+    MembershipForm,
     column_read,
     concept_form,
+    existence_expression_concepts,
     existence_source,
+    grouping_keys,
     guard_side,
     join_side,
     local_left_key,
+    matches_select_positions,
+    membership_form,
+    one_existence_from,
+    renders_group_key,
+    select_columns,
     union_arm,
+    value_list,
 )
 
 Aliases = set[str] | None
 _MISSING = "<missing>"
-_LITERALS = (int, float, str, bool, date, datetime)
-_SELECTS_AN_ALIAS = (
-    UnnestMode.CROSS_APPLY,
-    UnnestMode.SNOWFLAKE,
-    UnnestMode.CROSS_JOIN_UNNEST,
-    UnnestMode.PRESTO,
-)
 
 
 class Unresolvable(ValueError):
@@ -168,10 +163,6 @@ def _read_counts(
             hit.update(_read_counts(child, counted))
         counted[id(node)] = hit
     return hit
-
-
-def _null_literal(value: Any) -> bool:
-    return value is None or value is MagicConstants.NULL
 
 
 def canonical_render_siblings(
@@ -250,17 +241,9 @@ class ReadResolver:
 
     def _select(self, node: ReadNode, cte: CTE) -> set[str]:
         """The select list's reads; returns the addresses it projects."""
-        aliased: set[str] = set()
-        if self.dialect.UNNEST_MODE in _SELECTS_AN_ALIAS:
-            aliased = {c.address for c in cte.join_derived_concepts}
-        selected: set[str] = set()
-        for column in cte.output_columns:
-            if column.address in cte.hidden_concepts:
-                continue
-            selected.add(column.address)
-            if column.address not in aliased:
-                node.children.append(self.concept(column, cte))
-        return selected
+        rendered, aliased = select_columns(cte, self.dialect.UNNEST_MODE)
+        node.children.extend(self.concept(column, cte) for column in rendered)
+        return {c.address for c in rendered + aliased}
 
     def _source(self, node: ReadNode, cte: CTE) -> None:
         if cte.render_from_clause or not cte.joins or not cte.join_derived_concepts:
@@ -280,24 +263,19 @@ class ReadResolver:
     def _group_by(self, node: ReadNode, cte: CTE, selected: set[str]) -> None:
         if not cte.group_to_grain:
             return
-        spec = cte.grouping_sets
         by_position = self.dialect.GROUP_MODE is not GroupMode.AUTO
-        sets = spec is not None and bool(spec.by or spec.sets)
-        if by_position or sets:
-            # the position of a grouped expression is looked up by its render
+        if matches_select_positions(cte, by_position):
             node.children.extend(
                 self.concept(c, cte)
                 for c in cte.output_columns
                 if c.address in selected
             )
-        if spec is None or not sets:
+        keys = grouping_keys(cte)
+        if keys is None:
             node.children.extend(self.concept(c, cte) for c in cte.group_concepts)
             return
-        grouped: list[BuildConcept] = list(spec.by)
-        if spec.mode is AggregateGroupingMode.GROUPING_SETS:
-            grouped = [c for grouping_set in spec.sets for c in grouping_set]
-        for concept in grouped:
-            if not (by_position and concept.address in selected):
+        for concept in (c for key_set in keys for c in key_set):
+            if renders_group_key(concept, by_position, selected):
                 node.children.append(self.concept(concept, cte))
 
     def _order_by(self, node: ReadNode, cte: CTE | UnionCTE) -> None:
@@ -677,27 +655,21 @@ class ReadResolver:
         strict: bool,
         aliases: Aliases,
     ) -> None:
-        right: Any = _unwrap_parenthetical(e.right)
-        if (
-            isinstance(e.left, BuildFunction)
-            and _is_build_row_tuple(e.left)
-            and _is_build_row_tuple(right)
-        ):
+        form, right = membership_form(e, self.dialect._renders_as_parameter)
+        if form is MembershipForm.COMPOSITE:
+            assert isinstance(e.left, BuildFunction)
             self._composite_membership(node, e.left, right, cte, strict, aliases)
-        elif isinstance(right, BuildConcept):
-            self._concept_membership(node, e, right, cte, strict, aliases)
-        elif isinstance(right, BuildParamaterizedConceptReference):
-            literal = _parameterized_list_value(right)
-            if literal is not None and not self.dialect._renders_as_parameter(right):
-                self._value_list(node, e.left, literal, cte, strict, aliases)
-            else:
-                self.expr(node, e.left, cte, strict, aliases)
-                self.expr(node, right, cte, strict)
-        elif isinstance(right, (ListWrapper, TupleWrapper)):
+        elif form is MembershipForm.ROW_ARRAY:
+            self.expr(node, e.left, cte, strict, aliases)
+            self.expr(node, right, cte, strict, aliases)
+        elif form is MembershipForm.EXISTENCE:
+            self._existence(node, right, cte, strict)
+            self.expr(node, e.left, cte, strict, aliases)
+        elif form is MembershipForm.VALUE_LIST:
             self._value_list(node, e.left, right, cte, strict, aliases)
         else:
             self.expr(node, e.left, cte, strict, aliases)
-            if isinstance(right, BuildFunction) and self._expression_membership(
+            if form is MembershipForm.EXPRESSION and self._expression_membership(
                 node, right, cte, strict
             ):
                 return
@@ -713,30 +685,10 @@ class ReadResolver:
         aliases: Aliases,
     ) -> None:
         self.expr(node, left, cte, strict, aliases)
-        elements = list(right.val) if isinstance(right, TupleWrapper) else list(right)
-        if all(isinstance(x, _LITERALS) or _null_literal(x) for x in elements):
-            return
-        for element in elements:
-            self.expr(node, element, cte, strict, aliases)
-
-    def _concept_membership(
-        self,
-        node: ReadNode,
-        e: BuildComparison,
-        right: BuildConcept,
-        cte: CTE | UnionCTE | None,
-        strict: bool,
-        aliases: Aliases,
-    ) -> None:
-        row_scoped = isinstance(right.datatype, ArrayType) and not isinstance(
-            e, BuildSubselectComparison
-        )
-        if row_scoped:
-            self.expr(node, e.left, cte, strict, aliases)
-            self.expr(node, right, cte, strict, aliases)
-            return
-        self._existence(node, right, cte, strict)
-        self.expr(node, e.left, cte, strict, aliases)
+        elements, literal = value_list(right)
+        if not literal:
+            for element in elements:
+                self.expr(node, element, cte, strict, aliases)
 
     def _expression_membership(
         self,
@@ -747,18 +699,16 @@ class ReadResolver:
     ) -> bool:
         """An expression over existence-sourced columns, read as one
         existence subselect; False when it is not one."""
-        concepts = list(right.concept_arguments)
-        if not concepts or cte is None:
-            return False
-        if any(c.address not in cte.existence_source_map for c in concepts):
+        concepts = existence_expression_concepts(right, cte)
+        if not concepts:
             return False
         from_clauses: set[str] = set()
         for concept in concepts:
             from_clause = self._existence(node, concept, cte, strict)
-            if " as " in from_clause:
+            if one_existence_from({from_clause}) is None:
                 return False
             from_clauses.add(from_clause)
-        if len(from_clauses) != 1:
+        if one_existence_from(from_clauses) is None:
             return False
         self.expr(node, right, cte, strict)
         return True

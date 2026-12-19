@@ -8,13 +8,26 @@ Each is made here once. The renderer formats the answer as SQL
 
 from __future__ import annotations
 
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import Enum
+from typing import Any
 
-from trilogy.constants import PRESENCE_MARKER_PREFIX
-from trilogy.core.models.build.concept import BuildConcept
+from trilogy.constants import PRESENCE_MARKER_PREFIX, MagicConstants
+from trilogy.core.enums import AggregateGroupingMode, FunctionType, UnnestMode
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildParamaterizedConceptReference,
+)
+from trilogy.core.models.build.conditions import (
+    BuildComparison,
+    BuildParenthetical,
+    BuildSubselectComparison,
+)
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
+from trilogy.core.models.core import ArrayType, ListWrapper, TupleWrapper
 from trilogy.core.models.datasource.columns import RawColumnExpr
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.joins import GuardTerm, Join
@@ -216,3 +229,159 @@ def local_left_key(
         return None
     column = _datasource_column_for_concept(local, pair.left)
     return (local.safe_identifier, column) if isinstance(column, str) else None
+
+
+def unwrap_parenthetical(e: Any) -> Any:
+    while isinstance(e, BuildParenthetical):
+        e = e.content
+    return e
+
+
+def is_build_row_tuple(x: Any) -> bool:
+    """True for a ROW_TUPLE operand of composite (row-wise) membership."""
+    return isinstance(x, BuildFunction) and x.operator == FunctionType.ROW_TUPLE
+
+
+def parameterized_list_value(
+    ref: BuildParamaterizedConceptReference,
+) -> ListWrapper[Any] | TupleWrapper[Any] | None:
+    """The literal element list behind a parameterized array constant, if any."""
+    lineage = ref.concept.lineage
+    if (
+        isinstance(lineage, BuildFunction)
+        and lineage.arguments
+        and isinstance(lineage.arguments[0], (ListWrapper, TupleWrapper))
+    ):
+        return lineage.arguments[0]
+    return None
+
+
+class MembershipForm(Enum):
+    COMPOSITE = "composite"  # a row tuple in a tuple of set columns
+    ROW_ARRAY = "row_array"  # a list held on this row
+    EXISTENCE = "existence"  # a concept read off its existence source
+    VALUE_LIST = "value_list"
+    PARAMETER = "parameter"  # a bound parameter
+    EXPRESSION = "expression"
+
+
+def membership_form(
+    e: BuildComparison,
+    binds: Callable[[BuildParamaterizedConceptReference], bool],
+) -> tuple[MembershipForm, Any]:
+    """How a membership test renders, and the set side that form reads: the
+    unwrapped right side, or the value list an inlined parameter holds."""
+    right: Any = unwrap_parenthetical(e.right)
+    if (
+        isinstance(e.left, BuildFunction)
+        and is_build_row_tuple(e.left)
+        and is_build_row_tuple(right)
+    ):
+        return MembershipForm.COMPOSITE, right
+    if isinstance(right, BuildConcept):
+        # An array-valued set (`x in split(s, ',')`) holds a list per row;
+        # only a subselect reads it off an existence source.
+        if isinstance(right.datatype, ArrayType) and not isinstance(
+            e, BuildSubselectComparison
+        ):
+            return MembershipForm.ROW_ARRAY, right
+        return MembershipForm.EXISTENCE, right
+    if isinstance(right, BuildParamaterizedConceptReference):
+        literal = parameterized_list_value(right)
+        if literal is not None and not binds(right):
+            # inlined rather than bound: it is a plain value list, and the
+            # portable `in (a, b, c)` beats unnesting an array literal
+            return MembershipForm.VALUE_LIST, literal
+        return MembershipForm.PARAMETER, right
+    if isinstance(right, (ListWrapper, TupleWrapper)):
+        return MembershipForm.VALUE_LIST, right
+    return MembershipForm.EXPRESSION, right
+
+
+_LITERALS = (int, float, str, bool, date, datetime)
+
+
+def null_literal(value: Any) -> bool:
+    return value is None or value is MagicConstants.NULL
+
+
+def value_list(right: ListWrapper[Any] | TupleWrapper[Any]) -> tuple[list[Any], bool]:
+    """A value list's elements, and whether all are literals: those keep the
+    flat `IN (…)` form and read nothing."""
+    # TupleWrapper carries its elements on .val; ListWrapper IS a list
+    elements = list(right.val) if isinstance(right, TupleWrapper) else list(right)
+    return elements, all(isinstance(x, _LITERALS) or null_literal(x) for x in elements)
+
+
+def existence_expression_concepts(
+    right: Any, cte: CTE | UnionCTE | None
+) -> list[BuildConcept]:
+    """The concepts an expression set side (`x in (rs.col::string)`) reads
+    off existence sources; empty unless every one is existence-sourced, when
+    the expression is a local scalar and renders inline."""
+    if not isinstance(right, BuildFunction) or cte is None:
+        return []
+    concepts = list(right.concept_arguments)
+    if any(c.address not in cte.existence_source_map for c in concepts):
+        return []
+    return concepts
+
+
+def one_existence_from(from_clauses: set[str]) -> str | None:
+    """The one FROM an expression's existence subselect reads. None when its
+    concepts split across sources or read an inlined parent's physical
+    columns (`<base> as <target>`), which a rendered expression cannot be
+    redirected to."""
+    if len(from_clauses) != 1:
+        return None
+    (from_clause,) = from_clauses
+    return None if " as " in from_clause else from_clause
+
+
+_SELECTS_AN_ALIAS = (
+    UnnestMode.CROSS_APPLY,
+    UnnestMode.SNOWFLAKE,
+    UnnestMode.CROSS_JOIN_UNNEST,
+    UnnestMode.PRESTO,
+)
+
+
+def select_columns(
+    cte: CTE, unnest_mode: UnnestMode
+) -> tuple[list[BuildConcept], list[BuildConcept]]:
+    """The visible outputs a select list renders, and those it projects by
+    alias: under a cross apply the unnest is derived in the join."""
+    aliased: list[BuildConcept] = []
+    if unnest_mode in _SELECTS_AN_ALIAS:
+        aliased = list(cte.join_derived_concepts)
+    by_alias = {c.address for c in aliased}
+    visible = [c for c in cte.output_columns if c.address not in cte.hidden_concepts]
+    return (
+        [c for c in visible if c.address not in by_alias],
+        [c for c in aliased if c.address not in cte.hidden_concepts],
+    )
+
+
+def grouping_keys(cte: CTE | UnionCTE) -> list[list[BuildConcept]] | None:
+    """The key lists of a ROLLUP/CUBE (one) or GROUPING SETS (one a set);
+    None for a plain group by. A keyless grouping mode is one grand-total
+    set (`ROLLUP ()` is a syntax error) and groups plainly."""
+    spec = cte.grouping_sets if isinstance(cte, CTE) else None
+    if spec is None or not (spec.by or spec.sets):
+        return None
+    if spec.mode is AggregateGroupingMode.GROUPING_SETS:
+        return [list(grouping_set) for grouping_set in spec.sets]
+    return [list(spec.by)]
+
+
+def matches_select_positions(cte: CTE | UnionCTE, by_position: bool) -> bool:
+    """Whether the group by looks a key's select position up by its render,
+    so renders every selected column to compare."""
+    return by_position or grouping_keys(cte) is not None
+
+
+def renders_group_key(
+    concept: BuildConcept, by_position: bool, selected: Container[str]
+) -> bool:
+    """A grouping-set key in the select list is written as its position."""
+    return not (by_position and concept.address in selected)
