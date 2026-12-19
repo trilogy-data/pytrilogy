@@ -63,7 +63,7 @@ def _datasource_materializes_aggregate(
     return False
 
 
-def datasource_has_aggregate_output(datasource: BuildDatasource) -> bool:
+def _datasource_has_aggregate_output(datasource: BuildDatasource) -> bool:
     return any(
         _aggregate_signature(output) is not None
         for output in datasource.output_concepts
@@ -396,7 +396,7 @@ def prune_sources_for_aggregates(
     keep.update(
         node
         for node, ds in g.datasources.items()
-        if isinstance(ds, BuildDatasource) and not datasource_has_aggregate_output(ds)
+        if isinstance(ds, BuildDatasource) and not _datasource_has_aggregate_output(ds)
     )
     keep.update(_stacked_families(g, aggregate_concepts))
     # Partial concepts on kept aggregate datasources that fall on the target

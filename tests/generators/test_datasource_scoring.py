@@ -244,6 +244,31 @@ class TestScoreDatasourceNode:
         # Same materialization level
         assert csv_score[0] == parquet_score[0] == 1
 
+    def test_coarser_peer_beats_exact_finer_scan(self):
+        tree, city, species = (_make_concept(n) for n in ("tree", "city", "species"))
+        datasources = {
+            "ds~rows": _grained_ds("rows", [tree, city, species], {tree.address}),
+            "ds~summary": _grained_ds(
+                "summary", [city, species], {city.address, species.address}
+            ),
+        }
+        grain_map = {k: v.grain.components for k, v in datasources.items()}
+        concept_map = {k: {city.address} for k in datasources}
+        subgraphs: dict[str, list[str]] = {k: [] for k in datasources}
+        scores = {
+            k: score_datasource_node(
+                k,
+                datasources,
+                grain_map,
+                concept_map,
+                {"ds~rows"},
+                subgraphs,
+                datasources,
+            )
+            for k in datasources
+        }
+        assert scores["ds~summary"] < scores["ds~rows"]
+
 
 def _make_concept(name: str, datatype=DataType.STRING) -> BuildConcept:
     return BuildConcept(
@@ -252,6 +277,17 @@ def _make_concept(name: str, datatype=DataType.STRING) -> BuildConcept:
         datatype=datatype,
         purpose=Purpose.KEY,
         build_is_aggregate=False,
+    )
+
+
+def _grained_ds(
+    name: str, concepts: list[BuildConcept], grain: set[str]
+) -> BuildDatasource:
+    return BuildDatasource(
+        name=name,
+        columns=[BuildColumnAssignment(alias=c.name, concept=c) for c in concepts],
+        address=Address(location=name, type=AddressType.TABLE),
+        grain=BuildGrain(components=grain),
     )
 
 

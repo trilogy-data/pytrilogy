@@ -153,10 +153,11 @@ WHERE on `plant_year` reads the trees, one lookup or two.
 ### 4c. A summary beside a complete partition (DONE after 0.3.598)
 
 `count_distinct(city) where city = 'A'` with a `complete where city = 'A'`
-partition: the network search picks the summary, but a one-scan answer went
-to `_direct_source`, whose select scoring re-chose the partition (it needs no
-filter). The deferral now carries the search's scan and `_direct_source`
-renders that one first (`test_summary_over_a_complete_partition`). Left:
+partition: the network search picks the summary, but a one-scan answer goes
+to `_direct_source`, whose select scoring re-chose the partition: the two tied
+on grain and the partition needs no filter. `score_datasource_node` now ranks
+a scan below a peer whose grain it binds (and not the other way round), ahead
+of the exact-condition tie-break (`test_summary_over_a_complete_partition`). Left:
 `DISTINCT_UNDER_YEAR`, `count_distinct(city) where plant_year > 2000` reads
 the trees, partition or not.
 

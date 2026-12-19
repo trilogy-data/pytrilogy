@@ -303,7 +303,8 @@ def test_distinct_key_count_is_additive_over_a_partition_of_the_key():
     """A distinct count of a key re-sums wherever the grain summed away
     partitions the key (`Cover.count_distinct_of_key_exact`): dropping the
     counted key itself puts each destination in one group. Dropping the date
-    too does not (a destination flies on many dates), so that reads the rows."""
+    too does not (a destination flies on many dates), so that counts the
+    distinct pairs instead of re-summing."""
     exec = Dialects.DUCK_DB.default_executor()
     exec.parse_text(PARTIAL_AGG_SETUP)
     raw = Dialects.DUCK_DB.default_executor()
@@ -317,7 +318,8 @@ def test_distinct_key_count_is_additive_over_a_partition_of_the_key():
         'sum("flight_count_by_source_dest_date"."distinct_destinations")' in partitioned
     ), partitioned
     overlapping = exec.generate_sql(DISTINCT_BY_ORIGIN)[-1]
-    assert "flight_count_by_source_dest_date" not in overlapping, overlapping
+    assert 'sum("flight_count_by_source_dest_date"' not in overlapping, overlapping
+    assert "count(distinct" in overlapping, overlapping
 
 
 def test_partial_aggregate_rollup_requires_dropped_grain_to_depend_on_input_key():
