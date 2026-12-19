@@ -1,6 +1,7 @@
 """The optimizer's probes of a CTE's render: which parent columns it
-consumes (resolved, never rendered: `trilogy.dialect.read_resolution`) and
-what a column renders to (rendered).
+consumes and how much a fold repeats (resolved, never rendered:
+`trilogy.dialect.read_resolution`), and which parent column a bare
+reference renders to (rendered).
 
 Each asks a fresh base dialect rather than the statement's, so no decision
 depends on the target engine. This module is the optimizer's one read of the

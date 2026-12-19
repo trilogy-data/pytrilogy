@@ -557,7 +557,7 @@ class CollapseSingleParent(OptimizationRule):
             return False
         self.log(
             f"Folding {cte.name} into {parent.name} repeats {growth} "
-            "characters of computed columns, skipping"
+            "terms of computed columns, skipping"
         )
         return True
 
