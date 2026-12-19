@@ -119,6 +119,8 @@ class ReadNode:
     reads: list[tuple[str, str]] = field(default_factory=list)
     children: list[ReadNode] = field(default_factory=list)
     strict: bool = False
+    # expressions rendered into this node itself: its share of the SQL
+    terms: int = 0
 
     def read(self, source: str, address: str) -> None:
         self.reads.append((source, address))
@@ -141,6 +143,19 @@ class ReadNode:
         """Each read as often as the render writes it: a node shared by two
         parents is rendered into both."""
         return _read_counts(self, {})
+
+    def size(self) -> int:
+        """The terms a render of this node writes, a shared child at each use."""
+        return _size(self, {})
+
+
+def _size(node: ReadNode, sized: dict[int, int]) -> int:
+    hit = sized.get(id(node))
+    if hit is None:
+        hit = node.terms + len(node.reads)
+        hit += sum(_size(child, sized) for child in node.children)
+        sized[id(node)] = hit
+    return hit
 
 
 def _read_counts(
@@ -360,6 +375,7 @@ class ReadResolver:
         aliases: Aliases = None,
     ) -> None:
         """Add to `node` what rendering `e` in `cte` reads."""
+        node.terms += 1
         if isinstance(e, BuildSubselectComparison) or (
             isinstance(e, BuildComparison) and e.operator in MEMBERSHIP_OPERATORS
         ):

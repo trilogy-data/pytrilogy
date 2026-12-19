@@ -19,6 +19,7 @@ from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 
 if TYPE_CHECKING:
     from trilogy.dialect.base import BaseDialect
+    from trilogy.dialect.read_resolution import ReadNode
 
 
 def _probe_dialect() -> "BaseDialect":
@@ -50,12 +51,12 @@ def fold_growth(cte: CTE, parent: CTE) -> int:
     ]
     if not computed:
         return 0
-    counts = _read_counts(_fold_reads(cte), cte)
+    counts = _read_tree(_fold_reads(cte), cte).read_counts()
     growth = 0
     for column in computed:
         repeats = counts[(parent.name, column.address)] - 1
         if repeats > 0:
-            growth += repeats * (1 + _read_counts([column], parent).total())
+            growth += repeats * _read_tree([column], parent).size()
     if os.environ.get("TRILOGY_CHECK_FOLD"):
         _check_fold(cte, parent, computed, growth)
     return growth
@@ -80,9 +81,7 @@ def _fold_reads(cte: CTE) -> list[BuildConcept]:
     return reads
 
 
-def _read_counts(columns: list[BuildConcept], cte: CTE) -> Counter[tuple[str, str]]:
-    """Each parent column the render of `columns` in `cte` reads, as often
-    as it reads it."""
+def _read_tree(columns: list[BuildConcept], cte: CTE) -> "ReadNode":
     from trilogy.dialect.read_resolution import ReadNode, ReadResolver
 
     resolver = ReadResolver(_probe_dialect())
@@ -90,7 +89,7 @@ def _read_counts(columns: list[BuildConcept], cte: CTE) -> Counter[tuple[str, st
     for column in columns:
         with suppress(Exception):  # unrenderable here: nothing to repeat
             node.children.append(resolver.concept(column, cte))
-    return node.read_counts()
+    return node
 
 
 def may_read(cte: CTE, parent: CTE | UnionCTE) -> set[str] | None:
