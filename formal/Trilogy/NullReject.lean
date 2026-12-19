@@ -527,4 +527,29 @@ theorem literal_in_or_null_keeps_padding :
   refine ⟨rfl, ?_, rfl⟩
   simp [keep, leftJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool, or3]
 
+/-! ## A WHERE restated after the join (0.3.599)
+
+A grouping host applies the WHERE on its input rows. FINAL restates it only
+where it adds rows the host never filtered. A lookup the host's grain
+determines adds none, and restated there the atom reads its columns off
+FINAL's sides, not the host's rows. -/
+
+/-- Re-applying a WHERE to the rows it kept changes nothing: a restatement
+over the host's own rows is never needed. -/
+theorem keep_idem (c : Cond) (js : List JRow) : keep c (keep c js) = keep c js := by
+  simp [keep, List.filter_filter]
+
+/-- `state = 1 or cost > 2` on product 3's row, which no line references: the
+user side is padded (`state` NULL) and the product's own `cost` is 3, so the
+host keeps it. Restated at FINAL, `cost` is read off a side joining products
+to lines, which holds no row for product 3 and pads it: the atom is UNKNOWN
+and the row is lost. -/
+theorem final_restate_reads_padding :
+    let c := Cond.or (.cmp .eq (.col 1) (.lit 1)) (.cmp .lt (.lit 2) (.col 2))
+    let host : Row := fun i => if i = 0 then some 3 else if i = 2 then some 3 else none
+    let atFinal := Cond.or (.cmp .eq (.col 2) (.lit 1)) (.cmp .lt (.lit 2) (.col 5))
+    c.eval host = .t ∧
+      keep atFinal (leftJoin (fun l r => l 0 == r 0) [host] []) = [] := by
+  simp [keep, leftJoin, Cond.eval, Expr.eval, JRow.view, isT, ofBool, or3, Cmp.ev]
+
 end Trilogy.NullReject

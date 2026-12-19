@@ -6,6 +6,7 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import build_fd_determines_all
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace
 
@@ -107,17 +108,25 @@ def _outputs_beside_hosts(
     hosts: tuple[str, ...],
     buckets: dict[str, GroupBucket],
     mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
 ) -> bool:
     """Whether the statement outputs a row value no grouping host emits
     (`customer_id` beside `count(customer_id) by status`). FINAL reads it off
     the united row stream, unfiltered by the hosts' input atom, so the atom
-    is applied there too."""
+    is applied there too. A lookup a host's grain determines (`state` of
+    `user_id` beside `count(line_id)` by `user_id, product_id`) adds no row:
+    restated at FINAL the atom would read its other columns off a side that
+    pads the host's padded rows (`NullReject.final_restate_reads_padding`)."""
     emitted: set[str] = set()
     for gid in hosts:
         emitted |= set(buckets[gid].grain_components) | set(
             buckets[gid].primary_members
         )
-    return any(c.address not in emitted for c in mandatory_list)
+    beside = {c.address for c in mandatory_list} - emitted
+    return bool(beside) and not any(
+        build_fd_determines_all(environment, buckets[gid].grain_components, beside)
+        for gid in hosts
+    )
 
 
 def _domain_rows_beside_hosts(
@@ -179,7 +188,7 @@ def _region_domain_placement(
             hosts + (FINAL_NODE_ID,)
             if hosts
             and (
-                _outputs_beside_hosts(hosts, buckets, mandatory_list)
+                _outputs_beside_hosts(hosts, buckets, mandatory_list, scope.environment)
                 or _domain_rows_beside_hosts(
                     hosts, buckets, group_graph, mandatory_list
                 )
