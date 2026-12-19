@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from trilogy.constants import PRESENCE_MARKER_PREFIX, MagicConstants
+from trilogy.constants import MagicConstants
 from trilogy.core.enums import (
     AggregateGroupingMode,
     FunctionClass,
@@ -31,7 +31,6 @@ from trilogy.core.models.build.conditions import (
     BuildParenthetical,
     BuildSubselectComparison,
 )
-from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildCaseElse,
@@ -63,11 +62,9 @@ from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import (
     SemiJoinFilter,
     UnnestJoin,
-    _datasource_column_for_concept,
 )
 from trilogy.dialect.base_concepts import (
     _own_aggregate_definition,
-    _planned_rollup,
     _reads_unfiltered_partial,
 )
 from trilogy.dialect.base_ctes import _having_aliases
@@ -80,12 +77,22 @@ from trilogy.dialect.base_expressions import (
 )
 from trilogy.dialect.base_membership import (
     _composite_set_concepts,
-    _existence_alias,
     _is_build_row_tuple,
     _parameterized_list_value,
     common_existence_source,
 )
 from trilogy.dialect.common import _cte_side, _renders_in_from
+from trilogy.dialect.read_decisions import (
+    ConceptForm,
+    JoinSide,
+    column_read,
+    concept_form,
+    existence_source,
+    guard_side,
+    join_side,
+    local_left_key,
+    union_arm,
+)
 
 Aliases = set[str] | None
 _MISSING = "<missing>"
@@ -298,43 +305,33 @@ class ReadResolver:
     def _left_key(
         self, node: ReadNode, cte: CTE, join: Join, pair: ConceptPair
     ) -> None:
-        local = join.left_local
-        if local is None:
-            parent = cte.parent_instance(pair.node)
-            if not _renders_in_from(cte, join, parent):
+        if join.left_local is None:
+            side = join_side(cte, pair.node, pair.left)
+            if not _renders_in_from(cte, join, side.parent):
                 raise Unresolvable(
                     f"Join key {pair.left.address} of {cte.name} is out of scope"
                 )
-            self._join_column(node, cte, pair.node, pair.left)
+            self._join_side(node, side, pair.left)
             return
-        sources = cte.source_map.get(pair.left.address)
-        if isinstance(local, BuildDatasource) and sources and len(sources) > 1:
-            column = _datasource_column_for_concept(local, pair.left)
-            if isinstance(column, str):
-                node.read(local.safe_identifier, pair.left.address)
-                return
+        local = local_left_key(cte, join, pair)
+        if local is not None:
+            node.read(local[0], pair.left.address)
+            return
         self.expr(node, pair.left, cte)
 
     def _join_column(
         self, node: ReadNode, cte: CTE, side: CTE | UnionCTE, concept: BuildConcept
     ) -> None:
-        parent = cte.parent_instance(side)
-        column = cte.column_for(parent, concept)
-        if isinstance(column, str):
-            node.read(cte.alias_of(parent), concept.address)
-        elif isinstance(column, (BuildFunction, BuildAggregateWrapper)):
-            self.expr(node, column, parent)
+        self._join_side(node, join_side(cte, side, concept), concept)
+
+    def _join_side(self, node: ReadNode, side: JoinSide, concept: BuildConcept) -> None:
+        if isinstance(side.column, str):
+            node.read(side.alias, concept.address)
+        elif isinstance(side.column, (BuildFunction, BuildAggregateWrapper)):
+            self.expr(node, side.column, side.parent)
 
     def _guard_term(self, node: ReadNode, cte: CTE, term: GuardTerm) -> None:
-        parent = cte.parent_instance(term.node)
-        column = cte.column_for(parent, term.concept)
-        if PRESENCE_MARKER_PREFIX in term.concept.address and not isinstance(
-            column, str
-        ):
-            raise Unresolvable(
-                f"Presence marker {term.concept.address} lost its column"
-            )
-        self._join_column(node, cte, term.node, term.concept)
+        self._join_side(node, guard_side(cte, term), term.concept)
 
     def expr(
         self,
@@ -506,12 +503,12 @@ class ReadResolver:
 
     def _resolve(self, c: BuildConcept, cte: CTE | UnionCTE, strict: bool) -> ReadNode:
         node = ReadNode(concept=c, strict=strict)
-        planned = _planned_rollup(cte, c)
-        if planned is not None:
-            self._planned_rollup(node, planned, cte, strict)
-        elif self._ungrouped_rollup(node, c, cte, strict):
-            pass
-        elif c.lineage and not cte.source_map.get(c.address, []):
+        form, read = concept_form(cte, c)
+        if form is ConceptForm.PLANNED_ROLLUP:
+            self._planned_rollup(node, read, cte, strict)
+        elif form is ConceptForm.UNGROUPED_ROLLUP:
+            self._column(node, cte, read, strict)
+        elif form is ConceptForm.LINEAGE and c.lineage:
             self._lineage(node, c, c.lineage, cte, strict)
         elif not self._column(node, cte, c, strict) and (
             strict and not isinstance(cte, UnionCTE)
@@ -528,39 +525,17 @@ class ReadResolver:
         if filtered is not None and _reads_unfiltered_partial(cte, c):
             self.expr(node, filtered[1].conditional, cte, strict)
 
-    def _ungrouped_rollup(
-        self, node: ReadNode, c: BuildConcept, cte: CTE | UnionCTE, strict: bool
-    ) -> bool:
-        if not isinstance(cte, CTE) or cte.group_to_grain:
-            return False
-        partial = cte.partial_sources.get(c.address)
-        if partial is None:
-            return False
-        parents = {p.name: p for p in cte.parent_ctes}
-        sources = cte.source_map.get(c.address, [])
-        if not sources or any(
-            (p := parents.get(s)) is None or p.get_concept(c.address) is not None
-            for s in sources
-        ):
-            return False
-        return self._column(node, cte, partial, strict)
-
     def _column(
         self, node: ReadNode, cte: CTE | UnionCTE, c: BuildConcept, strict: bool
     ) -> bool:
         """`c` read off this CTE's sources; False when it has none."""
-        if isinstance(cte, CTE):
-            reads = cte.column_reads(c)
-        else:
-            reads = [(c, s) for s in cte.source_map.get(c.address, [])]
-        if not reads:
-            inlined = cte.inlined_parent_providing(c) if isinstance(cte, CTE) else None
-            if inlined is None:
-                return False
-            node.read(inlined.name, c.address)
-            self._alias(node, cte, inlined.consumer_column(c), strict)
-            return True
-        for member, source in reads:
+        read = column_read(cte, c)
+        if read is None:
+            return False
+        if read.inlined is not None:
+            node.read(read.inlined.name, c.address)
+            self._alias(node, cte, read.inlined.consumer_column(c), strict)
+        for member, source in read.reads:
             node.read(source, member.address)
             self._alias(node, cte, cte.get_alias(member, source), strict)
         return True
@@ -621,12 +596,9 @@ class ReadResolver:
     def _union_arm(
         self, node: ReadNode, lineage: BuildFunction, cte: CTE | UnionCTE
     ) -> None:
-        for argument in lineage.arguments:
-            if isinstance(argument, BuildConcept) and (
-                argument.address in cte.output_columns
-            ):
-                self.expr(node, argument, cte)
-                return
+        arm = union_arm(lineage, cte)
+        if arm is not None:
+            self.expr(node, arm, cte)
 
     def _multiselect(
         self,
@@ -808,25 +780,12 @@ class ReadResolver:
         """Read `rc` off its existence source; returns the subselect's FROM,
         which tells one source from another."""
         assert cte is not None, "Subselects must be rendered with a CTE in context"
-        if rc.address in cte.existence_source_map:
-            lookup = cte.existence_source_map[rc.address]
-        else:
-            lookup = cte.source_map.get(rc.address, [])
-        target = preferred or (lookup[0] if lookup else None)
-        if target is None:
+        source = existence_source(rc, cte, preferred)
+        if source.target is None:
             return _MISSING
-        inlined = (
-            cte.inlined_parent_for_source(target) if isinstance(cte, CTE) else None
-        )
-        if inlined is None:
-            node.read(target, rc.address)
-            alias = _existence_alias(target, cte)
-            return target if alias == target else f"{target} as {alias}"
-        assert isinstance(cte, CTE)
-        target = cte.source_key_for(target)
-        node.read(target, rc.address)
-        column = inlined.consumer_column(rc)
-        if not isinstance(column, (str, RawColumnExpr)):
-            self.expr(node, column, cte, strict)
-        alias = _existence_alias(target, cte)
-        return f"{inlined.datasource.safe_location} as {alias}"
+        node.read(source.target, rc.address)
+        if source.inlined is not None:
+            column = source.inlined.consumer_column(rc)
+            if not isinstance(column, (str, RawColumnExpr)):
+                self.expr(node, column, cte, strict)
+        return source.from_clause or _MISSING

@@ -31,15 +31,7 @@ from trilogy.dialect.base_concepts import (
     ConceptRenderer,
 )
 from trilogy.dialect.base_expressions import _unwrap_parenthetical
-
-
-def _existence_alias(target: str, cte: "CTE | UnionCTE | None") -> str:
-    """The name a membership subselect reads its set under. Reusing an alias
-    the outer FROM already binds would shadow it, so the probe would read the
-    subselect's own rows instead of the outer row."""
-    if isinstance(cte, CTE) and target in cte.from_scope_aliases():
-        return f"{target}_set"
-    return target
+from trilogy.dialect.read_decisions import existence_source
 
 
 def _is_build_row_tuple(x: Any) -> bool:
@@ -207,45 +199,27 @@ class MembershipRenderer(ConceptRenderer):
         against its existence source, mirroring the single-column path (including
         inlined-parent physical columns). ``preferred`` pins the source (a
         composite tuple's common source, validated by the caller)."""
-        lookup_cte = cte
-        assert lookup_cte, "Subselects must be rendered with a CTE in context"
-        if rc.address not in lookup_cte.existence_source_map:
-            lookup = lookup_cte.source_map.get(
-                rc.address,
-                [INVALID_REFERENCE_STRING(f"Missing source reference to {rc.address}")],
-            )
-        else:
-            lookup = lookup_cte.existence_source_map[rc.address]
-        if preferred is not None:
-            target = preferred
-        else:
-            target = (
-                lookup[0]
-                if lookup
-                else INVALID_REFERENCE_STRING(f"Missing source CTE for {rc.address}")
-            )
-        inlined_parent = (
-            cte.inlined_parent_for_source(target) if isinstance(cte, CTE) else None
-        )
-        if inlined_parent is not None:
-            assert isinstance(cte, CTE)
-            target = cte.source_key_for(target)
+        assert cte, "Subselects must be rendered with a CTE in context"
+        source = existence_source(rc, cte, preferred)
+        if source.target is None:
+            reason = "CTE for" if source.mapped else "reference to"
+            target = INVALID_REFERENCE_STRING(f"Missing source {reason} {rc.address}")
             self.used_map[target].add(rc.address)
-            alias = _existence_alias(target, cte)
-            phys = inlined_parent.consumer_column(rc)
-            if isinstance(phys, str):
-                col_ref = f"{alias}.{self.QUOTE_CHARACTER}{phys}{self.QUOTE_CHARACTER}"
-            elif isinstance(phys, RawColumnExpr):
-                col_ref = phys.text
-            else:
-                col_ref = self.render_expr(phys, cte=cte, raise_invalid=raise_invalid)
-            return f"{inlined_parent.datasource.safe_location} as {alias}", col_ref
-        self.used_map[target].add(rc.address)
-        alias = _existence_alias(target, cte)
-        col_ref = (
-            f"{alias}.{self.QUOTE_CHARACTER}{rc.safe_address}{self.QUOTE_CHARACTER}"
-        )
-        return (target if alias == target else f"{target} as {alias}"), col_ref
+            return target, f"{target}.{self._quote(rc.safe_address)}"
+        self.used_map[source.target].add(rc.address)
+        from_clause = source.from_clause
+        assert from_clause is not None
+        if source.inlined is None:
+            return from_clause, f"{source.alias}.{self._quote(rc.safe_address)}"
+        phys = source.inlined.consumer_column(rc)
+        if isinstance(phys, str):
+            return from_clause, f"{source.alias}.{self._quote(phys)}"
+        if isinstance(phys, RawColumnExpr):
+            return from_clause, phys.text
+        return from_clause, self.render_expr(phys, cte=cte, raise_invalid=raise_invalid)
+
+    def _quote(self, name: str) -> str:
+        return f"{self.QUOTE_CHARACTER}{name}{self.QUOTE_CHARACTER}"
 
     def render_composite_membership(
         self,
