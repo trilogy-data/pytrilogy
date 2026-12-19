@@ -2,6 +2,7 @@
 them, a region domain's own placement and the relation hosts it reads
 through."""
 
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.models.build.conditions import BoolExpr
 
 from .placement_base import ConditionPlacement, PlacementReason, _PlacementScope
@@ -24,6 +25,17 @@ from .placement_relation_hosts import _at_final, _relation_hosts
 from .placement_upstream import _upstream_most_placements
 
 
+def _holds_on_null(atom: BoolExpr, row_inputs: set[str]) -> bool:
+    """Whether a padded row can pass the atom. A membership that rejects a
+    NULL of every column it reads keeps its upstream hosts; OR'd with
+    another family's atom (`user_id = 3 or product_id in <set>`) it holds
+    where its own column pads, so it is tested where the region's rows join
+    back."""
+    return not any(atom.existence_arguments) or not row_inputs <= (
+        gather_non_null_proofs(atom)
+    )
+
+
 def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlacement]:
     """Where one decomposed condition atom is injected."""
     row_inputs = {c.address for c in atom.row_arguments}
@@ -39,7 +51,7 @@ def _place_atom(atom: BoolExpr, scope: _PlacementScope) -> list[ConditionPlaceme
     restricted, placed = _within_producer_closures(atom, row_inputs, candidates, scope)
     if placed is not None:
         return placed
-    if not any(atom.existence_arguments) and _reads_past_region_domain(
+    if _holds_on_null(atom, row_inputs) and _reads_past_region_domain(
         row_inputs, scope
     ):
         return [_region_domain_placement(atom, row_inputs, candidates, scope)]

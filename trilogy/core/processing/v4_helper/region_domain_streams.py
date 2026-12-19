@@ -21,6 +21,7 @@ def carry_region_spans(
     domains: list[GroupBucket],
     keyspace: Keyspace,
     environment: BuildEnvironment,
+    set_only: frozenset[str],
 ) -> None:
     """The region's rows join back on its spans, so every scan they pair with
     carries them.
@@ -32,7 +33,8 @@ def carry_region_spans(
     reads something absent on the region: a WHERE over such a value beside
     dimension-only outputs (`select customer_id, name where status is null`)
     reaches FINAL as a producer of its own, and pairs with the domain only on
-    the span. Without it the merge is keyless."""
+    the span. Without it the merge is keyless. A scan in `set_only` defines
+    only sets, which feed no rows: it carries nothing."""
     for bucket in domains:
         region = keyspace.region_of(bucket.extent_spans)
         assert region is not None, bucket.extent_spans
@@ -50,6 +52,7 @@ def carry_region_spans(
         for scan in buckets.values():
             if (
                 scan.reason is not RootReason.CONDITION
+                or scan.group_id in set_only
                 or scan.scope != scope
                 or all(keyspace.carried_on(m, region) for m in scan.primary_members)
             ):

@@ -34,8 +34,8 @@ from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 
-from .constants import GROUPING_DERIVATIONS, DepthLabel
-from .edges import EdgeMap
+from .constants import GROUPING_DERIVATIONS, DepthLabel, EdgeKind
+from .edges import EdgeMap, edge_kind
 from .keyspace_region_reads import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason
 from .region_domain_base import RegionDomain
@@ -279,11 +279,62 @@ def partition_root_demand(
         for stage, root_sets in roots_by_stage.items()
     }
     scans = _add_condition_scans(buckets, concept_attrs, roots_by_stage)
-    carry_region_spans(buckets, own, keyspace, environment)
+    carry_region_spans(
+        buckets,
+        own,
+        keyspace,
+        environment,
+        _set_only_scans(scans, condition_nodes, concept_graph, concept_edges),
+    )
     trace_buckets("condition scans added, spans carried", buckets, primary_group)
     return RootPartition(
         _condition_feeders(scans, roots_by_stage), condition_nodes, domains
     )
+
+
+def _set_only_scans(
+    scans: dict[int | None, list[GroupBucket]],
+    condition_nodes: set[str],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+) -> frozenset[str]:
+    """The condition scans whose roots only define semijoin sets: a set feeds
+    no rows, so nothing pairs such a scan with a region's rows on its spans."""
+    return frozenset(
+        scan.group_id
+        for stage_scans in scans.values()
+        for scan in stage_scans
+        if _defines_sets_only(
+            scan.primary_node_ids, condition_nodes, concept_graph, concept_edges
+        )
+    )
+
+
+def _defines_sets_only(
+    roots: Sequence[str],
+    condition_nodes: set[str],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+) -> bool:
+    """Every edge leaving the condition subgraph `roots` feed is an existence
+    edge."""
+    reached = {
+        succ
+        for root in roots
+        for succ in concept_graph.successors(root)
+        if succ in condition_nodes
+    }
+    stack = list(reached)
+    while stack:
+        node = stack.pop()
+        for succ in concept_graph.successors(node):
+            if succ in condition_nodes:
+                if succ not in reached:
+                    reached.add(succ)
+                    stack.append(succ)
+            elif edge_kind(concept_edges, node, succ) != EdgeKind.EXISTENCE:
+                return False
+    return bool(reached)
 
 
 def _add_region_domains(
