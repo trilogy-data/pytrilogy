@@ -1,6 +1,8 @@
 import math
 import re
 from collections.abc import Callable
+from fractions import Fraction
+from functools import partial
 from typing import Any, ClassVar
 
 from jinja2 import Template
@@ -129,6 +131,10 @@ def _literal(text: str) -> Callable[[re.Match[str]], str]:
     return lambda _: text
 
 
+def inlined(value: str) -> bool:
+    return '"' not in value
+
+
 def bind(value: str, levels: list[Level], body: str) -> str:
     """`body` over names each bound once, a level reading only the names of
     the levels before it and `VALUE` the operand. A correlated subquery per
@@ -139,7 +145,7 @@ def bind(value: str, levels: list[Level], body: str) -> str:
     inlined: SQLite evaluates an uncorrelated subquery once per query, not
     once per row."""
     named = [pair for level in levels for pair in level]
-    if '"' not in value:
+    if inlined(value):
         for name, expr in reversed([(VALUE, value), *named]):
             body = re.sub(rf"\b{name}\b", _literal(f"({expr})"), body)
         return body
@@ -308,19 +314,166 @@ def int64_fits(text: str, number: str) -> str:
     )
 
 
+# a text is M * 10**j, j = STEP * a + b with b in [0, STEP + 1] (the 15 digit
+# j is the 16's plus 1 or 2): 10**b is a double, and the table holds every
+# normal double's 10**(STEP * a) as a double-double, times 2**SCALE where
+# a < 0 so that its low part is normal too
+STEP, POWERS, SCALE = 21, range(-16, 14), 600
+SPLITTER = "134217729.0"
+ROUND_TRIP_DIGITS = (15, 16)
+
+
+def _name(part: str, digits: int | None = None) -> str:
+    return f"_trilogy_{part}{digits or ''}"
+
+
+def _exact(x: float) -> str:
+    """A double as SQL with no numeral to parse."""
+    if x == 0:
+        return "0.0"
+    mantissa, exponent = math.frexp(x)
+    return f"({int(mantissa * 2**53)} * power(2.0, {exponent - 53}))"
+
+
+def _power_table(low: bool) -> str:
+    branches = []
+    for a in POWERS:
+        exact = Fraction(10) ** (STEP * a) * (2**SCALE if a < 0 else 1)
+        high = float(exact)
+        part = float(exact - Fraction(high)) if low else high
+        branches.append(f"WHEN {a} THEN {_exact(part)}")
+    return f"CASE {_name('a')} {' '.join(branches)} END"
+
+
+def _high(x: str) -> str:
+    """Veltkamp's split: the top 26 bits of `x`, whose products are exact."""
+    return f"({x} * {SPLITTER} - ({x} * {SPLITTER} - {x}))"
+
+
+def _product_error(x: str, x_high: str, y: str, y_high: str) -> str:
+    """`x * y - fl(x * y)`, exactly (Dekker's two-product)."""
+    x_low, y_low = f"({x} - {x_high})", f"({y} - {y_high})"
+    return (
+        f"((({x_high} * {y_high} - {x} * {y}) + {x_high} * {y_low}"
+        f" + {x_low} * {y_high}) + {x_low} * {y_low})"
+    )
+
+
+def _power_of_ten(b: str) -> str:
+    """10**b for b in [0, 22], exactly: two integers' product, never a libm."""
+    return (
+        f"CAST(substr('1{'0' * 18}', 1, min({b}, 18) + 1) AS INTEGER) * 1.0"
+        f" * CAST(substr('1{'0' * 4}', 1, max({b} - 18, 0) + 1) AS INTEGER)"
+    )
+
+
+Named = Callable[[str], str]
+
+
+def _each(*parts: Callable[[int, Named], tuple[str, str]]) -> Level:
+    """Each part once per digit count, its names suffixed with the count."""
+    return [
+        part(n, partial(_name, digits=n)) for n in ROUND_TRIP_DIGITS for part in parts
+    ]
+
+
+def _round_trip_levels() -> list[Level]:
+    """Whether the 15 and 16 digit texts read back as the value, without
+    SQLite's text-to-real parse, which is an ulp off near a rounding boundary
+    on some versions (3.45, Ubuntu 24.04's). M * 10**b is a double-double
+    exactly (M as an even double plus 0 or 1), its product with the table's
+    10**(STEP * a) one to ~2**-104, and the IEEE sum of the pair the double
+    nearest the text (scaled as the table is). A text exactly between two
+    doubles has a = 0, or 10**STEP's low part 0: both exact."""
+    a = _name("a")
+    j16 = _name("power", 16)
+    floor_a = (
+        f"CASE WHEN {j16} >= 0 THEN {j16} / {STEP}"
+        f" ELSE -(({STEP - 1} - {j16}) / {STEP}) END"
+    )
+    scale = f"CASE WHEN {a} < 0 THEN power(2.0, {SCALE}) ELSE 1.0 END"
+
+    return [
+        _each(lambda n, x: (x("text"), f"printf('%.{n - 1}e', abs({VALUE}))")),
+        _each(
+            lambda n, x: (
+                x("mantissa"),
+                (
+                    f"CAST(substr({x('text')}, 1, 1)"
+                    f" || substr({x('text')}, 3, {n - 1}) AS INTEGER)"
+                ),
+            ),
+            lambda n, x: (
+                x("power"),
+                f"CAST(substr({x('text')}, {n + 3}) AS INTEGER) - {n - 1}",
+            ),
+        ),
+        [
+            (a, floor_a),
+            *_each(
+                lambda n, x: (
+                    x("even"),
+                    f"({x('mantissa')} - {x('mantissa')} % 2) * 1.0",
+                ),
+                lambda n, x: (x("odd"), f"{x('mantissa')} % 2"),
+            ),
+        ],
+        [
+            (_name("high"), _power_table(low=False)),
+            (_name("low"), _power_table(low=True)),
+            *_each(
+                lambda n, x: (x("ten"), _power_of_ten(f"{x('power')} - {STEP} * {a}"))
+            ),
+        ],
+        [
+            (_name("high_split"), _high(_name("high"))),
+            (_name("scaled"), f"abs({VALUE}) * {scale}"),
+            *_each(lambda n, x: (x("ten_split"), _high(x("ten")))),
+        ],
+        _each(
+            lambda n, x: (x("base"), f"{x('even')} * {x('ten')}"),
+            lambda n, x: (
+                x("base_low"),
+                _product_error(x("even"), _high(x("even")), x("ten"), x("ten_split"))
+                + f" + {x('odd')} * {x('ten')}",
+            ),
+        ),
+        _each(lambda n, x: (x("base_split"), _high(x("base")))),
+    ]
+
+
+def _reads_back(digits: int, exact: bool) -> str:
+    parsed = f"CAST(printf('%!.{digits - 1}e', {VALUE}) AS REAL) = {VALUE}"
+    if not exact:
+        return parsed
+    base, low = _name("base", digits), _name("base_low", digits)
+    high = _name("high")
+    error = _product_error(base, _name("base_split", digits), high, _name("high_split"))
+    nearest = (
+        f"{base} * {high} + ({error} + ({base} * {_name('low')} + {low} * {high}))"
+    )
+    # a subnormal rounds to fewer bits than the pair's sum
+    return (
+        f"CASE WHEN abs({VALUE}) >= power(2.0, -1022)"
+        f" THEN {nearest} = {_name('scaled')} ELSE {parsed} END"
+    )
+
+
 def write_float(value: str) -> str:
     """`repr`'s text: the fewest digits from 15 to 17 that read back as the
     value (printf's are exact to 15 only), fixed or `e±XX` by the exponent.
     `%!` drops a fraction's trailing zeros and keeps `.0`."""
     scientific = f"printf('%!.*e', {DIGITS}, {VALUE})"
+    # inlined, the levels' names would multiply: SQLite's parse decides
+    exact = not inlined(value)
     levels = [
+        *(_round_trip_levels() if exact else []),
         [
             (
                 DIGITS,
                 (
-                    f"CASE WHEN CAST(printf('%!.14e', {VALUE}) AS REAL) = {VALUE}"
-                    f" THEN 14 WHEN CAST(printf('%!.15e', {VALUE}) AS REAL) = {VALUE}"
-                    " THEN 15 ELSE 16 END"
+                    f"CASE WHEN {_reads_back(15, exact)} THEN 14"
+                    f" WHEN {_reads_back(16, exact)} THEN 15 ELSE 16 END"
                 ),
             )
         ],

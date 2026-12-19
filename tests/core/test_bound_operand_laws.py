@@ -31,6 +31,7 @@ from tests.windows.test_window_laws import CHDB
 from trilogy import Dialects, Environment
 from trilogy.constants import Rendering
 from trilogy.core.casts import float_to_text
+from trilogy.dialect.sqlite import write_float
 from trilogy.parser import parse
 from trilogy.render import get_dialect_generator
 
@@ -229,6 +230,44 @@ def test_sqlite_reads_parse_before_3_46(expr: str) -> None:
     done = subprocess.run(
         [str(OLD_SQLITE), "-I", "-c", RUN],
         input=json.dumps([strings, _sqlite_sql(expr)]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == expected
+
+
+# SQLite before 3.47 reads each one's 15 or 16 digit text an ulp off: as
+# another value (the first two) or as not the value (the issue's 17 digits)
+MISREAD = [
+    3.7398571428571426e60,
+    -3.5723687970316998e264,
+    1.4892374438638298e-73,
+    -1.8184e-16,
+]
+# a column binds the operand once; a column-free one is inlined
+COLUMN = '"t"."x"'
+WRITE = """
+import json, sqlite3, sys
+sql, values = json.load(sys.stdin)
+conn = sqlite3.connect(":memory:")
+print(json.dumps([conn.execute(sql, (v,)).fetchone()[0] for v in values]))
+"""
+
+
+def test_sqlite_float_text_without_its_parse() -> None:
+    """The 15 and 16 digit texts are checked against the value with exact
+    arithmetic, not SQLite's text-to-real parse (#1308)."""
+    sql = f"select {write_float(COLUMN)} from (select ? as x) as t"
+    conn = sqlite3.connect(":memory:")
+    expected = [float_to_text(v) for v in MISREAD]
+    assert [conn.execute(sql, (v,)).fetchone()[0] for v in MISREAD] == expected
+    if not OLD_SQLITE.exists():
+        return
+    done = subprocess.run(
+        [str(OLD_SQLITE), "-I", "-c", WRITE],
+        input=json.dumps([sql, MISREAD]),
         capture_output=True,
         text=True,
         check=False,
