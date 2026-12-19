@@ -558,6 +558,15 @@ def test_deepseek_thinking_default(model: str, thinking: bool | None) -> None:
     assert DeepSeekProvider(name="ds", model=model, api_key="x").thinking is thinking
 
 
+def test_build_provider_deepseek() -> None:
+    from trilogy.ai.enums import Provider
+    from trilogy.ai.execute import build_provider
+
+    provider = build_provider(Provider.DEEPSEEK, "deepseek-flash", "x")
+    assert isinstance(provider, DeepSeekProvider)
+    assert provider.model == "deepseek-flash"
+
+
 def test_deepseek_posts_to_deepseek_url(monkeypatch):
     """Round-trip: a generate_completion call lands at the DeepSeek URL with
     the DEEPSEEK_API_KEY in the Authorization header, not OpenAI's URL/key."""
