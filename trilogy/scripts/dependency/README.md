@@ -68,6 +68,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 resolved at run time), `query` (a view, no physical table), or `file`. Flags
 `is_root`, `is_partial`, and `is_partitioned` mirror the corresponding modifiers.
 
+### Concept resolution
+
+`resolve_concepts` resolves every concept a file defines, declared, derived,
+selected, exposed by a rowset or imported, through to its datatype, with no
+python. It is what an editor needs to say what `order.total / 2` is.
+
+```rust
+use std::path::Path;
+use trilogy_parser::{resolve_concepts, FileSystemLoader};
+
+let text = "import std.money;\nkey id int;\nproperty id.price numeric(15,2)::usd;\nauto half <- price / 2;";
+let resolved = resolve_concepts(text, Some(Path::new("model/orders.preql")), &FileSystemLoader)?;
+let half = resolved.get("half").unwrap();
+assert_eq!(half.datatype_text, "numeric(15,2)::usd");
+```
+
+Each `ConceptInfo` has its `address`, `datatype` (structured: scalar, numeric,
+trait, array, map, struct, enum, validated) and `datatype_text` (as written in
+Trilogy), `purpose`, `derivation`, `origin`, description and source position.
+What cannot be resolved is typed `unknown` and reported in `diagnostics`; it
+is never guessed.
+
+Imports are read through a `SourceLoader`: `FileSystemLoader`, or a
+`HashMap<PathBuf, String>` for a caller holding files in memory (a web UI).
+`import std.*` is served from a copy of the standard library embedded in the
+crate.
+
+This is a port of the typing half of pytrilogy's hydration, held to it by
+`tests/parsing/test_rust_concepts.py`, which resolves every model in the
+pytrilogy repository both ways and requires the same datatypes. `purpose` and
+`derivation` agree for all but a handful of concepts and are held to a floor
+there. pytrilogy itself still hydrates in python.
+
 ## CLI Usage
 
 ### Parse a single file
@@ -87,6 +120,16 @@ trilogy-parser-cli parse path/to/directory --recursive --format json
 ```bash
 trilogy-parser-cli resolve path/to/file.preql --format pretty
 ```
+
+### Resolve concepts
+
+```bash
+trilogy-parser-cli concepts path/to/file.preql --format pretty
+```
+
+Prints, per file, its `concepts` and `diagnostics`. `--internal` adds the
+concepts an author never names (a rowset's private aliases, unnamed select
+outputs).
 
 ### Analyze datasources
 
@@ -193,7 +236,8 @@ valid Trilogy source.
 The higher-level helpers (`parse_file`, `parse_imports`, `ImportResolver`) walk
 only the dependency-relevant constructs of that tree: imports, datasource
 declarations, and persist statements. Everything else in a file is parsed and
-skipped. For anything beyond dependency analysis, drive the grammar directly.
+skipped. `resolve_concepts` walks the concept-defining ones as well. For
+anything else, drive the grammar directly.
 
 ### Tree shape
 

@@ -1,8 +1,11 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use trilogy_parser::{collect_preql_files, parse_file, DatasourceDeclaration, ImportResolver, ParsedFile};
+use trilogy_parser::{
+    collect_preql_files, parse_file, resolve_concepts_in_file, ConceptInfo, DatasourceDeclaration,
+    Diagnostic, ImportResolver, ParsedFile,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -47,6 +50,15 @@ enum Commands {
         /// Recursively search directories
         #[arg(long, short)]
         recursive: bool,
+    },
+    /// Resolve every concept the files define, through to its datatype
+    Concepts {
+        /// PreQL files to resolve
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Include internal concepts (rowset aliases, unnamed select outputs)
+        #[arg(long)]
+        internal: bool,
     },
 }
 
@@ -160,6 +172,7 @@ fn main() -> ExitCode {
         Commands::Datasources { path, recursive } => {
             handle_datasources(path, *recursive, cli.format)
         }
+        Commands::Concepts { paths, internal } => handle_concepts(paths, *internal, cli.format),
     };
 
     match result {
@@ -180,6 +193,42 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ConceptsOutput {
+    Resolved { concepts: Vec<ConceptInfo>, diagnostics: Vec<Diagnostic> },
+    Failed { error: String },
+}
+
+fn resolve_concepts_output(path: &Path, internal: bool) -> ConceptsOutput {
+    match resolve_concepts_in_file(path) {
+        Ok(resolved) => ConceptsOutput::Resolved {
+            concepts: resolved
+                .concepts
+                .into_iter()
+                .filter(|x| internal || !x.is_internal())
+                .collect(),
+            diagnostics: resolved.diagnostics,
+        },
+        Err(e) => ConceptsOutput::Failed { error: e.to_string() },
+    }
+}
+
+fn handle_concepts(
+    paths: &[PathBuf],
+    internal: bool,
+    format: OutputFormat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let files: BTreeMap<&PathBuf, ConceptsOutput> =
+        paths.iter().map(|x| (x, resolve_concepts_output(x, internal))).collect();
+    let text = match format {
+        OutputFormat::Json => serde_json::to_string(&files)?,
+        OutputFormat::Pretty => serde_json::to_string_pretty(&files)?,
+    };
+    println!("{text}");
+    Ok(())
 }
 
 fn handle_parse(

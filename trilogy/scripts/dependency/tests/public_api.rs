@@ -4,8 +4,12 @@
 //! claim.
 
 use pest::Parser;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use trilogy_parser::{
-    parse_file, parse_imports, AddressKind, ParseError, PersistMode, Rule, TrilogyParser,
+    parse_file, parse_imports, resolve_concepts, AddressKind, ConceptOrigin, DataType,
+    Derivation, FileSystemLoader, ParseError, PersistMode, Purpose, Rule, ScalarType,
+    TrilogyParser,
 };
 
 #[test]
@@ -65,4 +69,44 @@ fn import_and_persist_surfaces_are_public() {
     let parsed = parse_file("persist orders;").unwrap();
     assert_eq!(parsed.persists[0].mode, PersistMode::Persist);
     assert_eq!(parsed.persists[0].target_datasource, "orders");
+}
+
+#[test]
+fn concepts_resolve_to_datatypes() {
+    let text = "import std.money;
+key id int;
+property id.price numeric(15,2)::usd;
+metric total <- sum(price);
+auto half <- price / 2;
+select id, upper(id::string) -> label, count(price) -> priced;";
+    let resolved = resolve_concepts(text, None, &FileSystemLoader).unwrap();
+    assert!(resolved.diagnostics.is_empty(), "{:?}", resolved.diagnostics);
+    let half = resolved.get("half").unwrap();
+    assert_eq!(half.datatype_text, "numeric(15,2)::usd");
+    assert_eq!((half.purpose, half.derivation), (Purpose::Property, Derivation::Basic));
+    let total = resolved.get("local.total").unwrap();
+    assert_eq!((total.purpose, total.derivation), (Purpose::Metric, Derivation::Aggregate));
+    let label = resolved.get("label").unwrap();
+    assert_eq!(label.datatype, DataType::Scalar { ty: ScalarType::String });
+    assert_eq!(label.origin, ConceptOrigin::Select);
+    assert_eq!(resolved.get("priced").unwrap().datatype_text, "int");
+}
+
+#[test]
+fn concepts_resolve_through_in_memory_imports() {
+    let mut files = HashMap::new();
+    files.insert(PathBuf::from("model/customer.preql"), "key id int;\nproperty id.joined datetime;".to_string());
+    let text = "import customer as customer;\nauto year <- customer.joined.year;";
+    let resolved = resolve_concepts(text, Some(Path::new("model/orders.preql")), &files).unwrap();
+    assert_eq!(resolved.get("customer.joined").unwrap().datatype_text, "datetime");
+    assert_eq!(resolved.get("year").unwrap().datatype_text, "int::year");
+    assert_eq!(resolved.get("customer.joined.year").unwrap().origin, ConceptOrigin::AutoDerived);
+}
+
+#[test]
+fn an_unresolved_name_is_unknown_not_guessed() {
+    let resolved = resolve_concepts("auto x <- missing + 1;", None, &FileSystemLoader).unwrap();
+    assert_eq!(resolved.get("x").unwrap().datatype_text, "unknown");
+    assert_eq!(resolved.diagnostics[0].message, "Undefined concept: missing");
+    assert_eq!(resolved.diagnostics[0].line, 1);
 }

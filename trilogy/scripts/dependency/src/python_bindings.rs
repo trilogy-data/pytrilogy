@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::graph::GraphCore;
 use crate::network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 use crate::resolver::ImportResolver;
+use crate::semantic::{resolve_concepts, FileSystemLoader};
 use crate::trilogy_parser::{
     parse_trilogy_syntax, parse_trilogy_syntax_calls, parse_trilogy_syntax_count,
     parse_trilogy_syntax_tuple, PestNode, PestToken,
@@ -24,7 +25,21 @@ fn _preql_import_resolver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_trilogy_syntax_calls, m)?)?;
     m.add_function(wrap_pyfunction!(enumerate_network_covers, m)?)?;
     m.add_function(wrap_pyfunction!(unique_by_attr, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve_concepts_json, m)?)?;
     Ok(())
+}
+
+/// Every concept `text` defines, resolved to its datatype, as the JSON the
+/// `concepts` CLI command prints for one file. `path` is the file the text
+/// is from; its imports are read from beside it.
+#[pyfunction]
+#[pyo3(signature = (text, path=None, internal=false))]
+fn resolve_concepts_json(text: &str, path: Option<PathBuf>, internal: bool) -> PyResult<String> {
+    let mut resolved = resolve_concepts(text, path.as_deref(), &FileSystemLoader)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    resolved.concepts.retain(|x| internal || !x.is_internal());
+    serde_json::to_string(&resolved)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
 /// `trilogy.utility.unique` for an attribute name: the first item holding
