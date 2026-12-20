@@ -288,12 +288,18 @@ def having(rng: random.Random, keys: list[str], targets: list):
     )
 
 
-def shape(seed: int) -> tuple[str, list[tuple]]:
+def parts(seed: int) -> tuple[list[str], list, tuple | None, tuple | None]:
+    """The select of `seed` before it is spelled: keys, targets, WHERE, HAVING."""
     rng = random.Random(seed)
     keys = rng.choice(KEYSETS)
     targets = [target(rng, keys) for _ in range(rng.choice([1, 1, 2]))]
     where = condition(rng, rng.choice([0, 1, 2])) if rng.random() < 0.85 else None
     hv = having(rng, keys, targets) if rng.random() < 0.25 else None
+    return keys, targets, where, hv
+
+
+def shape(seed: int) -> tuple[str, list[tuple]]:
+    keys, targets, where, hv = parts(seed)
     columns = list(keys) + [f"{target_text(t)} as v{i}" for i, t in enumerate(targets)]
     query = "select " + ", ".join(columns)
     if where:

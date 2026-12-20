@@ -10,7 +10,6 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import FunctionType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildComparison
-from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFilterItem,
@@ -51,6 +50,8 @@ from trilogy.dialect.read_decisions import (
     ConceptForm,
     column_read,
     concept_form,
+    filtered_partial,
+    stored_unfiltered_partial,
     union_arm,
 )
 
@@ -203,15 +204,10 @@ def _reads_unfiltered_partial(cte: CTE | UnionCTE, concept: BuildConcept) -> boo
     was matched to, so its filter is applied here. A table storing
     `agg(x ? c)` itself holds filtered values, and so does a CTE below that
     re-aggregated them already."""
+    stored = stored_unfiltered_partial(cte, concept)
+    if stored is not None:
+        return stored
     sources = set(cte.source_map.get(concept.address, []))
-    for datasource in cte.source.datasources:
-        if isinstance(datasource, BuildDatasource) and (
-            {datasource.name, datasource.safe_identifier} & sources
-        ):
-            return (
-                datasource.aggregate_column_for(concept) is None
-                and datasource.filtered_column_for(concept) is not None
-            )
     parent = next((p for p in cte.parent_ctes if p.name in sources), None)
     return (
         parent is not None
@@ -220,6 +216,7 @@ def _reads_unfiltered_partial(cte: CTE | UnionCTE, concept: BuildConcept) -> boo
             and parent.group_to_grain
             and concept.address in {r.address for r in parent.rollup_concepts}
         )
+        and not filtered_partial(parent, concept)
         and _reads_unfiltered_partial(parent, concept)
     )
 
@@ -360,6 +357,8 @@ class ConceptRenderer(ExpressionRenderer):
             return self._render_planned_rollup(read, cte, raise_invalid)
         if form is ConceptForm.UNGROUPED_ROLLUP:
             return self._render_sourced_concept(read, cte, raise_invalid)
+        if form is ConceptForm.FILTERED_PARTIAL:
+            return self._render_filtered_partial(read, cte, raise_invalid)
         if form is ConceptForm.LINEAGE and c.lineage:
             rval = self._render_from_lineage(c, c.lineage, cte, raise_invalid)
         else:
@@ -375,6 +374,20 @@ class ConceptRenderer(ExpressionRenderer):
         if isinstance(cte, CTE) and cte.zero_fills_count(c):
             rval = self.FUNCTION_MAP[FunctionType.COALESCE]([rval, "0"], [])
         return rval
+
+    def _render_filtered_partial(
+        self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool
+    ) -> str:
+        filtered = c.filtered_rollup
+        assert filtered is not None
+        condition = self.render_expr(
+            filtered[1].conditional, cte, raise_invalid=raise_invalid
+        )
+        stored = self._render_sourced_concept(c, cte, raise_invalid)
+        kept = f"CASE WHEN {condition} THEN {stored} ELSE NULL END"
+        if filtered[0][0] == FunctionType.COUNT:
+            return self.FUNCTION_MAP[FunctionType.COALESCE]([kept, "0"], [])
+        return kept
 
     def _render_planned_rollup(
         self, c: BuildConcept, cte: CTE | UnionCTE, raise_invalid: bool

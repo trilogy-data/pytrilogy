@@ -13,7 +13,8 @@ below is a function of the summary key `k`, so each reduces to
 1. **Value, not spelling** (`target_tuple_count`, `duplicate_target_slice`).
    A target group is any function of the key: a rename (`species as s`), a
    scalar of a stored column (`plant_year::int`, `plant_date.year` against a
-   stored `year(plant_date)`), a tuple, a column listed twice.
+   stored `year(plant_date)`), a tuple, a column listed twice, a value of two
+   tables keyed on the key (`joined_lookups_target`).
 2. **A key predicate inside the aggregate** (`filtered_count_exact`,
    `case_count_exact`). `count(x ? c)` with `c` a function of the key is the
    re-sum of the groups `c` keeps, written `sum(case when c then n end)` when
@@ -34,7 +35,9 @@ below is a function of the summary key `k`, so each reduces to
    predicate. Joining the summary to relation PAIRS and re-summing counts a
    group once per pair, so the joined pairs must be distinct per `(k, t)`
    (`collapsed_fanout_double_counts`, `distinct_pairs_resum_exact`,
-   `repeated_element_counts_once`).
+   `repeated_element_counts_once`). A WHERE on the key filters the summary's
+   rows before the join (`filtered_relation_resum_exact`), never the list's
+   (`relation_filtered_on_list_side_misreads`).
 7. **A scalar over an aggregate's own grain** (`case_on_aggregate_rows`).
    `sum(case when bucket = 'Native' then count(x) by bucket end)` reads
    `bucket` on the aggregate's rows; reading it from the finer table it is a
@@ -43,6 +46,20 @@ below is a function of the summary key `k`, so each reduces to
 8. **A bridge's columns** (`peel_bridges_only_on_its_columns`). A dimension
    peel read off a summary holds its keys and the summary's values, not what
    its keys determine: it bridges two groups only on columns it holds.
+
+9. **The summary's own grain** (`filtered_own_grain_exact`). At the grain the
+   summary stores, each group is one partial: `agg(x ? c)` is the CASE over
+   that partial with no re-aggregation, never the stored column itself
+   (`unfiltered_own_grain_misreads`). A partial read beside columns its grain
+   determines (`sum(x) by species` beside `tree_form`) still sits one row per
+   group (`determined_column_adds_no_row`); beside one it does not determine
+   it repeats (`undetermined_column_repeats_a_group`).
+10. **The fragment is closed** (`gated_where_exact`). A WHERE built with
+   `and`, `or` and `not` from key atoms and gates on stored aggregates
+   (`sum(x) by city > 5`) is a key predicate the summary evaluates itself
+   (`Cond.summary_reads_rows`), so every rule above holds under it. This is
+   the predicate `tests/discovery/test_summary_satisfaction_laws.py` decides
+   for each random select of the oracle sweep.
 
 What each rule needs of the summary is the same: the counted key is the
 summary's own aggregate argument (`Rollup.stored_column_answers_its_own_argument`),
@@ -94,6 +111,18 @@ theorem target_by_value (g : α → κ) (h₁ h₂ : κ → τ) (heq : ∀ k, h�
     (t : τ) (rows : List α) :
     slice (fun r => h₁ (g r)) t rows = slice (fun r => h₂ (g r)) t rows := by
   simp [slice, heq]
+
+/-- **Two lookups keyed on the summary key make a target.** A value computed
+from columns of two tables keyed on the summary's key (`len(native_ecoregions)
++ len(native_biomes)`, one list per species table) is a function of the key,
+so the summary joined to both lookups groups as the rows do. -/
+theorem joined_lookups_target {μ₁ μ₂ : Type} (g : α → κ) (ks : List κ)
+    (hnd : ks.Nodup) (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks)
+    (v : α → Option Int) (m₁ : κ → μ₁) (m₂ : κ → μ₂) (f : μ₁ → μ₂ → τ) (t : τ)
+    (hne : slice (fun r => f (m₁ (g r)) (m₂ (g r))) t rows ≠ []) :
+    sqlSum (stored g ks rows (countAgg v) (fun k => decide (f (m₁ k) (m₂ k) = t))) =
+      countAgg v (slice (fun r => f (m₁ (g r)) (m₂ (g r))) t rows) :=
+  Rollup.reaggregate_partial_count g ks hnd rows hcov v (fun k => f (m₁ k) (m₂ k)) t hne
 
 /-! ## 2. A key predicate inside the aggregate -/
 
@@ -541,6 +570,30 @@ theorem relation_resum_count_exact (g : α → κ) (ks : List κ) (hnd : ks.Nodu
   rw [distinct_pairs_resum_exact, ← h, coalesce0_sqlSum, stored]
   simp [List.map_map, Function.comp_def, countAgg]
 
+/-- **A WHERE on the key keeps whole summary rows before the pairs join.**
+Filtering the summary's groups by a key predicate `q` (`city = 'A'`, a
+property of the species) and then re-summing over the DISTINCT pairs counts
+the rows `q` keeps whose key's list names `t`. -/
+theorem filtered_relation_resum_exact (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
+    (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int)
+    (q : κ → Bool) (rel : κ → List τ) (t : τ) :
+    pairResum (fun k => sqlCount ((slice g k rows).map v))
+        (distinctPairs ((groups g ks rows).filter q) rel) t =
+      sqlCount (((keep g q rows).filter (fun r => decide (t ∈ rel (g r)))).map v) := by
+  have h := keyed_relation_count g ks hnd rows hcov v q
+    (fun k t => decide (t ∈ rel k)) t
+  rw [distinct_pairs_resum_exact, ← h, coalesce0_sqlSum, stored, List.filter_filter]
+  simp [List.map_map, Function.comp_def, countAgg, Bool.and_comm]
+
+/-- Filtering the list's side instead reads every summary row of a kept key:
+a species in city 0 keeps its city-1 row too. One tree in city 0 counts 3. -/
+theorem relation_filtered_on_list_side_misreads :
+    let summary : List ((Nat × Nat) × Int) := [((0, 7), 1), ((1, 7), 2)]
+    let kept := (summary.filter (fun p => p.1.1 = 0)).map (fun p => p.1.2)
+    ((summary.filter (fun p => p.1.2 ∈ kept)).map (·.2)).sum = 3 ∧
+      ((summary.filter (fun p => p.1.1 = 0)).map (·.2)).sum = 1 := by
+  decide
+
 omit [DecidableEq κ] in
 /-- A list holding each value once is its own dedup. -/
 theorem dedup_of_nodup (l : List τ) (h : l.Nodup) : dedup l = l := by
@@ -617,6 +670,185 @@ theorem peel_bridges_only_on_its_columns :
       peel.flatMap (fun p => (byForm.filter (·.1 = form p.2)).map (fun v => (p, v.2)))
     keyless.length = 4 ∧ paired = [((0, 0), 4), ((0, 1), 1)] := by
   decide
+
+/-! ## 9. The summary's own grain -/
+
+omit [DecidableEq τ] in
+/-- Inside one group a key condition is constant: it keeps every row's value
+or none. -/
+theorem filtered_on_group (g : α → κ) (c : κ → Bool) (v : α → Option Int) (k : κ)
+    (rows : List α) :
+    (slice g k rows).map (filtered v (fun r => c (g r))) =
+      if c k then (slice g k rows).map v else (slice g k rows).map (fun _ => none) := by
+  have h : ∀ r ∈ slice g k rows,
+      filtered v (fun r => c (g r)) r = if c k then v r else none := by
+    intro r hr
+    have hk : g r = k := by simpa [slice] using (List.mem_filter.mp hr).2
+    simp [filtered, hk]
+  rw [List.map_congr_left h]
+  by_cases hc : c k <;> simp [hc]
+
+theorem sqlSum_nones (l : List α) : sqlSum (l.map (fun _ => (none : Option Int))) = none :=
+  (sqlSum_none_iff _).mpr (by simp)
+
+omit [DecidableEq τ] in
+/-- **A filtered SUM at the summary's grain is the CASE over its partial.**
+`sum(x ? c) by k` on the summary's own rows is `case when c then sum(x) end`:
+no group, no re-sum. -/
+theorem filtered_own_grain_exact (g : α → κ) (c : κ → Bool) (v : α → Option Int)
+    (k : κ) (rows : List α) :
+    sumAgg (filtered v (fun r => c (g r))) (slice g k rows) =
+      if c k then sumAgg v (slice g k rows) else none := by
+  unfold sumAgg
+  rw [filtered_on_group]
+  by_cases hc : c k
+  · simp [hc]
+  · simp only [hc, Bool.false_eq_true, ite_false]
+    exact sqlSum_nones _
+
+omit [DecidableEq τ] in
+/-- The COUNT form: `coalesce(case when c then n end, 0)`. -/
+theorem filtered_own_grain_count (g : α → κ) (c : κ → Bool) (v : α → Option Int)
+    (k : κ) (rows : List α) :
+    sqlCount ((slice g k rows).map (filtered v (fun r => c (g r)))) =
+      if c k then sqlCount ((slice g k rows).map v) else 0 := by
+  rw [filtered_on_group]
+  by_cases hc : c k <;> simp [hc, sqlCount]
+
+/-- Reading the stored column for `sum(x ? c)` at the summary's grain answers
+the unfiltered sum on every group `c` rejects: 5 where the rows say NULL. -/
+theorem unfiltered_own_grain_misreads :
+    let rows : List (Nat × Int) := [(1, 5)]
+    let v : Nat × Int → Option Int := fun r => some r.2
+    sumAgg v (slice (·.1) 1 rows) = some 5 ∧
+      sumAgg (filtered v (fun r => decide (r.1 = 2))) (slice (·.1) 1 rows) = none := by
+  decide
+
+omit [DecidableEq κ] [DecidableEq τ] in
+/-- **A column the grain determines adds no row.** Rows holding a key beside
+a function of it are still one per key: `sum(x) by species` read beside
+`tree_form` is read once per species. -/
+theorem determined_column_adds_no_row (ks : List κ) (h : κ → τ) (hnd : ks.Nodup) :
+    (ks.map (fun k => (k, h k))).Nodup := by
+  induction ks with
+  | nil => simp
+  | cons k ks ih =>
+    rw [List.nodup_cons] at hnd
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, Prod.mk.injEq, not_exists,
+      not_and]
+    exact ⟨fun x hx hk => absurd (hk ▸ hx) hnd.1, ih hnd.2⟩
+
+/-- Beside a column the grain does not determine, a group repeats: the
+per-species sum 5 read beside two cities is two rows, and their sum is 10. -/
+theorem undetermined_column_repeats_a_group :
+    let partials : List (Nat × Int) := [(0, 5)]
+    let cities : List (Nat × Nat) := [(0, 1), (0, 2)]
+    let beside := partials.flatMap (fun p => (cities.filter (·.1 = p.1)).map (fun _ => p.2))
+    beside.sum = 10 ∧ (partials.map (·.2)).sum = 5 := by
+  decide
+
+/-! ## 10. The fragment is closed -/
+
+/-- An aggregate the summary stores, with the re-aggregation that rolls it up
+under any key predicate. -/
+structure Rolled (g : α → κ) (ks : List κ) (rows : List α) where
+  agg : List α → Option Int
+  re : List (Option Int) → Option Int
+  exact : ∀ q : κ → Bool, re (stored g ks rows agg q) = agg (keep g q rows)
+
+def Rolled.sum (g : α → κ) (ks : List κ) (hnd : ks.Nodup) (rows : List α)
+    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) : Rolled g ks rows :=
+  ⟨sumAgg v, sqlSum, Rollup.sum_exact g ks hnd rows hcov v⟩
+
+def Rolled.count (g : α → κ) (ks : List κ) (hnd : ks.Nodup) (rows : List α)
+    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) : Rolled g ks rows :=
+  ⟨countAgg v, fun xs => some (coalesce0 (sqlSum xs)),
+    fun q => congrArg some (Rollup.count_coalesce g ks hnd rows hcov v q)⟩
+
+def Rolled.min (g : α → κ) (ks : List κ) (rows : List α)
+    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) : Rolled g ks rows :=
+  ⟨minAgg v, sqlMin, Rollup.min_exact g ks rows hcov v⟩
+
+def Rolled.max (g : α → κ) (ks : List κ) (rows : List α)
+    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) : Rolled g ks rows :=
+  ⟨maxAgg v, sqlMax, Rollup.max_exact g ks rows hcov v⟩
+
+/-- A WHERE of the fragment. `atom` is any condition on the key (a row
+comparison, a membership, a NULL test of a key column or of a property of
+one); `gate` tests a stored aggregate over the group `c` puts a key in
+(`sum(x) by city > 5`; `by *` is a constant `c`). A condition is read as "is
+TRUE", so `not` is its complement. -/
+inductive Cond (g : α → κ) (ks : List κ) (rows : List α) (σ : Type) where
+  | atom (q : κ → Bool)
+  | gate (m : Rolled g ks rows) (c : κ → σ) (p : Option Int → Bool)
+  | and (a b : Cond g ks rows σ)
+  | or (a b : Cond g ks rows σ)
+  | not (a : Cond g ks rows σ)
+
+variable {σ : Type} [DecidableEq σ]
+
+/-- The condition as the rows read it: a gate aggregates every row of its
+group. -/
+def Cond.onRows {g : α → κ} {ks : List κ} {rows : List α} :
+    Cond g ks rows σ → α → Bool
+  | .atom q, r => q (g r)
+  | .gate m c p, r => p (m.agg (slice (fun r' => c (g r')) (c (g r)) rows))
+  | .and a b, r => a.onRows r && b.onRows r
+  | .or a b, r => a.onRows r || b.onRows r
+  | .not a, r => !a.onRows r
+
+/-- The condition as the summary reads it: a gate re-aggregates the stored
+partials of its group. -/
+def Cond.onSummary {g : α → κ} {ks : List κ} {rows : List α} :
+    Cond g ks rows σ → κ → Bool
+  | .atom q, k => q k
+  | .gate m c p, k => p (m.re (stored g ks rows m.agg (fun k' => decide (c k' = c k))))
+  | .and a b, k => a.onSummary k && b.onSummary k
+  | .or a b, k => a.onSummary k || b.onSummary k
+  | .not a, k => !a.onSummary k
+
+omit [DecidableEq τ] in
+/-- **A WHERE of the fragment is a key predicate.** What the summary computes
+for a row's key is what the rows compute for the row. -/
+theorem Cond.summary_reads_rows {g : α → κ} {ks : List κ} {rows : List α}
+    (cond : Cond g ks rows σ) (r : α) :
+    cond.onSummary (g r) = cond.onRows r := by
+  induction cond with
+  | atom q => rfl
+  | gate m c p =>
+    simp only [Cond.onSummary, Cond.onRows]
+    rw [m.exact]
+    rfl
+  | and a b iha ihb => simp [Cond.onSummary, Cond.onRows, iha, ihb]
+  | or a b iha ihb => simp [Cond.onSummary, Cond.onRows, iha, ihb]
+  | not a iha => simp [Cond.onSummary, Cond.onRows, iha]
+
+omit [DecidableEq τ] in
+/-- **Every stored aggregate rolls up under a WHERE of the fragment.** The
+summary filtered by its own reading of the condition re-aggregates to the
+aggregate of the rows the condition keeps: gates, nesting and `not`
+included. -/
+theorem gated_where_exact {g : α → κ} {ks : List κ} {rows : List α}
+    (m : Rolled g ks rows) (cond : Cond g ks rows σ) :
+    m.re (stored g ks rows m.agg cond.onSummary) = m.agg (rows.filter cond.onRows) := by
+  rw [m.exact]
+  have h : keep g cond.onSummary rows = rows.filter cond.onRows := by
+    unfold keep
+    exact List.filter_congr (fun r _ => cond.summary_reads_rows r)
+  rw [h]
+
+/-- A gate on a value the summary does not store at its grain is no key
+predicate: two rows of one group split by `x > 4` (finer than the key), where
+the summary holds one partial for both. -/
+theorem finer_atom_is_not_a_key_predicate :
+    let rows : List (Nat × Int) := [(1, 3), (1, 5)]
+    ¬ ∃ q : Nat → Bool, ∀ r ∈ rows, q r.1 = decide (r.2 > 4) := by
+  intro rows ⟨q, hq⟩
+  have h1 := hq (1, 3) (by simp [rows])
+  have h2 := hq (1, 5) (by simp [rows])
+  simp at h1 h2
+  rw [h1] at h2
+  cases h2
 
 end Cover
 end Trilogy

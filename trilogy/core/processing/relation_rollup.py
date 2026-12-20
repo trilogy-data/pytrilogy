@@ -12,11 +12,13 @@ from collections.abc import Iterable
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.core import holds_unique_elements
 from trilogy.core.processing.aggregate_rollup import (
     _concepts_reachable,
+    _conditions_supported,
     _datasource_has_matching_rollup_aggregate,
     _is_rollable_aggregate,
     get_rollup_concepts,
@@ -116,11 +118,16 @@ def relation_rollup_concepts(
     environment: BuildEnvironment,
     datasources: Iterable[BuildDatasource],
     target_grain: BuildGrain,
+    conditions: BuildWhereClause | None = None,
 ) -> list[BuildConcept]:
     """The requested aggregates `datasource` answers at `target_grain` through
-    a relation join: those it rolls up to the proxy grain, or stores there."""
+    a relation join: those it rolls up to the proxy grain, or stores there.
+    A WHERE must be a function of the summary's key: it keeps whole summary
+    rows before the pairs are joined (`Cover.filtered_relation_resum_exact`)."""
     relations = relation_targets(datasource, target_grain, environment)
-    if not relations:
+    if not relations or not _conditions_supported(
+        datasource, conditions, environment.concepts
+    ):
         return []
     proxy = proxy_grain(target_grain, relations)
     if not datasource.grain.issubset(proxy):
@@ -130,6 +137,7 @@ def relation_rollup_concepts(
             environment.concepts,
             datasources,
             proxy,
+            conditions,
         )
     others = [
         environment.concepts[a] for a in proxy.components if a in environment.concepts

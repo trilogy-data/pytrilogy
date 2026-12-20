@@ -557,14 +557,14 @@ AVG_SERVED = {
         "select city, avg(height) as v, avg(height) by * as t where tree_form is not null"
         " order by city;"
     ),
+    "max_of_avgs": "select max(avg(height) by species) as v where city = 'A';",
 }
 
-# Correct from the base rows: a filter below the summary's grain, an argument
-# with no stored parts, and a shape that declines for `sum` and `count` too.
+# Correct from the base rows: a filter below the summary's grain and an
+# argument with no stored parts.
 AVG_UNSERVABLE = {
     "row_filter": "select species, avg(height) as v where tag = 'x' order by species;",
     "no_parts": "select city, avg(height * 2) as v order by city;",
-    "max_of_avgs": "select max(avg(height) by species) as v where city = 'A';",
 }
 
 

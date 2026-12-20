@@ -21,5 +21,8 @@
   },
   "windows": {
     "793": "+1 join: main joined the atom's `count(tree_id) by city, species` into a tree_id-grain feeder of the HAVING's filter but rendered no WHERE there, the `by *` total beside the membership never backfilled; 0.3.591 backfills it (534766's fix), so that feeder takes the whole gate. The gate is redundant there on both, its values join back to the gated rows on tree_id (open: do not gate a row-grain feeder joined back on its key)"
+  },
+  "compositions": {
+    "239": "+1 join, -1 trees scan: `min(height) + min(min(height) by species)` by tree_form now reads both partials off the summary (`Cover.determined_column_adds_no_row`) and no longer scans the trees; the two re-aggregates to tree_form are grouped in separate CTEs over the same joined rows and joined back on tree_form, where main grouped them in one (open: group two re-aggregates of one summary scan together)"
   }
 }

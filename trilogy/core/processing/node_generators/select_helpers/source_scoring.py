@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from trilogy.constants import logger
@@ -194,8 +195,11 @@ def score_datasource_node(
     concept_map: dict[str, set[str]],
     exact_map: set[str],
     subgraphs: dict[str, list[str]],
-) -> tuple[float, int, float, int, str]:
-    """Score a datasource node for selection priority. Lower score wins."""
+    peers: Collection[str] = (),
+) -> tuple[float, int, int, float, int, str]:
+    """Score a datasource node for selection priority. Lower score wins.
+    Among `peers`, a scan of finer grain than another loses to it: it holds
+    at least as many rows."""
     ds = datasources.get(node)
     if ds is None:
         mat_score = 2.0
@@ -210,9 +214,31 @@ def score_datasource_node(
 
     grain = grain_map[node]
     grain_score = len(grain) - sum(1 for x in concept_map[node] if x in grain)
+    finer_score = int(
+        any(_finer_grain(ds, datasources.get(peer)) for peer in peers if peer != node)
+    )
     exact_score = 0 if node in exact_map else 0.5
     concept_count = len(subgraphs[node])
-    return (mat_score, grain_score, exact_score, concept_count, node)
+    return (mat_score, grain_score, finer_score, exact_score, concept_count, node)
+
+
+def _finer_grain(
+    ds: "BuildDatasource | BuildUnionDatasource | None",
+    other: "BuildDatasource | BuildUnionDatasource | None",
+) -> bool:
+    """`ds` binds `other`'s grain, but `other` does not bind `ds`'s: each
+    `other` row's key appears on at least one `ds` row."""
+    if not isinstance(ds, BuildDatasource) or not isinstance(other, BuildDatasource):
+        return False
+    if not other.grain.components:
+        return False
+    return other.grain.components <= _bound(ds) and not (
+        ds.grain.components <= _bound(other)
+    )
+
+
+def _bound(ds: BuildDatasource) -> set[str]:
+    return {c.address for c in ds.output_concepts}
 
 
 def _condition_atoms_sourceable_by_datasource(
@@ -237,10 +263,11 @@ def _score_node(
     exact_map: set[str],
     subgraphs: dict[str, list[str]],
     depth: int,
-) -> tuple[float, int, float, int, str]:
+    peers: Collection[str],
+) -> tuple[float, int, int, float, int, str]:
     logger.debug(f"{padding(depth)}{LOGGER_PREFIX} scoring node {node}")
     score = score_datasource_node(
-        node, datasources, grain_length, concept_map, exact_map, subgraphs
+        node, datasources, grain_length, concept_map, exact_map, subgraphs, peers
     )
     logger.debug(f"{padding(depth)}{LOGGER_PREFIX} node {node} has score {score}")
     return score
@@ -455,6 +482,7 @@ def _subgraph_dropped(
                 cov.exact_map,
                 cov.subgraphs,
                 depth,
+                matches,
             ),
         )
         logger.debug(

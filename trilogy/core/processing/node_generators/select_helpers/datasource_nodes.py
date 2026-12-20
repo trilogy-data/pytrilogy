@@ -25,6 +25,7 @@ from trilogy.core.processing.aggregate_rollup import (
     _datasource_has_matching_rollup_aggregate,
     _is_rollable_aggregate,
     arm_rollup_concepts,
+    filtered_at_own_grain,
     get_rollup_concepts,
     holds_every_kept_row,
     source_rollup_concepts,
@@ -310,7 +311,12 @@ def datasource_regroups(
         return any(
             x.granularity != Granularity.SINGLE_ROW for x in datasource.output_concepts
         )
-    return not datasource_grain.issubset(scan_target_grain(concepts, environment))
+    target = scan_target_grain(concepts, environment)
+    # `agg(x ? c)` at the table's own grain still groups: its CASE is
+    # rendered where the partials are re-aggregated
+    return not datasource_grain.issubset(target) or (
+        datasource_grain == target and bool(filtered_at_own_grain(datasource, concepts))
+    )
 
 
 @dataclass(frozen=True)

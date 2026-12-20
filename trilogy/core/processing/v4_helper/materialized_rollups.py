@@ -2,6 +2,7 @@
 finer-filter rollups."""
 
 from collections.abc import Collection, Sequence
+from collections.abc import Set as AbstractSet
 
 from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build.concept import (
@@ -26,6 +27,7 @@ from trilogy.core.processing.aggregate_rollup import (
     at_own_grain,
     coarse_gate,
     filter_finer_row_args,
+    filtered_at_own_grain,
     holds_every_kept_row,
     joinable_property,
     keyed_aggregate,
@@ -307,11 +309,11 @@ def _related_unnest_roots(
     aggregate rolls through that relation: read beside the rolled aggregates
     (`relation_rollup_concepts`), not expanded over their rows."""
     aggregates = {c.address for c in mandatory_list if c.is_aggregate}
-    if where is not None or not aggregates or not aggregates <= rolled_roots:
+    if not aggregates or not aggregates <= rolled_roots:
         return set()
     for ds in datasources:
         rolled = relation_rollup_concepts(
-            ds, mandatory_list, environment, datasources, target_grain
+            ds, mandatory_list, environment, datasources, target_grain, where
         )
         if aggregates <= {c.address for c in rolled}:
             return {
@@ -411,11 +413,9 @@ def _rollup_sources(
             conditions=where,
             joined=True,
         )
-        # under a WHERE the group graph filters the list's parent rows, not a
-        # rolled root, so a relation rollup would drop it
-        if isinstance(source, BuildDatasource) and where is None:
+        if isinstance(source, BuildDatasource):
             rolled = rolled + relation_rollup_concepts(
-                source, requested, environment, datasources, target_grain
+                source, requested, environment, datasources, target_grain, where
             )
         if any(r.address == concept.address for r in rolled):
             out.extend(
@@ -553,13 +553,15 @@ def _nested_rollup_roots(
     environment: BuildEnvironment,
     datasources: Sequence[BuildDatasource],
     unions: Sequence[BuildUnionDatasource] = (),
-) -> tuple[set[str], dict[str, list[BuildDatasource]]]:
+) -> tuple[set[str], dict[str, list[BuildDatasource]], set[str]]:
     """rollable aggregates inside a demand (`count(x) by k` under a window,
     `sum(x) * 2`) that a summary stores at their own grain, under the same
-    WHERE, and those a finer summary rolls up to it (with its sources)."""
+    WHERE, and those a finer summary rolls up to it (with its sources). Last,
+    those read beside columns their grain determines, not on their own rows."""
     mandatory = {c.address for c in mandatory_list}
     exact: set[str] = set()
     out: dict[str, list[BuildDatasource]] = {}
+    beside: set[str] = set()
     # read only for an aggregate some summary stores: a walk of the whole
     # demand, with a grain per set of columns a concept is read beside
     rows: dict[str, list[BuildGrain]] | None = None
@@ -598,15 +600,89 @@ def _nested_rollup_roots(
         if rows is None:
             rows = _nested_row_grains(mandatory_list, roots, environment)
         if not all(
-            at_own_grain(concept, grain, environment.concepts)
+            _one_row_per_group(concept, grain, environment)
             for grain in rows[concept.address]
         ):
             continue
+        if not all(
+            at_own_grain(concept, grain, environment.concepts)
+            for grain in rows[concept.address]
+        ):
+            beside.add(concept.address)
         if stored:
             exact.add(concept.address)
         else:
             out[concept.address] = sources
-    return exact, out
+    return exact, out, beside
+
+
+def own_grain_filtered(
+    concepts: list[BuildConcept], sources: Sequence[BuildDatasource]
+) -> list[BuildConcept]:
+    """The `agg(x ? c)` among `concepts` at the grain of a summary in `sources`."""
+    return [
+        c for c in concepts if any(filtered_at_own_grain(ds, [c]) for ds in sources)
+    ]
+
+
+def summaries_of(
+    concepts: list[BuildConcept], datasources: Sequence[BuildDatasource]
+) -> list[BuildDatasource]:
+    """The tables storing one of `concepts` or a partial of it."""
+    return [
+        ds
+        for ds in datasources
+        if any(
+            ds.aggregate_column_for(c) is not None
+            or ds.filtered_column_for(c) is not None
+            for c in concepts
+        )
+    ]
+
+
+def rest_rides_summary(
+    demands: list[BuildConcept],
+    gates: list[BuildConcept],
+    roots: AbstractSet[str],
+    sources: Sequence[BuildDatasource],
+    environment: BuildEnvironment,
+) -> bool:
+    """Every demand reads only roots and columns of a summary's scan, and
+    every WHERE gate is one of those or re-aggregates a summary's partials: a
+    summary read elected beside a demand that still scans the finer rows is
+    one more join onto them, not one scan fewer."""
+    rolled = {
+        c.address
+        for c in gates
+        if _is_rollable_aggregate(c)
+        and any(_datasource_has_matching_rollup_aggregate(ds, c) for ds in sources)
+    }
+    held = roots | rolled
+
+    def rides(c: BuildConcept) -> bool:
+        return c.address in held or any(_rides_summary_scan([c], ds) for ds in sources)
+
+    reached = walk_lineage(
+        demands + gates,
+        descend=lambda c: not rides(c),
+        resolve=lambda c: environment.concepts.get(c.address) or c,
+        partials=environment.partial_sources,
+    )
+    return all(rides(c) for c in reached if c.lineage is None)
+
+
+def _one_row_per_group(
+    concept: BuildConcept, rows: BuildGrain, environment: BuildEnvironment
+) -> bool:
+    """Rows at `rows` hold each group of `concept` once: its own grain, or its
+    grain beside columns that grain determines (`sum(x) by species` beside
+    `tree_form`)."""
+    if at_own_grain(concept, rows, environment.concepts):
+        return True
+    grain = set(concept.grain.components)
+    return bool(grain) and grain <= set(rows.components) <= set(
+        strict_fd_closure(environment, grain)
+    )
 
 
 def _filtered_at_finer_rows(
