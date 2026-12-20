@@ -484,6 +484,8 @@ def _side_facts(
         ),
         hosts=_hosts_domain(datasource, canon_node, host_canon, nodes.own_partials),
         one_row=bool(keys.concepts) and all(_computes_one_row(c) for c in visible),
+        single_row=bool(keys.concepts)
+        and all(c.granularity == Granularity.SINGLE_ROW for c in visible),
         arm=_reads_arm(datasource),
         held_spans=_held_spans(datasource, canon_node, held),
         filters=tuple(applied_atoms(datasource)),

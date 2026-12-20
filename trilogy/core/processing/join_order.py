@@ -307,7 +307,7 @@ def _join_unpaired(
                 JoinOrderOutput(
                     left=min(eligible_left, key=facts.rank),
                     right=ds,
-                    type=_keyless_type(ds, one_row, facts),
+                    type=_keyless_type(ds, one_row, facts, eligible_left),
                     keys={},
                     matched_left=_total_beside_its_rows(ds, eligible_left, facts),
                 )
@@ -345,17 +345,32 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
     return output
 
 
-def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
+def _keyless_type(
+    total: str, one_row: bool, facts: JoinFacts, walked: Collection[str]
+) -> JoinType:
     """A one-row side cross-joins, never pads: empty, its input was. Not under
     a `union` or `subset` join, whose stream holds rows a total of one side
     never read (a row of `r` alone beside `avg(t.w0) by *`; 138254): there it
     is a lookup, NULL on those rows; `narrow_keyless_joins` makes a WHERE
-    gate's INNER again."""
+    gate's INNER again. A stored one (`property <*>.watermark`) may be empty,
+    so it is a lookup of the rows beside it: they are kept, and none are
+    minted when they are empty (#1366)."""
     if not one_row:
-        return JoinType.FULL
+        return _stored_scalar_type(total, facts, walked)
     if facts.padded_join and facts.side(total).one_row:
         return JoinType.LEFT_OUTER
     return JoinType.INNER
+
+
+def _stored_scalar_type(
+    right: str, facts: JoinFacts, walked: Collection[str]
+) -> JoinType:
+    """A keyless join with a single-row side on exactly one end preserves the
+    other end, the one holding rows; else FULL."""
+    right_scalar = facts.side(right).single_row
+    if right_scalar == all(facts.side(x).single_row for x in walked):
+        return JoinType.FULL
+    return JoinType.LEFT_OUTER if right_scalar else JoinType.RIGHT_OUTER
 
 
 def _island_type(right: str, walked: Collection[str], facts: JoinFacts) -> JoinType:
