@@ -25,6 +25,9 @@ from trilogy.core.processing.v4_helper.materialized_rollups import (
     _stored_coarser_roots,
     _total_rolls_up,
     _with_rollups,
+    own_grain_filtered,
+    rest_rides_summary,
+    summaries_of,
 )
 from trilogy.core.processing.v4_helper.materialized_scan import (
     _conditions_cannot_move,
@@ -419,7 +422,7 @@ def _rolled_up_roots(
     """The roots with the nested rollups folded in, then the rolled ones
     unless a finer filter cannot reach them."""
     mandatory_list, where = demand.mandatory_list, demand.where
-    nested_exact, nested = _nested_rollup_roots(
+    nested_exact, nested, beside = _nested_rollup_roots(
         mandatory_list,
         out | rolled_roots,
         where,
@@ -427,6 +430,32 @@ def _rolled_up_roots(
         demand.datasources,
         demand.unions,
     )
+    environment = demand.environment
+    guarded = [
+        environment.concepts[address]
+        for address in sorted(beside)
+        if address in environment.concepts
+    ] + own_grain_filtered(
+        [c for c in mandatory_list if c.address in rolled_roots], rollup_sources
+    )
+    summaries = summaries_of(guarded, demand.datasources)
+    # a set the WHERE reads is fed beside the rows it filters
+    read = mandatory_list + (
+        _existence_args([where], environment) if where is not None else []
+    )
+    dropped = {c.address for c in guarded}
+    if guarded and not rest_rides_summary(
+        read,
+        condition_args,
+        out | nested_exact | rolled_roots | nested.keys(),
+        summaries,
+        environment,
+    ):
+        nested_exact -= dropped
+        nested = {k: v for k, v in nested.items() if k not in dropped}
+        rolled_roots -= dropped
+        if not rolled_roots:
+            rollup_sources = []
     out |= nested_exact
     rolled_roots |= nested.keys()
     rollup_sources.extend(ds for sources in nested.values() for ds in sources)
@@ -438,6 +467,12 @@ def _rolled_up_roots(
         where,
         demand.environment,
     ):
+        # the rolled roots are not read: a guarded root left beside them
+        # must still ride a summary's scan without them
+        if dropped & out and not rest_rides_summary(
+            read, condition_args, out, summaries, environment
+        ):
+            out -= dropped
         return frozenset(out)
     return _with_rollups(demand, out, rolled_roots, rollup_sources, condition_args)
 

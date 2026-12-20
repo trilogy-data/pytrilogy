@@ -280,6 +280,20 @@ def _coarse_gated(
     )
 
 
+def filtered_at_own_grain(
+    datasource: BuildDatasource, requested: Iterable[BuildConcept]
+) -> list[BuildConcept]:
+    """`agg(x ? c)` asked at the summary's own grain is no stored column: it
+    is the CASE over each one-partial group (`Cover.filtered_own_grain_exact`)."""
+    return [
+        c
+        for c in requested
+        if c.filtered_rollup is not None
+        and datasource.aggregate_column_for(c) is None
+        and at_own_grain(c, datasource.grain)
+    ]
+
+
 def total_gate_beside_rows(conditions: BuildWhereClause | None) -> bool:
     """A conjunct reading a total (`max(x) by *`) beside a row column or a
     keyed gate (`... or count(x) by city > 6`): the caller cannot split the
@@ -510,7 +524,13 @@ def get_rollup_concepts(
         and datasource_grain == target_grain
         and _coarse_gated(datasource, conditions, concepts_by_address)
     ):
-        return []
+        if datasource_grain != target_grain:
+            return []
+        return [
+            c
+            for c in filtered_at_own_grain(datasource, requested_concepts)
+            if _datasource_has_matching_rollup_aggregate(datasource, c, reach)
+        ]
     # The table must be able to GROUP BY the target grain: every component bound
     # here or a function of its rows.
     if not _concepts_reachable(datasource, target_concepts, concepts_by_address):

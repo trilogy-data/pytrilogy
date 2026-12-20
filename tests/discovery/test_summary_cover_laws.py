@@ -164,6 +164,23 @@ OVER_AGGREGATE = {
     "bare": "sum(count(tree_id) by bucket) as n",
 }
 
+# `Cover.filtered_own_grain_exact`, `Cover.determined_column_adds_no_row`: at
+# the summary's own grain a filtered aggregate is the CASE over its partial,
+# and a partial beside columns its grain determines is read once per group.
+OWN_GRAIN = {
+    "key": "city, species, count(tree_id ? species = 'Acer rubrum') as n",
+    "other_key": "city, species, count(tree_id ? city = 'A') as n",
+    "property": "city, species, count(tree_id ? bucket = 'Native') as n",
+    "stored": "city, species, plant_year, count(tree_id ? plant_year > 2000) as n",
+    "beside_plain": (
+        "city, species, count(tree_id ? city = 'A') as k, count(tree_id) as n"
+    ),
+    "nested_beside_property": "bucket, max(count(tree_id) by species) as n",
+    "nested_sum_beside_property": "bucket, sum(count(tree_id) by species) as n",
+    "nested_beside_two": "city, bucket, max(count(tree_id) by city, species) as n",
+    "nested_beside_scalar": f"{GENUS} as g, max(count(tree_id) by species) as n",
+}
+
 # Shapes no rule covers: a condition, target or count finer than the key.
 UNSERVABLE = {
     "finer_condition": "species, count(tree_id ? dbh > 10) as n",
@@ -208,8 +225,8 @@ OPEN: dict[tuple[str, str], tuple[str, tuple[str, ...] | None]] = {
         )
         for shape in EXISTENCE
     },
-    ("over_aggregate", "key_property"): (
-        "rule 7: a species property inside the CASE is not read beside the summary",
+    ("own_grain", "nested_beside_scalar"): (
+        "rule 9: a partial beside a scalar of its grain is not read once per group",
         None,
     ),
 }
@@ -372,6 +389,11 @@ def test_scalar_of_an_aggregates_grain(select: str, where: str):
     _assert_same_answer(_query(select, where), served=True)
 
 
+@pytest.mark.parametrize("select,where", _cases("own_grain", OWN_GRAIN))
+def test_summarys_own_grain(select: str, where: str):
+    _assert_same_answer(_query(select, where), served=True)
+
+
 @pytest.mark.parametrize(
     "query,expected",
     [
@@ -440,6 +462,7 @@ SHAPES = {
     "existence": EXISTENCE,
     "relation": RELATION,
     "over_aggregate": OVER_AGGREGATE,
+    "own_grain": OWN_GRAIN,
 }
 
 
