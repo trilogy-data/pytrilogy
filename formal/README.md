@@ -284,8 +284,9 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     joins the dimension onto the summary rows, filters them, then sums.
   - an empty summary's grand total returned one NULL row where the row-level
     plan returns none: the re-sum lacked the `HAVING count(*) > 0` guard
-    (`Rollup.bare_sum_of_count_null`, `Rollup.grand_total_count`; the guard
-    is gone since 0.3.604, and the re-sum is coalesced to the count's 0).
+    (`Rollup.bare_sum_of_count_null`, `Rollup.grand_total_count`; since
+    0.3.605 that total is the select's one row, and the re-sum is coalesced
+    to the count's 0).
 
 - **A summary's `min`/`max` went unused, and a HAVING over a re-summed count
   filtered the wrong rows.** `Rollup.min_exact` and `Rollup.max_exact` prove
@@ -1754,7 +1755,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     excluded now.
   - A grand total's empty-group guard was appended to a disjunctive HAVING as
     `a or b and count(*) > 0`, so a select whose WHERE kept no row returned one
-    NULL row. The HAVING is parenthesized (since 0.3.604 the guard is
+    NULL row. The HAVING is parenthesized (since 0.3.605 the guard is
     `count(*) >= 0` there: such a select is one row).
   12 of the 18 cases in `tests/discovery/test_where_hosts.py` (the other 6
   guard shapes a first cut broke) and 148 of the spellings suite's 994 fail
@@ -2025,7 +2026,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
     (count_distinct(tag) by * = 2 and sum(height) by city < 2)` returned
     `(0,)` where the WHERE keeps no row (first family 5328, and 84194 over a
     summary's re-summed counts; `SelectGrain.where_total_over_no_rows`, which
-    since 0.3.604 reads `(0,)` as the select's one row). Two
+    since 0.3.605 reads `(0,)` as the select's one row). Two
     select totals joined on nothing stay FULL, since each is the `()` group of
     its own rows. But the `by *` gate is read before the WHERE and holds a row
     either way: taken for a total, it padded the missing count, and the
@@ -4792,7 +4793,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   none on the branch; 7 of 7 cases of `test_sweep_round_600_shapes.py` fail
   on main.
 
-- **A select's values beside empty rows** (0.3.604, issue 1366;
+- **A select's values beside empty rows** (0.3.605, issue 1366;
   `Rollup.grand_total_count`, `Rollup.bare_sum_of_count_null`,
   `SelectGrain.where_total_over_no_rows`, `Rowsets.empty_total_pads_subset_rows`).
   `select tree_id, through` over an empty source with a stored `<*>` scalar
