@@ -112,10 +112,10 @@ fn an_unresolved_name_is_unknown_not_guessed() {
 }
 
 #[test]
-fn row_number_is_refused() {
+fn row_number_is_an_integer() {
     for text in ["key x int;\nauto z <- row_number(x) over (order by x asc);", "key x int;\nauto z <- row_number x order by x asc;"] {
         let resolved = resolve_concepts(text, None, &FileSystemLoader).unwrap();
-        assert_eq!(resolved.get("z").unwrap().datatype_text, "unknown");
-        assert!(resolved.diagnostics[0].message.ends_with("Use rank or dense_rank."));
+        assert_eq!(resolved.get("z").unwrap().datatype_text, "int");
+        assert!(resolved.diagnostics.is_empty());
     }
 }
