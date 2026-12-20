@@ -1,4 +1,4 @@
-from pytest import raises
+from pytest import mark, raises
 
 from trilogy import Dialects
 from trilogy.constants import MagicConstants
@@ -991,6 +991,70 @@ def test_numeric_param():
             concept.datatype, NumericType
         )
         assert concept.lineage.arguments[0] == Decimal("4305.50")
+
+
+@mark.parametrize(
+    "value", ['["./a.parquet", "./b.parquet"]', ["./a.parquet", "./b.parquet"]]
+)
+def test_list_param_is_a_datasource_file_list(tmp_path, value):
+    import duckdb
+
+    for n, name in enumerate(["a", "b"], 1):
+        duckdb.sql(f"copy (select {n} as x) to '{tmp_path / name}.parquet'")
+    env = Environment(working_path=tmp_path, parameters={"files": value})
+    executor = Dialects.DUCK_DB.default_executor(environment=env)
+    executor.parse_text("""
+    param files list<string>;
+    key x int;
+    datasource d (x: x) grain (x) file files;
+    """)
+    assert env.concepts["files"].lineage.arguments[0] == [
+        "./a.parquet",
+        "./b.parquet",
+    ]
+    rows = executor.execute_text("select x order by x asc;")[-1].fetchall()
+    assert [r.x for r in rows] == [1, 2]
+
+
+def test_list_param_converts_its_elements():
+    env, _ = parse_text("""
+    param ns list<int> default '[1, "2"]';
+    select ns;
+    """)
+    assert list(env.concepts["ns"].lineage.arguments[0]) == [1, 2]
+
+
+def test_list_param_rejects_a_scalar():
+    with raises(Exception, match="Expected a list"):
+        parse_text("""
+        param ns list<int> default 'x';
+        select ns;
+        """)
+
+
+def test_param_in_datasource_where_and_complete_where_reads_as_a_literal():
+    def build(value: str) -> tuple[Datasource, str]:
+        env = Environment(parameters={"code": "USSFO"})
+        executor = Dialects.DUCK_DB.default_executor(environment=env)
+        executor.parse_text(f"""
+        param code string;
+        param codes list<string> default '["USSFO", "USBEL"]';
+        key city string;
+        key id int;
+        root partial datasource d (city: city, id: id) grain (id)
+        complete where city = {value} and city in codes
+        query \'\'\'select 'USSFO' as city, 1 as id union all select 'X', 2\'\'\'
+        where city = {value};
+        """)
+        sql = executor.generate_sql("where city = 'USSFO' select id;")[-1]
+        return env.datasources["d"], sql
+
+    param_ds, param_sql = build("code")
+    literal_ds, literal_sql = build("'USSFO'")
+    assert param_sql == literal_sql
+    assert str(param_ds.where) == str(literal_ds.where)
+    assert str(param_ds.non_partial_for) == str(literal_ds.non_partial_for)
+    assert "local.code" not in str(param_ds.non_partial_for)
 
 
 def test_param_address_interpolation():

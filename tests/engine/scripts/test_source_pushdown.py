@@ -666,3 +666,26 @@ def test_a_python_source_is_never_run_to_ask_its_contract(executor, monkeypatch)
     monkeypatch.setattr(python_source, "ask_contract", asked)
     sql = sql_for(executor, "where label = 'north side' select id;")
     assert "args :=" not in sql
+
+
+def test_a_parameter_in_a_datasource_where_pushes_down_like_a_literal(
+    workspace: Path,
+):
+    def sql(where: str) -> str:
+        built = Dialects.DUCK_DB.default_executor(
+            environment=Environment(working_path=workspace, parameters={"st": "CA"}),
+            conf=DuckDBConfig(enable_python_datasources=True),
+        )
+        built.parse_text(f"""
+        param st string;
+        key id int;
+        property id.state string;
+        datasource src (id: id, state: state) grain (id)
+        file `./pushdown_source.py`
+        where state = {where};
+        """)
+        return sql_for(built, "select id;")
+
+    rendered = sql("st")
+    assert rendered == sql("'CA'")
+    assert pushed_args(rendered) == "--filter state=CA"

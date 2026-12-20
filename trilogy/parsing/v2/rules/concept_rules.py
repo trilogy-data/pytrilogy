@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from datetime import date, datetime
 from decimal import Decimal
@@ -141,6 +142,50 @@ def parameter_default(
     return hydrate(node.children[0])
 
 
+def _parameter_scalar(datatype: Any, raw: Any) -> Any:
+    if datatype == DataType.INTEGER:
+        return int(raw)
+    if datatype == DataType.FLOAT:
+        return float(raw)
+    if datatype == DataType.BOOL:
+        return bool(raw)
+    if datatype == DataType.STRING:
+        return str(raw)
+    if datatype == DataType.DATE:
+        return raw if isinstance(raw, date) else date.fromisoformat(raw)
+    if datatype == DataType.DATETIME:
+        return raw if isinstance(raw, datetime) else datetime.fromisoformat(raw)
+    if datatype == DataType.NUMERIC or isinstance(datatype, NumericType):
+        return raw if isinstance(raw, Decimal) else Decimal(str(raw))
+    raise TypeError(f"Unsupported datatype {datatype}")
+
+
+def _parameter_items(raw: Any) -> list[Any]:
+    """A list parameter's elements: a sequence as given, or a JSON array as
+    `--param` and a job's parameters pass it."""
+    if isinstance(raw, (list, tuple)):
+        return list(raw)
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return parsed
+    raise TypeError(f"Expected a list (a JSON array), got {raw!r},")
+
+
+def parameter_value_of(datatype: Any, raw: Any) -> Any:
+    if isinstance(datatype, ArrayType):
+        element = datatype.type
+        items = [_parameter_scalar(element, v) for v in _parameter_items(raw)]
+        if isinstance(element, NumericType):
+            return ListWrapper(items, type=DataType.NUMERIC)
+        assert isinstance(element, DataType)
+        return ListWrapper(items, type=element)
+    return _parameter_scalar(datatype, raw)
+
+
 def parameter_declaration(
     node: SyntaxNode,
     context: RuleContext,
@@ -159,24 +204,10 @@ def parameter_declaration(
         raise MissingParameterException(
             f'This script requires parameter "{name}" to be set in environment.'
         )
-    if datatype == DataType.INTEGER:
-        parameter_value: Any = int(raw)
-    elif datatype == DataType.FLOAT:
-        parameter_value = float(raw)
-    elif datatype == DataType.BOOL:
-        parameter_value = bool(raw)
-    elif datatype == DataType.STRING:
-        parameter_value = str(raw)
-    elif datatype == DataType.DATE:
-        parameter_value = raw if isinstance(raw, date) else date.fromisoformat(raw)
-    elif datatype == DataType.DATETIME:
-        parameter_value = (
-            raw if isinstance(raw, datetime) else datetime.fromisoformat(raw)
-        )
-    elif datatype == DataType.NUMERIC or isinstance(datatype, NumericType):
-        parameter_value = raw if isinstance(raw, Decimal) else Decimal(str(raw))
-    else:
-        raise fail(node, f"Unsupported datatype {datatype} for parameter {name}.")
+    try:
+        parameter_value = parameter_value_of(datatype, raw)
+    except TypeError as e:
+        raise fail(node, f"{e} for parameter {name}.")
     return build_constant_derivation(
         meta=node.meta,
         name=name,

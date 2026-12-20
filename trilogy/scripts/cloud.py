@@ -453,7 +453,22 @@ def _parameter_text(value: Any) -> str | None:
         return str(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return _list_parameter_text(value)
     return None
+
+
+def _list_parameter_text(value: list[Any] | tuple[Any, ...]) -> str | None:
+    """A list parameter as the JSON array a `list<...>` param parses."""
+    items: list[Any] = []
+    for item in value:
+        if isinstance(item, (bool, int, float, str)):
+            items.append(item)
+        elif isinstance(item, (Decimal, date, datetime)):
+            items.append(_parameter_text(item))
+        else:
+            return None
+    return json.dumps(items)
 
 
 def _parameters_setting(
@@ -476,7 +491,9 @@ def _parameters_setting(
         text = _parameter_text(raw)
         if text is None:
             raise _setting_error(
-                source, key, f"{name!r} must be a string, number or boolean"
+                source,
+                key,
+                f"{name!r} must be a string, number, boolean or a list of them",
             )
         if len(text) > MAX_PARAMETER_VALUE_LEN:
             raise _setting_error(
@@ -4137,7 +4154,9 @@ def _expand_for_each(
         bad = sorted(column for column, text in values.items() if text is None)
         if bad:
             raise _setting_error(
-                source, row_where, f"{bad[0]!r} must be a string, number or boolean"
+                source,
+                row_where,
+                f"{bad[0]!r} must be a string, number, boolean or a list of them",
             )
 
         job = dict(base)
