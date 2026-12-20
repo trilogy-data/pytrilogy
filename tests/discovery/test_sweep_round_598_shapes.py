@@ -26,7 +26,7 @@ from trilogy import Dialects, Environment
 COUNT = "select user_id, product_id, state, count(line_id) as n"
 PINNED_WINDOW = (
     "select user_id, product_id, coalesce(state, 'none') as lbl, "
-    "row_number line_id over user_id order by sale_price asc as rn"
+    "rank line_id over user_id order by sale_price asc as rn"
 )
 PINNED_WINDOW_ROWS = [
     (1, 1, "ca", 1),

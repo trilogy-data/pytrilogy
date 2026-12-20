@@ -35,8 +35,8 @@ select
     genus.name,
     log_genus_size,
     --round(genus_size_bucket, 1) as size_spread,
-    --row_number genus.name over class as class_sample,
-    --row_number genus.name over size_spread order by class asc, class_sample asc  as genus_rank,
+    --rank genus.name over class as class_sample,
+    --rank genus.name over size_spread order by class asc, class_sample asc  as genus_rank,
     case 
         when genus_rank % 2 = 1 then (genus_rank* 1000 + 1) / 2
         else -1 *genus_rank* 1000 / 2

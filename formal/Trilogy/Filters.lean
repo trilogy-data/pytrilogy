@@ -119,7 +119,7 @@ theorem rejected_rows_share_one_null :
     let shown := trees.map fun r => (r.1, filt (·.2.2) (·.2.1) r)
     shown.length = 4 ∧ shown.eraseDups.length = 3 := by decide
 
-/-- `select tag, height ? c as f, row_number() over (order by tag, f)`: the
+/-- `select tag, height ? c as f, rank() over (order by tag, f)`: the
 window numbers the groups `(tag, f)`. Grouped by the column `f` was read off
 too, the rejected rows stay apart by height and the NULL group is numbered
 once per height (`source_column_splits_null_group`). -/
@@ -857,7 +857,7 @@ theorem gate_takes_its_total :
   decide
 
 /-- `select city, species, tree_form, species ? avg(height) by * is not null
-as v0, count_distinct(tag) by species as v1, row_number() over (partition by
+as v0, count_distinct(tag) by species as v1, rank() over (partition by
 city order by species desc, ...) as v2 where max(height) by city, tree_form
 != 1 and ...`: the WHERE drops A's formless Ulmus, whose maximum is NULL, so
 A numbers two species. The gate was hosted on the aggregates alone; the
@@ -871,7 +871,7 @@ theorem window_counts_ungated_rows :
     (kept.filter (·.1 == 0)).length = 2 ∧ (rows.filter (·.1 == 0)).length = 3 := by
   decide
 
-/-- `select tree_id, max(height) by city, tree_form as v1, row_number() over
+/-- `select tree_id, max(height) by city, tree_form as v1, rank() over
 (order by tree_id) as v2 where avg(height) by city, species is null`: only A's
 Ulmus averages to NULL, so the one kept tree is numbered 1. The gate was hosted
 on the `city, tree_form` maximum and re-applied at FINAL; the window was no
@@ -1292,7 +1292,7 @@ theorem gate_keys_tie_the_scans :
     kept = [] ∧ shown = [some 0, none] := by
   decide
 
-/-- `select tag ? city = 'B' as v0, row_number() over (order by v0) as v1 where
+/-- `select tag ? city = 'B' as v0, rank() over (order by v0) as v1 where
 sum(height) by tree_form < 6`: only the lindens sum under 6, so the one kept
 tree, b2 tagged x, is numbered 1. The window numbers the `v0` groups, which
 hold no `tree_form` to pair the gate on: hosted there it joined on nothing,
@@ -1719,7 +1719,7 @@ theorem stored_gate_value_needs_no_pairing :
     kept.length = 4 ∧ trees.length = 6 ∧ kept.all (·.1 == 0) := by
   decide
 
-/-- `select tree_id, city ? min(height) by city != 9 as v0, row_number() over
+/-- `select tree_id, city ? min(height) by city != 9 as v0, rank() over
 (partition by v0 order by tree_id desc) as v1 where min(height) by city,
 species < 5 or species in (species ? tree_form is null)`: the WHERE keeps a1,
 a2, a4 and b2, so a1 is A's third tree from the top. A set is no input filter
@@ -1743,7 +1743,7 @@ theorem window_numbers_rows_a_set_gate_rejects :
   decide
 
 /-- `select city, species, tree_form, (max(height) by tree_form) ? min(height)
-by species > 0 as v0, row_number() over (partition by species order by city
+by species > 0 as v0, rank() over (partition by species order by city
 desc) as v2`: the filter is built off its two aggregates, so its rows are the
 four species and hold no `city`, though the grain it claims is the select's.
 Taking the claim for a column, the window's row parent was projected without

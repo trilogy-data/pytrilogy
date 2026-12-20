@@ -282,7 +282,7 @@ select
     survivors.passenger.name,
     survivors.passenger.last_name,
     survivors.passenger.age,
-    --row_number survivors.passenger.id over survivors.passenger.name order by survivors.passenger.age desc -> eldest
+    --rank survivors.passenger.id over survivors.passenger.name order by survivors.passenger.age desc -> eldest
 having 
     eldest = 1
 order by survivors.passenger.name desc
@@ -519,7 +519,7 @@ select
     survivors.passenger.name,
     survivors.passenger.last_name,
     survivors.passenger.age,
-    --row_number survivors.passenger.id over 
+    --rank survivors.passenger.id over 
         survivors.passenger.last_name
         order by survivors.passenger.age desc 
     as eldest

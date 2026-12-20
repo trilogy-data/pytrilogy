@@ -110,3 +110,12 @@ fn an_unresolved_name_is_unknown_not_guessed() {
     assert_eq!(resolved.diagnostics[0].message, "Undefined concept: missing");
     assert_eq!(resolved.diagnostics[0].line, 1);
 }
+
+#[test]
+fn row_number_is_refused() {
+    for text in ["key x int;\nauto z <- row_number(x) over (order by x asc);", "key x int;\nauto z <- row_number x order by x asc;"] {
+        let resolved = resolve_concepts(text, None, &FileSystemLoader).unwrap();
+        assert_eq!(resolved.get("z").unwrap().datatype_text, "unknown");
+        assert!(resolved.diagnostics[0].message.ends_with("Use rank or dense_rank."));
+    }
+}

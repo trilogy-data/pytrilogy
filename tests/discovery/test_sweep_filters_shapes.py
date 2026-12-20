@@ -140,7 +140,7 @@ SHAPES = [
     # (4224): y's 7 and unmeasured tree are one group
     (
         (
-            "select tag, height ? height between 2 and 5 as f, row_number tag order"
+            "select tag, height ? height between 2 and 5 as f, rank tag order"
             " by tag desc nulls last, f asc nulls last as r;"
         ),
         [("x", 2, 2), ("x", 3, 3), ("x", 5, 4), ("x", None, 5), ("y", None, 1)],
@@ -825,7 +825,7 @@ SHAPES = [
     (
         (
             "select city, species, species ? avg(height) by * is not null as v0,"
-            " row_number() over (partition by city order by species) as v2"
+            " rank() over (partition by city order by species) as v2"
             " where max(height) by city, tree_form != 1;"
         ),
         [
@@ -1361,7 +1361,7 @@ SHAPES = [
     # the gate reaches the rows it reads (447377): b2 alone is kept
     (
         (
-            "select tag ? city = 'B' as v0, row_number() over (order by v0 asc"
+            "select tag ? city = 'B' as v0, rank() over (order by v0 asc"
             " nulls last) as v1 where sum(height) by tree_form < 6;"
         ),
         [("x", 1)],
@@ -1371,7 +1371,7 @@ SHAPES = [
     (
         (
             "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
-            " fc, (sum(height) by city) ? city = 'A' as v0, row_number() over (order"
+            " fc, (sum(height) by city) ? city = 'A' as v0, rank() over (order"
             " by fc, city) as v1 where sum(height) by species != 3;"
         ),
         [("A", "b", 8, 1), ("B", "b", None, 2), ("B", "o", None, 3)],
@@ -1379,7 +1379,7 @@ SHAPES = [
     (
         (
             "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
-            " fc, sum(height) by city as v0, row_number() over (order by fc, city) as"
+            " fc, sum(height) by city as v0, rank() over (order by fc, city) as"
             " v1 where sum(height) by species != 3;"
         ),
         [("A", "b", 8, 1), ("B", "b", 9, 2), ("B", "o", 9, 3)],
@@ -1387,7 +1387,7 @@ SHAPES = [
     (
         (
             "select city, case when tree_form = 'broadleaf' then 'b' else 'o' end as"
-            " fc, fc || city as k, row_number() over (order by k, fc) as v1 where"
+            " fc, fc || city as k, rank() over (order by k, fc) as v1 where"
             " sum(height) by species != 3;"
         ),
         [("A", "b", "bA", 1), ("B", "b", "bB", 2), ("B", "o", "oB", 3)],
@@ -1396,7 +1396,7 @@ SHAPES = [
         (
             "select case when tree_form = 'broadleaf' then 'b' else 'o' end as fc,"
             " tree_form ? tree_form = 'broadleaf' as v0, sum max(height) over fc"
-            " order by v0 as v1, row_number v0 over fc order by v0 as v2 where"
+            " order by v0 as v1, rank v0 over fc order by v0 as v2 where"
             " (avg(height) by species < 1 or count_distinct(tag) by city, species"
             " >= 2);"
         ),

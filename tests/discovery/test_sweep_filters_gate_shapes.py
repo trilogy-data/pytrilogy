@@ -30,7 +30,7 @@ FILTER_OVER_GROUPS = (
     "select city, species, tree_form, "
     "(max(height) by tree_form) ? min(height) by species > 0 as v0, "
 )
-ROW_NUMBER = "row_number() over (partition by species order by city desc nulls first)"
+RANKED = "rank() over (partition by species order by city desc nulls first)"
 
 CASES = [
     (
@@ -47,7 +47,7 @@ CASES = [
     ),
     (
         (
-            "select tree_id, city ? min(height) by city != 9 as v0, row_number() over "
+            "select tree_id, city ? min(height) by city != 9 as v0, rank() over "
             "(partition by v0 order by tree_id desc nulls last) as v1 where "
             "(min(height) by city, species < 5 or species in (species ? tree_form is "
             "null));"
@@ -55,7 +55,7 @@ CASES = [
         [("a1", "A", 3), ("a2", "A", 2), ("a4", "A", 1), ("b2", "B", 1)],
     ),
     (
-        FILTER_OVER_GROUPS + ROW_NUMBER + " as v2;",
+        FILTER_OVER_GROUPS + RANKED + " as v2;",
         [
             ("A", "Acer", "broadleaf", 7, 2),
             ("A", "Quercus", "broadleaf", 7, 1),
@@ -67,7 +67,7 @@ CASES = [
     (
         FILTER_OVER_GROUPS
         + "(sum(height) by city) ? city = 'A' as v1, "
-        + ROW_NUMBER
+        + RANKED
         + " as v2;",
         [
             ("A", "Acer", "broadleaf", 7, 8, 2),

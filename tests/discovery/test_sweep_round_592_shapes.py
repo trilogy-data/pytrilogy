@@ -66,7 +66,7 @@ CASES = [
         [("A", "broadleaf", "A", 3)],
     ),
     (
-        f"select city, tree_form, {SET}, row_number city over tree_form as v1 {GATE};",
+        f"select city, tree_form, {SET}, rank city over tree_form as v1 {GATE};",
         [("A", "broadleaf", "A", 1)],
     ),
     (

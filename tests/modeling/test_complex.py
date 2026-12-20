@@ -143,7 +143,7 @@ def test_window_alt(test_environment: Environment, test_executor: Executor):
     test_select = """
     auto nums <- unnest([1,2]);
 
-    auto filtered <- row_number nums;
+    auto filtered <- rank nums;
 
     SELECT
         filtered

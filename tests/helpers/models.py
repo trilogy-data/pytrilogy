@@ -34,7 +34,7 @@ auto undelivered <- delivery_date is null;
 auto amount_or_zero <- coalesce(amount, 0);
 auto label <- concat(name, '-', status);
 auto flag <- case when undelivered then 1 else 0 end;
-auto order_seq <- row_number order_id over customer_id order by amount asc;
+auto order_seq <- rank order_id over customer_id order by amount asc;
 auto order_rank <- rank order_id by amount desc;
 """
 
@@ -63,7 +63,7 @@ select o.*,
     coalesce(o.amount, 0) as amount_or_zero,
     concat(c.name, '-', case when o.delivery_date is not null then 'delivered' else 'in-transit' end) as label,
     case when o.delivery_date is null then 1 else 0 end as flag,
-    row_number() over (partition by o.customer_id order by o.amount asc) as order_seq,
+    rank() over (partition by o.customer_id order by o.amount asc) as order_seq,
     rank() over (order by o.amount desc) as order_rank
 from ({_ORDER_ROWS}) o
 join (select 1 as customer_id, 'ann' as name union all select 2, 'bob') c

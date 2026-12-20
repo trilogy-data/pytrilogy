@@ -85,7 +85,7 @@ def _output(columns: list[str], rng: random.Random) -> str:
             _aggregate(columns, rng),
             f"rank {a} over {b} order by {agg} desc nulls last",
             f"rank {a} over {b} order by {rng.choice(columns)} asc nulls last",
-            f"row_number {a} order by {agg} desc",
+            f"dense_rank {a} order by {agg} desc",
         ]
     )
 
