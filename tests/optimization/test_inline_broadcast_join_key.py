@@ -43,5 +43,5 @@ def test_broadcast_join_key_survives_inline():
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
     sql = executor.generate_sql(MODEL + "\nselect store_sk as d, bench as v;")[-1]
     assert "__preql_internal_all_rows" not in sql, sql
-    join_line = next(line for line in sql.splitlines() if "INNER JOIN" in line)
+    join_line = next(line for line in sql.splitlines() if "FULL JOIN" in line)
     assert join_line.strip().endswith("on 1=1"), join_line

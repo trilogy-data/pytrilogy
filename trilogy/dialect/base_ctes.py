@@ -58,10 +58,23 @@ def _aggregates_rows(cte: Any) -> bool:
 
 def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
     """A group formed from no rows (a grand total, or the `()` set of a
-    rollup/cube) is no row, not one NULL (or 0) row."""
+    rollup/cube) of a keyed select is no row, not one NULL (or 0) row: its keys
+    render as constants or drop from the GROUP BY."""
     spec = cte.grouping_sets
     return _aggregates_rows(cte) and (
         not group_by or (spec is not None and spec.has_empty_set)
+    )
+
+
+def _keeps_its_total(cte: CTE) -> bool:
+    """The CTE is a total whose guard keeps its row over no rows, with no
+    condition of its own that could drop that row."""
+    return (
+        cte.condition is None
+        and cte.keeps_empty_total
+        and _aggregates_rows(cte)
+        and not cte.group_concepts
+        and cte.grouping_sets is None
     )
 
 
@@ -297,9 +310,13 @@ class CTERenderer(GroupByRenderer):
         rendered_qualify = self.render_expr(qualify, cte) if qualify else None
         rendered_having = self._cte_having(cte, placement.having, select_columns)
         group_by = self.render_cte_group_by(cte, select_concept_index)
-        if _drops_empty_groups(cte, group_by):
+        if _drops_empty_groups(cte, group_by) or (
+            cte.total_of_constants and not group_by and cte.render_from_clause
+        ):
+            # a keyless select's own total is one row over no rows too
+            guard = "count(*) >= 0" if cte.keeps_empty_total else "count(*) > 0"
             rendered_having = " and ".join(
-                ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
+                ([f"({rendered_having})"] if rendered_having else []) + [guard]
             )
         logger.debug(f"{LOGGER_PREFIX} {len(final_joins)} joins for cte {cte.name}")
         return CompiledCTE(
@@ -383,6 +400,9 @@ class CTERenderer(GroupByRenderer):
             source = addr
         if cte.base_name != cte.base_alias:
             source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
+        if cte.pad_rows:
+            pad = safe_quote("_pad", self.QUOTE_CHARACTER)
+            source = f"(SELECT 1 as {pad}) as {pad} LEFT OUTER JOIN {source} on 1=1"
         return source
 
     def _unnest_source(self, cte: CTE) -> str | None:
@@ -450,6 +470,8 @@ class CTERenderer(GroupByRenderer):
         if self._hidden_inline_unnests(final):
             assert isinstance(final, CTE)
             return compiled + self._project_over_hidden_unnest(final)
+        if isinstance(final, CTE) and final.pad_total and not _keeps_its_total(final):
+            return compiled + self._pad_total(final)
         return compiled + [self.render_cte(final, auto_sort=False)]
 
     def _hidden_inline_unnests(self, cte: CTE | UnionCTE) -> set[str]:
@@ -465,6 +487,30 @@ class CTERenderer(GroupByRenderer):
             return cte
         assert isinstance(cte, CTE)
         return replace(cte, hidden_concepts=cte.hidden_concepts - hidden)
+
+    def _pad_total(self, cte: CTE) -> list[CompiledCTE]:
+        """Select the final CTE's one row off one row: where its WHERE kept
+        none, its aggregates over no rows (a count 0)."""
+        q = self.QUOTE_CHARACTER
+        name = f'"{cte.name}"' if self.QUOTE_CTE_NAMES else cte.name
+        pad = safe_quote("_pad", q)
+        columns = []
+        for c in cte.output_columns:
+            if c.address in cte.hidden_concepts:
+                continue
+            column = f"{name}.{q}{c.safe_address}{q}"
+            value = f"coalesce({column}, 0)" if c.zero_on_empty else column
+            columns.append(f"{value} as {q}{c.safe_address}{q}")
+        outer = self.render_sql_template(
+            select_columns=columns,
+            base=f"(SELECT 1 as {pad}) as {pad}",
+            joins=[f"LEFT OUTER JOIN {name} on 1=1"],
+            limit=None,
+        )
+        return [
+            self.render_cte(cte, auto_sort=False),
+            CompiledCTE(name="", statement=outer),
+        ]
 
     def _project_over_hidden_unnest(self, cte: CTE) -> list[CompiledCTE]:
         """Render the final CTE with its hidden unnest projected, then select

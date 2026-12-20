@@ -306,6 +306,8 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r)
+    if not group and not kept:
+        groups[()] = []
     ranks = {
         i: rank_values(t, group, groups)
         for i, t in enumerate(targets)

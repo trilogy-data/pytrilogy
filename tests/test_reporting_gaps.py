@@ -45,7 +45,7 @@ EMPTY_ROWSET = "rowset bad <- select ip, count(id) -> bad_n having bad_n > 99;\n
     [
         ("count(id) -> total, array_agg(bad.ip) -> bad_ips", [(4, None)]),
         ("count(id) -> total, count(bad.ip) -> n", [(4, 0)]),
-        ("count(bad.ip) -> n", []),
+        ("count(bad.ip) -> n", [(0,)]),
     ],
 )
 def test_grand_totals_union_over_an_empty_rowset(select: str, expected: list):

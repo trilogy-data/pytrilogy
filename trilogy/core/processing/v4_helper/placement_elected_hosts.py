@@ -2,8 +2,9 @@
 row-stream hosts."""
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.padding import computed_constant
 
 from .constants import NESTED_DEPTHS
 from .edges import feeds_only_sets
@@ -202,6 +203,39 @@ def _hosts_carrying_condition_grain(
     return carrying or restricted
 
 
+def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]:
+    """A gate beside a select with no keys filters the rows its outputs
+    aggregate, not the one row they make: tested after them, a gate that
+    keeps nothing would drop the row an aggregate over nothing still is. The
+    groups reading the gate host it when every output is read through one."""
+    if not scope.mandatory_list or any(
+        c.granularity != Granularity.SINGLE_ROW for c in scope.mandatory_list
+    ):
+        return ()
+    hosts = tuple(
+        sorted(
+            gid
+            for gid in scope.main_lineage
+            if all(scope.group_graph.has_edge(p, gid) for p in producers)
+        )
+    )
+    reached = set(hosts).union(
+        *(nx.descendants(scope.group_graph, gid) for gid in hosts)
+    )
+    produced = {
+        m
+        for gid in reached
+        if gid in scope.buckets
+        for m in scope.buckets[gid].primary_members
+    }
+    if any(
+        c.address not in produced and not computed_constant(c)
+        for c in scope.mandatory_list
+    ):
+        return ()
+    return hosts
+
+
 def _post_aggregation_hosts(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -230,6 +264,10 @@ def _post_aggregation_hosts(
                 reach |= nx.descendants(lineage_only, gid)
             allowed = reach if allowed is None else (allowed & reach)
         candidates = [gid for gid in candidates if gid in (allowed or set())]
+        if not candidates and (hosts := _total_hosts(producer_gids, scope)):
+            return candidates, [
+                ConditionPlacement(atom, hosts, PlacementReason.UPSTREAM_MOST)
+            ]
         if not candidates:
             # The producers' branches only reconverge at FINAL. Over a
             # region domain, the producer joins nothing below it.

@@ -38,6 +38,7 @@ from trilogy.core.models.datasource.freshness import UpdateKeys
 from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
+from trilogy.core.padding import may_pad
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,
@@ -372,6 +373,8 @@ class Executor:
         # True while a build runs with its datasource's `assert` clauses
         # deliberately skipped (refresh --skip-validation).
         self._assertions_suspended = False
+        # targets whose build in progress can pad a row (`may_pad`)
+        self._padded_builds: set[str] = set()
         # None until telemetry first asks for operator detail; then whether
         # the engine agreed to keep profiles for this connection.
         self._profiling: bool | None = None
@@ -1021,6 +1024,17 @@ class Executor:
 
     @execute_query.register
     def _(self, query: ProcessedQueryPersist) -> ResultProtocol | None:
+        # a select that can pad a row is audited for the NULL key it would write
+        padded = may_pad(query.ctes) and bool(query.datasource.grain.components)
+        key = query.datasource.identifier
+        if padded:
+            self._padded_builds.add(key)
+        try:
+            return self._persist(query)
+        finally:
+            self._padded_builds.discard(key)
+
+    def _persist(self, query: ProcessedQueryPersist) -> ResultProtocol | None:
         # Check if target is a file - convert to CopyStatement
         addr = query.output_to.address
         if addr.is_file:
@@ -1072,7 +1086,9 @@ class Executor:
         return output
 
     def _audits(self, datasource: Datasource) -> bool:
-        return bool(datasource.assertions) and not self._assertions_suspended
+        return (
+            bool(datasource.assertions) or datasource.identifier in self._padded_builds
+        ) and not self._assertions_suspended
 
     def _collect_prior_values(self, datasource: Datasource):
         """The ``prior(...)`` side of the datasource's assertions, read before
@@ -1088,9 +1104,12 @@ class Executor:
     ) -> None:
         if not self._audits(datasource):
             return
-        from trilogy.execution.assertions import check_assertions
+        from trilogy.execution.assertions import check_assertions, check_grain_keys
 
-        check_assertions(self, datasource, new_address, prior)
+        if datasource.identifier in self._padded_builds:
+            check_grain_keys(self, datasource, new_address)
+        if datasource.assertions:
+            check_assertions(self, datasource, new_address, prior)
 
     def _write_persist(self, query: ProcessedQueryPersist, verify) -> ResultProtocol:
         """Offer the write to the engine's own API, then fall back to SQL.

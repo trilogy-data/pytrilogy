@@ -324,6 +324,8 @@ def read_select(rng, keys, names, rows, prefix: str = "r", member=None, label="o
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r)
+    if not group and not kept:
+        groups[()] = []
     ranks = {
         i: rank_values(t, group, groups)
         for i, t in enumerate(targets)

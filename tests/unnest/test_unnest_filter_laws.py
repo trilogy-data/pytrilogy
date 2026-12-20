@@ -182,7 +182,7 @@ SHAPES = {
     ),
     "count": (
         "select count(tree_id) as n where {p};",
-        lambda kept: [(len(kept),)] if kept else [],
+        lambda kept: [(len(kept),)],
     ),
 }
 

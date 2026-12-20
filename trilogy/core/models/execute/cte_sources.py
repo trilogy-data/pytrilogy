@@ -84,6 +84,23 @@ class CTEFields(NamedSource):
     collapsed_filters: frozenset[str] | None = None
     order_by: BuildOrderBy | None = None
     limit: int | None = None
+    # The statement's final CTE whose select pairs constants with rows: its
+    # FROM is joined onto one row, so an empty source still returns the
+    # constants (`select tree_id, 1` is `(NULL, 1)` over no trees).
+    pad_rows: bool = False
+    # The final CTE of a select with no keys whose WHERE tests a one-row
+    # value: one row is joined onto its result, so a WHERE keeping nothing
+    # still returns its aggregates over no rows.
+    pad_total: bool = False
+    # A CTE of a keyless select's aggregates alone over a one-row input that
+    # may be none: it aggregates, so no input row is one row over no rows,
+    # where a collapse to the row's own values is none.
+    total_over_kept: bool = False
+    # A CTE with no keys holding a keyless select's own total: it is one row
+    # over no input rows, never the empty group a keyed select drops.
+    keeps_empty_total: bool = False
+    # A keyless rowset body's constants, its aggregates unread: still one row.
+    total_of_constants: bool = False
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

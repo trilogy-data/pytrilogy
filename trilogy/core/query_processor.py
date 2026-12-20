@@ -23,6 +23,7 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.optimization import optimize_ctes
+from trilogy.core.padding import mark_padding
 from trilogy.core.processing import plan_trace
 from trilogy.core.query_ctes import datasource_to_cte
 from trilogy.core.query_node import LOGGER_PREFIX, get_query_datasources
@@ -483,6 +484,8 @@ def _process_query(
         domain_graph,
         supports_full_join,
     )
+    if final_ctes and build_lineage_sink:
+        mark_padding(final_ctes, build_lineage_sink[-1], environment)
     derived_value_scopes = _derived_value_scopes(
         build_lineage_sink, environment, join_clauses
     )

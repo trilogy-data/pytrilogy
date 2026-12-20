@@ -29,7 +29,7 @@ CASES = [
     ),
     (
         "select count(tree_id) by * as n where count(tree_id) by * > 7 and city = 'A';",
-        [],
+        [(0,)],
     ),
 ]
 

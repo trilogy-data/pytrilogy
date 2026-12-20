@@ -487,3 +487,33 @@ def check_assertions(
 
 def render_assertion(assertion: DatasourceAssertion) -> str:
     return _render(assertion.condition)
+
+
+def check_grain_keys(
+    executor: Executor, datasource: Datasource, address: Address
+) -> None:
+    """A build whose select could pad a row (`trilogy.core.padding`) must not
+    write one: a padded row has NULL keys, which the datasource's grain cannot
+    hold. A padded row is NULL on every key at once; a key that is NULL on its
+    own is a value the model may hold (a tree with no planting year). Refused,
+    never filtered, so the select keeps its meaning; a model that means to drop
+    such a row says so (`where tree_id is not null`)."""
+    keys = [_render(ConceptRef(address=a)) for a in sorted(datasource.grain.components)]
+    if not keys:
+        return
+    nulls = " and ".join(f"{k} is null" for k in keys)
+    with pinned_datasource(executor.environment, datasource, address) as pinned:
+        scope = scope_where(pinned)
+        where = f"{scope} and ({nulls})" if scope else f" where {nulls}"
+        result = executor.execute_ephemeral(f"select {', '.join(keys)}{where} limit 1;")
+    if result is not None and result.fetchall():
+        raise DatasourceAssertionError(
+            datasource.identifier,
+            [
+                (
+                    f"a row is NULL on every grain key ({', '.join(keys)}): a value "
+                    "selected beside empty rows padded it. Filter the key "
+                    f"(`where {keys[0]} is not null`) to build no row there."
+                )
+            ],
+        )

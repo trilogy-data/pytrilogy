@@ -17,7 +17,6 @@ Semantics as in the first family, plus: an aggregate inside a select target's
 `?` condition is select-phase, so it reads the rows the WHERE kept."""
 
 import random
-from collections import defaultdict
 
 import pytest
 
@@ -32,9 +31,12 @@ from tests.discovery.test_oracle_sweep_laws import (
     THRESHOLDS,
     aggregate,
     both,
+    by_value,
     closure,
     executor,
+    first,
     group_values,
+    grouped,
     lit,
     same_rows,
 )
@@ -69,7 +71,7 @@ def gtext(agg, grain):
 
 
 def gval(agg, grain, row, scope):
-    return group_values(scope, agg, grain).get(tuple(row[x] for x in grain))
+    return by_value(scope, agg, grain, row)
 
 
 def cond_text(c, top=False):
@@ -201,7 +203,7 @@ def target_eval(t, group, kept, row):
     if k == "agg":
         return aggregate(agg, [r[ARG[agg]] for r in group])
     if k == "by":
-        return group_values(kept, agg, t[2])[tuple(row[x] for x in t[2])]
+        return by_value(kept, agg, t[2], row)
     if k == "nested":
         return aggregate(agg, list(group_values(group, t[2], t[3]).values()))
     return aggregate(
@@ -286,13 +288,11 @@ def having_eval(h, values, row, kept):
 
 def oracle(keys, targets, where, hv):
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
-    groups = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
+    groups = grouped(kept, keys)
     out = []
     for key, group in groups.items():
-        values = [target_eval(t, group, kept, group[0]) for t in targets]
-        if hv and having_eval(hv, values, group[0], kept) is not True:
+        values = [target_eval(t, group, kept, first(group)) for t in targets]
+        if hv and having_eval(hv, values, first(group), kept) is not True:
             continue
         out.append(key + tuple(values))
     return out

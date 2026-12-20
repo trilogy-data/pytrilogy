@@ -24,6 +24,7 @@ from trilogy.core.models.build.lineage import get_grouped_aggregate_wrapper
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
+from trilogy.core.padding import pads_allowed
 
 from .join_facts import (
     OUTER_JOIN_TYPES,
@@ -229,8 +230,12 @@ def single_row_source(ds: DataSource) -> bool:
 def _gate_total(source: DataSource, gates: Collection[str], single: bool) -> bool:
     """A total only the WHERE reads holds a row wherever its atom can keep one:
     on no rows the atom reads NULL and keeps none, so it pairs as one row,
-    however it was computed (a re-sum of stored partials included)."""
-    return single or (source.identifier in gates and not source.grain.components)
+    however it was computed (a re-sum of stored partials included). A
+    selected total pads beside empty rows unless the statement's filters
+    reject the padded row (`trilogy.core.padding`)."""
+    return (single and not pads_allowed()) or (
+        source.identifier in gates and not source.grain.components
+    )
 
 
 def narrow_keyless_joins(

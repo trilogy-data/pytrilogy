@@ -45,6 +45,7 @@ from trilogy.core.models.build.lineage import (
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.padding import padding_scope, pads_allowed, statement_pads
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials
 from trilogy.core.processing.concept_strategies_v4 import (
@@ -636,15 +637,16 @@ def get_query_node(
         else None
     )
 
-    return _plan_query_node(
-        build_statement=build_statement,
-        build_environment=build_environment,
-        graph=graph,
-        conditions=build_statement.where_clause,
-        history=history,
-        carried=carried,
-        staged_conditions=staged_conditions,
-    )
+    with padding_scope(statement_pads(build_statement)):
+        return _plan_query_node(
+            build_statement=build_statement,
+            build_environment=build_environment,
+            graph=graph,
+            conditions=build_statement.where_clause,
+            history=history,
+            carried=carried,
+            staged_conditions=staged_conditions,
+        )
 
 
 def get_query_datasources(
@@ -661,14 +663,17 @@ def get_query_datasources(
     scoped_joins = [
         (j.source_address, j.target_address, j.join_type) for j in join_clauses
     ]
+    sink: list[BuildSelectLineage | BuildMultiSelectLineage] = (
+        build_lineage_sink if build_lineage_sink is not None else []
+    )
     ds = get_query_node(
         environment,
         statement.as_lineage(environment),
         scoped_joins=scoped_joins,
-        build_lineage_sink=build_lineage_sink,
+        build_lineage_sink=sink,
     )
-
-    final_qds = ds.resolve()
+    with padding_scope(statement_pads(sink[-1]) if sink else pads_allowed()):
+        final_qds = ds.resolve()
     if plan_trace.active():
         plan_trace.record(
             "root strategy node resolved",

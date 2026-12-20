@@ -7,7 +7,8 @@ without can share a bug; the oracle cannot.
 
 Semantics the oracle follows: a WHERE aggregate reads every row, a select or
 HAVING aggregate the rows the WHERE kept; `not` is two-valued; a membership
-matches by identity; GROUP BY never emits an empty group, a total included."""
+matches by identity; GROUP BY never emits an empty group, but a select with no
+keys is one row, its aggregates over nothing when the WHERE keeps nothing."""
 
 import math
 import random
@@ -115,6 +116,26 @@ def group_values(rows: list[dict], agg: str, grain: list[str]) -> dict:
     return {k: aggregate(agg, v) for k, v in groups.items()}
 
 
+def by_value(kept: list[dict], agg: str, grain: list[str], row: dict):
+    """A `by` aggregate read off a row; a total over no rows is still one."""
+    key = tuple(row[x] for x in grain)
+    return group_values(kept, agg, grain).get(key, aggregate(agg, []))
+
+
+def grouped(kept: list[dict], keys: list[str]) -> dict[tuple, list[dict]]:
+    """The select's groups: a select with no keys is one, over no rows too."""
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for r in kept:
+        groups[tuple(r[k] for k in keys)].append(r)
+    if not keys and not kept:
+        groups[()] = []
+    return groups
+
+
+def first(group: list[dict]) -> dict:
+    return group[0] if group else {}
+
+
 def compare(op: str, a, b):
     if a is None or b is None:
         return None
@@ -162,7 +183,7 @@ def cond_eval(c, row: dict, scope: list[dict]):
     if kind == "in":
         return None if row[c[1]] is None else row[c[1]] in c[2]
     if kind in ("gate", "gate_in"):
-        value = group_values(scope, c[1], c[2]).get(tuple(row[x] for x in c[2]))
+        value = by_value(scope, c[1], c[2], row)
         if kind == "gate":
             return compare(c[3], value, c[4])
         return value in c[3]
@@ -184,10 +205,12 @@ def target_text(t) -> str:
 
 def target_eval(t, group: list[dict], kept: list[dict], row: dict):
     kind, agg = t[0], t[1]
+    if not group:
+        return aggregate(agg, [])
     if kind == "agg":
         return aggregate(agg, [r[ARG[agg]] for r in group])
     if kind == "by":
-        return group_values(kept, agg, t[2])[tuple(row[x] for x in t[2])]
+        return by_value(kept, agg, t[2], row)
     if kind == "nested":
         return aggregate(agg, list(group_values(group, t[2], t[3]).values()))
     return aggregate(
@@ -207,13 +230,11 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
 
 def oracle(keys, targets, where, having) -> list[tuple]:
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
-    groups = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
     out = []
-    for key, group in groups.items():
-        values = [target_eval(t, group, kept, group[0]) for t in targets]
-        if having and having_eval(having, values, group[0], kept) is not True:
+    for key, group in grouped(kept, keys).items():
+        row = first(group)
+        values = [target_eval(t, group, kept, row) for t in targets]
+        if having and having_eval(having, values, row, kept) is not True:
             continue
         out.append(key + tuple(values))
     return out

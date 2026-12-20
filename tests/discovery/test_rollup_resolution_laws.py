@@ -527,13 +527,15 @@ def test_partial_of_argument_does_not_answer_its_expression():
 
 
 @pytest.mark.parametrize("aggregate", sorted(AGGREGATES))
-def test_empty_summary_grand_total_is_no_row(aggregate: str):
+def test_empty_summary_grand_total_is_its_row_over_nothing(aggregate: str):
+    """`Rollup.grand_total_count`: re-summed off an empty summary, the total
+    is still the select's one row, a count 0 and the rest NULL."""
     model = BASE.replace(TREES, TREES + " limit 0") + SUMMARY.replace(
         "group by all", "group by all limit 0"
     )
     sql, rows = _run(model, f"select {AGGREGATES[aggregate]};")
     assert "tree_summary" in sql, sql
-    assert rows == []
+    assert rows == [(0 if aggregate == "count" else None,)]
 
 
 # `Rollup.avg_of_parts_exact`: a summary storing `sum(height)` and

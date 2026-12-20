@@ -169,9 +169,10 @@ def test_where_filter_on_scalar_output_value_is_applied():
     # node was treated as a cross-joined constant whose conditions are independent.
     # `_is_scalar_only` now declines the exemption when the predicate filters the
     # node's own output, so the gate actually filters.
-    # grand_total is 2160; a passing gate yields it, a failing gate yields no rows.
+    # grand_total is 2160; a passing gate yields it, a failing gate keeps no
+    # row, so the select's one row is the total over none.
     assert _scalar_rows("where grand_total > 1000 select grand_total;") == [(2160.0,)]
-    assert _scalar_rows("where grand_total > 5000 select grand_total;") == []
+    assert _scalar_rows("where grand_total > 5000 select grand_total;") == [(None,)]
 
 
 def test_scalar_where_aggregate_error_suggestions_execute():

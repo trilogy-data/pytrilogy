@@ -50,7 +50,9 @@ from tests.discovery.test_oracle_sweep_laws import (
     THRESHOLDS,
     aggregate,
     both,
-    group_values,
+    by_value,
+    first,
+    grouped,
     lit,
     same_rows,
 )
@@ -191,7 +193,7 @@ def target_eval(t, group: list[dict], kept: list[dict], row: dict):
         )
     if k == "bydiv":
         a = eval4(t[1], group, kept, row)
-        b = group_values(kept, t[2], t[3])[tuple(row[x] for x in t[3])]
+        b = by_value(kept, t[2], t[3], row)
         if a is None or b is None or b - t[4] == 0:
             return None
         return a / (b - t[4])
@@ -279,9 +281,7 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or scoped_eval(where, r, ROWS3) is True]
-    groups: dict[tuple, list[dict]] = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
+    groups = grouped(kept, keys)
     wins = {
         i: (
             window_values(t, keys, groups) if t[0] == "win" else _rank4(t, keys, groups)
@@ -292,10 +292,10 @@ def oracle(keys, targets, where, hv, order, limit):
     out = []
     for key, group in groups.items():
         values = [
-            wins[i][key] if i in wins else target_eval(t, group, kept, group[0])
+            wins[i][key] if i in wins else target_eval(t, group, kept, first(group))
             for i, t in enumerate(targets)
         ]
-        if hv and having_eval(hv, values, group[0], kept) is not True:
+        if hv and having_eval(hv, values, first(group), kept) is not True:
             continue
         out.append(key + tuple(values))
     if not order:

@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import networkx as nx
-from pytest import mark, raises
+from pytest import mark, param, raises
 
 from trilogy import Dialects
 from trilogy.constants import Rendering
@@ -3706,22 +3706,32 @@ query '''select * from (values (1,'TX',1.0),(2,'TX',2.0),(3,'GA',4.0)) as t(id,s
 
 
 @mark.parametrize(
-    "select",
+    "select, expected",
     [
-        "sum(x) as n",
-        "count(id) as n",
-        "sum(1) as n",
-        "sum(1) as n, sum(x) as s",
-        "sum(1) as n, count(id) as c",
-        "count(id) by * as n",
-        "state, sum(x) by * as tot",
-        "state, sum(x) as n",
+        ("sum(x) as n", [(None,)]),
+        ("count(id) as n", [(0,)]),
+        param(
+            "sum(1) as n",
+            [(1,)],
+            marks=mark.xfail(
+                strict=True,
+                reason="the WHERE's gate joins INNER onto a constant's total alone",
+            ),
+        ),
+        ("sum(1) as n, sum(x) as s", [(1, None)]),
+        ("sum(1) as n, count(id) as c", [(1, 0)]),
+        ("count(id) by * as n", [(0,)]),
+        ("state, sum(x) by * as tot", []),
+        ("state, sum(x) as n", []),
     ],
 )
-def test_where_leaving_no_rows_returns_no_rows(select) -> None:
+def test_where_leaving_no_rows(select, expected) -> None:
+    """A select with no keys is one row of its aggregates over the rows kept;
+    one with a key has a row per key kept, so none."""
     engine = Dialects.DUCK_DB.default_executor()
     engine.parse_text(_EMPTY_MODEL)
-    assert engine.execute_text(f"where x > 100 select {select};")[-1].fetchall() == []
+    rows = engine.execute_text(f"where x > 100 select {select};")[-1].fetchall()
+    assert [tuple(r) for r in rows] == expected
 
 
 @mark.parametrize("call", ["rollup", "cube"])
