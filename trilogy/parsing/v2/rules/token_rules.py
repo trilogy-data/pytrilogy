@@ -127,26 +127,12 @@ def PARSE_HASH_TYPE(token: SyntaxToken, context: RuleContext) -> str:
     return token.value
 
 
-ROW_NUMBER_REMOVED = (
-    "row_number is not supported: a numbering window ranks the distinct tuples "
-    "of its fields, not the rows, so it repeats a number wherever a tuple "
-    "repeats. Use rank or dense_rank."
-)
-
-
-def _window_type(name: str) -> WindowType:
-    wtype = WindowType(name.lower())
-    if wtype == WindowType.ROW_NUMBER:
-        raise ParseError(ROW_NUMBER_REMOVED)
-    return wtype
-
-
 def PARSE_WINDOW_TYPE_LEGACY(token: SyntaxToken, context: RuleContext) -> WindowType:
-    return _window_type(token.value.strip())
+    return WindowType(token.value.strip().lower())
 
 
 def PARSE_WINDOW_TYPE_SQL(token: SyntaxToken, context: RuleContext) -> WindowType:
-    return _window_type(token.value.strip().rstrip("(").strip())
+    return WindowType(token.value.strip().rstrip("(").strip().lower())
 
 
 def PARSE_ORDER_IDENTIFIER(token: SyntaxToken, context: RuleContext) -> str:

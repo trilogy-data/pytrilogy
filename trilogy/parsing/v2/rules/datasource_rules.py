@@ -1038,6 +1038,27 @@ def _apply_clause(authored: DatasourceTemplate, val: Any) -> None:
         authored.assertions.append(val)
 
 
+def _inline_constants(
+    where: WhereClause | None, context: RuleContext
+) -> WhereClause | None:
+    """`where` with each constant or parameter it reads as its value, so it
+    compiles (and pushes down) the way a literal does."""
+    if where is None:
+        return None
+    replacements = []
+    for ref in where.concept_arguments:
+        concept = context.concepts.get(ref.address)
+        if concept is None or not is_constant(concept):
+            continue
+        assert isinstance(concept.lineage, Function)
+        value = concept.lineage.arguments[0]
+        if isinstance(value, (*_ARGUMENT_TYPES, ListWrapper)):
+            replacements.append((ref.address, value))
+    if not replacements:
+        return where
+    return where.with_reference_replacement(replacements)
+
+
 def _authored_template(
     name: str, context: RuleContext, declared: _DeclaredAs, clauses: list[Any]
 ) -> DatasourceTemplate:
@@ -1049,6 +1070,8 @@ def _authored_template(
     )
     for val in clauses:
         _apply_clause(authored, val)
+    authored.where = _inline_constants(authored.where, context)
+    authored.non_partial_for = _inline_constants(authored.non_partial_for, context)
     authored.column_level_partial_addresses = {
         pc.concept.address
         for pc in authored.columns

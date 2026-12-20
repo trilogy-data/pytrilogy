@@ -5900,6 +5900,26 @@ select x, y, inputs, memory order by x asc, y asc;
             "dry": "true",
         }
 
+    def test_a_list_parameter_is_a_json_array(self, tmp_path):
+        self._project(
+            tmp_path,
+            '[cloud]\noperation = "run"\nparameters = { tiles = ["a.parquet", "b.parquet"], ns = [1, 2.5] }\n',
+        )
+        (project,) = cloud_mod.discover_projects(tmp_path)
+        assert project.settings.job_fields()["parameters"] == {
+            "tiles": '["a.parquet", "b.parquet"]',
+            "ns": "[1, 2.5]",
+        }
+
+    def test_a_list_of_dates_and_decimals_is_spelled_as_text(self):
+        from datetime import date
+        from decimal import Decimal
+
+        assert (
+            cloud_mod._parameter_text([date(2024, 1, 2), Decimal("1.5")])
+            == '["2024-01-02", "1.5"]'
+        )
+
     def test_an_entry_merges_its_parameters_over_the_blocks(self, tmp_path):
         self._project(
             tmp_path,
@@ -5914,7 +5934,8 @@ select x, y, inputs, memory order by x asc, y asc;
         "table, message",
         [
             ('{ "bad name" = "x" }', "parameter name"),
-            ("{ a = [1] }", "string, number or boolean"),
+            ("{ a = { b = 1 } }", "string, number, boolean or a list"),
+            ("{ a = [{ b = 1 }] }", "string, number, boolean or a list"),
             ('{ a = "${secret:TOKEN}" }', "references a secret"),
         ],
     )
@@ -6127,8 +6148,8 @@ select x, y, inputs, memory order by x asc, y asc;
                 "parameters must be a table",
             ),
             (
-                "for_each = [{ x = [1], y = 2 }]",
-                "'x' must be a string, number or boolean",
+                "for_each = [{ x = { a = 1 }, y = 2 }]",
+                "'x' must be a string, number, boolean or a list of them",
             ),
         ],
     )

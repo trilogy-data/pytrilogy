@@ -98,6 +98,12 @@ WINDOWS = [
         "row",
     ),
     (
+        "row_number_asc",
+        "row_number launch_id order by orb_pay asc",
+        "row_number() over (order by orb_pay asc)",
+        "row",
+    ),
+    (
         "rank_partitioned_desc",
         "rank launch_id over vehicle_name order by orb_pay desc",
         "rank() over (partition by vehicle_name order by orb_pay desc)",
