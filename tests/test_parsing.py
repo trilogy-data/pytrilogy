@@ -1,3 +1,6 @@
+from datetime import date, datetime
+from decimal import Decimal
+
 from pytest import mark, raises
 
 from trilogy import Dialects
@@ -22,7 +25,10 @@ from trilogy.core.models.author.conditions import (
 from trilogy.core.models.author.grain_reduction import atom_is_relevant
 from trilogy.core.models.build.conditions import BuildComparison
 from trilogy.core.models.core import (
+    ArrayType,
     DataType,
+    MapType,
+    NumericType,
     TupleWrapper,
     arg_to_datatype,
 )
@@ -1158,3 +1164,33 @@ auto total <- sum(events.amount);
 """)
     assert env.concepts["events.amount"].datatype == DataType.FLOAT
     assert env.concepts["total"].datatype == DataType.FLOAT
+
+
+@mark.parametrize(
+    "datatype, raw, expected",
+    [
+        (DataType.FLOAT, "1.5", 1.5),
+        (DataType.BOOL, True, True),
+        (DataType.DATE, "2024-01-02", date(2024, 1, 2)),
+        (DataType.DATETIME, "2024-01-02T03:04:05", datetime(2024, 1, 2, 3, 4, 5)),
+        (DataType.NUMERIC, "1.25", Decimal("1.25")),
+        (
+            ArrayType(type=NumericType(precision=10, scale=2)),
+            ["1.25"],
+            [Decimal("1.25")],
+        ),
+    ],
+)
+def test_parameter_value_of(datatype, raw, expected):
+    from trilogy.parsing.v2.rules.concept_rules import parameter_value_of
+
+    assert parameter_value_of(datatype, raw) == expected
+
+
+def test_parameter_value_of_rejects_an_unsupported_type():
+    from trilogy.parsing.v2.rules.concept_rules import parameter_value_of
+
+    with raises(TypeError, match="Unsupported datatype"):
+        parameter_value_of(
+            MapType(key_type=DataType.STRING, value_type=DataType.STRING), "x"
+        )

@@ -5911,6 +5911,15 @@ select x, y, inputs, memory order by x asc, y asc;
             "ns": "[1, 2.5]",
         }
 
+    def test_a_list_of_dates_and_decimals_is_spelled_as_text(self):
+        from datetime import date
+        from decimal import Decimal
+
+        assert (
+            cloud_mod._parameter_text([date(2024, 1, 2), Decimal("1.5")])
+            == '["2024-01-02", "1.5"]'
+        )
+
     def test_an_entry_merges_its_parameters_over_the_blocks(self, tmp_path):
         self._project(
             tmp_path,
