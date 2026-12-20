@@ -1,39 +1,11 @@
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from trilogy.core.enums import FunctionType, InfiniteFunctionArgs, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.functions.output_types import (
-    create_array_output,
-    create_struct_output,
-    get_attr_datatype,
-    get_avg_output_type,
-    get_cast_output_type,
-    get_coalesce_output_type,
-    get_computed_output_type,
-    get_date_offset_output,
-    get_date_part_output,
-    get_date_trunc_output,
-    get_divide_output_type,
-    get_index_output_type,
-    get_map_key_type,
-    get_map_value_type,
-    get_multiply_output_type,
-    get_output_type_at_index,
-    get_transform_output_type,
-    get_unnest_output_type,
-    validate_case_output,
-    validate_simple_case_output,
-)
 from trilogy.core.models.core import (
     ArrayType,
     DataType,
     MapType,
-    NumericType,
-    StructType,
-    TraitDataType,
-    arg_to_datatype,
-    merge_datatypes,
 )
 
 VALID_INPUT_ITEM = DataType | ArrayType | MapType
@@ -47,10 +19,6 @@ class FunctionConfig:
     arg_count: int = 1
     valid_inputs: VALID_INPUTS_TYPE | None = None
     output_purpose: Purpose | None = None
-    output_type: (
-        DataType | ArrayType | MapType | StructType | NumericType | TraitDataType | None
-    ) = None
-    output_type_function: Callable | None = None
 
 
 # Numeric argument types accepted by math / aggregate functions. SQL backends
@@ -83,7 +51,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.ARRAY,
         },
         output_purpose=Purpose.KEY,
-        output_type_function=get_unnest_output_type,
         arg_count=1,
     ),
     FunctionType.DATE_SPINE: FunctionConfig(
@@ -91,7 +58,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.DATE,
         },
         output_purpose=Purpose.KEY,
-        output_type=DataType.DATE,
         arg_count=2,
     ),
     FunctionType.RECURSE_EDGE: FunctionConfig(
@@ -99,30 +65,24 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     ),
     FunctionType.GROUP: FunctionConfig(
         arg_count=-1,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
     ),
     FunctionType.GRAIN_PIN: FunctionConfig(
         arg_count=-1,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
     ),
     FunctionType.COUNT: FunctionConfig(
         output_purpose=Purpose.METRIC,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.COUNT_DISTINCT: FunctionConfig(
         output_purpose=Purpose.METRIC,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.GROUPING: FunctionConfig(
         output_purpose=Purpose.METRIC,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.GROUPING_ID: FunctionConfig(
         output_purpose=Purpose.METRIC,
-        output_type=DataType.INTEGER,
         arg_count=InfiniteFunctionArgs,
     ),
     # MAX/MIN are lexicographic over STRING and orderable for BOOL in every SQL
@@ -155,7 +115,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     FunctionType.SPLIT: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=ArrayType(type=DataType.STRING),
         arg_count=2,
     ),
     FunctionType.INDEX_ACCESS: FunctionConfig(
@@ -168,7 +127,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             },
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_index_output_type,
         arg_count=2,
     ),
     FunctionType.MAP_KEYS: FunctionConfig(
@@ -176,7 +134,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.MAP,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_map_key_type(args[0]),
         arg_count=1,
     ),
     FunctionType.MAP_VALUES: FunctionConfig(
@@ -184,7 +141,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.MAP,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_map_value_type(args[0]),
         arg_count=1,
     ),
     FunctionType.GENERATE_ARRAY: FunctionConfig(
@@ -194,7 +150,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.INTEGER,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=ArrayType(type=DataType.INTEGER),
         arg_count=3,
     ),
     FunctionType.ARRAY_DISTINCT: FunctionConfig(
@@ -202,7 +157,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.ARRAY,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=1,
     ),
     FunctionType.ARRAY_SORT: FunctionConfig(
@@ -211,7 +165,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.ARRAY_TRANSFORM: FunctionConfig(
@@ -223,7 +176,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {*DataType},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_transform_output_type,
         arg_count=3,
     ),
     FunctionType.ARRAY_FILTER: FunctionConfig(
@@ -235,7 +187,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {*DataType},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_transform_output_type,
         arg_count=3,
     ),
     # (array, accumulator binding, element binding, step body, initial value)
@@ -248,7 +199,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {*DataType},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 4),
         arg_count=5,
     ),
     FunctionType.ARRAY_TO_STRING: FunctionConfig(
@@ -259,7 +209,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=2,
     ),
     FunctionType.ARRAY_SUM: FunctionConfig(
@@ -271,7 +220,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             ArrayType(type=DataType.NUMERIC),
         },
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_index_output_type,
         arg_count=1,
     ),
     FunctionType.MAP_ACCESS: FunctionConfig(
@@ -285,7 +233,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             },
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_index_output_type,
         arg_count=2,
     ),
     FunctionType.ATTR_ACCESS: FunctionConfig(
@@ -296,7 +243,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             },
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_attr_datatype,
         arg_count=2,
     ),
     FunctionType.ABS: FunctionConfig(
@@ -307,55 +253,43 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     FunctionType.NULLIF: FunctionConfig(
         valid_inputs={*DataType},
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.PRIOR: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=1,
     ),
     FunctionType.COALESCE: FunctionConfig(
         valid_inputs={*DataType},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=-1,
-        output_type_function=get_coalesce_output_type,
     ),
     FunctionType.GREATEST: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES
         | {DataType.DATE, DataType.DATETIME, DataType.TIMESTAMP, DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=-1,
-        output_type_function=get_coalesce_output_type,
     ),
     FunctionType.LEAST: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES
         | {DataType.DATE, DataType.DATETIME, DataType.TIMESTAMP, DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=-1,
-        output_type_function=get_coalesce_output_type,
     ),
     FunctionType.CURRENT_DATE: FunctionConfig(
         output_purpose=Purpose.CONSTANT,
-        output_type=DataType.DATE,
         arg_count=0,
     ),
     FunctionType.CURRENT_DATETIME: FunctionConfig(
         output_purpose=Purpose.CONSTANT,
-        output_type=DataType.DATETIME,
         arg_count=0,
     ),
     FunctionType.CURRENT_TIMESTAMP: FunctionConfig(
         output_purpose=Purpose.CONSTANT,
-        output_type=DataType.TIMESTAMP,
         arg_count=0,
     ),
     FunctionType.BOOL: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=1,
     ),
     FunctionType.STRPOS: FunctionConfig(
@@ -364,7 +298,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=2,
     ),
     FunctionType.REPLACE: FunctionConfig(
@@ -374,7 +307,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=3,
     ),
     FunctionType.CONTAINS: FunctionConfig(
@@ -386,7 +318,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {*DataType},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=2,
     ),
     FunctionType.TRIM: FunctionConfig(
@@ -395,25 +326,21 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=2,
     ),
     FunctionType.LTRIM: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=1,
     ),
     FunctionType.RTRIM: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=1,
     ),
     FunctionType.SUBSTRING: FunctionConfig(
         valid_inputs=[{DataType.STRING}, {DataType.INTEGER}, {DataType.INTEGER}],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=3,
     ),
     FunctionType.UNION: FunctionConfig(
@@ -424,31 +351,26 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     FunctionType.UPPER: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=1,
     ),
     FunctionType.LOWER: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=1,
     ),
     FunctionType.REGEXP_CONTAINS: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=2,
     ),
     FunctionType.REGEXP_EXTRACT: FunctionConfig(
         valid_inputs=[{DataType.STRING}, {DataType.STRING}, {DataType.INTEGER}],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=3,
     ),
     FunctionType.REGEXP_REPLACE: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=3,
     ),
     FunctionType.DATE: FunctionConfig(
@@ -459,7 +381,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.DATE,
         arg_count=1,
     ),
     FunctionType.DATE_TRUNCATE: FunctionConfig(
@@ -472,8 +393,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.DATE_PART},
         ],
         output_purpose=Purpose.PROPERTY,
-        # output_type=DataType.DATE,
-        output_type_function=get_date_trunc_output,
         arg_count=2,
     ),
     FunctionType.DATE_PART: FunctionConfig(
@@ -486,7 +405,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.DATE_PART},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_date_part_output,
         arg_count=2,
     ),
     FunctionType.DATE_ADD: FunctionConfig(
@@ -501,8 +419,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.INTEGER},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.DATE,
-        output_type_function=get_date_offset_output,
         arg_count=3,
     ),
     FunctionType.DATE_SUB: FunctionConfig(
@@ -517,8 +433,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.INTEGER},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.DATE,
-        output_type_function=get_date_offset_output,
         arg_count=3,
     ),
     FunctionType.DATE_DIFF: FunctionConfig(
@@ -538,7 +452,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.DATE_PART},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=3,
     ),
     FunctionType.DATETIME: FunctionConfig(
@@ -549,7 +462,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.DATETIME,
         arg_count=1,
     ),
     FunctionType.TIMESTAMP: FunctionConfig(
@@ -560,7 +472,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.TIMESTAMP,
         arg_count=1,
     ),
     FunctionType.SECOND: FunctionConfig(
@@ -571,7 +482,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["second"]),
         arg_count=1,
     ),
     FunctionType.MINUTE: FunctionConfig(
@@ -582,7 +492,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["minute"]),
         arg_count=1,
     ),
     FunctionType.HOUR: FunctionConfig(
@@ -593,7 +502,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["hour"]),
         arg_count=1,
     ),
     FunctionType.DAY: FunctionConfig(
@@ -604,7 +512,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["day"]),
         arg_count=1,
     ),
     FunctionType.DAY_NAME: FunctionConfig(
@@ -615,7 +522,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             # DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.STRING, traits=["day_name"]),
         arg_count=1,
     ),
     FunctionType.WEEK: FunctionConfig(
@@ -626,7 +532,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["week"]),
         arg_count=1,
     ),
     FunctionType.MONTH: FunctionConfig(
@@ -637,7 +542,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["month"]),
         arg_count=1,
     ),
     FunctionType.MONTH_NAME: FunctionConfig(
@@ -648,7 +552,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             # DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.STRING, traits=["month_name"]),
         arg_count=1,
     ),
     FunctionType.FORMAT_TIME: FunctionConfig(
@@ -661,7 +564,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=2,
     ),
     FunctionType.PARSE_TIME: FunctionConfig(
@@ -670,7 +572,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.STRING},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.DATETIME,
         arg_count=2,
     ),
     FunctionType.QUARTER: FunctionConfig(
@@ -681,7 +582,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["quarter"]),
         arg_count=1,
     ),
     FunctionType.YEAR: FunctionConfig(
@@ -691,7 +591,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.DATETIME,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["year"]),
         arg_count=1,
     ),
     FunctionType.DAY_OF_WEEK: FunctionConfig(
@@ -702,68 +601,57 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=TraitDataType(type=DataType.INTEGER, traits=["day_of_week"]),
         arg_count=1,
     ),
     FunctionType.ADD: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_computed_output_type,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.SUBTRACT: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_computed_output_type,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.MULTIPLY: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_multiply_output_type,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.POWER: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
         # engines raise to a power in double precision: `2 ** -1` is 0.5
-        output_type=DataType.FLOAT,
         arg_count=2,
     ),
     FunctionType.DIVIDE: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
-        output_type_function=get_divide_output_type,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.BIT_AND: FunctionConfig(
         valid_inputs=[INTEGER_INPUT_TYPES, INTEGER_INPUT_TYPES],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.BIT_OR: FunctionConfig(
         valid_inputs=[INTEGER_INPUT_TYPES, INTEGER_INPUT_TYPES],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.BIT_XOR: FunctionConfig(
         valid_inputs=[INTEGER_INPUT_TYPES, INTEGER_INPUT_TYPES],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.BIT_SHIFT_LEFT: FunctionConfig(
         valid_inputs=[INTEGER_INPUT_TYPES, INTEGER_INPUT_TYPES],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.BIT_SHIFT_RIGHT: FunctionConfig(
         valid_inputs=[INTEGER_INPUT_TYPES, INTEGER_INPUT_TYPES],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.MOD: FunctionConfig(
@@ -772,9 +660,7 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.INTEGER},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         # the remainder has the dividend's fraction: `2.5 % 2` is 0.5
-        output_type_function=get_computed_output_type,
         arg_count=2,
     ),
     FunctionType.SQRT: FunctionConfig(
@@ -782,7 +668,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             NUMERIC_INPUT_TYPES,
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.FLOAT,
         arg_count=1,
     ),
     FunctionType.LOG: FunctionConfig(
@@ -791,13 +676,11 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             NUMERIC_INPUT_TYPES,
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.FLOAT,
         arg_count=2,
     ),
     FunctionType.RANDOM: FunctionConfig(
         valid_inputs=[],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.FLOAT,
         arg_count=1,
     ),
     FunctionType.ROUND: FunctionConfig(
@@ -806,7 +689,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             {DataType.INTEGER},
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type_function=lambda args: get_output_type_at_index(args, 0),
         arg_count=2,
     ),
     FunctionType.FLOOR: FunctionConfig(
@@ -814,7 +696,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             NUMERIC_INPUT_TYPES,
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.CEIL: FunctionConfig(
@@ -822,7 +703,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             NUMERIC_INPUT_TYPES,
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.CUSTOM: FunctionConfig(
@@ -831,35 +711,29 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     ),
     FunctionType.SIMPLE_CASE: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type_function=validate_simple_case_output,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.CASE: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type_function=validate_case_output,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.CAST: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
         arg_count=2,
-        output_type_function=get_cast_output_type,
     ),
     FunctionType.CONCAT: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.CONCAT_STRICT: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.CONCAT_WS: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=InfiniteFunctionArgs,
     ),
     FunctionType.CONSTANT: FunctionConfig(
@@ -868,33 +742,27 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     ),
     FunctionType.TYPED_CONSTANT: FunctionConfig(
         output_purpose=Purpose.CONSTANT,
-        output_type_function=get_cast_output_type,
         arg_count=2,
     ),
     FunctionType.IS_NULL: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=1,
     ),
     FunctionType.IS_NOT_DISTINCT: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=2,
     ),
     FunctionType.STRUCT: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
         arg_count=InfiniteFunctionArgs,
-        output_type_function=create_struct_output,
     ),
     FunctionType.ARRAY: FunctionConfig(
         output_purpose=Purpose.PROPERTY,
         arg_count=InfiniteFunctionArgs,
-        output_type_function=create_array_output,
     ),
     FunctionType.LENGTH: FunctionConfig(
         valid_inputs={DataType.STRING, DataType.ARRAY, DataType.MAP},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.INTEGER,
         arg_count=1,
     ),
     FunctionType.SUM: FunctionConfig(
@@ -905,9 +773,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     FunctionType.ARRAY_AGG: FunctionConfig(
         valid_inputs={*DataType},
         output_purpose=Purpose.METRIC,
-        output_type_function=lambda args: ArrayType(
-            type=merge_datatypes([arg_to_datatype(x) for x in args])
-        ),
         arg_count=1,
     ),
     FunctionType.ANY: FunctionConfig(
@@ -918,37 +783,31 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
     FunctionType.BOOL_AND: FunctionConfig(
         valid_inputs={DataType.BOOL},
         output_purpose=Purpose.METRIC,
-        output_type=DataType.BOOL,
         arg_count=1,
     ),
     FunctionType.BOOL_OR: FunctionConfig(
         valid_inputs={DataType.BOOL},
         output_purpose=Purpose.METRIC,
-        output_type=DataType.BOOL,
         arg_count=1,
     ),
     FunctionType.AVG: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.METRIC,
-        output_type_function=get_avg_output_type,
         arg_count=1,
     ),
     FunctionType.STDDEV: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.METRIC,
-        output_type=DataType.FLOAT,
         arg_count=1,
     ),
     FunctionType.VARIANCE: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.METRIC,
-        output_type=DataType.FLOAT,
         arg_count=1,
     ),
     FunctionType.UNIX_TO_TIMESTAMP: FunctionConfig(
         valid_inputs={DataType.INTEGER, DataType.BIGINT},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.TIMESTAMP,
         arg_count=1,
     ),
     FunctionType.HASH: FunctionConfig(
@@ -956,55 +815,46 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             DataType.STRING,
         },
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=2,
     ),
     FunctionType.HEX: FunctionConfig(
         valid_inputs={DataType.STRING},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.STRING,
         arg_count=1,
     ),
     FunctionType.GEO_POINT: FunctionConfig(
         valid_inputs=NUMERIC_INPUT_TYPES,
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.GEOGRAPHY,
         arg_count=2,
     ),
     FunctionType.GEO_FROM_TEXT: FunctionConfig(
         valid_inputs={DataType.STRING, DataType.BYTES},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.GEOGRAPHY,
         arg_count=1,
     ),
     FunctionType.GEO_DISTANCE: FunctionConfig(
         valid_inputs={DataType.GEOGRAPHY},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.NUMERIC,
         arg_count=2,
     ),
     FunctionType.GEO_CONTAINS: FunctionConfig(
         valid_inputs={DataType.GEOGRAPHY},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.BOOL,
         arg_count=2,
     ),
     FunctionType.GEO_X: FunctionConfig(
         valid_inputs={DataType.GEOGRAPHY},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.NUMERIC,
         arg_count=1,
     ),
     FunctionType.GEO_Y: FunctionConfig(
         valid_inputs={DataType.GEOGRAPHY},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.NUMERIC,
         arg_count=1,
     ),
     FunctionType.GEO_CENTROID: FunctionConfig(
         valid_inputs={DataType.GEOGRAPHY},
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.GEOGRAPHY,
         arg_count=1,
     ),
     FunctionType.GEO_TRANSFORM: FunctionConfig(
@@ -1014,7 +864,6 @@ FUNCTION_REGISTRY: dict[FunctionType, FunctionConfig] = {
             NUMERIC_INPUT_TYPES,
         ],
         output_purpose=Purpose.PROPERTY,
-        output_type=DataType.GEOGRAPHY,
         arg_count=3,
     ),
 }

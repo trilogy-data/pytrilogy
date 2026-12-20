@@ -16,12 +16,15 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.exceptions import InvalidSyntaxException
-from trilogy.core.functions.output_types import _is_literal_constant
+from trilogy.core.functions.output_types import (
+    _is_literal_constant,
+    create_struct_output,
+)
 from trilogy.core.functions.registry import (
     FUNCTION_REGISTRY,
     VALID_INPUTS_TYPE,
-    FunctionConfig,
 )
+from trilogy.core.functions.rust_typing import function_output_type
 from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedConcept
 from trilogy.core.models.author.conditions import (
     BareCondition,
@@ -48,13 +51,9 @@ from trilogy.core.models.author.lineage import RowsetItem, SubselectItem
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     DataType,
-    EnumType,
     NumericType,
-    TraitDataType,
-    ValidatedType,
     arg_to_datatype,
     base_type,
-    merge_datatypes,
 )
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.environment.environment import Environment
@@ -63,57 +62,6 @@ if TYPE_CHECKING:
     from trilogy.parsing.helpers import Meta
 
 GENERIC_ARGS = Concept | ConceptRef | Function | str | int | float | date | datetime
-
-
-# Functions whose result can leave the input's declared value domain: the sum
-# of bigint[0..716] values is not bounded by 716, nor is score * 2. Order
-# statistics and selection functions (min/max/any/coalesce/case) return values
-# drawn from the input domain, so they keep it.
-DOMAIN_DROPPING_FUNCTIONS = {
-    FunctionType.SUM,
-    FunctionType.ADD,
-    FunctionType.SUBTRACT,
-    FunctionType.MULTIPLY,
-    FunctionType.DIVIDE,
-    FunctionType.POWER,
-    FunctionType.ABS,
-}
-
-
-def strip_value_domain(datatype: CONCRETE_TYPES) -> CONCRETE_TYPES:
-    """Drop declared value-domain restrictions (ValidatedType ranges/pattern,
-    EnumType membership) while keeping the base type and trait annotations."""
-    if isinstance(datatype, TraitDataType):
-        stripped = strip_value_domain(datatype.type)
-        if stripped is not datatype.type:
-            return TraitDataType(type=stripped, traits=datatype.traits)
-        return datatype
-    if isinstance(datatype, (ValidatedType, EnumType)):
-        return datatype.type
-    return datatype
-
-
-def refine_output_type(
-    operator: FunctionType,
-    output_type: CONCRETE_TYPES,
-    type_lookup: Callable[[str], CustomType | None] | None,
-) -> CONCRETE_TYPES:
-    """Single seam for which type refinements survive applying a function:
-    declared value domains are a system rule (dropped when the output can
-    leave the input domain), trait annotations an author rule (dropped when
-    the trait's type declaration lists the operator in its DROP clause)."""
-    if operator in DOMAIN_DROPPING_FUNCTIONS:
-        output_type = strip_value_domain(output_type)
-    if isinstance(output_type, TraitDataType) and type_lookup is not None:
-        kept = []
-        for trait in output_type.traits:
-            declared = type_lookup(trait)
-            if declared is not None and operator in declared.drop_on:
-                continue
-            kept.append(trait)
-        if kept != output_type.traits:
-            output_type = TraitDataType(type=output_type.type, traits=kept)
-    return output_type
 
 
 class FunctionFactory:
@@ -182,7 +130,7 @@ class FunctionFactory:
                 "instead, for example `count(grain(key1, key2))`; for a "
                 "conditional count use `count(grain(key1, key2) ? condition)`."
             )
-        final_output_type = self._derive_output_type(operator, full_args, config)
+        final_output_type = self._derive_output_type(operator, full_args)
         if final_output_type is None:
             return Function(
                 operator=operator,
@@ -245,7 +193,7 @@ class FunctionFactory:
 
         A custom function's body is typed once, at declaration, when every
         parameter is still an unbound reference of UNKNOWN type - so
-        `output_type_function` and `valid_inputs` both pass vacuously and the
+        the typing rules and `valid_inputs` both pass vacuously and the
         body's real types only surface in the warehouse. Expansion substitutes
         arguments structurally without retyping, so this pass runs afterwards,
         over the bound tree, to recover the checks an inline expression gets.
@@ -319,13 +267,13 @@ class FunctionFactory:
         config = FUNCTION_REGISTRY.get(node.operator)
         if config is None:
             return
-        derived = self._derive_output_type(node.operator, list(node.arguments), config)
+        derived = self._derive_output_type(node.operator, list(node.arguments))
         if derived is not None:
             node.output_datatype = derived
         node.validate_arguments()
 
     def _derive_output_type(
-        self, operator: FunctionType, args: list[Any], config: FunctionConfig
+        self, operator: FunctionType, args: list[Any]
     ) -> CONCRETE_TYPES | None:
         """Compute a function's output type from already-processed arguments.
 
@@ -339,17 +287,14 @@ class FunctionFactory:
         """
         final: CONCRETE_TYPES
         try:
-            if config.output_type_function:
-                final = config.output_type_function(args)
-            elif config.output_type:
-                final = config.output_type
+            if operator == FunctionType.STRUCT:
+                final = create_struct_output(args)
             else:
-                final = merge_datatypes([arg_to_datatype(x) for x in args])
+                final = function_output_type(operator, args, self._resolve_type)
         except Exception:
             if not any(isinstance(x, UndefinedConcept) for x in args):
                 raise
             return None
-        final = refine_output_type(operator, final, self._resolve_type)
         if operator in (FunctionType.CASE, FunctionType.SIMPLE_CASE):
             self._coerce_case_constant_branches(args, final)
         return final

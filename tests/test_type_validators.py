@@ -6,10 +6,14 @@ import pytest
 
 from trilogy import Dialects, Environment
 from trilogy.constants import CONFIG, ParserBackend
-from trilogy.core.enums import ComparisonOperator
+from trilogy.core.enums import ComparisonOperator, FunctionType, Purpose
 from trilogy.core.exceptions import ModelValidationError
+from trilogy.core.functions.rust_typing import function_output_type
+from trilogy.core.models.author.functions import Function
 from trilogy.core.models.core import (
+    CONCRETE_TYPES,
     DataType,
+    EnumType,
     NumericType,
     TraitDataType,
     ValidatedType,
@@ -788,30 +792,37 @@ def test_query_execution_with_validators():
     assert rows[0][1] == 90
 
 
-def test_strip_value_domain():
-    from trilogy.core.functions.factory import strip_value_domain
-    from trilogy.core.models.core import EnumType
+def no_types(name: str) -> None:
+    return None
 
+
+def summed(datatype: CONCRETE_TYPES) -> CONCRETE_TYPES:
+    arg = Function(
+        operator=FunctionType.ABS,
+        arguments=[1],
+        output_datatype=datatype,
+        output_purpose=Purpose.PROPERTY,
+    )
+    return function_output_type(FunctionType.SUM, [arg], no_types)
+
+
+def test_strip_value_domain():
     vint = ValidatedType(type=DataType.BIGINT, ranges=(ValueRange(min=0, max=716),))
-    assert strip_value_domain(vint) is DataType.BIGINT
+    assert summed(vint) is DataType.BIGINT
 
     vnum = ValidatedType(
         type=NumericType(precision=20, scale=5), ranges=(ValueRange(min=0),)
     )
-    assert isinstance(strip_value_domain(vnum), NumericType)
+    assert summed(vnum) == NumericType(precision=20, scale=5)
 
-    enum = EnumType(type=DataType.INTEGER, values=[1, 2, 3])
-    assert strip_value_domain(enum) is DataType.INTEGER
+    assert summed(EnumType(type=DataType.INTEGER, values=[1, 2, 3])) is DataType.INTEGER
 
-    wrapped = TraitDataType(type=vint, traits=["pct"])
-    stripped = strip_value_domain(wrapped)
-    assert isinstance(stripped, TraitDataType)
-    assert stripped.traits == ["pct"]
-    assert stripped.type is DataType.BIGINT
+    stripped = summed(TraitDataType(type=vint, traits=["pct"]))
+    assert stripped == TraitDataType(type=DataType.BIGINT, traits=["pct"])
 
     plain_trait = TraitDataType(type=DataType.INTEGER, traits=["pct"])
-    assert strip_value_domain(plain_trait) is plain_trait
-    assert strip_value_domain(DataType.INTEGER) is DataType.INTEGER
+    assert summed(plain_trait) is plain_trait
+    assert summed(DataType.INTEGER) is DataType.INTEGER
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
