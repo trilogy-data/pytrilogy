@@ -115,6 +115,10 @@ class ManagedRefreshNode:
     at preview. Whichever of them is still unbuilt when this node runs is
     hidden from its build, so it cannot read through a sibling output the same
     refresh has yet to create (#963).
+
+    `later_addresses`: other stale addresses that are not built before this
+    one. Hidden from its build too: whatever stands there now is what this
+    refresh is about to replace (#1367).
     """
 
     address: str
@@ -122,6 +126,7 @@ class ManagedRefreshNode:
     assets: list[StaleAsset]
     datasource_ids: tuple[str, ...] = ()
     unbuilt_addresses: frozenset[str] = frozenset()
+    later_addresses: frozenset[str] = frozenset()
 
     def __hash__(self):
         return hash(self.address)

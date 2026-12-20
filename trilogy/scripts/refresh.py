@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import StringIO
 from pathlib import Path
 
@@ -789,6 +789,7 @@ def _preview_directory_refresh(
     phys_graph.add_edges_from(
         _managed_dependency_edges(physical_nodes, script_graph, addr_line)
     )
+    _mark_later_builds(physical_nodes, phys_graph)
 
     # "Unknown" nodes: descendants of any refreshable-root-stale node, since the
     # script's effect on downstream watermarks can't be predicted at preview.
@@ -890,19 +891,39 @@ def _run_refresh_plan(
     )
 
 
-def _unbuilt_siblings(executor: Executor, node: ManagedRefreshNode) -> frozenset[str]:
-    """Datasources at another managed address that is still unbuilt.
+def _mark_later_builds(
+    physical_nodes: dict[str, ManagedRefreshNode], phys_graph: nx.DiGraph
+) -> None:
+    """Give each node the stale addresses that are not built before it: its
+    build must not read what this pass has yet to rewrite (#1367). The edges
+    are transitive, so a node's ancestors are exactly what runs first."""
+    stale = {addr for addr, n in physical_nodes.items() if n.assets}
+    for addr, node in physical_nodes.items():
+        physical_nodes[addr] = replace(
+            node,
+            later_addresses=frozenset(stale - nx.ancestors(phys_graph, addr) - {addr}),
+        )
 
-    Only addresses the preview found missing are probed, and each is probed
-    live: one built earlier in this pass is a legitimate source again."""
-    if not node.unbuilt_addresses:
+
+def _pending_siblings(executor: Executor, node: ManagedRefreshNode) -> frozenset[str]:
+    """Datasources at another managed address this pass has yet to build.
+
+    A stale address built after this node is hidden outright. One the preview
+    found missing is probed live: one built earlier in this pass is a
+    legitimate source again, but a dry run builds nothing."""
+    if not node.unbuilt_addresses and not node.later_addresses:
         return frozenset()
     return frozenset(
         ds.identifier
         for ds in list(executor.environment.datasources.values())
         if not ds.is_root
-        and ds.safe_address in node.unbuilt_addresses
-        and (is_missing_file(ds, executor) or is_missing_table(ds, executor))
+        and (
+            ds.safe_address in node.later_addresses
+            or (
+                ds.safe_address in node.unbuilt_addresses
+                and (is_missing_file(ds, executor) or is_missing_table(ds, executor))
+            )
+        )
     )
 
 
@@ -993,7 +1014,7 @@ def execute_managed_node_for_refresh(
         quiet,
         dry_run,
         cascade=False,
-        hidden=_unbuilt_siblings(executor, node),
+        hidden=_pending_siblings(executor, node),
     )
     stats.update_count = result.refreshed_count
     if not quiet and result.refreshed_count > 0:
