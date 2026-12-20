@@ -32,6 +32,6 @@ def test_window_over_one_side_carries_the_other_sides_join_key():
     assert _rows("""
 with r as select tag, tag ? max(height) by * is not null as v2, max(height) as v0;
 rowset t <- select tag, tree_id, sum(height) by tag as w1, count(tree_id) ? tree_form is null as w3 where city = 'A';
-select r.tag, t.w3, row_number t.w3 order by count(t.w1) by t.tree_id, t.w1 desc as p0
+select r.tag, t.w3, rank t.w3 order by count(t.w1) by t.tree_id, t.w1 desc as p0
 subset join t.tag = r.tag where t.w1 is null and min(t.w1) by r.v0 is null;
 """) == [("y", None, 1)]

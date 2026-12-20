@@ -85,6 +85,9 @@ fn range(spec: &Pair<Rule>) -> ValueRange {
     }
 }
 
+/// Held to `ROW_NUMBER_REMOVED` in `trilogy/parsing/v2/rules/token_rules.py`.
+const ROW_NUMBER_REMOVED: &str = "row_number is not supported: a numbering window ranks the distinct tuples of its fields, not the rows, so it repeats a number wherever a tuple repeats. Use rank or dense_rank.";
+
 impl<'i, 's, 'a> Resolver<'i, 's, 'a> {
     fn fail(&mut self, pair: &Pair<Rule>, message: String, args: &[Val]) -> Val {
         self.diagnose(pair, message);
@@ -606,13 +609,17 @@ impl<'i, 's, 'a> Resolver<'i, 's, 'a> {
             .map(|x| x.as_str().trim().trim_end_matches('(').trim().to_ascii_lowercase())
             .unwrap_or_default();
         let content = parts.iter().find(|x| x.as_rule() == Rule::expr).map(|x| self.eval(x));
+        if keyword == "row_number" {
+            let args: Vec<Val> = content.into_iter().collect();
+            return self.fail(pair, ROW_NUMBER_REMOVED.to_string(), &args);
+        }
         let ty = match keyword.as_str() {
             "rank" | "dense_rank" => DataType::with_traits(INTEGER, &["rank"]),
-            "row_number" | "count" => INTEGER,
+            "count" => INTEGER,
             _ => content.as_ref().map(|x| x.ty.clone()).unwrap_or(UNKNOWN),
         };
         let kind = match keyword.as_str() {
-            "rank" | "dense_rank" | "row_number" => Kind::NumberingWindow,
+            "rank" | "dense_rank" => Kind::NumberingWindow,
             _ => Kind::NavigationWindow,
         };
         let args: Vec<Val> = content.into_iter().collect();

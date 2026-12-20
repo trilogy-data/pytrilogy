@@ -3,7 +3,7 @@
 (`select_set_reads_kept_rows`): a fifth family of random selects against the
 raw-row oracle of `test_oracle_sweep_laws.py`, in what the fourth names as
 left: windows other than a single-term `rank` over the select's groups
-(`row_number`, `dense_rank`, `lag`, `lead`, running and partition aggregates,
+(a totally ordered `rank`, `dense_rank`, `lag`, `lead`, running and partition aggregates,
 in both spellings), a membership inside a select target's `?`, a membership in
 a HAVING, and `/` by a `by` aggregate that can be 0.
 
@@ -159,7 +159,10 @@ def window_text(t, keys: list[str]) -> str:
     sql = sql or (fn in NUMBERING and not free) or (fn in FRAMED and not terms)
     tail = over_text(fn, over, order, sql)
     if fn in NUMBERING:
-        return f"{fn}(){tail}" if sql else f"{fn} {free[0]}{tail}"
+        # a `row_number` draw (kept so every seed draws as before) is totally
+        # ordered, so `rank` numbers it the same
+        name = "rank" if fn == "row_number" else fn
+        return f"{name}(){tail}" if sql else f"{name} {free[0]}{tail}"
     if fn in NAVIGATION:
         if sql:
             step = f", {offset}" if offset != 1 else ""

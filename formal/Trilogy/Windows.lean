@@ -301,7 +301,7 @@ theorem property_key_rows_repeat_groups :
     (lagged groups).length = 3 ∧ (lagged trees).eraseDups.length = 6 := by decide
 
 /-- **A filtered column is a value per row it filters**: `tree_id ? c` beside
-`row_number() over (partition by tree_form order by species)` claims the
+`rank() over (partition by tree_form order by species)` claims the
 select's grain and holds one value per tree. A window's input grouped by it
 too keeps a row per tree, so a species of three trees is numbered three
 times; grouped by the window's own keys it is numbered once. -/
