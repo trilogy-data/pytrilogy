@@ -601,14 +601,66 @@ def test_space_before_paren_is_a_call(
     assert [tuple(r) for r in rows] == expected
 
 
+ROW_NUMBER_MODEL = """
+key id int;
+property id.cat string;
+property id.val int;
+datasource d (id, cat, val) grain (id) query '''
+select 1 id, 'a' cat, 5 val union all select 2, 'a', 5
+union all select 3, 'b', 5 union all select 4, 'b', 7 union all select 5, 'a', 1
+''';
+"""
+
+
 @pytest.mark.parametrize(
-    "window",
+    "fields,window,order,expected",
     [
-        "row_number(x) over (order by x asc)",
-        "row_number x order by x asc",
-        "ROW_NUMBER() over (order by x)",
+        (
+            "id, cat, val",
+            "row_number() over (order by id asc)",
+            "id asc",
+            [(1, "a", 5, 1), (2, "a", 5, 2), (3, "b", 5, 3), (4, "b", 7, 4)]
+            + [(5, "a", 1, 5)],
+        ),
+        (
+            "id",
+            "row_number id order by id desc",
+            "id asc",
+            [(1, 5), (2, 4), (3, 3), (4, 2), (5, 1)],
+        ),
+        (
+            "id, cat",
+            "ROW_NUMBER() over (partition by cat order by id desc)",
+            "id asc",
+            [(1, "a", 3), (2, "a", 2), (3, "b", 2), (4, "b", 1), (5, "a", 1)],
+        ),
+        (
+            "cat, val",
+            "row_number() over (order by cat asc, val asc)",
+            "rn asc",
+            [("a", 1, 1), ("a", 5, 2), ("b", 5, 3), ("b", 7, 4)],
+        ),
+        (
+            "cat, sum(val) as total",
+            "row_number() over (order by sum(val) desc)",
+            "rn asc",
+            [("b", 12, 1), ("a", 11, 2)],
+        ),
     ],
 )
-def test_row_number_is_refused(window: str) -> None:
-    with raises(ParseError, match="Use rank or dense_rank"):
-        parse(f"key x int;\nauto z <- {window};")
+@pytest.mark.parametrize("backend", list(ParserBackend))
+def test_row_number_numbers_the_output_rows(
+    fields: str, window: str, order: str, expected: list[tuple], backend: ParserBackend
+) -> None:
+    query = f"select {fields}, {window} as rn order by {order};"
+    prior = CONFIG.parser_backend
+    CONFIG.parser_backend = backend
+    try:
+        rows = (
+            Dialects.DUCK_DB.default_executor()
+            .execute_text(ROW_NUMBER_MODEL + query)[-1]
+            .fetchall()
+        )
+    finally:
+        CONFIG.parser_backend = prior
+    assert [tuple(r) for r in rows] == expected

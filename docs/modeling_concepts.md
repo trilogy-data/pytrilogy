@@ -114,9 +114,10 @@ argument, partition and order fields, not the rows the argument lives on:
 `rank(species) over (order by count(tree_id) by species desc)` ranks species,
 and a select of `tree_id` beside it reads each tree's species' rank. The rank
 is the same whatever else the select projects (`formal/Trilogy/Windows.lean`).
-There is no `row_number`: numbering tuples, it would repeat a number
-wherever a tuple repeats and break ties in whatever order the engine reads
-them, so the parser refuses it.
+`row_number` has the same shape and numbers those tuples one apiece: over a
+select's own output fields that is one number per output row. Order it by
+something that tells the tuples apart, or ties fall in whatever order the
+engine reads them.
 
 ## A list's elements, and `::unique`
 
