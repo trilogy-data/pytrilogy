@@ -134,10 +134,7 @@ def _literal(expr: Any) -> Any:
             return _UNKNOWN
         if left is None or right is None:
             return None
-        try:
-            return compare(left, right)
-        except TypeError:
-            return _UNKNOWN
+        return compare(left, right)
     if isinstance(expr, Function) and expr.operator == FunctionType.COALESCE:
         for argument in expr.arguments:
             value = _literal(argument)
@@ -228,14 +225,6 @@ class _Gate:
             return self.total(expr)
         if isinstance(expr, Function):
             return replace(expr, arguments=[self.expr(a) for a in expr.arguments])
-        if isinstance(expr, (Parenthetical,)):
-            return replace(expr, content=self.expr(expr.content))
-        if isinstance(expr, CaseWhen):
-            return replace(
-                expr, comparison=self.expr(expr.comparison), expr=self.expr(expr.expr)
-            )
-        if isinstance(expr, CaseElse):
-            return replace(expr, expr=self.expr(expr.expr))
         if isinstance(expr, (Comparison, Conditional)):
             return replace(expr, left=self.expr(expr.left), right=self.expr(expr.right))
         return expr
@@ -246,10 +235,6 @@ def _contains_total(expr: Any) -> bool:
         return _global(expr)
     if isinstance(expr, Function):
         return any(_contains_total(a) for a in expr.arguments)
-    if isinstance(expr, Parenthetical):
-        return _contains_total(expr.content)
-    if isinstance(expr, (CaseWhen, CaseElse)):
-        return _contains_total(expr.expr)
     if isinstance(expr, (Comparison, Conditional)):
         return _contains_total(expr.left) or _contains_total(expr.right)
     return False

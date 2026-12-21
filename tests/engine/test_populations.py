@@ -190,3 +190,18 @@ def test_total_reads_its_population(total, query, expected):
 )
 def test_multi_grain(query, expected):
     assert _run(TOWNS, query) == sorted(expected, key=str)
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("where fun > 50 select (count(id)) as n;", [(0,)]),
+        ("where fun > 50 select count(id) > 0 as b;", [(False,)]),
+        ("where (fun > 50 and x > 1) select count(id) as n;", [(0,)]),
+        ("where (fun > 40 and x > 1) select count(id) as n;", [(1,)]),
+        ("where coalesce(null, 1) = 1 or x > 100 select 1 as c;", [(1,)]),
+        ("where 'a' = 'b' or x > 1 select count(id) as n;", [(1,)]),
+    ],
+)
+def test_totals_gated_through_expressions(query, expected):
+    assert _run(X12, query) == expected
