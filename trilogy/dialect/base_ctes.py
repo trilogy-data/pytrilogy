@@ -14,16 +14,10 @@ from trilogy.core.address_inputs import (
     provider_cte,
 )
 from trilogy.core.constants import UNNEST_NAME
-from trilogy.core.enums import AddressType, Derivation, JoinType, UnnestMode
+from trilogy.core.enums import AddressType, Derivation, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
-from trilogy.core.models.build.conditions import (
-    BoolExpr,
-    BuildComparison,
-    BuildConditional,
-    BuildParenthetical,
-)
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.rowsets import body_column
 from trilogy.core.models.datasource.address import Address
@@ -430,59 +424,8 @@ class CTERenderer(GroupByRenderer):
             return None
         raise SyntaxError("CTE has joins but no from clause")
 
-    def _padded_presence(self, cte: CTE) -> dict[str, str]:
-        """Each CTE a LEFT join pads, by name, as a test that its row is
-        there: its join key is NULL only on a padded row."""
-        q = self.QUOTE_CHARACTER
-        out: dict[str, str] = {}
-        for join in cte.joins:
-            if (
-                isinstance(join, Join)
-                and join.join_type == JoinType.LEFT_OUTER
-                and isinstance(join.right, CTE)
-                and join.pairs
-            ):
-                key = join.pairs[0].right.safe_address
-                out[join.right_name] = (
-                    f"{q}{join.right_name}{q}.{q}{key}{q} IS NOT NULL"
-                )
-        return out
-
-    def _guarded_where(self, expr: Any, cte: CTE, presence: dict[str, str]) -> str:
-        """A WHERE whose atoms over a padded side are unknown where it is
-        missing (`Population.Pred.eval`): one an absent row could pass
-        (`x is null`, `not (x > 1)`) is tested beside its side's presence."""
-        if isinstance(expr, BuildConditional):
-            left = self._guarded_where(expr.left, cte, presence)
-            right = self._guarded_where(expr.right, cte, presence)
-            return f"({left}) {expr.operator.value} ({right})"
-        if isinstance(expr, BuildParenthetical) and isinstance(
-            expr.content, (BuildConditional, BuildComparison, BuildParenthetical)
-        ):
-            return f"({self._guarded_where(expr.content, cte, presence)})"
-        rendered = self.render_expr(expr, cte)
-        rejected = gather_non_null_proofs(expr)
-        tests = sorted(
-            {
-                presence[name]
-                for c in expr.concept_arguments
-                if c.address not in rejected
-                for name in cte.source_map.get(c.address, [])
-                if name in presence
-            }
-        )
-        if not tests:
-            return rendered
-        return " and ".join(tests + [f"({rendered})"])
-
     def _cte_where(self, cte: CTE, where: BoolExpr | None) -> str | None:
-        presence = self._padded_presence(cte) if where else {}
-        if where is None:
-            rendered_where = None
-        elif presence:
-            rendered_where = self._guarded_where(where, cte, presence)
-        else:
-            rendered_where = self.render_expr(where, cte)
+        rendered_where = self.render_expr(where, cte) if where else None
         # Generated semi-join restrictions always belong in WHERE: they probe
         # group keys, which are available before aggregation.
         if not cte.semi_join_filters:

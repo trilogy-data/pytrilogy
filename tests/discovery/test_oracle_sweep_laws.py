@@ -8,7 +8,8 @@ without can share a bug; the oracle cannot.
 Semantics the oracle follows: a WHERE aggregate reads every row, a select or
 HAVING aggregate the rows the WHERE kept; `not` is two-valued; a membership
 matches by identity; GROUP BY never emits an empty group, but a select with no
-keys is one row, its aggregates over nothing when the WHERE keeps nothing."""
+keys is one row, its aggregates over nothing when the WHERE keeps nothing,
+and a total beside no kept rows is one row of NULL keys."""
 
 import math
 import random
@@ -228,10 +229,18 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
     return cond_eval(h, row, kept)
 
 
+def padded(keys, targets, having) -> dict[tuple, list[dict]]:
+    """No row kept beside a total: one row of NULL keys, the total over
+    nothing (`padded_survives_beside_total`); a HAVING pads nothing."""
+    total = any(t[0] == "by" and not t[2] for t in targets)
+    return {(None,) * len(keys): []} if total and having is None else {}
+
+
 def oracle(keys, targets, where, having) -> list[tuple]:
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
     out = []
-    for key, group in grouped(kept, keys).items():
+    groups = grouped(kept, keys) or padded(keys, targets, having)
+    for key, group in groups.items():
         row = first(group)
         values = [target_eval(t, group, kept, row) for t in targets]
         if having and having_eval(having, values, row, kept) is not True:

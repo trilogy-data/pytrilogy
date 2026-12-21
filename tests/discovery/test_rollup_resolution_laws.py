@@ -627,7 +627,8 @@ def _oracle_rows(
     grains: list[list[str]], aggregate: str, where: str | None
 ) -> list[tuple]:
     """Each grain grouped from the base rows on its own, joined on the coarser
-    grain's columns."""
+    grain's columns; a total beside no rows is one row of NULL keys
+    (`padded_survives_beside_total`)."""
     expression = aggregate.removesuffix(" as v")
     base = (
         f"with base as (select * from ({TREES}) t left join ({ENRICHMENT}) e"
@@ -654,9 +655,12 @@ def _oracle_rows(
     )
     sql = f"{base}, {', '.join(tables)} select {select} from g0{joins}"
     executor = Dialects.DUCK_DB.default_executor()
-    return sorted(
-        (tuple(r) for r in executor.execute_raw_sql(sql).fetchall()), key=repr
-    )
+    rows = [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()]
+    if not rows and not grains[-1]:
+        empty = executor.execute_raw_sql(f"{base} select {expression} from base")
+        value = empty.fetchone()[0]
+        rows = [(*[None] * len(names[0]), *[value] * len(grains))]
+    return sorted(rows, key=repr)
 
 
 def _partial_select(grains: list[list[str]], aggregate: str, where: str | None) -> str:
