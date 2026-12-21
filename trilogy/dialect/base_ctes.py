@@ -580,19 +580,18 @@ def _one_total_row(cte: CTE) -> bool:
 def _where_beside_total(
     cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
 ) -> tuple[list[Join | UnnestJoin], BoolExpr | None]:
-    """A WHERE filters the rows beside a padded total, never the total's own
-    row (`Population.padded_survives_beside_total`): `A FULL JOIN t on 1=1
-    WHERE w` loses t's row once w passes none of A's. With t one row,
-    `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone."""
-    if where is None or cte.semi_join_filters:
+    """A WHERE, or a join, filters the rows beside a padded total, never the
+    total's own row (`Population.padded_survives_beside_total`): `A FULL JOIN
+    t on 1=1 WHERE w` loses t's row once w passes none of A's. With t one row,
+    `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone; t
+    joins last, so A's other joins filter A alone."""
+    if cte.semi_join_filters:
         return joins, where
     for join in joins:
         if not isinstance(join, Join) or not _pads_total(join):
             continue
         name = join.right.name
         if any(
-            name in cte.source_map.get(c.address, []) for c in where.concept_arguments
-        ) or any(
             other is not join
             and isinstance(other, Join)
             and (
@@ -602,6 +601,11 @@ def _where_beside_total(
             for other in joins
         ):
             continue
+        rest = [j for j in joins if j is not join]
+        if where is None or any(
+            name in cte.source_map.get(c.address, []) for c in where.concept_arguments
+        ):
+            return rest + [join], where
         moved = replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
-        return [j for j in joins if j is not join] + [moved], None
+        return rest + [moved], None
     return joins, where
