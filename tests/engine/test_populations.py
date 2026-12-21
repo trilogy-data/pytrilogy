@@ -267,3 +267,33 @@ def test_keyed_total_under_aggregate_where(query, expected):
 )
 def test_a_rowset_body_pads_on_its_own(query, expected):
     assert _run(TOWNS, query) == expected
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        (
+            (
+                "with r as select city, count(city) as n, avg(pop) by * as a"
+                " where city = 9; select r.n;"
+            ),
+            [(0,)],
+        ),
+        (
+            (
+                "with r as select city, count(city) as n, avg(pop) by * as a"
+                " where city = 9; select r.n, r.a;"
+            ),
+            [(0, None)],
+        ),
+        (
+            (
+                "with r as select city, count(tree) as n, avg(pop) by * as a"
+                " where pop > 1000; select r.n;"
+            ),
+            [(0,)],
+        ),
+    ],
+)
+def test_a_count_beside_its_bodys_total_counts_nothing(query, expected):
+    assert _run(TOWNS, query) == expected

@@ -475,6 +475,36 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
         return
 
 
+def _count_of(concept: BuildConcept) -> bool:
+    lineage = concept.lineage
+    if isinstance(lineage, BuildRowsetItem):
+        return _count_of(lineage.content)
+    return isinstance(lineage, BuildAggregateWrapper) and (
+        lineage.function.operator in (FunctionType.COUNT, FunctionType.COUNT_DISTINCT)
+    )
+
+
+def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) -> None:
+    """A rowset body's count on the row padded beside that body's own total
+    counts an absent group: 0. A count another body holds is a lookup there,
+    NULL beside a total it is no part of."""
+    for join in final.joins:
+        total = _total_join(join, True)
+        if total is None:
+            continue
+        owners = {_body_of(c, bodies) for c in _visible(total)}
+        body = owners.pop() if len(owners) == 1 else None
+        if body is None:
+            continue
+        final.zero_filled = final.zero_filled | {
+            c.address
+            for c in _visible(final)
+            if _count_of(c)
+            and _body_of(c, bodies) == body
+            and total.name not in final.source_map.get(c.address, [])
+        }
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
@@ -488,6 +518,9 @@ def mark_padding(
     if statement_pads(statement):
         gate_beside_total(final, ctes, {c.address for c in statement.output_components})
     bodies: dict[str, tuple[bool, bool]] | None = None
+    if final.joins:
+        bodies = _keyed_bodies(environment)
+        _zero_fill_beside_total(final, bodies)
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
             continue
