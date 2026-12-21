@@ -231,7 +231,7 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
 
 
 TOTAL_AGG = re.compile(
-    r"\b(?:count_distinct|count|sum|min|max|avg)\(([^()]|\([^()]*\))*\) by \*"
+    r"\b(?:count_distinct|count|sum|min|max|avg)\(([^()]|\([^()]*\))*\) (?:by \*|over \(\))"
 )
 NOT_TOTAL = re.compile(
     r"\b(?!(?:case|when|then|else|end|and|or|not|is|null|true|false|coalesce)\b)[a-z_]+\b"
@@ -239,8 +239,9 @@ NOT_TOTAL = re.compile(
 
 
 def is_total(text: str) -> bool:
-    """A value over `by *` aggregates and literals alone: one row whatever the
+    """A value over `by *` (or `over ()`) aggregates and literals alone: one row whatever the
     keys beside it."""
+    text = re.sub(r" as \w+$", "", text)
     rest = re.sub(r"'[^']*'", "0", TOTAL_AGG.sub("0", text))
     return rest != text and not NOT_TOTAL.search(rest)
 

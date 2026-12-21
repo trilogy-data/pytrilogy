@@ -96,7 +96,8 @@ def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> b
     ):
         return False
     if statement.where_clause is not None and not any(
-        _total(c, set()) for c in statement.output_components
+        c.granularity == Granularity.SINGLE_ROW and _total(c, set())
+        for c in statement.output_components
     ):
         return False
     concepts = list(statement.local_concepts.values()) + statement.selection
