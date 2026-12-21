@@ -80,9 +80,13 @@ def _reads_filtered_rowset(concepts: list[BuildConcept], seen: set[str]) -> bool
 
 
 def _total(concept: BuildConcept, seen: set[str]) -> bool:
-    """A `by *` aggregate, or a value over one."""
+    """A `by *` aggregate, or a value over one; a rowset's column is its row's."""
     lineage = concept.lineage
-    if concept.address in seen or lineage is None:
+    if (
+        concept.address in seen
+        or lineage is None
+        or isinstance(lineage, BuildRowsetItem)
+    ):
         return False
     seen.add(concept.address)
     if isinstance(lineage, BuildAggregateWrapper):
@@ -93,8 +97,8 @@ def _total(concept: BuildConcept, seen: set[str]) -> bool:
 def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> bool:
     """Whether a selected value may pad a row beside empty rows: where it
     selects one (a row's value over a total, `case when ... then max(x) by *
-    end`, is the row's) and no rowset it reads (whose body is planned in the
-    same pass) is filtered. Under a WHERE, only beside a total: its row
+    end`, is the row's); a rowset's body decides its own (`plan_nested_select`).
+    Under a WHERE, only beside a total: its row
     survives whatever the WHERE keeps, a scalar's only where it kept a row
     (`padded_survives_beside_total`). A HAVING pads nothing."""
     if not isinstance(statement, BuildSelectLineage):
@@ -105,13 +109,10 @@ def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> b
         c.granularity == Granularity.SINGLE_ROW for c in statement.output_components
     ):
         return False
-    if statement.where_clause is not None and not any(
+    return statement.where_clause is None or any(
         c.granularity == Granularity.SINGLE_ROW and _total(c, set())
         for c in statement.output_components
-    ):
-        return False
-    concepts = list(statement.local_concepts.values()) + statement.selection
-    return not _reads_filtered_rowset(concepts, set())
+    )
 
 
 @contextmanager

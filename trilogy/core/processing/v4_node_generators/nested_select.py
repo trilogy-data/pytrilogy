@@ -26,6 +26,7 @@ from trilogy.core.models.build.lineage import (
 )
 from trilogy.core.models.build.scope import scope_tagged_joins
 from trilogy.core.models.environment.environment import Environment
+from trilogy.core.padding import padding_scope, statement_pads
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (
@@ -373,7 +374,8 @@ def plan_nested_select(
     # HAVING sub-plan too, whose connectivity check must see this select's
     # own outputs.
     try:
-        node = _search_body(built, env, where, graph, history, depth, inherited)
+        with padding_scope(statement_pads(built)):
+            node = _search_body(built, env, where, graph, history, depth, inherited)
         if node is None:
             logger.info(
                 f"{depth_to_prefix(depth)}{LOGGER_PREFIX} {label} "

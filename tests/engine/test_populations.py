@@ -236,3 +236,34 @@ def test_totals_gated_through_expressions(query, expected):
 )
 def test_keyed_total_under_aggregate_where(query, expected):
     assert _run(TOWNS, query) == sorted(expected, key=str)
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        (
+            (
+                "with r as select max(pop) as m where pop > 1000;"
+                " select r.m, sum(r.m) by * as t where r.m is not null;"
+            ),
+            [(None, None)],
+        ),
+        (
+            (
+                "with r as select count(city) by * as n where pop > 1000;"
+                " with s as select r.n, avg(r.n) as a where max(r.n) by * > 3;"
+                " select s.n, s.a;"
+            ),
+            [],
+        ),
+        (
+            (
+                "with r as select city, max(pop) by * as t where pop > 1000;"
+                " select r.city, r.t where r.t is null;"
+            ),
+            [(None, None)],
+        ),
+    ],
+)
+def test_a_rowset_body_pads_on_its_own(query, expected):
+    assert _run(TOWNS, query) == expected
