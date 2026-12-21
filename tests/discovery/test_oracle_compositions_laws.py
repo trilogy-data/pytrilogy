@@ -392,7 +392,11 @@ FOUND_SEEDS = [
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises, or None for wrong rows
-OPEN: dict[tuple[int, str], str | None] = {}
+OPEN: dict[tuple[int, str], str | None] = {
+    # #1366: a one-row WHERE over totals a keyed CTE holds filters the padded
+    # row with the keyed rows (see expressions 51313)
+    (155, "summary"): None,
+}
 
 
 def cases():
