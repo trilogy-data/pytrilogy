@@ -13,6 +13,7 @@ and a total beside no kept rows is one row of NULL keys."""
 
 import math
 import random
+import re
 from collections import defaultdict
 from fractions import Fraction
 from functools import cache
@@ -229,11 +230,26 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
     return cond_eval(h, row, kept)
 
 
+TOTAL_AGG = re.compile(
+    r"\b(?:count_distinct|count|sum|min|max|avg)\(([^()]|\([^()]*\))*\) by \*"
+)
+NOT_TOTAL = re.compile(
+    r"\b(?!(?:case|when|then|else|end|and|or|not|is|null|true|false|coalesce)\b)[a-z_]+\b"
+)
+
+
+def is_total(text: str) -> bool:
+    """A value over `by *` aggregates and literals alone: one row whatever the
+    keys beside it."""
+    rest = re.sub(r"'[^']*'", "0", TOTAL_AGG.sub("0", text))
+    return rest != text and not NOT_TOTAL.search(rest)
+
+
 def padded(keys, texts: list[str], having) -> dict[tuple, list[dict]]:
     """No row kept beside a total (a value over a `by *` aggregate): one row
     of NULL keys, the total over nothing (`padded_survives_beside_total`); a
     HAVING pads nothing."""
-    total = any(" by *" in text for text in texts)
+    total = any(is_total(text) for text in texts)
     return {(None,) * len(keys): []} if total and having is None else {}
 
 

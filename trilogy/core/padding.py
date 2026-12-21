@@ -214,8 +214,11 @@ def totals_by_all(cte: CTE) -> bool:
     """Every aggregate the CTE shows is a `by *` total: a value of every row,
     one row over none, whatever select reads it."""
     return all(
-        isinstance(c.lineage, BuildAggregateWrapper)
-        and any(b.address == ALL_ROWS_ADDRESS for b in c.lineage.by)
+        (
+            isinstance(c.lineage, BuildAggregateWrapper)
+            or c.granularity == Granularity.SINGLE_ROW
+        )
+        and _total(c, set())
         for c in _visible(cte)
     )
 

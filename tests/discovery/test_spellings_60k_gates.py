@@ -142,7 +142,7 @@ CASES = [
             " count_distinct(tag) by * <= 5) and (count(tree_id) by city, species >="
             " min(height) by * or coalesce(tree_form, 'none') = 'none');"
         ),
-        [],
+        [(None, None, None, None)],
     ),
 ]
 

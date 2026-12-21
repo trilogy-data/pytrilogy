@@ -71,11 +71,13 @@ def test_rows_present_are_not_padded(query: str, expected: list[tuple]):
     [
         ("select tree_id, through where city = 'Y';", []),
         ("select tree_id, one where city = 'Y';", []),
-        ("select tree_id, count(tree_id) by * as n where city = 'Y';", []),
+        ("select tree_id, count(tree_id) by * as n where city = 'Y';", [(None, 0)]),
         ("select count(tree_id) as n where city = 'Y';", [(0,)]),
     ],
 )
-def test_filter_rejecting_null_rows_pads_nothing(query: str, expected: list[tuple]):
+def test_filter_rejecting_rows_pads_only_beside_a_total(
+    query: str, expected: list[tuple]
+):
     assert _rows(query, rows="") == expected
 
 
