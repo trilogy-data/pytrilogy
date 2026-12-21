@@ -14,7 +14,7 @@ from trilogy.core.address_inputs import (
     provider_cte,
 )
 from trilogy.core.constants import UNNEST_NAME
-from trilogy.core.enums import AddressType, Derivation, UnnestMode
+from trilogy.core.enums import AddressType, Derivation, JoinType, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
@@ -25,6 +25,7 @@ from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
+from trilogy.core.padding import totals_by_all
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.core.utility import safe_quote
@@ -299,13 +300,14 @@ class CTERenderer(GroupByRenderer):
         source = self._cte_source(cte)
         final_joins = (cte.joins or []) if cte.render_from_clause else []
         placement = cte.condition_placement
+        final_joins, where = _where_beside_total(cte, final_joins, placement.where)
         if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
             raise InvalidSyntaxException(
                 "Window functions are not allowed in a `having` clause for this "
                 "dialect. Project the window as a column "
                 "(`--rank() over (...) as r`) and filter on it instead."
             )
-        rendered_where = self._cte_where(cte, placement.where)
+        rendered_where = self._cte_where(cte, where)
         qualify = placement.qualify
         rendered_qualify = self.render_expr(qualify, cte) if qualify else None
         rendered_having = self._cte_having(cte, placement.having, select_columns)
@@ -551,3 +553,55 @@ class CTERenderer(GroupByRenderer):
             self.render_cte(inner, auto_sort=False),
             CompiledCTE(name="", statement=outer),
         ]
+
+
+def _pads_total(join: Join | UnnestJoin) -> bool:
+    return (
+        isinstance(join, Join)
+        and join.join_type == JoinType.FULL
+        and not join.pairs
+        and not join.concepts
+        and not join.guard
+        and join.condition is None
+        and isinstance(join.right, CTE)
+        and _one_total_row(join.right)
+    )
+
+
+def _one_total_row(cte: CTE) -> bool:
+    """Totals alone, each `by *`: one row over any rows, none included."""
+    return (
+        totals_by_all(cte)
+        and cte.condition_placement.having is None
+        and cte.limit is None
+    )
+
+
+def _where_beside_total(
+    cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
+) -> tuple[list[Join | UnnestJoin], BoolExpr | None]:
+    """A WHERE filters the rows beside a padded total, never the total's own
+    row (`Population.padded_survives_beside_total`): `A FULL JOIN t on 1=1
+    WHERE w` loses t's row once w passes none of A's. With t one row,
+    `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone."""
+    if where is None or cte.semi_join_filters:
+        return joins, where
+    for join in joins:
+        if not isinstance(join, Join) or not _pads_total(join):
+            continue
+        name = join.right.name
+        if any(
+            name in cte.source_map.get(c.address, []) for c in where.concept_arguments
+        ) or any(
+            other is not join
+            and isinstance(other, Join)
+            and (
+                other.left is join.right
+                or any(p.node is join.right for p in other.pairs)
+            )
+            for other in joins
+        ):
+            continue
+        moved = replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
+        return [j for j in joins if j is not join] + [moved], None
+    return joins, where

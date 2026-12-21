@@ -3716,7 +3716,7 @@ query '''select * from (values (1,'TX',1.0),(2,'TX',2.0),(3,'GA',4.0)) as t(id,s
         ("sum(1) as n, sum(x) as s", [(None, None)]),
         ("sum(1) as n, count(id) as c", [(None, 0)]),
         ("count(id) by * as n", [(0,)]),
-        ("state, sum(x) by * as tot", []),
+        ("state, sum(x) by * as tot", [(None, None)]),
         ("state, sum(x) as n", []),
     ],
 )

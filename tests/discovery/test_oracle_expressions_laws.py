@@ -36,6 +36,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     first,
     grouped,
     lit,
+    padded,
     same_rows,
 )
 from tests.helpers.walk_order import WALKS, flip_walk_spelling
@@ -165,7 +166,7 @@ def ordered(rows, order, limit):
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
-    groups = grouped(kept, keys)
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets], hv)
     out = []
     for key, group in groups.items():
         values = [target_eval(t, group, kept, first(group)) for t in targets]

@@ -308,6 +308,10 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
         groups[tuple(r[g] for g in group)].append(r)
     if not group and not kept:
         groups[()] = []
+    # beside a total, no kept row is one padded row (`padded_survives_beside_total`)
+    padded = not groups and hv is None and any(" by *" in o for o in outputs)
+    if padded:
+        groups[(None,) * len(group)] = []
     ranks = {
         i: rank_values(t, group, groups)
         for i, t in enumerate(targets)
@@ -318,7 +322,7 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
         values = []
         for i, t in enumerate(targets):
             if t[0] == "rank":
-                values.append(ranks[i][key])
+                values.append(None if padded else ranks[i][key])
                 continue
             pool = members
             if t[3] is not None:

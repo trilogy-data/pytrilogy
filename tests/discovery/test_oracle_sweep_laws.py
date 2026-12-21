@@ -119,7 +119,7 @@ def group_values(rows: list[dict], agg: str, grain: list[str]) -> dict:
 
 def by_value(kept: list[dict], agg: str, grain: list[str], row: dict):
     """A `by` aggregate read off a row; a total over no rows is still one."""
-    key = tuple(row[x] for x in grain)
+    key = tuple(row.get(x) for x in grain)
     return group_values(kept, agg, grain).get(key, aggregate(agg, []))
 
 
@@ -229,17 +229,20 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
     return cond_eval(h, row, kept)
 
 
-def padded(keys, targets, having) -> dict[tuple, list[dict]]:
-    """No row kept beside a total: one row of NULL keys, the total over
-    nothing (`padded_survives_beside_total`); a HAVING pads nothing."""
-    total = any(t[0] == "by" and not t[2] for t in targets)
+def padded(keys, texts: list[str], having) -> dict[tuple, list[dict]]:
+    """No row kept beside a total (a value over a `by *` aggregate): one row
+    of NULL keys, the total over nothing (`padded_survives_beside_total`); a
+    HAVING pads nothing."""
+    total = any(" by *" in text for text in texts)
     return {(None,) * len(keys): []} if total and having is None else {}
 
 
 def oracle(keys, targets, where, having) -> list[tuple]:
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
     out = []
-    groups = grouped(kept, keys) or padded(keys, targets, having)
+    groups = grouped(kept, keys) or padded(
+        keys, [target_text(t) for t in targets], having
+    )
     for key, group in groups.items():
         row = first(group)
         values = [target_eval(t, group, kept, row) for t in targets]

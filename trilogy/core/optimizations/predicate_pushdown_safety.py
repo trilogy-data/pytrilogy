@@ -1,6 +1,7 @@
 """Whether a predicate is safe past a CTE's grouping, windows and null
 extension, and the padding a child adds."""
 
+from trilogy.core.enums import Granularity
 from trilogy.core.models.build.concept import BuildConceptArgs
 from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.condition_utility import gather_windows
@@ -16,6 +17,7 @@ from trilogy.core.optimizations.utils import (
     output_addresses,
     zero_filled_reads,
 )
+from trilogy.core.padding import totals_by_all
 from trilogy.core.processing.utility import equivalent_addresses
 
 
@@ -110,6 +112,20 @@ def _predicate_safe_past_windows(candidate, cte: CTE | UnionCTE) -> bool:
     return True
 
 
+def _one_row_into_totals(candidate: BuildConceptArgs, cte: CTE) -> bool:
+    """A condition of one-row values keeps every row of a `by *` total's input
+    or none, so it changes no total but the one over nothing, which is the
+    total of the rows the WHERE kept (`Population.padded_survives_beside_total`)."""
+    return (
+        not cte.group_concepts
+        and totals_by_all(cte)
+        and bool(candidate.row_arguments)
+        and all(
+            c.granularity == Granularity.SINGLE_ROW for c in candidate.row_arguments
+        )
+    )
+
+
 def _predicate_safe_past_grouping(candidate, cte: CTE | UnionCTE) -> bool:
     """True if ``candidate`` can be applied inside ``cte`` without changing any
     aggregate it computes.
@@ -130,6 +146,8 @@ def _predicate_safe_past_grouping(candidate, cte: CTE | UnionCTE) -> bool:
         return True
     if not isinstance(candidate, BuildConceptArgs):
         return False
+    if _one_row_into_totals(candidate, cte):
+        return True
     group_addrs = equivalent_addresses(cte.group_concepts)
     having = any(arg.is_aggregate for arg in candidate.row_arguments)
     for arg in candidate.row_arguments:

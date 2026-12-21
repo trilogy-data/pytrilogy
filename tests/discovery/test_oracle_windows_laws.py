@@ -54,6 +54,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     first,
     grouped,
     lit,
+    padded,
     same_rows,
 )
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
@@ -281,7 +282,9 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or scoped_eval(where, r, ROWS3) is True]
-    groups = grouped(kept, keys)
+    groups = grouped(kept, keys) or padded(
+        keys, [target_text(t, keys) for t in targets], hv
+    )
     wins = {
         i: (
             window_values(t, keys, groups) if t[0] == "win" else _rank4(t, keys, groups)
@@ -289,10 +292,15 @@ def oracle(keys, targets, where, hv, order, limit):
         for i, t in enumerate(targets)
         if t[0] in ("win", "rank")
     }
+    pad = bool(keys) and not kept  # a padded row reads no window
     out = []
     for key, group in groups.items():
         values = [
-            wins[i][key] if i in wins else target_eval(t, group, kept, first(group))
+            (
+                (None if pad else wins[i][key])
+                if i in wins
+                else target_eval(t, group, kept, first(group))
+            )
             for i, t in enumerate(targets)
         ]
         if hv and having_eval(hv, values, first(group), kept) is not True:

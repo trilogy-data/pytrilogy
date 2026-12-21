@@ -210,7 +210,7 @@ def _aggregates_one_row(cte: CTE) -> bool:
     )
 
 
-def _totals_by_all(cte: CTE) -> bool:
+def totals_by_all(cte: CTE) -> bool:
     """Every aggregate the CTE shows is a `by *` total: a value of every row,
     one row over none, whatever select reads it."""
     return all(
@@ -299,7 +299,7 @@ def mark_padding(
             continue
         bodies = _keyed_bodies(environment) if bodies is None else bodies
         keyless, cte.total_of_constants = _totals_over_kept(cte, statement, bodies)
-        cte.keeps_empty_total = keyless or _totals_by_all(cte)
+        cte.keeps_empty_total = keyless or totals_by_all(cte)
         cte.total_over_kept = keyless and _aggregates_one_row(cte)
     if _filtered(statement):
         return

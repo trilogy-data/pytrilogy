@@ -47,6 +47,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     group_values,
     grouped,
     lit,
+    padded,
     same_rows,
 )
 
@@ -246,12 +247,19 @@ def rank(t, keys: list[str], groups: dict) -> dict:
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
-    groups = grouped(kept, keys)
+    groups = grouped(kept, keys) or padded(
+        keys, [target_text(t, keys) for t in targets], hv
+    )
     ranks = {i: rank(t, keys, groups) for i, t in enumerate(targets) if t[0] == "rank"}
+    pad = bool(keys) and not kept  # a padded row reads no window
     out = []
     for key, group in groups.items():
         values = [
-            ranks[i][key] if i in ranks else target_eval(t, group, kept, first(group))
+            (
+                (None if pad else ranks[i][key])
+                if i in ranks
+                else target_eval(t, group, kept, first(group))
+            )
             for i, t in enumerate(targets)
         ]
         if hv and compare(hv[1], values[hv[0]], hv[2]) is not True:

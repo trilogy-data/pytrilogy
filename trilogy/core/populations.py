@@ -270,6 +270,29 @@ def _keyless_with_totals(statement: SelectLineage, lookup: Lookup) -> bool:
     )
 
 
+def _gated_locals(
+    statement: SelectLineage, environment: Environment, gate: _Gate
+) -> dict[str, Concept] | None:
+    """The local concepts with each total gated, or None if none changed."""
+    local = dict(statement.local_concepts)
+    changed = False
+    for address, concept in statement.local_concepts.items():
+        if concept.lineage is None or not _contains_total(concept.lineage):
+            continue
+        lineage = gate.expr(concept.lineage)
+        if lineage == concept.lineage:
+            continue
+        changed = True
+        local[address] = arbitrary_to_concept(
+            lineage,
+            environment,
+            namespace=concept.namespace,
+            name=concept.name,
+            metadata=concept.metadata,
+        )
+    return local if changed else None
+
+
 def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLineage:
     """The select with its independently true conjuncts dropped and, keyless,
     its scalar conditions and scalar-argument totals rewritten to read the
@@ -290,29 +313,15 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
     scalar = [p for p in parts if _scalar_condition(p, lookup)]
     rest = [p for p in parts if not _scalar_condition(p, lookup)]
-    gate = _Gate(environment, lookup, scalar, rest)
-    local = dict(statement.local_concepts)
-    changed = False
-    for address, concept in statement.local_concepts.items():
-        if concept.lineage is None or not _contains_total(concept.lineage):
-            continue
-        lineage = gate.expr(concept.lineage)
-        if lineage == concept.lineage:
-            continue
-        changed = True
-        local[address] = arbitrary_to_concept(
-            lineage,
-            environment,
-            namespace=concept.namespace,
-            name=concept.name,
-            metadata=concept.metadata,
-        )
+    local = _gated_locals(
+        statement, environment, _Gate(environment, lookup, scalar, rest)
+    )
     if statement.having_clause is not None or statement.grouping is not None:
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
-    if not changed and not scalar:
+    if local is None and not scalar:
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
     return replace(
         statement,
-        local_concepts=local,
+        local_concepts=local or statement.local_concepts,
         where_clauses=[WhereClause(conditional=_and(rest))] if rest else [],
     )

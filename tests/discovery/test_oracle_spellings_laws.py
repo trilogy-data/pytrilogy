@@ -38,6 +38,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     group_values,
     grouped,
     lit,
+    padded,
     same_rows,
 )
 
@@ -288,7 +289,7 @@ def having_eval(h, values, row, kept):
 
 def oracle(keys, targets, where, hv):
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
-    groups = grouped(kept, keys)
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets], hv)
     out = []
     for key, group in groups.items():
         values = [target_eval(t, group, kept, first(group)) for t in targets]
