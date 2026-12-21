@@ -3,45 +3,61 @@ import Trilogy.Rollup
 /-!
 # The population a WHERE keeps, and the rows a select returns
 
-A WHERE decides the population: the rows the select's aggregates read. It does
-not decide the result rows; HAVING filters those. A select's result rows come
-from what it selects:
+The model is one stream of rows joining the grains a select reads, coarsest
+first: the single row of `<*>`, then a coarse key (a city), then a fine key (a
+tree) under it. Each part of a row may be missing: a city with no trees is a
+row whose tree is missing, and with no city at all the stream is one row of
+nothing (`stream`, `stream_ne_nil`). `select 1` therefore always has a row to
+stand on.
 
-- with no aggregate, the projection of the population (`select 1` over no
-  kept rows is no row);
-- with a global aggregate, exactly one row, whatever the population holds
-  (`select count(x)` over none is `(0,)`);
-- with keys, one row per group the population holds.
+**WHERE determines the input population.** It is checked once per row of the
+stream (`kept`), so the parts of an `and` hold of one row, across grains
+(`qualification_is_correlated`). It is three-valued: a condition that reads a
+missing part is unknown, whatever it says (`coalesce(x, 0) = 0` over no tree
+is unknown, over a tree whose `x` is NULL true). Filling in a missing part
+never turns a known answer into another (`eval_mono`), so a condition true
+with every part missing is true of every row (`independent_truth_suffices`:
+`where true or x > 100` keeps the row over no records), and a source whose
+records all fail keeps what an empty source keeps (`nonqualifying_is_empty`).
 
-A value that reads no population (a literal, a stored `<*>` property, a `by *`
-total over a table read before the WHERE) is filled into whatever row the
-aggregates establish. It never establishes one itself.
+**Aggregates read a population at their argument's grain.** An argument's
+population is the distinct records of its grain among the kept rows
+(`Arg.pop`). A scalar's grain is `<*>`, so its population is at most one row
+(`scalar_aggregate_reads_one_row`): `count(1)` and `count(fun)` are 1 or 0,
+`sum(1)` is 1 or NULL, `sum(fun)` 47 or NULL. Nothing tells a constant from a
+column; the grain does.
 
-The four invariants:
+**Result rows.**
+- Keyless (`keyless`): a global aggregate is always one row
+  (`aggregate_totality`, `empty_input_is_not_empty_output`); with none, a row
+  only when the WHERE qualified one (`filtered_scalar_requires_qualification`,
+  `unfiltered_scalar_is_one_row`). Its scalars are filled in either way
+  (`scalar_availability`).
+- Keys beside population-free items (`padded`: `select x, one`,
+  `select x, count(x) by *`): each kept key with the items; with no key kept,
+  one NULL-keyed row exactly when the items' row survives
+  (`padded_survives_beside_total`, `padded_keys_are_kept`).
+- Grouped (`grouped`: `select city, count(tree)`): one row per group the kept
+  rows hold (`grouped_rows_are_groups`, `grouped_empty`), its aggregates over
+  the group's rows. A city with no trees is a group when the WHERE keeps its
+  row. An empty population is no group, a NULL key is one
+  (`grouped_tells_empty_from_null_group`).
+- HAVING filters result rows (`having_filters_results`); a WHERE's results
+  need not satisfy it (`where_admits_unsatisfying_value`).
 
-1. Storage independence (`storage_independence`): how a population-free value
-   is sourced does not change any result.
-2. Lossless selection (`padded_never_empty`, `padded_keys_are_kept`): a global
-   aggregate beside keys keeps its row, NULL-keyed when no key was kept.
-3. Aggregate totality (`aggregate_totality`, `empty_input_is_not_empty_output`):
-   a global aggregate is one row over an empty population.
-4. Scalar availability (`scalar_availability`): that row carries every
-   population-free value, whatever the WHERE kept.
+**Storage independence.** A result reads only what each item is defined as.
+A stored `<*>` root is defined by its value, so it reads as the literal; a
+total may be read from a stored copy built over the whole stream, and the
+planner reads that copy only where the WHERE keeps every row it was built
+from (`Agg.read`, `cache_sound`). Every select is then the same with every
+item computed (`storage_independence`, `padded_storage_independence`,
+`grouped_storage_independence`). A total reads the WHERE's population, a
+stored scalar holding the same number does not (`total_reads_population`).
 
-`constant_needs_rows` is the other side of 3 and 4: with no aggregate, a
-constant alone is no row over no population.
+Out of scope: a WHERE on a key with no join path to the select (the planner
+refuses it), and predicates over grains not nested in one chain.
 
-Keys over an empty population: `keyed_empty` (option (a): one row per group
-held, so none) and `keyedB` (option (b): one NULL-keyed row when none is
-held). `keyedB_conflates_empty_with_null_group` shows that (b) renders an
-empty population and a population of one NULL key the same, and
-`keyed_tells_empty_from_null_group` that (a) does not.
-
-`having_filters_results`: a HAVING's rows all satisfy it, a WHERE's need not
-(`where_admits_unsatisfying_value`: `where fun > 50 select fun, count(fun)` is
-`(47, 0)`).
-
-`none` is NULL.
+`none` is NULL, and unknown in `K`.
 -/
 
 namespace Trilogy
@@ -49,221 +65,625 @@ namespace Population
 
 open Rollup (sqlSum sqlCount coalesce0)
 
-variable {α κ : Type}
+/-! ## Three-valued conditions -/
 
-/-- The population: the rows the WHERE keeps. -/
-def kept (w : α → Bool) (rows : List α) : List α := rows.filter w
+/-- `none` is unknown. -/
+abbrev K := Option Bool
 
-/-- A value that reads no population, however it is sourced. -/
+def kand : K → K → K
+  | some false, _ => some false
+  | _, some false => some false
+  | some true, some true => some true
+  | _, _ => none
+
+def kor : K → K → K
+  | some true, _ => some true
+  | _, some true => some true
+  | some false, some false => some false
+  | _, _ => none
+
+def knot : K → K := Option.map not
+
+/-- `b` is at least as known as `a`, and agrees where `a` is known. -/
+def KLe (a b : K) : Prop := a = none ∨ a = b
+
+theorem kand_mono {a a' b b' : K} (ha : KLe a a') (hb : KLe b b') :
+    KLe (kand a b) (kand a' b') := by
+  unfold KLe at *
+  rcases a with _ | ⟨_ | _⟩ <;> rcases b with _ | ⟨_ | _⟩ <;> rcases a' with _ | ⟨_ | _⟩ <;>
+    rcases b' with _ | ⟨_ | _⟩ <;> simp_all [kand]
+
+theorem kor_mono {a a' b b' : K} (ha : KLe a a') (hb : KLe b b') :
+    KLe (kor a b) (kor a' b') := by
+  unfold KLe at *
+  rcases a with _ | ⟨_ | _⟩ <;> rcases b with _ | ⟨_ | _⟩ <;> rcases a' with _ | ⟨_ | _⟩ <;>
+    rcases b' with _ | ⟨_ | _⟩ <;> simp_all [kor]
+
+theorem knot_mono {a a' : K} (ha : KLe a a') : KLe (knot a) (knot a') := by
+  rcases ha with rfl | rfl <;> simp [KLe, knot]
+
+theorem kand_true {a b : K} : kand a b = some true ↔ a = some true ∧ b = some true := by
+  rcases a with _ | ⟨_ | _⟩ <;> rcases b with _ | ⟨_ | _⟩ <;> simp [kand]
+
+/-! ## The stream -/
+
+variable {C T : Type}
+
+/-- A row: a coarse record and a fine one, either missing. -/
+abbrev Row (C T : Type) := Option C × Option T
+
+/-- A WHERE over the stream. `coarse` and `fine` read one part of the row. -/
+inductive Pred (C T : Type) where
+  | const (b : Bool)
+  | coarse (f : C → K)
+  | fine (f : T → K)
+  | and (p q : Pred C T)
+  | or (p q : Pred C T)
+  | not (p : Pred C T)
+
+/-- A condition reading a missing part is unknown. -/
+def Pred.eval : Pred C T → Row C T → K
+  | .const b, _ => some b
+  | .coarse f, (c, _) => c.bind f
+  | .fine f, (_, t) => t.bind f
+  | .and p q, r => kand (p.eval r) (q.eval r)
+  | .or p q, r => kor (p.eval r) (q.eval r)
+  | .not p, r => knot (p.eval r)
+
+/-- A city's rows: one per tree, or one with the tree missing. -/
+def cityRows [DecidableEq C] (parent : T → C) (ts : List T) (c : C) : List (Row C T) :=
+  match ts.filter (fun t => decide (parent t = c)) with
+  | [] => [(some c, none)]
+  | t :: rest => (t :: rest).map fun t => (some c, some t)
+
+/-- `<*> ⟕ city ⟕ tree`. -/
+def stream [DecidableEq C] (parent : T → C) (cs : List C) (ts : List T) : List (Row C T) :=
+  if cs.isEmpty then [(none, none)] else cs.flatMap (cityRows parent ts)
+
+theorem cityRows_ne_nil [DecidableEq C] (parent : T → C) (ts : List T) (c : C) :
+    cityRows parent ts c ≠ [] := by
+  unfold cityRows; split <;> simp
+
+theorem stream_ne_nil [DecidableEq C] (parent : T → C) (cs : List C) (ts : List T) :
+    stream parent cs ts ≠ [] := by
+  unfold stream
+  cases cs with
+  | nil => simp
+  | cons c _ =>
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.flatMap_cons, ne_eq,
+      List.append_eq_nil_iff, not_and]
+    exact fun h => absurd h (cityRows_ne_nil parent ts c)
+
+/-- The population: the rows the WHERE holds of. -/
+def kept (p : Pred C T) (rows : List (Row C T)) : List (Row C T) :=
+  rows.filter fun r => decide (p.eval r = some true)
+
+/-- **Correlation**: the parts of an `and` hold of one row. -/
+theorem qualification_is_correlated (p q : Pred C T) (rows : List (Row C T)) (r : Row C T) :
+    r ∈ kept (.and p q) rows ↔ r ∈ rows ∧ p.eval r = some true ∧ q.eval r = some true := by
+  simp [kept, Pred.eval, kand_true]
+
+/-- `r'` fills in parts `r` is missing, and agrees on the rest. -/
+def Refines (r r' : Row C T) : Prop :=
+  (r.1 = none ∨ r.1 = r'.1) ∧ (r.2 = none ∨ r.2 = r'.2)
+
+/-- Filling in a missing part never changes a known answer. -/
+theorem eval_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r') :
+    KLe (p.eval r) (p.eval r') := by
+  induction p with
+  | const b => exact Or.inr rfl
+  | coarse f =>
+    obtain ⟨c, t⟩ := r
+    obtain ⟨c', t'⟩ := r'
+    rcases h.1 with h1 | h1 <;> simp_all [Pred.eval, KLe]
+  | fine f =>
+    obtain ⟨c, t⟩ := r
+    obtain ⟨c', t'⟩ := r'
+    rcases h.2 with h2 | h2 <;> simp_all [Pred.eval, KLe]
+  | and p q ihp ihq => exact kand_mono ihp ihq
+  | or p q ihp ihq => exact kor_mono ihp ihq
+  | not p ih => exact knot_mono ih
+
+theorem eval_true_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r')
+    (hp : p.eval r = some true) : p.eval r' = some true := by
+  rcases eval_mono p h with e | e
+  · rw [hp] at e; cases e
+  · rw [← e, hp]
+
+/-- **An independently true condition suffices**: true with every part
+missing, it is true of every row. -/
+theorem independent_truth_suffices (p : Pred C T) (h : p.eval (none, none) = some true)
+    (r : Row C T) : p.eval r = some true :=
+  eval_true_mono p ⟨Or.inl rfl, Or.inl rfl⟩ h
+
+theorem true_or_holds (q : Pred C T) (r : Row C T) :
+    (Pred.or (.const true) q).eval r = some true := by
+  simp [Pred.eval, kor]
+
+theorem cityRows_refines [DecidableEq C] (parent : T → C) (ts : List T) (c : C) :
+    ∃ r' ∈ cityRows parent ts c, Refines (some c, none) r' := by
+  unfold cityRows
+  split
+  · exact ⟨_, List.mem_singleton_self _, Or.inr rfl, Or.inr rfl⟩
+  · rename_i t rest _
+    exact ⟨(some c, some t), by simp, Or.inr rfl, Or.inl rfl⟩
+
+theorem cityRows_nil [DecidableEq C] (parent : T → C) (c : C) :
+    cityRows parent [] c = [(some c, none)] := by
+  simp [cityRows]
+
+/-- **Nonqualifying is empty**: a source whose records all fail the WHERE
+keeps what the same cities with no records keep. -/
+theorem nonqualifying_is_empty [DecidableEq C] (parent : T → C) (p : Pred C T)
+    (cs : List C) (ts : List T) (h : kept p (stream parent cs ts) = []) :
+    kept p (stream parent cs []) = [] := by
+  unfold stream at h ⊢
+  cases hc : cs.isEmpty
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    simp only [kept, List.filter_eq_nil_iff, decide_eq_true_eq, List.mem_flatMap] at h ⊢
+    intro r ⟨c, hcs, hr⟩ hp
+    rw [cityRows_nil, List.mem_singleton] at hr
+    subst hr
+    obtain ⟨r', hr', hrf⟩ := cityRows_refines parent ts c
+    exact h r' ⟨c, hcs, hr'⟩ (eval_true_mono p hrf hp)
+  · simp only [hc, ↓reduceIte] at h ⊢
+    exact h
+
+/-! ## Aggregates -/
+
+/-- A value that reads no population. -/
 inductive Scalar where
   | literal (v : Option Int)
   | stored (v : Option Int)
-  /-- an aggregate over its own table, read before any WHERE -/
-  | total (agg : List (Option Int) → Option Int) (table : List (Option Int))
 
+/-- A stored `<*>` root is defined by its value. -/
 def Scalar.value : Scalar → Option Int
   | .literal v => v
   | .stored v => v
-  | .total agg t => agg t
 
-/-- A select with no keys. Its aggregates read the population; its scalars are
-filled in beside them. With no aggregate it is a projection of the population,
-deduplicated to one row. -/
-def keyless (aggs : List (List α → Option Int)) (scalars : List (Scalar))
-    (w : α → Bool) (rows : List α) : List (List (Option Int)) :=
-  if aggs.isEmpty then
-    if (kept w rows).isEmpty then [] else [scalars.map Scalar.value]
-  else [aggs.map (· (kept w rows)) ++ scalars.map Scalar.value]
+/-- An aggregate's argument, at its grain. -/
+inductive Arg (C T : Type) where
+  | scalar (s : Scalar)
+  | coarse (f : C → Option Int)
+  | fine (f : T → Option Int)
+
+def dedup {α : Type} [DecidableEq α] (xs : List α) : List α :=
+  xs.foldr (fun k acc => if k ∈ acc then acc else k :: acc) []
+
+theorem mem_dedup {α : Type} [DecidableEq α] {x : α} {xs : List α} :
+    x ∈ dedup xs ↔ x ∈ xs := by
+  induction xs with
+  | nil => simp [dedup]
+  | cons y ys ih =>
+    simp only [dedup, List.foldr_cons] at ih ⊢
+    split
+    · rename_i hy
+      rw [ih, List.mem_cons]
+      constructor
+      · exact Or.inr
+      · rintro (rfl | h)
+        · exact ih.mp hy
+        · exact h
+    · rw [List.mem_cons, ih, List.mem_cons]
+
+/-- The argument's population: the distinct records of its grain among the
+rows. `<*>` has one record, present when any row is. -/
+def Arg.pop [DecidableEq C] [DecidableEq T] : Arg C T → List (Row C T) → List (Option Int)
+  | .scalar s, rows => if rows.isEmpty then [] else [s.value]
+  | .coarse f, rows => (dedup (rows.filterMap (·.1))).map f
+  | .fine f, rows => (dedup (rows.filterMap (·.2))).map f
+
+theorem scalar_aggregate_reads_one_row [DecidableEq C] [DecidableEq T] (s : Scalar)
+    (rows : List (Row C T)) : ((Arg.scalar s).pop rows).length ≤ 1 := by
+  simp only [Arg.pop]; split <;> simp
+
+structure Agg (C T : Type) where
+  agg : List (Option Int) → Option Int
+  arg : Arg C T
+
+def Agg.over [DecidableEq C] [DecidableEq T] (a : Agg C T) (rows : List (Row C T)) :
+    Option Int :=
+  a.agg (a.arg.pop rows)
+
+def cnt : List (Option Int) → Option Int := fun s => some (sqlCount s)
+
+/-- How a total is sourced: computed, or a stored copy. -/
+inductive Source where
+  | compute
+  | cache (v : Option Int)
+
+/-- The planner reads a stored copy only where the WHERE keeps every row it
+was built from. -/
+def Agg.read [DecidableEq C] [DecidableEq T] (a : Agg C T) (src : Source)
+    (all k : List (Row C T)) : Option Int :=
+  match src with
+  | .compute => a.over k
+  | .cache v => if k = all then v else a.over k
+
+/-- **A faithful copy reads as its definition.** -/
+theorem cache_sound [DecidableEq C] [DecidableEq T] (a : Agg C T) (v : Option Int)
+    (all k : List (Row C T)) (h : v = a.over all) :
+    a.read (.cache v) all k = a.read .compute all k := by
+  show (if k = all then v else a.over k) = a.over k
+  split <;> simp_all
+
+/-- A select column that reads no key: a total or a scalar. -/
+inductive Item (C T : Type) where
+  | total (a : Agg C T) (src : Source)
+  | scalar (s : Scalar)
+
+variable [DecidableEq C] [DecidableEq T]
+
+def Item.isTotal : Item C T → Bool
+  | .total _ _ => true
+  | .scalar _ => false
+
+def Item.value : Item C T → List (Row C T) → List (Row C T) → Option Int
+  | .total a src, all, k => a.read src all k
+  | .scalar s, _, _ => s.value
+
+/-- The item with every copy recomputed and every stored value a literal. -/
+def Item.computed : Item C T → Item C T
+  | .total a _ => .total a .compute
+  | .scalar s => .scalar (.literal s.value)
+
+/-- A copy holds its definition over the whole stream. -/
+def Item.Faithful (all : List (Row C T)) : Item C T → Prop
+  | .total a (.cache v) => v = a.over all
+  | _ => True
+
+omit [DecidableEq C] [DecidableEq T] in
+theorem Item.isTotal_computed (i : Item C T) : i.computed.isTotal = i.isTotal := by
+  cases i <;> rfl
+
+theorem Item.value_computed (i : Item C T) (all k : List (Row C T)) (h : i.Faithful all) :
+    i.computed.value all k = i.value all k := by
+  cases i with
+  | total a src =>
+    cases src with
+    | compute => rfl
+    | cache v => exact (cache_sound a v all k h).symm
+  | scalar s => cases s <;> rfl
+
+theorem map_value_computed (items : List (Item C T)) (all k : List (Row C T))
+    (h : ∀ i ∈ items, i.Faithful all) :
+    (items.map Item.computed).map (·.value all k) = items.map (·.value all k) := by
+  rw [List.map_map]
+  exact List.map_congr_left fun i hi => Item.value_computed i all k (h i hi)
+
+omit [DecidableEq C] [DecidableEq T] in
+theorem any_total_computed (items : List (Item C T)) :
+    (items.map Item.computed).any Item.isTotal = items.any Item.isTotal := by
+  simp [List.any_map, Function.comp_def, Item.isTotal_computed]
+
+/-! ## Result rows -/
+
+/-- A select with no keys. -/
+def keyless (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T)) :
+    List (List (Option Int)) :=
+  if items.any Item.isTotal || !(kept p rows).isEmpty then
+    [items.map (·.value rows (kept p rows))]
+  else []
 
 /-- **Aggregate totality**: a global aggregate is one row, whatever the WHERE
 kept. -/
-theorem aggregate_totality (aggs : List (List α → Option Int)) (s : List (Scalar))
-    (w : α → Bool) (rows : List α) (h : aggs ≠ []) :
-    (keyless aggs s w rows).length = 1 := by
-  cases aggs with
-  | nil => exact absurd rfl h
-  | cons _ _ => simp [keyless]
-
-/-- An empty population is not an empty result: the aggregate reports on it. -/
-theorem empty_input_is_not_empty_output (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) (h : aggs ≠ []) :
-    kept w rows = [] → keyless aggs s w rows ≠ [] := by
-  intro _ e
-  have := aggregate_totality aggs s w rows h
-  rw [e] at this
-  exact absurd this (by decide)
-
-/-- With no aggregate, a value alone establishes no row over no population. -/
-theorem constant_needs_rows (s : List (Scalar)) (w : α → Bool) (rows : List α)
-    (h : kept w rows = []) : keyless [] s w rows = [] := by
+theorem aggregate_totality (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : items.any Item.isTotal) : (keyless items p rows).length = 1 := by
   simp [keyless, h]
 
-/-- **Storage independence**: the result reads only a scalar's value, never how
-it is sourced. -/
-theorem storage_independence (aggs : List (List α → Option Int))
-    (s₁ s₂ : List (Scalar)) (w : α → Bool) (rows : List α)
-    (h : s₁.map Scalar.value = s₂.map Scalar.value) :
-    keyless aggs s₁ w rows = keyless aggs s₂ w rows := by
-  simp only [keyless, h]
+theorem empty_input_is_not_empty_output (items : List (Item C T)) (p : Pred C T)
+    (rows : List (Row C T)) (h : items.any Item.isTotal) : keyless items p rows ≠ [] := by
+  intro e
+  have := aggregate_totality items p rows h
+  rw [e] at this
+  cases this
 
-/-- **Scalar availability**: beside an aggregate, the row carries every scalar's
-value, whatever the WHERE kept. -/
-theorem scalar_availability (aggs : List (List α → Option Int)) (s : List (Scalar))
-    (w : α → Bool) (rows : List α) (h : aggs ≠ []) :
-    (keyless aggs s w rows).map (·.drop aggs.length) = [s.map Scalar.value] := by
-  cases aggs with
-  | nil => exact absurd rfl h
-  | cons a as =>
-    simp only [keyless, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.map_cons,
-      List.map_nil, List.cons.injEq, and_true]
-    exact List.drop_left' (by simp)
+/-- **Scalar availability**: the row carries every item's value. -/
+theorem scalar_availability (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : items.any Item.isTotal) :
+    keyless items p rows = [items.map (·.value rows (kept p rows))] := by
+  simp [keyless, h]
 
-/-- The groups a population holds. -/
-def groupKeys [DecidableEq κ] (key : α → κ) (rows : List α) : List κ :=
-  (rows.map key).foldr (fun k acc => if k ∈ acc then acc else k :: acc) []
+/-- With no total, a select of scalars is a row exactly when the WHERE
+qualified one. -/
+theorem filtered_scalar_requires_qualification (items : List (Item C T)) (p : Pred C T)
+    (rows : List (Row C T)) (h : items.any Item.isTotal = false) :
+    keyless items p rows = [] ↔ kept p rows = [] := by
+  unfold keyless
+  cases hk : kept p rows <;> simp [h]
 
-/-- Option (a): a keyed select is one row per group the population holds. -/
-def keyed [DecidableEq κ] (key : α → κ) (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) :
-    List (κ × List (Option Int)) :=
-  (groupKeys key (kept w rows)).map fun k =>
-    (k, aggs.map (· ((kept w rows).filter (fun r => decide (key r = k))))
-      ++ s.map Scalar.value)
+/-- With no WHERE, a select of scalars is one row, over any source. -/
+theorem unfiltered_scalar_is_one_row (items : List (Item C T)) (parent : T → C)
+    (cs : List C) (ts : List T) :
+    (keyless items (.const true) (stream parent cs ts)).length = 1 := by
+  have hk : kept (.const true) (stream parent cs ts) = stream parent cs ts := by
+    simp [kept, Pred.eval]
+  have hne := stream_ne_nil parent cs ts
+  unfold keyless
+  rw [hk]
+  cases hs : stream parent cs ts with
+  | nil => exact absurd hs hne
+  | cons _ _ => simp
 
-theorem keyed_rows_are_groups [DecidableEq κ] (key : α → κ)
-    (aggs : List (List α → Option Int)) (s : List (Scalar)) (w : α → Bool)
-    (rows : List α) :
-    (keyed key aggs s w rows).map Prod.fst = groupKeys key (kept w rows) := by
-  simp only [keyed, List.map_map]
-  exact List.map_id' _ ▸ rfl
+/-- **The result depends only on the population**, items held fixed. -/
+theorem result_depends_on_kept (items : List (Item C T)) (p p' : Pred C T)
+    (rows rows' : List (Row C T)) (hc : ∀ i ∈ items, i.computed = i)
+    (h : kept p rows = kept p' rows') : keyless items p rows = keyless items p' rows' := by
+  have hv : ∀ all all' k, items.map (·.value all k) = items.map (·.value all' k) := by
+    intro all all' k
+    refine List.map_congr_left fun i hi => ?_
+    rw [← hc i hi]
+    cases i <;> rfl
+  unfold keyless
+  rw [h, hv rows rows']
 
-theorem keyed_empty [DecidableEq κ] (key : α → κ) (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) (h : kept w rows = []) :
-    keyed key aggs s w rows = [] := by
-  simp [keyed, groupKeys, h]
+/-- A source whose records all fail returns what an empty one does. -/
+theorem nonqualifying_returns_empty (items : List (Item C T)) (parent : T → C) (p : Pred C T)
+    (cs : List C) (ts : List T) (hc : ∀ i ∈ items, i.computed = i)
+    (h : kept p (stream parent cs ts) = []) :
+    keyless items p (stream parent cs ts) = keyless items p (stream parent cs []) :=
+  result_depends_on_kept items p p _ _ hc (h.trans (nonqualifying_is_empty parent p cs ts h).symm)
 
-/-- Option (b): a keyed select with no group held is one NULL-keyed row of its
-aggregates over nothing. -/
-def keyedB [DecidableEq κ] (key : α → κ) (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) :
-    List (Option κ × List (Option Int)) :=
-  match keyed key aggs s w rows with
-  | [] => [(none, aggs.map (· []) ++ s.map Scalar.value)]
-  | out => out.map fun (k, v) => (some k, v)
+/-- **Storage independence**: a select reads the same with every item
+computed. -/
+theorem storage_independence (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : ∀ i ∈ items, i.Faithful rows) :
+    keyless (items.map Item.computed) p rows = keyless items p rows := by
+  unfold keyless
+  rw [any_total_computed, map_value_computed items rows _ h]
 
-/-- **Lossless selection**: keys beside a global aggregate (`select tree_id,
-count(tree_id) by *`). Each kept row carries the total; with none kept, the
-total is one row with a NULL key. -/
-def padded (key : α → κ) (aggs : List (List α → Option Int)) (s : List (Scalar))
-    (w : α → Bool) (rows : List α) : List (Option κ × List (Option Int)) :=
-  let total := aggs.map (· (kept w rows)) ++ s.map Scalar.value
-  match kept w rows with
-  | [] => [(none, total)]
-  | ks => ks.map fun r => (some (key r), total)
+/-- Keys beside items that read no key. -/
+def padded {κ : Type} [DecidableEq κ] (key : Row C T → Option κ) (items : List (Item C T))
+    (p : Pred C T) (rows : List (Row C T)) : List (Option κ × List (Option Int)) :=
+  match dedup ((kept p rows).filterMap key) with
+  | [] =>
+    if !items.isEmpty && (items.any Item.isTotal || !(kept p rows).isEmpty) then
+      [(none, items.map (·.value rows (kept p rows)))]
+    else []
+  | ks => ks.map fun k => (some k, items.map (·.value rows (kept p rows)))
 
-theorem padded_never_empty (key : α → κ) (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) :
-    padded key aggs s w rows ≠ [] := by
+/-- **Lossless selection**: beside a total, keys keep its row. -/
+theorem padded_survives_beside_total {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : items.any Item.isTotal) : padded key items p rows ≠ [] := by
+  have hne : items.isEmpty = false := by
+    cases items with
+    | nil => simp at h
+    | cons _ _ => rfl
   unfold padded
-  split <;> simp_all
+  cases dedup ((kept p rows).filterMap key) with
+  | nil => simp [h, hne]
+  | cons _ _ => simp
 
 /-- A padded row's key is NULL or a kept row's: padding invents no key. -/
-theorem padded_keys_are_kept (key : α → κ) (aggs : List (List α → Option Int))
-    (s : List (Scalar)) (w : α → Bool) (rows : List α) (k : κ)
-    (h : (some k) ∈ (padded key aggs s w rows).map Prod.fst) :
-    ∃ r ∈ kept w rows, key r = k := by
+theorem padded_keys_are_kept {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T)) (k : κ)
+    (h : some k ∈ (padded key items p rows).map Prod.fst) :
+    ∃ r ∈ kept p rows, key r = some k := by
   unfold padded at h
-  generalize kept w rows = ks at h ⊢
-  cases ks with
-  | nil => simp at h
-  | cons r rs =>
+  have hmem := fun k' (hk' : k' ∈ dedup ((kept p rows).filterMap key)) =>
+    List.mem_filterMap.mp (mem_dedup.mp hk')
+  revert h hmem
+  cases dedup ((kept p rows).filterMap key) with
+  | nil => intro h _; split at h <;> simp at h
+  | cons k0 ks =>
+    intro h hmem
     simp only [List.map_map, List.mem_map, Function.comp_apply, Option.some.injEq] at h
-    obtain ⟨r', hr, e⟩ := h
-    exact ⟨r', hr, e⟩
+    obtain ⟨k', hk', rfl⟩ := h
+    exact hmem k' hk'
+
+theorem padded_storage_independence {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : ∀ i ∈ items, i.Faithful rows) :
+    padded key (items.map Item.computed) p rows = padded key items p rows := by
+  unfold padded
+  simp only [any_total_computed, map_value_computed items rows _ h, List.isEmpty_map]
+
+/-- Keys with aggregates at their grain: one row per group the kept rows
+hold. -/
+def grouped {κ : Type} [DecidableEq κ] (key : Row C T → Option κ) (aggs : List (Agg C T))
+    (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T)) :
+    List (κ × List (Option Int)) :=
+  (dedup ((kept p rows).filterMap key)).map fun g =>
+    (g, aggs.map (·.over ((kept p rows).filter fun r => decide (key r = some g)))
+      ++ items.map (·.value rows (kept p rows)))
+
+theorem grouped_rows_are_groups {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (aggs : List (Agg C T)) (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T)) :
+    (grouped key aggs items p rows).map Prod.fst = dedup ((kept p rows).filterMap key) := by
+  simp [grouped, List.map_map, Function.comp_def]
+
+theorem grouped_empty {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (aggs : List (Agg C T)) (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : kept p rows = []) : grouped key aggs items p rows = [] := by
+  simp [grouped, h, dedup]
+
+theorem grouped_storage_independence {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (aggs : List (Agg C T)) (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : ∀ i ∈ items, i.Faithful rows) :
+    grouped key aggs (items.map Item.computed) p rows = grouped key aggs items p rows := by
+  simp only [grouped, map_value_computed items rows _ h]
 
 /-- HAVING filters the result rows. -/
-def having (p : β → Bool) (out : List β) : List β := out.filter p
+def having {β : Type} (q : β → Bool) (out : List β) : List β := out.filter q
 
-theorem having_filters_results (p : β → Bool) (out : List β) :
-    ∀ r ∈ having p out, p r = true := by
+theorem having_filters_results {β : Type} (q : β → Bool) (out : List β) :
+    ∀ r ∈ having q out, q r = true := by
   intro r hr
   exact (List.mem_filter.mp hr).2
 
-/-! ## The cases with `where false`, over `x` values `[1, 2]` -/
+/-! ## One grain: trees `(id, x)` under `<*>` -/
 
-def xs : List (Option Int) := [some 1, some 2]
-def never : Option Int → Bool := fun _ => false
-def cnt : List (Option Int) → Option Int := fun s => some (sqlCount s)
+abbrev Tree := Nat × Option Int
 
-/-- `select 1` is no row. -/
-example : keyless [] [.literal (some 1)] never xs = [] := by decide
+def unit : Tree → Unit := fun _ => ()
+def src (ts : List Tree) : List (Row Unit Tree) := stream unit [()] ts
 
-/-- `select count(x)` is `(0,)`. -/
-example : keyless [cnt] [] never xs = [[some 0]] := by decide
+def noRecords : List Tree := []
+def nullX : List Tree := [(1, none)]
+def x47 : List Tree := [(1, some 47)]
+def x12 : List Tree := [(1, some 1), (2, some 2)]
+def five : List Tree := [(1, some 101), (2, some 102), (3, some 103), (4, some 104), (5, some 105)]
 
-/-- `select count(x), 1` is `(0, 1)`. -/
-example : keyless [cnt] [.literal (some 1)] never xs = [[some 0, some 1]] := by decide
+def xGt (n : Int) : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x > n)
+def xLt (n : Int) : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x < n)
+def xIsNull : Pred Unit Tree := .fine fun t => some t.2.isNone
+def xNotNull : Pred Unit Tree := .not xIsNull
+def xEqX : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x = x)
+def coalesceX0 : Pred Unit Tree := .fine fun t => some (decide (t.2.getD 0 = 0))
+def yes : Pred Unit Tree := .const true
+def no : Pred Unit Tree := .const false
 
-/-- `select count(x) + 1` is `(1,)`. -/
-example : keyless [fun s => some (sqlCount s + 1)] [] never xs = [[some 1]] := by decide
+def lit (v : Int) : Item Unit Tree := .scalar (.literal (some v))
+def stored (v : Int) : Item Unit Tree := .scalar (.stored (some v))
+def countX : Item Unit Tree := .total ⟨cnt, .fine (·.2)⟩ .compute
+def countOf (s : Scalar) : Item Unit Tree := .total ⟨cnt, .scalar s⟩ .compute
+def sumOf (s : Scalar) : Item Unit Tree := .total ⟨sqlSum, .scalar s⟩ .compute
 
-/-- `select coalesce(sum(x), 0)` is `(0,)`. -/
-example : keyless [fun s => some (coalesce0 (sqlSum s))] [] never xs = [[some 0]] := by
+/-- `select 1`, `where true`, `where x = x`, and the disjuncts, over no records. -/
+example : keyless [lit 1] yes (src noRecords) = [[some 1]] := by decide
+example : keyless [lit 1] xEqX (src noRecords) = [] := by decide
+example : keyless [lit 1] (.or yes (xGt 100)) (src noRecords) = [[some 1]] := by decide
+example : keyless [lit 1] (.or no (xGt 100)) (src noRecords) = [] := by decide
+example : keyless [lit 1] (.or (xGt 100) (xLt 50)) (src noRecords) = [] := by decide
+
+/-- `where x > 100 and x < 50` holds of no one record, though each part holds
+of one. -/
+example : keyless [lit 1] (.and (xGt 100) (xLt 50)) (src [(1, some 200), (2, some 10)]) = [] := by
   decide
 
-/-- `select x, count(x) by *` is `(NULL, 0)`. -/
-example : padded id [cnt] [] never xs = [(none, [some 0])] := by decide
+/-- No records, one with `x` NULL, one with `x = 47`. -/
+example : keyless [lit 1] xIsNull (src noRecords) = [] := by decide
+example : keyless [lit 1] xIsNull (src nullX) = [[some 1]] := by decide
+example : keyless [lit 1] xIsNull (src x47) = [] := by decide
+example : keyless [lit 1] xNotNull (src noRecords) = [] := by decide
+example : keyless [lit 1] xNotNull (src nullX) = [] := by decide
+example : keyless [lit 1] xNotNull (src x47) = [[some 1]] := by decide
+example : keyless [lit 1] coalesceX0 (src noRecords) = [] := by decide
+example : keyless [lit 1] coalesceX0 (src nullX) = [[some 1]] := by decide
+example : keyless [lit 1] coalesceX0 (src x47) = [] := by decide
+example : keyless [lit 1] (.or yes xIsNull) (src noRecords) = [[some 1]] := by decide
+example : keyless [lit 1] (.or yes xIsNull) (src nullX) = [[some 1]] := by decide
+example : keyless [lit 1] (.or yes xIsNull) (src x47) = [[some 1]] := by decide
 
-/-- `select x, count(x)`, under (a): no row. -/
-example : keyed id [cnt] [] never xs = [] := by decide
+/-- `where x > 100`, five qualifying records against none qualifying. -/
+example : keyless [lit 1] (xGt 100) (src five) = [[some 1]] := by decide
+example : keyless [lit 1] (xGt 100) (src x12) = [] := by decide
+example : keyless [countOf (.literal (some 1))] (xGt 100) (src five) = [[some 1]] := by decide
+example : keyless [countOf (.literal (some 1))] (xGt 100) (src x12) = [[some 0]] := by decide
+example : keyless [sumOf (.literal (some 1))] (xGt 100) (src five) = [[some 1]] := by decide
+example : keyless [sumOf (.literal (some 1))] (xGt 100) (src x12) = [[none]] := by decide
+example : keyless [countX] (xGt 100) (src five) = [[some 5]] := by decide
+example : keyless [countX] (xGt 100) (src x12) = [[some 0]] := by decide
+example : keyless [lit 1, countX] (xGt 100) (src five) = [[some 1, some 5]] := by decide
+example : keyless [lit 1, countX] (xGt 100) (src x12) = [[some 1, some 0]] := by decide
+example : keyless [sumOf (.literal (some 1)), countX] (xGt 100) (src x12) = [[none, some 0]] := by
+  decide
 
-/-- `select x, count(x)`, under (b): `(NULL, 0)`. -/
-example : keyedB id [cnt] [] never xs = [(none, [some 0])] := by decide
+/-- A stored `fun = 47` aggregates as a scalar. -/
+example : keyless [countOf (.stored (some 47))] yes (src five) = [[some 1]] := by decide
+example : keyless [sumOf (.stored (some 47))] yes (src five) = [[some 47]] := by decide
+example : keyless [countOf (.stored (some 47))] (xGt 1000) (src five) = [[some 0]] := by decide
+example : keyless [sumOf (.stored (some 47))] (xGt 1000) (src five) = [[none]] := by decide
 
-/-! ## A population-free value excluded from the count it sits beside -/
-
-/-- `where fun > 50 select fun, count(fun)` with `fun = 47`, over three trees:
-the population is empty, the count is 0, and `fun` is still 47, a row the
-WHERE's predicate does not hold of. -/
-def funRows : List Unit := [(), (), ()]
-def funAbove : Unit → Bool := fun _ => decide ((47 : Int) > 50)
-def countFun : List Unit → Option Int := fun s => some (sqlCount (s.map fun _ => some 47))
-
+/-- `where fun > 50 select fun, count(fun)` with `fun = 47` is `(47, 0)`, a
+row the WHERE's condition does not hold of, however `fun` is sourced. -/
 theorem where_admits_unsatisfying_value :
-    keyless [countFun] [.stored (some 47)] funAbove funRows = [[some 0, some 47]] := by
+    keyless [stored 47, countOf (.stored (some 47))] (.const (decide ((47 : Int) > 50))) (src x12)
+      = [[some 47, some 0]] := by
   decide
 
-/-- The same whether `fun` is a literal, stored, or a total over its own
-table. -/
-theorem fun_storage_independent :
-    keyless [countFun] [.literal (some 47)] funAbove funRows
-      = keyless [countFun] [.stored (some 47)] funAbove funRows
-    ∧ keyless [countFun] [.total (fun t => t.head?.join) [some 47]] funAbove funRows
-      = keyless [countFun] [.stored (some 47)] funAbove funRows :=
-  ⟨storage_independence _ _ _ _ _ rfl, storage_independence _ _ _ _ _ rfl⟩
+example : keyless [lit 47, countOf (.literal (some 47))] (.const (decide ((47 : Int) > 50)))
+    (src x12) = [[some 47, some 0]] := by decide
 
 /-- `having fun > 50` drops that row. -/
-example : having (fun r => decide (r.getLast? = some (some 47)) && decide ((47 : Int) > 50))
-    (keyless [countFun] [.stored (some 47)] funAbove funRows) = [] := by decide
+example : having (fun r => decide (r.head? = some (some 47)) && decide ((47 : Int) > 50))
+    (keyless [stored 47, countOf (.stored (some 47))] (.const false) (src x12)) = [] := by decide
 
-/-! ## Empty grouping versus a NULL group
+/-- Keys beside scalars and totals: `select x, one`, `select x, through`,
+`select x, count(x) by *`, over no records, and filtered. -/
+def treeKey : Row Unit Tree → Option Nat := fun r => r.2.map (·.1)
 
-SQL renders both a padded key and a NULL key as NULL (`Option.join`). Under
-(b) an empty population and a population of one tree with a NULL `x` return
-the same rows; under (a) they differ. -/
-
-def rendered (out : List (Option (Option Int) × List (Option Int))) :
-    List (Option Int × List (Option Int)) :=
-  out.map fun (k, v) => (k.join, v)
-
-theorem keyedB_conflates_empty_with_null_group :
-    rendered (keyedB id [cnt] [] (fun _ => true) [])
-      = rendered (keyedB id [cnt] [] (fun _ => true) [none]) := by
+example : padded treeKey [lit 1] yes (src noRecords) = [(none, [some 1])] := by decide
+example : padded treeKey [stored 99] yes (src noRecords) = [(none, [some 99])] := by decide
+example : padded treeKey [countX] yes (src noRecords) = [(none, [some 0])] := by decide
+example : padded treeKey [stored 99] (xGt 100) (src noRecords) = [] := by decide
+example : padded treeKey [countX] (xGt 100) (src x12) = [(none, [some 0])] := by decide
+example : padded treeKey [] yes (src noRecords) = [] := by decide
+example : padded treeKey [lit 1] yes (src x12) = [(some 1, [some 1]), (some 2, [some 1])] := by
   decide
 
-theorem keyed_tells_empty_from_null_group :
-    keyed id [cnt] [] (fun _ => true) ([] : List (Option Int))
-      ≠ keyed id [cnt] [] (fun _ => true) [none] := by
+/-- An empty population is no group; one record with a NULL `x` is a group. -/
+def xKey : Row Unit Tree → Option (Option Int) := fun r => r.2.map (·.2)
+
+theorem grouped_tells_empty_from_null_group :
+    grouped xKey [⟨cnt, .fine (·.2)⟩] [] yes (src noRecords) = []
+    ∧ grouped xKey [⟨cnt, .fine (·.2)⟩] [] yes (src nullX) = [(none, [some 0])] := by
+  decide
+
+/-! ## Two grains: cities `1, 2, 3` with `pop` 10, 1, 20; trees
+`(id, x, height, city)`, none in city 3 -/
+
+abbrev Plant := Nat × Int × Option Int × Nat
+
+def pop : Nat → Int
+  | 1 => 10
+  | 2 => 1
+  | 3 => 20
+  | _ => 0
+
+def cities : List Nat := [1, 2, 3]
+def plants : List Plant := [(1, 200, some 7, 1), (2, 5, some 8, 1), (3, 300, none, 2)]
+def town : List (Row Nat Plant) := stream (fun t => t.2.2.2) cities plants
+
+def popGt (n : Int) : Pred Nat Plant := .coarse fun c => some (decide (pop c > n))
+def treeXGt (n : Int) : Pred Nat Plant := .fine fun t => some (decide (t.2.1 > n))
+
+def countTree : Agg Nat Plant := ⟨cnt, .fine fun t => some t.1⟩
+def countCity : Agg Nat Plant := ⟨cnt, .coarse fun c => some c⟩
+def sumHeight : Agg Nat Plant := ⟨sqlSum, .fine (·.2.2.1)⟩
+def coalescedHeight : Agg Nat Plant := ⟨fun s => some (coalesce0 (sqlSum s)), .fine (·.2.2.1)⟩
+def cityKey : Row Nat Plant → Option Nat := (·.1)
+
+/-- A WHERE on trees restricts cities, one on cities restricts trees, and the
+parts of an `and` or an `or` hold of one tree and its own city. -/
+example : keyless [.total countCity .compute] (treeXGt 100) town = [[some 2]] := by decide
+example : keyless [.total countTree .compute] (popGt 5) town = [[some 2]] := by decide
+example : keyless [.total countTree .compute] (.and (treeXGt 100) (popGt 5)) town
+    = [[some 1]] := by decide
+example : keyless [.total countTree .compute] (.or (treeXGt 100) (popGt 5)) town
+    = [[some 3]] := by decide
+example : keyless [.scalar (.literal (some 1)), .total countTree .compute]
+    (.and (treeXGt 1000) (popGt 5)) town = [[some 1, some 0]] := by decide
+
+/-- City 3, with no trees, is a group when the WHERE keeps its row. -/
+example : grouped cityKey [countTree] [] (popGt 5) town = [(1, [some 2]), (3, [some 0])] := by
+  decide
+example : grouped cityKey [sumHeight] [] (popGt 5) town = [(1, [some 15]), (3, [none])] := by
+  decide
+example : grouped cityKey [coalescedHeight] [] (popGt 5) town
+    = [(1, [some 15]), (3, [some 0])] := by decide
+example : grouped cityKey [countTree] [] (treeXGt 100) town
+    = [(1, [some 1]), (2, [some 1])] := by decide
+example : grouped cityKey [countTree] [] (.or (treeXGt 100) (popGt 5)) town
+    = [(1, [some 2]), (2, [some 1]), (3, [some 0])] := by decide
+example : grouped cityKey [countTree] [] (popGt 100) town = [] := by decide
+example : padded cityKey [.total countTree .compute] (popGt 100) town = [(none, [some 0])] := by
+  decide
+
+/-- `not` cannot turn a missing tree into a match. -/
+example : grouped cityKey [countTree] [] (.not (treeXGt 100)) town = [(1, [some 1])] := by decide
+
+/-- A stored copy of `count(tree) by *` is read with no WHERE and recomputed
+under one; a stored scalar holding the same 3 is not. -/
+def storedTotal : Item Nat Plant := .total countTree (.cache (some 3))
+
+theorem total_reads_population :
+    keyless [storedTotal] (.const true) town = [[some 3]]
+    ∧ keyless [storedTotal] (popGt 5) town = [[some 2]]
+    ∧ keyless [storedTotal] (popGt 100) town = [[some 0]]
+    ∧ keyless [.scalar (.stored (some 3)), .total countTree .compute] (popGt 5) town
+      = [[some 3, some 2]] := by
   decide
 
 end Population
