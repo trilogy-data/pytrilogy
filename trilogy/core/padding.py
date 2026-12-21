@@ -69,20 +69,37 @@ def _reads_filtered_rowset(concepts: list[BuildConcept], seen: set[str]) -> bool
     return False
 
 
-def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> bool:
-    """Whether a selected value may pad a row beside empty rows: only where no
-    filter restricts the select or a rowset it reads (whose body is planned
-    in the same pass), and where it selects one: a row's value over a total
-    (`case when ... then max(x) by * end`) is the row's, not the total."""
-    if _filtered(statement):
+def _total(concept: BuildConcept, seen: set[str]) -> bool:
+    """A `by *` aggregate, or a value over one."""
+    lineage = concept.lineage
+    if concept.address in seen or lineage is None:
         return False
-    concepts = list(statement.local_concepts.values())
-    if isinstance(statement, BuildSelectLineage):
-        if not any(
-            c.granularity == Granularity.SINGLE_ROW for c in statement.output_components
-        ):
-            return False
-        concepts += statement.selection
+    seen.add(concept.address)
+    if isinstance(lineage, BuildAggregateWrapper):
+        return any(b.address == ALL_ROWS_ADDRESS for b in lineage.by)
+    return any(_total(a, seen) for a in lineage.concept_arguments)
+
+
+def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> bool:
+    """Whether a selected value may pad a row beside empty rows: where it
+    selects one (a row's value over a total, `case when ... then max(x) by *
+    end`, is the row's) and no rowset it reads (whose body is planned in the
+    same pass) is filtered. Under a WHERE, only beside a total: its row
+    survives whatever the WHERE keeps, a scalar's only where it kept a row
+    (`padded_survives_beside_total`). A HAVING pads nothing."""
+    if not isinstance(statement, BuildSelectLineage):
+        return not _filtered(statement)
+    if statement.having_clause is not None:
+        return False
+    if not any(
+        c.granularity == Granularity.SINGLE_ROW for c in statement.output_components
+    ):
+        return False
+    if statement.where_clause is not None and not any(
+        _total(c, set()) for c in statement.output_components
+    ):
+        return False
+    concepts = list(statement.local_concepts.values()) + statement.selection
     return not _reads_filtered_rowset(concepts, set())
 
 
@@ -144,8 +161,10 @@ def pads_total(statement: BuildSelectLineage) -> bool:
 
 
 def _keyed(selection: list[Concept] | list[BuildConcept]) -> bool:
+    """A key is a row-grained column or a rowset's row; a stored `<*>` root is
+    a value, not a key."""
     return any(
-        c.derivation in KEYS or c.granularity != Granularity.SINGLE_ROW
+        c.derivation == Derivation.ROWSET or c.granularity != Granularity.SINGLE_ROW
         for c in selection
     )
 

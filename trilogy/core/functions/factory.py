@@ -119,17 +119,6 @@ class FunctionFactory:
         read = _read_function_target(operator, full_args)
         if read is not None:
             return self._read_text(full_args[0], read, meta)
-        if (
-            operator == FunctionType.COUNT
-            and full_args
-            and self.environment is not None
-            and _is_constant_count_argument(full_args[0], self.environment)
-        ):
-            raise InvalidSyntaxException(
-                "count(<constant>) does not identify rows. Count the row grain "
-                "instead, for example `count(grain(key1, key2))`; for a "
-                "conditional count use `count(grain(key1, key2) ? condition)`."
-            )
         final_output_type = self._derive_output_type(operator, full_args)
         if final_output_type is None:
             return Function(
@@ -412,29 +401,6 @@ def argument_to_purpose(arg) -> Purpose:
 
         case _:
             raise ValueError(f"Cannot parse arg purpose for {arg} of type {type(arg)}")
-
-
-def _is_constant_count_argument(arg: Any, environment: Environment) -> bool:
-    """Return whether COUNT's argument names no row identity."""
-    if isinstance(arg, FilterItem):
-        return _is_constant_count_argument(arg.content, environment)
-    if isinstance(arg, Parenthetical):
-        return _is_constant_count_argument(arg.content, environment)
-    # a CASE branch counts its value; the condition picks rows, it is no row
-    if isinstance(arg, (CaseWhen, CaseElse)):
-        return _is_constant_count_argument(arg.expr, environment)
-    if isinstance(arg, Function):
-        if arg.operator == FunctionType.UNNEST:
-            return False
-        return bool(arg.arguments) and all(
-            _is_constant_count_argument(child, environment) for child in arg.arguments
-        )
-    if isinstance(arg, ConceptRef):
-        concept = environment.concepts.get(arg.address)
-        return concept is not None and concept.purpose == Purpose.CONSTANT
-    if isinstance(arg, Concept):
-        return arg.purpose == Purpose.CONSTANT
-    return argument_to_purpose(arg) == Purpose.CONSTANT
 
 
 def function_args_to_output_purpose(args, environment: Environment) -> Purpose:

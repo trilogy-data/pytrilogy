@@ -82,8 +82,6 @@ def kor : K → K → K
   | some false, some false => some false
   | _, _ => none
 
-def knot : K → K := Option.map not
-
 /-- `b` is at least as known as `a`, and agrees where `a` is known. -/
 def KLe (a b : K) : Prop := a = none ∨ a = b
 
@@ -99,9 +97,6 @@ theorem kor_mono {a a' b b' : K} (ha : KLe a a') (hb : KLe b b') :
   rcases a with _ | ⟨_ | _⟩ <;> rcases b with _ | ⟨_ | _⟩ <;> rcases a' with _ | ⟨_ | _⟩ <;>
     rcases b' with _ | ⟨_ | _⟩ <;> simp_all [kor]
 
-theorem knot_mono {a a' : K} (ha : KLe a a') : KLe (knot a) (knot a') := by
-  rcases ha with rfl | rfl <;> simp [KLe, knot]
-
 theorem kand_true {a b : K} : kand a b = some true ↔ a = some true ∧ b = some true := by
   rcases a with _ | ⟨_ | _⟩ <;> rcases b with _ | ⟨_ | _⟩ <;> simp [kand]
 
@@ -112,14 +107,16 @@ variable {C T : Type}
 /-- A row: a coarse record and a fine one, either missing. -/
 abbrev Row (C T : Type) := Option C × Option T
 
-/-- A WHERE over the stream. `coarse` and `fine` read one part of the row. -/
+/-- A WHERE over the stream. `coarse` and `fine` read one part of the row.
+Trilogy's `not p` is `coalesce(p, false) = false`, two-valued over a row's
+values and pushed to the atoms by De Morgan, so it is an atom here; over a
+missing part it is unknown like any other. -/
 inductive Pred (C T : Type) where
   | const (b : Bool)
   | coarse (f : C → K)
   | fine (f : T → K)
   | and (p q : Pred C T)
   | or (p q : Pred C T)
-  | not (p : Pred C T)
 
 /-- A condition reading a missing part is unknown. -/
 def Pred.eval : Pred C T → Row C T → K
@@ -128,7 +125,6 @@ def Pred.eval : Pred C T → Row C T → K
   | .fine f, (_, t) => t.bind f
   | .and p q, r => kand (p.eval r) (q.eval r)
   | .or p q, r => kor (p.eval r) (q.eval r)
-  | .not p, r => knot (p.eval r)
 
 /-- A city's rows: one per tree, or one with the tree missing. -/
 def cityRows [DecidableEq C] (parent : T → C) (ts : List T) (c : C) : List (Row C T) :=
@@ -182,7 +178,6 @@ theorem eval_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r') :
     rcases h.2 with h2 | h2 <;> simp_all [Pred.eval, KLe]
   | and p q ihp ihq => exact kand_mono ihp ihq
   | or p q ihp ihq => exact kor_mono ihp ihq
-  | not p ih => exact knot_mono ih
 
 theorem eval_true_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r')
     (hp : p.eval r = some true) : p.eval r' = some true := by
@@ -528,7 +523,9 @@ def five : List Tree := [(1, some 101), (2, some 102), (3, some 103), (4, some 1
 def xGt (n : Int) : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x > n)
 def xLt (n : Int) : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x < n)
 def xIsNull : Pred Unit Tree := .fine fun t => some t.2.isNone
-def xNotNull : Pred Unit Tree := .not xIsNull
+def xNotNull : Pred Unit Tree := .fine fun t => some t.2.isSome
+/-- `not (x > n)`: an unknown comparison negates to true. -/
+def xNotGt (n : Int) : Pred Unit Tree := .fine fun t => some (t.2.map (fun x => decide (x > n)) != some true)
 def xEqX : Pred Unit Tree := .fine fun t => t.2.map fun x => decide (x = x)
 def coalesceX0 : Pred Unit Tree := .fine fun t => some (decide (t.2.getD 0 = 0))
 def yes : Pred Unit Tree := .const true
@@ -565,6 +562,10 @@ example : keyless [lit 1] coalesceX0 (src x47) = [] := by decide
 example : keyless [lit 1] (.or yes xIsNull) (src noRecords) = [[some 1]] := by decide
 example : keyless [lit 1] (.or yes xIsNull) (src nullX) = [[some 1]] := by decide
 example : keyless [lit 1] (.or yes xIsNull) (src x47) = [[some 1]] := by decide
+
+/-- `where not (x > 100)` keeps a record whose `x` is NULL, not a missing one. -/
+example : keyless [lit 1] (xNotGt 100) (src nullX) = [[some 1]] := by decide
+example : keyless [lit 1] (xNotGt 100) (src noRecords) = [] := by decide
 
 /-- `where x > 100`, five qualifying records against none qualifying. -/
 example : keyless [lit 1] (xGt 100) (src five) = [[some 1]] := by decide
@@ -638,6 +639,7 @@ def town : List (Row Nat Plant) := stream (fun t => t.2.2.2) cities plants
 
 def popGt (n : Int) : Pred Nat Plant := .coarse fun c => some (decide (pop c > n))
 def treeXGt (n : Int) : Pred Nat Plant := .fine fun t => some (decide (t.2.1 > n))
+def treeXNotGt (n : Int) : Pred Nat Plant := .fine fun t => some (decide ¬(t.2.1 > n))
 
 def countTree : Agg Nat Plant := ⟨cnt, .fine fun t => some t.1⟩
 def countCity : Agg Nat Plant := ⟨cnt, .coarse fun c => some c⟩
@@ -672,7 +674,7 @@ example : padded cityKey [.total countTree .compute] (popGt 100) town = [(none, 
   decide
 
 /-- `not` cannot turn a missing tree into a match. -/
-example : grouped cityKey [countTree] [] (.not (treeXGt 100)) town = [(1, [some 1])] := by decide
+example : grouped cityKey [countTree] [] (treeXNotGt 100) town = [(1, [some 1])] := by decide
 
 /-- A stored copy of `count(tree) by *` is read with no WHERE and recomputed
 under one; a stored scalar holding the same 3 is not. -/

@@ -46,6 +46,7 @@ from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.padding import padding_scope, pads_allowed, statement_pads
+from trilogy.core.populations import scope_totals
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials
 from trilogy.core.processing.concept_strategies_v4 import (
@@ -598,6 +599,8 @@ def get_query_node(
     logger.info(
         f"{LOGGER_PREFIX} building query node for {statement.output_components} grain {statement.grain}"
     )
+    if isinstance(statement, SelectLineage):
+        statement = scope_totals(statement, environment)
     caches = history.build_caches
     base_factory = _baseline_factory(environment, caches, scoped_joins)
     build_statement: BuildSelectLineage | BuildMultiSelectLineage = base_factory.build(

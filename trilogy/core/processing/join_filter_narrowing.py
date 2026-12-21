@@ -17,6 +17,7 @@ from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.models.execute.sources import UnnestJoin
+from trilogy.core.padding import pads_allowed
 from trilogy.core.processing.grain_utility import GrainSource, _partial_addresses
 from trilogy.core.processing.join_proofs import (
     _joins_a_coalescing_relation,
@@ -254,6 +255,22 @@ def _keyless_total_lookup(join: Join) -> bool:
         and not join.pairs
         and not join.concepts
         and single_row_source(join.right)
+    )
+
+
+def pads_beside_total(join: Join) -> bool:
+    """A FULL join on nothing beside a one-row total, in a select that pads:
+    the WHERE filtered the population, not the total's row, which survives it
+    NULL-keyed (`Population.padded_survives_beside_total`)."""
+    return (
+        pads_allowed()
+        and join.join_type == JoinType.FULL
+        and not join.pairs
+        and not join.concepts
+        and (
+            single_row_source(join.right)
+            or any(single_row_source(s) for s in join_left_sources(join))
+        )
     )
 
 

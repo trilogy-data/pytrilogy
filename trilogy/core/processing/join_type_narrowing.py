@@ -16,6 +16,7 @@ from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.grain_utility import GrainSource
 from trilogy.core.processing.join_filter_narrowing import (
     narrow_subset_full_join,
+    pads_beside_total,
     tighten_join_for_filtered_branch,
 )
 from trilogy.core.processing.join_proofs import (
@@ -47,6 +48,9 @@ def narrow_join_types(
     padded: set[str] = set()
     for index, join in enumerate(joins):
         stream = streams.get(id(join), frozenset())
+        if isinstance(join, Join) and pads_beside_total(join):
+            padded |= padded_by(join, stream)
+            continue
         narrow_subset_full_join(
             join,
             preserved_sources(list(final_datasets), joins[:index]),

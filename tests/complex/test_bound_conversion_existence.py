@@ -137,7 +137,7 @@ select
     import re
 
     assert re.search(
-        r'WHERE\s+"\w+"\."date_converted" = "\w+"\."latest_date" and True\s+'
+        r'WHERE\s+"\w+"\."date_converted" = "\w+"\."latest_date"\s+'
         r"GROUP BY\s+1,\s+2\)",
         results,
     ), results
