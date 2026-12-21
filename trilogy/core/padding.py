@@ -14,11 +14,18 @@ rows are still its one row.
 """
 
 from collections.abc import Iterator
+from dataclasses import replace
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
-from trilogy.core.enums import Derivation, FunctionType, Granularity, JoinType
+from trilogy.core.enums import (
+    BooleanOperator,
+    Derivation,
+    FunctionType,
+    Granularity,
+    JoinType,
+)
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.author.lineage import (
     MultiSelectLineage,
@@ -26,6 +33,7 @@ from trilogy.core.models.author.lineage import (
     SelectLineage,
 )
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildConditional
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
@@ -35,6 +43,8 @@ from trilogy.core.models.build.lineage import (
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
+from trilogy.core.models.execute.sources import UnnestJoin
+from trilogy.utility import assume_unique
 
 # a one-row column read off a rowset or a source is a key of the select
 KEYS = (Derivation.ROOT, Derivation.ROWSET)
@@ -287,6 +297,159 @@ def _totals_over_kept(
     return not _keyed(statement.selection), False
 
 
+def _gate_host(cte: CTE, parent: str, seen: set[str]) -> CTE | None:
+    """The CTE at or under `cte` joining the one-row CTE `parent` on
+    nothing, where a WHERE over `parent`'s values filters what `cte` reads."""
+    if cte.name in seen:
+        return None
+    seen.add(cte.name)
+    if any(
+        isinstance(j, Join)
+        and j.right.name == parent
+        and not j.pairs
+        and not j.concepts
+        for j in cte.joins
+    ):
+        return cte
+    for p in cte.parent_ctes:
+        if isinstance(p, CTE) and (host := _gate_host(p, parent, seen)) is not None:
+            return host
+    return None
+
+
+def _one_row_origin(cte: CTE | UnionCTE, address: str, total: str) -> str | None:
+    """The one-row CTE, other than `total`, a column of `cte` is read off."""
+    sources = cte.source_map.get(address, []) if isinstance(cte, CTE) else []
+    for parent in cte.parent_ctes:
+        if parent.name not in sources or not isinstance(parent, CTE):
+            continue
+        if (
+            parent.name != total
+            and not parent.grain.components
+            and totals_by_all(parent)
+        ):
+            return parent.name
+        if (origin := _one_row_origin(parent, address, total)) is not None:
+            return origin
+    return None
+
+
+def _one_row(condition: BoolExpr | None) -> bool:
+    reads = condition.concept_arguments if condition is not None else []
+    return bool(reads) and all(c.granularity == Granularity.SINGLE_ROW for c in reads)
+
+
+def _total_join(join: Join | UnnestJoin, gated: bool) -> CTE | None:
+    """A join on nothing to a total: FULL beside a WHERE, or FULL/RIGHT to a
+    total whose own WHERE is the gate."""
+    if (
+        not isinstance(join, Join)
+        or join.pairs
+        or join.concepts
+        or join.guard
+        or join.condition is not None
+        or not isinstance(join.right, CTE)
+        or not totals_by_all(join.right)
+    ):
+        return None
+    allowed = (JoinType.FULL, JoinType.RIGHT_OUTER) if gated else (JoinType.FULL,)
+    return join.right if join.join_type in allowed else None
+
+
+def _drop_one_row_keys(total: CTE, final: CTE) -> None:
+    """A FULL-joined total grouped by a hidden one-row value (a gate the rows
+    were filtered on below) is one row over none: the keyed side keeps its
+    rows apart from it."""
+    drop = {
+        c.address
+        for c in total.group_concepts
+        if c.address in total.hidden_concepts
+        and c.granularity == Granularity.SINGLE_ROW
+        and c.address not in {v.address for v in _visible(final)}
+    }
+    if drop:
+        total.output_columns = assume_unique(
+            [c for c in total.output_columns if c.address not in drop]
+        )
+        total.hidden_concepts -= drop
+
+
+def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
+    """A WHERE of one-row values, read off a padded total's one-row parent,
+    holds of every row or of none, so the total reads the rows it keeps and
+    the total's row survives it (`Population.padded_survives_beside_total`):
+    `A FULL JOIN t on 1=1 WHERE w` becomes `A [LEFT JOIN p on 1=1] RIGHT JOIN
+    t on w`, t's input filtered by w and no longer grouped by p's value. A
+    total already filtered by w (`A RIGHT JOIN t on 1=1`, t grouped by p's
+    value so that it is empty when w fails) is the same plan."""
+    if final.semi_join_filters:
+        return
+    gated = final.condition is None
+    for join in final.joins:
+        total = _total_join(join, gated)
+        if not isinstance(join, Join) or total is None:
+            continue
+        where = total.condition if gated else final.condition
+        if where is None and join.join_type == JoinType.FULL:
+            _drop_one_row_keys(total, final)
+            continue
+        if (
+            where is None
+            or not _one_row(where)
+            or (not gated and total.condition is not None)
+        ):
+            continue
+        reader = total if gated else final
+        names = {
+            _one_row_origin(reader, c.address, total.name)
+            for c in where.concept_arguments
+        }
+        if len(names) != 1 or None in names:
+            continue
+        parent = next(c for c in ctes if c.name in names)
+        host = _gate_host(total, parent.name, set())
+        if not isinstance(parent, CTE) or host is None:
+            continue
+        addresses = {c.address for c in where.concept_arguments}
+        if host is not total or not gated:
+            host.condition = (
+                where
+                if host.condition is None
+                else BuildConditional(
+                    left=host.condition, right=where, operator=BooleanOperator.AND
+                )
+            )
+        read_elsewhere = {
+            a
+            for c in ctes
+            if c is not final and isinstance(c, CTE)
+            for a in addresses
+            if total.name in c.source_map.get(a, [])
+        }
+        drop = addresses - read_elsewhere
+        total.output_columns = assume_unique(
+            [c for c in total.output_columns if c.address not in drop]
+        )
+        total.hidden_concepts -= drop
+        known = {p.name for p in final.parent_ctes}
+        rest = [j for j in final.joins if j is not join]
+        for address in addresses:
+            host.source_map[address] = [parent.name]
+            sources = final.source_map.get(address, [])
+            if not sources or total.name in sources or not set(sources) & known:
+                final.source_map[address] = [parent.name]
+        if parent.name not in known and any(
+            final.source_map.get(a) == [parent.name] for a in addresses
+        ):
+            final.parent_ctes = assume_unique([*final.parent_ctes, parent])
+            rest.append(Join(right=parent, join_type=JoinType.LEFT_OUTER))
+        final.joins = rest + [
+            replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
+        ]
+        final.condition = None
+        return
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
@@ -297,6 +460,8 @@ def mark_padding(
         return
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
+    if statement_pads(statement):
+        gate_beside_total(final, ctes)
     bodies: dict[str, tuple[bool, bool]] | None = None
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):

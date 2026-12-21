@@ -205,3 +205,32 @@ def test_multi_grain(query, expected):
 )
 def test_totals_gated_through_expressions(query, expected):
     assert _run(X12, query) == expected
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("where max(x) by * > 1000 select tree, count(tree) by * as n;", [(None, 0)]),
+        (
+            "where max(x) by * > 100 select tree, count(tree) by * as n;",
+            [(1, 3), (2, 3), (3, 3)],
+        ),
+        ("where avg(x) by * is null select tree, max(x) by * as m;", [(None, None)]),
+        (
+            "where count(tree) by * > 5 select tree, count(tree) by * * 2 as n;",
+            [(None, 0)],
+        ),
+        (
+            "where max(x) by * > 1000 select tree, count(tree) by * as n,"
+            " max(x) by * as m;",
+            [(None, 0, None)],
+        ),
+        (
+            "where max(x) by city > 1000 select tree, count(tree) by * as n;",
+            [(None, 0)],
+        ),
+        ("where max(x) by city > 250 select tree, count(tree) by * as n;", [(3, 1)]),
+    ],
+)
+def test_keyed_total_under_aggregate_where(query, expected):
+    assert _run(TOWNS, query) == sorted(expected, key=str)

@@ -48,6 +48,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     grouped,
     lit,
     padded,
+    padded_value,
     same_rows,
 )
 
@@ -258,7 +259,11 @@ def oracle(keys, targets, where, hv, order, limit):
             (
                 (None if pad else ranks[i][key])
                 if i in ranks
-                else target_eval(t, group, kept, first(group))
+                else (
+                    padded_value(target_text(t, keys), target_eval(t, group, kept, {}))
+                    if pad
+                    else target_eval(t, group, kept, first(group))
+                )
             )
             for i, t in enumerate(targets)
         ]

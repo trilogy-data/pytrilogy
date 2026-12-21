@@ -246,6 +246,16 @@ def is_total(text: str) -> bool:
     return rest != text and not NOT_TOTAL.search(rest)
 
 
+BARE_COUNT = re.compile(r"count(?:_distinct)?\([^()]*\)")
+
+
+def padded_value(text: str, value):
+    """A padded row is no group: a value beside its totals is NULL, a bare
+    count of the absent group 0."""
+    text = re.sub(r" as \w+$", "", text)
+    return value if is_total(text) or BARE_COUNT.fullmatch(text) else None
+
+
 def padded(keys, texts: list[str], having) -> dict[tuple, list[dict]]:
     """No row kept beside a total (a value over a `by *` aggregate): one row
     of NULL keys, the total over nothing (`padded_survives_beside_total`); a
