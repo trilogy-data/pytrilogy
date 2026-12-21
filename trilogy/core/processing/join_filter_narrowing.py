@@ -236,9 +236,10 @@ def tighten_join_for_filtered_branch(
         filtered_regions=left.filtered_regions | held.filtered_regions,
     )
     right = join.right
+    # the left's padded total row has no partner, and survives the WHERE
     right_filtered = _is_filter_population(
         right.identifier, by_id, filtered_ids, join_addresses, left
-    )
+    ) and not any(pads_within(s) for s in join_left_sources(join))
     right_facts = _partner_facts([right], filtered_ids)
     left_filtered = any(
         _is_filter_population(
@@ -272,6 +273,16 @@ def pads_beside_total(join: Join) -> bool:
             or any(single_row_source(s) for s in join_left_sources(join))
         )
     )
+
+
+def pads_within(source: GrainSource) -> bool:
+    """`source` holds a row padded beside a total below it, whose keys are
+    NULL: no partner on the other side has them."""
+    if not isinstance(source, QueryDatasource) or not pads_allowed():
+        return False
+    return any(
+        isinstance(j, Join) and pads_beside_total(j) for j in source.joins
+    ) or any(pads_within(d) for d in source.datasources)
 
 
 def _binds_subset(source: GrainSource, address: str) -> bool:
@@ -316,6 +327,7 @@ def narrow_subset_full_join(
     elif all(
         _binds_subset(pair.node, pair.left.address)
         and pair.node.identifier not in padded
+        and not pads_within(pair.node)
         and complete_key_domain(join.right, pair.right.address)
         for pair in join.pairs
     ):

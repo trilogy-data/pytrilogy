@@ -10,6 +10,7 @@ from trilogy.core.enums import (
     Derivation,
     FunctionClass,
     FunctionType,
+    Granularity,
     JoinType,
     Purpose,
 )
@@ -220,7 +221,7 @@ class CTEGrouping(CTEReads):
             and self._has_local_aggregate(c, rollup_addresses)
             for value in self._read_values(c, rollup_addresses)
         ]
-        for c in unique(candidates, "address"):
+        for c in unique(candidates + self._having_values(), "address"):
             if self._check_is_not_in_group(c, rollup_addresses) or (
                 c.address in self.hidden_concepts
                 and c.derivation == Derivation.MULTISELECT
@@ -232,6 +233,21 @@ class CTEGrouping(CTEReads):
             bindings.add(binding)
             keys.append(c)
         return keys
+
+    def _having_values(self) -> list[BuildConcept]:
+        """A parent's one-row value the HAVING reads (`sum(n) != t.m`): a key
+        of every group, which grouping by leaves the aggregates as they are."""
+        having = self.condition_placement.having
+        if having is None:
+            return []
+        outputs = {c.address for c in self.output_columns}
+        return [
+            c
+            for c in having.row_arguments
+            if c.granularity == Granularity.SINGLE_ROW
+            and c.address not in outputs
+            and self.source_map.get(c.address)
+        ]
 
     def rowset_aggregates(self) -> set[str]:
         """Rowset outputs rendering an aggregate this grouped CTE computes."""
