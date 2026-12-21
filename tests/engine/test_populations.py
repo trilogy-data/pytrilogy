@@ -221,8 +221,10 @@ def test_totals_gated_through_expressions(query, expected):
             [(None, 0)],
         ),
         (
-            "where max(x) by * > 1000 select tree, count(tree) by * as n,"
-            " max(x) by * as m;",
+            (
+                "where max(x) by * > 1000 select tree, count(tree) by * as n,"
+                " max(x) by * as m;"
+            ),
             [(None, 0, None)],
         ),
         (

@@ -14,9 +14,9 @@ rows are still its one row.
 """
 
 from collections.abc import Iterator
-from dataclasses import replace
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
 from trilogy.core.enums import (
