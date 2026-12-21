@@ -357,25 +357,49 @@ def _total_join(join: Join | UnnestJoin, gated: bool) -> CTE | None:
     return join.right if join.join_type in allowed else None
 
 
-def _drop_one_row_keys(total: CTE, final: CTE) -> None:
-    """A FULL-joined total grouped by a hidden one-row value (a gate the rows
-    were filtered on below) is one row over none: the keyed side keeps its
-    rows apart from it."""
+def _drop_one_row_keys(
+    total: CTE, final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]
+) -> None:
+    """A FULL-joined total grouped by a one-row value nothing reads off it (a
+    gate the rows were filtered on below) is one row over none: the keyed
+    side keeps its rows apart from it."""
+    readers = [
+        c for c in ctes if isinstance(c, CTE) and c is not total and c is not final
+    ]
     drop = {
         c.address
         for c in total.group_concepts
-        if c.address in total.hidden_concepts
-        and c.granularity == Granularity.SINGLE_ROW
-        and c.address not in {v.address for v in _visible(final)}
+        if c.granularity == Granularity.SINGLE_ROW
+        and c.address not in shown
+        and not any(
+            total.name in r.source_map.get(c.address, []) and _reads(r, c.address)
+            for r in readers
+        )
     }
     if drop:
         total.output_columns = assume_unique(
             [c for c in total.output_columns if c.address not in drop]
         )
         total.hidden_concepts -= drop
+        for address in drop:
+            sources = final.source_map.get(address, [])
+            if len(sources) > 1 and total.name in sources:
+                final.source_map[address] = [n for n in sources if n != total.name]
 
 
-def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
+def _reads(cte: CTE, address: str) -> bool:
+    """A column `cte` projects or filters on, not one its source map only
+    carries."""
+    read = [*cte.output_columns]
+    if cte.condition is not None:
+        read += cte.condition.concept_arguments
+    for j in cte.joins:
+        if isinstance(j, Join):
+            read += [c for p in j.pairs for c in (p.left, p.right)] + (j.concepts or [])
+    return any(c.address == address for c in read)
+
+
+def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
     """A WHERE of one-row values, read off a padded total's one-row parent,
     holds of every row or of none, so the total reads the rows it keeps and
     the total's row survives it (`Population.padded_survives_beside_total`):
@@ -392,7 +416,7 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
             continue
         where = total.condition if gated else final.condition
         if where is None and join.join_type == JoinType.FULL:
-            _drop_one_row_keys(total, final)
+            _drop_one_row_keys(total, final, ctes, shown)
             continue
         if (
             where is None
@@ -425,7 +449,7 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
             for c in ctes
             if c is not final and isinstance(c, CTE)
             for a in addresses
-            if total.name in c.source_map.get(a, [])
+            if total.name in c.source_map.get(a, []) and _reads(c, a)
         }
         drop = addresses - read_elsewhere
         total.output_columns = assume_unique(
@@ -462,7 +486,7 @@ def mark_padding(
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
     if statement_pads(statement):
-        gate_beside_total(final, ctes)
+        gate_beside_total(final, ctes, {c.address for c in statement.output_components})
     bodies: dict[str, tuple[bool, bool]] | None = None
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
