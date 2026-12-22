@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from trilogy.staging import StagingConfig
 
 
-from trilogy.constants import logger
+from trilogy.constants import BUILT_THROUGH_METADATA, logger
 from trilogy.core.casts import INSTANT_READ_TARGETS, ZONED
 from trilogy.core.enums import (
     AddressType,
@@ -1020,6 +1020,16 @@ class DuckDBDialect(BaseDialect):
                 sql_content = f.read().strip()
             return f"({sql_content})"
         return super().render_source(address, request)
+
+    def empty_build_watermark_sql(self, address: Address) -> str | None:
+        if address.type != AddressType.PARQUET or address.additional_locations:
+            return None
+        location = f"'{self._maybe_bust_gcs_url(address.location)}'"
+        return (
+            f"SELECT decode(value) FROM parquet_kv_metadata({location})"
+            f" WHERE decode(key) = '{BUILT_THROUGH_METADATA}' AND"
+            f" (SELECT sum(num_rows) FROM parquet_file_metadata({location})) = 0"
+        )
 
     def get_file_columns(
         self, executor, address: Address

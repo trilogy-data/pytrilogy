@@ -5,6 +5,9 @@ from enum import Enum
 from logging import getLogger
 from typing import Any
 
+# Parquet footer key: what the build that wrote the file was current to.
+BUILT_THROUGH_METADATA = "trilogy_built_through"
+
 logger = getLogger("trilogy")
 
 DEFAULT_NAMESPACE = "local"

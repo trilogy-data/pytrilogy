@@ -106,6 +106,11 @@ class DialectCatalog(DialectSettings):
         information_schema row for a file, so it declines rather than guess."""
         return None
 
+    def empty_build_watermark_sql(self, address: Address) -> str | None:
+        """SQL for the watermark stamped on a file that holds no rows (see
+        ``Executor.stamping_builds``), or None where none is written."""
+        return None
+
     def list_tables(self, executor, schema: str | None = None) -> list[tuple[str, str]]:
         """Return (table_name, table_type) for tables and views via
         information_schema. System schemas are excluded unless ``schema`` is

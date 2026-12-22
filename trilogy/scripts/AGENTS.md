@@ -26,6 +26,16 @@ per address.
   do nothing.
 - A directory run and stdin pass no `script_path`, so their scope is empty.
 
+### Judging many targets (`state_targets.py`)
+
+`trilogy state --targets t.json --verdicts v.jsonl` says, per `{key, entrypoint,
+params}`, whether refreshing it would build anything. `plan_script_refresh` is
+the one decision, shared with `refresh`: `fresh` must mean "refresh exits 2",
+because an orchestrator skips the run on it. Any failure is `unknown`, and a
+missing line means the same: run it. Executors are reused between targets with a
+new environment, and discarded after an error. Scripts declaring contract 2 stay
+loaded in `dialect/script_pool.py`; others go through `uv_run` as usual.
+
 ### Phase structure in directory refresh
 
 1. **Phase 1 — parse only, no DB**: all scripts parsed to collect `address_map`, `ds_to_scripts`, `ds_is_root`, `ds_is_refreshable_root`, `all_needed_concepts`, `root_addr_to_concepts`

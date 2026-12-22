@@ -1,5 +1,6 @@
+import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -561,9 +562,70 @@ def get_incremental_key_watermarks(
 def get_freshness_watermarks(
     datasource: Datasource, executor: Executor
 ) -> DatasourceWatermark:
-    return _get_max_watermarks(
+    observed = _get_max_watermarks(
         datasource.freshness_by, datasource, executor, UpdateKeyType.UPDATE_TIME
     )
+    if observed.unreadable or all(k.value is not None for k in observed.keys.values()):
+        return observed
+    built_through = _empty_build_watermarks(datasource, executor)
+    for address, key in observed.keys.items():
+        column = freshness_column(datasource, address)
+        if key.value is None and column in built_through:
+            key.value = built_through[column]
+    return observed
+
+
+def freshness_column(datasource: Datasource, address: str) -> str | None:
+    return next(
+        (
+            col.alias
+            for col in datasource.columns
+            if col.concept.address == address and isinstance(col.alias, str)
+        ),
+        None,
+    )
+
+
+def encode_built_through(
+    datasource: Datasource, expected: Mapping[str, UpdateKey]
+) -> str | None:
+    """What a build of ``datasource`` is current to, for its file to carry."""
+    from trilogy.io.contract import typed_value
+    from trilogy.io.errors import ContractError
+
+    columns = {
+        freshness_column(datasource, ref.address): expected[ref.address].value
+        for ref in datasource.freshness_by
+        if ref.address in expected
+    }
+    try:
+        encoded = {
+            column: typed_value(value)
+            for column, value in columns.items()
+            if column is not None and value is not None
+        }
+    except ContractError as e:
+        logger.debug("[STATE_STORE] %s is not stamped: %s", datasource.identifier, e)
+        return None
+    return json.dumps(encoded) if encoded else None
+
+
+def _empty_build_watermarks(datasource: Datasource, executor: Executor) -> dict:
+    """What the build of a file holding no rows was current to. MAX over no rows
+    is null, which would read as behind, and rebuild the same nothing, forever."""
+    from trilogy.io.contract import read_typed_value
+
+    address = datasource.address
+    if not isinstance(address, Address):
+        return {}
+    query = executor.generator.empty_build_watermark_sql(address)
+    stamped = _execute_raw_sql_scalar(query, executor).value if query else None
+    if stamped is None:
+        return {}
+    return {
+        column: read_typed_value(value)
+        for column, value in json.loads(str(stamped)).items()
+    }
 
 
 def _probe_root_max_values(
