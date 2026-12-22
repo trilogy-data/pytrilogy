@@ -517,7 +517,12 @@ def _base_on_sides(
     row unless a HAVING rejects it, with the gate beside them: where the gate
     keeps nothing its values are over no rows (a count 0), not no row."""
     names = {g.name for g in gates}
-    if condition is not None or final.base_name not in names:
+    if (
+        condition is not None
+        or final.base_name not in names
+        # a side collapsed over its one-row input is no row over none
+        or not all(s.group_to_grain for s in sides)
+    ):
         return
     base = sides[0]
     final.parent_ctes = assume_unique([*sides, *gates])
