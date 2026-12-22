@@ -176,7 +176,10 @@ class _Gate:
         lookup: Lookup,
         scalar: list[Any],
         rest: list[Any],
+        keyed: bool = False,
+        row: Concept | None = None,
     ):
+        self.keyed = keyed
         self.factory = FunctionFactory(environment)
         self.lookup = lookup
         self.scalar = scalar
@@ -185,8 +188,19 @@ class _Gate:
                 left=AggregateWrapper(
                     function=self.factory.create_function(
                         [
-                            FilterItem(
-                                content=1, where=WhereClause(conditional=_and(rest))
+                            (
+                                # the rows the WHERE keeps, a NULL value's too
+                                Parenthetical(
+                                    content=Comparison(
+                                        left=row.reference,
+                                        right=MagicConstants.NULL,
+                                        operator=ComparisonOperator.IS,
+                                    )
+                                )
+                                if row is not None
+                                else FilterItem(
+                                    content=1, where=WhereClause(conditional=_and(rest))
+                                )
                             )
                         ],
                         FunctionType.COUNT,
@@ -201,10 +215,13 @@ class _Gate:
         )
 
     def total(self, aggregate: AggregateWrapper) -> Any:
-        if not _global(aggregate):
+        # beside keys a bare aggregate groups by them, and a total of rows
+        # reads the kept ones under the WHERE
+        scalar = _reads_scalars(aggregate.function, self.lookup)
+        if not _global(aggregate) or (self.keyed and not aggregate.by):
             return aggregate
         conditions = list(self.scalar)
-        if self.exists is not None and _reads_scalars(aggregate.function, self.lookup):
+        if self.exists is not None and scalar:
             conditions.append(self.exists)
         if not conditions:
             return aggregate
@@ -255,6 +272,26 @@ def _keyless_with_totals(statement: SelectLineage, lookup: Lookup) -> bool:
     )
 
 
+def _reads_stored(parts: list[Any], lookup: Lookup) -> bool:
+    concepts = [lookup(a.address) for p in parts for a in p.concept_arguments]
+    return any(c is not None and c.derivation == Derivation.ROOT for c in concepts)
+
+
+def _row_output(statement: SelectLineage, lookup: Lookup) -> Concept | None:
+    """A selected column of the select's rows."""
+    outputs = (lookup(ref.address) for ref in statement.selection)
+    return next(
+        (
+            c
+            for c in outputs
+            if c is not None
+            and c.granularity != Granularity.SINGLE_ROW
+            and c.derivation == Derivation.ROOT
+        ),
+        None,
+    )
+
+
 def _gated_locals(
     statement: SelectLineage, environment: Environment, gate: _Gate
 ) -> dict[str, Concept] | None:
@@ -278,6 +315,70 @@ def _gated_locals(
     return local if changed else None
 
 
+def _reads(
+    concept: Concept | None,
+    lookup: Lookup,
+    test: Callable[[Concept], bool],
+    seen: set[str],
+) -> bool:
+    if concept is None or concept.address in seen:
+        return False
+    seen.add(concept.address)
+    if test(concept):
+        return True
+    return (
+        concept.derivation != Derivation.ROWSET
+        and concept.lineage is not None
+        and any(
+            _reads(lookup(a.address), lookup, test, seen)
+            for a in concept.lineage.concept_arguments
+        )
+    )
+
+
+def _stored_scalar(concept: Concept) -> bool:
+    return (
+        concept.derivation == Derivation.ROOT
+        and concept.granularity == Granularity.SINGLE_ROW
+    )
+
+
+def _row_gated(
+    statement: SelectLineage,
+    environment: Environment,
+    lookup: Lookup,
+    scalar: list[Any],
+    rest: list[Any],
+) -> SelectLineage | None:
+    """A keyed select showing a stored scalar beside a total, under a
+    condition on stored scalars: the condition keeps every row or none, so
+    it gates the totals and the rows' join (`SelectLineage.row_gate`), and
+    the scalar, whatever it holds, is still shown."""
+    held = [p for p in scalar if _reads_stored([p], lookup)]
+    outputs = [lookup(ref.address) for ref in statement.selection]
+    if (
+        not held
+        or statement.grouping is not None
+        or all(c is None or c.granularity == Granularity.SINGLE_ROW for c in outputs)
+        or not any(c and _contains_total(c.lineage) for c in outputs)
+        or not any(_reads(c, lookup, _stored_scalar, set()) for c in outputs)
+    ):
+        return None
+    kept = [p for p in scalar if p not in held] + rest
+    gate = _Gate(environment, lookup, held, kept, True, _row_output(statement, lookup))
+    shown = {ref.address for ref in statement.selection}
+    hidden = {a.address: a for p in held for a in p.concept_arguments}
+    added = [ref for address, ref in hidden.items() if address not in shown]
+    return replace(
+        statement,
+        selection=[*statement.selection, *added],
+        local_concepts=_gated_locals(statement, environment, gate)
+        or statement.local_concepts,
+        where_clauses=[WhereClause(conditional=_and(kept))] if kept else [],
+        row_gate=WhereClause(conditional=_and(held)),
+    )
+
+
 def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLineage:
     """The select with its independently true conjuncts dropped and, keyless,
     its scalar conditions and scalar-argument totals rewritten to read the
@@ -292,12 +393,34 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
     lookup = _lookup(statement, environment)
     if not parts:
         return replace(statement, where_clauses=[])
-    if not _keyless_with_totals(statement, lookup):
-        if len(parts) == len(_conjuncts(statement.where_clauses[0].conditional)):
-            return statement
-        return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
     scalar = [p for p in parts if _scalar_condition(p, lookup)]
     rest = [p for p in parts if not _scalar_condition(p, lookup)]
+    if not _keyless_with_totals(statement, lookup):
+        gated = _row_gated(statement, environment, lookup, scalar, rest)
+        if gated is not None:
+            return gated
+        row = _row_output(statement, lookup)
+        keyed = (
+            _gated_locals(
+                statement,
+                environment,
+                # a WHERE of scalars alone holds whatever rows there are
+                _Gate(environment, lookup, [], parts, True, row if rest else None),
+            )
+            if row is not None
+            and (rest or not _reads_stored(parts, lookup))
+            and statement.grouping is None
+            else None
+        )
+        if keyed is None and len(parts) == len(
+            _conjuncts(statement.where_clauses[0].conditional)
+        ):
+            return statement
+        return replace(
+            statement,
+            local_concepts=keyed or statement.local_concepts,
+            where_clauses=[WhereClause(conditional=_and(parts))],
+        )
     local = _gated_locals(
         statement, environment, _Gate(environment, lookup, scalar, rest)
     )

@@ -334,6 +334,9 @@ class ConceptRenderer(ExpressionRenderer):
             c, cte, raise_invalid, frozenset(self._existence_ref_overrides)
         )
         result = self._render_concept_sql(chosen, cte, raise_invalid=strict)
+        if isinstance(cte, CTE) and c.address in cte.padded_values:
+            padded = self.render_expr(cte.padded_values[c.address], cte)
+            result = self.FUNCTION_MAP[FunctionType.COALESCE]([result, padded], [])
         if (
             result is not None
             and BASE_INVALID not in result

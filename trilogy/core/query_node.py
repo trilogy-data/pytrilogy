@@ -45,7 +45,11 @@ from trilogy.core.models.build.lineage import (
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
-from trilogy.core.padding import padding_scope, pads_allowed, statement_pads
+from trilogy.core.padding import (
+    padding_scope,
+    pads_allowed,
+    statement_pads,
+)
 from trilogy.core.populations import scope_totals
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials

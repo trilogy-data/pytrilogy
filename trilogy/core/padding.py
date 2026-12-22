@@ -7,34 +7,61 @@ trees is `(NULL, 1)`). A total or a stored property pads off its own side of
 a keyless join (`_keyless_type`); a constant renders into the row scan, so
 the final CTE's FROM is joined onto one row (`CTEFields.pad_rows`).
 
-A filter restricts a select to the rows it keeps, so a select with a WHERE
-or a HAVING pads nothing (`pads_allowed`), whichever CTE the filter was
-pushed into. A select with no keys is not padding: its aggregates over no
-rows are still its one row.
+A WHERE restricts a select to the rows it keeps, so under one only a total
+pads (`statement_pads`), whichever CTE the filter was pushed into. A HAVING
+filters the completed rows, the padded one included. A select with no keys is
+not padding: its aggregates over no rows are still its one row.
+
+A value over a total and a row (`(count(x) by *) + x`) is at the grain of both,
+so it pads as the pair selected apart does (`_pad_over_total`): the final joins
+the total last and computes the value there. On the padded row a column is NULL
+and a count is 0 (`_values_beside_total`).
 """
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import Any
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
 from trilogy.core.enums import (
     BooleanOperator,
+    ComparisonOperator,
+    ConceptSource,
     Derivation,
     FunctionType,
     Granularity,
     JoinType,
 )
 from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.conditions import Conditional, Parenthetical
 from trilogy.core.models.author.lineage import (
     MultiSelectLineage,
     RowsetItem,
     SelectLineage,
 )
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.conditions import BoolExpr, BuildConditional
-from trilogy.core.models.build.functions import BuildAggregateWrapper
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_null_proofs import (
+    concepts_implied_non_null,
+    gather_non_null_proofs,
+    lineage_reads_any,
+)
+from trilogy.core.models.build.condition_utility import combine_condition_atoms
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildComparison,
+    BuildConditional,
+    BuildParenthetical,
+)
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildFunction,
+    BuildWindowItem,
+)
 from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
     BuildRowsetItem,
@@ -44,12 +71,20 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.utility import assume_unique
+from trilogy.utility import append_new, assume_unique
 
 # a one-row column read off a rowset or a source is a key of the select
 KEYS = (Derivation.ROOT, Derivation.ROWSET)
 
 OUTER_JOIN_TYPES = (JoinType.LEFT_OUTER, JoinType.RIGHT_OUTER, JoinType.FULL)
+
+STRICT_ARITHMETIC = (
+    FunctionType.ADD,
+    FunctionType.SUBTRACT,
+    FunctionType.MULTIPLY,
+    FunctionType.DIVIDE,
+    FunctionType.PARENTHETICAL,
+)
 
 _ALLOWED: ContextVar[bool] = ContextVar("padding_allowed", default=True)
 
@@ -94,24 +129,117 @@ def _total(concept: BuildConcept, seen: set[str]) -> bool:
     return any(_total(a, seen) for a in lineage.concept_arguments)
 
 
+def _reads_stored_scalar(concept: BuildConcept, seen: set[str]) -> bool:
+    if concept.address in seen or isinstance(concept.lineage, BuildRowsetItem):
+        return False
+    seen.add(concept.address)
+    if concept.lineage is None:
+        return (
+            concept.granularity == Granularity.SINGLE_ROW
+            and concept.derivation == Derivation.ROOT
+        )
+    return any(_reads_stored_scalar(a, seen) for a in concept.lineage.concept_arguments)
+
+
+def _null_on_padding(concept: BuildConcept) -> bool:
+    """A value that is NULL (a count 0) on the row padded over no rows: a
+    row's, or a total, over nothing there."""
+    lineage = concept.lineage
+    if concept.granularity == Granularity.SINGLE_ROW and not _total(concept, set()):
+        return False
+    if lineage is None or isinstance(
+        lineage, (BuildAggregateWrapper, BuildFilterItem, BuildWindowItem)
+    ):
+        return True
+    strict = concepts_implied_non_null(lineage)
+    return any(
+        a.address in strict and _null_on_padding(a) for a in lineage.concept_arguments
+    )
+
+
+def _rejects_padding(condition: BoolExpr) -> bool:
+    """No row padded over no rows passes `condition`."""
+    proven = gather_non_null_proofs(condition)
+    return any(
+        c.address in proven and _null_on_padding(c) for c in condition.concept_arguments
+    )
+
+
+def _row_over_total(concept: BuildConcept) -> bool:
+    """A row expression the select writes over a total (`(count(x) by *) +
+    x`): the total's row holds it. A model's own property over one is its
+    key's, defined where the key is."""
+    return (
+        concept.granularity != Granularity.SINGLE_ROW
+        and concept.metadata is not None
+        and concept.metadata.concept_source == ConceptSource.SELECT
+        and concept.derivation == Derivation.BASIC
+        and concept.lineage is not None
+        and any(
+            _row_over_total(a)
+            or (a.granularity == Granularity.SINGLE_ROW and _total(a, set()))
+            for a in concept.lineage.concept_arguments
+        )
+    )
+
+
+def _shown(statement: BuildSelectLineage) -> list[BuildConcept]:
+    """The outputs the select writes: a total its HAVING alone reads was
+    added to be tested, not shown."""
+    return [
+        c
+        for c in statement.output_components
+        if c.address not in statement.hidden_components
+        or c.metadata.concept_source == ConceptSource.SELECT
+    ]
+
+
+def body_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> bool:
+    """`statement_pads` of a rowset's body, which holds the totals its values
+    read (`hold_totals`)."""
+    if isinstance(statement, BuildSelectLineage) and any(
+        _row_over_total(c) for c in _shown(statement)
+    ):
+        shown = {t.address for c in _shown(statement) for t in _totals_of(c)}
+        statement = replace(
+            statement, hidden_components=statement.hidden_components - shown
+        )
+    return statement_pads(statement)
+
+
+def _having_admits_padding(statement: BuildSelectLineage) -> bool:
+    """The row padded over no rows may pass the HAVING, and the select is not
+    one row already."""
+    having = statement.having_clause
+    return having is None or not (
+        all(c.granularity == Granularity.SINGLE_ROW for c in statement.selection)
+        or _rejects_padding(having.conditional)
+    )
+
+
 def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> bool:
     """Whether a selected value may pad a row beside empty rows: where it
-    selects one (a row's value over a total, `case when ... then max(x) by *
-    end`, is the row's); a rowset's body decides its own (`plan_nested_select`).
+    selects one (a value over one and a row's is padded once planned,
+    `_pad_over_total`); a rowset's body decides its own (`plan_nested_select`).
     Under a WHERE, only beside a total: its row
     survives whatever the WHERE keeps, a scalar's only where it kept a row
-    (`padded_survives_beside_total`). A HAVING pads nothing."""
+    (`padded_survives_beside_total`). A HAVING the padded row fails leaves
+    nothing to pad."""
     if not isinstance(statement, BuildSelectLineage):
         return not _filtered(statement)
-    if statement.having_clause is not None:
+    values = [c for c in _shown(statement) if c.granularity == Granularity.SINGLE_ROW]
+    if not values or not _having_admits_padding(statement):
         return False
-    if not any(
-        c.granularity == Granularity.SINGLE_ROW for c in statement.output_components
-    ):
-        return False
-    return statement.where_clause is None or any(
-        c.granularity == Granularity.SINGLE_ROW and _total(c, set())
-        for c in statement.output_components
+    if statement.where_clause is None:
+        return True
+    # a stored scalar's condition left in the WHERE (a rowset body, a `then
+    # where` stage) filters the scan its shown value reads: nothing to pad
+    return any(_total(c, set()) for c in values) and not (
+        any(
+            _reads_stored_scalar(c, set())
+            for c in statement.where_clause.conditional.row_arguments
+        )
+        and any(_reads_stored_scalar(c, set()) for c in statement.output_components)
     )
 
 
@@ -492,6 +620,38 @@ def _aggregates_rows(cte: CTE) -> bool:
     )
 
 
+def _gate_beside_rows(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
+    """The final joins a gate to rows a CTE below already padded with a total:
+    the gate joins the rows there, before the total, whose row it keeps."""
+    if final.condition is not None or final.semi_join_filters:
+        return
+    gates = _gates(final)
+    joins = [j for j in final.joins if isinstance(j, Join)]
+    if len(gates) != 1 or len(final.joins) != 1 or len(joins) != 1:
+        return
+    gate = gates[0]
+    side = next((p for p in final.parent_ctes if p.name == final.base_name), None)
+    if (
+        joins[0].right is not gate
+        or not isinstance(side, CTE)
+        or side.condition is not None
+        or side.limit is not None
+        or side.group_to_grain
+        or not _padded_totals(side)
+        or _reads_cte(side, gate.name, set())
+        or any(
+            gate.name in final.source_map.get(c.address, []) for c in _visible(final)
+        )
+        or any(c is not final and side in c.parent_ctes for c in ctes)
+    ):
+        return
+    side.joins = [*joins, *side.joins]
+    side.parent_ctes = assume_unique([*side.parent_ctes, gate])
+    final.joins = []
+    final.parent_ctes = assume_unique([p for p in final.parent_ctes if p is not gate])
+    _in_dependency_order(ctes)
+
+
 def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
     """A total padded beside rows a gate keeps reads the rows it keeps: the
     total over none where the gate fails."""
@@ -714,6 +874,7 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
             )
         if not gated and _sides_read(final, total, host) and not addresses & shown:
             final.condition = None
+            _drop_one_row_keys(total, final, ctes, shown)
             return
         read_elsewhere = {
             a
@@ -749,6 +910,48 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
             rest.append(Join(right=parent, join_type=JoinType.LEFT_OUTER))
         final.joins = rest + [
             replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
+        ]
+        final.condition = None
+        return
+
+
+def _ungroup_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
+    """A WHERE comparing a row with a one-row value read off the total that
+    is grouped by it: the rows read the value off its own CTE, and the total,
+    no longer grouped, keeps its row."""
+    where = final.condition
+    if where is None or final.semi_join_filters or _one_row(where):
+        return
+    for join in final.joins:
+        if (
+            not isinstance(join, Join)
+            or join.join_type != JoinType.INNER
+            or not _on_nothing(join)
+            or join.condition is not None
+            or join.guard
+            or not isinstance(total := join.right, CTE)
+            or not totals_by_all(total)
+            or not _grouped_by_gate(total)
+            or total.condition is None
+        ):
+            continue
+        keys = {c.address for c in total.group_concepts}
+        names = {_one_row_origin(total, a, total.name) for a in keys}
+        parent = next((c for c in ctes if c.name in names), None)
+        if len(names) != 1 or not isinstance(parent, CTE) or keys & shown:
+            continue
+        _drop_one_row_keys(total, final, ctes, shown)
+        if total.group_concepts:
+            return
+        for address in keys:
+            final.source_map[address] = [parent.name]
+        joins = [j for j in final.joins if j is not join]
+        if all(p.name != parent.name for p in final.parent_ctes):
+            final.parent_ctes = assume_unique([*final.parent_ctes, parent])
+            joins.append(Join(right=parent, join_type=JoinType.LEFT_OUTER))
+        final.joins = [
+            *joins,
+            replace(join, join_type=JoinType.RIGHT_OUTER, condition=where),
         ]
         final.condition = None
         return
@@ -800,10 +1003,656 @@ def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) ->
         }
 
 
+def _hold_having(final: CTE, statement: BuildSelectLineage) -> None:
+    """Take the atoms no WHERE wrote off the final's condition: a HAVING's
+    filter the completed rows, the total's own included."""
+    condition = final.condition
+    if statement.having_clause is None or condition is None:
+        return
+    where = statement.where_clause
+    authored = decompose_condition(where.conditional) if where is not None else []
+    atoms = decompose_condition(condition)
+    final.completed_atoms = [a for a in atoms if a not in authored]
+    final.condition = combine_condition_atoms(
+        [a for a in atoms if a not in final.completed_atoms]
+    )
+
+
+def _mark_pushed_having(
+    ctes: list[CTE | UnionCTE], final: CTE, statement: BuildSelectLineage
+) -> None:
+    """A HAVING atom pushed below the final still filters completed rows."""
+    if statement.having_clause is None:
+        return
+    where = statement.where_clause
+    authored = decompose_condition(where.conditional) if where is not None else []
+    having = [
+        a
+        for a in decompose_condition(statement.having_clause.conditional)
+        if a not in authored
+    ]
+    for cte in ctes:
+        if isinstance(cte, CTE) and cte is not final and cte.condition is not None:
+            cte.completed_atoms = [
+                a for a in decompose_condition(cte.condition) if a in having
+            ]
+
+
+def _filters_itself(total: CTE) -> bool:
+    """Its condition reads its own aggregates, so may drop its one row; one
+    over its input rows cannot."""
+    own = {c.address for c in total.output_columns if c.is_aggregate}
+    return total.condition is not None and any(
+        c.address in own for c in total.condition.concept_arguments
+    )
+
+
+def _total_below(cte: CTE, read: set[str], seen: set[str]) -> CTE | None:
+    """The nearest one-row total under `cte` holding one of `read`."""
+    parents = [p for p in cte.parent_ctes if isinstance(p, CTE) and p.name not in seen]
+    seen |= {p.name for p in parents}
+    for parent in parents:
+        if (
+            not parent.grain.components
+            and any(c.address in read for c in _visible(parent))
+            and not _filters_itself(parent)
+            and totals_by_all(parent)
+        ):
+            return parent
+    return next(
+        (t for p in parents if (t := _total_below(p, read, seen)) is not None), None
+    )
+
+
+def hold_totals(statement: BuildSelectLineage) -> BuildSelectLineage:
+    """A value a rowset's body writes over a total and a row (`(count(x) by *) +
+    x`) has the total's row over no rows, as the total selected beside it
+    would: that total is selected, hidden."""
+    values = [c for c in _shown(statement) if _row_over_total(c)]
+    if not values or not _having_admits_padding(statement):
+        return statement
+    held = {c.address for c in statement.output_components}
+    totals = {
+        t.address: t for c in values for t in _totals_of(c) if t.address not in held
+    }
+    if not totals:
+        return statement
+    return replace(
+        statement,
+        selection=[*statement.selection, *totals.values()],
+        hidden_components=statement.hidden_components | set(totals),
+    )
+
+
+def _totals_of(concept: BuildConcept) -> list[BuildConcept]:
+    if concept.granularity == Granularity.SINGLE_ROW:
+        return [concept] if _total(concept, set()) else []
+    if not isinstance(concept.lineage, BuildFunction):
+        return []
+    return [t for a in concept.lineage.concept_arguments for t in _totals_of(a)]
+
+
+def _pushed_having(final: CTE, statement: BuildSelectLineage) -> list[BoolExpr]:
+    """The HAVING atoms a CTE below the final filters on: a row padded in the
+    final is tested on them there."""
+    if statement.having_clause is None:
+        return []
+    held = decompose_condition(final.condition) if final.condition is not None else []
+    return [
+        a
+        for a in decompose_condition(statement.having_clause.conditional)
+        if a not in held
+    ]
+
+
+def _own_count(concept: BuildConcept) -> bool:
+    return isinstance(concept.lineage, BuildAggregateWrapper) and _count_of(concept)
+
+
+def _padded_arithmetic(expr: Any, totals: dict[str, str]) -> Any:
+    """Strict arithmetic over counts and `totals` (by the CTE holding each) as
+    the padded row holds it, a count of no rows 0; None where it is NULL."""
+    if isinstance(expr, (int, float)):
+        return expr
+    if isinstance(expr, BuildParenthetical):
+        content = _padded_arithmetic(expr.content, totals)
+        return None if content is None else BuildParenthetical(content=content)
+    if isinstance(expr, BuildConcept):
+        if expr.address in totals:
+            return expr
+        if expr.granularity != Granularity.SINGLE_ROW and _own_count(expr):
+            return 0
+        return (
+            _padded_arithmetic(expr.lineage, totals)
+            if isinstance(expr.lineage, BuildFunction)
+            else None
+        )
+    if not isinstance(expr, BuildFunction) or expr.operator not in STRICT_ARITHMETIC:
+        return None
+    arguments = [_padded_arithmetic(a, totals) for a in expr.arguments]
+    if any(a is None for a in arguments):
+        return None
+    return replace(expr, arguments=arguments)
+
+
+def _divides_by(expr: Any) -> list[BuildConcept]:
+    """The row counts strict arithmetic divides by: where they are 0 too, a
+    kept row's NULL is the padded row's."""
+    if isinstance(expr, BuildConcept):
+        return [] if _own_count(expr) else _divides_by(expr.lineage)
+    if isinstance(expr, BuildParenthetical):
+        return _divides_by(expr.content)
+    if not isinstance(expr, BuildFunction):
+        return []
+    found = [c for a in expr.arguments for c in _divides_by(a)]
+    if expr.operator == FunctionType.DIVIDE:
+        found += [c for a in expr.arguments[1:] for c in _counts_in(a)]
+    return found
+
+
+def _counts_in(expr: Any) -> list[BuildConcept]:
+    if isinstance(expr, BuildConcept):
+        if expr.granularity == Granularity.SINGLE_ROW:
+            return []
+        return [expr] if _own_count(expr) else _counts_in(expr.lineage)
+    if isinstance(expr, BuildParenthetical):
+        return _counts_in(expr.content)
+    if isinstance(expr, BuildFunction):
+        return [c for a in expr.arguments for c in _counts_in(a)]
+    return []
+
+
+def _read_from(final: CTE, count: BuildConcept, side: str) -> bool:
+    """`final` reads `count` off `side`, which holds it."""
+    if final.source_map.get(count.address):
+        return True
+    host = next((p for p in final.parent_ctes if p.name == side), None)
+    if not isinstance(host, CTE):
+        return False
+    if count.address not in {c.address for c in host.output_columns}:
+        # read off its own parent, or counted where it groups
+        needed = (
+            count.lineage.concept_arguments
+            if host.group_to_grain and count.lineage is not None
+            else [count]
+        )
+        if not all(host.source_map.get(c.address) for c in needed):
+            return False
+        append_new(host.output_columns, count)
+    host.hidden_concepts = host.hidden_concepts - {count.address}
+    final.source_map[count.address] = [side]
+    return True
+
+
+def _where_padded(value: BuildFunction, counts: list[BuildConcept]) -> BuildFunction:
+    """`value` where every one of `counts` is 0, else NULL."""
+    if not counts:
+        return value
+    atoms: list[BoolExpr] = [
+        BuildComparison(left=c, right=0, operator=ComparisonOperator.EQ) for c in counts
+    ]
+    condition = combine_condition_atoms(atoms)
+    assert condition is not None and not isinstance(condition, BuildParenthetical)
+    return BuildFunction(
+        operator=FunctionType.CASE,
+        arguments=[BuildCaseWhen(comparison=condition, expr=value)],
+        output_data_type=value.output_data_type,
+        output_purpose=value.output_purpose,
+        arg_count=1,
+    )
+
+
+def _values_beside_total(final: CTE, padded: list[CTE]) -> None:
+    """Arithmetic over counts read off a CTE below is computed again on the
+    padded row, where that CTE holds none."""
+    totals = {c.address: t.name for t in padded for c in _visible(t)}
+    final.zero_filled = final.zero_filled | {
+        count.address
+        for concept in _visible(final)
+        if padded and not final.source_map.get(concept.address)
+        for count in _counts_in(concept)
+        if final.source_map.get(count.address)
+    }
+    for concept in _visible(final):
+        sides = final.source_map.get(concept.address, [])
+        if (
+            concept.granularity == Granularity.SINGLE_ROW
+            or concept.derivation != Derivation.BASIC
+            or not sides
+        ):
+            continue
+        value = _padded_arithmetic(concept, totals)
+        counts = _divides_by(concept)
+        if not isinstance(value, BuildFunction) or not all(
+            _read_from(final, c, sides[0]) for c in counts
+        ):
+            continue
+        final.zero_filled = final.zero_filled | {c.address for c in counts}
+        final.padded_values[concept.address] = _where_padded(value, counts)
+        for read in value.concept_arguments:
+            final.source_map[read.address] = [totals[read.address]]
+
+
+def _row_sources(cte: CTE) -> list[CTE]:
+    """The CTEs `cte` selects its rows from: no rowset's, whose filters are
+    its own, and none only an existence test reads."""
+    joined = {j.right.name for j in cte.joins if isinstance(j, Join)}
+    return [
+        p
+        for p in cte.parent_ctes
+        if isinstance(p, CTE)
+        and p.name in joined | {cte.base_name}
+        and all(c.derivation != Derivation.ROWSET for c in p.output_columns)
+    ]
+
+
+def _retest_having(final: CTE, statement: BuildSelectLineage) -> None:
+    """A HAVING the final tests on its completed rows filters none below it:
+    rows it empties there would read as no rows kept, and pad."""
+    if statement.having_clause is None:
+        return
+    having = decompose_condition(statement.having_clause.conditional)
+    tested = [a for a in final.completed_atoms if a in having]
+    seen: set[str] = set()
+    stack = _row_sources(final)
+    while stack:
+        cte = stack.pop()
+        if cte.name in seen:
+            continue
+        seen.add(cte.name)
+        stack.extend(_row_sources(cte))
+        if cte.condition is not None:
+            cte.condition = combine_condition_atoms(
+                [a for a in decompose_condition(cte.condition) if a not in tested]
+            )
+
+
+def _operands(
+    concept: BuildConcept, side: CTE, totals: set[str]
+) -> list[BuildConcept] | None:
+    """What a value over a total reads off `side`'s own sources, or None if
+    it reads something neither holds."""
+    if concept.address in totals or concept.derivation == Derivation.CONSTANT:
+        return []
+    if side.source_map.get(concept.address):
+        held = any(
+            p.name in side.source_map[concept.address]
+            and any(c.address == concept.address for c in _visible(p))
+            for p in side.parent_ctes
+            if isinstance(p, CTE)
+        )
+        return [concept] if held else None
+    if side.group_to_grain and isinstance(concept.lineage, BuildAggregateWrapper):
+        return None if lineage_reads_any([concept], totals) else [concept]
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return None
+    out: list[BuildConcept] = []
+    for argument in concept.lineage.concept_arguments:
+        read = _operands(argument, side, totals)
+        if read is None:
+            return None
+        out += read
+    return out
+
+
+def _total_joined_above(
+    ctes: list[CTE | UnionCTE], side: CTE, total: CTE, seen: set[str]
+) -> None:
+    """`side` joins the total in place of the row CTE under it that computes a
+    value over it for `side` to pass on."""
+    if (
+        side.name in seen
+        or side.group_to_grain
+        or any(
+            not isinstance(j, Join) or j.join_type != JoinType.INNER or j.condition
+            for j in side.joins
+        )
+        or any(p is total for p in side.parent_ctes)
+    ):
+        return
+    seen.add(side.name)
+    for below in _row_sources(side):
+        _total_joined_above(ctes, below, total, seen)
+        if _compute_beside_total(ctes, side, below, total):
+            side.parent_ctes = assume_unique([*side.parent_ctes, total])
+            side.joins = [*side.joins, Join(right=total, join_type=JoinType.INNER)]
+            return
+
+
+def _compute_beside_total(
+    ctes: list[CTE | UnionCTE], final: CTE, side: CTE, total: CTE
+) -> bool:
+    """The final joins the total, so a value over it is computed there, and
+    the row CTE that joined it for that alone does not."""
+    joins = [j for j in side.joins if isinstance(j, Join) and j.right is total]
+    if (
+        len(joins) != 1
+        or not _on_nothing(joins[0])
+        or joins[0].condition is not None
+        or side.base_name == total.name
+        or side.order_by is not None
+        or any(
+            isinstance(c, UnionCTE) or side in c.parent_ctes
+            for c in ctes
+            if c is not final
+        )
+    ):
+        return False
+    totals = {c.address for c in _visible(total)}
+    tested = side.condition.concept_arguments if side.condition is not None else []
+    held = {c.address for c in tested}
+    over = []
+    operands: list[BuildConcept] = []
+    for concept in side.output_columns:
+        if concept.address in totals:
+            over.append(concept.address)
+            continue
+        if side.source_map.get(concept.address) or not lineage_reads_any(
+            [concept], totals
+        ):
+            continue
+        if concept.address in side.hidden_concepts:
+            over.append(concept.address)
+            continue
+        read = _operands(concept, side, totals)
+        if read is None:
+            return False
+        # a grouped side's keys stay as they are
+        if side.group_to_grain and any(
+            c not in side.output_columns
+            and not isinstance(c.lineage, BuildAggregateWrapper)
+            for c in read
+        ):
+            return False
+        over.append(concept.address)
+        operands += read
+    if not over or held & (totals | set(over)):
+        return False
+    side.output_columns = assume_unique(
+        [c for c in side.output_columns if c.address not in over]
+    )
+    for operand in operands:
+        append_new(side.output_columns, operand)
+        final.source_map[operand.address] = [side.name]
+    side.hidden_concepts = side.hidden_concepts - {c.address for c in operands}
+    for address in totals:
+        final.source_map[address] = [total.name]
+    for address in set(over) - totals:
+        final.source_map[address] = []
+    side.joins = [j for j in side.joins if j is not joins[0]]
+    side.parent_ctes = assume_unique([p for p in side.parent_ctes if p is not total])
+    for address in totals:
+        side.source_map.pop(address, None)
+    return True
+
+
+@dataclass(frozen=True)
+class _BodyHaving:
+    """A rowset body's HAVING atoms as written, what it reads, and what the
+    body's WHERE does."""
+
+    atoms: frozenset[str]
+    reads: frozenset[str]
+    where: frozenset[str]
+
+    def holds(self, atom: BoolExpr) -> bool:
+        addresses = {c.address for c in atom.row_arguments}
+        return str(atom) in self.atoms or (
+            addresses <= self.reads and not addresses <= self.where
+        )
+
+
+def _authored_atoms(condition: Any) -> list[str]:
+    if isinstance(condition, Parenthetical):
+        return _authored_atoms(condition.content)
+    if isinstance(condition, Conditional) and condition.operator == BooleanOperator.AND:
+        return _authored_atoms(condition.left) + _authored_atoms(condition.right)
+    # a reference is written `ref:address`, a build concept by its address
+    return [str(condition).replace("ref:", "")]
+
+
+def _body_havings(environment: Environment) -> list[_BodyHaving]:
+    selects = {
+        concept.lineage.rowset.name: concept.lineage.rowset.select
+        for concept in environment.concepts.values()
+        if isinstance(concept.lineage, RowsetItem)
+    }
+    out = []
+    for select in selects.values():
+        having, where = select.having_clause, select.where_clause
+        if having is not None:
+            written = _authored_atoms(where.conditional) if where else []
+            out.append(
+                _BodyHaving(
+                    atoms=frozenset(_authored_atoms(having.conditional))
+                    - frozenset(written),
+                    reads=frozenset(c.address for c in having.row_arguments),
+                    where=frozenset(
+                        c.address for c in (where.row_arguments if where else [])
+                    ),
+                )
+            )
+    return out
+
+
+def _complete_bodies(ctes: list[CTE | UnionCTE], havings: list[_BodyHaving]) -> None:
+    """A rowset body's HAVING filters its completed rows as the statement's
+    does: beside the body's padded total, never the rows under it."""
+    for cte in ctes:
+        if not isinstance(cte, CTE) or not _padded_totals(cte):
+            continue
+        held = decompose_condition(cte.condition) if cte.condition is not None else []
+        atoms = [a for a in held if any(h.holds(a) for h in havings)]
+        available = {a for a, names in cte.source_map.items() if names} | {
+            c.address for c in cte.output_columns
+        }
+        seen: set[str] = set()
+        stack = _row_sources(cte)
+        while stack:
+            below = stack.pop()
+            if below.name in seen:
+                continue
+            seen.add(below.name)
+            stack.extend(_row_sources(below))
+            if below.condition is None:
+                continue
+            kept = decompose_condition(below.condition)
+            moved = [
+                a
+                for a in kept
+                if any(h.holds(a) for h in havings)
+                and {c.address for c in a.row_arguments} <= available
+            ]
+            below.condition = combine_condition_atoms(
+                [a for a in kept if a not in moved]
+            )
+            atoms += [a for a in moved if a not in atoms]
+        if atoms:
+            cte.condition = combine_condition_atoms(
+                [*held, *(a for a in atoms if a not in held)]
+            )
+            cte.completed_atoms = [
+                *cte.completed_atoms,
+                *(a for a in atoms if a not in cte.completed_atoms),
+            ]
+
+
+def _join_totals_once(ctes: list[CTE | UnionCTE]) -> None:
+    """A rowset body's CTE pads its total as the final does."""
+    for cte in ctes:
+        if isinstance(cte, CTE):
+            for total in _padded_totals(cte):
+                for side in _row_sources(cte):
+                    if side is not total:
+                        _compute_beside_total(ctes, cte, side, total)
+
+
+def _pad_over_total(
+    ctes: list[CTE | UnionCTE],
+    final: CTE,
+    statement: BuildSelectLineage,
+    shown: set[str],
+) -> None:
+    """A value the select writes over a total and a row (`(count(x) by *) +
+    x`) has the total's row over no rows: the final's rows join the total
+    last, `A RIGHT JOIN t ON w`, on the WHERE left there."""
+    values = [c for c in _shown(statement) if _row_over_total(c)]
+    if final.semi_join_filters or not values or not _having_admits_padding(statement):
+        return
+    pushed = _pushed_having(final, statement)
+    if any(
+        not final.source_map.get(c.address) for a in pushed for c in a.row_arguments
+    ):
+        return
+    total = _total_below(
+        final, {t.address for c in values for t in _totals_of(c)}, set()
+    )
+    if total is None or total.name == final.base_name:
+        return
+    joins = [j for j in final.joins if not (isinstance(j, Join) and j.right is total)]
+    if len(final.joins) - len(joins) > 1 or any(
+        _on_nothing(j) is False and j.right is total
+        for j in final.joins
+        if isinstance(j, Join)
+    ):
+        return
+    _hold_having(final, statement)
+    final.completed_atoms = [*final.completed_atoms, *pushed]
+    if all(p.name != total.name for p in final.parent_ctes):
+        final.parent_ctes = assume_unique([*final.parent_ctes, total])
+    final.joins = [
+        *joins,
+        Join(right=total, join_type=JoinType.RIGHT_OUTER, condition=final.condition),
+    ]
+    final.condition = None
+    final.zero_filled = final.zero_filled | {
+        c.address
+        for c in _visible(final)
+        if c.granularity != Granularity.SINGLE_ROW and _own_count(c)
+    }
+    for c in _visible(total):
+        final.source_map[c.address] = [total.name]
+    _restore_having(final)
+    _retest_having(final, statement)
+    for side in _row_sources(final):
+        if side is not total:
+            _total_joined_above(ctes, side, total, set())
+            _compute_beside_total(ctes, final, side, total)
+    _gate_totals(final, ctes)
+    if total.condition is None:
+        _drop_one_row_keys(total, final, ctes, shown)
+    else:
+        gate_beside_total(final, ctes, shown)
+
+
+def _restore_having(final: CTE) -> None:
+    if final.completed_atoms:
+        rest = decompose_condition(final.condition) if final.condition else []
+        final.condition = combine_condition_atoms([*rest, *final.completed_atoms])
+
+
+def _one_row_side(join: Join | UnnestJoin) -> CTE | None:
+    if not _on_nothing(join) or not isinstance(join, Join):
+        return None
+    side = join.right
+    if (
+        isinstance(side, CTE)
+        and not side.grain.components
+        and all(c.granularity == Granularity.SINGLE_ROW for c in _visible(side))
+    ):
+        return side
+    return None
+
+
+def scalar_side(join: Join | UnnestJoin) -> bool:
+    """A join on nothing to stored scalars alone: one row, whatever the rest."""
+    side = _one_row_side(join)
+    return side is not None and all(
+        _reads_stored_scalar(c, set())
+        and not c.aggregate_lineage
+        and not _total(c, set())
+        for c in _visible(side)
+    )
+
+
+def _scalars_last(final: CTE) -> None:
+    """Stored scalars join after a padded total, whose join decides which of
+    the rows beside it are kept: `A FULL JOIN s FULL JOIN t` with A's rows
+    rejected later would lose `s` with them."""
+    scalars = [
+        j
+        for j in final.joins
+        if isinstance(j, Join)
+        and j.join_type == JoinType.FULL
+        and scalar_side(j)
+        and j.right.name != final.base_name
+    ]
+    totals = [
+        j
+        for j in final.joins
+        if isinstance(j, Join)
+        and j.join_type in (JoinType.FULL, JoinType.RIGHT_OUTER)
+        and not j.pairs
+        and isinstance(j.right, CTE)
+        and totals_by_all(j.right)
+    ]
+    if not scalars or not totals:
+        return
+    names = {j.right.name for j in scalars}
+    read = [
+        c
+        for j in final.joins
+        if isinstance(j, Join) and j.condition is not None
+        for c in j.condition.concept_arguments
+    ]
+    if any(names & set(final.source_map.get(c.address, [])) for c in read):
+        return
+    final.joins = [
+        *(j for j in final.joins if not any(j is s for s in scalars)),
+        *(replace(s, join_type=JoinType.INNER) for s in scalars),
+    ]
+
+
+def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
+    """The rows join the stored scalar's one row on the condition that keeps
+    all of them or none, and the totals join after: `A RIGHT JOIN s ON w
+    INNER JOIN t`."""
+    reads = {c.address for c in gate.concept_arguments}
+    sides = [(j, s) for j in final.joins if (s := _one_row_side(j)) is not None]
+    host, side = next(
+        ((j, s) for j, s in sides if reads <= {c.address for c in s.output_columns}),
+        (None, None),
+    )
+    if not isinstance(host, Join) or side is None:
+        raise ValueError(f"No one-row side of {final.name} holds {reads}")
+    side.hidden_concepts = side.hidden_concepts - reads
+    for address in reads:
+        final.source_map[address] = [side.name]
+    # a value only the gate reads was selected to reach here, never shown
+    final.hidden_concepts = final.hidden_concepts | (reads - authored)
+    singles = [j for j, _ in sides]
+    condition: BoolExpr | None = gate
+    if final.condition is not None:
+        condition = combine_condition_atoms(
+            [*decompose_condition(final.condition), gate]
+        )
+        final.condition = None
+    final.joins = [
+        *(j for j in final.joins if not any(j is s for s in singles)),
+        replace(host, join_type=JoinType.RIGHT_OUTER, condition=condition),
+        *(
+            replace(s, join_type=JoinType.INNER)
+            for s in singles
+            if s is not host and isinstance(s, Join)
+        ),
+    ]
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
     environment: Environment,
+    authored: set[str],
 ) -> None:
     final = ctes[-1]
     if not isinstance(final, CTE) or not isinstance(statement, BuildSelectLineage):
@@ -813,6 +1662,8 @@ def mark_padding(
     own_where = statement.where_clause is not None or final.condition is None
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
+    if statement_pads(statement):
+        _gate_beside_rows(final, ctes)
     for cte in list(ctes):
         if isinstance(cte, CTE) and not cte.semi_join_filters:
             _gate_totals(cte, ctes)
@@ -820,14 +1671,28 @@ def mark_padding(
         where = {c.address for c in statement.where_clause.concept_arguments}
         gate_keyless(final, ctes, shown, where)
     if statement_pads(statement):
-        gate_beside_total(final, ctes, shown)
+        _mark_pushed_having(ctes, final, statement)
+        _hold_having(final, statement)
+        if statement.row_gate is not None:
+            _gate_rows(final, statement.row_gate.conditional, authored)
+        else:
+            _ungroup_total(final, ctes, shown)
+            gate_beside_total(final, ctes, shown)
+            _scalars_last(final)
+        _restore_having(final)
+        _retest_having(final, statement)
         final.pad_total = final.pad_total or _gate_left_beside_total(final, statement)
     else:
+        _pad_over_total(ctes, final, statement, shown)
         final.where_filters_total = statement.where_clause is not None
+    if havings := _body_havings(environment):
+        _complete_bodies(ctes, havings)
+    _join_totals_once(ctes)
     bodies: dict[str, tuple[bool, bool]] | None = None
     if final.joins:
         bodies = _keyed_bodies(environment)
         _zero_fill_beside_total(final, bodies)
+        _values_beside_total(final, _padded_totals(final))
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
             continue

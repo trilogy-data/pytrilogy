@@ -17,6 +17,7 @@ from trilogy.core.models.build.concept import (
 )
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.datasource import QueryDatasource
@@ -104,6 +105,12 @@ class CTEFields(NamedSource):
     # The final CTE of a select that pads nothing under its own WHERE: that
     # WHERE filters a body's padded row like any other row.
     where_filters_total: bool = False
+    # The final CTE's HAVING atoms folded into its condition: they filter the
+    # completed rows, a padded total's own included.
+    completed_atoms: list[BoolExpr] = field(default_factory=list)
+    # The final CTE's values over a total computed below it, as the total's
+    # own row holds them: a count of no rows 0.
+    padded_values: dict[str, BuildFunction] = field(default_factory=dict)
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

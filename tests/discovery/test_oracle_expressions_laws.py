@@ -166,7 +166,7 @@ def ordered(rows, order, limit):
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
-    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets], hv)
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets])
     out = []
     for key, group in groups.items():
         values = [target_eval(t, group, kept, first(group)) for t in targets]
@@ -294,7 +294,7 @@ FOUND_SEEDS_516 = [
 ]
 # #1366: a total padded beside rows a one-row gate keeps reads the rows it
 # keeps (an INNER-joined gate CTE, or a total grouped by the gate)
-FOUND_SEEDS_1366 = [712, 730, 1193, 1262, 1644]
+FOUND_SEEDS_1366 = [712, 730, 826, 1193, 1262, 1644]
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {

@@ -135,7 +135,8 @@ def grouped(kept: list[dict], keys: list[str]) -> dict[tuple, list[dict]]:
 
 
 def first(group: list[dict]) -> dict:
-    return group[0] if group else {}
+    """A row of the group; a padded row's columns are all NULL."""
+    return group[0] if group else defaultdict(lambda: None)
 
 
 def compare(op: str, a, b):
@@ -246,30 +247,36 @@ def is_total(text: str) -> bool:
     return rest != text and not NOT_TOTAL.search(rest)
 
 
-BARE_COUNT = re.compile(r"count(?:_distinct)?\([^()]*\)")
+def _unfiltered(text: str) -> str:
+    """The text without its `x ? condition` conditions: they decide which rows
+    qualify, and are no part of the value."""
+    out, depth, skip = [], 0, None
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if skip is not None and depth < skip:
+            skip = None
+        if char == "?" and skip is None:
+            skip = depth
+        if skip is None:
+            out.append(char)
+    return "".join(out)
 
 
-def padded_value(text: str, value):
-    """A padded row is no group: a value beside its totals is NULL, a bare
-    count of the absent group 0."""
-    text = re.sub(r" as \w+$", "", text)
-    return value if is_total(text) or BARE_COUNT.fullmatch(text) else None
+def reads_total(text: str) -> bool:
+    return is_total(text) or TOTAL_AGG.search(_unfiltered(text)) is not None
 
 
-def padded(keys, texts: list[str], having) -> dict[tuple, list[dict]]:
-    """No row kept beside a total (a value over a `by *` aggregate): one row
-    of NULL keys, the total over nothing (`padded_survives_beside_total`); a
-    HAVING pads nothing."""
-    total = any(is_total(text) for text in texts)
-    return {(None,) * len(keys): []} if total and having is None else {}
+def padded(keys, texts: list[str]) -> dict[tuple, list[dict]]:
+    """No row kept beside a total, or a value over one: one row of NULL keys,
+    the total over nothing (`padded_survives_beside_total`). A HAVING filters
+    it like any other row (`having_filters_results`)."""
+    return {(None,) * len(keys): []} if any(map(reads_total, texts)) else {}
 
 
 def oracle(keys, targets, where, having) -> list[tuple]:
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
     out = []
-    groups = grouped(kept, keys) or padded(
-        keys, [target_text(t) for t in targets], having
-    )
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets])
     for key, group in groups.items():
         row = first(group)
         values = [target_eval(t, group, kept, row) for t in targets]

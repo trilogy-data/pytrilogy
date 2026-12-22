@@ -23,7 +23,7 @@ from trilogy.core.processing.join_proofs import (
     _joins_a_coalescing_relation,
     _nullable_addresses,
 )
-from trilogy.core.processing.join_resolution import single_row_source
+from trilogy.core.processing.join_resolution import scalar_scan, single_row_source
 from trilogy.core.processing.join_rows import complete_key_domain
 from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.utility import (
@@ -268,9 +268,9 @@ def pads_beside_total(join: Join) -> bool:
         and join.join_type == JoinType.FULL
         and not join.pairs
         and not join.concepts
-        and (
-            single_row_source(join.right)
-            or any(single_row_source(s) for s in join_left_sources(join))
+        and any(
+            single_row_source(s) or scalar_scan(s)
+            for s in (join.right, *join_left_sources(join))
         )
     )
 

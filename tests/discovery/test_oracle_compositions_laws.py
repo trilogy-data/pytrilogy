@@ -48,7 +48,6 @@ from tests.discovery.test_oracle_sweep_laws import (
     grouped,
     lit,
     padded,
-    padded_value,
     same_rows,
 )
 
@@ -249,7 +248,7 @@ def rank(t, keys: list[str], groups: dict) -> dict:
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
     groups = grouped(kept, keys) or padded(
-        keys, [target_text(t, keys) for t in targets], hv
+        keys, [target_text(t, keys) for t in targets]
     )
     ranks = {i: rank(t, keys, groups) for i, t in enumerate(targets) if t[0] == "rank"}
     pad = bool(keys) and not kept  # a padded row reads no window
@@ -259,11 +258,7 @@ def oracle(keys, targets, where, hv, order, limit):
             (
                 (None if pad else ranks[i][key])
                 if i in ranks
-                else (
-                    padded_value(target_text(t, keys), target_eval(t, group, kept, {}))
-                    if pad
-                    else target_eval(t, group, kept, first(group))
-                )
+                else target_eval(t, group, kept, first(group))
             )
             for i, t in enumerate(targets)
         ]
@@ -389,6 +384,8 @@ FOUND_SEEDS = [
     192180, 193722,
     # 200,000-260,000 leads 0.3.527 fixed
     203313, 227275, 234282,
+    # #1366: a total grouped by its WHERE's one-row values keeps its row
+    1797,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises, or None for wrong rows

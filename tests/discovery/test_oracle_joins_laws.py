@@ -42,8 +42,8 @@ from tests.discovery.test_oracle_sweep_laws import (
     REJECTED,
     THRESHOLDS,
     both,
-    is_total,
     lit,
+    reads_total,
     same_rows,
 )
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
@@ -310,7 +310,7 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
     if not group and not kept:
         groups[()] = []
     # beside a total, no kept row is one padded row (`padded_survives_beside_total`)
-    padded = not groups and hv is None and any(is_total(o) for o in outputs)
+    padded = not groups and any(reads_total(o) for o in outputs)
     if padded:
         groups[(None,) * len(group)] = []
     ranks = {

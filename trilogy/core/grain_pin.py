@@ -19,11 +19,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace as dc_replace
 from typing import Any, TypeGuard
 
+from trilogy.constants import MagicConstants
 from trilogy.core import graph as nx
 from trilogy.core.constants import GRAIN_NULL_SENTINEL
 from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import (
     BooleanOperator,
+    ComparisonOperator,
     DatasourceState,
     Derivation,
     FunctionType,
@@ -64,9 +66,21 @@ def _lookup(
     return concept
 
 
-def is_null_absorbing(expr: Any) -> TypeGuard[Function]:
-    """A `grain()` hash's sentinel coalesce is not a fallback: it makes the
-    hash total over a NULL member, and a padded row is still no combination."""
+def is_null_test(expr: Any) -> TypeGuard[Comparison]:
+    """`x is [not] null`: true or false where `x` is NULL."""
+    return (
+        isinstance(expr, Comparison)
+        and expr.operator in (ComparisonOperator.IS, ComparisonOperator.IS_NOT)
+        and expr.right is MagicConstants.NULL
+    )
+
+
+def is_null_absorbing(expr: Any) -> TypeGuard[Function | Comparison]:
+    """A null test, a `coalesce` or a CASE with an ELSE. A `grain()` hash's
+    sentinel coalesce is not a fallback: it makes the hash total over a NULL
+    member, and a padded row is still no combination."""
+    if is_null_test(expr):
+        return True
     if not isinstance(expr, Function):
         return False
     if expr.operator == FunctionType.CASE:
@@ -372,6 +386,41 @@ def _and_atoms(condition: Any) -> list[Any]:
     if isinstance(condition, Parenthetical):
         return _and_atoms(condition.content)
     return [condition]
+
+
+def _tested(expr: Any, holds: bool, environment: Environment) -> str | None:
+    """The column a null test, or a flag naming one, finds present where it
+    is true (`holds`) or false."""
+    while isinstance(expr, Parenthetical):
+        expr = expr.content
+    if isinstance(expr, ConceptRef):
+        flag = _lookup(expr.address, {}, environment)
+        if flag is None or flag.derivation != Derivation.BASIC:
+            return None
+        expr = flag.lineage
+    if not is_null_test(expr) or not isinstance(expr.left, ConceptRef):
+        return None
+    present = (expr.operator == ComparisonOperator.IS_NOT) is holds
+    return expr.left.address if present else None
+
+
+def present_under(where: WhereClause | None, environment: Environment) -> set[str]:
+    """The columns a null test in `where` finds present on every row it
+    keeps: a test of one there answers alike on any row, so needs no pin. A
+    `not flag` keeps a NULL flag, so only a pinned one drops the row."""
+    if where is None:
+        return set()
+    found = {
+        (
+            _tested(a.left, a.right, environment)
+            if isinstance(a, Comparison)
+            and isinstance(a.right, bool)
+            and a.operator in (ComparisonOperator.EQ, ComparisonOperator.IS)
+            else _tested(a, True, environment)
+        )
+        for a in _and_atoms(where.conditional)
+    }
+    return {address for address in found if address is not None}
 
 
 def statement_graph(

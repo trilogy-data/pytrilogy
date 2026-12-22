@@ -26,7 +26,7 @@ from trilogy.core.models.build.lineage import (
 )
 from trilogy.core.models.build.scope import scope_tagged_joins
 from trilogy.core.models.environment.environment import Environment
-from trilogy.core.padding import padding_scope, statement_pads
+from trilogy.core.padding import body_pads, hold_totals, padding_scope
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (
@@ -239,6 +239,8 @@ def build_nested_select(
         scoped_joins=scoped_joins,
     )
     built: BuildSelectLineage | BuildMultiSelectLineage = factory.build(select)
+    if isinstance(built, BuildSelectLineage):
+        built = hold_totals(built)
     build_env = _nested_build_env(author_env, caches, factory, built, scoped_joins)
     # This select is its own plan: its WHERE completes `~` bindings and rules
     # out partitions over ITS references, not the enclosing statement's.
@@ -374,7 +376,7 @@ def plan_nested_select(
     # HAVING sub-plan too, whose connectivity check must see this select's
     # own outputs.
     try:
-        with padding_scope(statement_pads(built)):
+        with padding_scope(body_pads(built)):
             node = _search_body(built, env, where, graph, history, depth, inherited)
         if node is None:
             logger.info(

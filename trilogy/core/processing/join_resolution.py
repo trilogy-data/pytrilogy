@@ -9,6 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     JoinType,
     SourceType,
@@ -187,12 +188,49 @@ def scan_precedence(
     )
 
 
+def _joins_on_nothing(join: SourceJoin | UnnestJoin) -> bool:
+    return (
+        isinstance(join, Join)
+        and not join.pairs
+        and not join.concepts
+        and join.condition is None
+    )
+
+
+def scalar_scan(ds: DataSource) -> bool:
+    """An unfiltered read of a `<*>` source."""
+    if isinstance(ds, QueryDatasource):
+        return (
+            ds.condition is None
+            and ds.limit is None
+            and not ds.joins
+            and len(ds.datasources) == 1
+            and scalar_scan(ds.datasources[0])
+        )
+    return isinstance(ds, BuildDatasource) and not ds.grain.components
+
+
+def _aggregates_scalars(ds: QueryDatasource) -> bool:
+    """`count(1)`, `sum(fun)`: aggregates computed inline over constants or a
+    `<*>` source's one row."""
+    outputs = [c for c in ds.output_concepts if c.address != ALL_ROWS_ADDRESS]
+    return (
+        bool(outputs)
+        and all(
+            get_grouped_aggregate_wrapper(c) is not None
+            and not ds.source_map.get(c.address)
+            for c in outputs
+        )
+        and all(scalar_scan(d) for d in ds.datasources)
+    )
+
+
 def single_row_source(ds: DataSource) -> bool:
     """True when ``ds`` provably emits exactly one row: an ungrouped
     aggregate computing every output here (a passed-through column would be
     a group key), with no LIMIT, no ROLLUP and at most a scalar WHERE (which
     filters the aggregate's input, never its single output row), or an
-    unfiltered, unjoined projection over one such source. A HAVING can
+    unfiltered projection over such sources joined on nothing. A HAVING can
     delete that row, so a non-scalar condition disqualifies."""
     if not isinstance(ds, QueryDatasource):
         return False
@@ -207,10 +245,15 @@ def single_row_source(ds: DataSource) -> bool:
         return False
     if not ds.group_required:
         return (
-            not ds.joins
-            and ds.condition is None
-            and len(ds.datasources) == 1
-            and single_row_source(ds.datasources[0])
+            ds.condition is None
+            and all(_joins_on_nothing(j) for j in ds.joins)
+            and (
+                _aggregates_scalars(ds)
+                or (
+                    bool(ds.datasources)
+                    and all(single_row_source(d) for d in ds.datasources)
+                )
+            )
         )
     outputs = ds.output_concepts
     if any(

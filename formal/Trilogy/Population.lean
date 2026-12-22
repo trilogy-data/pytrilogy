@@ -13,12 +13,17 @@ stand on.
 **WHERE determines the input population.** It is checked once per row of the
 stream (`kept`), so the parts of an `and` hold of one row, across grains
 (`qualification_is_correlated`). It is three-valued: a condition that reads a
-missing part is unknown, whatever it says (`coalesce(x, 0) = 0` over no tree
-is unknown, over a tree whose `x` is NULL true). Filling in a missing part
-never turns a known answer into another (`eval_mono`), so a condition true
-with every part missing is true of every row (`independent_truth_suffices`:
-`where true or x > 100` keeps the row over no records), and a source whose
-records all fail keeps what an empty source keeps (`nonqualifying_is_empty`).
+missing part is unknown, unless it absorbs NULL (`x is null`, `coalesce(x, 0)
+= 0`, a CASE with an ELSE) and is pinned: beside a select's coarser key it is
+defined on that key's row, and reads the missing part as NULL
+(`Pred.pinned`, `pinned_needs_an_anchor`). `where x is null select city` keeps
+the city with no trees; `where x is null select 1` over no records has no
+anchor and keeps nothing. Unpinned, filling in a missing part never turns a
+known answer into another (`eval_mono`), so a source whose records all fail
+keeps what an empty source keeps (`nonqualifying_is_empty`); pinned, it can
+(`pinned_is_not_monotone`). Pinned or not, a condition true with every part
+missing is true of every row (`independent_truth_suffices`: `where true or
+x > 100` keeps the row over no records).
 
 **Aggregates read a population at their argument's grain.** An argument's
 population is the distinct records of its grain among the kept rows
@@ -109,20 +114,25 @@ abbrev Row (C T : Type) := Option C × Option T
 
 /-- A WHERE over the stream. `coarse` and `fine` read one part of the row.
 Trilogy's `not p` is `coalesce(p, false) = false`, two-valued over a row's
-values and pushed to the atoms by De Morgan, so it is an atom here; over a
-missing part it is unknown like any other. -/
+values and pushed to the atoms by De Morgan, so it is an atom here, and
+absorbs NULL like any other `coalesce`. `pinned` is a NULL-absorbing test
+of the fine part at the select's coarse key. -/
 inductive Pred (C T : Type) where
   | const (b : Bool)
   | coarse (f : C → K)
   | fine (f : T → K)
+  | pinned (f : Option T → K)
   | and (p q : Pred C T)
   | or (p q : Pred C T)
 
-/-- A condition reading a missing part is unknown. -/
+/-- A condition reading a missing part is unknown; a pinned one is unknown
+only where its anchor is missing too. -/
 def Pred.eval : Pred C T → Row C T → K
   | .const b, _ => some b
   | .coarse f, (c, _) => c.bind f
   | .fine f, (_, t) => t.bind f
+  | .pinned f, (some _, t) => f t
+  | .pinned f, (none, t) => t.bind fun x => f (some x)
   | .and p q, r => kand (p.eval r) (q.eval r)
   | .or p q, r => kor (p.eval r) (q.eval r)
 
@@ -163,10 +173,17 @@ theorem qualification_is_correlated (p q : Pred C T) (rows : List (Row C T)) (r 
 def Refines (r r' : Row C T) : Prop :=
   (r.1 = none ∨ r.1 = r'.1) ∧ (r.2 = none ∨ r.2 = r'.2)
 
-/-- Filling in a missing part never changes a known answer. -/
-theorem eval_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r') :
+/-- No test in the condition is pinned. -/
+def Pred.Unpinned : Pred C T → Prop
+  | .pinned _ => False
+  | .and p q | .or p q => p.Unpinned ∧ q.Unpinned
+  | _ => True
+
+/-- Unpinned, filling in a missing part never changes a known answer. -/
+theorem eval_mono (p : Pred C T) (hu : p.Unpinned) {r r' : Row C T} (h : Refines r r') :
     KLe (p.eval r) (p.eval r') := by
   induction p with
+  | pinned f => exact hu.elim
   | const b => exact Or.inr rfl
   | coarse f =>
     obtain ⟨c, t⟩ := r
@@ -176,20 +193,48 @@ theorem eval_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r') :
     obtain ⟨c, t⟩ := r
     obtain ⟨c', t'⟩ := r'
     rcases h.2 with h2 | h2 <;> simp_all [Pred.eval, KLe]
-  | and p q ihp ihq => exact kand_mono ihp ihq
-  | or p q ihp ihq => exact kor_mono ihp ihq
+  | and p q ihp ihq => exact kand_mono (ihp hu.1) (ihq hu.2)
+  | or p q ihp ihq => exact kor_mono (ihp hu.1) (ihq hu.2)
 
-theorem eval_true_mono (p : Pred C T) {r r' : Row C T} (h : Refines r r')
+theorem eval_true_mono (p : Pred C T) (hu : p.Unpinned) {r r' : Row C T} (h : Refines r r')
     (hp : p.eval r = some true) : p.eval r' = some true := by
-  rcases eval_mono p h with e | e
+  rcases eval_mono p hu h with e | e
   · rw [hp] at e; cases e
   · rw [← e, hp]
 
 /-- **An independently true condition suffices**: true with every part
 missing, it is true of every row. -/
 theorem independent_truth_suffices (p : Pred C T) (h : p.eval (none, none) = some true)
-    (r : Row C T) : p.eval r = some true :=
-  eval_true_mono p ⟨Or.inl rfl, Or.inl rfl⟩ h
+    (r : Row C T) : p.eval r = some true := by
+  have mono : ∀ q : Pred C T, KLe (q.eval (none, none)) (q.eval r) := by
+    intro q
+    induction q with
+    | const b => exact Or.inr rfl
+    | coarse f => exact Or.inl rfl
+    | fine f => exact Or.inl rfl
+    | pinned f => exact Or.inl rfl
+    | and p q ihp ihq => exact kand_mono ihp ihq
+    | or p q ihp ihq => exact kor_mono ihp ihq
+  rcases mono p with e | e
+  · rw [h] at e; cases e
+  · rw [← e, h]
+
+/-- With no anchor and no record a pinned test is unknown. -/
+theorem pinned_needs_an_anchor (f : Option T → K) :
+    (Pred.pinned f : Pred C T).eval (none, none) = none := rfl
+
+/-- On a record a pinned test says what the unpinned one does. -/
+theorem pinned_agrees_on_records (f : Option T → K) (c : Option C) (t : T) :
+    (Pred.pinned f : Pred C T).eval (c, some t)
+      = (Pred.fine fun x => f (some x) : Pred C T).eval (c, some t) := by
+  cases c <;> rfl
+
+/-- A tree filled in can fail the null test the city alone passed. -/
+theorem pinned_is_not_monotone :
+    ∃ (p : Pred Unit Unit) (r r' : Row Unit Unit),
+      Refines r r' ∧ p.eval r = some true ∧ p.eval r' = some false :=
+  ⟨.pinned fun t => some t.isNone, (some (), none), (some (), some ()),
+    ⟨Or.inr rfl, Or.inl rfl⟩, rfl, rfl⟩
 
 theorem true_or_holds (q : Pred C T) (r : Row C T) :
     (Pred.or (.const true) q).eval r = some true := by
@@ -207,10 +252,10 @@ theorem cityRows_nil [DecidableEq C] (parent : T → C) (c : C) :
     cityRows parent [] c = [(some c, none)] := by
   simp [cityRows]
 
-/-- **Nonqualifying is empty**: a source whose records all fail the WHERE
+/-- **Nonqualifying is empty**: a source whose records all fail an unpinned WHERE
 keeps what the same cities with no records keep. -/
 theorem nonqualifying_is_empty [DecidableEq C] (parent : T → C) (p : Pred C T)
-    (cs : List C) (ts : List T) (h : kept p (stream parent cs ts) = []) :
+    (hu : p.Unpinned) (cs : List C) (ts : List T) (h : kept p (stream parent cs ts) = []) :
     kept p (stream parent cs []) = [] := by
   unfold stream at h ⊢
   cases hc : cs.isEmpty
@@ -220,7 +265,7 @@ theorem nonqualifying_is_empty [DecidableEq C] (parent : T → C) (p : Pred C T)
     rw [cityRows_nil, List.mem_singleton] at hr
     subst hr
     obtain ⟨r', hr', hrf⟩ := cityRows_refines parent ts c
-    exact h r' ⟨c, hcs, hr'⟩ (eval_true_mono p hrf hp)
+    exact h r' ⟨c, hcs, hr'⟩ (eval_true_mono p hu hrf hp)
   · simp only [hc, ↓reduceIte] at h ⊢
     exact h
 
@@ -414,10 +459,10 @@ theorem result_depends_on_kept (items : List (Item C T)) (p p' : Pred C T)
 
 /-- A source whose records all fail returns what an empty one does. -/
 theorem nonqualifying_returns_empty (items : List (Item C T)) (parent : T → C) (p : Pred C T)
-    (cs : List C) (ts : List T) (hc : ∀ i ∈ items, i.computed = i)
+    (hu : p.Unpinned) (cs : List C) (ts : List T) (hc : ∀ i ∈ items, i.computed = i)
     (h : kept p (stream parent cs ts) = []) :
     keyless items p (stream parent cs ts) = keyless items p (stream parent cs []) :=
-  result_depends_on_kept items p p _ _ hc (h.trans (nonqualifying_is_empty parent p cs ts h).symm)
+  result_depends_on_kept items p p _ _ hc (h.trans (nonqualifying_is_empty parent p hu cs ts h).symm)
 
 /-- **Storage independence**: a select reads the same with every item
 computed. -/
@@ -449,6 +494,15 @@ theorem padded_survives_beside_total {κ : Type} [DecidableEq κ] (key : Row C T
   cases dedup ((kept p rows).filterMap key) with
   | nil => simp [h, hne]
   | cons _ _ => simp
+
+/-- **Adding a field removes no row.** Beside a total, a select has a row
+whatever the WHERE keeps, so appending any item (a key's value over the total
+included: `(count(x) by *) + x`) leaves one. A bare aggregate added beside a
+key is no such field: it changes what the aggregate groups by. -/
+theorem adding_a_field_keeps_rows {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (items more : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : items.any Item.isTotal) : padded key (items ++ more) p rows ≠ [] :=
+  padded_survives_beside_total key (items ++ more) p rows (by simp [List.any_append, h])
 
 /-- A padded row's key is NULL or a kept row's: padding invents no key. -/
 theorem padded_keys_are_kept {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
@@ -610,6 +664,18 @@ example : padded treeKey [stored 99] yes (src noRecords) = [(none, [some 99])] :
 example : padded treeKey [countX] yes (src noRecords) = [(none, [some 0])] := by decide
 example : padded treeKey [stored 99] (xGt 100) (src noRecords) = [] := by decide
 example : padded treeKey [countX] (xGt 100) (src x12) = [(none, [some 0])] := by decide
+
+/-- `where fun_stored > 50 select x, fun_stored, count(x) by *` with
+`fun_stored = 47`: the scalar is shown whatever its condition. -/
+example : padded treeKey [stored 47, countX] (.const (decide ((47 : Int) > 50))) (src x12)
+    = [(none, [some 47, some 0])] := by decide
+
+/-- A HAVING reads the completed row: `having n = 0` keeps it, `having n > 0`
+and `having x > 150` (NULL there) do not. -/
+example : having (fun r => decide (r.2 = [some 0])) (padded treeKey [countX] (xGt 100) (src x12))
+    = [(none, [some 0])] := by decide
+example : having (fun r => r.1.isSome) (padded treeKey [countX] (xGt 100) (src x12)) = [] := by
+  decide
 example : padded treeKey [] yes (src noRecords) = [] := by decide
 example : padded treeKey [lit 1] yes (src x12) = [(some 1, [some 1]), (some 2, [some 1])] := by
   decide
@@ -639,7 +705,8 @@ def town : List (Row Nat Plant) := stream (fun t => t.2.2.2) cities plants
 
 def popGt (n : Int) : Pred Nat Plant := .coarse fun c => some (decide (pop c > n))
 def treeXGt (n : Int) : Pred Nat Plant := .fine fun t => some (decide (t.2.1 > n))
-def treeXNotGt (n : Int) : Pred Nat Plant := .fine fun t => some (decide ¬(t.2.1 > n))
+def treeXNotGt (n : Int) : Pred Nat Plant :=
+  .pinned fun t => some ((t.map fun t => decide (t.2.1 > n)).getD false = false)
 
 def countTree : Agg Nat Plant := ⟨cnt, .fine fun t => some t.1⟩
 def countCity : Agg Nat Plant := ⟨cnt, .coarse fun c => some c⟩
@@ -673,8 +740,47 @@ example : grouped cityKey [countTree] [] (popGt 100) town = [] := by decide
 example : padded cityKey [.total countTree .compute] (popGt 100) town = [(none, [some 0])] := by
   decide
 
-/-- `not` cannot turn a missing tree into a match. -/
-example : grouped cityKey [countTree] [] (treeXNotGt 100) town = [(1, [some 1])] := by decide
+/-- `not (x > 100)` is its `coalesce` spelling: pinned to the city, it holds
+where there is no tree. -/
+example : grouped cityKey [countTree] [] (treeXNotGt 100) town
+    = [(1, [some 1]), (3, [some 0])] := by decide
+
+/-! ### NULL-absorbing tests pin to the city
+
+A null test, a `coalesce` and a CASE are one rule, keys included: over city 3
+each reads a NULL tree. Selecting the tree itself anchors nothing. -/
+
+def xNull : Pred Nat Plant := .pinned fun t => some (t.map (·.2.1)).isNone
+def xNotNullAt : Pred Nat Plant := .pinned fun t => some (t.map (·.2.1)).isSome
+def xZero : Pred Nat Plant := .pinned fun t => some (decide ((t.map (·.2.1)).getD 0 = 0))
+def heightNull : Pred Nat Plant := .pinned fun t => some (t.bind (·.2.2.1)).isNone
+def treeNull : Pred Nat Plant := .pinned fun t => some t.isNone
+def treeNotNull : Pred Nat Plant := .pinned fun t => some t.isSome
+def countHeight : Agg Nat Plant := ⟨cnt, .fine (·.2.2.1)⟩
+def treeId : Row Nat Plant → Option Nat := fun r => r.2.map (·.1)
+
+example : grouped cityKey [] [] xNull town = [(3, [])] := by decide
+example : grouped cityKey [] [] xNotNullAt town = [(1, []), (2, [])] := by decide
+example : grouped cityKey [] [] xZero town = [(3, [])] := by decide
+example : grouped cityKey [] [] heightNull town = [(2, []), (3, [])] := by decide
+example : grouped cityKey [] [] treeNull town = [(3, [])] := by decide
+example : grouped cityKey [] [] treeNotNull town = [(1, []), (2, [])] := by decide
+example : grouped cityKey [] [] (.and treeNotNull heightNull) town = [(2, [])] := by decide
+example : grouped cityKey [] [] (.and treeNotNull xNull) town = [] := by decide
+example : grouped treeId [] [] heightNull town = [(3, [])] := by decide
+example : grouped treeId [] [] treeNull town = [] := by decide
+example : grouped cityKey [countTree] [] xNull town = [(3, [some 0])] := by decide
+example : grouped cityKey [countTree] [] heightNull town = [(2, [some 1]), (3, [some 0])] := by
+  decide
+example : grouped cityKey [countHeight] [] heightNull town
+    = [(2, [some 0]), (3, [some 0])] := by decide
+example : grouped cityKey [countTree] [] (.or xNull (popGt 5)) town
+    = [(1, [some 2]), (3, [some 0])] := by decide
+
+/-- An aggregate's argument population pins as a selection of it does. -/
+example : keyless [.total countCity .compute] xNull town = [[some 1]] := by decide
+example : keyless [.total countCity .compute] heightNull town = [[some 2]] := by decide
+example : keyless [.total countTree .compute] heightNull town = [[some 1]] := by decide
 
 /-- A stored copy of `count(tree) by *` is read with no WHERE and recomputed
 under one; a stored scalar holding the same 3 is not. -/

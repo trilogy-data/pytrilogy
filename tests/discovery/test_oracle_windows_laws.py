@@ -283,7 +283,7 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or scoped_eval(where, r, ROWS3) is True]
     groups = grouped(kept, keys) or padded(
-        keys, [target_text(t, keys) for t in targets], hv
+        keys, [target_text(t, keys) for t in targets]
     )
     wins = {
         i: (

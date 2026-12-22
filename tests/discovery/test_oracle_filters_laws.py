@@ -201,8 +201,11 @@ def oracle(keys, targets, where, hv, order, limit, alone: bool, texts: list[str]
         for i, t in enumerate(targets)
         if t[0] == "win"
     }
-    if not groups and padded(keys, texts, hv):
-        return [(None,) * len(keys) + tuple(_padded_value(t, kept) for t in targets)]
+    if not groups and padded(keys, texts):
+        values = [_padded_value(t, kept) for t in targets]
+        if hv is not None and not having_holds(hv, values):
+            return []
+        return [(None,) * len(keys) + tuple(values)]
     out = []
     for key, group in groups.items():
         values = []

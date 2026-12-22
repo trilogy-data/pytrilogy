@@ -38,8 +38,8 @@ from tests.discovery.test_oracle_sweep_laws import (
     THRESHOLDS,
     aggregate,
     both,
-    is_total,
     lit,
+    reads_total,
     same_rows,
 )
 from tests.discovery.test_oracle_windows_laws import shape5
@@ -328,7 +328,7 @@ def read_select(rng, keys, names, rows, prefix: str = "r", member=None, label="o
     if not group and not kept:
         groups[()] = []
     # beside a total, no kept row is one padded row (`padded_survives_beside_total`)
-    padded = not groups and hv is None and any(is_total(o) for o in outputs)
+    padded = not groups and any(reads_total(o) for o in outputs)
     if padded:
         groups[(None,) * len(group)] = []
     ranks = {

@@ -580,6 +580,8 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                 ("keeps_empty_total", c.keeps_empty_total),
                 ("total_of_constants", c.total_of_constants),
                 ("where_filters_total", c.where_filters_total),
+                ("completed_atoms", bool(c.completed_atoms)),
+                ("padded_values", bool(c.padded_values)),
             )
             if on
         ],

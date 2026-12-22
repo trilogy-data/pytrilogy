@@ -17,6 +17,8 @@ from trilogy.core.constants import UNNEST_NAME
 from trilogy.core.enums import AddressType, Derivation, JoinType, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import combine_condition_atoms
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.functions import BuildAggregateWrapper
@@ -26,7 +28,7 @@ from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
-from trilogy.core.padding import totals_by_all
+from trilogy.core.padding import scalar_side, totals_by_all
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.core.utility import safe_quote
@@ -331,7 +333,11 @@ class CTERenderer(GroupByRenderer):
         source = self._cte_source(cte)
         final_joins = (cte.joins or []) if cte.render_from_clause else []
         placement = cte.condition_placement
-        final_joins, where = _where_beside_total(cte, final_joins, placement.where)
+        held, completed = _split_completed(cte, placement.where)
+        final_joins, where = _where_beside_total(cte, final_joins, held)
+        if completed is not None:
+            rest = decompose_condition(where) if where is not None else []
+            where = combine_condition_atoms([*rest, completed])
         if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
             raise InvalidSyntaxException(
                 "Window functions are not allowed in a `having` clause for this "
@@ -503,7 +509,12 @@ class CTERenderer(GroupByRenderer):
         if self._hidden_inline_unnests(final):
             assert isinstance(final, CTE)
             return compiled + self._project_over_hidden_unnest(final)
-        if isinstance(final, CTE) and final.pad_total and not _keeps_its_total(final):
+        if (
+            isinstance(final, CTE)
+            and final.pad_total
+            and not _keeps_its_total(final)
+            and not _joins_a_kept_total_last(final)
+        ):
             return compiled + self._pad_total(final)
         return compiled + [self.render_cte(final, auto_sort=False)]
 
@@ -621,6 +632,36 @@ def _one_total_row(cte: CTE) -> bool:
     )
 
 
+def _split_completed(
+    cte: CTE, where: BoolExpr | None
+) -> tuple[BoolExpr | None, BoolExpr | None]:
+    """The WHERE less its HAVING atoms, and those: a HAVING filters the
+    completed rows, a padded total's own included."""
+    if where is None or not cte.completed_atoms:
+        return where, None
+    atoms = decompose_condition(where)
+    return (
+        combine_condition_atoms([a for a in atoms if a not in cte.completed_atoms]),
+        combine_condition_atoms([a for a in atoms if a in cte.completed_atoms]),
+    )
+
+
+def _joins_a_kept_total_last(cte: CTE) -> bool:
+    """`A RIGHT JOIN t on w`: t's row is the CTE's, whatever w keeps of A."""
+    if cte.condition_placement.having is not None or cte.completed_atoms:
+        return False
+    joins, where = _where_beside_total(cte, cte.joins, cte.condition_placement.where)
+    last = joins[-1] if joins else None
+    return (
+        where is None
+        and isinstance(last, Join)
+        and last.join_type == JoinType.RIGHT_OUTER
+        and isinstance(last.right, CTE)
+        and _one_total_row(last.right)
+        and _keeps_its_total(last.right)
+    )
+
+
 def _where_beside_total(
     cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
 ) -> tuple[list[Join | UnnestJoin], BoolExpr | None]:
@@ -645,13 +686,15 @@ def _where_beside_total(
             for other in joins
         ):
             continue
-        rest = [j for j in joins if j is not join]
+        # stored scalars joined past the total stay past it
+        after = [j for j in joins[joins.index(join) + 1 :] if scalar_side(j)]
+        rest = [j for j in joins if j is not join and j not in after]
         if where is None or any(
             name in cte.source_map.get(a, [])
             for c in where.concept_arguments
             for a in (c.address, body_column(c).address)
         ):
-            return rest + [join], where
+            return rest + [join] + after, where
         moved = replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
-        return rest + [moved], None
+        return rest + [moved] + after, None
     return joins, where

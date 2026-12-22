@@ -401,6 +401,8 @@ def _side_keys(
     stamp: NullProvenance,
 ) -> _SideKeys:
     out = _SideKeys()
+    # a side carrying the total is the one that brings the total's row
+    holds_total = any(_computes_one_row(c) for c in visible)
     for concept in visible:
         if concept.address in unfinished:
             continue
@@ -409,13 +411,27 @@ def _side_keys(
         if node in nodes.partials:
             out.partials.add(node)
         # the FIRST concept spelling the node decides the provenance
-        if node in nodes.nullables and node not in out.nullables:
+        if (
+            node in nodes.nullables
+            and node not in out.nullables
+            and (holds_total or not _null_beside_total(concept, stamp))
+        ):
             out.nullables.add(node)
             if stamp.values(concept):
                 out.values.add(node)
         if node in nodes.padded:
             out.rollups.add(node)
     return out
+
+
+def _null_beside_total(concept: BuildConcept, stamp: NullProvenance) -> bool:
+    """A key NULL only on the row a total keeps in the select being built; a
+    rowset's body has returned that row, so its columns hold it."""
+    return (
+        concept.derivation != Derivation.ROWSET
+        and concept.address in stamp.beside_total
+        and not stamp.values(concept)
+    )
 
 
 def _hosts_domain(

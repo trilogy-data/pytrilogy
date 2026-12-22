@@ -43,6 +43,13 @@ PRODUCT = "local.product_id"
 ITEM = "local.item_id"
 
 
+# NULL on a customer with no order
+_BIG = """
+auto big <- amount > 15;
+auto big_customer <- filter name where big;
+"""
+
+
 def _keyspace(model: str, query: str, arm: bool = False) -> Keyspace:
     info, _ = plan(model, query, arm)
     return info.keyspace
@@ -104,25 +111,27 @@ def test_demanded_partial_key_adds_its_extension_region():
 
 def test_concept_is_defined_only_where_its_keys_are_present():
     keyspace = _keyspace(
-        CUSTOMERS_DERIVED,
-        "select customer_id, name, undelivered,"
-        " concat(name, '-', cast(undelivered as string)) -> tag;",
+        CUSTOMERS_DERIVED + _BIG,
+        "select customer_id, name, big,"
+        " concat(name, '-', cast(big as string)) -> tag;",
     )
     (extension,) = _extensions(keyspace)
     assert keyspace.defined_on("local.name", extension)
-    assert not keyspace.defined_on("local.undelivered", extension)
+    assert not keyspace.defined_on("local.big", extension)
     assert not keyspace.defined_on("local.tag", extension)
-    assert _absent(keyspace, "local.undelivered") == [frozenset({CUSTOMER})]
+    assert _absent(keyspace, "local.big") == [frozenset({CUSTOMER})]
 
 
 def test_aggregate_by_the_span_is_defined_on_the_extension_region():
     keyspace = _keyspace(
-        CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY,
-        "select customer_id, undelivered, activity;",
+        CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY + _BIG,
+        "select customer_id, big, undelivered, activity;",
     )
     (extension,) = _extensions(keyspace)
     assert keyspace.defined_on("local.activity", extension)
-    assert not keyspace.defined_on("local.undelivered", extension)
+    assert not keyspace.defined_on("local.big", extension)
+    # a null test is pinned to the select's rows: true where no order is
+    assert keyspace.defined_on("local.undelivered", extension)
 
 
 def test_join_axis_only_key_adds_no_region():
@@ -187,7 +196,9 @@ def test_where_null_rejecting_an_absent_concept_empties_the_region(monkeypatch):
         "select customer_id, undelivered where undelivered = false;",
     )
     (extension,) = _extensions(keyspace)
-    assert extension.emptied_by == frozenset({"local.undelivered"})
+    assert extension.emptied_by == frozenset(
+        {"local.undelivered", "local.delivery_date"}
+    )
     assert keyspace.families == ()
     # a merge below the WHERE still sees the dead region's padding
     assert keyspace.in_play_spans == frozenset({CUSTOMER})
@@ -585,10 +596,10 @@ def test_basic_over_an_aggregate_is_keyed_on_what_it_reads():
 
 
 def test_extension_row_carries_what_its_span_reaches():
-    keyspace = _keyspace(CUSTOMERS_DERIVED, "select customer_id, name, undelivered;")
+    keyspace = _keyspace(CUSTOMERS_DERIVED + _BIG, "select customer_id, name, big;")
     (extension,) = _extensions(keyspace)
     assert keyspace.carried_on("local.name", extension)
-    assert not keyspace.carried_on("local.undelivered", extension)
+    assert not keyspace.carried_on("local.big", extension)
     assert keyspace.region_of(extension.spans) is extension
 
 
@@ -605,7 +616,7 @@ def test_demanded_region_gets_a_domain_whatever_the_outputs():
 
 
 def test_unnamed_span_rides_the_domain_as_a_hidden_member():
-    info, _ = plan(CUSTOMERS_DERIVED, "select name, undelivered;")
+    info, _ = plan(CUSTOMERS_DERIVED + _BIG, "select name, big;")
     ((gid, spans),) = _domains(info).items()
     assert spans == frozenset({CUSTOMER})
     assert CUSTOMER in info.group_attrs[gid].carried_keys
@@ -702,20 +713,20 @@ def test_entity_is_spelled_the_same_with_and_without_a_license(monkeypatch):
     """`customer_id as c2` earlier in the session adds a spelling of the
     customer, which stays `customer_id`'s: healing the last `~` must not change
     that, so the plan keyspace (no license left) and heal's (as authored) key
-    `undelivered_customer` alike."""
+    `big_customer` alike."""
     healed, planned = Spy(build_keyspace), Spy(build_keyspace)
     monkeypatch.setattr(partial_bridging, "build_keyspace", healed)
     monkeypatch.setattr(rowset_witness, "build_keyspace", planned)
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY)
+    executor.parse_text(CUSTOMERS_DERIVED + _BIG)
     executor.generate_sql("select customer_id as c2, status;")
     healed.seen.clear()
     planned.seen.clear()
-    executor.generate_sql("select undelivered_customer;")
+    executor.generate_sql("select big_customer;")
     assert _extensions(planned.seen[0]) == []
-    spelled = healed.seen[0].keys_by_address["local.undelivered_customer"]
+    spelled = healed.seen[0].keys_by_address["local.big_customer"]
     assert spelled == frozenset({"local.customer_id"})
-    assert planned.seen[0].keys_by_address["local.undelivered_customer"] == spelled
+    assert planned.seen[0].keys_by_address["local.big_customer"] == spelled
 
 
 def test_sub_plan_without_the_where_inherits_the_statement_heal(monkeypatch):

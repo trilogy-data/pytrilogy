@@ -355,6 +355,10 @@ class SelectLineage(ReferenceReplaceable, Namespaced):
     # un-pinned aggregate materialized in this select's projection scope, so no
     # shared authoring object ever carries the spec.
     grouping: AggregateGrouping | None = None
+    # WHERE atoms over stored scalars the select also shows, taken out of the
+    # WHERE: they keep every row or none, never the scalar's own row
+    # (`populations._row_gate`).
+    row_gate: WhereClause | None = None
     _folded_where: WhereClause | None = dc_field(
         default=None, init=False, repr=False, compare=False
     )

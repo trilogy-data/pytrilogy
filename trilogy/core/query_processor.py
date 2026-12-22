@@ -485,7 +485,10 @@ def _process_query(
         supports_full_join,
     )
     if final_ctes and build_lineage_sink:
-        mark_padding(final_ctes, build_lineage_sink[-1], environment)
+        authored = {c.address for c in statement.output_components} - set(
+            statement.hidden_components
+        )
+        mark_padding(final_ctes, build_lineage_sink[-1], environment, authored)
     derived_value_scopes = _derived_value_scopes(
         build_lineage_sink, environment, join_clauses
     )

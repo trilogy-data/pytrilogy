@@ -210,10 +210,7 @@ def _forced_true_proofs(value: object) -> set[str]:
     satisfied, so everything THAT condition proves non-null holds too, both
     for an inline condition and for a concept whose lineage is one (a flag
     defined as ``x is not null`` proves ``x`` non-null when forced TRUE)."""
-    while isinstance(value, BuildParenthetical):
-        value = value.content  # type: ignore[assignment]
-    if isinstance(value, BuildConcept) and isinstance(value.lineage, CONDITION_TYPES):
-        return condition_proves_non_null(value.lineage)
+    value = _named_expression(value)
     if isinstance(value, CONDITION_TYPES):
         return condition_proves_non_null(value)
     return set()
@@ -233,10 +230,20 @@ def _unwrap_parens(value: object) -> object:
     return value
 
 
+def _named_expression(value: object) -> object:
+    """What a flag tests, its grain pin's expression included."""
+    value = _unwrap_parens(value)
+    if isinstance(value, BuildConcept) and value.lineage is not None:
+        value = value.lineage
+    if isinstance(value, BuildFunction) and is_grain_pinned(value):
+        value = value.arguments[0]
+    return _unwrap_parens(value)
+
+
 def _forced_false_proofs(value: object) -> set[str]:
     """`not (x is null)` reads `coalesce(x is null, False) = False`: forcing
     the null test FALSE forces `x` non-null."""
-    value = _unwrap_parens(value)
+    value = _named_expression(value)
     if (
         isinstance(value, BuildFunction)
         and value.operator == FunctionType.COALESCE
