@@ -58,7 +58,7 @@ from trilogy.telemetry.tracer import statement_span, traced_fetch
 from trilogy.utility import safe_open
 
 if TYPE_CHECKING:
-    from trilogy.execution.state import RefreshPolicy, StateStore
+    from trilogy.execution.state import ColumnStatsCache, RefreshPolicy, StateStore
 
 
 def get_statement_type(statement: PROCESSED_STATEMENT_TYPES) -> str:
@@ -528,7 +528,10 @@ def _plan_and_execute_refresh(
 
 
 def _plan_refresh(
-    exec: Executor, policy: "RefreshPolicy", script: Path | None
+    exec: Executor,
+    policy: "RefreshPolicy",
+    script: Path | None,
+    cache: "ColumnStatsCache | None" = None,
 ) -> "tuple[RefreshPlan, StateStore | None]":
     """Plan one script, plus the store the plan was read through, for the build
     and the post-run snapshot to continue with."""
@@ -539,7 +542,7 @@ def _plan_refresh(
         new_state_store,
     )
 
-    store = new_state_store()
+    store = new_state_store(cache=cache)
     plan = create_refresh_plan(exec, policy=policy, state_store=store)
     # A refresh script can write anything, so nothing read before one is kept.
     if any(asset.kind == RefreshKind.SCRIPT for asset in plan.refresh_assets):
@@ -547,6 +550,24 @@ def _plan_refresh(
     stores = get_run_stores()
     if stores is not None and script is not None:
         stores.keep(script, store)
+    return plan, store
+
+
+def plan_script_refresh(
+    exec: Executor,
+    policy: "RefreshPolicy",
+    script: Path | None,
+    cache: "ColumnStatsCache | None" = None,
+) -> "tuple[RefreshPlan, StateStore | None]":
+    """What refreshing an already-parsed script would build. An empty plan is
+    ``trilogy refresh`` exiting 2, so anything answering "does this have work?"
+    asks here."""
+    validate_refresh_policy(policy, exec.environment)
+    plan, store = _plan_refresh(exec, policy, script, cache)
+    if not plan.refresh_assets:
+        require_a_source_of_truth(
+            exec.environment.datasources.values(), plan.watermarks
+        )
     return plan, store
 
 
@@ -570,13 +591,7 @@ def execute_script_for_refresh(
         if isinstance(x, ProcessedValidateStatement):
             validation.append(x)
 
-    validate_refresh_policy(policy, exec.environment)
-
-    plan, store = _plan_refresh(exec, policy, node.path)
-    if not plan.refresh_assets:
-        require_a_source_of_truth(
-            exec.environment.datasources.values(), plan.watermarks
-        )
+    plan, store = plan_script_refresh(exec, policy, node.path)
     addr_map = {
         ds_id: ds.safe_address for ds_id, ds in exec.environment.datasources.items()
     }
@@ -618,12 +633,7 @@ def execute_refresh_mode(
     from trilogy.execution.state import RefreshPolicy
 
     policy = policy if policy is not None else RefreshPolicy()
-    validate_refresh_policy(policy, exec.environment)
-    plan, store = _plan_refresh(exec, policy, script)
-    if not plan.refresh_assets:
-        require_a_source_of_truth(
-            exec.environment.datasources.values(), plan.watermarks
-        )
+    plan, store = plan_script_refresh(exec, policy, script)
     addr_map = {
         ds_id: ds.safe_address for ds_id, ds in exec.environment.datasources.items()
     }

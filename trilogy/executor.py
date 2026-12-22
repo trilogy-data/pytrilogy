@@ -12,7 +12,13 @@ from dataclasses import replace as dc_replace
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from trilogy.constants import CONFIG, MagicConstants, Rendering, logger
+from trilogy.constants import (
+    BUILT_THROUGH_METADATA,
+    CONFIG,
+    MagicConstants,
+    Rendering,
+    logger,
+)
 from trilogy.core.address_inputs import collect_source_addresses, provider_cte
 from trilogy.core.enums import (
     AddressType,
@@ -375,6 +381,8 @@ class Executor:
         self._assertions_suspended = False
         # targets whose build in progress can pad a row (`may_pad`)
         self._padded_builds: set[str] = set()
+        # What a parquet asset being built is current to (see stamping_builds).
+        self._built_through: str | None = None
         # None until telemetry first asks for operator detail; then whether
         # the engine agreed to keep profiles for this connection.
         self._profiling: bool | None = None
@@ -726,6 +734,17 @@ class Executor:
             yield
         finally:
             self._assertions_suspended = previous
+
+    @contextmanager
+    def stamping_builds(self, built_through: str | None) -> Generator[None, None, None]:
+        """Record this in the footer of a parquet asset built inside the block,
+        where a build of no rows leaves it nowhere else to be read from."""
+        previous = self._built_through
+        self._built_through = built_through
+        try:
+            yield
+        finally:
+            self._built_through = previous
 
     def _partition_chunks(self, partitions: list | None) -> list[list] | None:
         """Split a slice list into statement-sized chunks, or None if unsliced.
@@ -1386,6 +1405,15 @@ class Executor:
             format_options = _copy_format_options(
                 query.target_type, self._write_storage(query)
             )
+            if (
+                self._built_through is not None
+                and query.datasource is not None
+                and query.target_type == IOType.PARQUET
+            ):
+                stamp = self._built_through.replace("'", "''")
+                format_options += (
+                    f", KV_METADATA {{{BUILT_THROUGH_METADATA}: '{stamp}'}}"
+                )
             # The staged path is already the safety copy, so DuckDB's own
             # tmp_-and-rename step (on by default over an existing file) is
             # redundant and would leave its tmp_ file behind on failure.

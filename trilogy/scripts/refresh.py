@@ -847,6 +847,11 @@ def _preview_directory_refresh(
     return True, phys_graph
 
 
+def directory_is_fresh(cli_params: CLIRuntimeParams, input_path: Path) -> bool:
+    _, stale = _preview_directory_refresh(cli_params, input_path)
+    return stale is None
+
+
 def _run_refresh_plan(
     exec: Executor,
     plan: RefreshPlan,

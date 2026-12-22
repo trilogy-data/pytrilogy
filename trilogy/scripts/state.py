@@ -12,12 +12,13 @@ The same snapshot is produced post-execution by ``run``/``refresh``
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path as PathlibPath
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
-from click import UNPROCESSED, argument, option, pass_context
+from click import UNPROCESSED, UsageError, argument, option, pass_context
 from click import Path as ClickPath
 from click.exceptions import Exit
 
@@ -65,6 +66,9 @@ from trilogy.scripts.common import (
     handle_execution_exception,
 )
 from trilogy.utility import utc_now_iso
+
+if TYPE_CHECKING:
+    from trilogy.execution.envs import EnvActivation
 
 
 def _merge_dicts(parts: list[dict]) -> dict:
@@ -519,6 +523,44 @@ def maybe_write_state_snapshot(
         print_warning(f"State snapshot failed: {e}")
 
 
+def _judge_targets(
+    cli_params: CLIRuntimeParams,
+    activation: EnvActivation | None,
+    targets_path: PathlibPath,
+    verdicts_path: PathlibPath,
+    time_limit: float | None,
+) -> None:
+    from trilogy.scripts.display import print_info
+    from trilogy.scripts.state_targets import (
+        TargetVerdict,
+        probe_targets,
+        read_targets,
+    )
+
+    targets = read_targets(targets_path)
+    counts: Counter[str] = Counter()
+    verdicts_path.parent.mkdir(parents=True, exist_ok=True)
+    # Line buffered: a killed probe keeps what it decided.
+    with open(verdicts_path, "w", buffering=1, encoding="utf-8") as out:
+
+        def record(verdict: TargetVerdict) -> None:
+            out.write(verdict.to_line())
+            counts[verdict.verdict.value] += 1
+
+        probe_targets(
+            targets, cli_params, activation, record, cli_params.parallelism, time_limit
+        )
+    summary = {
+        "targets": len(targets),
+        "fresh": counts["fresh"],
+        "stale": counts["stale"],
+        "unknown": counts["unknown"],
+        "undecided": len(targets) - counts.total(),
+    }
+    emit_report("target_verdicts", path=str(verdicts_path), summary=summary)
+    print_info(", ".join(f"{count} {name}" for name, count in summary.items()))
+
+
 def _show_snapshot(snapshot: StateSnapshot) -> None:
     """Human-facing rendering; in json display mode this emits a single
     ``state_snapshot`` event on the stdout stream."""
@@ -649,6 +691,30 @@ def state_merge(
     default=None,
     help="Probe this deployment environment's tables (overrides the activated one)",
 )
+@option(
+    "--targets",
+    type=ClickPath(exists=True, dir_okay=False),
+    default=None,
+    help=(
+        "Judge each target in this JSON list of {key, entrypoint, params} "
+        "instead of INPUT: would refreshing it build anything?"
+    ),
+)
+@option(
+    "--verdicts",
+    type=ClickPath(dir_okay=False),
+    default=None,
+    help=(
+        "With --targets, write a JSON line per target here as it is judged: "
+        "{key, verdict: fresh|stale|unknown, reason}"
+    ),
+)
+@option(
+    "--time-limit",
+    type=float,
+    default=None,
+    help="With --targets, stop after this many seconds; the rest get no verdict",
+)
 @report_options
 @argument("conn_args", nargs=-1, type=UNPROCESSED)
 @pass_context
@@ -663,6 +729,9 @@ def state(
     output: str | None,
     state_max_partitions: str | None,
     environment: str | None,
+    targets: str | None,
+    verdicts: str | None,
+    time_limit: float | None,
     report_file: str | None,
     run_id: str | None,
     conn_args,
@@ -673,6 +742,10 @@ def state(
     never writes. Exit 0 on success, 1 on error.
     """
     validate_dialect(dialect, "state")
+    if (targets is None) != (verdicts is None):
+        raise UsageError("--targets and --verdicts go together")
+    if targets is None and time_limit is not None:
+        raise UsageError("--time-limit applies to --targets")
 
     cli_params = CLIRuntimeParams(
         input=input,
@@ -706,6 +779,15 @@ def state(
                 environment, str(input), cli_params.config_path
             )
             announce_activation(activation)
+            if targets and verdicts:
+                _judge_targets(
+                    cli_params,
+                    activation,
+                    PathlibPath(targets),
+                    PathlibPath(verdicts),
+                    time_limit,
+                )
+                return
             sink = get_report_sink()
             with env_activation_scope(activation):
                 snapshot = cap_snapshot(
