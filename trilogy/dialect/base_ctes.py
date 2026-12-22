@@ -534,10 +534,23 @@ class CTERenderer(GroupByRenderer):
             column = f"{name}.{q}{c.safe_address}{q}"
             value = f"coalesce({column}, 0)" if c.zero_on_empty else column
             columns.append(f"{value} as {q}{c.safe_address}{q}")
+        shown = {
+            c.address: c
+            for c in cte.output_columns
+            if c.address not in cte.hidden_concepts
+        }
+        order_by = [
+            self.render_ordering(
+                f"{name}.{q}{shown[i.expr.address].safe_address}{q}", i.order
+            )
+            for i in (cte.order_by.items if cte.order_by else [])
+            if isinstance(i.expr, BuildConcept) and i.expr.address in shown
+        ]
         outer = self.render_sql_template(
             select_columns=columns,
             base=f"(SELECT 1 as {pad}) as {pad}",
             joins=[f"LEFT OUTER JOIN {name} on 1=1"],
+            order_by=order_by or None,
             limit=None,
         )
         return [

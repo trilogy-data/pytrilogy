@@ -397,6 +397,10 @@ FOUND_SEEDS_511 = [390302, 430944]
 # 0.3.519: a wrapped join and a join of a wrapped side spelled one identifier,
 # so FINAL folded the two and read a column off a side it never joined (404253)
 FOUND_SEEDS_519 = [404253]
+# #1366: a one-row WHERE left on a keyed final beside a total kept nothing,
+# not the total's row (884); a gate moved below a keyless select took its
+# HAVING with it (1736)
+FOUND_SEEDS_1366 = [884, 1736]
 
 
 def _seed(seed: int):
@@ -431,6 +435,7 @@ def _seed(seed: int):
             *FOUND_SEEDS_510,
             *FOUND_SEEDS_511,
             *FOUND_SEEDS_519,
+            *FOUND_SEEDS_1366,
             *OPEN,
             8920,
         )

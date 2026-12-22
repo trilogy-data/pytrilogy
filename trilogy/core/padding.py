@@ -620,6 +620,21 @@ def gate_keyless(
     final.condition = condition
 
 
+def _gate_left_beside_total(final: CTE, statement: BuildSelectLineage) -> bool:
+    """A WHERE of one-row values left on a final that shows a total holds of
+    every row or of none: where none, the final is empty and the total's one
+    row is still the answer (`Population.padded_survives_beside_total`)."""
+    return (
+        statement.where_clause is not None
+        and statement.having_clause is None
+        and _one_row(final.condition)
+        and any(
+            c.granularity == Granularity.SINGLE_ROW and c.aggregate_lineage
+            for c in statement.output_components
+        )
+    )
+
+
 def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
     """A WHERE of one-row values, read off a padded total's one-row parent,
     holds of every row or of none, so the total reads the rows it keeps and
@@ -774,6 +789,7 @@ def mark_padding(
         gate_keyless(final, ctes, shown, where)
     if statement_pads(statement):
         gate_beside_total(final, ctes, shown)
+        final.pad_total = final.pad_total or _gate_left_beside_total(final, statement)
     else:
         final.where_filters_total = statement.where_clause is not None
     bodies: dict[str, tuple[bool, bool]] | None = None
