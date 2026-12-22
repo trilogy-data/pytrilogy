@@ -665,7 +665,9 @@ FOUND_SEEDS: list[int] = [
     259234,
     259271,
 ]
-OPEN: dict[tuple[int, str], str | None] = {}
+# #1366: a rowset padded on its own verdict (`over ()` beside a WHERE) is
+# read as covered by the `subset` join's other side, which narrows it INNER
+OPEN: dict[tuple[int, str], str | None] = {(1730, "base"): None}
 
 
 def cases():

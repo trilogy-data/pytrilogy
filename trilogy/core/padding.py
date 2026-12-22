@@ -458,15 +458,25 @@ def _in_dependency_order(ctes: list[CTE | UnionCTE]) -> None:
     ctes[:] = out
 
 
+def _padded_totals(cte: CTE) -> list[CTE]:
+    return [
+        j.right
+        for j in cte.joins
+        if isinstance(j, Join)
+        and j.join_type in (JoinType.FULL, JoinType.RIGHT_OUTER)
+        and not j.pairs
+        and not j.concepts
+        and isinstance(j.right, CTE)
+        and totals_by_all(j.right)
+    ]
+
+
 def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
     """A total padded beside rows a gate keeps reads the rows it keeps: the
     total over none where the gate fails."""
     gates = _gates(final)
     moved = False
-    for join in final.joins:
-        total = _total_join(join, False)
-        if total is None:
-            continue
+    for total in _padded_totals(final):
         for gate in gates:
             if not _reads_cte(total, gate.name, set()):
                 total.parent_ctes = assume_unique([*total.parent_ctes, gate])
@@ -489,7 +499,6 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
     value so that it is empty when w fails) is the same plan."""
     if final.semi_join_filters:
         return
-    _gate_totals(final, ctes)
     gated = final.condition is None
     for join in final.joins:
         total = _total_join(join, gated)
@@ -525,6 +534,9 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
                     left=host.condition, right=where, operator=BooleanOperator.AND
                 )
             )
+        if not gated and _sides_read(final, total, host) and not addresses & shown:
+            final.condition = None
+            return
         read_elsewhere = {
             a
             for c in ctes
@@ -538,12 +550,20 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
         )
         total.hidden_concepts -= drop
         known = {p.name for p in final.parent_ctes}
+        outputs = {
+            p.name: {c.address for c in p.output_columns} - _hidden(p)
+            for p in final.parent_ctes
+        }
         rest = [j for j in final.joins if j is not join]
         for address in addresses:
             host.source_map[address] = [parent.name]
-            sources = final.source_map.get(address, [])
-            if not sources or total.name in sources or not set(sources) & known:
-                final.source_map[address] = [parent.name]
+            # a keyed side carrying the gate reads it with no join to `parent`
+            sources = [
+                n
+                for n in final.source_map.get(address, [])
+                if n != total.name and address in outputs.get(n, set())
+            ]
+            final.source_map[address] = sources or [parent.name]
         if parent.name not in known and any(
             final.source_map.get(a) == [parent.name] for a in addresses
         ):
@@ -554,6 +574,19 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
         ]
         final.condition = None
         return
+
+
+def _hidden(cte: CTE | UnionCTE) -> set[str]:
+    return cte.hidden_concepts if isinstance(cte, CTE) else set()
+
+
+def _sides_read(final: CTE, total: CTE, host: CTE) -> bool:
+    """Every side beside the total reads its rows through `host`, which now
+    holds the WHERE: the final need not apply it again."""
+    sides = [p for p in final.parent_ctes if p.name != total.name]
+    return bool(sides) and all(
+        p.name == host.name or _reads_cte(p, host.name, set()) for p in sides
+    )
 
 
 def _count_of(concept: BuildConcept) -> bool:
@@ -600,8 +633,13 @@ def mark_padding(
         return
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
+    for cte in list(ctes):
+        if isinstance(cte, CTE) and not cte.semi_join_filters:
+            _gate_totals(cte, ctes)
     if statement_pads(statement):
         gate_beside_total(final, ctes, {c.address for c in statement.output_components})
+    else:
+        final.where_filters_total = statement.where_clause is not None
     bodies: dict[str, tuple[bool, bool]] | None = None
     if final.joins:
         bodies = _keyed_bodies(environment)

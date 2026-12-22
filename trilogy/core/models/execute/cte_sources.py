@@ -101,6 +101,9 @@ class CTEFields(NamedSource):
     keeps_empty_total: bool = False
     # A keyless rowset body's constants, its aggregates unread: still one row.
     total_of_constants: bool = False
+    # The final CTE of a select that pads nothing under its own WHERE: that
+    # WHERE filters a body's padded row like any other row.
+    where_filters_total: bool = False
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

@@ -69,9 +69,9 @@ def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
 
 def _keeps_its_total(cte: CTE) -> bool:
     """The CTE is a total whose guard keeps its row over no rows, with no
-    condition of its own that could drop that row."""
+    HAVING that could drop that row (a WHERE runs before the aggregate)."""
     return (
-        cte.condition is None
+        cte.condition_placement.having is None
         and cte.keeps_empty_total
         and _aggregates_rows(cte)
         and not cte.group_concepts
@@ -585,7 +585,7 @@ def _where_beside_total(
     t on 1=1 WHERE w` loses t's row once w passes none of A's. With t one row,
     `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone; t
     joins last, so A's other joins filter A alone."""
-    if cte.semi_join_filters:
+    if cte.semi_join_filters or cte.where_filters_total:
         return joins, where
     for join in joins:
         if not isinstance(join, Join) or not _pads_total(join):
@@ -603,7 +603,9 @@ def _where_beside_total(
             continue
         rest = [j for j in joins if j is not join]
         if where is None or any(
-            name in cte.source_map.get(c.address, []) for c in where.concept_arguments
+            name in cte.source_map.get(a, [])
+            for c in where.concept_arguments
+            for a in (c.address, body_column(c).address)
         ):
             return rest + [join], where
         moved = replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
