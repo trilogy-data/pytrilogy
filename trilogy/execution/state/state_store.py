@@ -44,6 +44,7 @@ from trilogy.execution.state.watermarks import (
     RefreshKind,
     StaleAsset,
     _compare_watermark_values,
+    encode_built_through,
     get_concept_max_watermarks,
     get_concept_max_watermarks_abstract,
     get_freshness_watermarks,
@@ -1446,7 +1447,12 @@ def _run_one_asset(
                 "refreshable roots (with refresh_script) are managed"
             ),
         )
-    with hidden_datasources(executor.environment, pending_sql_ds_ids):
+    # Read before the build, so a root that moves during it still reads as newer.
+    built_through = encode_built_through(datasource, store.judged_against(datasource))
+    with (
+        hidden_datasources(executor.environment, pending_sql_ds_ids),
+        executor.stamping_builds(built_through),
+    ):
         try:
             sql = executor.update_datasource(
                 datasource,

@@ -19,13 +19,14 @@ if TYPE_CHECKING:
     from trilogy.core.statements.execute import ProcessedQuery
     from trilogy.dialect.config import DialectConfig
     from trilogy.dialect.python_source import PythonDatasourceError
+    from trilogy.dialect.script_pool import ScriptPool
     from trilogy.engine import ResultProtocol
     from trilogy.executor import Executor
     from trilogy.io.contract import SourceRequest
     from trilogy.staging import StagingConfig
 
 
-from trilogy.constants import logger
+from trilogy.constants import BUILT_THROUGH_METADATA, logger
 from trilogy.core.casts import INSTANT_READ_TARGETS, ZONED
 from trilogy.core.enums import (
     AddressType,
@@ -849,6 +850,8 @@ class DuckDBDialect(BaseDialect):
         # same key -> the version alias that failed to attach; an edit retries.
         self._not_resident: dict[tuple[str, tuple[str, ...]], str] = {}
         self._bridge_attached = False
+        # Set by a caller that keeps scripts loaded between calls.
+        self.script_pool: ScriptPool | None = None
         # Resident workers have to be attached before a query references them.
         self.REQUIRES_SOURCE_PREPARATION = self._vgi
         if isinstance(config, DuckDBConfig) and config.gcs_cache_bust:
@@ -1000,6 +1003,10 @@ class DuckDBDialect(BaseDialect):
                     return f"{alias}.main.source('{escaped}')"
                 escaped = args.replace("'", "''")
                 return f"{VGI_CATALOG}.main.script('{address.location}', '{escaped}')"
+            if self.script_pool is not None:
+                output = self.script_pool.run(address.location, args)
+                if output is not None:
+                    return f"read_arrow('{output}')"
             if not args:
                 return f"uv_run('{address.location}')"
             # Filter tokens are single-quoted for the shell (see
@@ -1013,6 +1020,16 @@ class DuckDBDialect(BaseDialect):
                 sql_content = f.read().strip()
             return f"({sql_content})"
         return super().render_source(address, request)
+
+    def empty_build_watermark_sql(self, address: Address) -> str | None:
+        if address.type != AddressType.PARQUET or address.additional_locations:
+            return None
+        location = f"'{self._maybe_bust_gcs_url(address.location)}'"
+        return (
+            f"SELECT decode(value) FROM parquet_kv_metadata({location})"
+            f" WHERE decode(key) = '{BUILT_THROUGH_METADATA}' AND"
+            f" (SELECT sum(num_rows) FROM parquet_file_metadata({location})) = 0"
+        )
 
     def get_file_columns(
         self, executor, address: Address

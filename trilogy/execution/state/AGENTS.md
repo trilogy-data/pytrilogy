@@ -21,6 +21,18 @@ are canonical; across environments the bridge is **physical**:
   identifier, which only matches when the namespaces — and therefore the inner
   addresses — match too; a non-matching identifier just re-probes.
 
+### A build of no rows (`freshness by`, parquet, DuckDB)
+
+MAX over an empty file is null, and null reads as behind, so an asset that
+correctly holds nothing was rebuilt on every refresh. A build therefore stamps
+the expectation it was judged against into the parquet footer
+(`Executor.stamping_builds`, `BUILT_THROUGH_METADATA`), and
+`get_freshness_watermarks` reads it back **only when the file has zero rows**: a
+file with rows is judged by them. The expectation is read before the build, so a
+root that moves during it still reads as newer. A forced build may have none to
+stamp; the next refresh then builds once more. Incremental keys are left alone,
+since theirs becomes a filter.
+
 ### Declarations, not identifiers (`declaration.py`)
 
 A datasource is declared once, in one file, and reached by one identifier per

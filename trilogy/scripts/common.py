@@ -828,6 +828,19 @@ def get_dialect_config(
     return conf
 
 
+def create_environment(
+    directory: PathlibPath, params: Mapping[str, Any], config: RuntimeConfig
+) -> Environment:
+    environment = Environment(
+        working_path=str(directory),
+        namespace=DEFAULT_NAMESPACE,
+        import_paths=list(config.import_paths),
+    )
+    if params:
+        environment.set_parameters(**params)
+    return environment
+
+
 def create_executor(
     param: tuple[str, ...],
     directory: PathlibPath,
@@ -839,7 +852,6 @@ def create_executor(
     query_timeout: float | None = None,
 ) -> Executor:
     # Parse environment parameters from dedicated flag
-    namespace = DEFAULT_NAMESPACE
     try:
         env_params = parse_env_params(param)
         from trilogy.scripts.display import show_environment_params
@@ -862,14 +874,7 @@ def create_executor(
     except Exception as e:
         handle_execution_exception(e)
 
-    # Create environment and set additional parameters if any exist
-    environment = Environment(
-        working_path=str(directory),
-        namespace=namespace,
-        import_paths=list(config.import_paths),
-    )
-    if env_params:
-        environment.set_parameters(**env_params)
+    environment = create_environment(directory, env_params, config)
 
     from trilogy.execution.envs import datasource_transform_from_active
 
