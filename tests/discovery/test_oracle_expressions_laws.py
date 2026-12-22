@@ -292,6 +292,9 @@ FOUND_SEEDS_516 = [
     333909,
     349206,
 ]
+# #1366: a total padded beside rows a one-row gate keeps reads the rows it
+# keeps (an INNER-joined gate CTE, or a total grouped by the gate)
+FOUND_SEEDS_1366 = [712, 730, 1193, 1262, 1644]
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
@@ -314,6 +317,7 @@ def cases():
             *FOUND_SEEDS_514,
             *FOUND_SEEDS_515,
             *FOUND_SEEDS_516,
+            *FOUND_SEEDS_1366,
             *STATED_FOLD_SEEDS,
             *(s for s, _ in OPEN),
         )

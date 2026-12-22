@@ -341,8 +341,8 @@ def _one_row(condition: BoolExpr | None) -> bool:
 
 
 def _total_join(join: Join | UnnestJoin, gated: bool) -> CTE | None:
-    """A join on nothing to a total: FULL beside a WHERE, or FULL/RIGHT to a
-    total whose own WHERE is the gate."""
+    """A join on nothing to a total: FULL beside a WHERE, or FULL/RIGHT (or
+    INNER, grouped by the gate) to a total whose own WHERE is the gate."""
     if (
         not isinstance(join, Join)
         or join.pairs
@@ -354,7 +354,18 @@ def _total_join(join: Join | UnnestJoin, gated: bool) -> CTE | None:
     ):
         return None
     allowed = (JoinType.FULL, JoinType.RIGHT_OUTER) if gated else (JoinType.FULL,)
-    return join.right if join.join_type in allowed else None
+    if join.join_type in allowed:
+        return join.right
+    # an INNER join to a total grouped by the gate is that gate too
+    if gated and join.join_type == JoinType.INNER and _grouped_by_gate(join.right):
+        return join.right
+    return None
+
+
+def _grouped_by_gate(total: CTE) -> bool:
+    return total.group_to_grain and any(
+        c.granularity == Granularity.SINGLE_ROW for c in total.group_concepts
+    )
 
 
 def _drop_one_row_keys(
@@ -399,6 +410,75 @@ def _reads(cte: CTE, address: str) -> bool:
     return any(c.address == address for c in read)
 
 
+def _gates(final: CTE) -> list[CTE]:
+    """One-row CTEs the final INNER-joins on nothing under a condition of one
+    row: each keeps every row or none."""
+    return [
+        j.right
+        for j in final.joins
+        if isinstance(j, Join)
+        and j.join_type == JoinType.INNER
+        and not j.pairs
+        and not j.concepts
+        and j.condition is None
+        and isinstance(j.right, CTE)
+        and not j.right.grain.components
+        and _one_row(j.right.condition)
+    ]
+
+
+def _reads_cte(cte: CTE | UnionCTE, name: str, seen: set[str]) -> bool:
+    if cte.name in seen:
+        return False
+    seen.add(cte.name)
+    return any(p.name == name or _reads_cte(p, name, seen) for p in cte.parent_ctes)
+
+
+def _visit(
+    cte: CTE | UnionCTE,
+    by_name: dict[str, CTE | UnionCTE],
+    done: set[str],
+    out: list[CTE | UnionCTE],
+) -> None:
+    if cte.name in done:
+        return
+    done.add(cte.name)
+    for parent in cte.parent_ctes:
+        if parent.name in by_name:
+            _visit(by_name[parent.name], by_name, done, out)
+    out.append(cte)
+
+
+def _in_dependency_order(ctes: list[CTE | UnionCTE]) -> None:
+    by_name = {c.name: c for c in ctes}
+    out: list[CTE | UnionCTE] = []
+    done: set[str] = set()
+    for cte in ctes:
+        _visit(cte, by_name, done, out)
+    ctes[:] = out
+
+
+def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
+    """A total padded beside rows a gate keeps reads the rows it keeps: the
+    total over none where the gate fails."""
+    gates = _gates(final)
+    moved = False
+    for join in final.joins:
+        total = _total_join(join, False)
+        if total is None:
+            continue
+        for gate in gates:
+            if not _reads_cte(total, gate.name, set()):
+                total.parent_ctes = assume_unique([*total.parent_ctes, gate])
+                total.joins = [
+                    *total.joins,
+                    Join(right=gate, join_type=JoinType.INNER),
+                ]
+                moved = True
+    if moved:
+        _in_dependency_order(ctes)
+
+
 def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
     """A WHERE of one-row values, read off a padded total's one-row parent,
     holds of every row or of none, so the total reads the rows it keeps and
@@ -409,6 +489,7 @@ def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -
     value so that it is empty when w fails) is the same plan."""
     if final.semi_join_filters:
         return
+    _gate_totals(final, ctes)
     gated = final.condition is None
     for join in final.joins:
         total = _total_join(join, gated)
@@ -490,7 +571,7 @@ def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) ->
     NULL beside a total it is no part of."""
     for join in final.joins:
         total = _total_join(join, True)
-        if total is None:
+        if total is None or join.join_type == JoinType.INNER:
             continue
         owners = {_body_of(c, bodies) for c in _visible(total)}
         body = owners.pop() if len(owners) == 1 else None
