@@ -571,7 +571,11 @@ def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) ->
     NULL beside a total it is no part of."""
     for join in final.joins:
         total = _total_join(join, True)
-        if total is None or join.join_type == JoinType.INNER:
+        if (
+            total is None
+            or not isinstance(join, Join)
+            or join.join_type == JoinType.INNER
+        ):
             continue
         owners = {_body_of(c, bodies) for c in _visible(total)}
         body = owners.pop() if len(owners) == 1 else None
