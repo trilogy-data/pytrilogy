@@ -7,6 +7,8 @@ INTERNAL_NAMESPACE = "__preql_internal"
 ALL_ROWS_ADDRESS = f"{INTERNAL_NAMESPACE}.{ALL_ROWS_CONCEPT}"
 PERSISTED_CONCEPT_PREFIX = "__pre_persist"
 UNNEST_NAME = "_unnest_alias"
+# a constant column marking the rows a CTE holds, NULL on a row padded beside it
+ROW_MARK = "_row"
 # Name prefix of the virtual position key an unnest output is keyed by beside
 # its parent row's keys. It is never sourced or rendered: it only keeps the
 # parent's keys from reading as determining a many-valued output.

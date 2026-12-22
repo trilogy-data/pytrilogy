@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import logger
-from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.constants import ALL_ROWS_ADDRESS, ROW_MARK
 from trilogy.core.enums import FunctionType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildComparison
@@ -335,8 +335,7 @@ class ConceptRenderer(ExpressionRenderer):
         )
         result = self._render_concept_sql(chosen, cte, raise_invalid=strict)
         if isinstance(cte, CTE) and c.address in cte.padded_values:
-            padded = self.render_expr(cte.padded_values[c.address], cte)
-            result = self.FUNCTION_MAP[FunctionType.COALESCE]([result, padded], [])
+            result = self._render_padded(c, cte, result)
         if (
             result is not None
             and BASE_INVALID not in result
@@ -349,6 +348,15 @@ class ConceptRenderer(ExpressionRenderer):
         if alias:
             return f"{result} as {self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
         return result
+
+    def _render_padded(self, c: BuildConcept, cte: CTE, kept: str) -> str:
+        mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
+        absent = " and ".join(
+            f"{safe_quote(name, self.QUOTE_CHARACTER)}.{mark} is null"
+            for name in cte.row_marks
+        )
+        padded = self.render_expr(cte.padded_values[c.address], cte)
+        return f"CASE WHEN {absent} THEN {padded} ELSE {kept} END"
 
     def _render_concept_sql(
         self,

@@ -17,7 +17,6 @@ from trilogy.core.models.build.concept import (
 )
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.datasource import QueryDatasource
@@ -108,9 +107,12 @@ class CTEFields(NamedSource):
     # The final CTE's HAVING atoms folded into its condition: they filter the
     # completed rows, a padded total's own included.
     completed_atoms: list[BoolExpr] = field(default_factory=list)
-    # The final CTE's values over a total computed below it, as the total's
-    # own row holds them: a count of no rows 0.
-    padded_values: dict[str, BuildFunction] = field(default_factory=dict)
+    # The values read off the CTEs in `row_marks`, as the row padded beside a
+    # total holds them; it is the row none of those CTEs marks.
+    padded_values: dict[str, Any] = field(default_factory=dict)
+    row_marks: list[str] = field(default_factory=list)
+    # Selects a constant `ROW_MARK` column, for a reader's `row_marks`.
+    marks_rows: bool = False
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

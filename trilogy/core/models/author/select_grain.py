@@ -190,8 +190,30 @@ def _aggregate_pinnable_grain_refs(
             FunctionType.GROUPING_ID,
         ):
             continue
-        out.append(concept.reference)
-    return out
+        rows = _rows_beside_bare_aggregate(concept, environment)
+        out += [concept.reference] if rows is None else rows
+    return list({r.address: r for r in out}.values())
+
+
+def _rows_beside_bare_aggregate(
+    concept: Concept, environment: Environment
+) -> list[ConceptRef] | None:
+    """The row keys of a value mixing a bare aggregate and a row (`count(x) +
+    z`), or None for another value. Its aggregate is at the select grain, which
+    a value computed from it cannot be a key of: the row is the key, for every
+    bare aggregate beside it too (`SelectGrain.bare_is_select_grain`)."""
+    if (
+        concept.derivation != Derivation.BASIC
+        or concept.address in concept.grain.components
+        or not concept.grain.components
+        or not _reads_bare_aggregate(concept.lineage, environment)
+    ):
+        return None
+    return [
+        c.reference
+        for a in concept.grain.component_order
+        if (c := environment.concepts.get(a)) is not None
+    ]
 
 
 def _row_grain_concept_refs(expr) -> list[ConceptRef]:

@@ -13,7 +13,7 @@ from trilogy.core.address_inputs import (
     cte_datasource,
     provider_cte,
 )
-from trilogy.core.constants import UNNEST_NAME
+from trilogy.core.constants import ROW_MARK, UNNEST_NAME
 from trilogy.core.enums import AddressType, Derivation, JoinType, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
@@ -327,7 +327,7 @@ class CTERenderer(GroupByRenderer):
 
     def _render_select_cte(self, cte: CTE, auto_sort: bool) -> CompiledCTE:
         select_columns = self._cte_select_columns(cte)
-        render_columns = self._cte_render_columns(select_columns, auto_sort)
+        render_columns = self._cte_render_columns(cte, select_columns, auto_sort)
         lookups = {v: i for i, v in enumerate(render_columns)}
         select_concept_index = {k: lookups[v] + 1 for k, v in select_columns.items()}
         source = self._cte_source(cte)
@@ -414,12 +414,14 @@ class CTERenderer(GroupByRenderer):
         return columns
 
     def _cte_render_columns(
-        self, select_columns: dict[str, str], auto_sort: bool
+        self, cte: CTE, select_columns: dict[str, str], auto_sort: bool
     ) -> list[str]:
         if auto_sort:
             render_columns = sorted(select_columns.values(), key=self.stable_key)
         else:
             render_columns = list(select_columns.values())
+        if cte.marks_rows:
+            render_columns.append(f"1 as {safe_quote(ROW_MARK, self.QUOTE_CHARACTER)}")
         # a sourceless constant grouping node (e.g. `count(1) by *`) has no
         # output columns; emit a placeholder so the CTE is valid SQL.
         return render_columns or ["1 as __constant"]

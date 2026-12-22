@@ -27,7 +27,6 @@ from typing import Any
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
 from trilogy.core.enums import (
     BooleanOperator,
-    ComparisonOperator,
     ConceptSource,
     Derivation,
     FunctionType,
@@ -51,13 +50,11 @@ from trilogy.core.models.build.condition_null_proofs import (
 from trilogy.core.models.build.condition_utility import combine_condition_atoms
 from trilogy.core.models.build.conditions import (
     BoolExpr,
-    BuildComparison,
     BuildConditional,
     BuildParenthetical,
 )
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
-    BuildCaseWhen,
     BuildFilterItem,
     BuildFunction,
     BuildWindowItem,
@@ -71,20 +68,13 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
+from trilogy.core.padded_values import UnknownOnPadding, is_null, on_padded_row
 from trilogy.utility import append_new, assume_unique
 
 # a one-row column read off a rowset or a source is a key of the select
 KEYS = (Derivation.ROOT, Derivation.ROWSET)
 
 OUTER_JOIN_TYPES = (JoinType.LEFT_OUTER, JoinType.RIGHT_OUTER, JoinType.FULL)
-
-STRICT_ARITHMETIC = (
-    FunctionType.ADD,
-    FunctionType.SUBTRACT,
-    FunctionType.MULTIPLY,
-    FunctionType.DIVIDE,
-    FunctionType.PARENTHETICAL,
-)
 
 _ALLOWED: ContextVar[bool] = ContextVar("padding_allowed", default=True)
 
@@ -1113,47 +1103,6 @@ def _own_count(concept: BuildConcept) -> bool:
     return isinstance(concept.lineage, BuildAggregateWrapper) and _count_of(concept)
 
 
-def _padded_arithmetic(expr: Any, totals: dict[str, str]) -> Any:
-    """Strict arithmetic over counts and `totals` (by the CTE holding each) as
-    the padded row holds it, a count of no rows 0; None where it is NULL."""
-    if isinstance(expr, (int, float)):
-        return expr
-    if isinstance(expr, BuildParenthetical):
-        content = _padded_arithmetic(expr.content, totals)
-        return None if content is None else BuildParenthetical(content=content)
-    if isinstance(expr, BuildConcept):
-        if expr.address in totals:
-            return expr
-        if expr.granularity != Granularity.SINGLE_ROW and _own_count(expr):
-            return 0
-        return (
-            _padded_arithmetic(expr.lineage, totals)
-            if isinstance(expr.lineage, BuildFunction)
-            else None
-        )
-    if not isinstance(expr, BuildFunction) or expr.operator not in STRICT_ARITHMETIC:
-        return None
-    arguments = [_padded_arithmetic(a, totals) for a in expr.arguments]
-    if any(a is None for a in arguments):
-        return None
-    return replace(expr, arguments=arguments)
-
-
-def _divides_by(expr: Any) -> list[BuildConcept]:
-    """The row counts strict arithmetic divides by: where they are 0 too, a
-    kept row's NULL is the padded row's."""
-    if isinstance(expr, BuildConcept):
-        return [] if _own_count(expr) else _divides_by(expr.lineage)
-    if isinstance(expr, BuildParenthetical):
-        return _divides_by(expr.content)
-    if not isinstance(expr, BuildFunction):
-        return []
-    found = [c for a in expr.arguments for c in _divides_by(a)]
-    if expr.operator == FunctionType.DIVIDE:
-        found += [c for a in expr.arguments[1:] for c in _counts_in(a)]
-    return found
-
-
 def _counts_in(expr: Any) -> list[BuildConcept]:
     if isinstance(expr, BuildConcept):
         if expr.granularity == Granularity.SINGLE_ROW:
@@ -1166,75 +1115,77 @@ def _counts_in(expr: Any) -> list[BuildConcept]:
     return []
 
 
-def _read_from(final: CTE, count: BuildConcept, side: str) -> bool:
-    """`final` reads `count` off `side`, which holds it."""
-    if final.source_map.get(count.address):
-        return True
-    host = next((p for p in final.parent_ctes if p.name == side), None)
-    if not isinstance(host, CTE):
-        return False
-    if count.address not in {c.address for c in host.output_columns}:
-        # read off its own parent, or counted where it groups
-        needed = (
-            count.lineage.concept_arguments
-            if host.group_to_grain and count.lineage is not None
-            else [count]
-        )
-        if not all(host.source_map.get(c.address) for c in needed):
-            return False
-        append_new(host.output_columns, count)
-    host.hidden_concepts = host.hidden_concepts - {count.address}
-    final.source_map[count.address] = [side]
-    return True
-
-
-def _where_padded(value: BuildFunction, counts: list[BuildConcept]) -> BuildFunction:
-    """`value` where every one of `counts` is 0, else NULL."""
-    if not counts:
-        return value
-    atoms: list[BoolExpr] = [
-        BuildComparison(left=c, right=0, operator=ComparisonOperator.EQ) for c in counts
+def _row_sides(cte: CTE, padded: list[CTE]) -> list[CTE | UnionCTE] | None:
+    """The CTEs the rows beside `padded` are read from, or None if they come
+    from a table read here."""
+    sides = [j.right for j in cte.joins if isinstance(j, Join)]
+    base = next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
+    if base is None or len(sides) != len(cte.joins):
+        return None
+    return [
+        s
+        for s in [base, *sides]
+        if not any(s is t for t in padded)
+        and (s.grain.components or not _one_row_cte(s))
     ]
-    condition = combine_condition_atoms(atoms)
-    assert condition is not None and not isinstance(condition, BuildParenthetical)
-    return BuildFunction(
-        operator=FunctionType.CASE,
-        arguments=[BuildCaseWhen(comparison=condition, expr=value)],
-        output_data_type=value.output_data_type,
-        output_purpose=value.output_purpose,
-        arg_count=1,
+
+
+def _one_row_cte(cte: CTE | UnionCTE) -> bool:
+    return isinstance(cte, CTE) and all(
+        c.granularity == Granularity.SINGLE_ROW for c in _visible(cte)
     )
 
 
-def _values_beside_total(final: CTE, padded: list[CTE]) -> None:
-    """Arithmetic over counts read off a CTE below is computed again on the
-    padded row, where that CTE holds none."""
-    totals = {c.address: t.name for t in padded for c in _visible(t)}
-    final.zero_filled = final.zero_filled | {
-        count.address
-        for concept in _visible(final)
-        if padded and not final.source_map.get(concept.address)
-        for count in _counts_in(concept)
-        if final.source_map.get(count.address)
+def _read_below(cte: CTE) -> list[BuildConcept]:
+    """The values `cte` reads off another CTE, for a column or inside one."""
+    out: list[BuildConcept] = []
+    seen: set[str] = set()
+    stack = list(cte.output_columns)
+    while stack:
+        concept = stack.pop()
+        if concept.address in seen:
+            continue
+        seen.add(concept.address)
+        if cte.source_map.get(concept.address):
+            out.append(concept)
+        elif concept.lineage is not None:
+            stack += concept.lineage.concept_arguments
+    return out
+
+
+def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
+    """Each value read off the rows is evaluated for the padded row, which the
+    rows' CTEs do not hold: they mark theirs, and a row with no mark is it."""
+    sides = _row_sides(cte, padded) if padded else None
+    if not sides or not all(isinstance(s, CTE) for s in sides):
+        return
+    names = {s.name for s in sides}
+    # a key of the select is NULL there; a value over the total is no key
+    keys = {
+        c.address
+        for c in cte.output_columns
+        if c.address in cte.grain.components and not _total(c, set())
     }
-    for concept in _visible(final):
-        sides = final.source_map.get(concept.address, [])
-        if (
-            concept.granularity == Granularity.SINGLE_ROW
-            or concept.derivation != Derivation.BASIC
-            or not sides
+    held = {a for a, read in cte.source_map.items() if read and not names & set(read)}
+    values = {}
+    for concept in _read_below(cte):
+        if concept.address in keys | held or not names & set(
+            cte.source_map[concept.address]
         ):
             continue
-        value = _padded_arithmetic(concept, totals)
-        counts = _divides_by(concept)
-        if not isinstance(value, BuildFunction) or not all(
-            _read_from(final, c, sides[0]) for c in counts
-        ):
+        try:
+            value = on_padded_row(concept, held)
+        except UnknownOnPadding:
             continue
-        final.zero_filled = final.zero_filled | {c.address for c in counts}
-        final.padded_values[concept.address] = _where_padded(value, counts)
-        for read in value.concept_arguments:
-            final.source_map[read.address] = [totals[read.address]]
+        if not is_null(value):
+            values[concept.address] = value
+    if not values:
+        return
+    for side in sides:
+        assert isinstance(side, CTE)
+        side.marks_rows = True
+    cte.row_marks = sorted(names)
+    cte.padded_values = {**cte.padded_values, **values}
 
 
 def _row_sources(cte: CTE) -> list[CTE]:
@@ -1628,6 +1579,30 @@ def _filter_total(
             host.source_map[c.address] = [parent.name]
 
 
+def _rebase_on_rows(final: CTE, total: CTE) -> bool:
+    """`t JOIN A on 1=1` is `A JOIN t on 1=1`: the final reads from its rows,
+    so the total can join last whichever side the plan read it from."""
+    first = final.joins[0] if final.joins else None
+    if (
+        not isinstance(first, Join)
+        or not _on_nothing(first)
+        or first.join_type not in (JoinType.INNER, JoinType.FULL)
+        or not isinstance(first.right, CTE)
+        or any(
+            isinstance(j, Join)
+            and (
+                (j.left is total and not _on_nothing(j))
+                or any(p.node is total for p in j.pairs)
+            )
+            for j in final.joins
+        )
+    ):
+        return False
+    final.base_name_override = final.base_alias_override = first.right.name
+    final.joins = [*final.joins[1:], replace(first, left=None, right=total)]
+    return True
+
+
 def _pad_over_total(
     ctes: list[CTE | UnionCTE],
     final: CTE,
@@ -1654,7 +1629,9 @@ def _pad_over_total(
     total = _total_below(
         final, {t.address for c in values for t in _totals_of(c)}, set()
     )
-    if total is None or total.name == final.base_name:
+    if total is None or (
+        total.name == final.base_name and not _rebase_on_rows(final, total)
+    ):
         return
     held = [j for j in final.joins if isinstance(j, Join) and j.right is total]
     joins = [j for j in final.joins if not any(j is h for h in held)]
@@ -1860,7 +1837,9 @@ def mark_padding(
     if final.joins:
         bodies = _keyed_bodies(environment)
         _zero_fill_beside_total(final, bodies)
-        _values_beside_total(final, _padded_totals(final))
+        for cte in ctes:
+            if isinstance(cte, CTE) and cte.grain.components:
+                _values_beside_total(cte, _padded_totals(cte))
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
             continue
