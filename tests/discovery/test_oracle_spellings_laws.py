@@ -200,7 +200,7 @@ def target_text(t):
 def target_eval(t, group, kept, row):
     k, agg = t[0], t[1]
     if k == "col":
-        return row[agg]
+        return row.get(agg)
     if k == "agg":
         return aggregate(agg, [r[ARG[agg]] for r in group])
     if k == "by":

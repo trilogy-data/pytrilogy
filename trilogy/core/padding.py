@@ -412,9 +412,9 @@ def _reads(cte: CTE, address: str) -> bool:
 
 
 def _gates(final: CTE) -> list[CTE]:
-    """One-row CTEs the final INNER-joins on nothing under a condition of one
-    row: each keeps every row or none."""
-    return [
+    """One-row CTEs the final reads from, or INNER-joins on nothing, under a
+    condition of one row: each keeps every row or none."""
+    sides = [
         j.right
         for j in final.joins
         if isinstance(j, Join)
@@ -422,9 +422,17 @@ def _gates(final: CTE) -> list[CTE]:
         and not j.pairs
         and not j.concepts
         and j.condition is None
-        and isinstance(j.right, CTE)
-        and not j.right.grain.components
-        and _one_row(j.right.condition)
+    ]
+    joined = {j.right.name for j in final.joins if isinstance(j, Join)}
+    sides += [
+        p
+        for p in final.parent_ctes
+        if p.name == final.base_name and p.name not in joined
+    ]
+    return [
+        c
+        for c in sides
+        if isinstance(c, CTE) and not c.grain.components and _one_row(c.condition)
     ]
 
 
@@ -460,6 +468,9 @@ def _in_dependency_order(ctes: list[CTE | UnionCTE]) -> None:
 
 
 def _padded_totals(cte: CTE) -> list[CTE]:
+    """Totals joined on nothing, padded: of a keyless CTE, any aggregates
+    without a GROUP BY, which read the rows it keeps too."""
+    keyless = not cte.grain.components
     return [
         j.right
         for j in cte.joins
@@ -468,8 +479,17 @@ def _padded_totals(cte: CTE) -> list[CTE]:
         and not j.pairs
         and not j.concepts
         and isinstance(j.right, CTE)
-        and totals_by_all(j.right)
+        and (totals_by_all(j.right) or (keyless and _aggregates_rows(j.right)))
     ]
+
+
+def _aggregates_rows(cte: CTE) -> bool:
+    return (
+        not cte.group_concepts
+        and not cte.grain.components
+        and bool(_visible(cte))
+        and all(isinstance(c.lineage, BuildAggregateWrapper) for c in _visible(cte))
+    )
 
 
 def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
@@ -488,6 +508,111 @@ def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
                 moved = True
     if moved:
         _in_dependency_order(ctes)
+
+
+def _on_nothing(join: Join | UnnestJoin) -> bool:
+    return (
+        isinstance(join, Join)
+        and not join.pairs
+        and not join.concepts
+        and not join.guard
+        and join.condition is None
+    )
+
+
+def _where_to_gate(final: CTE) -> None:
+    """A keyless final's WHERE of one-row values, all read off one keyless
+    parent, filters that parent: it becomes the gate."""
+    where = final.condition
+    if where is None or not _one_row(where) or final.condition_placement.having:
+        return
+    names = {
+        n for c in where.concept_arguments for n in final.source_map.get(c.address, [])
+    }
+    parent = next((p for p in final.parent_ctes if {p.name} == names), None)
+    if not isinstance(parent, CTE) or parent.grain.components or parent.group_concepts:
+        return
+    parent.condition = (
+        where
+        if parent.condition is None
+        else BuildConditional(
+            left=parent.condition, right=where, operator=BooleanOperator.AND
+        )
+    )
+    final.condition = None
+
+
+def gate_keyless(
+    final: CTE, ctes: list[CTE | UnionCTE], shown: set[str], where: set[str]
+) -> None:
+    """A keyless select is one row however few rows its WHERE keeps: each of
+    its aggregates reads the rows a one-row gate keeps, and the gate filters
+    no row of the select itself."""
+    if (
+        final.grain.components
+        or final.semi_join_filters
+        or not all(_on_nothing(j) for j in final.joins)
+        # a final aggregating its own rows filters them before it does
+        or not all(final.source_map.get(c.address) for c in _visible(final))
+    ):
+        return
+    _where_to_gate(final)
+    gates = [
+        g
+        for g in _gates(final)
+        if g.condition is not None
+        and {c.address for c in g.condition.concept_arguments} <= where
+    ]
+    sides = [p for p in final.parent_ctes if p not in gates]
+    if (
+        not gates
+        or not sides
+        or not all(isinstance(p, CTE) and _aggregates_rows(p) for p in sides)
+    ):
+        return
+    for side in sides:
+        assert isinstance(side, CTE)
+        for gate in gates:
+            side.joins = [
+                (
+                    replace(j, join_type=JoinType.INNER)
+                    if isinstance(j, Join)
+                    and j.right.name == gate.name
+                    and j.join_type == JoinType.LEFT_OUTER
+                    and _on_nothing(j)
+                    else j
+                )
+                for j in side.joins
+            ]
+            if not _reads_cte(side, gate.name, set()):
+                side.parent_ctes = assume_unique([*side.parent_ctes, gate])
+                side.joins = [*side.joins, Join(right=gate, join_type=JoinType.INNER)]
+    _in_dependency_order(ctes)
+    names = {g.name for g in gates}
+    if any(
+        n in names
+        for c in final.output_columns
+        for n in final.source_map.get(c.address, [])
+    ) or any(c.address in shown for g in gates for c in _visible(g)):
+        return
+    base = sides[0]
+    final.parent_ctes = assume_unique(list(sides))
+    if final.base_name_override in names:
+        final.base_name_override = base.name
+    if final.base_alias_override in names:
+        final.base_alias_override = base.name
+    final.joins = [
+        j
+        for j in final.joins
+        if isinstance(j, Join) and j.right.name not in names | {base.name}
+    ]
+    for address, sources in list(final.source_map.items()):
+        kept = [n for n in sources if n not in names]
+        if kept:
+            final.source_map[address] = kept
+        else:
+            del final.source_map[address]
+    final.condition = None
 
 
 def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
@@ -600,9 +725,10 @@ def _count_of(concept: BuildConcept) -> bool:
 
 
 def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) -> None:
-    """A rowset body's count on the row padded beside that body's own total
-    counts an absent group: 0. A count another body holds is a lookup there,
-    NULL beside a total it is no part of."""
+    """A count on the row padded beside a total counts an absent group: 0.
+    A rowset body's count is 0 only beside that body's own total; a count
+    another body holds is a lookup there, NULL beside a total it is no part
+    of."""
     for join in final.joins:
         total = _total_join(join, True)
         if (
@@ -613,8 +739,6 @@ def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) ->
             continue
         owners = {_body_of(c, bodies) for c in _visible(total)}
         body = owners.pop() if len(owners) == 1 else None
-        if body is None:
-            continue
         final.zero_filled = final.zero_filled | {
             c.address
             for c in _visible(final)
@@ -640,6 +764,9 @@ def mark_padding(
     for cte in list(ctes):
         if isinstance(cte, CTE) and not cte.semi_join_filters:
             _gate_totals(cte, ctes)
+    if statement.where_clause is not None:
+        where = {c.address for c in statement.where_clause.concept_arguments}
+        gate_keyless(final, ctes, shown, where)
     if statement_pads(statement):
         gate_beside_total(final, ctes, shown)
     else:

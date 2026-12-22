@@ -223,13 +223,15 @@ def _relevant_uncached(
         return True
     if concept.derivation in (Derivation.BASIC,):
         return any(
-            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo)
+            for c in concept.concept_arguments
         )
     if concept.derivation == Derivation.WINDOW:
         if all(c in other_addresses for c in concept.grain.components):
             return False
         return any(
-            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo)
+            for c in concept.concept_arguments
         )
     return concept.granularity != Granularity.SINGLE_ROW
 
@@ -576,18 +578,13 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
 
     @property
     def zero_on_empty(self) -> bool:
-        """An aggregate whose value over no rows is 0, not NULL. A sum of such
-        partials is too: a group it has no partial for is a group of no rows."""
+        """An aggregate whose value over no rows is 0, not NULL. A sum of
+        counts is not: over no groups it is NULL."""
         aggregate = self.aggregate_lineage
         if not aggregate:
             return False
         function = aggregate.function
-        if function.operator in ZERO_ON_EMPTY_AGGREGATES:
-            return True
-        return function.operator == FunctionType.SUM and any(
-            isinstance(arg, BuildConcept) and arg.zero_on_empty
-            for arg in function.arguments
-        )
+        return function.operator in ZERO_ON_EMPTY_AGGREGATES
 
     @property
     def is_nullable(self) -> bool:
