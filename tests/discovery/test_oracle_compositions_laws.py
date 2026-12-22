@@ -391,7 +391,7 @@ FOUND_SEEDS = [
 # what the planner raises, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {
     # #1366: a one-row WHERE over totals a keyed CTE holds filters the padded
-    # row with the keyed rows (see expressions 51313)
+    # row with the keyed rows
     (155, "summary"): None,
 }
 

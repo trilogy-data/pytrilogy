@@ -634,3 +634,81 @@ select 1 as id, 'A' as city, 'p' as kind, 3 as h union all select 2, 'A', 'q', 5
     query = """where sum(h) by city <= min(h) by city
 select id, max(h) by * as m, max(h) by * / (count(id) by city, kind) as v;"""
     _same(model, query, [(N, N, N)])
+
+
+def _plus(a, b):
+    return None if a is None or b is None else a + b
+
+
+# the filter, and what it keeps of the rows given their own aggregates
+GRID_WHERES = {
+    "x > 100": lambda x, xs: x > 100,
+    "x > 1000": lambda x, xs: x > 1000,
+    "max(x) by * > 1000": lambda x, xs: max(xs) > 1000,
+    "max(x) by * > 100": lambda x, xs: max(xs) > 100,
+    "max(x) by * > 1000 and x > 100": lambda x, xs: max(xs) > 1000 and x > 100,
+    "max(x) by * > 100 and x > 100": lambda x, xs: max(xs) > 100 and x > 100,
+    "x - max(x) by * > 0": lambda x, xs: x > max(xs),
+    "x - max(x) by * = 0": lambda x, xs: x == max(xs),
+    "max(x) by * - count(x) by * > 1000": lambda x, xs: max(xs) - len(xs) > 1000,
+    "count(x) by x > 5": lambda x, xs: False,
+    "max(x) by * > 1000 or x > 100": lambda x, xs: max(xs) > 1000 or x > 100,
+}
+
+# the selected value, given a kept row (or None, the padded one) and those kept
+GRID_VALUES = {
+    "count(x) by *": lambda x, kept: len(kept),
+    "(count(x) by *) + x": lambda x, kept: _plus(len(kept), x),
+    "((count(x) by *) + x) * 2": lambda x, kept: x and (len(kept) + x) * 2,
+    "(count(x) by *) + (count(x) by x)": lambda x, kept: len(kept) + (x is not None),
+    "(count(x) by *) * ((count(x) by x) + 1)": lambda x, kept: len(kept)
+    * ((x is not None) + 1),
+    "(max(x) by *) + x": lambda x, kept: _plus(max(kept, default=None), x),
+    "(sum(x) by *) - (max(x) by x)": lambda x, kept: x and sum(kept) - x,
+}
+
+
+@pytest.mark.parametrize("rowset", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize("second", [None, "count(x) by *"])
+@pytest.mark.parametrize("value", GRID_VALUES)
+@pytest.mark.parametrize("where", GRID_WHERES)
+def test_a_value_over_a_total_beside_every_filter(where, value, second, rowset):
+    xs = [50, 150, 200]
+    kept = [x for x in xs if GRID_WHERES[where](x, xs)]
+    shown = [value] + ([second] if second else [])
+    expected = [
+        (x, *(GRID_VALUES[v](x, kept) for v in shown)) for x in (kept or [None])
+    ]
+    columns = ", ".join(f"{v} as v{i}" for i, v in enumerate(shown))
+    query = f"where {where} select x, {columns}"
+    if rowset:
+        read = ", ".join(f"r.v{i}" for i in range(len(shown)))
+        query = f"with r as {query}; select r.x, {read}"
+    _same(POPULATED, query + ";", expected)
+
+
+TAGGED = """
+key t int;
+property t.g int;
+property t.h int;
+datasource ts (t: t, g: g, h: h) grain (t)
+query '''select * from (values (1, 1, 3), (2, 1, 5), (3, 2, 7)) as v(t, g, h)''';
+"""
+
+
+@pytest.mark.parametrize(
+    "where, expected",
+    [
+        ("t > 10", [(None, None, None, None)]),
+        ("t in (t ? g = 9)", [(None, None, None, None)]),
+        ("t < 3", [("o", None, 5, 5)]),
+        ("t > 0", [("o", None, 6, 7), ("w", None, 7, 7)]),
+    ],
+)
+def test_a_total_shown_beside_a_window_and_a_value_tested_on_it(where, expected):
+    query = f"""where {where} select
+        case when g = 2 then 'w' else 'o' end as fc,
+        count(t) ? max(h) by * >= 8 as v0,
+        avg(max(h)) over (order by max(h) desc nulls first) as v2,
+        max(h) by * as v3;"""
+    _same(TAGGED, query, expected)

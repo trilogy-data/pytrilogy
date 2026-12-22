@@ -12,7 +12,8 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan"
+    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
+    "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
   "rowsets": {
     "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -22,7 +23,9 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan"
+    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
+    "1148": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row",
+    "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
   "nested": {
     "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -34,10 +37,13 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan"
+    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
+    "1148": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row",
+    "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
   "filters": {
-    "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)"
+    "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)",
+    "1301": "#1366 a shown `max(x) by *` keeps its row over no rows, so it joins RIGHT in the final where main joined it INNER below and lost the row; the CTE below still joins it for a value tested on it (open: that value could be computed in the final)"
   },
   "windows": {
     "793": "+1 join: main joined the atom's `count(tree_id) by city, species` into a tree_id-grain feeder of the HAVING's filter but rendered no WHERE there, the `by *` total beside the membership never backfilled; 0.3.591 backfills it (534766's fix), so that feeder takes the whole gate. The gate is redundant there on both, its values join back to the gated rows on tree_id (open: do not gate a row-grain feeder joined back on its key)",

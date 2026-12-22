@@ -297,13 +297,7 @@ FOUND_SEEDS_516 = [
 FOUND_SEEDS_1366 = [712, 730, 826, 1193, 1262, 1644]
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises or DuckDB rejects, or None for wrong rows
-OPEN: dict[tuple[int, str], str | None] = {
-    # #1366: a one-row WHERE over totals a keyed CTE holds (order by + limit
-    # co-locate `count by * * count by *` with `count by city / count by *`)
-    # filters the padded row with the keyed rows
-    (51313, "base"): None,
-    (51313, "summary"): None,
-}
+OPEN: dict[tuple[int, str], str | None] = {}
 
 
 def cases():
