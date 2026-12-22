@@ -589,10 +589,15 @@ def gate_keyless(
                 side.joins = [*side.joins, Join(right=gate, join_type=JoinType.INNER)]
     _in_dependency_order(ctes)
     names = {g.name for g in gates}
+    condition = final.condition
+    if (
+        condition is not None
+        and {c.address for c in condition.concept_arguments} <= where
+    ):
+        condition = None
+    read = [*final.output_columns, *(condition.concept_arguments if condition else [])]
     if any(
-        n in names
-        for c in final.output_columns
-        for n in final.source_map.get(c.address, [])
+        n in names for c in read for n in final.source_map.get(c.address, [])
     ) or any(c.address in shown for g in gates for c in _visible(g)):
         return
     base = sides[0]
@@ -612,7 +617,7 @@ def gate_keyless(
             final.source_map[address] = kept
         else:
             del final.source_map[address]
-    final.condition = None
+    final.condition = condition
 
 
 def gate_beside_total(final: CTE, ctes: list[CTE | UnionCTE], shown: set[str]) -> None:
