@@ -19,6 +19,7 @@ from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.build.rowsets import body_column
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
@@ -70,12 +71,42 @@ def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
 def _keeps_its_total(cte: CTE) -> bool:
     """The CTE is a total whose guard keeps its row over no rows, with no
     HAVING that could drop that row (a WHERE runs before the aggregate)."""
+    if (
+        cte.condition_placement.having is not None
+        or not cte.keeps_empty_total
+        or cte.group_concepts
+        or cte.grouping_sets is not None
+    ):
+        return False
     return (
-        cte.condition_placement.having is None
-        and cte.keeps_empty_total
-        and _aggregates_rows(cte)
-        and not cte.group_concepts
-        and cte.grouping_sets is None
+        _aggregates_rows(cte)
+        or (cte.total_over_kept and _computes_an_aggregate(cte))
+        or _joins_kept_totals(cte)
+    )
+
+
+def _computes_an_aggregate(cte: CTE) -> bool:
+    return any(
+        isinstance(c.lineage, BuildAggregateWrapper)
+        and not cte.source_map.get(c.address)
+        for c in cte.output_columns
+        if c.address not in cte.hidden_concepts
+    )
+
+
+def _joins_kept_totals(cte: CTE) -> bool:
+    """Totals that each keep their one row, joined on nothing: one row."""
+    return (
+        cte.condition is None
+        and bool(cte.parent_ctes)
+        and all(isinstance(p, CTE) and _keeps_its_total(p) for p in cte.parent_ctes)
+        and all(
+            isinstance(j, Join)
+            and not j.pairs
+            and not j.concepts
+            and j.condition is None
+            for j in cte.joins
+        )
     )
 
 

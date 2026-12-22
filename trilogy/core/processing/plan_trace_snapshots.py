@@ -579,6 +579,7 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                 ("total_over_kept", c.total_over_kept),
                 ("keeps_empty_total", c.keeps_empty_total),
                 ("total_of_constants", c.total_of_constants),
+                ("where_filters_total", c.where_filters_total),
             )
             if on
         ],

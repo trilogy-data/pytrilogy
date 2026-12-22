@@ -205,11 +205,12 @@ def _keyed_bodies(environment: Environment) -> dict[str, tuple[bool, bool]]:
     return out
 
 
-def _aggregates_one_row(cte: CTE) -> bool:
+def _aggregates_one_row(cte: CTE, shown: set[str] | None = None) -> bool:
     """Aggregates alone over a one-row input, no GROUP BY, and a WHERE (if
     any) of that row, none of the aggregates: the input row may be none (an
-    empty rowset, a WHERE keeping nothing)."""
-    visible = _visible(cte)
+    empty rowset, a WHERE keeping nothing). Of the final CTE, the columns the
+    statement shows."""
+    visible = [c for c in _visible(cte) if shown is None or c.address in shown]
     where = cte.condition_placement.where
     return (
         not cte.group_to_grain
@@ -631,13 +632,16 @@ def mark_padding(
     final = ctes[-1]
     if not isinstance(final, CTE) or not isinstance(statement, BuildSelectLineage):
         return
+    shown = {c.address for c in statement.output_components}
+    # a WHERE the final holds is the statement's, not a body's folded into it
+    own_where = statement.where_clause is not None or final.condition is None
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
     for cte in list(ctes):
         if isinstance(cte, CTE) and not cte.semi_join_filters:
             _gate_totals(cte, ctes)
     if statement_pads(statement):
-        gate_beside_total(final, ctes, {c.address for c in statement.output_components})
+        gate_beside_total(final, ctes, shown)
     else:
         final.where_filters_total = statement.where_clause is not None
     bodies: dict[str, tuple[bool, bool]] | None = None
@@ -650,7 +654,9 @@ def mark_padding(
         bodies = _keyed_bodies(environment) if bodies is None else bodies
         keyless, cte.total_of_constants = _totals_over_kept(cte, statement, bodies)
         cte.keeps_empty_total = keyless or totals_by_all(cte)
-        cte.total_over_kept = keyless and _aggregates_one_row(cte)
+        cte.total_over_kept = keyless and _aggregates_one_row(
+            cte, shown if cte is final and own_where else None
+        )
     if _filtered(statement):
         return
     bodies = _keyed_bodies(environment) if bodies is None else bodies

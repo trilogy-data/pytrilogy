@@ -14,7 +14,10 @@
     "8551": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)"
   },
   "nested": {
-    "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)"
+    "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
+    "712": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
+    "1464": "#1366 a `by *` total under a WHERE reads the WHERE's rows and keeps its row over none, so it is its own CTE beside the rows; main folded it into the filtered rows and lost it when they were empty",
+    "1123": "open (#1366): `sum(s.o0)` and `sum(s.o0) by *` in one keyless select are planned as two sibling totals FULL-joined; one CTE would do"
   },
   "filters": {
     "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)"
@@ -23,6 +26,20 @@
     "793": "+1 join: main joined the atom's `count(tree_id) by city, species` into a tree_id-grain feeder of the HAVING's filter but rendered no WHERE there, the `by *` total beside the membership never backfilled; 0.3.591 backfills it (534766's fix), so that feeder takes the whole gate. The gate is redundant there on both, its values join back to the gated rows on tree_id (open: do not gate a row-grain feeder joined back on its key)"
   },
   "compositions": {
-    "239": "+1 join, -1 trees scan: `min(height) + min(min(height) by species)` by tree_form now reads both partials off the summary (`Cover.determined_column_adds_no_row`) and no longer scans the trees; the two re-aggregates to tree_form are grouped in separate CTEs over the same joined rows and joined back on tree_form, where main grouped them in one (open: group two re-aggregates of one summary scan together)"
+    "239": "+1 join, -1 trees scan: `min(height) + min(min(height) by species)` by tree_form now reads both partials off the summary (`Cover.determined_column_adds_no_row`) and no longer scans the trees; the two re-aggregates to tree_form are grouped in separate CTEs over the same joined rows and joined back on tree_form, where main grouped them in one (open: group two re-aggregates of one summary scan together)",
+    "1024": "open (#1366, since 1c8ce14): a keyless select with a HAVING re-joins the one-row WHERE gate into an aggregate whose input already passed it"
+  },
+  "expressions": {
+    "811": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
+    "1597": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
+    "1701": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
+    "378": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails",
+    "1434": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails",
+    "1198": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
+    "1415": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
+    "479": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one join came from a HAVING on the total, which dropped its row when the gate failed",
+    "727": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one join came from a HAVING on the total, which dropped its row when the gate failed",
+    "1706": "open (#1366, since 1c8ce14): an unfiltered keyed select beside totals on the summary model re-joins the enrichment it read and pads the totals RIGHT/FULL; the padding should need no join main lacks",
+    "1825": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails"
   }
 }
