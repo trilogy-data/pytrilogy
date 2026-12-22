@@ -510,6 +510,30 @@ def _gate_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
         _in_dependency_order(ctes)
 
 
+def _base_on_sides(
+    final: CTE, gates: list[CTE], sides: list[CTE], condition: BoolExpr | None
+) -> None:
+    """A keyless final reading values off a gate stands on its sides, each one
+    row unless a HAVING rejects it, with the gate beside them: where the gate
+    keeps nothing its values are over no rows (a count 0), not no row."""
+    names = {g.name for g in gates}
+    if condition is not None or final.base_name not in names:
+        return
+    base = sides[0]
+    final.parent_ctes = assume_unique([*sides, *gates])
+    final.base_name_override = base.name
+    final.base_alias_override = base.name
+    final.joins = [
+        *(Join(right=s, join_type=JoinType.INNER) for s in sides[1:]),
+        *(Join(right=g, join_type=JoinType.LEFT_OUTER) for g in gates),
+    ]
+    final.zero_filled = final.zero_filled | {
+        c.address
+        for c in _visible(final)
+        if _count_of(c) and set(final.source_map.get(c.address, [])) <= names
+    }
+
+
 def _on_nothing(join: Join | UnnestJoin) -> bool:
     return (
         isinstance(join, Join)
@@ -596,9 +620,12 @@ def gate_keyless(
     ):
         condition = None
     read = [*final.output_columns, *(condition.concept_arguments if condition else [])]
-    if any(
-        n in names for c in read for n in final.source_map.get(c.address, [])
-    ) or any(c.address in shown for g in gates for c in _visible(g)):
+    if any(n in names for c in read for n in final.source_map.get(c.address, [])):
+        _base_on_sides(
+            final, gates, [s for s in sides if isinstance(s, CTE)], condition
+        )
+        return
+    if any(c.address in shown for g in gates for c in _visible(g)):
         return
     base = sides[0]
     final.parent_ctes = assume_unique(list(sides))

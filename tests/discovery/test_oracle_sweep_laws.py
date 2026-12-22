@@ -453,6 +453,10 @@ FOUND_SEEDS_503 = [5328, 74021, 84194]
 FOUND_SEEDS_504 = [93841]
 # seeds 0.3.511 fixed: a WHERE atom applied above a summary's re-summed counts
 FOUND_SEEDS_511 = [446174]
+# #1366: a keyless select's aggregates read the rows its one-row gate keeps
+# (1716, 1912, 6327, 37635); its gate hosted on a summary scan holding none of
+# its inputs (4214, 27312)
+FOUND_SEEDS_1366 = [1716, 1912, 4214, 6327, 27312, 37635]
 
 
 @pytest.mark.parametrize("model", ["base", "summary"])
@@ -464,6 +468,7 @@ FOUND_SEEDS_511 = [446174]
         *FOUND_SEEDS_503,
         *FOUND_SEEDS_504,
         *FOUND_SEEDS_511,
+        *FOUND_SEEDS_1366,
     ],
 )
 def test_select_matches_raw_row_oracle(seed: int, model: str):

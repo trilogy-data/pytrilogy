@@ -212,11 +212,15 @@ def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]
         c.granularity != Granularity.SINGLE_ROW for c in scope.mandatory_list
     ):
         return ()
+    # an aggregate group: a row scan would compute the gate inline over its
+    # own rows, where a summary need not hold the gate's inputs
     hosts = tuple(
         sorted(
             gid
             for gid in scope.main_lineage
-            if all(scope.group_graph.has_edge(p, gid) for p in producers)
+            if gid in scope.buckets
+            and scope.buckets[gid].derivation == Derivation.AGGREGATE
+            and all(scope.group_graph.has_edge(p, gid) for p in producers)
         )
     )
     reached = set(hosts).union(
