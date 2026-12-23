@@ -189,18 +189,22 @@ class ConceptRef(Addressable, Namespaced, DataTyped, ReferenceReplaceable):
                     return target
                 if not candidate.startswith(f"{source}."):
                     continue
-                attribute = self.address.rsplit(".", 1)[1]
-                dtype = arg_to_datatype(target)
-                if not isinstance(dtype, StructType):
-                    continue
-                output_type = dtype.field_types.get(attribute, DataType.UNKNOWN)
-                return Function(
-                    arguments=[target, attribute],
-                    operator=FunctionType.ATTR_ACCESS,
-                    arg_count=2,
-                    output_datatype=output_type,
-                    output_purpose=Purpose.PROPERTY,
-                )
+                access = target
+                for attribute in candidate.removeprefix(f"{source}.").split("."):
+                    dtype = arg_to_datatype(access)
+                    if not isinstance(dtype, StructType):
+                        break
+                    access = Function(
+                        arguments=[access, attribute],
+                        operator=FunctionType.ATTR_ACCESS,
+                        arg_count=2,
+                        output_datatype=dtype.field_types.get(
+                            attribute, DataType.UNKNOWN
+                        ),
+                        output_purpose=Purpose.PROPERTY,
+                    )
+                else:
+                    return access
         return self
 
 
