@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "trilogy-parser"
-version = "0.3.606"
+version = "0.3.607"
 dependencies = [
  "clap",
  "pathdiff",
