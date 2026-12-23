@@ -61,30 +61,24 @@
     "811": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
     "1597": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
     "1701": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there",
-    "378": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails",
-    "1434": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails",
     "1198": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
     "1415": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
     "479": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one join came from a HAVING on the total, which dropped its row when the gate failed",
     "727": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one join came from a HAVING on the total, which dropped its row when the gate failed",
     "1706": "open (#1366, since 1c8ce14): an unfiltered keyed select beside totals on the summary model re-joins the enrichment it read and pads the totals RIGHT/FULL; the padding should need no join main lacks",
-    "1825": "#1366 a keyless select under a one-row gate is one row over no rows: its column is an expression over one-row aggregates, which only a pad row carries; main returns none when the gate fails",
     "223": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "371": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "998": "#1366 scalars are filled in: a constant beside keyed rows is (NULL, c) over no rows, one pad row joined under the FROM; main returns no row there"
   },
   "first": {
-    "284": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "420": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "1083": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails"
   },
   "spellings": {
     "371": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
-    "378": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "435": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "1409": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "1434": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
-    "1461": "#1366 a keyless select under a one-row gate is one row over no rows, so its aggregates read the gated rows and a pad row (or the gate) joins them; main returns no row there",
     "1724": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails"
   }
 }
