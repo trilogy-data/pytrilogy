@@ -8,10 +8,31 @@ from pathlib import Path as PathLib
 from click import Path, argument, pass_context
 
 from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import EnvironmentConfig
 from trilogy.parsing.render import Renderer
 from trilogy.scripts.common import handle_execution_exception
 from trilogy.scripts.display import print_success, show_formatting_result, with_status
 from trilogy.utility import safe_open
+
+
+def _format_environment(path: PathLib) -> Environment:
+    # Imports resolve relative to the file's directory, not the caller's CWD.
+    return Environment(
+        working_path=path.parent,
+        config=EnvironmentConfig(placeholder_parameters=True),
+    )
+
+
+def _reparse_error(path: PathLib, formatted: str, statements: int) -> str | None:
+    """Why `formatted` cannot replace the file, or None when it can."""
+    prefix = "the formatted output does not read back, so the file was not changed"
+    try:
+        _, reparsed = _format_environment(path).parse(formatted)
+    except Exception as e:
+        return f"{prefix}: {e}"
+    if len(reparsed) != statements:
+        return f"{prefix}: {statements} statements became {len(reparsed)}"
+    return None
 
 
 def render_file(file_path: str) -> tuple[str, str | None, int, str | None]:
@@ -25,13 +46,14 @@ def render_file(file_path: str) -> tuple[str, str | None, int, str | None]:
         path = PathLib(file_path)
         with safe_open(file_path) as f:
             script = f.read()
-        # Imports resolve relative to the file's directory, not the caller's CWD.
-        env = Environment(working_path=path.parent)
+        env = _format_environment(path)
         _, queries = env.parse(script)
         # Pass the environment so the renderer can resolve virtual
         # (``_virt_...``) concept refs back into their inline lineage.
         r = Renderer(environment=env)
         formatted = r.render_statement_string(queries) + "\n"
+        if error := _reparse_error(path, formatted, len(queries)):
+            return (file_path, None, 0, error)
         return (file_path, formatted, len(queries), None)
     except Exception as e:
         return (file_path, None, 0, str(e))

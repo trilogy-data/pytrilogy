@@ -933,6 +933,17 @@ class Limit:
 
 
 @dataclass
+class ParameterDeclaration:
+    """A `parameter` as written; its concept holds only the bound value."""
+
+    name: str
+    datatype: Any
+    default: Any = None
+    has_default: bool = False
+    nullable: bool = False
+
+
+@dataclass
 class ConceptDeclarationStatement(HasUUID):
     concept: Concept
     # the purpose keyword a derivation was written with (`key x <- ...`);
@@ -940,6 +951,7 @@ class ConceptDeclarationStatement(HasUUID):
     declared_purpose: Purpose | None = field(default=None, compare=False)
     # and the name it was written with (`<id, k>.y`)
     declared_name: str | None = field(default=None, compare=False)
+    parameter: ParameterDeclaration | None = field(default=None, compare=False)
 
 
 @dataclass

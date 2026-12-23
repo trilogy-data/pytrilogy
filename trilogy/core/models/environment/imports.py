@@ -249,6 +249,8 @@ class DictImportResolver(BaseImportResolver):
 @dataclass
 class EnvironmentConfig:
     allow_duplicate_declaration: bool = True
+    # bind a parameter with no value to a stand-in, to read a script not run it
+    placeholder_parameters: bool = False
     import_resolver: BaseImportResolver = field(
         default_factory=FileSystemImportResolver
     )

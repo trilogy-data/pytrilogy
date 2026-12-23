@@ -142,6 +142,11 @@ class Datasource(HasUUID, Namespaced):
     written_paths: dict[str, str] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # filters as written, keyed by clause and the text they have with constants
+    # inlined
+    written_filters: dict[tuple[str, str], WhereClause] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     is_root: bool = False
     is_partial: bool = False
     # Addresses of columns that carried Modifier.PARTIAL *before* the
@@ -366,6 +371,7 @@ class Datasource(HasUUID, Namespaced):
             extends=list(self.extends),
             address=self.address if isinstance(self.address, Address) else None,
             written_paths=dict(self.written_paths),
+            written_filters=dict(self.written_filters),
         )
 
     def create_update_statement(

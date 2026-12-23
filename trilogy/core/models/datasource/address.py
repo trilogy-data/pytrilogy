@@ -58,8 +58,8 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
-    # The `file ...` clause as written: its paths resolve when parsed, so
-    # this is how it renders back.
+    # The `file ...` clause, or an address's f-string, as written: its paths
+    # and values resolve when parsed, so this is how it renders back.
     written: str | None = field(default=None, compare=False, repr=False)
     # The call's arguments: a table function's (``address fn(col, k := 'v')``)
     # or a program's (``file `x.py`('a', k := 1)``, ahead of ``--source`` and
