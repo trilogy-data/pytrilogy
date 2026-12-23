@@ -48,6 +48,7 @@ from trilogy.core.models.core import (
     ValidatedType,
     arg_to_datatype,
     is_compatible_datatype,
+    is_struct,
     merge_datatypes,
 )
 
@@ -621,13 +622,22 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
             )
             for c in self.arguments
         ]
+        operator, valid_inputs = self.operator, self.valid_inputs
+        if operator == FunctionType.MAP_ACCESS and is_struct(arg_to_datatype(nargs[0])):
+            # `m['a']` in a function body, called with a struct
+            operator, valid_inputs = FunctionType.ATTR_ACCESS, None
         if self.output_datatype == DataType.UNKNOWN:
             new_output = merge_datatypes([arg_to_datatype(x) for x in nargs])
 
-            if self.operator == FunctionType.ATTR_ACCESS and isinstance(
+            if operator == FunctionType.ATTR_ACCESS and isinstance(
                 new_output, StructType
             ):
                 new_output = new_output.field_types[str(nargs[1])]
+            elif operator in (
+                FunctionType.MAP_ACCESS,
+                FunctionType.INDEX_ACCESS,
+            ) and isinstance(new_output, (MapType, ArrayType)):
+                new_output = new_output.value_data_type
         else:
             new_output = self.output_datatype
         # this is not ideal - see hacky logic for datatypes above
@@ -636,11 +646,11 @@ class Function(DataTyped, ConceptArgs, ReferenceReplaceable, Namespaced):
         # probably move all datatype resolution to build?
 
         return Function(
-            operator=self.operator,
+            operator=operator,
             arguments=nargs,
             output_datatype=new_output,
             output_purpose=self.output_purpose,
-            valid_inputs=self.valid_inputs,
+            valid_inputs=valid_inputs,
             arg_count=self.arg_count,
             **self._written_form(),
         )

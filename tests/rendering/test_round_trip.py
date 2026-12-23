@@ -66,6 +66,11 @@ mp["a"]
 numbered[1]
 neg[-1]
 getattr(st,'a')
+st['a']
+st['a'] + 1
+st['a']::string
+(st)['a']
+stt['q']['a']
 st.a
 st."a"
 nested['a'].b

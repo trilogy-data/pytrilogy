@@ -520,6 +520,20 @@ def dict_to_map_wrapper(arg):
 FRACTIONAL_FAMILY = (DataType.FLOAT, DataType.DOUBLE, DataType.NUMERIC)
 
 
+def _untraited(datatype: Any) -> Any:
+    return datatype.type if isinstance(datatype, TraitDataType) else datatype
+
+
+def is_map(datatype: Any) -> bool:
+    base = _untraited(datatype)
+    return isinstance(base, MapType) or base == DataType.MAP
+
+
+def is_struct(datatype: Any) -> bool:
+    base = _untraited(datatype)
+    return isinstance(base, StructType) or base == DataType.STRUCT
+
+
 def merge_datatypes(
     inputs: list[CONCRETE_TYPES],
 ) -> CONCRETE_TYPES:

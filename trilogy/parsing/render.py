@@ -281,9 +281,6 @@ def _needs_infix_parens(parent: FunctionType, operand: Any, position: int) -> bo
     )
 
 
-# the grammar's `ATTR_NAME`; any other field name needs `getattr`
-_ATTR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
-
 # take no `::`, `[]` or `.` tail bare: it would bind to their last operand
 _UNTAILED_OPERATORS = _INFIX_OPERATORS | {
     FunctionType.CAST,
@@ -2158,10 +2155,13 @@ class Renderer:
             return self.to_string(arg.arguments[0])
         if arg.operator == FunctionType.CAST:
             return f"{self._postfix_operand(arg.arguments[0])}::{self.to_string(arg.arguments[1])}"
-        if arg.operator in (FunctionType.INDEX_ACCESS, FunctionType.MAP_ACCESS):
+        # a field is written as a key: `st.a` could name another concept
+        if arg.operator in (
+            FunctionType.INDEX_ACCESS,
+            FunctionType.MAP_ACCESS,
+            FunctionType.ATTR_ACCESS,
+        ):
             return f"{self._postfix_operand(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
-        if arg.operator == FunctionType.ATTR_ACCESS:
-            return self._render_attr_access(arg)
         if arg.operator == FunctionType.SIMPLE_CASE:
             return self._render_simple_case(arg)
         if arg.operator == FunctionType.CASE:
@@ -2188,20 +2188,6 @@ class Renderer:
         # enum's ``date_truncate`` isn't the canonical ``date_trunc`` spelling.
         name = _FUNCTION_NAME_OVERRIDES.get(arg.operator, arg.operator.value)
         return self._render_call(name, indented_args)
-
-    def _render_attr_access(self, arg: "Function") -> str:
-        base, name = arg.arguments
-        owner = self._postfix_operand(base)
-        # after a bare name, `st.a` is the concept `st.a`, not the field
-        if (
-            isinstance(name, str)
-            and _ATTR_NAME.fullmatch(name)
-            and not _BARE_IDENTIFIER.fullmatch(owner)
-        ):
-            return f"{owner}.{name}"
-        with self.indented():
-            args = [self.to_string(base), self.to_string(name)]
-        return self._render_call("getattr", args)
 
     def _render_simple_case(self, arg: "Function") -> str:
         switch_expr = self.to_string(arg.arguments[0])

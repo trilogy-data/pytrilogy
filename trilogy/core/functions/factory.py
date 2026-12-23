@@ -54,6 +54,7 @@ from trilogy.core.models.core import (
     NumericType,
     arg_to_datatype,
     base_type,
+    is_struct,
 )
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.environment.environment import Environment
@@ -100,6 +101,8 @@ class FunctionFactory:
     ):
         if operator not in FUNCTION_REGISTRY:
             raise ValueError(f"Function {operator} not in registry")
+        if operator == FunctionType.MAP_ACCESS and is_struct(arg_to_datatype(args[0])):
+            operator = FunctionType.ATTR_ACCESS
         config = FUNCTION_REGISTRY[operator]
         valid_inputs: VALID_INPUTS_TYPE = config.valid_inputs or set(DataType)
         output_purpose = config.output_purpose

@@ -506,8 +506,12 @@ impl<'i, 's, 'a> Resolver<'i, 's, 'a> {
             }
             _ => {
                 let key = self.literal(&inner);
-                let keyed = matches!(value.ty.untraited(), DataType::Map { .. });
-                let op = if keyed { "map_access" } else { "index_access" };
+                let quoted = inner.as_rule() == Rule::string_lit;
+                let op = match value.ty.untraited() {
+                    DataType::Map { .. } => "map_access",
+                    DataType::Struct { .. } if quoted => "attr_access",
+                    _ => "index_access",
+                };
                 self.apply(tail, op, &[value, key])
             }
         }

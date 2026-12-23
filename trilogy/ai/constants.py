@@ -113,6 +113,7 @@ Scalars: `string`, `bytes`, `bool`, `int`, `bigint`, `float`, `double`, `number`
 - `x ? cond` binds to a primary — wrap arithmetic: `(a - b) ? cond`, NOT `a - b ? cond`.
 - `a || b` is NULL if either side is NULL; `concat(...)` skips NULL arguments; `concat_ws(sep, ...)` joins with sep, skipping NULLs.
 - Date parts are unquoted: `date_part(d, year)`, never `'year'`; prefer `year(d)`. `date_diff(start, end, unit)` = end − start (a shipping lag is `date_diff(sold_date, ship_date, day)`).
+- Read a struct field or a map key as `x['name']`, a list element as `x[1]`.
 - Zero-argument functions still take parentheses: `current_date()`.
 - Factor repeated calculations into a `def` macro (invoked `@name(...)`) or reusable `auto` concepts.
 """

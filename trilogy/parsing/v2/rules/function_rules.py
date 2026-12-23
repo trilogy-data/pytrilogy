@@ -59,6 +59,7 @@ from trilogy.core.models.core import (
     NumericType,
     TraitDataType,
     arg_to_datatype,
+    is_map,
 )
 from trilogy.parsing.v2.rules.conditional_rules import negate_two_valued
 from trilogy.parsing.v2.rules_context import (
@@ -1059,14 +1060,13 @@ def chained_access(
 ) -> Function:
     args = hydrated_children(node, hydrate)
     base = args[0]
-    for accessor in args[1:]:
+    for accessor, written in zip(args[1:], node.children[1:]):
         if isinstance(accessor, int):
             base = context.function_factory.create_function(
                 [base, accessor], FunctionType.INDEX_ACCESS
             )
-        elif hasattr(base, "datatype") and (
-            base.datatype == DataType.MAP or isinstance(base.datatype, MapType)
-        ):
+        elif isinstance(written, SyntaxNode) or is_map(arg_to_datatype(base)):
+            # a quoted key; on a struct the factory reads the field
             base = context.function_factory.create_function(
                 [base, accessor], FunctionType.MAP_ACCESS
             )
