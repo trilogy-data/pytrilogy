@@ -128,6 +128,30 @@ def test_rowset_body_answers_as_its_select(select: str, where: str) -> None:
         ),
         ("auto g <- sum(x) by *; where g > 5000 select g;", [(None,)]),
         ("with r as select id, 1 as c having c > 5; select r.c;", []),
+        ("where fun > 50 select fun, count(id) between 0 and 2 as n;", [(47, True)]),
+        ("where fun > 40 select fun, count(id) between 0 and 2 as n;", [(47, False)]),
+        (
+            "where fun > 50 select id, fun, count(id) by * between 0 and 2 as n;",
+            [(None, 47, True)],
+        ),
+        (
+            "auto s <- count(id) by *; where fun > 50 select id, fun, s + 1 as k;",
+            [(None, 47, 1)],
+        ),
+        (
+            (
+                "auto s <- count(id) by *; auto k <- s + 1; "
+                "where fun > 50 select id, fun, k;"
+            ),
+            [(None, 47, 1)],
+        ),
+        (
+            (
+                "auto s <- count(id) by *; auto w <- rank(id) over (order by x + s desc); "
+                "where fun > 40 select id, fun, s, w;"
+            ),
+            [(1, 47, 3, 3), (2, 47, 3, 2), (3, 47, 3, 1)],
+        ),
         ("with r as select id, one; select r.id;", [(1,), (2,), (3,)]),
     ],
 )
