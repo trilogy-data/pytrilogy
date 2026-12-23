@@ -1261,11 +1261,14 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     if not sides or not all(isinstance(s, CTE) for s in sides) or cte.rollup_concepts:
         return
     names = {s.name for s in sides}
-    # a key of the select is NULL there; a value over the total is no key
+    # a key of the select is NULL there; an aggregate, or a value over the
+    # total, is no key
     keys = {
         c.address
         for c in cte.output_columns
-        if c.address in cte.grain.components and not _total(c, set())
+        if c.address in cte.grain.components
+        and c.derivation != Derivation.AGGREGATE
+        and not _total(c, set())
     }
     held = {a for a, read in cte.source_map.items() if read and not names & set(read)}
     values = {}

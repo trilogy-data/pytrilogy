@@ -387,6 +387,7 @@ FOUND_SEEDS = [
     # #1366: a total grouped by its WHERE's one-row values keeps its row
     1797,
     # beside an empty population (#1374)
+    611,
     837,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
