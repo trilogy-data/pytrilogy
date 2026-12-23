@@ -105,11 +105,50 @@ def test_no_section_is_no_dependencies(tmp_path: Path):
             ValueError,
             "unknown keys",
         ),
+        (
+            '[dependencies]\n"a.preql" = { after = ["b/*.preql"] }\n',
+            ValueError,
+            "not globs",
+        ),
     ],
 )
 def test_load_rejects_malformed_entries(tmp_path: Path, body: str, error, match: str):
     with pytest.raises(error, match=match):
         load_declared_dependencies(_toml(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    "key, expected",
+    [
+        ("raw/*.preql", ["raw/tile.preql"]),
+        ("raw/*/*_city.preql", ["raw/usa/bos_city.preql"]),
+        (
+            "raw/**/*.preql",
+            ["raw/tile.preql", "raw/usa/bos_city.preql", "raw/usa/ma/deep.preql"],
+        ),
+        ("**/tile.preql", ["raw/tile.preql", "tile.preql"]),
+        (
+            "raw/**",
+            ["raw/tile.preql", "raw/usa/bos_city.preql", "raw/usa/ma/deep.preql"],
+        ),
+        ("raw/tile.preql", ["raw/tile.preql"]),
+        ("raw/tilexpreql", []),
+    ],
+)
+def test_a_key_selects_scripts(tmp_path: Path, key: str, expected: list[str]):
+    [dep] = load_declared_dependencies(
+        _toml(tmp_path, f'[dependencies]\n"{key}" = {{ after = "raw/probe.preql" }}\n')
+    )
+    root = tmp_path.resolve()
+    names = [
+        "raw/probe.preql",
+        "raw/tile.preql",
+        "raw/usa/bos_city.preql",
+        "raw/usa/ma/deep.preql",
+        "tile.preql",
+    ]
+    selected = dep.select([root / n for n in names])
+    assert [s.relative_to(root).as_posix() for s in selected] == expected
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +200,42 @@ def test_declared_cycle_is_refused(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="Circular"):
         DependencyResolver().build_folder_graph(tmp_path)
+
+
+def test_a_glob_orders_every_match_and_a_named_script_wins(tmp_path: Path):
+    keys = _scripts(tmp_path, **{n: "select 1 -> x;" for n in ("a", "b", "c")})
+    _toml(
+        tmp_path,
+        "[dependencies]\n"
+        '"b.preql" = { after = ["a.preql"], when = "failed" }\n'
+        '"*.preql" = { after = ["a.preql"], when = "always" }\n',
+    )
+    graph = DependencyResolver().build_folder_graph(tmp_path)
+    assert edge_condition(graph, keys["a"], keys["b"]) == "failed"
+    assert edge_condition(graph, keys["a"], keys["c"]) == "always"
+    assert len(graph.edges) == 2
+
+
+def test_a_glob_matching_nothing_is_refused(tmp_path: Path):
+    _scripts(tmp_path, a="select 1 -> x;")
+    _toml(tmp_path, '[dependencies]\n"sub/*.preql" = { after = ["a.preql"] }\n')
+    with pytest.raises(ValueError, match="which is not a script"):
+        DependencyResolver().build_folder_graph(tmp_path)
+
+
+def test_a_stale_edge_leaves_the_local_order_alone(tmp_path: Path):
+    """The probe job is the platform's to consult; a derived edge survives,
+    and a run of one subdirectory need not hold the probe."""
+    keys = _scripts(tmp_path, a="key x int;", b="import a;\nselect x;")
+    _toml(
+        tmp_path,
+        "[dependencies]\n"
+        '"b.preql" = { after = ["a.preql"], when = "stale" }\n'
+        '"raw/*.preql" = { after = ["raw/probe.preql"], when = "stale" }\n',
+    )
+    graph = DependencyResolver().build_folder_graph(tmp_path)
+    assert list(graph.edges) == [(keys["a"], keys["b"])]
+    assert edge_condition(graph, keys["a"], keys["b"]) == "completed"
 
 
 # ---------------------------------------------------------------------------

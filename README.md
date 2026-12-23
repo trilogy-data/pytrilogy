@@ -447,14 +447,28 @@ runs *because* another one failed:
 "repair.preql" = { after = ["refresh.preql"], when = "failed" }
 ```
 
-`when` is `completed` (the default, and the derived-edge rule), `failed`, or
-`always`. A `failed` script stands down as a successful skip when its upstreams
+`when` is `completed` (the default, and the derived-edge rule), `failed`,
+`always`, or `stale`. A `failed` script stands down as a successful skip when its upstreams
 held, so the run stays green — and anything downstream of it stands down the
 same way, since the script it was waiting on never ran. It runs when one of
 them broke, and anything it hands back — a `call`ed program printing
 `::trilogy-output name=fix_pr value=https://…` — is listed under Outputs after
 the summary and recorded in the `--report-file` report. Paths are relative to
 the toml, and naming a script the run does not manage is an error.
+
+A key can be a glob, where `*` stays within one directory and `**` does not. It
+never matches the scripts it runs after, and an entry that names a script wins
+over a glob that matches it.
+
+`stale` is for scheduled jobs on a platform that supports it: `after` names a
+job that runs `trilogy state`, and each dependent `refresh` is started only if
+that job finds it stale. Locally it orders nothing, since `trilogy refresh`
+already checks each asset itself.
+
+```toml
+[dependencies]
+"raw/**/*.preql" = { after = ["raw/freshness.preql"], when = "stale" }
+```
 
 ## More Resources
 
