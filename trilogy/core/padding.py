@@ -40,7 +40,7 @@ from trilogy.core.models.author.lineage import (
     RowsetItem,
     SelectLineage,
 )
-from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import (
     concepts_implied_non_null,
@@ -50,6 +50,7 @@ from trilogy.core.models.build.condition_null_proofs import (
 from trilogy.core.models.build.condition_utility import combine_condition_atoms
 from trilogy.core.models.build.conditions import (
     BoolExpr,
+    BuildComparison,
     BuildConditional,
     BuildParenthetical,
 )
@@ -65,6 +66,7 @@ from trilogy.core.models.build.lineage import (
     BuildSelectLineage,
 )
 from trilogy.core.models.build.rowsets import body_column
+from trilogy.core.models.core import ListWrapper, TupleWrapper
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
@@ -2375,11 +2377,27 @@ def _join_atoms(join: Join) -> list[BoolExpr]:
     return decompose_condition(join.condition) if join.condition is not None else []
 
 
+def _lists_columns(expr: object) -> bool:
+    """`expr` tests membership in a list naming columns (`g in (f, 9)`), which
+    its arguments leave out: it cannot be moved to another CTE."""
+    if isinstance(expr, BuildParenthetical):
+        return _lists_columns(expr.content)
+    if isinstance(expr, BuildConditional):
+        return _lists_columns(expr.left) or _lists_columns(expr.right)
+    return (
+        isinstance(expr, BuildComparison)
+        and isinstance(expr.right, (ListWrapper, TupleWrapper))
+        and any(isinstance(i, (BuildConcept, BuildConceptArgs)) for i in expr.right)
+    )
+
+
 def _source_atoms(side: CTE, cte: CTE, ctes: list[CTE | UnionCTE]) -> list[BoolExpr]:
     """The filter of the scalar's sources, moved to every other CTE reading
     one: the scalar's own row outlives it. Nothing, where one cannot take it."""
     sources = _scalar_sources(side)
     atoms = _source_filters(side)
+    if any(_lists_columns(a) for a in atoms):
+        return []
     readers = [
         (c, p)
         for c in ctes
@@ -2396,8 +2414,10 @@ def _source_atoms(side: CTE, cte: CTE, ctes: list[CTE | UnionCTE]) -> list[BoolE
         ):
             return []
         moved.append((reader, source, _source_filters(source)))
+    read = {c.address for a in atoms for c in a.row_arguments}
     for c in sources:
         c.condition = None
+        c.hidden_concepts = c.hidden_concepts - read
     for reader, source, held in moved:
         source.hidden_concepts = source.hidden_concepts - {
             c.address for a in held for c in a.row_arguments

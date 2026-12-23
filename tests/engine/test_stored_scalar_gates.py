@@ -228,3 +228,76 @@ def test_a_reader_beside_its_own_total(executor: Executor, shown: str, where: st
         )
     failed = [f for f in failures if f]
     assert not failed, f"{len(failed)} of {len(failures)}:\n" + "\n".join(failed)
+
+
+G = 9
+SPLITS = {
+    "one source": f"root datasource s (fun: fun, g: g) query '''select {FUN} as fun, {G} as g''';",
+    "two sources": f"""root datasource s (fun: fun) query '''select {FUN} as fun''';
+root datasource s2 (g: g) query '''select {G} as g''';""",
+}
+COMPARED = {
+    "g > fun": (False, lambda x: True),
+    "g < fun": (True, lambda x: True),
+    "g + fun > 100": (False, lambda x: True),
+    "g > fun and fun > 40": (False, lambda x: True),
+    "g > fun and x > 10": (False, lambda x: True),
+    "g < fun and x > 10": (True, lambda x: (x or 0) > 10),
+    "g > fun or fun > 40": (True, lambda x: True),
+}
+ROWS = {
+    "x": lambda kept: [(x,) for x in kept],
+    "x, fun": lambda kept: [(x, FUN) for x in kept],
+    "x, g": lambda kept: [(x, G) for x in kept],
+    "x, fun, g": lambda kept: [(x, FUN, G) for x in kept],
+    "fun": lambda kept: [(FUN,)] if kept else [],
+    "x, count(x) by * as n": lambda kept: [(x, _count(kept)) for x in kept or [None]],
+    "x, fun, count(x) by * as n": lambda kept: [
+        (x, FUN, _count(kept)) for x in kept or [None]
+    ],
+}
+
+
+def _split_executor(split: str) -> Executor:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(f"""key id int;
+property id.x int;
+property <*>.fun int;
+property <*>.g int;
+{SPLITS[split]}
+datasource rows (id: id, x: x) grain (id)
+query '''select * from (values (1, 10), (2, 20), (3, 30), (4, null), (5, 50))
+    as t(id, x)''';""")
+    return executor
+
+
+def _through_body(query: str, shown: str) -> str:
+    names = [part.split(" as ")[-1].strip() for part in shown.split(", ")]
+    columns = ", ".join(f"r.{name}" for name in names)
+    return f"with r as {query} select {columns};"
+
+
+@pytest.mark.parametrize("shown", ROWS)
+@pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize("split", SPLITS)
+def test_a_comparison_of_two_scalars(split: str, body: bool, shown: str):
+    failures = []
+    for condition, (gate, keeps) in COMPARED.items():
+        query = f"where {condition} select {shown};"
+        text = _through_body(query, shown) if body else query
+        kept = [x for x in XS if gate and keeps(x)]
+        rows = _split_executor(split).execute_text(text)[-1].fetchall()
+        got = sorted((tuple(row) for row in rows), key=_key)
+        want = sorted(ROWS[shown](kept), key=_key)
+        if got != want:
+            failures.append((text, got, want))
+    assert not failures
+
+
+def test_a_body_filtered_by_a_list_naming_a_scalar():
+    query = "where g in (fun, 9) select x, fun, count(x) by * as n;"
+    text = _through_body(query, "x, fun, count(x) by * as n")
+    rows = _split_executor("one source").execute_text(text)[-1].fetchall()
+    assert sorted((tuple(r) for r in rows), key=_key) == sorted(
+        [(x, FUN, COUNT) for x in XS], key=_key
+    )

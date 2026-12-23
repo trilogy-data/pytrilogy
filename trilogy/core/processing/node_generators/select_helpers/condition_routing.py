@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from enum import Enum, auto
 
+from trilogy.core.enums import Granularity
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_implication import condition_implies
 from trilogy.core.models.build.condition_utility import (
@@ -123,6 +124,19 @@ def datasource_conditions(
     return datasource_conditions
 
 
+def _compares_other_scalars(datasource: BuildDatasource, atom: BoolExpr) -> bool:
+    """Whether `atom` compares stored one-row values this scan holds only some
+    of (`g > f`, stored apart): only a merge over the scans can test it."""
+    return (
+        len({c.canonical_address for c in atom.row_arguments}) > 1
+        and is_scalar_condition(atom)
+        and all(c.granularity == Granularity.SINGLE_ROW for c in atom.row_arguments)
+        and not condition_required_addresses(atom).issubset(
+            {c.canonical_address for c in datasource.output_concepts}
+        )
+    )
+
+
 def preexisting_conditions(
     datasource: BuildDatasource,
     conditions: BuildWhereClause | None,
@@ -136,9 +150,13 @@ def preexisting_conditions(
     if partial_is_full and datasource.non_partial_for:
         return datasource.non_partial_for.conditional
     if satisfies_conditions:
-        return strip_atoms(
-            conditions.conditional, absence_atoms(datasource, conditions.conditional)
-        )
+        condition = conditions.conditional
+        unclaimed = absence_atoms(datasource, condition) + [
+            atom
+            for atom in decompose_condition(condition)
+            if _compares_other_scalars(datasource, atom)
+        ]
+        return strip_atoms(condition, unclaimed)
     return None
 
 
