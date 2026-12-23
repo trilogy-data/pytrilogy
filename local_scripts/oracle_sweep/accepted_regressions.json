@@ -12,7 +12,8 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
+    "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)",
+    "1120": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
   "rowsets": {
     "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",

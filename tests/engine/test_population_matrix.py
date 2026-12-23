@@ -775,6 +775,18 @@ def test_a_one_row_body_column_is_a_key_of_its_reader(bound, expected):
     _same(KEYED, query, expected)
 
 
+@pytest.mark.parametrize(
+    "shown, value",
+    [("x is null", True), ("coalesce(x, 7)", 7), ("x + 1", None)],
+)
+def test_a_value_of_a_shown_column_is_no_key(shown: str, value: object):
+    query = (
+        f"where x > 100 select x, {shown} as b, sum(x) as a, count(x) + 1 as c, "
+        "count(x) by * as t;"
+    )
+    _same(KEYED, query, [(None, value, None, 1, 0)])
+
+
 def test_sibling_totals_of_one_input_share_a_cte():
     query = (
         "with s as select z, count(id) as o; "

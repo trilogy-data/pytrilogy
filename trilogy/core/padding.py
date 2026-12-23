@@ -1254,6 +1254,13 @@ def _read_below(cte: CTE) -> list[BuildConcept]:
     return out
 
 
+def _of_shown(concept: BuildConcept, cte: CTE) -> bool:
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return False
+    args = {a.address for a in concept.lineage.concept_arguments}
+    return bool(args) and args <= {c.address for c in cte.output_columns}
+
+
 def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     """Each value read off the rows is evaluated for the padded row, which the
     rows' CTEs do not hold: they mark theirs, and a row with no mark is it."""
@@ -1261,14 +1268,15 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     if not sides or not all(isinstance(s, CTE) for s in sides) or cte.rollup_concepts:
         return
     names = {s.name for s in sides}
-    # a key of the select is NULL there; an aggregate, or a value over the
-    # total, is no key
+    # a key of the select is NULL there; an aggregate, a value over the total,
+    # or one computed from other shown columns is no key
     keys = {
         c.address
         for c in cte.output_columns
         if c.address in cte.grain.components
         and c.derivation != Derivation.AGGREGATE
         and not _total(c, set())
+        and not _of_shown(c, cte)
     }
     held = {a for a, read in cte.source_map.items() if read and not names & set(read)}
     values = {}
