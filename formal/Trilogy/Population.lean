@@ -256,6 +256,40 @@ theorem cityRows_refines [DecidableEq C] (parent : T → C) (ts : List T) (c : C
   · rename_i t rest _
     exact ⟨(some c, some t), by simp, Or.inr rfl, Or.inl rfl⟩
 
+/-- **What the planner asks for a keyless kept row**: with no tree kept, the
+WHERE kept a row exactly when it holds of a city alone (`kept_rows.kept_row`).
+A city with trees brings one along (`eval_true_mono`), so no key is lost. -/
+theorem keyless_kept_reads_the_city [DecidableEq C] (parent : T → C) (p : Pred C T)
+    (hu : p.Unpinned) (cs : List C) (ts : List T) (hcs : cs ≠ [])
+    (h : (kept p (stream parent cs ts)).filterMap (·.2) = []) :
+    kept p (stream parent cs ts) ≠ [] ↔ ∃ c ∈ cs, p.eval (some c, none) = some true := by
+  have hs : stream parent cs ts = cs.flatMap (cityRows parent ts) := by
+    unfold stream; cases cs <;> simp_all
+  constructor
+  · intro hne
+    obtain ⟨r, hr⟩ := List.exists_mem_of_ne_nil _ hne
+    have hnone : r.2 = none := by
+      have := List.filterMap_eq_nil_iff.mp h r hr
+      exact this
+    have hr' := hr
+    simp only [kept, hs, List.mem_filter, List.mem_flatMap, decide_eq_true_eq] at hr'
+    obtain ⟨⟨c, hc, hrc⟩, hp⟩ := hr'
+    refine ⟨c, hc, ?_⟩
+    have h1 : r.1 = some c := by
+      unfold cityRows at hrc
+      split at hrc
+      · rw [List.mem_singleton] at hrc; rw [hrc]
+      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp hrc; rfl
+    have : r = (some c, none) := Prod.ext h1 hnone
+    rw [← this]; exact hp
+  · rintro ⟨c, hc, hp⟩ he
+    obtain ⟨r', hr', hrf⟩ := cityRows_refines parent ts c
+    have : r' ∈ kept p (stream parent cs ts) := by
+      simp only [kept, hs, List.mem_filter, List.mem_flatMap, decide_eq_true_eq]
+      exact ⟨⟨c, hc, hr'⟩, eval_true_mono p hu hrf hp⟩
+    rw [he] at this
+    cases this
+
 theorem cityRows_nil [DecidableEq C] (parent : T → C) (c : C) :
     cityRows parent [] c = [(some c, none)] := by
   simp [cityRows]
@@ -907,6 +941,18 @@ def treeNull : Pred Nat Plant := .pinned fun t => some t.isNone
 def treeNotNull : Pred Nat Plant := .pinned fun t => some t.isSome
 def countHeight : Agg Nat Plant := ⟨cnt, .fine (·.2.2.1)⟩
 def treeId : Row Nat Plant → Option Nat := fun r => r.2.map (·.1)
+
+/-- City 3 is kept and has no tree to select: a scalar beside the tree is one
+row, a total over a literal counts it, and a kept tree leaves neither. -/
+example : padded treeId [.scalar (.literal (some 1))] (popGt 15) town
+    = [(none, [some 1])] := by decide
+example : padded treeId [.total ⟨cnt, .scalar (.literal (some 1))⟩ .compute] (popGt 15) town
+    = [(none, [some 1])] := by decide
+example : padded treeId [.scalar (.literal (some 1))] (.or (popGt 15) (treeXGt 1000)) town
+    = [(none, [some 1])] := by decide
+example : padded treeId [.scalar (.literal (some 1))] (popGt 5) town
+    = [(some 1, [some 1]), (some 2, [some 1])] := by decide
+example : padded treeId [.scalar (.literal (some 1))] (popGt 100) town = [] := by decide
 
 example : grouped cityKey [] [] xNull town = [(3, [])] := by decide
 example : grouped cityKey [] [] xNotNullAt town = [(1, []), (2, [])] := by decide

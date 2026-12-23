@@ -32,6 +32,12 @@ WORKING_PATH_CONCEPT = "_env_working_path"
 SUBQUERY_NAMESPACE_PREFIX = "_subquery_"
 # rowset a top-level `by rollup|cube|grouping sets` select is read through
 ROLLUP_NAMESPACE_PREFIX = "_rollup_"
+# one-row rowset that is a row where a WHERE kept one (`trilogy.core.kept_rows`)
+KEPT_ROW_PREFIX = "_kept_row_"
+
+
+def is_kept_row(address: str) -> bool:
+    return address.startswith(KEPT_ROW_PREFIX)
 
 
 def rowset_alias_prefix(rowset_name: str) -> str:

@@ -24,7 +24,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
-from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
+from trilogy.core.constants import (
+    ALL_ROWS_ADDRESS,
+    is_kept_row,
+    rowset_alias_prefix,
+)
 from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
     BooleanOperator,
@@ -62,6 +66,7 @@ from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFilterItem,
     BuildFunction,
+    BuildNumberingWindowItem,
     BuildWindowItem,
 )
 from trilogy.core.models.build.lineage import (
@@ -1444,10 +1449,43 @@ def _of_shown(concept: BuildConcept, cte: CTE) -> bool:
     return bool(args) and args <= {c.address for c in cte.output_columns}
 
 
+def _ranked_here(cte: CTE) -> dict[str, Any]:
+    """The ranks `cte` computes, for a column or inside one: a row padded over
+    no rows has no place among them."""
+    out: dict[str, Any] = {}
+    seen: set[str] = set()
+    stack = list(cte.output_columns)
+    while stack:
+        concept = stack.pop()
+        if concept.address in seen or cte.source_map.get(concept.address):
+            continue
+        seen.add(concept.address)
+        if isinstance(concept.lineage, BuildNumberingWindowItem):
+            out[concept.address] = typed_null(concept.datatype)
+        elif concept.lineage is not None:
+            stack += concept.lineage.concept_arguments
+    return out
+
+
+def _null_ranks_off_base(cte: CTE) -> None:
+    """The ranks of a CTE that reads its rows from a table itself: the table's
+    rows are marked in its FROM."""
+    ranked = _ranked_here(cte)
+    if ranked and cte.render_from_clause:
+        cte.marks_base = True
+        cte.row_marks = [cte.base_alias]
+        cte.padded_values = {**cte.padded_values, **ranked}
+
+
 def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     """Each value read off the rows is evaluated for the padded row, which the
     rows' CTEs do not hold: they mark theirs, and a row with no mark is it."""
-    sides = _row_sides(cte, padded) if padded else None
+    if not padded:
+        return
+    sides = _row_sides(cte, padded)
+    if sides is None:
+        _null_ranks_off_base(cte)
+        return
     if not sides or not all(isinstance(s, CTE) for s in sides) or cte.rollup_concepts:
         return
     names = {s.name for s in sides}
@@ -1462,7 +1500,7 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
         and not _of_shown(c, cte)
     }
     held = {a for a, read in cte.source_map.items() if read and not names & set(read)}
-    values = {}
+    values = _ranked_here(cte)
     for concept in _read_below(cte):
         if concept.address in held or not names & set(cte.source_map[concept.address]):
             continue
@@ -2740,6 +2778,34 @@ def _merge_sibling_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
         ctes[:] = [c for c in ctes if c is not total]
 
 
+def _pad_onto_kept_row(cte: CTE) -> None:
+    """The rows join onto the row the WHERE kept (`kept_rows`), ahead of the
+    one-row values beside them, which that row carries too."""
+    held = next(
+        (
+            j
+            for j in cte.joins
+            if isinstance(j, Join)
+            and j.join_type == JoinType.INNER
+            and _on_nothing(j)
+            and isinstance(j.right, CTE)
+            and any(is_kept_row(c.address) for c in _visible(j.right))
+        ),
+        None,
+    )
+    if held is None:
+        return
+    assert isinstance(held.right, CTE)
+    rest = [j for j in cte.joins if j is not held]
+    beside = [j for j in rest if _one_row_side(j) is not None]
+    cte.joins = [
+        *(j for j in rest if j not in beside),
+        replace(held, join_type=JoinType.RIGHT_OUTER),
+        *beside,
+    ]
+    _values_beside_total(cte, [held.right])
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
@@ -2811,6 +2877,8 @@ def mark_padding(
     for cte in ctes:
         if isinstance(cte, CTE):
             _keep_padded_base(cte)
+    if final.pad_rows:
+        _null_ranks_off_base(final)
     bodies: dict[str, tuple[bool, bool]] | None = None
     if final.joins:
         bodies = _keyed_bodies(environment)
@@ -2820,6 +2888,7 @@ def mark_padding(
     for cte in ctes:
         if isinstance(cte, CTE) and cte.joins and cte.grain.components:
             _values_beside_total(cte, _padded_totals(cte) + _padded_base(cte))
+            _pad_onto_kept_row(cte)
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
             continue

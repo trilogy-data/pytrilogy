@@ -113,6 +113,8 @@ class CTEFields(NamedSource):
     # total holds them; it is the row none of those CTEs marks.
     padded_values: dict[str, Any] = field(default_factory=dict)
     row_marks: list[str] = field(default_factory=list)
+    # Its FROM marks its own base's rows: the base is a table, or padded there.
+    marks_base: bool = False
     # Selects a `ROW_MARK` column for a reader's `row_marks`: a constant, or
     # the mark this CTE reads off its own.
     marks_rows: bool = False

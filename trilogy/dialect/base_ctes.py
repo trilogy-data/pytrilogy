@@ -447,6 +447,10 @@ class CTERenderer(GroupByRenderer):
             source = addr
         if cte.base_name != cte.base_alias:
             source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
+        if cte.marks_base:
+            mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
+            alias = safe_quote(cte.base_alias, self.QUOTE_CHARACTER)
+            source = f"(SELECT *, 1 as {mark} FROM {source}) as {alias}"
         if cte.pad_rows:
             pad = safe_quote("_pad", self.QUOTE_CHARACTER)
             source = f"(SELECT 1 as {pad}) as {pad} LEFT OUTER JOIN {source} on 1=1"

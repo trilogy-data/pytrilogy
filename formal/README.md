@@ -4820,6 +4820,21 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   one-row column), so such a select's result is read off one row, and a
   CTE with no keys that filters its one row aggregates instead of collapsing.
   A refresh that would write a row NULL on every grain key refuses it.
+- **A kept row with none of the select's keys** (0.3.607, issue 1382;
+  `Population.keyless_kept_reads_the_city`). `where pop > 15 select tree, 1`
+  over a kept city with no trees returned no row, and `count(1) by *` beside
+  `tree` counted 0: the joins drop the city. Where a source binds the WHERE's
+  key `~`, the select holds a scalar subquery over the part of the WHERE that
+  reads no key of its own (`trilogy/core/kept_rows.py`), and its rows join
+  onto that row. A key bound complete always has a child row, and plans as it
+  did. Not covered: a WHERE that reads an aggregate, a window or a
+  subselect, a select with its own `join`, scalars under a HAVING, and a
+  literal total in a rowset body whose WHERE also tests a stored scalar
+  (issue 1382, the missing `row_gate`).
+- **No rank on a padded row** (0.3.607, issue 1382). A rank ordered by a total
+  was 1 on the row padded over no rows and one ordered by a column NULL. A
+  rank is a place among the rows and that row is none of them, so it is NULL,
+  as `lag` and `sum` are; a window count there is 0.
 
 ## Limits
 

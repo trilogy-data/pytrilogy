@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
-from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.constants import ALL_ROWS_ADDRESS, is_kept_row
 from trilogy.core.enums import (
     JoinType,
     SourceType,
@@ -225,6 +225,11 @@ def _aggregates_scalars(ds: QueryDatasource) -> bool:
     )
 
 
+def _kept_row_source(ds: DataSource) -> bool:
+    """The one row a WHERE kept, or none; a total beside it is still its row."""
+    return all(is_kept_row(c.address) for c in ds.output_concepts)
+
+
 def single_row_source(ds: DataSource) -> bool:
     """True when ``ds`` provably emits exactly one row: an ungrouped
     aggregate computing every output here (a passed-through column would be
@@ -250,8 +255,11 @@ def single_row_source(ds: DataSource) -> bool:
             and (
                 _aggregates_scalars(ds)
                 or (
-                    bool(ds.datasources)
-                    and all(single_row_source(d) for d in ds.datasources)
+                    any(single_row_source(d) for d in ds.datasources)
+                    and all(
+                        single_row_source(d) or _kept_row_source(d)
+                        for d in ds.datasources
+                    )
                 )
             )
         )

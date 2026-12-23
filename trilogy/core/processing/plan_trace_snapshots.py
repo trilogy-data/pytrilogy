@@ -584,6 +584,7 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                 ("padded_values", bool(c.padded_values)),
                 ("padded_row", bool(c.padded_row)),
                 ("row_marks", c.row_marks),
+                ("marks_base", c.marks_base),
                 ("marks_rows", c.marks_rows),
             )
             if on

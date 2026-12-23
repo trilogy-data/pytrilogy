@@ -23,7 +23,7 @@ read under the WHERE.
 
 from collections.abc import Callable
 from dataclasses import replace
-from functools import reduce
+from functools import partial, reduce
 from typing import Any
 
 from trilogy.constants import MagicConstants
@@ -38,6 +38,7 @@ from trilogy.core.enums import (
     Granularity,
 )
 from trilogy.core.functions.factory import FunctionFactory
+from trilogy.core.kept_rows import Lookup, kept_row
 from trilogy.core.models.author.concept import Concept, ConceptArgs, ConceptRef
 from trilogy.core.models.author.conditions import (
     Comparison,
@@ -64,8 +65,6 @@ from trilogy.core.models.author.select_grain import reads_bare_aggregate
 from trilogy.core.models.environment.environment import Environment
 
 ZERO_ON_EMPTY = (FunctionType.COUNT, FunctionType.COUNT_DISTINCT)
-
-Lookup = Callable[[str], Concept | None]
 
 
 def _lookup(statement: SelectLineage, environment: Environment) -> Lookup:
@@ -210,6 +209,7 @@ class _Gate:
         keyed: bool = False,
         row: Concept | None = None,
         body: bool = False,
+        kept: Concept | None = None,
     ):
         self.keyed = keyed
         self.body = body
@@ -248,6 +248,12 @@ class _Gate:
             if rest
             else None
         )
+        if kept is not None:
+            self.exists = Comparison(
+                left=kept.reference,
+                right=MagicConstants.NULL,
+                operator=ComparisonOperator.IS_NOT,
+            )
 
     def total(self, aggregate: AggregateWrapper) -> Any:
         # beside keys a bare aggregate groups by them, and a total of rows
@@ -443,6 +449,45 @@ def _literal_total(concept: Concept) -> bool:
     )
 
 
+def _scalar_total(concept: Concept, lookup: Lookup) -> bool:
+    return concept.grain.total and any(
+        isinstance(n, AggregateWrapper) and _reads_scalars(n.function, lookup)
+        for n in walk_expression(concept.lineage)
+    )
+
+
+def _shown(statement: SelectLineage, lookup: Lookup) -> list[Concept]:
+    found = [
+        lookup(ref.address)
+        for ref in statement.selection
+        if ref.address not in statement.hidden_components
+    ]
+    return [c for c in found if c is not None]
+
+
+def _shows_total(statement: SelectLineage, lookup: Lookup) -> bool:
+    return any(c.grain.total for c in _shown(statement, lookup))
+
+
+def _pads_kept_row(statement: SelectLineage, lookup: Lookup) -> bool:
+    """The select shows a value that a kept row with none of its keys has: a
+    scalar, or a total over one."""
+    over_scalars = partial(_scalar_total, lookup=lookup)
+    return any(
+        _is_scalar(c, lookup) or _reads(c, lookup, over_scalars, set())
+        for c in _shown(statement, lookup)
+    )
+
+
+def _hold(statement: SelectLineage, kept: Concept) -> SelectLineage:
+    return replace(
+        statement,
+        selection=[*statement.selection, kept.reference],
+        hidden_components=statement.hidden_components | {kept.address},
+        local_concepts={**statement.local_concepts, kept.address: kept},
+    )
+
+
 def _row_gated(
     statement: SelectLineage,
     environment: Environment,
@@ -477,7 +522,9 @@ def _row_gated(
         # with no condition on the rows, a total in the WHERE reads what a
         # selected one does
         held, kept = held + kept, []
-    gate = _Gate(environment, lookup, held, kept, True, _row_output(statement, lookup))
+    row = _row_output(statement, lookup)
+    keyless = kept_row(statement, _and(kept), environment, lookup) if kept else None
+    gate = _Gate(environment, lookup, held, kept, True, row, kept=keyless)
     shown = {ref.address for ref in statement.selection}
     hidden = {a.address: a for p in held for a in p.concept_arguments}
     added = [ref for address, ref in hidden.items() if address not in shown]
@@ -531,18 +578,37 @@ def scope_totals(
         if gated is not None:
             return gated
         row = _row_output(statement, lookup)
+        kept = (
+            kept_row(statement, _and(parts), environment, lookup)
+            if _pads_kept_row(statement, lookup)
+            else None
+        )
         keyed = (
             _gated_locals(
                 statement,
                 environment,
                 # a WHERE of scalars alone holds whatever rows there are
-                _Gate(environment, lookup, [], parts, True, row if rest else None),
+                _Gate(
+                    environment,
+                    lookup,
+                    [],
+                    parts,
+                    True,
+                    row if rest else None,
+                    kept=kept,
+                ),
             )
             if row is not None
             and (rest or not _reads_stored(parts, lookup))
             and statement.grouping is None
             else None
         )
+        if (
+            kept is not None
+            and statement.having_clause is None
+            and not _shows_total(statement, lookup)
+        ):
+            statement = _hold(statement, kept)
         if keyed is None and len(parts) == len(
             _conjuncts(statement.where_clauses[0].conditional)
         ):
