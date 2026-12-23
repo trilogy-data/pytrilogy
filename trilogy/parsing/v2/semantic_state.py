@@ -493,11 +493,8 @@ class ConceptLookup:
                 continue
             parent_address, _ = candidate.rsplit(".", 1)
             parent = self._existing_concept(parent_address)
-            if parent is None and self._symbol_table is not None:
-                for parent_candidate in self._candidate_addresses(parent_address):
-                    if self._symbol_table.lookup(parent_candidate) is not None:
-                        parent = self._make_scoped_placeholder(parent_candidate)
-                        break
+            if parent is None:
+                parent = self._scoped_placeholder(parent_address)
             if isinstance(parent, UndefinedConceptFull):
                 return self._make_scoped_placeholder(candidate)
         return None

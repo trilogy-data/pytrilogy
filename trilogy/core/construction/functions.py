@@ -267,8 +267,8 @@ def _function_derivation(
         return Derivation.RECURSIVE, Granularity.MULTI_ROW
     elif (
         parent.operator in FunctionClass.SINGLE_ROW.value
-        or concrete_args
-        and all(x.derivation == Derivation.CONSTANT for x in concrete_args)
+        or all(x.derivation == Derivation.CONSTANT for x in concrete_args)
+        and not lineage_has_inline_aggregate(parent)
     ):
         return Derivation.CONSTANT, Granularity.SINGLE_ROW
     # single-row inputs (e.g. grainless aggregates) combine to a single row;

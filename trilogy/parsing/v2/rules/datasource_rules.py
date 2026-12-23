@@ -323,12 +323,14 @@ def address_node(
     child = node.children[0]
     raw = str(hydrate(child))
     quoted = False
+    written: str | None = None
     if (
         isinstance(child, SyntaxToken)
         and child.kind == SyntaxTokenKind.F_QUOTED_ADDRESS
     ):
         location = raw
         quoted = True
+        written = child.value
     elif len(raw) >= 2 and raw[0] == "`" and raw[-1] == "`":
         location = raw[1:-1]
         quoted = True
@@ -340,7 +342,11 @@ def address_node(
         assert isinstance(argument_list, SyntaxNode)
         arguments = [_address_argument(a, hydrate) for a in argument_list.children]
     return Address(
-        location=location, type=AddressType.TABLE, quoted=quoted, arguments=arguments
+        location=location,
+        type=AddressType.TABLE,
+        quoted=quoted,
+        arguments=arguments,
+        written=written,
     )
 
 
@@ -1039,7 +1045,10 @@ def _apply_clause(authored: DatasourceTemplate, val: Any) -> None:
 
 
 def _inline_constants(
-    where: WhereClause | None, context: RuleContext
+    authored: DatasourceTemplate,
+    name: str,
+    where: WhereClause | None,
+    context: RuleContext,
 ) -> WhereClause | None:
     """`where` with each constant or parameter it reads as its value, so it
     compiles (and pushes down) the way a literal does."""
@@ -1056,7 +1065,9 @@ def _inline_constants(
             replacements.append((ref.address, value))
     if not replacements:
         return where
-    return where.with_reference_replacement(replacements)
+    inlined = where.with_reference_replacement(replacements)
+    authored.written_filters[(name, str(inlined))] = where
+    return inlined
 
 
 def _authored_template(
@@ -1070,8 +1081,10 @@ def _authored_template(
     )
     for val in clauses:
         _apply_clause(authored, val)
-    authored.where = _inline_constants(authored.where, context)
-    authored.non_partial_for = _inline_constants(authored.non_partial_for, context)
+    authored.where = _inline_constants(authored, "where", authored.where, context)
+    authored.non_partial_for = _inline_constants(
+        authored, "complete where", authored.non_partial_for, context
+    )
     authored.column_level_partial_addresses = {
         pc.concept.address
         for pc in authored.columns
@@ -1318,6 +1331,7 @@ def datasource_node(
         extends=extends,
         authored=authored if extends else None,
         written_paths=authored.written_paths,
+        written_filters=authored.written_filters,
         is_root=declared.is_root,
         is_partial=composed.is_partial,
         column_level_partial_addresses=intrinsic,

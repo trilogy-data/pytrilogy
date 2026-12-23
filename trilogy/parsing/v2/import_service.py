@@ -427,6 +427,7 @@ class ImportHydrationService:
             source.root,
             source.own_hash if source.is_dict else None,
             environment.config.allow_duplicate_declaration,
+            environment.config.placeholder_parameters,
             tuple(str(p) for p in environment.import_paths),
             _params_fingerprint(environment.parameters),
             activation.name if activation else None,

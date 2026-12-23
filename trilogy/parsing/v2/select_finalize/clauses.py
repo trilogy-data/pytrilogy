@@ -3,11 +3,12 @@ the expressions they restate substituted by those outputs."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from trilogy.core.construction.concepts import arbitrary_to_concept
-from trilogy.core.enums import FunctionClass
+from trilogy.core.enums import FunctionClass, FunctionType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.having_normalization.aggregates import (
     _GROUPING_FNS,
@@ -25,8 +26,14 @@ from trilogy.core.having_normalization.substitution import (
     _substitute_condition_tree,
     _substitute_having_aggregates,
 )
-from trilogy.core.models.author.concept import ConceptRef, Grain, UndefinedConcept
+from trilogy.core.models.author.concept import (
+    Concept,
+    ConceptRef,
+    Grain,
+    UndefinedConcept,
+)
 from trilogy.core.models.author.conditions import Parenthetical
+from trilogy.core.models.author.expressions import ReferenceReplacements
 from trilogy.core.models.author.functions import (
     AggregateWrapper,
     Function,
@@ -35,6 +42,7 @@ from trilogy.core.models.author.functions import (
     OrderItem,
 )
 from trilogy.core.models.author.lineage import OrderBy
+from trilogy.core.models.core import StructType, arg_to_datatype
 from trilogy.core.statements.author import ConceptTransform, SelectStatement
 from trilogy.core.where_scope_normalization import collect_cross_row_parts
 from trilogy.parsing.v2.rules_context import RuleContext
@@ -409,6 +417,69 @@ def _substitute_having_alias_refs(
             select.having_clause.conditional = new_conditional
 
 
+def _replace_order_refs(
+    order_by: OrderBy, replacements: ReferenceReplacements
+) -> OrderBy:
+    return OrderBy(
+        items=[
+            OrderItem(
+                expr=(
+                    item.expr.with_reference_replacement(replacements)
+                    if hasattr(item.expr, "with_reference_replacement")
+                    else item.expr
+                ),
+                order=item.order,
+            )
+            for item in order_by.items
+        ]
+    )
+
+
+def _struct_field_accesses(
+    access: ConceptRef | Function, path: str
+) -> Iterator[tuple[str, Function]]:
+    """Every address a field under `access` is read by, with the access: its
+    path, and the concept a `struct<b>` field was declared from."""
+    datatype = arg_to_datatype(access)
+    if not isinstance(datatype, StructType):
+        return
+    for name, value in datatype.fields_map.items():
+        field = Function(
+            arguments=[access, name],
+            operator=FunctionType.ATTR_ACCESS,
+            arg_count=2,
+            output_datatype=datatype.field_types[name],
+            output_purpose=Purpose.PROPERTY,
+        )
+        yield f"{path}.{name}", field
+        if isinstance(value, Concept):
+            yield value.address, field
+        yield from _struct_field_accesses(field, f"{path}.{name}")
+
+
+def _read_order_by_struct_fields(
+    select: SelectStatement, allowed_addresses: set[str]
+) -> None:
+    """Read an ORDER BY field of a projected struct from that output. An address
+    two projected structs share names neither, so it stays an error."""
+    assert select.order_by is not None
+    accesses = [
+        pair
+        for output in select.output_components
+        for pair in _struct_field_accesses(
+            output, _strip_local_namespace(output.address)
+        )
+    ]
+    counts = Counter(address for address, _ in accesses)
+    replacements = [
+        (address, access)
+        for address, access in accesses
+        if counts[address] == 1 and address not in allowed_addresses
+    ]
+    if replacements:
+        select.order_by = _replace_order_refs(select.order_by, replacements)
+
+
 def _rewrite_aliased_source_refs(select: SelectStatement) -> None:
     """Rewrite HAVING/ORDER BY references to a pure-rename source so they
     point at the SELECT alias. Mirrors `_substitute_having_aggregates`, but
@@ -422,19 +493,7 @@ def _rewrite_aliased_source_refs(select: SelectStatement) -> None:
             replacements
         )
     if select.order_by:
-        select.order_by = OrderBy(
-            items=[
-                OrderItem(
-                    expr=(
-                        item.expr.with_reference_replacement(replacements)
-                        if hasattr(item.expr, "with_reference_replacement")
-                        else item.expr
-                    ),
-                    order=item.order,
-                )
-                for item in select.order_by.items
-            ]
-        )
+        select.order_by = _replace_order_refs(select.order_by, replacements)
 
 
 def _order_match_signature(
@@ -679,6 +738,7 @@ def _validate_order_by(
     # hidden) projection sorts by the materialized column rather than
     # re-deriving source columns the final node no longer exposes.
     _substitute_order_by_outputs(select)
+    _read_order_by_struct_fields(select, allowed_addresses)
     for cref in select.order_by.concept_arguments:
         if cref.address not in allowed_addresses:
             raise SyntaxError(

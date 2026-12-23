@@ -353,6 +353,7 @@ class StructComponent:
     name: str
     type: TYPEDEF_TYPES
     modifiers: list[Modifier] = field(default_factory=list)
+    description: str | None = field(default=None, compare=False)
 
     @classmethod
     def __get_pydantic_core_schema__(cls, _source_type: Any, _handler: Any):

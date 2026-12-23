@@ -17,8 +17,10 @@ import pytest
 from trilogy.core.enums import Purpose
 from trilogy.core.models.author.conditions import NegatedConditional
 from trilogy.core.models.environment.environment import Environment
+from trilogy.core.models.environment.imports import EnvironmentConfig
 from trilogy.core.statements.author import ConceptDerivationStatement
 from trilogy.parsing.render import DEFAULT_MAX_LINE_LENGTH, Renderer
+from trilogy.scripts.fmt import render_file
 
 TPCDS_DIR = Path(__file__).resolve().parents[1] / "modeling" / "tpc_ds_duckdb"
 
@@ -60,6 +62,14 @@ def test_tpcds_round_trip(query_name: str):
         f"Round-trip not stable for {query_name}\n"
         f"--- first ---\n{rendered}\n--- second ---\n{rendered2}"
     )
+
+
+ACCESS_MODEL = """
+const mp <- {'a': 1};
+const numbered <- {1: 'x'};
+const st <- struct(1 -> a);
+const nested <- {'a': struct(2 -> b)};
+"""
 
 
 def test_default_max_line_length_is_100():
@@ -434,6 +444,107 @@ def test_negated_disjunction_keeps_grouping():
     condition = statements[0].where_clause.conditional
     rendered = Renderer().to_string(condition.right)
     assert rendered == "not (flag and x < 5)"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "auto x <- mp['a'];",
+        "auto x <- mp['a'] + 1;",
+        "auto x <- numbered[1];",
+        "auto x <- getattr(st, 'a');",
+        "auto x <- nested['a'].b;",
+        "validate concepts;",
+        "validate datasources;",
+    ],
+)
+def test_access_and_bare_validate_format_as_written(text: str):
+    env = Environment()
+    env.parse(ACCESS_MODEL)
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
+@pytest.mark.parametrize(
+    "written,expected",
+    [
+        ('st."a"', "getattr(st, 'a')"),
+        ("nested['a'].'b'", "nested['a'].b"),
+        ("getattr(nested['a'], 'b')", "nested['a'].b"),
+    ],
+)
+def test_field_access_formats_with_a_dot_where_unambiguous(written: str, expected: str):
+    env = Environment()
+    env.parse(ACCESS_MODEL)
+    _, statements = env.parse(f"auto x <- {written};")
+    rendered = Renderer(environment=env).render_statement_string(statements)
+    assert rendered == f"auto x <- {expected};"
+
+
+DATASOURCE = "key id int;\n\ndatasource t (\n    id,\n)\ngrain (id)\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "parameter pq int default 3;",
+        "parameter pq int;",
+        "parameter pq int?;",
+        "parameter pq numeric(10,2) default -1.5;",
+        "parameter pq date default '2024-01-01'; # the day",
+        "parameter pq list<int>;",
+        "parameter pq list<int> default [1, 2];",
+        "parameter pq string;\n" + DATASOURCE + "address f`{pq}.t`;",
+        "parameter pq int;\n" + DATASOURCE + "address t\nwhere id = pq;",
+        "parameter pq int;\n"
+        + DATASOURCE.replace("datasource", "partial datasource")
+        + "complete where id > pq\naddress t;",
+        "parameter pq int default 5;\n"
+        + DATASOURCE.replace("datasource", "partial datasource")
+        + "complete where id = pq\naddress t\nwhere id = 5;",
+        "key m map<string, list<int>>;",
+        "key k int;\nkey m map<k, int>;",
+        "key k int;\nkey m list<k>;",
+        "key m struct<a: int, b: string?>;",
+        "key m struct<a: int metadata(description='hi')>;",
+        DATASOURCE + "address t;\n\ncreate datasources t;",
+        DATASOURCE + "address t;\n\ncreate if not exists datasources t;",
+        DATASOURCE + "address t;\n\ncreate or replace datasources t with data;",
+        DATASOURCE + "address t;\n\npublish datasources t;",
+        DATASOURCE + "address t;\n\nunpublish datasources t;",
+    ],
+)
+def test_statement_formats_as_written(text: str):
+    env = Environment(config=EnvironmentConfig(placeholder_parameters=True))
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
+def test_placeholder_parameters_reach_imports(tmp_path: Path):
+    (tmp_path / "dep.preql").write_text("parameter pq int;")
+    config = EnvironmentConfig(placeholder_parameters=True)
+    text = "import dep as dep; auto x <- dep.pq + 1;"
+    Environment(working_path=tmp_path, config=config).parse(text)
+    with pytest.raises(ImportError, match="requires parameter"):
+        Environment(working_path=tmp_path).parse(text)
+
+
+def test_fmt_keeps_a_file_whose_output_does_not_parse(tmp_path: Path, monkeypatch):
+    path = tmp_path / "a.preql"
+    path.write_text("key id int;")
+    monkeypatch.setattr(Renderer, "render_statement_string", lambda *_: "key id;")
+    _, formatted, _, error = render_file(str(path))
+    assert formatted is None
+    assert error is not None and "does not read back" in error
+
+
+def test_fmt_keeps_a_file_that_loses_a_statement(tmp_path: Path, monkeypatch):
+    path = tmp_path / "a.preql"
+    path.write_text("key id int;\nkey b int;")
+    monkeypatch.setattr(Renderer, "render_statement_string", lambda *_: "key id int;")
+    _, formatted, _, error = render_file(str(path))
+    assert formatted is None
+    assert error is not None and "2 statements became 1" in error
 
 
 def test_rollup_lifted_columns_round_trip():

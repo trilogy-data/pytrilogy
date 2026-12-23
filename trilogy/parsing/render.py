@@ -28,6 +28,7 @@ from trilogy.core.constants import (
 from trilogy.core.enums import (
     BooleanOperator,
     ConceptSource,
+    CreateMode,
     DatasourceState,
     DatePart,
     FunctionType,
@@ -83,8 +84,11 @@ from trilogy.core.models.core import (
     DataType,
     EnumType,
     ListWrapper,
+    MapType,
     MapWrapper,
     NumericType,
+    StructComponent,
+    StructType,
     TraitDataType,
     TupleWrapper,
     ValidatedType,
@@ -106,6 +110,7 @@ from trilogy.core.statements.author import (
     ConceptDerivationStatement,
     ConceptTransform,
     CopyStatement,
+    CreateStatement,
     FunctionDeclaration,
     ImportStatement,
     KeyMergeStatement,
@@ -113,8 +118,10 @@ from trilogy.core.statements.author import (
     MockStatement,
     MultiSelectStatement,
     NaturalSelectStatement,
+    ParameterDeclaration,
     PersistStatement,
     PropertiesDeclarationStatement,
+    PublishStatement,
     RawSQLStatement,
     RollupSelectStatement,
     RowsetDerivationStatement,
@@ -182,7 +189,7 @@ def safe_address(address: str) -> str:
 
 # The grammar's bare ``IDENTIFIER`` token; anything else (spaces, leading
 # digit, ``-``/``*``/``:``) must ride as a backtick-quoted ``QUOTED_IDENTIFIER``.
-_BARE_IDENTIFIER = re.compile(r"[a-zA-Z_][a-zA-Z0-9_.]*")
+_BARE_IDENTIFIER = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)*")
 
 
 def quote_column_alias(alias: str) -> str:
@@ -209,6 +216,12 @@ DEFAULT_MAX_LINE_LENGTH = 100
 # their canonical parseable spelling so rendered output round-trips.
 _FUNCTION_NAME_OVERRIDES = {
     FunctionType.DATE_TRUNCATE: "date_trunc",
+}
+
+_CREATE_MODE_KEYWORDS = {
+    CreateMode.CREATE: "",
+    CreateMode.CREATE_IF_NOT_EXISTS: "if not exists ",
+    CreateMode.CREATE_OR_REPLACE: "or replace ",
 }
 
 _INFIX_OPERATORS = {
@@ -265,6 +278,45 @@ def _needs_infix_parens(parent: FunctionType, operand: Any, position: int) -> bo
         return position == 0
     return position > 0 and not (
         operand.operator == parent and parent in _ASSOCIATIVE_OPERATORS
+    )
+
+
+# the grammar's `ATTR_NAME`; any other field name needs `getattr`
+_ATTR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+# take no `::`, `[]` or `.` tail bare: it would bind to their last operand
+_UNTAILED_OPERATORS = _INFIX_OPERATORS | {
+    FunctionType.CAST,
+    FunctionType.GROUP,
+    FunctionType.IS_NULL,
+}
+
+
+def _written_filter(
+    parts: DatasourceTemplate, name: str, clause: WhereClause
+) -> WhereClause:
+    return parts.written_filters.get((name, str(clause)), clause)
+
+
+def _needs_postfix_parens(operand: Any) -> bool:
+    if isinstance(operand, Function):
+        return operand.operator in _UNTAILED_OPERATORS and not operand.implicit
+    if isinstance(operand, AggregateWrapper):
+        return bool(operand.by)
+    if isinstance(operand, (int, float, Decimal)):
+        return operand < 0
+    return isinstance(
+        operand,
+        (
+            Comparison,
+            Conditional,
+            Between,
+            NegatedCondition,
+            NegatedConditional,
+            FilterItem,
+            NumberingWindowItem,
+            NavigationWindowItem,
+        ),
     )
 
 
@@ -927,7 +979,8 @@ class Renderer:
                 assignments += ","
 
         if parts.non_partial_for:
-            non_partial = f"\ncomplete where {self.to_string(parts.non_partial_for)}"
+            complete = _written_filter(parts, "complete where", parts.non_partial_for)
+            non_partial = f"\ncomplete where {self.to_string(complete)}"
         else:
             non_partial = ""
         entry = " ".join(modifiers + ["datasource"])
@@ -944,7 +997,7 @@ class Renderer:
         if address is not None:
             base += f"\n{self.to_string(address)}"
         if parts.where:
-            where_text = self.to_string(parts.where)
+            where_text = self.to_string(_written_filter(parts, "where", parts.where))
             if "\n" in where_text:
                 first, rest = where_text.split("\n", 1)
                 rest = "\n".join(
@@ -1131,7 +1184,9 @@ class Renderer:
             return clause
         # Anything not a bare IDENTIFIER (hyphens, ``-``/``*``/``:``, spaces)
         # only parses back as a backtick-quoted QUOTED_ADDRESS.
-        if arg.quoted or not _BARE_IDENTIFIER.fullmatch(arg.location):
+        if arg.written is not None and arg.env_label is None:
+            clause = f"address {arg.written}"
+        elif arg.quoted or not _BARE_IDENTIFIER.fullmatch(arg.location):
             clause = f"address `{arg.location}`"
         else:
             clause = f"address {arg.location}"
@@ -1253,6 +1308,13 @@ class Renderer:
             return (kw, f"{prefix}{concept.name}") if prefix else None
         return kw, target
 
+    def _render_parameter(self, arg: ParameterDeclaration) -> str:
+        nullable = "?" if arg.nullable else ""
+        default = f" default {self.to_string(arg.default)}" if arg.has_default else ""
+        return (
+            f"parameter {arg.name} {self.to_string(arg.datatype)}{nullable}{default};"
+        )
+
     @to_string.register
     def _(self, arg: "ConceptDeclarationStatement"):
         concept = arg.concept
@@ -1260,6 +1322,11 @@ class Renderer:
             base_description = concept.metadata.description
         else:
             base_description = None
+        if arg.parameter is not None:
+            output = self._render_parameter(arg.parameter)
+            if base_description:
+                output += trailing_comment(base_description)
+            return output
         if concept.namespace and concept.namespace != DEFAULT_NAMESPACE:
             namespace = f"{concept.namespace}."
         else:
@@ -1367,7 +1434,25 @@ class Renderer:
 
     @to_string.register
     def _(self, arg: ArrayType):
-        return f"list<{self.to_string(arg.value_data_type)}>"
+        return f"list<{self.to_string(arg.type)}>"
+
+    @to_string.register
+    def _(self, arg: MapType):
+        return f"map<{self.to_string(arg.key_type)}, {self.to_string(arg.value_type)}>"
+
+    @to_string.register
+    def _(self, arg: StructType):
+        return f"struct<{', '.join(self.to_string(f) for f in arg.fields)}>"
+
+    @to_string.register
+    def _(self, arg: StructComponent):
+        nullable = "?" if Modifier.NULLABLE in arg.modifiers else ""
+        about = (
+            f" metadata(description={self.to_string(arg.description)})"
+            if arg.description is not None
+            else ""
+        )
+        return f"{arg.name}: {self.to_string(arg.type)}{nullable}{about}"
 
     @to_string.register
     def _(self, arg: DataType):
@@ -1427,8 +1512,18 @@ class Renderer:
     def _(self, arg: ValidateStatement):
         if arg.scope == ValidationScope.ALL:
             return "validate all;"
-        targets = ",".join(arg.targets) if arg.targets else "*"
-        return f"validate {arg.scope.value} {targets};"
+        targets = f" {','.join(arg.targets)}" if arg.targets else ""
+        return f"validate {arg.scope.value}{targets};"
+
+    @to_string.register
+    def _(self, arg: CreateStatement):
+        mode = _CREATE_MODE_KEYWORDS[arg.create_mode]
+        data = " with data" if arg.populate else ""
+        return f"create {mode}{arg.scope.value} {','.join(arg.targets)}{data};"
+
+    @to_string.register
+    def _(self, arg: PublishStatement):
+        return f"{arg.action.value} {arg.scope.value} {','.join(arg.targets)};"
 
     @to_string.register
     def _(self, arg: MockStatement):
@@ -2011,11 +2106,7 @@ class Renderer:
     def _postfix_operand(self, operand) -> str:
         """An operand of `::` or `[]`, which bind tighter than any infix."""
         rendered = self.to_string(operand)
-        if isinstance(operand, (Comparison, Conditional, Between)) or (
-            isinstance(operand, Function) and operand.operator in _INFIX_OPERATORS
-        ):
-            return f"({rendered})"
-        return rendered
+        return f"({rendered})" if _needs_postfix_parens(operand) else rendered
 
     @to_string.register
     def _(self, arg: "Function"):
@@ -2067,8 +2158,10 @@ class Renderer:
             return self.to_string(arg.arguments[0])
         if arg.operator == FunctionType.CAST:
             return f"{self._postfix_operand(arg.arguments[0])}::{self.to_string(arg.arguments[1])}"
-        if arg.operator == FunctionType.INDEX_ACCESS:
+        if arg.operator in (FunctionType.INDEX_ACCESS, FunctionType.MAP_ACCESS):
             return f"{self._postfix_operand(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
+        if arg.operator == FunctionType.ATTR_ACCESS:
+            return self._render_attr_access(arg)
         if arg.operator == FunctionType.SIMPLE_CASE:
             return self._render_simple_case(arg)
         if arg.operator == FunctionType.CASE:
@@ -2095,6 +2188,20 @@ class Renderer:
         # enum's ``date_truncate`` isn't the canonical ``date_trunc`` spelling.
         name = _FUNCTION_NAME_OVERRIDES.get(arg.operator, arg.operator.value)
         return self._render_call(name, indented_args)
+
+    def _render_attr_access(self, arg: "Function") -> str:
+        base, name = arg.arguments
+        owner = self._postfix_operand(base)
+        # after a bare name, `st.a` is the concept `st.a`, not the field
+        if (
+            isinstance(name, str)
+            and _ATTR_NAME.fullmatch(name)
+            and not _BARE_IDENTIFIER.fullmatch(owner)
+        ):
+            return f"{owner}.{name}"
+        with self.indented():
+            args = [self.to_string(base), self.to_string(name)]
+        return self._render_call("getattr", args)
 
     def _render_simple_case(self, arg: "Function") -> str:
         switch_expr = self.to_string(arg.arguments[0])
