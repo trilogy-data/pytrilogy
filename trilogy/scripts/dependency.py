@@ -9,6 +9,7 @@ from trilogy.execution.state import StaleAsset
 from trilogy.parsing.exceptions import ParseError
 from trilogy.scripts.project_config import (
     DEFAULT_DEPENDENCY_CONDITION,
+    STALE_CONDITION,
     find_trilogy_config,
     load_declared_dependencies,
 )
@@ -34,13 +35,17 @@ def add_declared_edges(
     A declared edge names two scripts the run manages, or it is a mistake in
     the toml: raising here is what stops a mistyped `after` from silently
     ordering nothing. A declared edge over a derived one keeps its `when` —
-    the declaration is the more specific statement.
+    the declaration is the more specific statement. A `stale` edge is the
+    platform's to apply and adds nothing here.
     """
     config_path = find_trilogy_config(folder)
     if config_path is None:
         return
     for dep in load_declared_dependencies(config_path):
-        if dep.script not in path_to_key:
+        if dep.when == STALE_CONDITION:
+            continue
+        scripts = dep.select(path_to_key)
+        if not scripts:
             raise ValueError(
                 f"[dependencies] names {dep.script.name}, which is not a script under {folder}"
             )
@@ -50,10 +55,10 @@ def add_declared_edges(
                     f"[dependencies] {dep.script.name} runs after {upstream.name}, "
                     f"which is not a script under {folder}"
                 )
-            graph.add_edge(path_to_key[upstream], path_to_key[dep.script])
-            graph.edges[(path_to_key[upstream], path_to_key[dep.script])][
-                EDGE_CONDITION
-            ] = dep.when
+            for script in scripts:
+                edge = (path_to_key[upstream], path_to_key[script])
+                graph.add_edge(*edge)
+                graph.edges[edge][EDGE_CONDITION] = dep.when
 
 
 def normalize_path_variants(path: str | Path) -> Path:
