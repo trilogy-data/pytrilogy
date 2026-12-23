@@ -306,3 +306,45 @@ def test_constant_struct_field_in_expression(select: str, expected: list[tuple])
     executor = Dialects.DUCK_DB.default_executor()
     results = executor.execute_text(f"const st <- struct(1 -> a, 2 -> b); {select}")
     assert [tuple(row) for row in results[-1].fetchall()] == expected
+
+
+@pytest.mark.parametrize(
+    "script,expected",
+    [
+        ("select st.a.c;", [(1,)]),
+        ("select st.a.c + 1 as x;", [(2,)]),
+        ("where st.a.c = 1 select st.a.c + st.b as x;", [(3,)]),
+        ("where st.a.c = 2 select st.a.c + st.b as x;", []),
+        ("select st as q having q.a.c = 2;", []),
+        ("def f(z) -> z.a.c + 1; select @f(st) as x;", [(2,)]),
+        ("const t <- struct(struct(5 -> c) -> a); select st.a.c, t.a.c;", [(1, 5)]),
+        ("const a <- struct(9 -> c); select st.a.c, a.c;", [(1, 9)]),
+        (
+            "const i <- struct(7 -> d); const t <- struct(i -> a); select t.a.d + 1 as x;",
+            [(8,)],
+        ),
+        (
+            "const t <- struct(struct(struct(7 -> e) -> d) -> c); select t.c.d.e + 1 as x;",
+            [(8,)],
+        ),
+    ],
+)
+def test_nested_struct_field(script: str, expected: list[tuple]):
+    executor = Dialects.DUCK_DB.default_executor()
+    results = executor.execute_text(
+        f"const st <- struct(struct(1 -> c) -> a, 2 -> b); {script}"
+    )
+    assert [tuple(row) for row in results[-1].fetchall()] == expected
+
+
+def test_nested_struct_field_from_datasource():
+    executor = Dialects.DUCK_DB.default_executor()
+    results = executor.execute_text("""
+key c int;
+key inn struct<c>;
+key s struct<inn>;
+datasource d (s: s) grain (s)
+query '''select {'inn': {'c': 4}} s union all select {'inn': {'c': 6}}''';
+select s.inn.c + 1 as x order by x asc;
+""")
+    assert [tuple(row) for row in results[-1].fetchall()] == [(5,), (7,)]

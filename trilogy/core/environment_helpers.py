@@ -236,16 +236,20 @@ def remove_key_concepts(concept: Concept, environment: Environment):
                 environment.remove_concept(address)
 
 
+def struct_field_namespace(parent: Concept) -> str:
+    """Where `parent`'s fields live: its full path, so that a nested struct's
+    fields are `st.a.c` and never `a.c`."""
+    if parent.namespace == DEFAULT_NAMESPACE:
+        return parent.name
+    return f"{parent.namespace}.{parent.name}"
+
+
 def remove_struct_concepts(concept: Concept, environment: Environment):
     """Remove auto-generated struct field concepts for the given concept"""
     if not isinstance(concept.datatype, StructType):
         return
 
-    target_namespace = (
-        environment.namespace + "." + concept.name
-        if environment.namespace and environment.namespace != DEFAULT_NAMESPACE
-        else concept.name
-    )
+    target_namespace = struct_field_namespace(concept)
 
     # Get all concepts in the target namespace that were auto-derived
     concepts_to_remove = []
@@ -291,22 +295,17 @@ def struct_field_concept(
     field_name: str,
     value: Any,
     function_factory: FunctionFactory,
-    env_namespace: str | None,
 ) -> Concept:
     """The `parent.field` concept. A constant struct's fields are constants: as
     properties they would put a grain on the expressions over them."""
-    constant = parent.purpose == Purpose.CONSTANT
+    constant = parent.derivation == Derivation.CONSTANT
     return Concept(
         name=field_name,
         datatype=arg_to_datatype(value),
         purpose=Purpose.CONSTANT if constant else Purpose.PROPERTY,
         derivation=Derivation.CONSTANT if constant else Derivation.ROOT,
         granularity=Granularity.SINGLE_ROW if constant else Granularity.MULTI_ROW,
-        namespace=(
-            f"{env_namespace}.{parent.name}"
-            if env_namespace and env_namespace != DEFAULT_NAMESPACE
-            else parent.name
-        ),
+        namespace=struct_field_namespace(parent),
         lineage=function_factory.create_function(
             [parent.reference, field_name], FunctionType.ATTR_ACCESS
         ),
@@ -325,7 +324,7 @@ def generate_related_concepts(
     if isinstance(concept.datatype, StructType):
         for key, value in concept.datatype.fields_map.items():
             auto = struct_field_concept(
-                concept, key, value, FunctionFactory(environment), environment.namespace
+                concept, key, value, FunctionFactory(environment)
             )
             environment.add_concept(auto, meta=meta)
             if isinstance(value, Concept):

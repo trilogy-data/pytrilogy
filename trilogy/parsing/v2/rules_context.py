@@ -4,8 +4,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.environment_helpers import struct_field_concept
+from trilogy.core.environment_helpers import (
+    struct_field_concept,
+    struct_field_namespace,
+)
 from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.author.custom import CustomFunctionFactory
@@ -70,11 +72,7 @@ class RuleContext:
         datatype = concept.datatype
         if not isinstance(datatype, StructType):
             return
-        env_namespace = self.environment.namespace
-        if env_namespace and env_namespace != DEFAULT_NAMESPACE:
-            field_namespace = f"{env_namespace}.{concept.name}"
-        else:
-            field_namespace = concept.name
+        field_namespace = struct_field_namespace(concept)
         for field_name, value in datatype.fields_map.items():
             field_address = f"{field_namespace}.{field_name}"
             if isinstance(value, Concept):
@@ -84,13 +82,14 @@ class RuleContext:
                 self.semantic_state.stage_field_alias(field_address, value)
                 continue
             field_concept = struct_field_concept(
-                concept, field_name, value, self.function_factory, env_namespace
+                concept, field_name, value, self.function_factory
             )
             self.semantic_state.add(
                 field_concept,
                 ConceptUpdateKind.STRUCT_FIELD_VIRTUAL,
                 meta=meta,
             )
+            self._stage_struct_fields(field_concept, meta=meta)
 
     def add_top_level_concept(self, concept: Concept, meta: Any | None = None) -> None:
         self._add_concept(concept, ConceptUpdateKind.TOP_LEVEL_DECLARATION, meta=meta)
