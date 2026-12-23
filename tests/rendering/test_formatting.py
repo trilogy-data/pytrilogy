@@ -452,7 +452,7 @@ def test_negated_disjunction_keeps_grouping():
         "auto x <- mp['a'];",
         "auto x <- mp['a'] + 1;",
         "auto x <- numbered[1];",
-        "auto x <- st.'a';",
+        "auto x <- getattr(st, 'a');",
         "auto x <- nested['a'].b;",
         "validate concepts;",
         "validate datasources;",
@@ -468,12 +468,12 @@ def test_access_and_bare_validate_format_as_written(text: str):
 @pytest.mark.parametrize(
     "written,expected",
     [
-        ("getattr(st, 'a')", "st.'a'"),
-        ('st."a"', "st.'a'"),
+        ('st."a"', "getattr(st, 'a')"),
+        ("nested['a'].'b'", "nested['a'].b"),
         ("getattr(nested['a'], 'b')", "nested['a'].b"),
     ],
 )
-def test_getattr_formats_as_dot_access(written: str, expected: str):
+def test_field_access_formats_with_a_dot_where_unambiguous(written: str, expected: str):
     env = Environment()
     env.parse(ACCESS_MODEL)
     _, statements = env.parse(f"auto x <- {written};")

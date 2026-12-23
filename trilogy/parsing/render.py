@@ -281,7 +281,7 @@ def _needs_infix_parens(parent: FunctionType, operand: Any, position: int) -> bo
     )
 
 
-# the grammar's `ATTR_NAME`; any other field name is quoted
+# the grammar's `ATTR_NAME`; any other field name needs `getattr`
 _ATTR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
 
 # take no `::`, `[]` or `.` tail bare: it would bind to their last operand
@@ -2192,15 +2192,16 @@ class Renderer:
     def _render_attr_access(self, arg: "Function") -> str:
         base, name = arg.arguments
         owner = self._postfix_operand(base)
-        # after a bare name, `st.a` is the concept `st.a`; only `st.'a'` is
-        # the field
+        # after a bare name, `st.a` is the concept `st.a`, not the field
         if (
             isinstance(name, str)
             and _ATTR_NAME.fullmatch(name)
             and not _BARE_IDENTIFIER.fullmatch(owner)
         ):
             return f"{owner}.{name}"
-        return f"{owner}.{self.to_string(name)}"
+        with self.indented():
+            args = [self.to_string(base), self.to_string(name)]
+        return self._render_call("getattr", args)
 
     def _render_simple_case(self, arg: "Function") -> str:
         switch_expr = self.to_string(arg.arguments[0])
