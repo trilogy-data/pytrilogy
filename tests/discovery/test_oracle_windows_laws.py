@@ -428,6 +428,11 @@ FOUND_SEEDS = [
     # open until 0.3.588: a widened producer copied, a stored order key gated;
     # 20332 right on main only under its HAVING
     34305, 40037, 20332,
+    # beside an empty population (#1374)
+    435,
+    776,
+    894,
+    1207,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 4):
 # what the planner raises or DuckDB rejects, or None for wrong rows

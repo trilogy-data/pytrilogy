@@ -653,6 +653,8 @@ GRID_WHERES = {
     "max(x) by * - count(x) by * > 1000": lambda x, xs: max(xs) - len(xs) > 1000,
     "count(x) by x > 5": lambda x, xs: False,
     "max(x) by * > 1000 or x > 100": lambda x, xs: max(xs) > 1000 or x > 100,
+    "not (max(x) by * > 100) and x > 100": lambda x, xs: max(xs) <= 100 and x > 100,
+    "not (max(x) by * > 1000) and x > 100": lambda x, xs: max(xs) <= 1000 and x > 100,
 }
 
 # the selected value, given a kept row (or None, the padded one) and those kept
@@ -663,7 +665,13 @@ GRID_VALUES = {
     "(count(x) by *) + (count(x) by x)": lambda x, kept: len(kept) + (x is not None),
     "(count(x) by *) * ((count(x) by x) + 1)": lambda x, kept: len(kept)
     * ((x is not None) + 1),
+    "x + (count(x) by *)": lambda x, kept: _plus(len(kept), x),
     "(max(x) by *) + x": lambda x, kept: _plus(max(kept, default=None), x),
+    "coalesce(sum(x), 0)": lambda x, kept: x or 0,
+    "coalesce(x, -1)": lambda x, kept: -1 if x is None else x,
+    "x is null": lambda x, kept: x is None,
+    "count(x) + 1": lambda x, kept: (x is not None) + 1,
+    "case when x is null then 1 else 2 end": lambda x, kept: 1 if x is None else 2,
     "(sum(x) by *) - (max(x) by x)": lambda x, kept: x and sum(kept) - x,
 }
 
@@ -676,8 +684,10 @@ def test_a_value_over_a_total_beside_every_filter(where, value, second, rowset):
     xs = [50, 150, 200]
     kept = [x for x in xs if GRID_WHERES[where](x, xs)]
     shown = [value] + ([second] if second else [])
+    beside_a_total = any("by *" in v for v in shown)
     expected = [
-        (x, *(GRID_VALUES[v](x, kept) for v in shown)) for x in (kept or [None])
+        (x, *(GRID_VALUES[v](x, kept) for v in shown))
+        for x in (kept or [None] * beside_a_total)
     ]
     columns = ", ".join(f"{v} as v{i}" for i, v in enumerate(shown))
     query = f"where {where} select x, {columns}"
@@ -685,6 +695,95 @@ def test_a_value_over_a_total_beside_every_filter(where, value, second, rowset):
         read = ", ".join(f"r.v{i}" for i in range(len(shown)))
         query = f"with r as {query}; select r.x, {read}"
     _same(POPULATED, query + ";", expected)
+
+
+KEYED = """
+key id int;
+property id.x int;
+key z int;
+datasource t (id: id, x: x, z: z) grain (id)
+query '''select * from (values (1, 10, 5), (2, 20, 5), (3, 30, 7)) as v(id, x, z)''';
+"""
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("select count(x) as n;", [(3,)]),
+        ("select count(x) by * as n;", [(3,)]),
+        ("select z, count(x) as n;", [(5, 2), (7, 1)]),
+        ("select count(x) + z as v;", [(7,), (8,)]),
+        ("select z + count(x) as v;", [(7,), (8,)]),
+        ("select (count(x) by *) + z as v;", [(8,), (10,)]),
+        ("select z + (count(x) by *) as v;", [(8,), (10,)]),
+        ("select count(x) + z as v, count(x) as n;", [(7, 2), (8, 1)]),
+        ("select count(x) as n, count(x) + z as v;", [(2, 7), (1, 8)]),
+        ("select count(x) + z as v, count(x) by * as n;", [(7, 3), (8, 3)]),
+        ("where x > 99 select count(x) as n;", [(0,)]),
+        ("where x > 99 select count(x) + z as v;", []),
+        ("where x > 99 select (count(x) by *) + z as v;", [(None,)]),
+        ("where x > 99 select z + (count(x) by *) as v;", [(None,)]),
+        ("where x > 99 select count(x) + z as v, count(x) by * as n;", [(None, 0)]),
+    ],
+)
+def test_a_key_in_an_expression_is_the_grain(query, expected):
+    """A bare aggregate reads the select's grain, a key inside an expression
+    included; one `by *` does not."""
+    _same(KEYED, query, expected)
+
+
+GATED = KEYED + """
+property <*>.fun int;
+root datasource f (fun: fun) query '''select 47 as fun''';
+"""
+
+
+@pytest.mark.parametrize(
+    "where, expected",
+    [
+        ("fun > 40", [(10, 47, 3), (20, 47, 3), (30, 47, 3)]),
+        ("fun > 400", [(None, 47, 0)]),
+        ("fun > 40 and count(x) by * > 50", [(None, 47, 0)]),
+        ("fun > 400 and count(x) by * > 2", [(None, 47, 0)]),
+        (
+            "fun > 40 and count(x) by * > 2",
+            [(10, 47, 3), (20, 47, 3), (30, 47, 3)],
+        ),
+        ("fun > 40 and x > 1000", [(None, 47, 0)]),
+    ],
+)
+def test_a_stored_scalar_beside_a_total_condition(where, expected):
+    _same(GATED, f"where {where} select x, fun, count(x) by * as n;", expected)
+
+
+@pytest.mark.parametrize("where", ["fun > 400", "fun > 400 and x > 10"])
+def test_a_failed_stored_gate_keeps_no_row_of_a_body(where):
+    rows = _run(
+        GATED,
+        f"with r as where {where} select x, fun, count(x) by * as n;"
+        " select r.x, r.fun, r.n;",
+    )
+    assert all(x is None for x, *_ in rows)
+
+
+@pytest.mark.parametrize("bound, expected", [(3, [(None, None)]), (2, [(2, 2)])])
+def test_a_one_row_body_column_is_a_key_of_its_reader(bound, expected):
+    query = (
+        "rowset s <- select count(z) as o0; "
+        f"where max(s.o0) by * >= {bound} select s.o0, avg(s.o0) by * as p;"
+    )
+    _same(KEYED, query, expected)
+
+
+def test_a_reader_filter_drops_a_body_joined_to_a_total():
+    query = (
+        "with r as select z, x > 15 as big, max(x) by * as m; "
+        "with t as select z, count(id) as w; "
+        "select r.z, t.w, min(r.m) by * as p,"
+        " rank t.w over r.z order by max(r.m) by r.z, t.w asc as q"
+        " equal join r.z = t.z where r.m is null;"
+    )
+    _same(KEYED, query, [(None, None, None, None)])
 
 
 TAGGED = """

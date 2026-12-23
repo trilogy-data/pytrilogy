@@ -463,7 +463,7 @@ FOUND_SEEDS_511 = [446174]
 # #1366: a keyless select's aggregates read the rows its one-row gate keeps
 # (1716, 1912, 6327, 37635); its gate hosted on a summary scan holding none of
 # its inputs (4214, 27312)
-FOUND_SEEDS_1366 = [1716, 1912, 4214, 6327, 27312, 37635]
+FOUND_SEEDS_1366 = [1716, 1912, 4214, 6327, 27312, 37635, 20046, 25987, 26571]
 
 
 @pytest.mark.parametrize("model", ["base", "summary"])

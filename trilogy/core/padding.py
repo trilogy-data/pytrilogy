@@ -851,6 +851,17 @@ def gate_keyless(
     final.condition = condition
 
 
+def _ends_on_total(final: CTE) -> bool:
+    """The last join is a total's that keeps its row, whatever came before."""
+    if final.condition is not None or not final.joins:
+        return False
+    return any(
+        final.joins[-1].right is total and not total.condition_placement.having
+        for total in _padded_totals(final)
+        if isinstance(final.joins[-1], Join)
+    )
+
+
 def _gate_left_beside_total(final: CTE, statement: BuildSelectLineage) -> bool:
     """A one-row gate left on a final that shows a total, or on the total it
     joins, holds of every row or of none: where none, the final is empty and
@@ -860,6 +871,7 @@ def _gate_left_beside_total(final: CTE, statement: BuildSelectLineage) -> bool:
         statement.where_clause is not None
         and statement.having_clause is None
         and any(_total(c, set()) for c in statement.output_components)
+        and not _ends_on_total(final)
         and (
             _one_row(final.condition)
             or bool(_gates(final))
@@ -1064,6 +1076,22 @@ def _zero_fill_beside_total(final: CTE, bodies: dict[str, tuple[bool, bool]]) ->
             and _body_of(c, bodies) == body
             and total.name not in final.source_map.get(c.address, [])
         }
+
+
+def _null_filtered_bodies(final: CTE) -> None:
+    """A one-row body's count is a key of the select reading it: where a WHERE
+    drops the body's row, NULL beside a total, not a count of no rows."""
+    filtered = {
+        p.name
+        for p in final.parent_ctes
+        if isinstance(p, CTE) and p.condition is not None and not totals_by_all(p)
+    }
+    final.zero_filled -= {
+        c.address
+        for c in final.output_columns
+        if isinstance(c.lineage, BuildRowsetItem)
+        and set(final.source_map.get(c.address, ())) <= filtered
+    }
 
 
 def _hold_having(final: CTE, statement: BuildSelectLineage) -> None:
@@ -1517,6 +1545,28 @@ def _join_totals_once(ctes: list[CTE | UnionCTE]) -> None:
                         _compute_beside_total(ctes, cte, side, total)
 
 
+def _keep_padded_base(cte: CTE) -> None:
+    """A body's rows beside its total, matched to a value computed off those
+    same rows: every row matches but the padded one, which LEFT keeps."""
+    base = next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
+    if not isinstance(base, CTE) or cte.condition is not None:
+        return
+    totals = _padded_totals(base)
+    rows = {j.name for j in _row_sources(base)} - {t.name for t in totals}
+    if not totals or not base.grain.components:
+        return
+    for join in cte.joins:
+        if (
+            isinstance(join, Join)
+            and join.join_type == JoinType.INNER
+            and isinstance(join.right, CTE)
+            and not join.right.condition
+            and join.pairs
+            and {s.name for s in _row_sources(join.right)} == rows
+        ):
+            join.join_type = JoinType.LEFT_OUTER
+
+
 def _gates_under(cte: CTE, seen: set[str]) -> list[CTE]:
     """The one-row CTEs that keep every row `cte` reads or none."""
     if cte.name in seen:
@@ -1935,10 +1985,15 @@ def mark_padding(
     if havings := _body_havings(environment):
         _complete_bodies(ctes, havings)
     _join_totals_once(ctes)
+    for cte in ctes:
+        if isinstance(cte, CTE):
+            _keep_padded_base(cte)
     bodies: dict[str, tuple[bool, bool]] | None = None
     if final.joins:
         bodies = _keyed_bodies(environment)
         _zero_fill_beside_total(final, bodies)
+        if not final.grain.components:
+            _null_filtered_bodies(final)
         for cte in ctes:
             if isinstance(cte, CTE) and cte.grain.components:
                 _values_beside_total(cte, _padded_totals(cte))

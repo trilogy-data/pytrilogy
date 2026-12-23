@@ -88,6 +88,12 @@ FOUND_SEEDS: list[int] = [
     # #1366: a body resolved under its reader pads on its own verdict; a gate
     # inside a body reaches the total beside it
     *(712, 1117),
+    # beside an empty population (#1374)
+    1024,
+    1100,
+    1581,
+    1604,
+    1976,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

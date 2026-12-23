@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from trilogy.core.enums import JoinType
+from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.models.build.concept import BuildConceptArgs
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
@@ -239,7 +239,9 @@ def tighten_join_for_filtered_branch(
     # the left's padded total row has no partner, and survives the WHERE
     right_filtered = _is_filter_population(
         right.identifier, by_id, filtered_ids, join_addresses, left
-    ) and not any(pads_within(s) for s in join_left_sources(join))
+    ) and not any(
+        pads_within(s) and not _returned_by_body(s) for s in join_left_sources(join)
+    )
     right_facts = _partner_facts([right], filtered_ids)
     left_filtered = any(
         _is_filter_population(
@@ -283,6 +285,12 @@ def pads_within(source: GrainSource) -> bool:
     return any(
         isinstance(j, Join) and pads_beside_total(j) for j in source.joins
     ) or any(pads_within(d) for d in source.datasources)
+
+
+def _returned_by_body(source: GrainSource) -> bool:
+    """A rowset body's rows, its padded one included, are what the reader's
+    WHERE filters."""
+    return any(c.derivation == Derivation.ROWSET for c in source.output_concepts)
 
 
 def _binds_subset(source: GrainSource, address: str) -> bool:

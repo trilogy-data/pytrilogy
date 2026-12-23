@@ -47,6 +47,13 @@ column; the grain does.
   the group's rows. A city with no trees is a group when the WHERE keeps its
   row. An empty population is no group, a NULL key is one
   (`grouped_tells_empty_from_null_group`).
+- Any columns (`completed`): keys, aggregates at the select's grain, totals,
+  and scalars of them. Beside a total a padded row stands where there is no
+  group, and its columns are evaluated like any row's, over NULL keys and
+  empty groups (`padded_value_is_evaluated`, `padded_row_values`): beside
+  `count(x) by *`, `coalesce(sum(x), 0)` is 0 and `x is null` is true. No
+  field removes that row or changes a key (`completed_survives_beside_total`,
+  `completed_same_keys`).
 - HAVING filters result rows (`having_filters_results`); a WHERE's results
   need not satisfy it (`where_admits_unsatisfying_value`).
 
@@ -496,9 +503,9 @@ theorem padded_survives_beside_total {κ : Type} [DecidableEq κ] (key : Row C T
   | cons _ _ => simp
 
 /-- **Adding a field removes no row.** Beside a total, a select has a row
-whatever the WHERE keeps, so appending any item (a key's value over the total
-included: `(count(x) by *) + x`) leaves one. A bare aggregate added beside a
-key is no such field: it changes what the aggregate groups by. -/
+whatever the WHERE keeps, so appending any item leaves one.
+`completed_survives_beside_total` says it of any column. A key added beside a
+bare aggregate is no such field: it changes what the aggregate groups by. -/
 theorem adding_a_field_keeps_rows {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
     (items more : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
     (h : items.any Item.isTotal) : padded key (items ++ more) p rows ≠ [] :=
@@ -552,6 +559,92 @@ theorem grouped_storage_independence {κ : Type} [DecidableEq κ] (key : Row C T
     (h : ∀ i ∈ items, i.Faithful rows) :
     grouped key aggs (items.map Item.computed) p rows = grouped key aggs items p rows := by
   simp only [grouped, map_value_computed items rows _ h]
+
+/-! ### A select's columns as expressions
+
+`padded` shows items alone and `grouped` has no row for an empty population.
+A select may mix a key, aggregates at its grain, totals, and scalars of them
+in one column (`coalesce(sum(x), 0)`, `x is null`, `(count(x) by *) + x`).
+One rule gives every row's values, the padded one included: read the leaves,
+then apply the expression. There a key is NULL and a group has no rows. -/
+
+/-- A column of a select keyed by `κ`. -/
+inductive Expr (C T κ : Type) where
+  | key (f : κ → Option Int)
+  | agg (a : Agg C T)
+  | item (i : Item C T)
+  | app (f : Option Int → Option Int → Option Int) (a b : Expr C T κ)
+
+omit [DecidableEq C] [DecidableEq T] in
+def Expr.hasTotal {κ : Type} : Expr C T κ → Bool
+  | .item i => i.isTotal
+  | .app _ a b => a.hasTotal || b.hasTotal
+  | _ => false
+
+/-- A column's value on the row of key `k`, whose group is `g`. -/
+def Expr.eval {κ : Type} (all k g : List (Row C T)) (at_ : Option κ) :
+    Expr C T κ → Option Int
+  | .key f => at_.bind f
+  | .agg a => a.over g
+  | .item i => i.value all k
+  | .app f a b => f (a.eval all k g at_) (b.eval all k g at_)
+
+/-- A keyed select: a row per group, and beside a total one padded row where
+there is no group. -/
+def completed {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (cols : List (Expr C T κ)) (p : Pred C T) (rows : List (Row C T)) :
+    List (Option κ × List (Option Int)) :=
+  match dedup ((kept p rows).filterMap key) with
+  | [] =>
+    if cols.any Expr.hasTotal then
+      [(none, cols.map (·.eval rows (kept p rows) [] none))]
+    else []
+  | ks => ks.map fun g =>
+      (some g, cols.map (·.eval rows (kept p rows)
+        ((kept p rows).filter fun r => decide (key r = some g)) (some g)))
+
+/-- **The padded row is evaluated, not blanked**: a column over leaves is the
+expression of the leaves' padded values. -/
+theorem padded_value_is_evaluated {κ : Type} (all k : List (Row C T))
+    (f : Option Int → Option Int → Option Int) (a b : Expr C T κ) :
+    (Expr.app f a b).eval all k [] none
+      = f (a.eval all k [] none) (b.eval all k [] none) := rfl
+
+/-- **Beside a total no field removes the row**: a key's value over the total
+and a bare aggregate included. -/
+theorem completed_survives_beside_total {κ : Type} [DecidableEq κ]
+    (key : Row C T → Option κ) (cols more : List (Expr C T κ)) (p : Pred C T)
+    (rows : List (Row C T)) (h : cols.any Expr.hasTotal) :
+    completed key (cols ++ more) p rows ≠ [] := by
+  unfold completed
+  cases dedup ((kept p rows).filterMap key) with
+  | nil => simp [List.any_append, h]
+  | cons _ _ => simp
+
+/-- **A field added beside a total changes no key.** -/
+theorem completed_same_keys {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (cols more : List (Expr C T κ)) (p : Pred C T) (rows : List (Row C T))
+    (h : cols.any Expr.hasTotal) :
+    (completed key (cols ++ more) p rows).map Prod.fst
+      = (completed key cols p rows).map Prod.fst := by
+  unfold completed
+  cases dedup ((kept p rows).filterMap key) with
+  | nil => simp [List.any_append, h]
+  | cons _ _ => simp [List.map_map, Function.comp_def]
+
+/-- Where the WHERE keeps a group, `completed` is `grouped`. -/
+theorem completed_is_grouped {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (aggs : List (Agg C T)) (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
+    (h : (kept p rows).filterMap key ≠ []) :
+    completed key (aggs.map .agg ++ items.map .item) p rows
+      = (grouped key aggs items p rows).map fun r => (some r.1, r.2) := by
+  have hne : dedup ((kept p rows).filterMap key) ≠ [] := by
+    obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ h
+    exact List.ne_nil_of_mem (mem_dedup.mpr hx)
+  unfold completed grouped
+  cases hd : dedup ((kept p rows).filterMap key) with
+  | nil => exact absurd hd hne
+  | cons _ _ => simp [List.map_map, Function.comp_def, Expr.eval]
 
 /-- HAVING filters the result rows. -/
 def having {β : Type} (q : β → Bool) (out : List β) : List β := out.filter q
@@ -687,6 +780,31 @@ theorem grouped_tells_empty_from_null_group :
     grouped xKey [⟨cnt, .fine (·.2)⟩] [] yes (src noRecords) = []
     ∧ grouped xKey [⟨cnt, .fine (·.2)⟩] [] yes (src nullX) = [(none, [some 0])] := by
   decide
+
+/-- Columns over the padded row, keyed by `x`: `x`, `x is null`,
+`coalesce(x, -1)`, `count(id)`, `count(id) + 1`, `sum(x)`, `coalesce(sum(x), 0)`,
+`(count(x) by *) + x`, beside `count(x) by *`. -/
+def xCol : Expr Unit Tree (Option Int) := .key id
+def ofBool (b : Bool) : Option Int := some (if b then 1 else 0)
+def isNull (e : Expr Unit Tree (Option Int)) : Expr Unit Tree (Option Int) :=
+  .app (fun a _ => ofBool a.isNone) e e
+def orElse (e : Expr Unit Tree (Option Int)) (d : Int) : Expr Unit Tree (Option Int) :=
+  .app (fun a b => a <|> b) e (.item (lit d))
+def plus : Option Int → Option Int → Option Int
+  | some a, some b => some (a + b)
+  | _, _ => none
+def countId : Expr Unit Tree (Option Int) := .agg ⟨cnt, .fine fun t => some t.1⟩
+def sumX : Expr Unit Tree (Option Int) := .agg ⟨sqlSum, .fine (·.2)⟩
+
+theorem padded_row_values :
+    completed xKey [xCol, isNull xCol, orElse xCol (-1), countId,
+        .app plus countId (.item (lit 1)), sumX, orElse sumX 0,
+        .app plus (.item countX) xCol, .item countX] (xGt 100) (src x12)
+      = [(none, [none, some 1, some (-1), some 0, some 1, none, some 0, none, some 0])] := by
+  decide
+
+/-- With no total there is no padded row. -/
+example : completed xKey [xCol, countId] (xGt 100) (src x12) = [] := by decide
 
 /-! ## Two grains: cities `1, 2, 3` with `pop` 10, 1, 20; trees
 `(id, x, height, city)`, none in city 3 -/

@@ -388,6 +388,10 @@ def _row_gated(
     ):
         return None
     kept = [p for p in scalar if p not in held] + rest
+    if all(_one_row(p, lookup) for p in kept):
+        # with no condition on the rows, a total in the WHERE reads what a
+        # selected one does
+        held, kept = held + kept, []
     gate = _Gate(environment, lookup, held, kept, True, _row_output(statement, lookup))
     shown = {ref.address for ref in statement.selection}
     hidden = {a.address: a for p in held for a in p.concept_arguments}
@@ -474,6 +478,13 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
     )
 
 
+def scope_body(select: SelectLineage, environment: Environment) -> SelectLineage:
+    """`scope_totals` for a rowset body. One needing a `row_gate`, which only
+    the statement's final applies, is planned as written."""
+    scoped = scope_totals(select, environment)
+    return select if scoped.row_gate is not None else scoped
+
+
 def gated_body_columns(
     select: SelectLineage | MultiSelectLineage, environment: Environment
 ) -> dict[str, Concept]:
@@ -481,5 +492,5 @@ def gated_body_columns(
     that computes one from its lineage."""
     if not isinstance(select, SelectLineage) or not select.where_clauses:
         return {}
-    scoped = scope_totals(select, environment).local_concepts
+    scoped = scope_body(select, environment).local_concepts
     return {a: c for a, c in scoped.items() if c is not select.local_concepts.get(a)}

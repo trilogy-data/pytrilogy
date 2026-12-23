@@ -72,6 +72,9 @@ def _concept(concept: BuildConcept, held: Collection[str]) -> Any:
     if isinstance(lineage, BuildAggregateWrapper):
         # a total's too: the row is padded where the select kept none
         return _aggregate(lineage, concept.datatype)
+    if isinstance(lineage, BuildRowsetItem) and not lineage.rowset.scalar:
+        # a body's column is a key of its reader, of a one-row body too
+        return typed_null(concept.datatype)
     if lineage is None or isinstance(lineage, BuildRowsetItem):
         if concept.granularity == Granularity.SINGLE_ROW:
             raise UnknownOnPadding(concept.address)

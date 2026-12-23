@@ -420,6 +420,12 @@ FOUND_SEEDS: list[int] = [
     29554,
     # #1366: a reader's WHERE beside a body's padded total filters its row
     *(563, 921, 1477),
+    # beside an empty population (#1374)
+    1024,
+    1100,
+    1120,
+    1604,
+    1797,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
