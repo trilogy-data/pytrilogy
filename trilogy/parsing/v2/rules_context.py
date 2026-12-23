@@ -74,21 +74,21 @@ class RuleContext:
             return
         field_namespace = struct_field_namespace(concept)
         for field_name, value in datatype.fields_map.items():
+            field_concept = struct_field_concept(
+                concept, field_name, value, self.function_factory
+            )
             field_address = f"{field_namespace}.{field_name}"
             if isinstance(value, Concept):
                 # Mirror ``merge_concept``: expose the existing canonical
                 # concept (e.g. ``local.a``) at the field address so select
                 # resolution canonicalizes output column names.
                 self.semantic_state.stage_field_alias(field_address, value)
-                continue
-            field_concept = struct_field_concept(
-                concept, field_name, value, self.function_factory
-            )
-            self.semantic_state.add(
-                field_concept,
-                ConceptUpdateKind.STRUCT_FIELD_VIRTUAL,
-                meta=meta,
-            )
+            else:
+                self.semantic_state.add(
+                    field_concept,
+                    ConceptUpdateKind.STRUCT_FIELD_VIRTUAL,
+                    meta=meta,
+                )
             self._stage_struct_fields(field_concept, meta=meta)
 
     def add_top_level_concept(self, concept: Concept, meta: Any | None = None) -> None:

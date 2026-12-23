@@ -2,6 +2,7 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
+from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.core import DataType, StructType
 
 
@@ -348,3 +349,61 @@ query '''select {'inn': {'c': 4}} s union all select {'inn': {'c': 6}}''';
 select s.inn.c + 1 as x order by x asc;
 """)
     assert [tuple(row) for row in results[-1].fetchall()] == [(5,), (7,)]
+
+
+STRUCT_ROWS = """
+key k int;
+key c int;
+key b int;
+key inn struct<c>;
+key s struct<inn, b>;
+property k.p struct<inn, b>;
+datasource d (k: k, s: s, p: p) grain (k)
+query '''
+select 1 k, {'inn' : {'c' : 4}, 'b' : 1} s, {'inn' : {'c' : 8}, 'b' : 1} p
+union all
+select 2, {'inn' : {'c' : 3}, 'b' : 2}, {'inn' : {'c' : 9}, 'b' : 0}
+''';
+"""
+
+
+@pytest.mark.parametrize(
+    "select,expected",
+    [
+        ("select s order by s.b desc;", [2, 1]),
+        ("select s as q order by q.b desc;", [2, 1]),
+        ("select s as q order by q.inn.c asc;", [2, 1]),
+        ("select s as q order by s.inn.c asc;", [2, 1]),
+        ("select s as q order by abs(q.b) desc limit 1;", [2]),
+        ("select s as q, count(k) as n order by q.b desc, n asc;", [2, 1]),
+        ("with r as select s as q; select r.q order by r.q.b desc;", [2, 1]),
+    ],
+)
+def test_order_by_projected_struct_field(select: str, expected: list[int]):
+    executor = Dialects.DUCK_DB.default_executor()
+    rows = executor.execute_text(STRUCT_ROWS + select)[-1].fetchall()
+    assert [row[0]["b"] for row in rows] == expected
+
+
+def test_order_by_struct_property_field():
+    executor = Dialects.DUCK_DB.default_executor()
+    rows = executor.execute_text(STRUCT_ROWS + "select k, p order by p.b asc;")[-1]
+    assert [row.k for row in rows.fetchall()] == [2, 1]
+
+
+def test_order_by_constant_struct_field():
+    executor = Dialects.DUCK_DB.default_executor()
+    rows = executor.execute_text(
+        "const st <- struct(struct(1 -> c) -> a); select st as q order by q.a.c asc;"
+    )[-1].fetchall()
+    assert [row.q for row in rows] == [{"a": {"c": 1}}]
+
+
+@pytest.mark.parametrize(
+    "select",
+    ["select k order by p.b asc;", "select s as q, p as r order by b asc;"],
+)
+def test_order_by_unprojected_struct_field_rejected(select: str):
+    executor = Dialects.DUCK_DB.default_executor()
+    with pytest.raises(InvalidSyntaxException, match="not in the SELECT projection"):
+        executor.execute_text(STRUCT_ROWS + select)
