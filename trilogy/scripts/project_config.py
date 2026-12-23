@@ -8,7 +8,9 @@ so its importers are unaffected.
 
 from __future__ import annotations
 
+import re
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +20,11 @@ TRILOGY_CONFIG_NAME = "trilogy.toml"
 #: `completed` is the derived-edge rule (run after they succeed, skip if one
 #: failed); `failed` runs only when at least one of them failed — a repair
 #: script; `always` runs once they are all finished, whatever happened.
-DEPENDENCY_CONDITIONS = ("completed", "failed", "always")
+#: `stale` is for a platform schedule: `after` names a `state` job, and the
+#: dependent is dispatched only if that job finds it stale. A local run has no
+#: such job to ask, so it orders nothing there.
+STALE_CONDITION = "stale"
+DEPENDENCY_CONDITIONS = ("completed", "failed", "always", STALE_CONDITION)
 DEFAULT_DEPENDENCY_CONDITION = "completed"
 
 # Directory holding root datasource definitions, relative to the project root.
@@ -47,11 +53,33 @@ def find_trilogy_config(start_path: Path | None = None) -> Path | None:
 @dataclass(frozen=True)
 class DeclaredDependency:
     """One `[dependencies]` entry: `script` runs after every path in `after`,
-    on the condition `when`. Paths are absolute, resolved from the config."""
+    on the condition `when`. Paths are absolute, resolved from the config.
+    `script` may be a glob: `*` stops at a `/`, `**` does not."""
 
     script: Path
     after: tuple[Path, ...]
     when: str = DEFAULT_DEPENDENCY_CONDITION
+
+    @property
+    def is_glob(self) -> bool:
+        return "*" in str(self.script)
+
+    def select(self, scripts: Iterable[Path]) -> list[Path]:
+        """The scripts this entry is about. A glob leaves out the scripts it
+        runs after, so `raw/*.preql` can wait on `raw/first.preql`."""
+        if not self.is_glob:
+            return [s for s in scripts if s == self.script]
+        pattern = (
+            re.escape(self.script.as_posix())
+            .replace(r"\*\*/", "(?:.*/)?")
+            .replace(r"\*\*", ".*")
+            .replace(r"\*", "[^/]*")
+        )
+        return [
+            s
+            for s in scripts
+            if s not in self.after and re.fullmatch(pattern, s.as_posix())
+        ]
 
 
 def load_declared_dependencies(config_path: Path) -> list[DeclaredDependency]:
@@ -64,7 +92,9 @@ def load_declared_dependencies(config_path: Path) -> list[DeclaredDependency]:
         [dependencies]
         "repair.preql" = { after = ["refresh.preql"], when = "failed" }
 
-    Keys and `after` entries are paths relative to the config's directory.
+    Keys and `after` entries are paths relative to the config's directory; a
+    key may be a glob. Globs are returned first, so where two entries give one
+    edge a different `when`, the entry naming the script wins.
     Consumers (the local directory runner, and the platform ordering a
     schedule tick) share this reader so they cannot disagree about the shape.
     """
@@ -74,7 +104,7 @@ def load_declared_dependencies(config_path: Path) -> list[DeclaredDependency]:
         return []
     if not isinstance(section, dict):
         raise TypeError("[dependencies] must be a table of script -> settings")
-    base = config_path.parent
+    base = config_path.parent.resolve()
     declared: list[DeclaredDependency] = []
     for script, spec in section.items():
         if not isinstance(spec, dict):
@@ -98,6 +128,10 @@ def load_declared_dependencies(config_path: Path) -> list[DeclaredDependency]:
             raise ValueError(
                 f"[dependencies] {script!r} needs `after`: a script path or a list of them"
             )
+        if any("*" in a for a in after):
+            raise ValueError(
+                f"[dependencies] {script!r}: `after` must name scripts, not globs"
+            )
         when = spec.get("when", DEFAULT_DEPENDENCY_CONDITION)
         if when not in DEPENDENCY_CONDITIONS:
             raise ValueError(
@@ -106,9 +140,9 @@ def load_declared_dependencies(config_path: Path) -> list[DeclaredDependency]:
             )
         declared.append(
             DeclaredDependency(
-                script=(base / script).resolve(),
+                script=base / script if "*" in script else (base / script).resolve(),
                 after=tuple((base / a).resolve() for a in after),
                 when=when,
             )
         )
-    return declared
+    return sorted(declared, key=lambda d: not d.is_glob)
