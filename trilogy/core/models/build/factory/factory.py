@@ -131,6 +131,7 @@ from trilogy.core.models.derivation import (
     calculate_granularity,
 )
 from trilogy.core.models.environment.environment import Environment
+from trilogy.core.populations import gated_body_columns
 
 
 def _is_row_array_membership(left: Any, right: Any) -> bool:
@@ -670,10 +671,16 @@ class Factory(FactoryEnvironment):
             entry = self._rowset_factories[id(base.rowset)] = (
                 base.rowset,
                 self._rowset_factory(base.rowset),
+                gated_body_columns(base.rowset.select, self.environment),
             )
-        factory = entry[1]
+        _, factory, gated = entry
+        column = gated.get(base.content.address)
         return BuildRowsetItem(
-            content=factory._build_concept_ref(base.content),
+            content=(
+                factory.build(column)
+                if column is not None
+                else factory._build_concept_ref(base.content)
+            ),
             rowset=factory._build_rowset_lineage(base.rowset),
         )
 

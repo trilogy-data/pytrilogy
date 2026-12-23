@@ -379,8 +379,9 @@ class Executor:
         # True while a build runs with its datasource's `assert` clauses
         # deliberately skipped (refresh --skip-validation).
         self._assertions_suspended = False
-        # targets whose build in progress can pad a row (`may_pad`)
-        self._padded_builds: set[str] = set()
+        # targets whose build in progress can pad a row (`may_pad`), with the
+        # select of their keys alone
+        self._padded_builds: dict[str, SelectStatement | None] = {}
         # What a parquet asset being built is current to (see stamping_builds).
         self._built_through: str | None = None
         # None until telemetry first asks for operator detail; then whether
@@ -1047,11 +1048,11 @@ class Executor:
         padded = may_pad(query.ctes) and bool(query.datasource.grain.components)
         key = query.datasource.identifier
         if padded:
-            self._padded_builds.add(key)
+            self._padded_builds[key] = query.key_rows
         try:
             return self._persist(query)
         finally:
-            self._padded_builds.discard(key)
+            self._padded_builds.pop(key, None)
 
     def _persist(self, query: ProcessedQueryPersist) -> ResultProtocol | None:
         # Check if target is a file - convert to CopyStatement
@@ -1126,7 +1127,12 @@ class Executor:
         from trilogy.execution.assertions import check_assertions, check_grain_keys
 
         if datasource.identifier in self._padded_builds:
-            check_grain_keys(self, datasource, new_address)
+            check_grain_keys(
+                self,
+                datasource,
+                new_address,
+                self._padded_builds[datasource.identifier],
+            )
         if datasource.assertions:
             check_assertions(self, datasource, new_address, prior)
 

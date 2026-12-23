@@ -59,6 +59,7 @@ from trilogy.execution.state.isolation import hidden_datasources, scope_where
 from trilogy.parsing.render import Renderer
 
 if TYPE_CHECKING:
+    from trilogy.core.statements.author import SelectStatement
     from trilogy.executor import Executor
 
 GroupKey = tuple[Any, ...]
@@ -489,13 +490,28 @@ def render_assertion(assertion: DatasourceAssertion) -> str:
     return _render(assertion.condition)
 
 
+def _selects_keys(
+    executor: Executor, datasource: Datasource, key_rows: SelectStatement | None
+) -> bool:
+    """Whether the build's select holds a row of its own, a NULL key included."""
+    if key_rows is None:
+        return False
+    with hidden_datasources(executor.environment, [datasource.identifier]):
+        result = executor.execute_statement(key_rows)
+    return result is not None and result.fetchone() is not None
+
+
 def check_grain_keys(
-    executor: Executor, datasource: Datasource, address: Address
+    executor: Executor,
+    datasource: Datasource,
+    address: Address,
+    key_rows: SelectStatement | None,
 ) -> None:
     """A build whose select could pad a row (`trilogy.core.padding`) must not
     write one: a padded row has NULL keys, which the datasource's grain cannot
     hold. A padded row is NULL on every key at once; a key that is NULL on its
-    own is a value the model may hold (a tree with no planting year). Refused,
+    own is a value the model may hold (a tree with no planting year), and so is
+    a NULL group of rows the select kept (`_selects_keys`). Refused,
     never filtered, so the select keeps its meaning; a model that means to drop
     such a row says so (`where tree_id is not null`)."""
     keys = [_render(ConceptRef(address=a)) for a in sorted(datasource.grain.components)]
@@ -506,7 +522,9 @@ def check_grain_keys(
         scope = scope_where(pinned)
         where = f"{scope} and ({nulls})" if scope else f" where {nulls}"
         result = executor.execute_ephemeral(f"select {', '.join(keys)}{where} limit 1;")
-    if result is not None and result.fetchall():
+    if result is None or not result.fetchall():
+        return
+    if not _selects_keys(executor, datasource, key_rows):
         raise DatasourceAssertionError(
             datasource.identifier,
             [

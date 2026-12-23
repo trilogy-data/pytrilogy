@@ -545,7 +545,12 @@ class CTERenderer(GroupByRenderer):
             if c.address in cte.hidden_concepts:
                 continue
             column = f"{name}.{q}{c.safe_address}{q}"
-            value = f"coalesce({column}, 0)" if c.zero_on_empty else column
+            if c.address in cte.padded_row:
+                mark = f"{name}.{safe_quote(ROW_MARK, q)}"
+                padded = self.render_expr(cte.padded_row[c.address], cte)
+                value = f"CASE WHEN {mark} is null THEN {padded} ELSE {column} END"
+            else:
+                value = f"coalesce({column}, 0)" if c.zero_on_empty else column
             columns.append(f"{value} as {q}{c.safe_address}{q}")
         shown = {
             c.address: c
@@ -566,8 +571,9 @@ class CTERenderer(GroupByRenderer):
             order_by=order_by or None,
             limit=None,
         )
+        marked = replace(cte, marks_rows=True) if cte.padded_row else cte
         return [
-            self.render_cte(cte, auto_sort=False),
+            self.render_cte(marked, auto_sort=False),
             CompiledCTE(name="", statement=outer),
         ]
 

@@ -92,6 +92,8 @@ class CTEFields(NamedSource):
     # value: one row is joined onto its result, so a WHERE keeping nothing
     # still returns its aggregates over no rows.
     pad_total: bool = False
+    # What its one row holds where none is kept, for a value that is not NULL.
+    padded_row: dict[str, Any] = field(default_factory=dict)
     # A CTE of a keyless select's aggregates alone over a one-row input that
     # may be none: it aggregates, so no input row is one row over no rows,
     # where a collapse to the row's own values is none.

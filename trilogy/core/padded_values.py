@@ -45,7 +45,7 @@ class UnknownOnPadding(Exception):
     """The expression reads something the padded row does not hold."""
 
 
-def _typed_null(datatype: Any) -> BuildFunction:
+def typed_null(datatype: Any) -> BuildFunction:
     return BuildFunction(
         operator=FunctionType.CAST,
         arguments=[NULL, datatype],  # type: ignore[list-item]
@@ -70,18 +70,17 @@ def _concept(concept: BuildConcept, held: Collection[str]) -> Any:
     if concept.address in held or concept.derivation == Derivation.CONSTANT:
         return concept
     if isinstance(lineage, BuildAggregateWrapper):
-        if concept.granularity == Granularity.SINGLE_ROW:
-            raise UnknownOnPadding(concept.address)
+        # a total's too: the row is padded where the select kept none
         return _aggregate(lineage, concept.datatype)
     if lineage is None or isinstance(lineage, BuildRowsetItem):
         if concept.granularity == Granularity.SINGLE_ROW:
             raise UnknownOnPadding(concept.address)
-        return _typed_null(concept.datatype)
+        return typed_null(concept.datatype)
     return on_padded_row(lineage, held, concept.datatype)
 
 
 def _aggregate(wrapper: BuildAggregateWrapper, datatype: Any) -> Any:
-    return 0 if wrapper.function.operator in COUNTS else _typed_null(datatype)
+    return 0 if wrapper.function.operator in COUNTS else typed_null(datatype)
 
 
 def on_padded_row(expr: Any, held: Collection[str], datatype: Any = None) -> Any:
@@ -93,12 +92,12 @@ def on_padded_row(expr: Any, held: Collection[str], datatype: Any = None) -> Any
     if isinstance(expr, BuildAggregateWrapper):
         return _aggregate(expr, datatype or expr.function.output_data_type)
     if isinstance(expr, BuildNumberingWindowItem):
-        return _typed_null(datatype or expr.output_datatype)
+        return typed_null(datatype or expr.output_datatype)
     if isinstance(expr, BuildNavigationWindowItem):
         # a count over a frame of no rows is 0, as over a group of none
         if expr.type in WINDOW_COUNTS:
             return 0
-        return _typed_null(datatype or expr.output_datatype)
+        return typed_null(datatype or expr.output_datatype)
     if isinstance(expr, BuildFilterItem):
         content = on_padded_row(expr.content, held, datatype)
         if is_null(content):

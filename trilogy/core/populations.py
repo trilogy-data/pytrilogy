@@ -37,7 +37,7 @@ from trilogy.core.enums import (
     Granularity,
 )
 from trilogy.core.functions.factory import FunctionFactory
-from trilogy.core.models.author.concept import Concept
+from trilogy.core.models.author.concept import Concept, ConceptArgs, ConceptRef
 from trilogy.core.models.author.conditions import (
     Comparison,
     Conditional,
@@ -52,7 +52,7 @@ from trilogy.core.models.author.functions import (
     FilterItem,
     Function,
 )
-from trilogy.core.models.author.lineage import SelectLineage
+from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
 from trilogy.core.models.environment.environment import Environment
 
 ZERO_ON_EMPTY = (FunctionType.COUNT, FunctionType.COUNT_DISTINCT)
@@ -163,6 +163,29 @@ def _scalar_condition(condition: Any, lookup: Lookup) -> bool:
     return not isinstance(condition, SubselectComparison) and _reads_scalars(
         condition, lookup
     )
+
+
+def _one_row(expr: Any, lookup: Lookup) -> bool:
+    """A scalar, a `by *` total, or an expression over them: as a condition it
+    keeps every row or none."""
+    if isinstance(expr, ConceptRef):
+        concept = lookup(expr.address)
+        return _is_scalar(concept, lookup) or (
+            concept is not None
+            and concept.derivation in (Derivation.AGGREGATE, Derivation.BASIC)
+            and _one_row(concept.lineage, lookup)
+        )
+    if isinstance(expr, AggregateWrapper):
+        return bool(expr.by) and _global(expr)
+    if isinstance(expr, Function):
+        return all(_one_row(a, lookup) for a in expr.arguments)
+    if isinstance(expr, SubselectComparison):
+        return False
+    if isinstance(expr, (Comparison, Conditional)):
+        return _one_row(expr.left, lookup) and _one_row(expr.right, lookup)
+    if isinstance(expr, Parenthetical):
+        return _one_row(expr.content, lookup)
+    return not isinstance(expr, ConceptArgs)
 
 
 def _global(aggregate: AggregateWrapper) -> bool:
@@ -379,6 +402,18 @@ def _row_gated(
     )
 
 
+def _tests_outputs(statement: SelectLineage) -> bool:
+    """A HAVING (if any) of selected values alone, which gating carries to it;
+    a total written in it is not gated."""
+    if statement.having_clause is None:
+        return True
+    shown = {ref.address for ref in statement.selection}
+    return all(
+        a.address in shown
+        for a in statement.having_clause.conditional.concept_arguments
+    )
+
+
 def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLineage:
     """The select with its independently true conjuncts dropped and, keyless,
     its scalar conditions and scalar-argument totals rewritten to read the
@@ -421,10 +456,14 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
             local_concepts=keyed or statement.local_concepts,
             where_clauses=[WhereClause(conditional=_and(parts))],
         )
+    # a total in the WHERE reads the rows before it, one selected those after:
+    # with nothing else in the WHERE the two are one
+    if rest and all(_one_row(p, lookup) for p in rest):
+        scalar, rest = parts, []
     local = _gated_locals(
         statement, environment, _Gate(environment, lookup, scalar, rest)
     )
-    if statement.having_clause is not None or statement.grouping is not None:
+    if not _tests_outputs(statement) or statement.grouping is not None:
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
     if local is None and not scalar:
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
@@ -433,3 +472,14 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
         local_concepts=local or statement.local_concepts,
         where_clauses=[WhereClause(conditional=_and(rest))] if rest else [],
     )
+
+
+def gated_body_columns(
+    select: SelectLineage | MultiSelectLineage, environment: Environment
+) -> dict[str, Concept]:
+    """A rowset body's columns as `scope_totals` rewrites them, for a reader
+    that computes one from its lineage."""
+    if not isinstance(select, SelectLineage) or not select.where_clauses:
+        return {}
+    scoped = scope_totals(select, environment).local_concepts
+    return {a: c for a, c in scoped.items() if c is not select.local_concepts.get(a)}

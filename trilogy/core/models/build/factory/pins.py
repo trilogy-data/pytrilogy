@@ -336,8 +336,11 @@ class FactoryPins:
         # builds (see `_datasource_local_scope`).
         self._datasource_scopes: dict[tuple, dict[str, BuildConcept]] = {}
         # One scope factory per rowset whose columns this factory builds; the
-        # entry holds the rowset alive, so its id cannot be reused.
-        self._rowset_factories: dict[int, tuple[RowsetLineage, Factory]] = {}
+        # entry holds the rowset alive, so its id cannot be reused, and its
+        # gated columns (`populations.gated_body_columns`).
+        self._rowset_factories: dict[
+            int, tuple[RowsetLineage, Factory, dict[str, Concept]]
+        ] = {}
 
     def _stored_average_of_parts(self, base: Concept) -> Concept:
         """An `avg` some datasource stores the `sum` and `count` of, as their

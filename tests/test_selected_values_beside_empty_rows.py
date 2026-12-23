@@ -110,3 +110,62 @@ def test_refresh_with_a_key_filter_builds_no_row(tmp_path: Path):
 
 def test_refresh_of_present_rows_is_unchanged(tmp_path: Path):
     assert _refresh(tmp_path, "") == [("a", "X", THROUGH)]
+
+
+def _build(rows: str, target: str) -> list[tuple]:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_text(f"""
+key id int;
+property id.x int;
+key z int;
+property <*>.through int;
+root datasource t (id: id, x: x, z: ?z) grain (id)
+query '''select * from (values {rows}) as t(id, x, z)''';
+root datasource w (through: through) query '''select 99 as through''';
+auto total <- count(id) by *;
+{target}
+""")
+    built = executor.execute_raw_sql("select * from out_t").fetchall()
+    return sorted((tuple(r) for r in built), key=str)
+
+
+@pytest.mark.parametrize("value, shown", [("total", 2), ("through", 99)])
+@pytest.mark.parametrize(
+    "rows, keys",
+    [
+        ("(1, 10, 5), (2, 20, null)", [5, None]),
+        ("(1, 10, null::int), (2, 20, null)", [None]),
+    ],
+)
+def test_a_null_group_of_real_rows_is_built(value, shown, rows, keys):
+    columns = f"(z: z, {value}: {value}) grain (z)"
+    built = _build(rows, f"datasource o {columns} address out_t; persist o;")
+    assert built == [(k, shown) for k in keys]
+
+
+def test_a_padded_key_is_refused_beside_a_total():
+    with pytest.raises(DatasourceAssertionError, match="NULL on every grain key"):
+        _build(
+            "(1, 10, 5)",
+            "persist o into out_t from where x > 1000 select z, count(id) by * as n;",
+        )
+
+
+@pytest.mark.parametrize(
+    "rows, expected", [("where false", [(0,)]), ("", [(1,)])], ids=["empty", "rows"]
+)
+def test_refresh_of_a_global_count_writes_its_one_row(
+    tmp_path: Path, rows: str, expected: list[tuple]
+):
+    executor = Dialects.DUCK_DB.default_executor(
+        environment=Environment(working_path=tmp_path)
+    )
+    target = (tmp_path / "total.parquet").as_posix()
+    executor.parse_text(_model(rows) + f"""
+auto trees <- count(tree_id) by *;
+datasource totals (trees: trees)
+file `{target}`;
+""")
+    executor.update_datasource(executor.environment.datasources["totals"])
+    built = executor.execute_raw_sql(f"select * from read_parquet('{target}')")
+    assert built.fetchall() == expected

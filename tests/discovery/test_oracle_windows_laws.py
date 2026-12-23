@@ -292,12 +292,12 @@ def oracle(keys, targets, where, hv, order, limit):
         for i, t in enumerate(targets)
         if t[0] in ("win", "rank")
     }
-    pad = bool(keys) and not kept  # a padded row reads no window
+    pad = bool(keys) and not kept
     out = []
     for key, group in groups.items():
         values = [
             (
-                (None if pad else wins[i][key])
+                (_window_of_none(t) if pad else wins[i][key])
                 if i in wins
                 else target_eval(t, group, kept, first(group))
             )
@@ -312,6 +312,11 @@ def oracle(keys, targets, where, hv, order, limit):
     rows = [r + (order_value(expr, r),) for r in out]
     width = len(out[0]) if out else 0
     return [r[:-1] for r in ordered(rows, [(width, expr[2], expr[3])] + columns, limit)]
+
+
+def _window_of_none(t) -> int | None:
+    """A padded row's window holds no rows: a count of it is 0."""
+    return 0 if t[0] == "win" and t[1] == "count" else None
 
 
 def _rank4(t, keys: list[str], groups: dict) -> dict:

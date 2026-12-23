@@ -27,6 +27,7 @@ from trilogy.core.models.build.lineage import (
 from trilogy.core.models.build.scope import scope_tagged_joins
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.padding import body_pads, hold_totals, padding_scope
+from trilogy.core.populations import scope_totals
 from trilogy.core.processing.disconnected_errors import raise_if_disconnected_for
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX, depth_to_prefix
 from trilogy.core.processing.node_generators.presence_probe import (
@@ -238,7 +239,12 @@ def build_nested_select(
         pseudonym_map=caches.pseudonym_map,
         scoped_joins=scoped_joins,
     )
-    built: BuildSelectLineage | BuildMultiSelectLineage = factory.build(select)
+    scoped = (
+        scope_totals(select, author_env)
+        if isinstance(select, SelectLineage)
+        else select
+    )
+    built: BuildSelectLineage | BuildMultiSelectLineage = factory.build(scoped)
     if isinstance(built, BuildSelectLineage):
         built = hold_totals(built)
     build_env = _nested_build_env(author_env, caches, factory, built, scoped_joins)
