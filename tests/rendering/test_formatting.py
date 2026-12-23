@@ -594,6 +594,17 @@ def test_selective_import_formats_as_written(tmp_path: Path, text: str):
     assert Renderer().render_statement_string(statements) == text
 
 
+@pytest.mark.parametrize(
+    "item", ["id as z", "id as z metadata (description='q')", "x + 1 as z"]
+)
+def test_select_item_metadata_formats_as_written(item: str):
+    text = f"select\n    {item},\n;"
+    env = Environment()
+    env.parse(AS_WRITTEN_MODEL)
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
 def test_written_forms_fall_back_when_unrecorded():
     env = Environment()
     env.parse(AS_WRITTEN_MODEL)

@@ -2101,7 +2101,11 @@ class Renderer:
             body = self._render_boolean(function.content)
         else:
             body = self.to_string(function)
-        return f"{body} as {self._unmangle_rowset_name(arg.output.name)}"
+        item = f"{body} as {self._unmangle_rowset_name(arg.output.name)}"
+        metadata = arg.output.metadata
+        if metadata and metadata.description:
+            item += f" metadata (description={string_literal(metadata.description)})"
+        return item
 
     def _postfix_operand(self, operand) -> str:
         """An operand of `::` or `[]`, which bind tighter than any infix."""
