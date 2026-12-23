@@ -828,7 +828,7 @@
 
     // base language constructs
     concept_lit:  IDENTIFIER
-    IDENTIFIER: /[a-zA-Z\_][a-zA-Z0-9\_\.]*/
+    IDENTIFIER: /[a-zA-Z\_][a-zA-Z0-9\_]*(\.[a-zA-Z0-9\_]+)*/
     WILDCARD_IDENTIFIER: /[a-zA-Z\_][a-zA-Z0-9\_\-\.\*]*/
     // digit-leading allowed: backticks exist to escape arbitrary physical names
     QUOTED_IDENTIFIER:  /`[a-zA-Z0-9\_][a-zA-Z0-9\_\.\-\*\:\s]*`/

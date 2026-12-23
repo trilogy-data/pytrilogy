@@ -61,6 +61,7 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.statements.author import (
     ConceptDeclarationStatement,
     ConceptDerivationStatement,
+    ParameterDeclaration,
     PropertiesDeclarationStatement,
     ShowStatement,
 )
@@ -161,9 +162,9 @@ def _parameter_scalar(datatype: Any, raw: Any) -> Any:
 
 
 def _parameter_items(raw: Any) -> list[Any]:
-    """A list parameter's elements: a sequence as given, or a JSON array as
-    `--param` and a job's parameters pass it."""
-    if isinstance(raw, (list, tuple)):
+    """A list parameter's elements: a sequence as given or written as its
+    default, or a JSON array as `--param` and a job's parameters pass it."""
+    if isinstance(raw, (list, tuple, ListWrapper)):
         return list(raw)
     if isinstance(raw, str):
         try:
@@ -186,20 +187,46 @@ def parameter_value_of(datatype: Any, raw: Any) -> Any:
     return _parameter_scalar(datatype, raw)
 
 
+_PARAMETER_PLACEHOLDERS: dict[DataType, Any] = {
+    DataType.INTEGER: 0,
+    DataType.FLOAT: 0,
+    DataType.NUMERIC: 0,
+    DataType.BOOL: False,
+    DataType.STRING: "",
+    DataType.DATE: "1970-01-01",
+    DataType.DATETIME: "1970-01-01",
+}
+
+
+def _parameter_placeholder(datatype: Any) -> Any:
+    if isinstance(datatype, ArrayType):
+        return []
+    return next((v for k, v in _PARAMETER_PLACEHOLDERS.items() if datatype == k), 0)
+
+
 def parameter_declaration(
     node: SyntaxNode,
     context: RuleContext,
     hydrate: HydrateFunction,
-) -> Concept:
+) -> ConceptDeclarationStatement:
     syntax = ParameterDeclarationSyntax.from_node(node)
     metadata = hydrate(syntax.metadata) if syntax.metadata else Metadata()
     default = hydrate(syntax.default) if syntax.default else None
     name = hydrate(syntax.name)
     datatype = hydrate(syntax.datatype)
+    declared = ParameterDeclaration(
+        name=name,
+        datatype=datatype,
+        default=default,
+        has_default=syntax.default is not None,
+        nullable=syntax.nullable is not None,
+    )
     _, _, name, _ = parse_concept_reference(
         name, context.environment, concepts=context.concepts
     )
     raw = context.environment.parameters.get(name, default)
+    if raw is None and context.environment.config.placeholder_parameters:
+        raw = _parameter_placeholder(datatype)
     if raw is None:
         raise MissingParameterException(
             f'This script requires parameter "{name}" to be set in environment.'
@@ -208,13 +235,14 @@ def parameter_declaration(
         parameter_value = parameter_value_of(datatype, raw)
     except TypeError as e:
         raise fail(node, f"{e} for parameter {name}.")
-    return build_constant_derivation(
+    concept_value = build_constant_derivation(
         meta=node.meta,
         name=name,
         constant=parameter_value,
         metadata=metadata,
         context=context,
     )
+    return ConceptDeclarationStatement(concept=concept_value, parameter=declared)
 
 
 def concept_declaration(
@@ -545,6 +573,11 @@ def concept_statement(
         concept=output.concept,
         declared_purpose=output.declared_purpose,
         declared_name=output.declared_name,
+        parameter=(
+            output.parameter
+            if isinstance(output, ConceptDeclarationStatement)
+            else None
+        ),
     )
 
 
@@ -718,7 +751,13 @@ def struct_component(
 ) -> StructComponent:
     args = hydrated_children(node, hydrate)
     modifiers = [a for a in args if isinstance(a, Modifier)]
-    return StructComponent(name=str(args[0]), type=args[1], modifiers=modifiers)
+    metadata = next((a for a in args if isinstance(a, Metadata)), None)
+    return StructComponent(
+        name=str(args[0]),
+        type=args[1],
+        modifiers=modifiers,
+        description=metadata.description if metadata else None,
+    )
 
 
 def struct_type(

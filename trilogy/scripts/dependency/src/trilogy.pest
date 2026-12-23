@@ -956,7 +956,9 @@ string_lit = ${
 // =============================================================================
 // IDENTIFIERS + PATHS
 // =============================================================================
-IDENTIFIER          = @{ !RESERVED_KW ~ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_" | ".")* }
+// A dot belongs to the name only before another segment: `st."a"` is a field
+// of `st`, not a name ending in a dot.
+IDENTIFIER          = @{ !RESERVED_KW ~ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* ~ ("." ~ (ASCII_ALPHANUMERIC | "_")+)* }
 WILDCARD_IDENTIFIER = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_" | "-" | "." | "*")* }
 // digit-leading allowed: backticks exist to escape arbitrary physical names
 QUOTED_IDENTIFIER   = @{ "`" ~ (ASCII_ALPHANUMERIC | "_") ~ (ASCII_ALPHANUMERIC | "_" | "." | "-" | "*" | ":" | " ")* ~ "`" }

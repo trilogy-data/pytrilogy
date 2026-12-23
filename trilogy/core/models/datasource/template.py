@@ -87,6 +87,11 @@ class DatasourceTemplate:
     written_paths: dict[str, str] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # filters as written, keyed by clause and the text they have with constants
+    # inlined
+    written_filters: dict[tuple[str, str], WhereClause] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @property
     def identifier(self) -> str:
