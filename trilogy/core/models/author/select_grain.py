@@ -3,6 +3,7 @@ resolves to there, and the aggregates and row-scalar peers it reads."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -26,7 +27,10 @@ from trilogy.core.models.author.conditions import (
     Conditional,
     Parenthetical,
 )
-from trilogy.core.models.author.expressions import _case_or_function_parts
+from trilogy.core.models.author.expressions import (
+    _case_or_function_parts,
+    inline_parts,
+)
 from trilogy.core.models.author.functions import (
     AggregateWrapper,
     CaseElse,
@@ -635,6 +639,45 @@ def _basic_row_grain(
     return _row_grain(pkeys, grain, environment)
 
 
+def reads_total(expr: Any, environment: Environment, keyless: bool = False) -> bool:
+    """Whether `expr` is a total over all rows or a value over one, what
+    `Grain.total` records of a concept: one level of names is read, each
+    carrying its own. A bare aggregate is a total only in a `keyless` select."""
+    if isinstance(expr, AggregateWrapper):
+        if not expr.by:
+            return keyless and expr.grouping == AggregateGroupingMode.STANDARD
+        return any(
+            a.address == ALL_ROWS_ADDRESS
+            for by in expr.by
+            for a in get_concept_arguments(by)
+        )
+    if isinstance(expr, Function) and (
+        expr.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
+    ):
+        return keyless
+    if isinstance(expr, RowsetItem):
+        return False
+    if isinstance(expr, ConceptRef):
+        concept = environment.concepts.get(expr.address)
+        return isinstance(concept, Concept) and (
+            concept.grain.total or (keyless and reads_bare_aggregate(expr, environment))
+        )
+    parts = inline_parts(expr)
+    if not parts and isinstance(expr, (WindowItem, FilterItem)):
+        parts = list(expr.concept_arguments)
+    return any(reads_total(p, environment, keyless) for p in parts)
+
+
+def with_total_grain(
+    concept: Concept, environment: Environment, keyless: bool = False
+) -> Concept:
+    """`concept`, its grain saying whether it reads a total."""
+    total = reads_total(concept.lineage, environment, keyless)
+    if concept.grain.total != total:
+        concept.grain = replace(concept.grain, total=total)
+    return concept
+
+
 def set_select_grain(
     concept: Concept,
     grain: Grain,
@@ -645,7 +688,7 @@ def set_select_grain(
     new_lineage, final_grain, keys = select_grain_and_keys(
         concept, grain, environment, pin_bare_aggregates=pin_bare_aggregates
     )
-    return concept.__class__(
+    pinned = concept.__class__(
         name=concept.name,
         datatype=concept.datatype,
         purpose=concept.purpose,
@@ -659,6 +702,7 @@ def set_select_grain(
         modifiers=concept.modifiers,
         pseudonyms=concept.pseudonyms,
     )
+    return with_total_grain(pinned, environment, keyless=grain.abstract)
 
 
 def _aggregate_peer_keys(

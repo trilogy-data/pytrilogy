@@ -5,7 +5,7 @@ arguments read off them."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
@@ -82,6 +82,12 @@ class BuildConceptArgs:
     def as_aggregate(self) -> BuildAggregateWrapper | None:
         """This lineage as an aggregate, if it is one."""
         return None
+
+    @property
+    def reads_total(self) -> bool:
+        """Whether a concept with this lineage is a `by *` aggregate, or a
+        value over one: what its `grain.total` says."""
+        return any(c.grain.total for c in self.concept_arguments)
 
     @property
     def concept_arguments_are_sources(self) -> bool:
@@ -424,6 +430,8 @@ class BuildParamaterizedConceptReference(DataTyped):
 class BuildGrain:
     components: set[str] = field(default_factory=set)
     where_clause: BuildWhereClause | None = None
+    # see `Grain.total`; a `BuildConcept` sets it off what its lineage reads
+    total: bool = False
     _str: str | None = field(default=None, repr=False)
     _str_no_condition: str = field(init=False)
     abstract: bool = field(init=False)
@@ -571,6 +579,9 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         )
         if isinstance(self.lineage, BuildConceptArgs):
             self.pseudonyms.update(arg.address for arg in self.lineage.alias_arguments)
+        total = isinstance(self.lineage, BuildConceptArgs) and self.lineage.reads_total
+        if self.grain is not None and self.grain.total != total:
+            self.grain = replace(self.grain, total=total)
 
     @property
     def is_aggregate(self) -> bool:

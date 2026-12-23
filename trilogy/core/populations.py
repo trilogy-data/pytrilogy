@@ -27,6 +27,7 @@ from functools import reduce
 from typing import Any
 
 from trilogy.constants import MagicConstants
+from trilogy.core.assertions import map_expression, walk_expression
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.construction.concepts import arbitrary_to_concept
 from trilogy.core.enums import (
@@ -51,8 +52,15 @@ from trilogy.core.models.author.functions import (
     CaseWhen,
     FilterItem,
     Function,
+    WindowItem,
 )
-from trilogy.core.models.author.lineage import MultiSelectLineage, SelectLineage
+from trilogy.core.models.author.lineage import (
+    MultiSelectLineage,
+    RowsetItem,
+    SelectLineage,
+    SubselectItem,
+)
+from trilogy.core.models.author.select_grain import reads_bare_aggregate
 from trilogy.core.models.environment.environment import Environment
 
 ZERO_ON_EMPTY = (FunctionType.COUNT, FunctionType.COUNT_DISTINCT)
@@ -201,11 +209,15 @@ class _Gate:
         rest: list[Any],
         keyed: bool = False,
         row: Concept | None = None,
+        body: bool = False,
     ):
         self.keyed = keyed
+        self.body = body
+        self.environment = environment
         self.factory = FunctionFactory(environment)
         self.lookup = lookup
         self.scalar = scalar
+        self.all_rows = environment.concepts[ALL_ROWS_ADDRESS].reference
         self.exists = (
             Comparison(
                 left=AggregateWrapper(
@@ -228,7 +240,7 @@ class _Gate:
                         ],
                         FunctionType.COUNT,
                     ),
-                    by=[environment.concepts[ALL_ROWS_ADDRESS].reference],
+                    by=[self.all_rows],
                 ),
                 right=0,
                 operator=ComparisonOperator.GT,
@@ -248,6 +260,9 @@ class _Gate:
             conditions.append(self.exists)
         if not conditions:
             return aggregate
+        if self.body:
+            # its reader's plan cannot tell the body has no keys
+            aggregate = replace(aggregate, by=aggregate.by or [self.all_rows])
         empty = (
             0 if aggregate.function.operator in ZERO_ON_EMPTY else MagicConstants.NULL
         )
@@ -260,27 +275,36 @@ class _Gate:
         )
 
     def expr(self, expr: Any) -> Any:
-        """The expression with each outermost total gated."""
-        if isinstance(expr, AggregateWrapper):
-            return self.total(expr)
-        if isinstance(expr, Function):
-            return replace(expr, arguments=[self.expr(a) for a in expr.arguments])
-        if isinstance(expr, (Comparison, Conditional)):
-            return replace(expr, left=self.expr(expr.left), right=self.expr(expr.right))
-        return expr
+        """The expression with each outermost total gated, a named one inline."""
+        return map_expression(expr, self._gated)
+
+    def _gated(self, node: Any) -> Any:
+        if isinstance(node, AggregateWrapper):
+            return self.total(node)
+        if isinstance(node, (WindowItem, RowsetItem, SubselectItem)):
+            return node
+        if not isinstance(node, ConceptRef):
+            return None
+        concept = self.lookup(node.address)
+        if concept is None or not _over_total(concept, self.environment, self.keyed):
+            return node
+        gated = self.expr(concept.lineage)
+        if gated is concept.lineage:
+            return node
+        return gated if isinstance(gated, Function) else Parenthetical(content=gated)
 
 
-def _contains_total(expr: Any) -> bool:
-    if isinstance(expr, AggregateWrapper):
-        return _global(expr)
-    if isinstance(expr, Function):
-        return any(_contains_total(a) for a in expr.arguments)
-    if isinstance(expr, (Comparison, Conditional)):
-        return _contains_total(expr.left) or _contains_total(expr.right)
-    return False
+def _over_total(concept: Concept, environment: Environment, keyed: bool) -> bool:
+    """A total, or a value over one: in a select with no keys, a bare
+    aggregate is one too."""
+    return concept.grain.total or (
+        not keyed and reads_bare_aggregate(concept.reference, environment)
+    )
 
 
-def _keyless_with_totals(statement: SelectLineage, lookup: Lookup) -> bool:
+def _keyless_with_totals(
+    statement: SelectLineage, environment: Environment, lookup: Lookup
+) -> bool:
     outputs = [lookup(ref.address) for ref in statement.selection]
     return all(
         c is not None
@@ -288,10 +312,7 @@ def _keyless_with_totals(statement: SelectLineage, lookup: Lookup) -> bool:
         and c.derivation != Derivation.ROWSET
         for c in outputs
     ) and any(
-        c is not None
-        and c.address in statement.local_concepts
-        and _contains_total(c.lineage)
-        for c in outputs
+        c is not None and _over_total(c, environment, keyed=False) for c in outputs
     )
 
 
@@ -315,17 +336,66 @@ def _row_output(statement: SelectLineage, lookup: Lookup) -> Concept | None:
     )
 
 
+def _inline_tested_totals(statement: SelectLineage, lookup: Lookup) -> SelectLineage:
+    """A total the select shows and the WHERE tests by one name: the WHERE
+    reads the rows before it and the select those after, so the WHERE's is
+    written out, and gating the name leaves it."""
+    shown = {ref.address: lookup(ref.address) for ref in statement.selection}
+    totals = {
+        address: Parenthetical(content=c.lineage)
+        for address, c in shown.items()
+        if c is not None
+        and isinstance(c.lineage, AggregateWrapper)
+        and c.grain.total
+        and c.lineage.function.concept_arguments
+    }
+    if not any(
+        a.address in totals
+        for w in statement.where_clauses
+        for a in w.conditional.concept_arguments
+    ):
+        return statement
+    return replace(
+        statement,
+        where_clauses=[
+            WhereClause(
+                conditional=map_expression(
+                    w.conditional,
+                    lambda n: (
+                        totals.get(n.address) if isinstance(n, ConceptRef) else None
+                    ),
+                )
+            )
+            for w in statement.where_clauses
+        ],
+    )
+
+
 def _gated_locals(
     statement: SelectLineage, environment: Environment, gate: _Gate
 ) -> dict[str, Concept] | None:
-    """The local concepts with each total gated, or None if none changed."""
+    """The select's concepts with each total gated, one it names from the
+    environment included, or None if none changed."""
     local = dict(statement.local_concepts)
     changed = False
-    for address, concept in statement.local_concepts.items():
-        if concept.lineage is None or not _contains_total(concept.lineage):
+    named = {ref.address: gate.lookup(ref.address) for ref in statement.selection}
+    # only a total over a literal is still tested by name
+    tested = {
+        a.address
+        for w in statement.where_clauses
+        for a in w.conditional.concept_arguments
+    }
+    for address, concept in {**named, **statement.local_concepts}.items():
+        if (
+            concept is None
+            or concept.lineage is None
+            or isinstance(concept.lineage, RowsetItem)
+            or not _over_total(concept, environment, gate.keyed)
+            or address in tested
+        ):
             continue
         lineage = gate.expr(concept.lineage)
-        if lineage == concept.lineage:
+        if lineage is concept.lineage:
             continue
         changed = True
         local[address] = arbitrary_to_concept(
@@ -366,6 +436,13 @@ def _stored_scalar(concept: Concept) -> bool:
     )
 
 
+def _literal_total(concept: Concept) -> bool:
+    return concept.grain.total and any(
+        isinstance(n, AggregateWrapper) and not n.function.concept_arguments
+        for n in walk_expression(concept.lineage)
+    )
+
+
 def _row_gated(
     statement: SelectLineage,
     environment: Environment,
@@ -373,18 +450,26 @@ def _row_gated(
     scalar: list[Any],
     rest: list[Any],
 ) -> SelectLineage | None:
-    """A keyed select showing a stored scalar beside a total, under a
-    condition on stored scalars: the condition keeps every row or none, so
-    it gates the totals and the rows' join (`SelectLineage.row_gate`), and
-    the scalar, whatever it holds, is still shown."""
-    held = [p for p in scalar if _reads_stored([p], lookup)]
+    """A keyed select showing a stored scalar beside a total, or a total over a
+    literal, under a condition on stored scalars: the condition keeps every row
+    or none, so it gates the totals and the rows' join
+    (`SelectLineage.row_gate`), and the scalar, whatever it holds, is still
+    shown."""
+    # a literal condition gates as one on the scalar does
+    held = [p for p in scalar if not p.concept_arguments or _reads_stored([p], lookup)]
     outputs = [lookup(ref.address) for ref in statement.selection]
     if (
         not held
         or statement.grouping is not None
         or all(c is None or c.granularity == Granularity.SINGLE_ROW for c in outputs)
-        or not any(c and _contains_total(c.lineage) for c in outputs)
-        or not any(_reads(c, lookup, _stored_scalar, set()) for c in outputs)
+        or not any(c and c.grain.total for c in outputs)
+        or not any(
+            _reads(c, lookup, _stored_scalar, set())
+            or (
+                _reads_stored(held, lookup) and _reads(c, lookup, _literal_total, set())
+            )
+            for c in outputs
+        )
     ):
         return None
     kept = [p for p in scalar if p not in held] + rest
@@ -418,24 +503,31 @@ def _tests_outputs(statement: SelectLineage) -> bool:
     )
 
 
-def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLineage:
+def scope_totals(
+    statement: SelectLineage, environment: Environment, body: bool = False
+) -> SelectLineage:
     """The select with its independently true conjuncts dropped and, keyless,
     its scalar conditions and scalar-argument totals rewritten to read the
     WHERE's population."""
     if len(statement.where_clauses) != 1:
         return statement
+    lookup = _lookup(statement, environment)
+    statement = _inline_tested_totals(statement, lookup)
     parts = [
         p
         for p in _conjuncts(statement.where_clauses[0].conditional)
         if _truth(p) is not True
     ]
-    lookup = _lookup(statement, environment)
     if not parts:
         return replace(statement, where_clauses=[])
     scalar = [p for p in parts if _scalar_condition(p, lookup)]
     rest = [p for p in parts if not _scalar_condition(p, lookup)]
-    if not _keyless_with_totals(statement, lookup):
-        gated = _row_gated(statement, environment, lookup, scalar, rest)
+    if not _keyless_with_totals(statement, environment, lookup):
+        gated = (
+            _row_gated(statement, environment, lookup, scalar, rest)
+            if not body
+            else None
+        )
         if gated is not None:
             return gated
         row = _row_output(statement, lookup)
@@ -465,7 +557,7 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
     if rest and all(_one_row(p, lookup) for p in rest):
         scalar, rest = parts, []
     local = _gated_locals(
-        statement, environment, _Gate(environment, lookup, scalar, rest)
+        statement, environment, _Gate(environment, lookup, scalar, rest, body=body)
     )
     if not _tests_outputs(statement) or statement.grouping is not None:
         return replace(statement, where_clauses=[WhereClause(conditional=_and(parts))])
@@ -479,10 +571,9 @@ def scope_totals(statement: SelectLineage, environment: Environment) -> SelectLi
 
 
 def scope_body(select: SelectLineage, environment: Environment) -> SelectLineage:
-    """`scope_totals` for a rowset body. One needing a `row_gate`, which only
-    the statement's final applies, is planned as written."""
-    scoped = scope_totals(select, environment)
-    return select if scoped.row_gate is not None else scoped
+    """`scope_totals` for a rowset body, with no `row_gate`: only the
+    statement's final applies one."""
+    return scope_totals(select, environment, body=True)
 
 
 def gated_body_columns(

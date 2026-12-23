@@ -388,7 +388,7 @@ def plan_condition_placements(
     if staged_conditions:
         placements.extend(_staged_precondition_placements(staged_conditions, scope))
     placements.extend(_pin_input_placements(placements, scope))
-    _check_final_atoms_precede_aggregates(placements, mandatory_list, environment)
+    _check_final_atoms_precede_aggregates(placements, scope)
     return placements
 
 
@@ -481,43 +481,60 @@ def _crosses_outer_aggregate(concept: BuildConcept) -> bool:
     )
 
 
+def _unseen(
+    hosts: set[str], aggregates: list[BuildConcept], scope: _PlacementScope
+) -> list[BuildConcept]:
+    """The aggregates no host of an atom filters. Every host but a `x ? c`
+    group filters the select's rows, which they all read; that one filters the
+    values of its own readers alone."""
+    filters = {
+        gid for gid in hosts if scope.buckets[gid].derivation == Derivation.FILTER
+    }
+    if not hosts:
+        return aggregates
+    if filters != hosts:
+        return []
+    readers = set().union(*(nx.descendants(scope.lineage_only, g) for g in filters))
+    seen = {m for gid in readers | filters for m in scope.group_members.get(gid, ())}
+    return [c for c in aggregates if c.address not in seen]
+
+
 def _check_final_atoms_precede_aggregates(
     placements: list[ConditionPlacement],
-    mandatory_list: list[BuildConcept],
-    environment: BuildEnvironment,
+    scope: _PlacementScope,
 ) -> None:
     """A row atom hosted only at FINAL filters the aggregates' outputs, not
     their inputs: right only when each aggregate output's grain determines what
     the atom reads. Otherwise the aggregate never saw the WHERE, a wrong answer
     no later pass can repair. An aggregate over literals alone reads no rows,
     so the FINAL gate is all a WHERE can do to it; nor does one over grain-()
-    roots, which read the same single row inside any WHERE."""
+    roots, which read the same single row inside any WHERE. Nor does a host under
+    one aggregate filter another beside it (`_unseen`)."""
+    environment = scope.environment
     aggregates = [
         c
-        for c in mandatory_list
+        for c in scope.mandatory_list
         if _crosses_outer_aggregate(c)
         and not (literal_producible(c) or _scalar_rooted(c))
     ]
     if not aggregates:
         return
-    hosted_below = {
-        str(p.atom) for p in placements if set(p.group_ids) - {FINAL_NODE_ID}
-    }
+    hosts: dict[str, set[str]] = {}
+    for p in placements:
+        hosts.setdefault(str(p.atom), set()).update(p.group_ids)
     for placement in placements:
-        if (
-            placement.group_ids != (FINAL_NODE_ID,)
-            or str(placement.atom) in hosted_below
-        ):
-            continue
-        if _atom_decided_for(placement.atom, aggregates, environment):
+        unseen = _unseen(
+            hosts[str(placement.atom)] - {FINAL_NODE_ID}, aggregates, scope
+        )
+        if not unseen or _atom_decided_for(placement.atom, unseen, environment):
             continue
         undecided = sorted(
             c.address
             for c in placement.atom.row_arguments
-            if not decided_at_output_grain(c.address, aggregates, environment)
+            if not decided_at_output_grain(c.address, unseen, environment)
         )
         raise UnresolvableQueryException(
             f"WHERE atom {placement.atom} reads {undecided} but could only "
-            f"be placed after the aggregates {[c.address for c in aggregates]} "
+            f"be placed after the aggregates {[c.address for c in unseen]} "
             f"({placement.reason.value}); they would never see it."
         )

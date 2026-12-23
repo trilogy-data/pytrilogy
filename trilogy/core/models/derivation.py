@@ -13,6 +13,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.conditions import Between, Comparison, Conditional
+from trilogy.core.models.author.expressions import inline_parts
 from trilogy.core.models.author.functions import (
     AggregateWrapper,
     FilterItem,
@@ -108,7 +109,7 @@ def lineage_has_inline_aggregate(node: Any) -> bool:
         if node.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
             return True
         return any(lineage_has_inline_aggregate(a) for a in node.arguments)
-    return False
+    return any(lineage_has_inline_aggregate(a) for a in inline_parts(node))
 
 
 def calculate_granularity(

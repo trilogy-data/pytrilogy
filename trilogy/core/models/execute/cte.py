@@ -249,7 +249,10 @@ class CTE(CTEGrouping):
             return False
         if parent.condition is not None or parent.limit is not None:
             return True
-        return parent.render_from_clause and parent.at_most_one_row
+        return parent.render_from_clause and (
+            parent.at_most_one_row
+            or any(isinstance(p, CTE) and p.condition for p in parent.parent_ctes)
+        )
 
     @property
     def at_most_one_row(self) -> bool:

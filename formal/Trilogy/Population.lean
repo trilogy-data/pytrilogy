@@ -48,8 +48,9 @@ column; the grain does.
   row. An empty population is no group, a NULL key is one
   (`grouped_tells_empty_from_null_group`).
 - Any columns (`completed`): keys, aggregates at the select's grain, totals,
-  and scalars of them. Beside a total a padded row stands where there is no
-  group, and its columns are evaluated like any row's, over NULL keys and
+  and scalars of them. One rule pads it and `padded` (`padded_is_completed`):
+  with no group, a padded row stands beside a total, or beside a scalar where
+  the WHERE kept a row, and its columns are evaluated like any row's, over NULL keys and
   empty groups (`padded_value_is_evaluated`, `padded_row_values`): beside
   `count(x) by *`, `coalesce(sum(x), 0)` is 0 and `x is null` is true. No
   field removes that row or changes a key (`completed_survives_beside_total`,
@@ -502,14 +503,19 @@ theorem padded_survives_beside_total {κ : Type} [DecidableEq κ] (key : Row C T
   | nil => simp [h, hne]
   | cons _ _ => simp
 
-/-- **Adding a field removes no row.** Beside a total, a select has a row
-whatever the WHERE keeps, so appending any item leaves one.
-`completed_survives_beside_total` says it of any column. A key added beside a
+/-- **Adding a field changes no row's key**, beside a total: no row goes and
+none comes. `completed_same_keys` says it of any column. A key added beside a
 bare aggregate is no such field: it changes what the aggregate groups by. -/
 theorem adding_a_field_keeps_rows {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
     (items more : List (Item C T)) (p : Pred C T) (rows : List (Row C T))
-    (h : items.any Item.isTotal) : padded key (items ++ more) p rows ≠ [] :=
-  padded_survives_beside_total key (items ++ more) p rows (by simp [List.any_append, h])
+    (h : items.any Item.isTotal) :
+    (padded key (items ++ more) p rows).map Prod.fst
+      = (padded key items p rows).map Prod.fst := by
+  have hne : items ≠ [] := by rintro rfl; simp at h
+  unfold padded
+  cases dedup ((kept p rows).filterMap key) with
+  | nil => simp [List.any_append, h, hne]
+  | cons _ _ => simp [List.map_map, Function.comp_def]
 
 /-- A padded row's key is NULL or a kept row's: padding invents no key. -/
 theorem padded_keys_are_kept {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
@@ -581,6 +587,13 @@ def Expr.hasTotal {κ : Type} : Expr C T κ → Bool
   | .app _ a b => a.hasTotal || b.hasTotal
   | _ => false
 
+omit [DecidableEq C] [DecidableEq T] in
+/-- The column reads a total or a scalar, which has a value with no group. -/
+def Expr.hasItem {κ : Type} : Expr C T κ → Bool
+  | .item _ => true
+  | .app _ a b => a.hasItem || b.hasItem
+  | _ => false
+
 /-- A column's value on the row of key `k`, whose group is `g`. -/
 def Expr.eval {κ : Type} (all k g : List (Row C T)) (at_ : Option κ) :
     Expr C T κ → Option Int
@@ -589,19 +602,32 @@ def Expr.eval {κ : Type} (all k g : List (Row C T)) (at_ : Option κ) :
   | .item i => i.value all k
   | .app f a b => f (a.eval all k g at_) (b.eval all k g at_)
 
-/-- A keyed select: a row per group, and beside a total one padded row where
-there is no group. -/
+/-- A keyed select: a row per group, and where there is none, one padded row
+beside a total, or beside a scalar whose row the WHERE kept. -/
 def completed {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
     (cols : List (Expr C T κ)) (p : Pred C T) (rows : List (Row C T)) :
     List (Option κ × List (Option Int)) :=
   match dedup ((kept p rows).filterMap key) with
   | [] =>
-    if cols.any Expr.hasTotal then
+    if cols.any Expr.hasTotal || (cols.any Expr.hasItem && !(kept p rows).isEmpty) then
       [(none, cols.map (·.eval rows (kept p rows) [] none))]
     else []
   | ks => ks.map fun g =>
       (some g, cols.map (·.eval rows (kept p rows)
         ((kept p rows).filter fun r => decide (key r = some g)) (some g)))
+
+/-- **One padding rule**: a select of items is the same select written as
+columns, its padded row included. -/
+theorem padded_is_completed {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
+    (items : List (Item C T)) (p : Pred C T) (rows : List (Row C T)) :
+    padded key items p rows = completed key (items.map .item) p rows := by
+  unfold padded completed
+  cases dedup ((kept p rows).filterMap key) with
+  | nil =>
+    cases items with
+    | nil => simp
+    | cons _ _ => simp [List.any_map, Function.comp_def, Expr.hasTotal, Expr.hasItem, Expr.eval]
+  | cons _ _ => simp [List.map_map, Function.comp_def, Expr.eval]
 
 /-- **The padded row is evaluated, not blanked**: a column over leaves is the
 expression of the leaves' padded values. -/
@@ -803,8 +829,13 @@ theorem padded_row_values :
       = [(none, [none, some 1, some (-1), some 0, some 1, none, some 0, none, some 0])] := by
   decide
 
-/-- With no total there is no padded row. -/
+/-- With neither a total nor a scalar there is no padded row; a scalar's
+stands where the WHERE kept a row: `select x, count(id), 1`. -/
 example : completed xKey [xCol, countId] (xGt 100) (src x12) = [] := by decide
+example : completed xKey [xCol, countId] yes (src noRecords) = [] := by decide
+example : completed xKey [xCol, countId, .item (lit 1)] yes (src noRecords)
+    = [(none, [none, some 0, some 1])] := by decide
+example : completed xKey [xCol, countId, .item (lit 1)] (xGt 100) (src x12) = [] := by decide
 
 /-! ## Two grains: cities `1, 2, 3` with `pop` 10, 1, 20; trees
 `(id, x, height, city)`, none in city 3 -/
