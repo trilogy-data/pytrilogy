@@ -162,9 +162,9 @@ def _parameter_scalar(datatype: Any, raw: Any) -> Any:
 
 
 def _parameter_items(raw: Any) -> list[Any]:
-    """A list parameter's elements: a sequence as given, or a JSON array as
-    `--param` and a job's parameters pass it."""
-    if isinstance(raw, (list, tuple)):
+    """A list parameter's elements: a sequence as given or written as its
+    default, or a JSON array as `--param` and a job's parameters pass it."""
+    if isinstance(raw, (list, tuple, ListWrapper)):
         return list(raw)
     if isinstance(raw, str):
         try:

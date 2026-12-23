@@ -1030,6 +1030,19 @@ def test_list_param_converts_its_elements():
     assert list(env.concepts["ns"].lineage.arguments[0]) == [1, 2]
 
 
+@mark.parametrize("parameters,expected", [({}, [(1,), (2,)]), ({"ns": "[3]"}, [(3,)])])
+def test_list_param_default_written_as_a_list(parameters: dict, expected: list):
+    env = Environment(parameters=parameters)
+    rows = Dialects.DUCK_DB.default_executor(environment=env).execute_text("""
+    param ns list<int> default [1, 2];
+    key id int;
+    datasource d (id) grain (id)
+    query '''select unnest([1, 2, 3]) as id''';
+    select id where id in ns order by id asc;
+    """)[-1]
+    assert [tuple(r) for r in rows.fetchall()] == expected
+
+
 def test_list_param_rejects_a_scalar():
     with raises(Exception, match="Expected a list"):
         parse_text("""

@@ -493,6 +493,7 @@ DATASOURCE = "key id int;\n\ndatasource t (\n    id,\n)\ngrain (id)\n"
         "parameter pq numeric(10,2) default -1.5;",
         "parameter pq date default '2024-01-01'; # the day",
         "parameter pq list<int>;",
+        "parameter pq list<int> default [1, 2];",
         "parameter pq string;\n" + DATASOURCE + "address f`{pq}.t`;",
         "parameter pq int;\n" + DATASOURCE + "address t\nwhere id = pq;",
         "parameter pq int;\n"
