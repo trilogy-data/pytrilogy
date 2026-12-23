@@ -388,6 +388,7 @@ FOUND_SEEDS = [
     1797,
     # beside an empty population (#1374)
     611,
+    1755,
     837,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):

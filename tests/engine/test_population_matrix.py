@@ -787,6 +787,16 @@ def test_a_value_of_a_shown_column_is_no_key(shown: str, value: object):
     _same(KEYED, query, [(None, value, None, 1, 0)])
 
 
+@pytest.mark.parametrize("having", ["", " having c < 10", " having c / (c - 1) < 10"])
+def test_a_value_over_a_count_beside_a_window_is_no_key(having: str):
+    query = (
+        "where x > 100 select x, z, rank x over z as r, count(id) + 1 as c, "
+        f"count(x) by * as t{having};"
+    )
+    expected = [] if "/" in having else [(None, None, None, 1, 0)]
+    _same(KEYED, query, expected)
+
+
 def test_sibling_totals_of_one_input_share_a_cte():
     query = (
         "with s as select z, count(id) as o; "

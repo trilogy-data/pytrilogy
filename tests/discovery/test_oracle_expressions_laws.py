@@ -294,7 +294,7 @@ FOUND_SEEDS_516 = [
 ]
 # #1366: a total padded beside rows a one-row gate keeps reads the rows it
 # keeps (an INNER-joined gate CTE, or a total grouped by the gate)
-FOUND_SEEDS_1366 = [712, 730, 826, 1193, 1262, 1644, 1100]
+FOUND_SEEDS_1366 = [712, 730, 826, 1193, 1262, 1644, 1100, 1722]
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {}

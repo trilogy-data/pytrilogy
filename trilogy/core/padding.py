@@ -629,6 +629,18 @@ def _padded_totals(cte: CTE) -> list[CTE]:
     ]
 
 
+def _padded_base(cte: CTE) -> list[CTE]:
+    """The total `cte` reads first, its rows joined to it on nothing."""
+    base = next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
+    if not isinstance(base, CTE) or not totals_by_all(base) or not cte.joins:
+        return []
+    first = cte.joins[0]
+    if not isinstance(first, Join) or first.pairs or first.concepts:
+        return []
+    keeps_base = first.join_type in (JoinType.FULL, JoinType.LEFT_OUTER)
+    return [base] if keeps_base else []
+
+
 def _aggregates_rows(cte: CTE) -> bool:
     return (
         not cte.group_concepts
@@ -1254,6 +1266,32 @@ def _read_below(cte: CTE) -> list[BuildConcept]:
     return out
 
 
+def _over_aggregate(concept: BuildConcept) -> bool:
+    if concept.derivation == Derivation.AGGREGATE:
+        return True
+    return (
+        concept.derivation == Derivation.BASIC
+        and concept.lineage is not None
+        and any(_over_aggregate(a) for a in concept.lineage.concept_arguments)
+    )
+
+
+def _mark_rows(side: CTE) -> None:
+    """Mark `side`'s rows, but not the one it pads beside a total itself: that
+    one takes the marks of the rows it reads."""
+    side.marks_rows = True
+    padded = _padded_totals(side) + _padded_base(side)
+    if side.row_marks or not padded or side.group_to_grain:
+        return
+    below = _row_sides(side, padded)
+    if not below or not all(isinstance(s, CTE) for s in below):
+        return
+    for s in below:
+        assert isinstance(s, CTE)
+        _mark_rows(s)
+    side.row_marks = sorted(s.name for s in below)
+
+
 def _of_shown(concept: BuildConcept, cte: CTE) -> bool:
     if concept.derivation != Derivation.BASIC or concept.lineage is None:
         return False
@@ -1268,13 +1306,13 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     if not sides or not all(isinstance(s, CTE) for s in sides) or cte.rollup_concepts:
         return
     names = {s.name for s in sides}
-    # a key of the select is NULL there; an aggregate, a value over the total,
-    # or one computed from other shown columns is no key
+    # a key of the select is NULL there; a value over an aggregate or the total,
+    # or one computed from other shown columns, is no key
     keys = {
         c.address
         for c in cte.output_columns
         if c.address in cte.grain.components
-        and c.derivation != Derivation.AGGREGATE
+        and not _over_aggregate(c)
         and not _total(c, set())
         and not _of_shown(c, cte)
     }
@@ -1297,7 +1335,7 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
         return
     for side in sides:
         assert isinstance(side, CTE)
-        side.marks_rows = True
+        _mark_rows(side)
     cte.row_marks = sorted(names)
     cte.padded_values = {**cte.padded_values, **values}
 
@@ -2058,7 +2096,7 @@ def mark_padding(
             _null_filtered_bodies(final)
         for cte in ctes:
             if isinstance(cte, CTE) and cte.grain.components:
-                _values_beside_total(cte, _padded_totals(cte))
+                _values_beside_total(cte, _padded_totals(cte) + _padded_base(cte))
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):
             continue

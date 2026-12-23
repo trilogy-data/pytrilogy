@@ -413,6 +413,12 @@ class CTERenderer(GroupByRenderer):
         )
         return columns
 
+    def _row_mark(self, cte: CTE) -> str:
+        mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
+        read = [f"{safe_quote(n, self.QUOTE_CHARACTER)}.{mark}" for n in cte.row_marks]
+        value = f"coalesce({', '.join(read)})" if len(read) > 1 else (read or ["1"])[0]
+        return f"{value} as {mark}"
+
     def _cte_render_columns(
         self, cte: CTE, select_columns: dict[str, str], auto_sort: bool
     ) -> list[str]:
@@ -421,7 +427,7 @@ class CTERenderer(GroupByRenderer):
         else:
             render_columns = list(select_columns.values())
         if cte.marks_rows:
-            render_columns.append(f"1 as {safe_quote(ROW_MARK, self.QUOTE_CHARACTER)}")
+            render_columns.append(self._row_mark(cte))
         # a sourceless constant grouping node (e.g. `count(1) by *`) has no
         # output columns; emit a placeholder so the CTE is valid SQL.
         return render_columns or ["1 as __constant"]
