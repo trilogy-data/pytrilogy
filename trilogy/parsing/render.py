@@ -2052,19 +2052,19 @@ class Renderer:
     def _(self, arg: "ImportStatement"):
         if arg.is_self:
             return f"self import as {arg.alias};"
-        path = self._render_import_path(arg.path, arg.alias)
-        prefix = "." * arg.leading_dots
-        if arg.alias == DEFAULT_NAMESPACE or not arg.alias:
-            return f"import {prefix}{path};"
-        return f"import {prefix}{path} as {arg.alias};"
+        return self._render_import(arg)
 
     @to_string.register
     def _(self, arg: "Import"):
-        path = self._render_import_path(arg.path, arg.alias)
-        prefix = "." * arg.leading_dots
-        if arg.alias == DEFAULT_NAMESPACE or not arg.alias:
-            return f"import {prefix}{path};"
-        return f"import {prefix}{path} as {arg.alias};"
+        return self._render_import(arg)
+
+    def _render_import(self, arg: "ImportStatement | Import") -> str:
+        source = "." * arg.leading_dots + self._render_import_path(arg.path, arg.alias)
+        if arg.alias and arg.alias != DEFAULT_NAMESPACE:
+            source += f" as {arg.alias}"
+        if arg.concepts:
+            return f"from {source} import {', '.join(arg.concepts)};"
+        return f"import {source};"
 
     def _render_import_path(self, raw_path: Any, alias: str) -> str:
         # ``add_import`` records the alias as a Python-assembled import's path,
