@@ -96,6 +96,7 @@ FOUND_SEEDS: list[int] = [
     1100,
     1581,
     1604,
+    1797,
     1976,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}

@@ -229,9 +229,11 @@ def statement_pads(statement: BuildSelectLineage | BuildMultiSelectLineage) -> b
     if statement.where_clause is None:
         return True
     # a stored scalar's condition left in the WHERE (a rowset body, a `then
-    # where` stage) filters the scan its shown value reads: nothing to pad
+    # where` stage) filters the scan its shown value reads: nothing to pad,
+    # unless a `row_gate` holds the scalar's row
     return any(_total(c, set()) for c in values) and not (
-        any(
+        statement.row_gate is None
+        and any(
             _reads_stored_scalar(c, set())
             for c in statement.where_clause.conditional.row_arguments
         )
@@ -1642,6 +1644,17 @@ def _gate_beside_total(final: CTE, total: CTE) -> None:
         ]
 
 
+def _computes_total(cte: CTE) -> bool:
+    """A total `cte` aggregates itself: its WHERE filters what the total reads."""
+    read = {c.address for p in cte.parent_ctes for c in p.output_columns}
+    return any(
+        isinstance(c.lineage, BuildAggregateWrapper)
+        and _own_total(c)
+        and c.address not in read
+        for c in _visible(cte)
+    )
+
+
 def _own_total(concept: BuildConcept) -> bool:
     return concept.granularity == Granularity.SINGLE_ROW and _total(concept, set())
 
@@ -1697,16 +1710,138 @@ def _hold_reader_filter(cte: CTE) -> None:
         cte.condition = combine_condition_atoms([a for a in atoms if a not in read])
 
 
+def _gates_on(reader: CTE, total: CTE) -> tuple[set[str], set[str]]:
+    """What keeps all of `reader`'s rows beside `total` or none."""
+    atoms = decompose_condition(reader.condition) if reader.condition else []
+    sides = [_one_row_side(j) for j in reader.joins]
+    return {str(a) for a in atoms if _one_row(a)}, {
+        s.name for s in sides if s is not None and s is not total
+    }
+
+
+def _own_copy(total: CTE, readers: list[CTE]) -> CTE:
+    """`total` for `readers` alone."""
+    copy = replace(
+        total,
+        name=f"{total.name}_{readers[0].name}",
+        source_map=dict(total.source_map),
+        parent_ctes=assume_unique(list(total.parent_ctes)),
+        joins=list(total.joins),
+        hidden_concepts=set(total.hidden_concepts),
+    )
+    for reader in readers:
+        reader.parent_ctes = assume_unique(
+            [copy if p is total else p for p in reader.parent_ctes]
+        )
+        reader.joins = [
+            replace(j, right=copy) if isinstance(j, Join) and j.right is total else j
+            for j in reader.joins
+        ]
+        reader.source_map = {
+            a: [copy.name if n == total.name else n for n in names]
+            for a, names in reader.source_map.items()
+        }
+    return copy
+
+
+def _by_body(readers: list[CTE]) -> list[list[CTE]]:
+    """CTEs grouped with those they read: one body's, or a body and its
+    reader's."""
+    groups: list[list[CTE]] = []
+    for reader in readers:
+        related = [
+            g
+            for g in groups
+            if any(
+                _reads_cte(reader, c.name, set()) or _reads_cte(c, reader.name, set())
+                for c in g
+            )
+        ]
+        groups = [g for g in groups if all(g is not r for r in related)]
+        groups.append([*(c for g in related for c in g), reader])
+    return groups
+
+
+def _keep_read(total: CTE, readers: list[CTE]) -> None:
+    total.output_columns = assume_unique(
+        [
+            c
+            for c in total.output_columns
+            if any(total.name in r.source_map.get(c.address, []) for r in readers)
+        ]
+    )
+
+
+def _split_shared_totals(ctes: list[CTE | UnionCTE], columns: set[str]) -> None:
+    """One CTE computing the totals of two bodies cannot be filtered by the
+    WHERE of each: bodies gated differently read their own. One no body
+    shows (`columns`) is only a gate, filtered by none."""
+    for total in list(ctes):
+        if not isinstance(total, CTE) or not _computes_total(total):
+            continue
+        readers = [
+            c
+            for c in ctes
+            if isinstance(c, CTE)
+            and any(isinstance(j, Join) and j.right is total for j in c.joins)
+        ]
+        if len(readers) != sum(total in c.parent_ctes for c in ctes) or not (
+            columns & {c.address for c in _visible(total)}
+        ):
+            continue
+        groups: list[tuple[list[tuple[set[str], set[str]]], list[CTE]]] = []
+        for body in _by_body(readers):
+            gates = [_gates_on(r, total) for r in body]
+            same = next((g for held, g in groups if held == gates), None)
+            if same is None:
+                groups.append((gates, list(body)))
+            else:
+                same += body
+        if len(groups) < 2:
+            continue
+        for _, body in groups[1:]:
+            copy = _own_copy(total, body)
+            _keep_read(copy, body)
+            ctes.insert(ctes.index(total) + 1, copy)
+        _keep_read(total, groups[0][1])
+
+
+def _body_columns(statement: BuildSelectLineage) -> set[str]:
+    """The columns of the rowset bodies the statement reads, and what they are
+    computed from."""
+    columns: set[str] = set()
+    seen: set[tuple[str, bool]] = set()
+    where = statement.where_clause
+    reads = [*statement.output_components, *(where.concept_arguments if where else [])]
+    stack = [(c, False) for c in reads]
+    while stack:
+        concept, in_body = stack.pop()
+        if (concept.address, in_body) in seen:
+            continue
+        seen.add((concept.address, in_body))
+        if in_body:
+            columns.add(concept.address)
+        if isinstance(concept.lineage, BuildRowsetItem):
+            stack.append((concept.lineage.content, True))
+        elif concept.lineage is not None:
+            stack += [(c, in_body) for c in concept.lineage.concept_arguments]
+    return columns
+
+
 def _gate_bodies(
-    ctes: list[CTE | UnionCTE], final: CTE, statement: BuildSelectLineage
+    ctes: list[CTE | UnionCTE], final: CTE, statement: BuildSelectLineage, pads: bool
 ) -> None:
     """A rowset body's one-row WHERE gates its padded total as a select's
     does. One the reader wrote on a body folded into the final is a filter of
     the body's rows, the total's among them."""
+    columns = _body_columns(statement)
     for cte in list(ctes):
         if not isinstance(cte, CTE) or not _padded_totals(cte):
             continue
-        if cte is not final or statement.where_clause is None:
+        totals = {c.address for t in _padded_totals(cte) for c in _visible(t)}
+        if pads and not columns & totals:
+            continue
+        if cte is not final or not (pads or statement.where_clause):
             _hold_reader_filter(cte)
             gate_beside_total(cte, ctes, {c.address for c in _visible(cte)})
             _restore_having(cte)
@@ -1944,6 +2079,78 @@ def _scalars_last(final: CTE) -> None:
     ]
 
 
+def _total_read(cte: CTE, address: str) -> CTE | None:
+    """The CTE computing the total a column of `cte` is read off."""
+    found: CTE | None = None
+    reader = cte
+    while True:
+        sources = reader.source_map.get(address, [])
+        parent = next((p for p in reader.parent_ctes if p.name in sources), None)
+        if not isinstance(parent, CTE):
+            return found
+        reader = parent
+        found = parent if totals_by_all(parent) else found
+
+
+def _scalar_beside(cte: CTE, scalars: list[BuildConcept]) -> CTE | None:
+    """The stored scalars' CTE `cte` joins or reads first, holding `scalars`."""
+    reads = {c.address for c in scalars}
+    return next(
+        (
+            p
+            for p in cte.parent_ctes
+            if isinstance(p, CTE)
+            and scalar_side(Join(right=p, join_type=JoinType.INNER))
+            and reads <= {c.address for c in p.output_columns}
+        ),
+        None,
+    )
+
+
+def _lift_total_gate(
+    final: CTE, side: CTE, gate: list[BoolExpr]
+) -> tuple[list[BoolExpr], list[Join]]:
+    """A condition on a total keeps every row of the select or none, never the
+    stored scalar's row `side` holds: it filters what the side's total reads,
+    and joins the gate on the select's rows. Returns the conditions taken off
+    `side`, and the joins of the totals the gate reads."""
+    held = decompose_condition(side.condition) if side.condition is not None else []
+    lifted: list[BoolExpr] = []
+    joins: dict[str, Join] = {}
+    for atom in [*held, *gate]:
+        reads = [c for c in atom.row_arguments if _total(c, set())]
+        scalars = [c for c in atom.row_arguments if c not in reads]
+        beside = _scalar_beside(side, scalars) if scalars else None
+        if not _one_row(atom) or not reads or (scalars and beside is None):
+            continue
+        totals = [t for c in reads if (t := _total_read(side, c.address)) is not None]
+        names = {t.name for t in totals}
+        host = _gate_host(side, totals[0].name, set()) if len(names) == 1 else None
+        if host is None or host is side or len(totals) != len(reads):
+            continue
+        parent = totals[0]
+        if atom in held:
+            lifted.append(atom)
+        if beside is not None:
+            _read_scalar(host, beside)
+            _add_atoms(host, beside, [atom])
+            for c in scalars:
+                final.source_map[c.address] = [side.name]
+            side.hidden_concepts -= {c.address for c in scalars}
+        under = decompose_condition(host.condition) if host.condition else []
+        if atom not in under:
+            host.condition = combine_condition_atoms([*under, atom])
+        for c in reads:
+            host.source_map[c.address] = [parent.name]
+            final.source_map[c.address] = [parent.name]
+        joins[parent.name] = Join(right=parent, join_type=JoinType.LEFT_OUTER)
+        final.parent_ctes = assume_unique(
+            [*(p for p in final.parent_ctes if p is not parent), parent]
+        )
+    side.condition = combine_condition_atoms([a for a in held if a not in lifted])
+    return lifted, list(joins.values())
+
+
 def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
     """The rows join the stored scalar's one row on the condition that keeps
     all of them or none, and the totals join after: `A RIGHT JOIN s ON w
@@ -1962,14 +2169,13 @@ def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
     # a value only the gate reads was selected to reach here, never shown
     final.hidden_concepts = final.hidden_concepts | (reads - authored)
     singles = [j for j, _ in sides]
-    condition: BoolExpr | None = gate
-    if final.condition is not None:
-        condition = combine_condition_atoms(
-            [*decompose_condition(final.condition), gate]
-        )
-        final.condition = None
+    own = decompose_condition(final.condition) if final.condition is not None else []
+    lifted, gates = _lift_total_gate(final, side, own)
+    condition = combine_condition_atoms([*own, gate, *lifted])
+    final.condition = None
     final.joins = [
         *(j for j in final.joins if not any(j is s for s in singles)),
+        *gates,
         replace(host, join_type=JoinType.RIGHT_OUTER, condition=condition),
         *(
             replace(s, join_type=JoinType.INNER)
@@ -1977,6 +2183,389 @@ def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
             if s is not host and isinstance(s, Join)
         ),
     ]
+
+
+def _filter_by_scalar(total: CTE, side: CTE, atoms: list[BoolExpr]) -> None:
+    """`atoms`, over `side`'s scalar and a total, filter what `total` reads."""
+    for atom in atoms:
+        reads = [c for c in atom.row_arguments if _total(c, set())]
+        parents = [_total_read(total, c.address) for c in reads]
+        hosts = [
+            _gate_host(total, p.name, set()) for p in parents if p is not None
+        ] or [None]
+        host = hosts[0]
+        if host is None:
+            continue
+        if all(p is not side for p in host.parent_ctes):
+            host.parent_ctes = assume_unique([*host.parent_ctes, side])
+            host.joins = [*host.joins, Join(right=side, join_type=JoinType.INNER)]
+        for c in atom.row_arguments:
+            if c not in reads:
+                host.source_map[c.address] = [side.name]
+        held = decompose_condition(host.condition) if host.condition else []
+        if atom not in held:
+            host.condition = combine_condition_atoms([*held, atom])
+
+
+def _compares_scalar(atom: BoolExpr, cte: CTE, side: CTE) -> bool:
+    """`atom` compares a scalar `cte` reads off `side` with a total: no
+    reader's filter of a body's column."""
+    reads = atom.row_arguments
+    scalars = [c for c in reads if side.name in cte.source_map.get(c.address, [])]
+    totals = [c for c in reads if _total(c, set())]
+    return bool(scalars and totals) and all(
+        c.derivation != Derivation.ROWSET and (c in scalars or c in totals)
+        for c in reads
+    )
+
+
+def _total_gate(cte: CTE) -> tuple[Join, list[BoolExpr]] | None:
+    """The join of a padded total, and the WHERE that decides which rows it
+    joins, still on `cte` for one the render moves there."""
+    for join in cte.joins:
+        if not isinstance(join, Join) or not any(
+            join.right is t for t in _padded_totals(cte)
+        ):
+            continue
+        condition = join.condition or cte.condition
+        if condition is not None:
+            return join, decompose_condition(condition)
+    return None
+
+
+def _gate_on_scalar(cte: CTE) -> None:
+    """A stored scalar compared with a total is read before the select's own
+    total, and its row kept whatever the condition says: `A RIGHT JOIN s ON w
+    INNER JOIN t`, t reading the rows w keeps."""
+    if totals_by_all(cte) or (gate := _total_gate(cte)) is None:
+        return
+    host, atoms = gate
+    for join in cte.joins:
+        if not isinstance(join, Join) or join is host or not scalar_side(join):
+            continue
+        side = join.right
+        if not isinstance(side, CTE):
+            continue
+        read = [a for a in atoms if _compares_scalar(a, cte, side)]
+        if not read or not isinstance(host.right, CTE):
+            continue
+        _filter_by_scalar(host.right, side, read)
+        filters = [] if host.condition or not cte.where_filters_total else atoms
+        kept = [a for a in filters if a not in read]
+        if host.condition is None:
+            cte.condition = combine_condition_atoms(kept)
+        cte.joins = [
+            *(j for j in cte.joins if j is not host and j is not join),
+            replace(
+                join,
+                join_type=JoinType.RIGHT_OUTER,
+                condition=combine_condition_atoms([a for a in atoms if a not in kept]),
+            ),
+            replace(host, join_type=JoinType.INNER, condition=None),
+        ]
+        return
+
+
+def _where_reads(statement: BuildSelectLineage) -> set[str]:
+    where = statement.where_clause
+    return {c.address for c in where.concept_arguments} if where is not None else set()
+
+
+def _scalar_sources(side: CTE) -> list[CTE]:
+    """`side` and the CTEs it only passes stored scalars on from, or combines
+    them off."""
+    sources = [side]
+    for cte in sources:
+        parents = [p for p in cte.parent_ctes if isinstance(p, CTE)]
+        if all(scalar_side(Join(right=p, join_type=JoinType.INNER)) for p in parents):
+            sources += [p for p in parents if all(p is not s for s in sources)]
+    return sources
+
+
+def _drops_with(cte: CTE, side: CTE) -> bool:
+    """`cte` holds no row where `side` holds none: no outer join between them
+    keeps a row beside it."""
+    outer = (JoinType.FULL, JoinType.RIGHT_OUTER)
+    if any(isinstance(j, Join) and j.join_type in outer for j in cte.joins):
+        return False
+    return any(
+        p is side or (isinstance(p, CTE) and _drops_with(p, side))
+        for p in cte.parent_ctes
+    )
+
+
+def _read_scalar(total: CTE, side: CTE) -> None:
+    """`total` reads its rows beside the one row of `side`, or none."""
+    if any(p is side for p in total.parent_ctes) or _drops_with(total, side):
+        return
+    total.parent_ctes = assume_unique([*total.parent_ctes, side])
+    total.joins = [*total.joins, Join(right=side, join_type=JoinType.INNER)]
+
+
+def _add_atoms(cte: CTE, side: CTE, atoms: list[BoolExpr]) -> None:
+    """`atoms` over `side`'s scalar, tested by `cte`."""
+    held = decompose_condition(cte.condition) if cte.condition is not None else []
+    new = [a for a in atoms if a not in held]
+    cte.condition = combine_condition_atoms([*held, *new])
+    for c in (c for a in new for c in a.row_arguments):
+        cte.source_map[c.address] = [side.name]
+
+
+def _take_scalar_atoms(cte: CTE, side: CTE) -> list[BoolExpr]:
+    """The conditions over `side`'s scalar alone that `cte` tests, taken off
+    it."""
+    held = decompose_condition(cte.condition) if cte.condition is not None else []
+    taken = [
+        a
+        for a in held
+        if a.row_arguments
+        and all(
+            cte.source_map.get(c.address) == [side.name]
+            and c.derivation != Derivation.ROWSET
+            for c in a.row_arguments
+        )
+    ]
+    cte.condition = combine_condition_atoms([a for a in held if a not in taken])
+    return taken
+
+
+def _source_filters(side: CTE) -> list[BoolExpr]:
+    return [
+        a
+        for c in _scalar_sources(side)
+        if c.condition is not None
+        for a in decompose_condition(c.condition)
+    ]
+
+
+def _takes_filter(reader: CTE, source: CTE) -> bool:
+    """`source`'s filter reads the same on `reader`'s INNER join to it, or as
+    the WHERE of a CTE reading nothing else."""
+    joins = [j for j in reader.joins if isinstance(j, Join) and j.right is source]
+    reads = {c.address for a in _source_filters(source) for c in a.row_arguments}
+    return reads <= {c.address for c in source.output_columns} and (
+        not reader.joins or [j.join_type for j in joins] == [JoinType.INNER]
+    )
+
+
+def _filter_read(reader: CTE, source: CTE, atoms: list[BoolExpr]) -> None:
+    """`reader` tests `source`'s filter itself, and so does a total it shows."""
+    for total in _padded_totals(reader):
+        if all(p is not source for p in total.parent_ctes) and not _drops_with(
+            total, source
+        ):
+            _read_scalar(total, source)
+            _add_atoms(total, source, atoms)
+    if not reader.joins:
+        _add_atoms(reader, source, atoms)
+        return
+    reader.joins = [
+        (
+            replace(j, condition=combine_condition_atoms([*_join_atoms(j), *atoms]))
+            if isinstance(j, Join) and j.right is source
+            else j
+        )
+        for j in reader.joins
+    ]
+    for c in (c for a in atoms for c in a.row_arguments):
+        reader.source_map[c.address] = [source.name]
+
+
+def _join_atoms(join: Join) -> list[BoolExpr]:
+    return decompose_condition(join.condition) if join.condition is not None else []
+
+
+def _source_atoms(side: CTE, cte: CTE, ctes: list[CTE | UnionCTE]) -> list[BoolExpr]:
+    """The filter of the scalar's sources, moved to every other CTE reading
+    one: the scalar's own row outlives it. Nothing, where one cannot take it."""
+    sources = _scalar_sources(side)
+    atoms = _source_filters(side)
+    readers = [
+        (c, p)
+        for c in ctes
+        if c is not cte and all(c is not s for s in sources)
+        for p in c.parent_ctes
+        if any(p is s for s in sources)
+    ]
+    moved: list[tuple[CTE, CTE, list[BoolExpr]]] = []
+    for reader, source in readers:
+        if (
+            not isinstance(reader, CTE)
+            or not isinstance(source, CTE)
+            or not _takes_filter(reader, source)
+        ):
+            return []
+        moved.append((reader, source, _source_filters(source)))
+    for c in sources:
+        c.condition = None
+    for reader, source, held in moved:
+        source.hidden_concepts = source.hidden_concepts - {
+            c.address for a in held for c in a.row_arguments
+        }
+        _filter_read(reader, source, held)
+    return atoms
+
+
+def _shows(cte: CTE, side: CTE | UnionCTE) -> bool:
+    """A visible column of `cte` is computed from one of `side`'s."""
+    held = {c.address for c in side.output_columns}
+    seen: set[str] = set()
+    stack = list(_visible(cte))
+    while stack:
+        concept = stack.pop()
+        if concept.address in held:
+            return True
+        if concept.address not in seen and concept.lineage is not None:
+            seen.add(concept.address)
+            stack += concept.lineage.concept_arguments
+    return False
+
+
+def _take_body_atoms(cte: CTE, select: bool) -> list[BoolExpr]:
+    """The body's conditions `cte` still tests, taken off it; a reader's
+    filter of the completed rows stays."""
+    if cte.condition is None or cte.where_filters_total:
+        return []
+    held = decompose_condition(cte.condition)
+    taken = [
+        a
+        for a in held
+        if select or all(c.derivation != Derivation.ROWSET for c in a.row_arguments)
+    ]
+    cte.condition = combine_condition_atoms([a for a in held if a not in taken])
+    return taken
+
+
+def _reads_total(select: SelectLineage | MultiSelectLineage) -> bool:
+    where = select.where_clause
+    return where is not None and any(
+        c.address == ALL_ROWS_ADDRESS for c in where.concept_arguments
+    )
+
+
+def _own_body_gate(cte: CTE, ctes: list[CTE | UnionCTE], final_gated: bool) -> bool:
+    """A total `cte`'s rows are gated on is its one body's: no reader's WHERE
+    reads one."""
+    selects = {
+        c.lineage.rowset.name: c.lineage.rowset.select
+        for held in ctes
+        for c in held.output_columns
+        if isinstance(c.lineage, BuildRowsetItem)
+    }
+    gated = {name for name, select in selects.items() if _reads_total(select)}
+    names = {
+        c.lineage.rowset.name
+        for c in _visible(cte)
+        if isinstance(c.lineage, BuildRowsetItem)
+    }
+    return not final_gated and len(names) == 1 and gated == names
+
+
+def _lower_body_gate(
+    cte: CTE, ctes: list[CTE | UnionCTE], statement: BuildSelectLineage
+) -> None:
+    """A body's gate joined above the CTE holding its padded total drops that
+    total's row: it joins the body's rows, and what the total reads, there."""
+    if len(cte.joins) != 1 or not isinstance(join := cte.joins[0], Join):
+        return
+    gate = join.right
+    bases = [p for p in cte.parent_ctes if p is not gate]
+    if (
+        join.join_type != JoinType.INNER
+        or not _on_nothing(join)
+        or not isinstance(gate, CTE)
+        or gate.condition is None
+        or not totals_by_all(gate)
+        or len(bases) != 1
+        or not isinstance(body := bases[0], CTE)
+        or sum(body in c.parent_ctes for c in ctes) != 1
+        or any(gate.name in cte.source_map.get(c.address, []) for c in _visible(cte))
+    ):
+        return
+    totals = _padded_totals(body)
+    where = statement.where_clause
+    final_gated = where is not None and any(
+        _total(c, set()) for c in where.conditional.row_arguments
+    )
+    if (
+        not totals
+        or not all(_computes_total(t) for t in totals)
+        or not _own_body_gate(cte, ctes, final_gated)
+    ):
+        return
+    for total in totals:
+        _read_scalar(total, gate)
+    body.joins = [join, *body.joins]
+    body.parent_ctes = assume_unique([*body.parent_ctes, gate])
+    cte.joins = []
+    cte.parent_ctes = assume_unique([body])
+
+
+def _gate_body(
+    cte: CTE, own: set[str], ctes: list[CTE | UnionCTE], select: bool = False
+) -> None:
+    """A body's condition on a stored scalar drops the body's rows, never its
+    total's: the scalar joins before the total, which reads the rows it keeps.
+    One the body shows keeps its row too: `A RIGHT JOIN s ON w INNER JOIN t`.
+    `own` is what the reader's WHERE reads. A `select` beside its own total
+    does as a body, and every condition of its WHERE is its own."""
+    if _computes_total(cte):
+        return
+    totals = [
+        j
+        for j in cte.joins
+        if isinstance(j, Join)
+        and isinstance(j.right, CTE)
+        and _on_nothing(j)
+        and totals_by_all(j.right)
+        and not j.right.grain.components
+        and _shows(cte, j.right)
+    ]
+    for join in list(cte.joins):
+        side = _one_row_side(join)
+        if side is None or not isinstance(join, Join) or not scalar_side(join):
+            continue
+        if not totals or own & {c.address for c in side.output_columns}:
+            continue
+        rest = [j for j in cte.joins if j is not join]
+        atoms = [*_take_scalar_atoms(cte, side), *_join_atoms(join)]
+        filtered = bool(_source_filters(side))
+        tested = [c for c in (cte.condition, *(t.condition for t in totals)) if c]
+        compared = [
+            a
+            for c in tested
+            for a in decompose_condition(c)
+            if _compares_scalar(a, cte, side)
+        ]
+        if not atoms and not filtered and not compared:
+            continue
+        for total in totals:
+            assert isinstance(total.right, CTE)
+            _filter_by_scalar(total.right, side, compared)
+            _read_scalar(total.right, side)
+            _add_atoms(total.right, side, atoms)
+        if not atoms and not compared and not _shows(cte, side):
+            cte.joins = [replace(join, join_type=JoinType.INNER), *rest]
+            continue
+        atoms = atoms + _source_atoms(side, cte, ctes)
+        gated = {c.address for a in atoms for c in a.row_arguments}
+        side.hidden_concepts = side.hidden_concepts - gated
+        for address in gated:
+            cte.source_map[address] = [side.name]
+        moved = _take_body_atoms(cte, select) + [
+            a for t in totals if t.condition for a in decompose_condition(t.condition)
+        ]
+        cte.joins = [
+            *(j for j in rest if all(j is not t for t in totals)),
+            replace(
+                join,
+                join_type=JoinType.RIGHT_OUTER,
+                condition=combine_condition_atoms([*atoms, *moved]),
+            ),
+            *(replace(t, join_type=JoinType.INNER, condition=None) for t in totals),
+        ]
+        return
+    _scalars_last(cte)
 
 
 def _same_rows(a: CTE, b: CTE) -> bool:
@@ -2044,6 +2633,11 @@ def mark_padding(
     final.pad_rows = pads_constants(final, statement)
     final.pad_total = pads_total(statement)
     pads = statement_pads(statement)
+    bodied = any(
+        isinstance(c.lineage, RowsetItem) for c in environment.concepts.values()
+    )
+    if bodied:
+        _split_shared_totals(ctes, _body_columns(statement))
     if pads:
         _gate_beside_rows(final, ctes)
     for cte in list(ctes):
@@ -2055,15 +2649,10 @@ def mark_padding(
     if statement.where_clause is not None:
         where = {c.address for c in statement.where_clause.concept_arguments}
         gate_keyless(final, ctes, shown, where)
-    if not pads and any(
-        isinstance(c.lineage, RowsetItem) for c in environment.concepts.values()
-    ):
-        _gate_bodies(ctes, final, statement)
-        _pad_bodies(
-            ctes,
-            final,
-            statement.where_clause is not None or statement.having_clause is not None,
-        )
+    if bodied:
+        _gate_bodies(ctes, final, statement, pads)
+        if not pads:
+            _pad_bodies(ctes, final, _filtered(statement))
     if pads and statement.row_gate is None and _loses_total(final, statement):
         _pad_over_total(ctes, final, statement, _values_over_total(statement), shown)
     elif pads:
@@ -2081,6 +2670,17 @@ def mark_padding(
     else:
         _pad_over_total(ctes, final, statement, _values_over_total(statement), shown)
         final.where_filters_total = statement.where_clause is not None
+    for cte in ctes:
+        if isinstance(cte, CTE):
+            _lower_body_gate(cte, ctes, statement)
+            if cte is not final:
+                _gate_body(cte, set(), ctes)
+            elif not pads:
+                _gate_body(cte, _where_reads(statement), ctes)
+            elif bodied and statement.row_gate is None:
+                _gate_body(cte, set(), ctes, select=True)
+            _gate_on_scalar(cte)
+    _in_dependency_order(ctes)
     _merge_sibling_totals(final, ctes)
     if havings := _body_havings(environment):
         _complete_bodies(ctes, havings)
