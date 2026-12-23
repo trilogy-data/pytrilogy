@@ -509,7 +509,9 @@ def _check_final_atoms_precede_aggregates(
     no later pass can repair. An aggregate over literals alone reads no rows,
     so the FINAL gate is all a WHERE can do to it; nor does one over grain-()
     roots, which read the same single row inside any WHERE. Nor does a host under
-    one aggregate filter another beside it (`_unseen`)."""
+    one aggregate filter another beside it (`_unseen`). An atom over grain-()
+    roots alone keeps every row or none, so the rows it leaves were all
+    aggregated."""
     environment = scope.environment
     aggregates = [
         c
@@ -523,6 +525,9 @@ def _check_final_atoms_precede_aggregates(
     for p in placements:
         hosts.setdefault(str(p.atom), set()).update(p.group_ids)
     for placement in placements:
+        args = placement.atom.row_arguments
+        if args and all(_scalar_rooted(c) for c in args):
+            continue
         unseen = _unseen(
             hosts[str(placement.atom)] - {FINAL_NODE_ID}, aggregates, scope
         )

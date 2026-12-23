@@ -417,6 +417,8 @@ class CTERenderer(GroupByRenderer):
         mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
         read = [f"{safe_quote(n, self.QUOTE_CHARACTER)}.{mark}" for n in cte.row_marks]
         value = f"coalesce({', '.join(read)})" if len(read) > 1 else (read or ["1"])[0]
+        if read and cte.group_to_grain:
+            value = f"max({value})"
         return f"{value} as {mark}"
 
     def _cte_render_columns(

@@ -1628,7 +1628,10 @@ def _compute_beside_total(
         )
     ):
         return False
-    totals = {c.address for c in _visible(total)}
+    # what the total holds for the rows, its gate's value passed on too
+    totals = {c.address for c in _visible(total)} | {
+        a for a in side.hidden_concepts if side.source_map.get(a) == [total.name]
+    }
     tested = side.condition.concept_arguments if side.condition is not None else []
     held = {c.address for c in tested}
     over = []
@@ -1791,6 +1794,19 @@ def _own_total(concept: BuildConcept) -> bool:
     return concept.granularity == Granularity.SINGLE_ROW and concept.grain.total
 
 
+def _crosses_total(side: CTE) -> bool:
+    """Rows cross-joined with a total, for a value over both: none where the
+    WHERE keeps no row."""
+    return bool(side.grain.components) and any(
+        isinstance(j, Join)
+        and j.join_type == JoinType.INNER
+        and _on_nothing(j)
+        and isinstance(j.right, CTE)
+        and _gated_total(j.right)
+        for j in side.joins
+    )
+
+
 def _loses_total(final: CTE, statement: BuildSelectLineage) -> bool:
     """A total the select shows is joined as a lookup, or below a join or a
     WHERE the final tests, either of which drops its row."""
@@ -1813,9 +1829,14 @@ def _loses_total(final: CTE, statement: BuildSelectLineage) -> bool:
         and totals_by_all(j.right)
     ]
     below = any(
-        isinstance(s, CTE) and _padded_totals(s) for s in _row_sources(final)
+        _padded_totals(s) or _crosses_total(s) for s in _row_sources(final)
     ) and any(
-        isinstance(j, Join) and j.join_type == JoinType.INNER for j in final.joins
+        isinstance(j, Join)
+        and (
+            j.join_type == JoinType.INNER
+            or (j.join_type == JoinType.LEFT_OUTER and not _on_nothing(j))
+        )
+        for j in final.joins
     )
     return bool(lookups) or below
 
@@ -1852,6 +1873,21 @@ def _gates_on(reader: CTE, total: CTE) -> tuple[set[str], set[str]]:
     }
 
 
+def _read_from(reader: CTE, old: CTE, new: CTE) -> None:
+    """`reader` reads `new` in place of `old`."""
+    reader.parent_ctes = assume_unique(
+        [new if p is old else p for p in reader.parent_ctes]
+    )
+    reader.joins = [
+        replace(j, right=new) if isinstance(j, Join) and j.right is old else j
+        for j in reader.joins
+    ]
+    reader.source_map = {
+        a: list(dict.fromkeys(new.name if n == old.name else n for n in names))
+        for a, names in reader.source_map.items()
+    }
+
+
 def _own_copy(total: CTE, readers: list[CTE]) -> CTE:
     """`total` for `readers` alone."""
     copy = replace(
@@ -1863,17 +1899,7 @@ def _own_copy(total: CTE, readers: list[CTE]) -> CTE:
         hidden_concepts=set(total.hidden_concepts),
     )
     for reader in readers:
-        reader.parent_ctes = assume_unique(
-            [copy if p is total else p for p in reader.parent_ctes]
-        )
-        reader.joins = [
-            replace(j, right=copy) if isinstance(j, Join) and j.right is total else j
-            for j in reader.joins
-        ]
-        reader.source_map = {
-            a: [copy.name if n == total.name else n for n in names]
-            for a, names in reader.source_map.items()
-        }
+        _read_from(reader, total, copy)
     return copy
 
 
@@ -2806,6 +2832,74 @@ def _pad_onto_kept_row(cte: CTE) -> None:
     _values_beside_total(cte, [held.right])
 
 
+def _joins_right(reader: CTE | UnionCTE, side: CTE) -> bool:
+    return isinstance(reader, CTE) and any(
+        isinstance(j, Join) and j.right is side for j in reader.joins
+    )
+
+
+def _gated_total(cte: CTE) -> bool:
+    """A total its WHERE's one-row test keeps or empties."""
+    return totals_by_all(cte) and (
+        _grouped_by_gate(cte) or (cte.condition is not None and _one_row(cte.condition))
+    )
+
+
+def _foldable(cte: CTE, total: CTE, ctes: list[CTE | UnionCTE]) -> bool:
+    """`cte` only computes over `total`, and whatever else reads `total` joins
+    both on nothing."""
+    readers = [c for c in ctes if cte in c.parent_ctes]
+    others = [c for c in ctes if total in c.parent_ctes and c is not cte]
+    return (
+        not (cte.joins or cte.group_to_grain or cte.condition or cte.limit)
+        and totals_by_all(cte)
+        and totals_by_all(total)
+        and all(_joins_right(c, cte) for c in readers)
+        and all(any(c is r for r in readers) for c in others)
+        and all(_joins_right(c, total) for c in others)
+        and (
+            _gated_total(total)
+            or any(
+                isinstance(c, CTE) and c.condition is not None and _one_row(c.condition)
+                for c in readers
+            )
+        )
+    )
+
+
+def _fold_values_over_totals(ctes: list[CTE | UnionCTE]) -> None:
+    """A CTE that only computes a value over a gated total (`(count(x) by *) +
+    1`) is that total's: the total computes it, and pads as any other does."""
+    for cte in ctes[:-1]:
+        total = cte.parent_ctes[0] if len(cte.parent_ctes) == 1 else None
+        if (
+            not isinstance(cte, CTE)
+            or not isinstance(total, CTE)
+            or not _foldable(cte, total, ctes)
+        ):
+            continue
+        over = [c for c in cte.output_columns if not cte.source_map.get(c.address)]
+        read = {c.address for c in _visible(cte)}
+        for reader in ctes:
+            if isinstance(reader, CTE) and cte in reader.parent_ctes:
+                read |= {a for a, n in reader.source_map.items() if total.name in n}
+                # one join to the total, the one that pads
+                reader.joins = [
+                    j
+                    for j in reader.joins
+                    if not (isinstance(j, Join) and j.right is total)
+                ]
+                reader.parent_ctes = assume_unique(
+                    [p for p in reader.parent_ctes if p is not total]
+                )
+                _read_from(reader, cte, total)
+        total.output_columns = assume_unique([*total.output_columns, *over])
+        total.hidden_concepts = {c.address for c in total.output_columns} - read
+        for concept in over:
+            total.source_map[concept.address] = []
+        ctes[:] = [c for c in ctes if c is not cte]
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
@@ -2815,6 +2909,7 @@ def mark_padding(
     final = ctes[-1]
     if not isinstance(final, CTE) or not isinstance(statement, BuildSelectLineage):
         return
+    _fold_values_over_totals(ctes)
     shown = {c.address for c in statement.output_components}
     # a WHERE the final holds is the statement's, not a body's folded into it
     own_where = statement.where_clause is not None or final.condition is None
