@@ -62,6 +62,14 @@ def test_tpcds_round_trip(query_name: str):
     )
 
 
+ACCESS_MODEL = """
+const mp <- {'a': 1};
+const numbered <- {1: 'x'};
+const st <- struct(1 -> a);
+const nested <- {'a': struct(2 -> b)};
+"""
+
+
 def test_default_max_line_length_is_100():
     assert DEFAULT_MAX_LINE_LENGTH == 100
     assert Renderer().max_line_length == 100
@@ -434,6 +442,33 @@ def test_negated_disjunction_keeps_grouping():
     condition = statements[0].where_clause.conditional
     rendered = Renderer().to_string(condition.right)
     assert rendered == "not (flag and x < 5)"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "auto x <- mp['a'];",
+        "auto x <- mp['a'] + 1;",
+        "auto x <- numbered[1];",
+        "auto x <- getattr(st, 'a');",
+        "validate concepts;",
+        "validate datasources;",
+    ],
+)
+def test_access_and_bare_validate_format_as_written(text: str):
+    env = Environment()
+    env.parse(ACCESS_MODEL)
+    _, statements = env.parse(text)
+    assert Renderer(environment=env).render_statement_string(statements) == text
+
+
+def test_field_of_a_map_value_reparses():
+    env = Environment()
+    env.parse(ACCESS_MODEL)
+    _, statements = env.parse("auto x <- nested['a'].b;")
+    rendered = Renderer(environment=env).render_statement_string(statements)
+    assert rendered == "auto x <- getattr(nested['a'], 'b');"
+    env.parse(rendered.replace("x <-", "y <-"))
 
 
 def test_rollup_lifted_columns_round_trip():

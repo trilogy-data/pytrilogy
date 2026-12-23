@@ -209,6 +209,7 @@ DEFAULT_MAX_LINE_LENGTH = 100
 # their canonical parseable spelling so rendered output round-trips.
 _FUNCTION_NAME_OVERRIDES = {
     FunctionType.DATE_TRUNCATE: "date_trunc",
+    FunctionType.ATTR_ACCESS: "getattr",
 }
 
 _INFIX_OPERATORS = {
@@ -1427,8 +1428,8 @@ class Renderer:
     def _(self, arg: ValidateStatement):
         if arg.scope == ValidationScope.ALL:
             return "validate all;"
-        targets = ",".join(arg.targets) if arg.targets else "*"
-        return f"validate {arg.scope.value} {targets};"
+        targets = f" {','.join(arg.targets)}" if arg.targets else ""
+        return f"validate {arg.scope.value}{targets};"
 
     @to_string.register
     def _(self, arg: MockStatement):
@@ -2067,7 +2068,7 @@ class Renderer:
             return self.to_string(arg.arguments[0])
         if arg.operator == FunctionType.CAST:
             return f"{self._postfix_operand(arg.arguments[0])}::{self.to_string(arg.arguments[1])}"
-        if arg.operator == FunctionType.INDEX_ACCESS:
+        if arg.operator in (FunctionType.INDEX_ACCESS, FunctionType.MAP_ACCESS):
             return f"{self._postfix_operand(arg.arguments[0])}[{self.to_string(arg.arguments[1])}]"
         if arg.operator == FunctionType.SIMPLE_CASE:
             return self._render_simple_case(arg)
