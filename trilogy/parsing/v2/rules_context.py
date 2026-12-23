@@ -5,11 +5,11 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.enums import ConceptSource, FunctionType, Purpose
+from trilogy.core.environment_helpers import struct_field_concept
 from trilogy.core.functions.factory import FunctionFactory
-from trilogy.core.models.author.concept import Concept, Metadata
+from trilogy.core.models.author.concept import Concept
 from trilogy.core.models.author.custom import CustomFunctionFactory
-from trilogy.core.models.core import StructType, arg_to_datatype
+from trilogy.core.models.core import StructType
 from trilogy.core.models.environment.environment import Environment
 from trilogy.parsing.v2.model import HydrationDiagnostic, HydrationError
 from trilogy.parsing.v2.semantic_scope import SymbolTable
@@ -75,7 +75,6 @@ class RuleContext:
             field_namespace = f"{env_namespace}.{concept.name}"
         else:
             field_namespace = concept.name
-        parent_ref = concept.reference
         for field_name, value in datatype.fields_map.items():
             field_address = f"{field_namespace}.{field_name}"
             if isinstance(value, Concept):
@@ -84,17 +83,8 @@ class RuleContext:
                 # resolution canonicalizes output column names.
                 self.semantic_state.stage_field_alias(field_address, value)
                 continue
-            field_concept = Concept(
-                name=field_name,
-                datatype=arg_to_datatype(value),
-                purpose=Purpose.PROPERTY,
-                namespace=field_namespace,
-                lineage=self.function_factory.create_function(
-                    [parent_ref, field_name], FunctionType.ATTR_ACCESS
-                ),
-                grain=concept.grain,
-                metadata=Metadata(concept_source=ConceptSource.AUTO_DERIVED),
-                keys=concept.keys,
+            field_concept = struct_field_concept(
+                concept, field_name, value, self.function_factory, env_namespace
             )
             self.semantic_state.add(
                 field_concept,

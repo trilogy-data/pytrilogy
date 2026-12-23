@@ -1,3 +1,5 @@
+import pytest
+
 from trilogy import Dialects
 from trilogy.core.enums import JoinType
 from trilogy.core.models.core import DataType, StructType
@@ -283,3 +285,24 @@ order by
     rows = results[-1].fetchall()
     assert len(rows) == 2, rows
     assert rows[0].wrapper_a == 1
+
+
+@pytest.mark.parametrize(
+    "select,expected",
+    [
+        ("select st.a + 1 as x;", [(2,)]),
+        ("select abs(st.a) as x;", [(1,)]),
+        ("select st.a, st.a + 1 as x;", [(1, 2)]),
+        ("select st.a + st.b as x, st.b;", [(3, 2)]),
+        ("where st.a = 1 select st.a + 1 as x;", [(2,)]),
+        ("where st.a = 2 select st.a + 1 as x;", []),
+        (
+            "auto y <- unnest([1, 2]); select y, y + st.a as z, st.a + 1 as x order by y asc;",
+            [(1, 2, 2), (2, 3, 2)],
+        ),
+    ],
+)
+def test_constant_struct_field_in_expression(select: str, expected: list[tuple]):
+    executor = Dialects.DUCK_DB.default_executor()
+    results = executor.execute_text(f"const st <- struct(1 -> a, 2 -> b); {select}")
+    assert [tuple(row) for row in results[-1].fetchall()] == expected

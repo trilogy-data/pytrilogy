@@ -1,8 +1,15 @@
 import copy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import DEFAULT_NAMESPACE
-from trilogy.core.enums import ConceptSource, DatePart, FunctionType, Purpose
+from trilogy.core.enums import (
+    ConceptSource,
+    DatePart,
+    Derivation,
+    FunctionType,
+    Granularity,
+    Purpose,
+)
 from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.concept import Concept, Grain, Metadata
 from trilogy.core.models.author.functions import Function
@@ -279,6 +286,36 @@ def remove_related_concepts(concept: Concept, environment: Environment):
         remove_struct_concepts(concept, environment)
 
 
+def struct_field_concept(
+    parent: Concept,
+    field_name: str,
+    value: Any,
+    function_factory: FunctionFactory,
+    env_namespace: str | None,
+) -> Concept:
+    """The `parent.field` concept. A constant struct's fields are constants: as
+    properties they would put a grain on the expressions over them."""
+    constant = parent.purpose == Purpose.CONSTANT
+    return Concept(
+        name=field_name,
+        datatype=arg_to_datatype(value),
+        purpose=Purpose.CONSTANT if constant else Purpose.PROPERTY,
+        derivation=Derivation.CONSTANT if constant else Derivation.ROOT,
+        granularity=Granularity.SINGLE_ROW if constant else Granularity.MULTI_ROW,
+        namespace=(
+            f"{env_namespace}.{parent.name}"
+            if env_namespace and env_namespace != DEFAULT_NAMESPACE
+            else parent.name
+        ),
+        lineage=function_factory.create_function(
+            [parent.reference, field_name], FunctionType.ATTR_ACCESS
+        ),
+        grain=parent.grain,
+        metadata=Metadata(concept_source=ConceptSource.AUTO_DERIVED),
+        keys=parent.keys,
+    )
+
+
 def generate_related_concepts(
     concept: Concept,
     environment: Environment,
@@ -287,24 +324,8 @@ def generate_related_concepts(
     """Auto populate struct field concepts on struct types."""
     if isinstance(concept.datatype, StructType):
         for key, value in concept.datatype.fields_map.items():
-            auto = Concept(
-                name=key,
-                datatype=arg_to_datatype(value),
-                purpose=Purpose.PROPERTY,
-                namespace=(
-                    environment.namespace + "." + concept.name
-                    if environment.namespace
-                    and environment.namespace != DEFAULT_NAMESPACE
-                    else concept.name
-                ),
-                lineage=FunctionFactory(environment).create_function(
-                    [concept.reference, key], FunctionType.ATTR_ACCESS
-                ),
-                grain=concept.grain,
-                metadata=Metadata(
-                    concept_source=ConceptSource.AUTO_DERIVED,
-                ),
-                keys=concept.keys,
+            auto = struct_field_concept(
+                concept, key, value, FunctionFactory(environment), environment.namespace
             )
             environment.add_concept(auto, meta=meta)
             if isinstance(value, Concept):
