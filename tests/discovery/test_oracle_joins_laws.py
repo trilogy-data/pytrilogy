@@ -665,6 +665,9 @@ FOUND_SEEDS: list[int] = [
     257759,
     259234,
     259271,
+    # beside an empty population (#1374)
+    965,
+    1807,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

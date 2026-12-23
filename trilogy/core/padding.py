@@ -1930,6 +1930,54 @@ def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
     ]
 
 
+def _same_rows(a: CTE, b: CTE) -> bool:
+    """Two totals of one input: a scan each could share."""
+    return (
+        all(
+            _aggregates_rows(c)
+            and not c.joins
+            and not c.grain.components
+            and not c.semi_join_filters
+            and not c.hidden_concepts
+            and c.limit is None
+            for c in (a, b)
+        )
+        and a.base_name == b.base_name
+        and a.condition == b.condition
+        and a.condition_placement.having == b.condition_placement.having
+        and {p.name for p in a.parent_ctes} == {p.name for p in b.parent_ctes}
+    )
+
+
+def _merge_sibling_totals(final: CTE, ctes: list[CTE | UnionCTE]) -> None:
+    """`sum(x)` and `sum(x) by *` in a keyless select are one CTE's."""
+    base = next((p for p in final.parent_ctes if p.name == final.base_name), None)
+    for total in _padded_totals(final):
+        if (
+            not isinstance(base, CTE)
+            or total is base
+            or not _same_rows(base, total)
+            or any(total in c.parent_ctes for c in ctes if c is not final)
+        ):
+            continue
+        for column in total.output_columns:
+            append_new(base.output_columns, column)
+        base.source_map = {**total.source_map, **base.source_map}
+        final.source_map = {
+            address: list(
+                dict.fromkeys(base.name if n == total.name else n for n in names)
+            )
+            for address, names in final.source_map.items()
+        }
+        final.joins = [
+            j for j in final.joins if not (isinstance(j, Join) and j.right is total)
+        ]
+        final.parent_ctes = assume_unique(
+            [p for p in final.parent_ctes if p is not total]
+        )
+        ctes[:] = [c for c in ctes if c is not total]
+
+
 def mark_padding(
     ctes: list[CTE | UnionCTE],
     statement: BuildSelectLineage | BuildMultiSelectLineage,
@@ -1982,6 +2030,7 @@ def mark_padding(
     else:
         _pad_over_total(ctes, final, statement, _values_over_total(statement), shown)
         final.where_filters_total = statement.where_clause is not None
+    _merge_sibling_totals(final, ctes)
     if havings := _body_havings(environment):
         _complete_bodies(ctes, havings)
     _join_totals_once(ctes)

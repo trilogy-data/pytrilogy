@@ -89,6 +89,9 @@ FOUND_SEEDS: list[int] = [
     # inside a body reaches the total beside it
     *(712, 1117),
     # beside an empty population (#1374)
+    132,
+    1167,
+    1860,
     1024,
     1100,
     1581,

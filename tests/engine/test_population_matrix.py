@@ -775,6 +775,17 @@ def test_a_one_row_body_column_is_a_key_of_its_reader(bound, expected):
     _same(KEYED, query, expected)
 
 
+def test_sibling_totals_of_one_input_share_a_cte():
+    query = (
+        "with s as select z, count(id) as o; "
+        "select sum(s.o) as a, max(s.o) by * as b where s.o > 1;"
+    )
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(KEYED)
+    assert " JOIN " not in executor.generate_sql(query)[-1]
+    _same(KEYED, query, [(2, 2)])
+
+
 def test_a_reader_filter_drops_a_body_joined_to_a_total():
     query = (
         "with r as select z, x > 15 as big, max(x) by * as m; "

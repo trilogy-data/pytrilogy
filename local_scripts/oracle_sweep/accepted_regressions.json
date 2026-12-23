@@ -12,7 +12,6 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
   "rowsets": {
@@ -23,7 +22,6 @@
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
     "1230": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1744": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
-    "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1148": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row",
     "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
@@ -31,7 +29,6 @@
     "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
     "712": "#1366 a `by *` total beside a one-row WHERE reads the rows the gate keeps, so the padded row is the total over none: the total joins the gate; main joined the ungated total INNER and lost the row when the gate failed",
     "1464": "#1366 a `by *` total under a WHERE reads the WHERE's rows and keeps its row over none, so it is its own CTE beside the rows; main folded it into the filtered rows and lost it when they were empty",
-    "1123": "open (#1366): `sum(s.o0)` and `sum(s.o0) by *` in one keyless select are planned as two sibling totals FULL-joined; one CTE would do",
     "100": "open (#1366): `(count(x) by *) + x` keeps the total's row over no rows, so the total joins RIGHT in the final; the CTE below still joins it too, for a value the final cannot compute itself",
     "288": "open (#1366): `(count(x) by *) + x` keeps the total's row over no rows, so the total joins RIGHT in the final; the CTE below still joins it too, for a value the final cannot compute itself",
     "822": "#1366 a gate the keyed side must see beside a total that keeps its row: the keyed side reads the gate (LEFT), the total joins RIGHT on it; main's one INNER join drops the total's row when the gate fails",
