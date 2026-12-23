@@ -433,7 +433,7 @@ def _totals_over_kept(
     visible = _visible(cte)
     owners = {_body_of(c, bodies) for c in visible}
     # a value the plan named is computed with the keyless body's it sits by
-    if any(not bodies[o][0] for o in owners if o is not None):
+    if any(o in bodies and not bodies[o][0] for o in owners):
         owners.discard(None)
     if len(owners) > 1 and all(o in bodies and not bodies[o][0] for o in owners):
         return True, False
@@ -1945,6 +1945,8 @@ def _same_rows(a: CTE, b: CTE) -> bool:
             and c.limit is None
             for c in (a, b)
         )
+        and {d.identifier for d in a.source.datasources}
+        == {d.identifier for d in b.source.datasources}
         and a.base_name == b.base_name
         and a.condition == b.condition
         and a.condition_placement.having == b.condition_placement.having
