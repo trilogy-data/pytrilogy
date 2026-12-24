@@ -220,6 +220,17 @@ def test_a_total_of_a_key_does_not_change_with_its_siblings(
     assert got == {(1, expected), (3, expected)}
 
 
+@pytest.mark.parametrize("beside,row", [("", (None,)), ("x, ", (None, 5))])
+def test_a_written_out_row_has_a_null_key_unless_shown_columns_decide_it(
+    beside: str, row: tuple
+):
+    query = (
+        f"where avg(x) by * is null select {beside}coalesce(x, 5) as k, "
+        "count(tree) by * + 1 as n, count_distinct(city) by * as m;"
+    )
+    assert _rows(POPULATED, query) == [(*row, 1, 0)]
+
+
 def test_a_written_out_row_reads_each_scalar_where_it_is_shown():
     query = (
         "where pop > 5 and fs > 50 select tree, city, "
