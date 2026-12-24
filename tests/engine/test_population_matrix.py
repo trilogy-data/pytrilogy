@@ -644,6 +644,15 @@ select id, max(h) by * as m, max(h) by * / (count(id) by city, kind) as v;"""
     _same(model, query, [(N, N, N)])
 
 
+@pytest.mark.parametrize(
+    "select,expected",
+    [("x", []), ("x, count(x) by * as n", [(N, 0)])],
+)
+def test_a_false_stage_before_an_aggregate_one_keeps_nothing(select, expected):
+    query = f"where 1 = 2 then where count(x) by x > 0 select {select};"
+    _same(POPULATED, query, expected)
+
+
 def _plus(a, b):
     return None if a is None or b is None else a + b
 

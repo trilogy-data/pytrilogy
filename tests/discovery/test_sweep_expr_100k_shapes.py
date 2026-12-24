@@ -58,7 +58,7 @@ CASES = [
             "select city, tree_form, count_distinct(tag) by city + min(height)"
             " by * as v0 where sum(height) by city is null;"
         ),
-        [(None, None, None)],
+        [],
     ),
     (
         (
