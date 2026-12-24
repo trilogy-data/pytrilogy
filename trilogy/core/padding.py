@@ -1574,16 +1574,23 @@ def _values_beside_total(cte: CTE, padded: list[CTE]) -> None:
     cte.padded_values = {**cte.padded_values, **values}
 
 
-def _row_sources(cte: CTE) -> list[CTE]:
-    """The CTEs `cte` selects its rows from: no rowset's, whose filters are
-    its own, and none only an existence test reads."""
+def _joined_parents(cte: CTE) -> list[CTE]:
+    """The CTEs `cte` selects from: none only an existence test reads."""
     joined = {j.right.name for j in cte.joins if isinstance(j, Join)}
     return [
         p
         for p in cte.parent_ctes
-        if isinstance(p, CTE)
-        and p.name in joined | {cte.base_name}
-        and all(c.derivation != Derivation.ROWSET for c in p.output_columns)
+        if isinstance(p, CTE) and p.name in joined | {cte.base_name}
+    ]
+
+
+def _row_sources(cte: CTE) -> list[CTE]:
+    """The CTEs `cte` selects its rows from: no rowset's, whose filters are
+    its own."""
+    return [
+        p
+        for p in _joined_parents(cte)
+        if all(c.derivation != Derivation.ROWSET for c in p.output_columns)
     ]
 
 
@@ -3214,7 +3221,7 @@ def _gate_atoms(cte: CTE, seen: set[str]) -> list[BoolExpr]:
     """The one-row tests `cte`, or a CTE its rows come from, makes; not one it
     only looks a value up in (`exists`)."""
     seen.add(cte.name)
-    below = [p for p in _row_sources(cte) if p.name not in seen]
+    below = [p for p in _joined_parents(cte) if p.name not in seen]
     return _one_row_tests(cte) + [a for p in below for a in _gate_atoms(p, seen)]
 
 
