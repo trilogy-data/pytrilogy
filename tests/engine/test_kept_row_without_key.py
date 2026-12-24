@@ -156,3 +156,26 @@ def test_kept_rows_keep_their_rank():
     auto w <- rank(tree) over (order by tree.x + s desc);
     where pop > 5 select tree, s, w;"""
     assert run(query) == [(1, 2, 1), (2, 2, 2)]
+
+
+@pytest.mark.parametrize(
+    "city,address",
+    [
+        ("address city_t", "address tree_t"),
+        ("query '''select * from city_t'''", "query '''select * from tree_t'''"),
+    ],
+)
+@pytest.mark.parametrize("where,rows", [("1", [(1, 1), (2, 1)]), ("3", [(None, 1)])])
+def test_the_kept_row_reads_an_inlined_table(
+    city: str, address: str, where: str, rows: list[tuple]
+):
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_raw_sql("""create table city_t as
+        select * from (values (1, 10), (2, 1), (3, 20)) as t(city, pop)""")
+    executor.execute_raw_sql("""create table tree_t as
+        select * from (values (1, 1), (2, 1), (3, 2)) as t(tree, city)""")
+    executor.parse_text(f"""key city int; property city.pop int; key tree int;
+        datasource c (city: city, pop: pop) grain (city) {city};
+        datasource tr (tree: tree, city: ~city) grain (tree) {address};""")
+    result = executor.execute_text(f"where city = {where} select tree, 1 as c;")
+    assert sorted(tuple(r) for r in result[-1].fetchall()) == rows

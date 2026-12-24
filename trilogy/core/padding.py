@@ -3061,6 +3061,13 @@ def _constant_side(cte: CTE | UnionCTE) -> bool:
     )
 
 
+def _select_from(cte: CTE, base: CTE | UnionCTE) -> None:
+    """`base` is the FROM of `cte`: its table, where it is inlined."""
+    inlined = cte.inlined_parent_for_source(base.name)
+    cte.base_name_override = inlined.datasource.address if inlined else base.name
+    cte.base_alias_override = cte.resolve_render_alias(base.name)
+
+
 def _drop_constant_side(cte: CTE, side: CTE) -> bool:
     """`cte` computes `side`'s constants itself, reading from its rows."""
     joins = [j for j in cte.joins if isinstance(j, Join)]
@@ -3083,7 +3090,7 @@ def _drop_constant_side(cte: CTE, side: CTE) -> bool:
         if not _on_nothing(base):
             return False
         others.remove(base)
-        cte.base_name_override = cte.base_alias_override = base.right.name
+        _select_from(cte, base.right)
     cte.joins = [replace(j, left=None) if j.left is side else j for j in others]
     cte.parent_ctes = assume_unique([p for p in cte.parent_ctes if p is not side])
     for column in side.output_columns:
