@@ -15,6 +15,8 @@ from trilogy.core.enums import (
 from trilogy.core.models.core import (
     CONCRETE_TYPES,
     DataType,
+    NumericType,
+    TraitDataType,
 )
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CompiledCTE
@@ -62,6 +64,14 @@ def handle_length(args, types: list[DataType] | None = None) -> str:
     if types and types[0].data_type == DataType.ARRAY:
         return f"ARRAY_LENGTH({arg})"
     return f"LENGTH({arg})"
+
+
+def render_cast(args: list[str], types: list) -> str:
+    """CAST takes no type parameters here, so ROUND applies the scale."""
+    target = types[-1].type if isinstance(types[-1], TraitDataType) else types[-1]
+    if isinstance(target, NumericType):
+        return f"round(cast({args[0]} as NUMERIC), {target.scale})"
+    return render_text_bool_cast(args, types)
 
 
 def handle_contains(args, types) -> str:
@@ -184,7 +194,7 @@ FUNCTION_MAP = {
     FunctionType.BOOL_OR: lambda x, types: f"LOGICAL_OR({x[0]})",
     # ARRAY_TO_STRING omits NULL elements when no null_text is given.
     **CONCAT_COALESCE_UPPER,
-    FunctionType.CAST: render_text_bool_cast,
+    FunctionType.CAST: render_cast,
     FunctionType.CONCAT_WS: lambda x, types: (
         f"ARRAY_TO_STRING([{', '.join(x[1:])}], {x[0]})"
     ),

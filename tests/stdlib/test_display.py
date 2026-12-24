@@ -1,7 +1,8 @@
 from decimal import Decimal
 
-from trilogy import Dialects
+from trilogy import Dialects, Environment
 from trilogy.core.models.core import TraitDataType
+from trilogy.render import get_dialect_generator
 
 
 def test_calc_percent():
@@ -62,3 +63,32 @@ order by
         "percent"
         in duckdb.environment.concepts["percent_of_total_rounded"].datatype.traits
     )
+
+
+def test_calc_percent_keeps_requested_digits():
+    executor = Dialects.DUCK_DB.default_executor()
+    row = executor.execute_text("""
+import std.display;
+const a <- 5;
+const b <- 11;
+select
+    @calc_percent(a, b, 2) as two_digits,
+    @calc_percent(a, b, 5) as five_digits;
+""")[-1].fetchall()[0]
+    # 5 / 11 = 0.454545...
+    assert row.two_digits == Decimal("0.45")
+    assert row.five_digits == Decimal("0.45455")
+
+
+def test_calc_percent_casts_without_parameters_on_bigquery():
+    env = Environment()
+    _, statements = env.parse("""
+import std.display;
+key id int;
+datasource t (id) grain (id) address t;
+select id, @calc_percent(id, 3, 2) as share;
+""")
+    renderer = get_dialect_generator(Dialects.BIGQUERY)
+    sql = renderer.compile_statement(renderer.generate_queries(env, statements)[-1])
+    assert "as NUMERIC)" in sql
+    assert "NUMERIC(" not in sql
