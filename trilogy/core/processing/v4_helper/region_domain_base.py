@@ -3,7 +3,7 @@ region is demanded, padded, mixed or split."""
 
 from dataclasses import dataclass
 
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
 
@@ -26,12 +26,16 @@ def _region_is_demanded(
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
     label: str | None = None,
+    totals: bool = False,
 ) -> bool:
+    """Whether the region's rows are rows of the statement, or with `totals`
+    of a total beside them (`count(city) by *`), which reads rows the
+    statement shows none of."""
     if region.spans & keyspace.output_demanded_spans and keyspace.carries_output(
         region
     ):
         return True
-    return _counted(region, keyspace, concept_attrs, environment, label)
+    return _counted(region, keyspace, concept_attrs, environment, label, totals)
 
 
 def _counted(
@@ -40,18 +44,43 @@ def _counted(
     concept_attrs: dict[str, ConceptAttrs],
     environment: BuildEnvironment,
     label: str | None,
+    totals: bool = False,
 ) -> bool:
     # a WHERE filters the statement's rows and never adds one: an aggregate
     # of its own counting the region (`where count(customer_id) by
     # customer_id > 0`) asks for no row of it
     return any(
         label in (None, a.label)
+        and (totals or not _total_beside_rows(a, region, keyspace, environment))
         and a.derivation == Derivation.AGGREGATE
         and not a.existence_only
         and not a.is_condition
         and aggregates_over_region((a.address,), region, keyspace, environment)
         for a in concept_attrs.values()
     )
+
+
+def _total_beside_rows(
+    attrs: ConceptAttrs,
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """A total the select's rows stand beside. A rowset's body is planned once
+    for both, so a region of its rows stays the rows' too."""
+    return (
+        _is_one_row(attrs.address, environment)
+        and not all(_is_one_row(o, environment) for o in keyspace.outputs)
+        and not any(
+            environment.concepts[span].derivation == Derivation.ROWSET
+            for span in region.spans
+        )
+    )
+
+
+def _is_one_row(address: str, environment: BuildEnvironment) -> bool:
+    concept = environment.concepts.get(address)
+    return concept is not None and concept.granularity == Granularity.SINGLE_ROW
 
 
 def _mixes_region(bucket: GroupBucket, region: Region, keyspace: Keyspace) -> bool:

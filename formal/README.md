@@ -4851,3 +4851,13 @@ exact over integers; the Python twin applies the same cells to dense domains
 without a successor step. Window frames other than the default
 (`rows between ...`), ROLLUP subtotal rows and unions are modelled at the
 level the laws need.
+- **A total showed the rows it counts** (0.3.607, `Population.padded`). `select
+  tree, count(city) by *` over trees that bind the city `~` had a
+  `(NULL, n)` row for the cities with no trees: a total demanded its region as
+  a count per group does (`region_domain_base._counted`), so FINAL padded it.
+  A total beside rows now reads the region itself (`SpanScope.totalled`), off
+  a slice of its own where it shares the rows' scan, and the rows hold only
+  what the select shows. A FINAL contributor holding every city was also
+  folded into rows holding some, which lost the city with no trees under a
+  WHERE one join further. Open: a total over a rowset, whose body is planned
+  once for both, still pads the rows.

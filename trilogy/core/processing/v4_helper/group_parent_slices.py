@@ -147,21 +147,22 @@ def _parent_for_consumer(
     attrs, environment = reads.attrs, reads.environment
     if attrs[pgid].derivation != Derivation.ROOT or not reads.slices_roots:
         return node.copy()
+    parent_outputs = {concept.address for concept in node.output_concepts}
+    slice_addresses = _slice_addresses(reads, parent_outputs)
+    asked = reads.root_requests.get(pgid)
+    counted = _counted_spans(asked, slice_addresses, environment.span_scope)
     # a planned region domain is read as built: a re-sourced slice is a fresh scan
     # holding no region, so the aggregate would compute its row-stream
     # arguments over the padded merge (`count(status)` counted the
     # customer with no order once the slice stopped hitting a stale cache)
-    if _group_region_reads(reads.group_graph, attrs, pgid):
+    if not counted and _group_region_reads(reads.group_graph, attrs, pgid):
         return node.copy()
-    parent_outputs = {concept.address for concept in node.output_concepts}
-    slice_addresses = _slice_addresses(reads, parent_outputs)
-    if not slice_addresses or slice_addresses == parent_outputs:
+    if not slice_addresses or (slice_addresses == parent_outputs and not counted):
         return node.copy()
     carries_wrong_side = _carries_wrong_side(reads, parent_outputs - slice_addresses)
     slice_demand = slice_addresses | _row_argument_addresses(
         attrs[pgid].condition_atoms
     )
-    asked = reads.root_requests.get(pgid)
     # a reader none of whose values exists on a region the parent pads
     # through a witness's own `~` reads a slice that pads none of it,
     # whatever it prunes
@@ -177,10 +178,16 @@ def _parent_for_consumer(
     # just to carry fewer columns is pure CTE duplication: share the
     # already-built ROOT and let column projection narrow it.
     if not (
-        carries_wrong_side or solid or _strict_leaf_subset_binds(node, slice_demand)
+        carries_wrong_side
+        or solid
+        or counted
+        or _strict_leaf_subset_binds(node, slice_demand)
     ):
         return node.copy()
     request = _slice_request(reads, pgid, slice_addresses, asked, absent, solid)
+    if counted:
+        scope = dc_replace(request.scope, unextended=request.scope.unextended - counted)
+        request = dc_replace(request, scope=scope)
     if asked == request:
         return node.copy()
     sliced = _build_slice(reads, request, slice_addresses)
@@ -193,6 +200,7 @@ def _parent_for_consumer(
     if not (
         carries_wrong_side
         or solid
+        or counted
         or set(_leaf_datasources(sliced)) < set(_leaf_datasources(node))
     ):
         return node.copy()
@@ -213,6 +221,23 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     not extend it reads as the parent padded it: that padding is absence the
     reader's merge sheds."""
     return dc_replace(parent, unextended=parent.unextended | absent)
+
+
+def _counted_spans(
+    asked: RootRequest | None, addresses: set[str], scope: SpanScope
+) -> frozenset[str]:
+    """The spans a total reads rows of that its parent, the select's rows,
+    was asked for without (`SpanScope.totalled`)."""
+    if asked is None:
+        return frozenset()
+    left_out = (asked.scope.unextended & scope.totalled) - scope.unextended
+    return left_out & frozenset().union(
+        *(
+            r.spans
+            for r in scope.keyspace.live_regions
+            if any(scope.keyspace.carried_on(a, r) for a in addresses)
+        )
+    )
 
 
 def _absent_witness_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:

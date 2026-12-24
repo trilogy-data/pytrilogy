@@ -139,6 +139,14 @@ class _FoldSides:
         )
 
 
+def _partial_columns(node: StrategyNode) -> set[str]:
+    """What `node` holds only some members of: a merge that declines a span
+    says so once resolved (`merge_node_outputs._declined_partials`)."""
+    return {
+        c.address for c in (*node.partial_concepts, *node.resolve().partial_concepts)
+    }
+
+
 def _fold_stand_in(sides: _FoldSides, idx: int, dropped: set[int]) -> int | None:
     """The survivor contributor `idx` folds into, or None when it stays."""
     visible, reads, parent = sides.visible, sides.reads, sides.parents[idx]
@@ -232,7 +240,7 @@ def _fold_covered_contributors(
     sides = _FoldSides(
         parents,
         columns,
-        [{c.address for c in p.partial_concepts} for p in parents],
+        [_partial_columns(p) for p in parents],
         reads,
         needed,
         cover_nodes,

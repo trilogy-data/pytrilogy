@@ -8,6 +8,7 @@ from dataclasses import replace as dc_replace
 
 from trilogy.constants import MagicConstants, logger
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
@@ -183,10 +184,35 @@ def _group_span_scope(
         scope,
         held=scope.held | (ownership.held_spans - own - parent_reads),
         reads=(ownership.held_spans & parent_reads),
-        unextended=scope.unextended
+        unextended=_unextended(scope, attrs, gid, group_graph)
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
     )
+
+
+def _is_total_group(group: GroupAttrs) -> bool:
+    return group.derivation == Derivation.AGGREGATE and group.grain_components <= {
+        ALL_ROWS_ADDRESS
+    }
+
+
+def _unextended(
+    scope: SpanScope, attrs: dict[str, GroupAttrs], gid: str, group_graph: nx.DiGraph
+) -> frozenset[str]:
+    """The statement's, less what a total counts for a group only totals read.
+    One the rows read too stays theirs, and the total reads a slice of its own
+    (`group_parent_slices._counted_spans`)."""
+    if not scope.totalled or _feeds_rows(gid, attrs, group_graph):
+        return scope.unextended
+    return scope.unextended - scope.totalled
+
+
+def _feeds_rows(
+    gid: str, attrs: dict[str, GroupAttrs], group_graph: nx.DiGraph
+) -> bool:
+    if gid == FINAL_NODE_ID or _is_total_group(attrs[gid]):
+        return gid == FINAL_NODE_ID
+    return any(_feeds_rows(g, attrs, group_graph) for g in group_graph.successors(gid))
 
 
 def _lookup_spans(
