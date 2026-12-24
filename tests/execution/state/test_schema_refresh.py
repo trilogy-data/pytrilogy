@@ -312,6 +312,17 @@ def test_postgres_normalize_db_type():
     assert dialect.normalize_db_type("json") == DataType.UNKNOWN
 
 
+def test_trino_normalize_db_type():
+    from trilogy.dialect.presto import TrinoDialect
+
+    dialect = TrinoDialect()
+    assert (
+        dialect.normalize_db_type("timestamp(3) with time zone") == DataType.TIMESTAMP
+    )
+    assert dialect.normalize_db_type("timestamp(3)") == DataType.DATETIME
+    assert dialect.normalize_db_type("decimal(10,2)") == DataType.NUMERIC
+
+
 def test_sqlite_normalize_db_type():
     """SQLite declared types (from PRAGMA table_info) resolve via the base map."""
     from trilogy.dialect.sqlite import SQLiteDialect

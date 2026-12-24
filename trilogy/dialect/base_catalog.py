@@ -83,6 +83,9 @@ class DialectCatalog(DialectSettings):
             # before the precision strip: DECIMAL(10,2)[] is a list, not a decimal
             return DataType.ARRAY
         key = db_type.lower().split("(")[0].strip()
+        # Trino puts the precision inside the name: `timestamp(3) with time zone`
+        if db_type.lower().endswith(") with time zone"):
+            key += " with time zone"
         return self.DB_COLUMN_TYPE_MAP.get(key, DataType.UNKNOWN)
 
     def get_table_columns(
