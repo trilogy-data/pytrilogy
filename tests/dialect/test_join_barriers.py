@@ -82,6 +82,6 @@ def test_stored_value_reaches_every_row():
     assert sorted(rows) == [(i, 7) for i in range(200)]
 
 
-def test_computed_total_pads_like_a_stored_one():
+def test_computed_total_keeps_its_row():
     sql = executor().generate_sql("select tree_id, mean_dbh;")[-1]
-    assert re.search(r"FULL JOIN .* on 1=1", sql), sql
+    assert re.search(r"LEFT OUTER JOIN .* on 1=1", sql), sql

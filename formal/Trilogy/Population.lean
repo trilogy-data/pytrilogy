@@ -257,7 +257,7 @@ theorem cityRows_refines [DecidableEq C] (parent : T → C) (ts : List T) (c : C
     exact ⟨(some c, some t), by simp, Or.inr rfl, Or.inl rfl⟩
 
 /-- **What the planner asks for a keyless kept row**: with no tree kept, the
-WHERE kept a row exactly when it holds of a city alone (`kept_rows.kept_row`).
+WHERE kept a row exactly when it holds of a city alone (`spine._keyless_condition`).
 A city with trees brings one along (`eval_true_mono`), so no key is lost. -/
 theorem keyless_kept_reads_the_city [DecidableEq C] (parent : T → C) (p : Pred C T)
     (hu : p.Unpinned) (cs : List C) (ts : List T) (hcs : cs ≠ [])

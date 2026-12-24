@@ -528,13 +528,13 @@ def test_a_shown_scalar_outlives_its_condition(scalar, query, expected):
         ("select x, max(x) by * as n having n is null;", [(N, N)]),
         ("select x, sum(1) by * as n having n is null;", [(N, N)]),
         ("select x, count(x) by * as n, count(x) as k having n = 0;", [(N, 0, 0)]),
-        ("select (count(x) by *) + x as n having n is null;", [(N,)]),
+        ("select (count(x) by *) + x as n having n is null;", []),
         ("select x, count(x) by * as n having n > 0;", []),
         ("select x, count(x) by * as n having x > 150;", []),
         ("select x, count(x) by * as n having x is not null;", []),
-        ("select (count(x) by *) + x as n;", [(N,)]),
+        ("select (count(x) by *) + x as n;", []),
         ("select count(x) + x as n;", []),
-        ("select coalesce((count(x) by *) + x, -1) as n;", [(-1,)]),
+        ("select coalesce((count(x) by *) + x, -1) as n;", []),
     ],
 )
 def test_having_reads_the_completed_row(source, query, expected):
@@ -558,13 +558,17 @@ def test_having_adds_no_row_beside_kept_ones(query, expected):
 @pytest.mark.parametrize(
     "body,read,expected",
     [
-        ("x, (count(x) by *) + x as p", "r.x, r.p", [(N, N)]),
-        ("x, (count(x) by *) + (count(x) by x) as p", "r.x, r.p", [(N, 0)]),
-        ("x, (count(x) by *) + x as p", "r.x, count(r.x) as c", [(N, 0)]),
+        ("x, (count(x) by *) + x as p", "r.x, r.p", []),
+        ("x, count(x) by * as t, (count(x) by *) + x as p", "r.x, r.p", [(N, N)]),
+        (
+            "x, count(x) by * as t, (count(x) by *) + (count(x) by x) as p",
+            "r.x, r.p",
+            [(N, 0)],
+        ),
         ("x, count(x) + x as p", "r.x, r.p", []),
     ],
 )
-def test_a_rowset_body_pads_a_value_over_a_total(source, body, read, expected):
+def test_a_rowset_body_pads_beside_a_total(source, body, read, expected):
     query = f"with r as where x > 100 select {body}; select {read};"
     _same(source, query, expected)
 
@@ -591,7 +595,11 @@ def test_rows_a_having_empties_are_not_padded(query):
     ],
 )
 def test_a_padded_value_counts_no_rows_as_zero(value, expected):
-    _same(NONQUALIFYING, f"where x > 100 select x, {value} as n;", [(N, expected)])
+    _same(
+        NONQUALIFYING,
+        f"where x > 100 select x, count(x) by * as t, {value} as n;",
+        [(N, 0, expected)],
+    )
 
 
 def test_the_final_alone_joins_a_total_its_value_reads():
@@ -613,7 +621,7 @@ def test_the_final_alone_joins_a_total_its_value_reads():
         (NONQUALIFYING, "x, count(x) by * as n having x is null", [(N,)]),
         (NONQUALIFYING, "x, count(x) by * as n having n = 0", [(N,)]),
         (NONQUALIFYING, "x, count(x) by * as n having n > 0", []),
-        (NONQUALIFYING, "x, (count(x) by *) + x as n having n is null", [(N,)]),
+        (NONQUALIFYING, "x, (count(x) by *) + x as n having n is null", []),
         (NONQUALIFYING, "x, (count(x) by *) + x as n having n > 1", []),
     ],
 )
@@ -684,7 +692,7 @@ def test_a_value_over_a_total_beside_every_filter(where, value, second, rowset):
     xs = [50, 150, 200]
     kept = [x for x in xs if GRID_WHERES[where](x, xs)]
     shown = [value] + ([second] if second else [])
-    beside_a_total = any("by *" in v for v in shown)
+    beside_a_total = "count(x) by *" in shown
     expected = [
         (x, *(GRID_VALUES[v](x, kept) for v in shown))
         for x in (kept or [None] * beside_a_total)
@@ -695,6 +703,28 @@ def test_a_value_over_a_total_beside_every_filter(where, value, second, rowset):
         read = ", ".join(f"r.v{i}" for i in range(len(shown)))
         query = f"with r as {query}; select r.x, {read}"
     _same(POPULATED, query + ";", expected)
+
+
+@pytest.mark.parametrize("where", ["", "where x > 100 ", "where x > 1000 "])
+@pytest.mark.parametrize("beside", ["", ", count(x) by * as n"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "(max(x) by *) + x",
+        "coalesce(x, max(x) by *)",
+        "coalesce(x, 7)",
+        "(max(x) by *) + 1",
+    ],
+)
+def test_a_value_named_in_the_model_is_the_one_written_inline(value, beside, where):
+    def rows(model: str, read: str) -> list[tuple]:
+        engine = Dialects.DUCK_DB.default_executor()
+        engine.parse_text(model)
+        query = f"{where}select x, {read}{beside};"
+        return sorted(map(tuple, engine.execute_text(query)[-1].fetchall()), key=str)
+
+    named = rows(POPULATED + f"auto v <- {value};", "v")
+    assert named == rows(POPULATED, f"{value} as v")
 
 
 KEYED = """
@@ -721,8 +751,8 @@ query '''select * from (values (1, 10, 5), (2, 20, 5), (3, 30, 7)) as v(id, x, z
         ("select count(x) + z as v, count(x) by * as n;", [(7, 3), (8, 3)]),
         ("where x > 99 select count(x) as n;", [(0,)]),
         ("where x > 99 select count(x) + z as v;", []),
-        ("where x > 99 select (count(x) by *) + z as v;", [(None,)]),
-        ("where x > 99 select z + (count(x) by *) as v;", [(None,)]),
+        ("where x > 99 select (count(x) by *) + z as v;", []),
+        ("where x > 99 select z + (count(x) by *) as v;", []),
         ("where x > 99 select count(x) + z as v, count(x) by * as n;", [(None, 0)]),
     ],
 )

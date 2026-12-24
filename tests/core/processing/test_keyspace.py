@@ -644,10 +644,8 @@ def test_aggregate_over_a_region_reads_its_domain():
 
 
 def _planned_info(monkeypatch, model: str, query: str) -> BuildInfo:
-    wrapped = query_node.search_concepts_v4
-    return _spied(monkeypatch, model, query, query_node, "search_concepts_v4", wrapped)[
-        0
-    ]
+    wrapped = query_node.search_select
+    return _spied(monkeypatch, model, query, query_node, "search_select", wrapped)[0]
 
 
 def test_where_over_a_carried_scalar_keeps_the_domain(monkeypatch):

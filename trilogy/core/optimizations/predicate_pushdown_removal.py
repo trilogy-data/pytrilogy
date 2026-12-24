@@ -177,6 +177,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     if (
         all(
             _parent_enforces(cte, parent, condition)
+            and not _parent_nullable_in_cte(cte, parent.name)
             for parent in parents
             if parent.name not in existence_only
         )

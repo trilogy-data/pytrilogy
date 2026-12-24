@@ -389,9 +389,8 @@ def test_coarse_group_value_filter_reads_summary(grain: str, gate: str, aggregat
 # holding each partial to the node holding its re-sum on the value itself, so a
 # group whose partials differ from their total (`broadleaf` in both cities) or
 # are NULL lost its row. They join on the group key alone
-# (`Rollup.resum_lookup_exact`). A count beside a bare total reads the base
-# rows under a WHERE, as in `MIXED_GRAINS`; without one the total is rolled
-# up from the summary in its own group (`Rollup.total_gate_from_summary`).
+# (`Rollup.resum_lookup_exact`). A bare total beside a count is rolled up
+# from the summary in its own group (`Rollup.total_gate_from_summary`).
 BESIDE_SELECTS = {
     "form": "tree_form",
     "species": "species",
@@ -419,8 +418,7 @@ def test_resum_beside_other_grain_keeps_every_group(
         f"{AGGREGATES[aggregate]}, {BESIDE_VALUES[value]} as w",
         FILTERS[where],
     )
-    served = (value, aggregate) != ("total", "count") or where == "none"
-    _assert_same_answer(query, served=served)
+    _assert_same_answer(query, served=True)
 
 
 # A membership whose key the summary's grain holds widens the scan to that key;
@@ -739,6 +737,8 @@ MIXED_GRAINS = {
 MIXED_GRAINS_SERVED = {
     "nested_total_beside_inner",
     "share_of_city",
+    "total_count_beside_city_sum",
+    "total_count_beside_form_sum",
     "total_count_by_form",
 }
 

@@ -110,7 +110,7 @@ SUMMARY_CASES = {
             " max(height) by * as v1 where tree_form is null;"
         ),
         [("Ulmus", None, None, None)],
-        False,
+        True,
     ),
     "having_total_under_dimension_filter": (
         (

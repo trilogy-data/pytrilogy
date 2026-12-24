@@ -66,6 +66,19 @@ def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
     )
 
 
+def _shows_no_aggregate(cte: CTE, group_by: list[str] | None) -> bool:
+    """A total read for its one row alone: no column it renders aggregates."""
+    return (
+        not group_by
+        and cte.aggregates_all_rows
+        and not any(
+            cte.computes_total(c)
+            for c in cte.output_columns
+            if c.address not in cte.hidden_concepts
+        )
+    )
+
+
 def _align_union_arms(cte: UnionCTE) -> None:
     position = {c.address: i for i, c in enumerate(cte.output_columns)}
     for child in cte.internal_ctes:
@@ -302,6 +315,8 @@ class CTERenderer(GroupByRenderer):
             rendered_having = " and ".join(
                 ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
             )
+        elif _shows_no_aggregate(cte, group_by):
+            rendered_having = rendered_having or "count(*) >= 0"
         logger.debug(f"{LOGGER_PREFIX} {len(final_joins)} joins for cte {cte.name}")
         return CompiledCTE(
             name=cte.name,

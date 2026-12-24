@@ -5,10 +5,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from trilogy.constants import logger
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Purpose
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX
@@ -142,12 +144,48 @@ class _GroupCheck:
         )
 
 
+def _computes_total(
+    concept: BuildConcept, parents: Sequence[QueryDatasource | BuildDatasource]
+) -> bool:
+    return (
+        isinstance(concept.lineage, BuildAggregateWrapper)
+        and all(b.address == ALL_ROWS_ADDRESS for b in concept.lineage.by)
+        and not any(
+            concept.address == o.address for p in parents for o in p.output_concepts
+        )
+    )
+
+
+def _surely_one_row(source: QueryDatasource | BuildDatasource) -> bool:
+    """A total nothing filters. Any other source of one row at most may hold
+    none."""
+    return (
+        isinstance(source, QueryDatasource)
+        and source.group_required
+        and source.condition is None
+        and not source.grain.components
+    )
+
+
+def _totals_no_rows(check: _GroupCheck) -> bool:
+    """A total is one row over none: at its grain or not, an input that may be
+    empty is aggregated."""
+    return (
+        bool(check.downstream_concepts)
+        and all(_computes_total(c, check.parents) for c in check.downstream_concepts)
+        and not all(_surely_one_row(p) for p in check.parents)
+    )
+
+
 def _decided_by_grain(check: _GroupCheck) -> GroupRequiredResponse | None:
     target_grain, comp_grain = check.target_grain, check.comp_grain
     if comp_grain.abstract and not target_grain.abstract:
         check.log(
             "Group requirement check: upstream grain is abstract, cannot determine grouping requirement, assuming group required"
         )
+        return GroupRequiredResponse(target_grain, comp_grain, True)
+    if _totals_no_rows(check):
+        check.log("Group requirement check: a total over what may be no rows")
         return GroupRequiredResponse(target_grain, comp_grain, True)
     if comp_grain.issubset(target_grain):
         check.log(

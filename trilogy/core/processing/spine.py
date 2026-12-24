@@ -7,14 +7,14 @@ values are the spine, and the select's rows are LEFT joined onto it, so an
 empty row side leaves the spine's row with NULL keys
 (`formal/Trilogy/Population.lean`, `padded`).
 
-Every side is searched under the WHERE, so the filter runs beneath the
+Every side of rows is searched under the WHERE, so the filter runs beneath the
 aggregates and nothing above the join can drop the spine's row but the HAVING.
 What each one-row value is one row of decides how it is planned:
 
 - a total: the rows the WHERE kept, aggregated;
 - a stored `<*>` scalar or a constant beside a total: itself, unfiltered;
 - a scalar or a constant with no total: joined to the condition set, so it is
-  one row exactly where the WHERE kept one.
+  shown exactly where the WHERE kept a row.
 
 A value over both sides (`(count(x) by *) + x`), or one that is not NULL over
 missing rows (`coalesce(sum(x), 0)`), is computed above the join, where the
@@ -37,7 +37,10 @@ from trilogy.core.enums import (
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_atoms import decompose_condition
-from trilogy.core.models.build.condition_null_proofs import propagates_argument_nulls
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    propagates_argument_nulls,
+)
 from trilogy.core.models.build.conditions import (
     BoolExpr,
     BuildBetween,
@@ -131,11 +134,11 @@ def _reads_any(concept: BuildConcept, addresses: set[str]) -> bool:
     )
 
 
-def _over(concept: BuildConcept, derivations: tuple[Derivation, ...]) -> bool:
-    """`concept` is, or is an expression over, one of `derivations`."""
-    return concept.derivation in derivations or (
+def _over_row_value(concept: BuildConcept) -> bool:
+    """An aggregate or a window of the rows, or an expression over one."""
+    return (concept.derivation in ROW_VALUES and not _single(concept)) or (
         concept.derivation == Derivation.BASIC
-        and any(_over(a, derivations) for a in _arguments(concept))
+        and any(_over_row_value(a) for a in _arguments(concept))
     )
 
 
@@ -156,7 +159,7 @@ def _computed_above(concept: BuildConcept, shown: set[str], grain: set[str]) -> 
         and bool(_arguments(concept))
         and (
             _over_spine(concept)
-            or _over(concept, ROW_VALUES)
+            or _over_row_value(concept)
             or (
                 not propagates_argument_nulls(concept)
                 and (concept.address not in grain or _reads_any(concept, shown))
@@ -277,6 +280,28 @@ def _keyless_condition(
     return BuildWhereClause(conditional=reduced)
 
 
+def _having_rejects_padding(built: BuildSelectLineage, spine: Spine) -> bool:
+    """The HAVING needs a value the padded row holds NULL: beside constants
+    alone, that row is never shown."""
+    if built.having_clause is None:
+        return False
+    proven = gather_non_null_proofs(built.having_clause.conditional)
+    return any(
+        r.address in proven and not (r.zero_on_empty or _counts_window(r))
+        for r in spine.rows
+    )
+
+
+def _merged_constant(concept: BuildConcept, environment: BuildEnvironment) -> bool:
+    """A key merged with a constant, or an expression over constants."""
+    if concept.derivation == Derivation.CONSTANT:
+        return True
+    if concept.derivation == Derivation.BASIC:
+        return all(_merged_constant(a, environment) for a in _arguments(concept))
+    twins = [environment.alias_origin_lookup.get(p) for p in concept.pseudonyms]
+    return any(t is not None and t.derivation == Derivation.CONSTANT for t in twins)
+
+
 def select_spine(
     built: BuildSelectLineage | BuildMultiSelectLineage,
     outputs: list[BuildConcept],
@@ -285,6 +310,11 @@ def select_spine(
     """The sides of a select, or None for one that is all rows, or that has
     only scalars, which the WHERE keeps or drops as it does a row."""
     if not isinstance(built, BuildSelectLineage) or environment.grouping is not None:
+        return None
+    if not any(_single(c) for c in outputs if c.address not in built.hidden_components):
+        # a value's grain says whose row it is on: one of a key's grain is that
+        # row's, whatever total it reads, and a total only the HAVING reads is
+        # tested, not shown
         return None
     spine = Spine()
     where = built.where_clause
@@ -296,13 +326,30 @@ def select_spine(
         # by it
         spine.rows += [t for t in spine.totals if not t.grain.total]
         spine.totals = [t for t in spine.totals if t.grain.total]
+    elif all(t.derivation == Derivation.FILTER for t in spine.totals):
+        # `(count(id) by *) ? c` alone is the rows `c` keeps
+        return None
     if where is not None:
         spine.kept = _keyless_condition(spine, where, environment)
     if spine.totals:
         return spine
-    if not spine.rows or not (spine.scalars or spine.constants):
+    if not (spine.scalars or spine.constants) or all(
+        _merged_constant(r, environment) for r in spine.rows
+    ):
+        return None
+    if _having_rejects_padding(built, spine):
         return None
     return spine if where is None or spine.kept else None
+
+
+@dataclass
+class _Totals:
+    """The totals' nodes: one row each, and those a condition of one-row values
+    alone may leave without it (hosted with the total, it tests the total's
+    row). That row is the one over nothing, a LEFT JOIN's NULLs, its counts 0."""
+
+    heads: list[StrategyNode] = field(default_factory=list)
+    gated: list[StrategyNode] = field(default_factory=list)
 
 
 @dataclass
@@ -329,91 +376,90 @@ class _Search:
             staged_conditions=self.staged if filtered else None,
         )
 
-    def totals(self, totals: list[BuildConcept]) -> list[StrategyNode] | BuildInfo:
-        """The totals' nodes, one row each. One whose population the WHERE
-        decides without reading its rows is aggregated from that population,
-        stated."""
+    def totals(self, totals: list[BuildConcept]) -> _Totals | BuildInfo:
+        """The totals' nodes. One whose population the WHERE decides by more
+        than its rows is aggregated from that population, stated."""
+        found = _Totals()
         detached = [t for t in totals if self._detached(t)]
-        nodes: list[StrategyNode] = []
         rest = [t for t in totals if t not in detached]
-        if rest:
-            info = self.run(rest)
+        # `(count(id) by *) ? c` is no row where the total fails `c`
+        sure = [t for t in rest if isinstance(t.lineage, BuildAggregateWrapper)]
+        for group in (sure, [t for t in rest if t not in sure]):
+            if not group:
+                continue
+            info = self.run(group)
             if info.strategy_node is None:
                 return info
+            nodes = found.heads if group is sure and not self._gated() else found.gated
             nodes.append(info.strategy_node)
+        # one relation per population: the columns of every total over its rows
         inputs: dict[tuple[str, ...], list[BuildConcept]] = {}
         for total in detached:
-            key = tuple(c.address for c in self._population(total))
+            key = tuple(sorted(c.address for c in self._row_keys(total)))
             inputs.setdefault(key, []).append(total)
         for group in inputs.values():
-            info = self._records(self._population(group[0]))
+            columns = [c for total in group for c in self._population(total)]
+            info = self._records(unique(columns, "address"))
             if info.strategy_node is None:
                 return info
-            nodes.append(self._aggregate(group, info.strategy_node))
-        return nodes
+            found.heads.append(self._aggregate(group, info.strategy_node))
+        return found
 
     def _records(self, population: list[BuildConcept]) -> BuildInfo:
         """The rows a stated total aggregates. A one-row argument has the
         condition set's record, a row kept with none of the keys included."""
         if self.kept is None or not all(_single(c) for c in population):
             return self.run(population)
-        rows = self.run([self.one()])
-        if rows.strategy_node is None:
-            return rows
-        heads = self.keyless_heads(population)
-        if isinstance(heads, BuildInfo):
-            return heads
-        return BuildInfo(
-            strategy_node=_joined(heads, rows.strategy_node, population, self, True)
+        spine = Spine(
+            scalars=[c for c in population if c.address != ONE.address],
+            rows=[self.one()],
+            kept=self.kept,
         )
-
-    def keyless_heads(
-        self, scalars: list[BuildConcept]
-    ) -> list[StrategyNode] | BuildInfo:
-        """The condition set's row, first, and the scalars beside it."""
-        assert self.kept is not None
-        keyless = replace(self, conditions=[self.kept], staged=None)
-        heads: list[StrategyNode] = []
-        for search, concepts in ((keyless, [self.one()]), (self, scalars)):
-            if not concepts:
-                continue
-            info = search.run(concepts, filtered=search is keyless)
-            if info.strategy_node is None:
-                return info
-            heads.append(info.strategy_node)
-        return heads
+        return _search_sides(self, spine, population)
 
     def _detached(self, total: BuildConcept) -> bool:
-        """The WHERE tests a one-row value, no column of the total's rows, or
-        the total's argument is one."""
+        """The WHERE compares a one-row value with the total's rows, or the
+        total's argument is one."""
         if not self.conditions or not isinstance(total.lineage, BuildAggregateWrapper):
             return False
         arguments = total.lineage.function.concept_arguments
         return all(_single(a) for a in arguments) or any(
-            not atom_reads or any(_single(a) for a in atom_reads)
-            for clause in self.conditions
-            for atom in decompose_condition(clause.conditional)
-            for atom_reads in [_row_reads(atom)]
+            any(_single(r) for r in reads) and not all(_single(r) for r in reads)
+            for reads in self._atom_reads()
         )
 
-    def _population(self, total: BuildConcept) -> list[BuildConcept]:
-        """The columns of a total's input: its arguments, by their row's keys."""
-        assert isinstance(total.lineage, BuildAggregateWrapper)
-        arguments = total.lineage.function.concept_arguments
+    def _atom_reads(self) -> list[list[BuildConcept]]:
+        return [
+            _row_reads(atom)
+            for clause in self.conditions
+            for atom in decompose_condition(clause.conditional)
+        ]
+
+    def _gated(self) -> bool:
+        """A condition of one-row values alone keeps every row or none."""
+        return any(all(_single(r) for r in reads) for reads in self._atom_reads())
+
+    def _row_keys(self, total: BuildConcept) -> list[BuildConcept]:
+        """What identifies a row of a total's input: a repeated value is as
+        many records as rows hold it."""
         keys: list[BuildConcept] = []
-        for argument in arguments:
+        for argument in _total_arguments(total):
             if isinstance(argument.lineage, BuildRowsetItem):
                 rowset = argument.lineage.rowset
                 keys += self.environment.rowset_row_identity(rowset)
-            # a repeated value is as many records as rows hold it
             keys += [
                 self.environment.concepts[a]
                 for a in sorted({*(argument.keys or ()), *argument.grain.components})
                 if a in self.environment.concepts
             ]
+        return unique(keys, "address")
+
+    def _population(self, total: BuildConcept) -> list[BuildConcept]:
+        """The columns of a total's input: its arguments, by their row's keys."""
+        arguments = _total_arguments(total)
         if not arguments:
             return [self.one()]
-        return unique([*arguments, *keys], "address")
+        return unique([*arguments, *self._row_keys(total)], "address")
 
     def one(self) -> BuildConcept:
         self.environment.concepts.setdefault(ONE.address, ONE)
@@ -430,6 +476,11 @@ class _Search:
             force_group=True,
             depth=self.depth,
         )
+
+
+def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
+    assert isinstance(total.lineage, BuildAggregateWrapper)
+    return total.lineage.function.concept_arguments
 
 
 def _row_reads(atom: BoolExpr) -> list[BuildConcept]:
@@ -465,19 +516,37 @@ def search_select(
     return _search_sides(replace(search, kept=spine.kept), spine, outputs)
 
 
-def _beside(
-    search: _Search, spine: Spine, totals: bool, kept: bool
-) -> list[StrategyNode] | BuildInfo:
-    """The one-row nodes that are no total's."""
-    scalars = unique(spine.scalars, "address")
-    if kept:
-        return search.keyless_heads(scalars)
-    if not totals and not scalars:
-        scalars = unique(spine.constants[:1], "address")
-    if not scalars:
+def _beside(search: _Search, spine: Spine) -> list[StrategyNode] | BuildInfo:
+    """The stored scalars' node, if any is shown."""
+    if not spine.scalars:
         return []
-    info = search.run(scalars, filtered=False)
+    info = search.run(unique(spine.scalars, "address"), filtered=False)
     return [info.strategy_node] if info.strategy_node else info
+
+
+def _search_rows(search: _Search, rows: list[BuildConcept]) -> BuildInfo:
+    side = unique(rows, "address")
+    if all(c.derivation == Derivation.FILTER for c in side):
+        # alone, `id ? c` is the ids c keeps; beside a value, every row's
+        side = unique([*side, search.one()], "address")
+    return search.run(side)
+
+
+def _search_base(
+    search: _Search, spine: Spine, totals: list[StrategyNode]
+) -> BuildInfo:
+    """The spine's own row, where no total surely has one."""
+    if totals:
+        return BuildInfo(strategy_node=totals[0])
+    if spine.kept is None or spine.totals:
+        return search.run([search.one()], filtered=False)
+    keyless = replace(search, conditions=[spine.kept], staged=None)
+    return keyless.run([search.one()])
+
+
+def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
+    held = {c.address for c in node.usable_outputs}
+    return held == {c.address for c in outputs}
 
 
 def _search_sides(
@@ -486,18 +555,38 @@ def _search_sides(
     totals = search.totals(unique(spine.totals, "address"))
     if isinstance(totals, BuildInfo):
         return totals
-    kept = search.kept is not None and not totals
-    beside = _beside(search, spine, bool(totals), kept)
+    beside = _beside(search, spine)
     if isinstance(beside, BuildInfo):
         return beside
-    heads = [*totals, *beside]
-    rows: StrategyNode | None = None
+    rows: list[StrategyNode] = []
     if spine.rows:
-        info = search.run(unique(spine.rows, "address"))
+        info = _search_rows(search, spine.rows)
         if info.strategy_node is None:
             return info
-        rows = info.strategy_node
-    return BuildInfo(strategy_node=_joined(heads, rows, outputs, search, kept))
+        rows = [info.strategy_node]
+    if beside and not spine.totals and spine.kept is None:
+        # neither side surely has a row
+        return BuildInfo(
+            strategy_node=_joined(beside[0], rows, [], outputs, search, full=True)
+        )
+    base = _search_base(search, spine, totals.heads)
+    if base.strategy_node is None:
+        return base
+    others = [*totals.heads[1:], *totals.gated, *beside]
+    if not rows and not others and _holds(base.strategy_node, outputs):
+        return base
+    # the condition set's row is one of no key: rows it says nothing of stand
+    # without it
+    return BuildInfo(
+        strategy_node=_joined(
+            base.strategy_node,
+            rows,
+            others,
+            outputs,
+            search,
+            full=not spine.totals,
+        )
+    )
 
 
 def may_pad(ctes: list[CTE | UnionCTE]) -> bool:
@@ -545,26 +634,19 @@ class SpineNode(MergeNode):
 
 
 def _joined(
-    heads: list[StrategyNode],
-    rows: StrategyNode | None,
+    base: StrategyNode,
+    rows: list[StrategyNode],
+    beside: list[StrategyNode],
     outputs: list[BuildConcept],
     search: _Search,
-    kept: bool,
+    full: bool,
 ) -> StrategyNode:
-    # the condition set's row is one of no key: rows it says nothing of stand
-    # without it, and the scalars are beside either
-    rest, last = ([rows], heads[1:]) if kept else (heads[1:], [rows])
-    parents = [p for p in (heads[0], *rest, *last) if p is not None]
-    outer = JoinType.FULL if kept else JoinType.LEFT_OUTER
-    joins = [
-        NodeJoin(
-            left=heads[0],
-            right=p,
-            join_type=outer if p is rows else JoinType.INNER,
-            concepts=[],
-        )
-        for p in parents[1:]
-    ]
+    """`base`'s row, the rows, and the one-row values beside them, each NULL
+    where it has none; `full` where `base` may have no row either."""
+    padded = [(p, JoinType.FULL if full else JoinType.LEFT_OUTER) for p in rows]
+    left = [(p, JoinType.LEFT_OUTER) for p in beside]
+    joined = [*padded, *left] if full else [*left, *padded]
+    parents = [base, *(p for p, _ in joined)]
     return SpineNode(
         input_concepts=unique(
             [c for p in parents for c in p.usable_outputs], "address"
@@ -572,9 +654,17 @@ def _joined(
         output_concepts=unique(outputs, "address"),
         environment=search.environment,
         parents=parents,
-        node_joins=joins,
-        partial_concepts=list(rows.partial_concepts) if rows else [],
-        nullable_concepts=[*rows.usable_outputs] if rows else [],
+        node_joins=[
+            NodeJoin(left=base, right=p, join_type=how, concepts=[])
+            for p, how in joined
+        ],
+        partial_concepts=unique(
+            [c for p in parents for c in p.partial_concepts], "address"
+        ),
+        nullable_concepts=unique(
+            [c for p in parents[0 if full else 1 :] for c in p.usable_outputs],
+            "address",
+        ),
         preserve_parents=True,
         depth=search.depth,
     )

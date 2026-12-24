@@ -4,7 +4,7 @@ arguments read off them."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
@@ -370,6 +370,19 @@ class CanonicalBuildConceptList(_BuildConceptSet):
         return concept.canonical_address
 
 
+def _stored_in(
+    read: Callable[[object], list[BuildConcept]], items: Iterable[object]
+) -> list[BuildConcept]:
+    """The columns a written list names (`g in (fun, 9)`); its constants render
+    as their values."""
+    return [
+        c
+        for item in items
+        for c in read(item)
+        if c.derivation != Derivation.CONSTANT
+    ]
+
+
 def get_concept_row_arguments(expr) -> list[BuildConcept]:
     output = []
     if isinstance(expr, BuildConcept):
@@ -378,8 +391,7 @@ def get_concept_row_arguments(expr) -> list[BuildConcept]:
     elif isinstance(expr, BuildConceptArgs):
         output += expr.row_arguments
     elif isinstance(expr, (tuple, list)):
-        # a list may name columns: `g in (fun, 9)`
-        output += [c for item in expr for c in get_concept_row_arguments(item)]
+        output += _stored_in(get_concept_row_arguments, expr)
     return output
 
 
@@ -394,8 +406,7 @@ def get_concept_arguments(expr) -> list[BuildConcept]:
     ):
         output += expr.concept_arguments
     elif isinstance(expr, (tuple, list)):
-        # a list may name columns: `g in (fun, 9)`
-        output += [c for item in expr for c in get_concept_arguments(item)]
+        output += _stored_in(get_concept_arguments, expr)
     return output
 
 

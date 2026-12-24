@@ -28,7 +28,7 @@ datasource orders (id: order_id, region: region, amount: amount)
 grain (order_id) address orders_tbl;
 """
 
-_QUERY = "select coalesce(sum(amount), 0) as total;"
+_QUERY = "select region, upper(region) as u, coalesce(sum(amount), 0) as total;"
 
 
 class _GrainLog:

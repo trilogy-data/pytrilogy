@@ -232,16 +232,20 @@ class CTE(CTEGrouping):
                 for c in self.output_columns
                 if c.address not in self.hidden_concepts
             )
-            and any(self._aggregates_here(c) for c in self.output_columns)
+            and any(
+                self.computes_total(c)
+                for c in self.output_columns
+                if self.group_to_grain or c.address not in self.hidden_concepts
+            )
         )
 
-    def _aggregates_here(self, c: BuildConcept) -> bool:
+    def computes_total(self, c: BuildConcept) -> bool:
         if any(c.address == r.address for r in self.rollup_concepts):
             return True
         if self.source_map.get(c.address) or c.lineage is None:
             return False
         return isinstance(c.lineage, BuildAggregateWrapper) or any(
-            self._aggregates_here(a) for a in c.lineage.concept_arguments
+            self.computes_total(a) for a in c.lineage.concept_arguments
         )
 
     @property
