@@ -86,7 +86,7 @@ def calculate_derivation(lineage: Any, purpose: Purpose) -> Derivation:
             return derivation
     if isinstance(lineage, (BuildFunction, Function)):
         operated = _function_derivation(lineage.operator)
-        if operated is not None:
+        if operated is not None and not _names_constant(lineage):
             return operated
     if isinstance(lineage, BuildFunction):
         if not lineage.concept_arguments or all(
@@ -97,6 +97,15 @@ def calculate_derivation(lineage: Any, purpose: Purpose) -> Derivation:
     if purpose == Purpose.CONSTANT:
         return Derivation.CONSTANT
     return Derivation.ROOT
+
+
+def _names_constant(lineage: BuildFunction | Function) -> bool:
+    """`one as c`: the alias holds the constant's value, reading no concept."""
+    return (
+        isinstance(lineage, BuildFunction)
+        and lineage.operator == FunctionType.ALIAS
+        and not lineage.concept_arguments
+    )
 
 
 def lineage_has_inline_aggregate(node: Any) -> bool:

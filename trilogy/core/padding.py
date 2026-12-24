@@ -1928,7 +1928,7 @@ def _hold_completed(cte: CTE, havings: list[_BodyHaving]) -> None:
 def _gates_on(reader: CTE, total: CTE) -> tuple[set[str], set[str]]:
     """What keeps all of `reader`'s rows beside `total` or none."""
     atoms = decompose_condition(reader.condition) if reader.condition else []
-    sides = [_one_row_side(j) for j in reader.joins]
+    sides = [one_row_side(j) for j in reader.joins]
     return {str(a) for a in atoms if _one_row(a)}, {
         s.name for s in sides if s is not None and s is not total
     }
@@ -2088,7 +2088,6 @@ def _pad_bodies(ctes: list[CTE | UnionCTE], final: CTE, own_filter: bool) -> Non
                 select = c.lineage.rowset.select
                 if (
                     isinstance(select, SelectLineage)
-                    and select.where_clause is not None
                     and select.having_clause is None
                     and select.limit is None
                 ):
@@ -2158,6 +2157,24 @@ def _rebase_on_rows(final: CTE, total: CTE) -> bool:
     final.base_name_override = final.base_alias_override = first.right.name
     final.joins = [*final.joins[1:], replace(first, left=None, right=total)]
     return True
+
+
+def _lift_totals(ctes: list[CTE | UnionCTE], final: CTE) -> None:
+    """Beside a total the final keeps, one joined below it is on every row too
+    only where the final joins it itself."""
+    if not _padded_totals(final):
+        return
+    for side in _row_sources(final):
+        for total in _padded_totals(side):
+            if any(p is total for p in final.parent_ctes) or not _compute_beside_total(
+                ctes, final, side, total
+            ):
+                continue
+            final.parent_ctes = assume_unique([*final.parent_ctes, total])
+            final.joins = [
+                *final.joins,
+                Join(right=total, join_type=JoinType.LEFT_OUTER),
+            ]
 
 
 def _pad_over_total(
@@ -2241,7 +2258,7 @@ def _restore_having(final: CTE) -> None:
         final.condition = combine_condition_atoms([*rest, *final.completed_atoms])
 
 
-def _one_row_side(join: Join | UnnestJoin) -> CTE | None:
+def one_row_side(join: Join | UnnestJoin) -> CTE | None:
     if not _on_nothing(join) or not isinstance(join, Join):
         return None
     side = join.right
@@ -2256,7 +2273,7 @@ def _one_row_side(join: Join | UnnestJoin) -> CTE | None:
 
 def scalar_side(join: Join | UnnestJoin) -> bool:
     """A join on nothing to stored scalars alone: one row, whatever the rest."""
-    side = _one_row_side(join)
+    side = one_row_side(join)
     return side is not None and all(
         _reads_stored_scalar(c, set()) and not c.aggregate_lineage and not c.grain.total
         for c in _visible(side)
@@ -2269,7 +2286,7 @@ def past_total(join: Join | UnnestJoin) -> bool:
     return scalar_side(join) or (
         isinstance(join, Join)
         and join.join_type == JoinType.LEFT_OUTER
-        and _one_row_side(join) is not None
+        and one_row_side(join) is not None
     )
 
 
@@ -2388,20 +2405,32 @@ def tested_sources(
 
 
 def _one_row_sides_last(cte: CTE) -> None:
-    """A one-row side LEFT joined on nothing is beside every row, the padded
-    one too, once it joins after the total that pads it."""
+    """A one-row side joined on nothing is beside every row, the padded one
+    too, once it joins after the total that pads it: LEFT where it was, or
+    padding beside a total whose own join tests the WHERE."""
     if not _padding_sides(cte):
         return
     tested = tested_sources(cte, cte.joins, cte.condition)
+    gated = any(
+        isinstance(j, Join)
+        and j.join_type == JoinType.RIGHT_OUTER
+        and j.condition is not None
+        and one_row_side(replace(j, condition=None)) is not None
+        for j in cte.joins
+    )
+    kinds = OUTER_JOIN_TYPES if gated else (JoinType.LEFT_OUTER,)
     late = [
         j
         for j in cte.joins
         if isinstance(j, Join)
-        and j.join_type == JoinType.LEFT_OUTER
-        and _one_row_side(j) is not None
+        and j.join_type in kinds
+        and one_row_side(j) is not None
         and j.right.name not in tested
     ]
-    cte.joins = [*(j for j in cte.joins if all(j is not x for x in late)), *late]
+    cte.joins = [
+        *(j for j in cte.joins if all(j is not x for x in late)),
+        *(replace(j, join_type=JoinType.LEFT_OUTER) for j in late),
+    ]
 
 
 def _total_read(cte: CTE, address: str) -> CTE | None:
@@ -2481,7 +2510,7 @@ def _gate_rows(final: CTE, gate: BoolExpr, authored: set[str]) -> None:
     all of them or none, and the totals join after: `A RIGHT JOIN s ON w
     INNER JOIN t`."""
     reads = {c.address for c in gate.concept_arguments}
-    sides = [(j, s) for j in final.joins if (s := _one_row_side(j)) is not None]
+    sides = [(j, s) for j in final.joins if (s := one_row_side(j)) is not None]
     host, side = next(
         ((j, s) for j, s in sides if reads <= {c.address for c in s.output_columns}),
         (None, None),
@@ -2872,7 +2901,7 @@ def _gate_body(
         and _shows(cte, j.right)
     ]
     for join in list(cte.joins):
-        side = _one_row_side(join)
+        side = one_row_side(join)
         if side is None or not isinstance(join, Join) or not scalar_side(join):
             continue
         if not totals or own & {c.address for c in side.output_columns}:
@@ -2987,7 +3016,7 @@ def _pad_onto_kept_row(cte: CTE) -> None:
         return
     assert isinstance(held.right, CTE)
     rest = [j for j in cte.joins if j is not held]
-    beside = [j for j in rest if _one_row_side(j) is not None]
+    beside = [j for j in rest if one_row_side(j) is not None]
     cte.joins = [
         *(j for j in rest if j not in beside),
         replace(held, join_type=JoinType.RIGHT_OUTER),
@@ -3176,6 +3205,56 @@ def _gate_joined_totals(cte: CTE, ctes: list[CTE | UnionCTE]) -> None:
         _add_atoms(total, gates[0], atoms)
 
 
+def _total_ungated(side: CTE, gates: set[str]) -> bool:
+    """`side` shows a total over rows a gate in `gates` rejects: the gate is
+    its own CTE, or no CTE the total is computed in reads one."""
+    if side.name in gates:
+        return True
+    below = [
+        p
+        for p in side.parent_ctes
+        if isinstance(p, CTE)
+        and p.name not in gates
+        and not p.grain.components
+        and any(map(_shows_total, _visible(p)))
+    ]
+    if below:
+        return any(_total_ungated(p, gates) for p in below)
+    return not any(_reads_cte(side, gate, set()) for gate in gates)
+
+
+def _where_drops_total(final: CTE) -> None:
+    """A total `final` shows is not over the rows its one-row gates keep, so
+    where they fail its whole row is the padded one: the WHERE is set to drop
+    the total's own, and the padded row is written out."""
+    tests = [c for a in _one_row_tests(final) for c in a.row_arguments]
+    gates = {n for c in tests for n in final.source_map.get(c.address, [])}
+    read = {
+        n
+        for c in _visible(final)
+        if _shows_total(c)
+        for n in final.source_map.get(c.address, [])
+    }
+    if not any(
+        p.name in read and isinstance(p, CTE) and _total_ungated(p, gates)
+        for p in final.parent_ctes
+    ):
+        return
+    held = [j.condition for j in final.joins if isinstance(j, Join) and j.condition]
+    final.joins = [
+        (
+            replace(j, join_type=JoinType.FULL, condition=None)
+            if isinstance(j, Join) and j.condition
+            else j
+        )
+        for j in final.joins
+    ]
+    final.condition = combine_condition_atoms(
+        [a for w in [final.condition, *held] if w for a in decompose_condition(w)]
+    )
+    final.where_filters_total = True
+
+
 def _reads_only(side: CTE, reader: CTE, ctes: list[CTE | UnionCTE]) -> bool:
     """`reader` alone reads `side`, and keeps no row the gates of `side` drop."""
     tested = _one_row_tests(reader)
@@ -3275,6 +3354,8 @@ def _pad_body_end(
     values = _body_values(end, name)
     if values is not None:
         end.pad_total = _write_padded_row(end, values, ctes)
+        if end.pad_total and _one_row_tests(end):
+            _where_drops_total(end)
 
 
 def _body_end(ctes: list[CTE | UnionCTE], name: str, columns: set[str]) -> CTE | None:
@@ -3338,6 +3419,7 @@ def mark_padding(
             _gate_rows(final, statement.row_gate.conditional, authored)
         else:
             _ungroup_total(final, ctes, shown)
+            _lift_totals(ctes, final)
             gate_beside_total(final, ctes, shown)
             _scalars_last(final)
         _restore_having(final)
@@ -3393,6 +3475,8 @@ def mark_padding(
         )
     if pads and not final.pad_total and _may_lose_total(statement):
         final.pad_total = _padded_row(final, statement, ctes)
+        if final.pad_total and _one_row_tests(final):
+            _where_drops_total(final)
     if bodied:
         _pad_body_end(ctes, final, statement)
     if _filtered(statement):

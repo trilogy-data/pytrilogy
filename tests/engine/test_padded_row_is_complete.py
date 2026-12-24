@@ -121,3 +121,92 @@ def test_a_failed_gate_lets_no_row_through():
 def test_a_stored_table_gates_a_total(where: str, rows: list[tuple]):
     query = f"where {where} select city, sum(x) by * as total, fs;"
     assert sorted(_rows(POPULATED, query, stored=True)) == rows
+
+
+NO_ROWS = NO_TREES.replace("as t(city, pop)", "as t(city, pop) where 1 = 0")
+GATED = "count(tree) by * > 5"
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["query", "table"])
+@pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize(
+    "model,where,keys,values,rows",
+    [
+        # every total is beside the padded row, whichever holds the gate
+        (
+            POPULATED,
+            GATED,
+            ["tree"],
+            ["count_distinct(city) by *", "(count(tree) by *) + fs"],
+            {(None, 0, 47)},
+        ),
+        (
+            POPULATED,
+            GATED,
+            ["tree", "city"],
+            ["count(city) by *", "coalesce(sum(x) by *, 0)"],
+            {(None, None, 0, 0)},
+        ),
+        (
+            POPULATED,
+            GATED,
+            ["city", "pop"],
+            ["sum(x ? height > 7) by *", "(sum(x) by *) + sum(x)"],
+            {(None, None, None, None)},
+        ),
+        (
+            NO_TREES,
+            "count(tree) by * > 2",
+            ["city", "pop"],
+            ["fs + 1", "(count(tree) by *) + fs", "count(city) by *"],
+            {(None, None, 48, 47, 0)},
+        ),
+        # and beside a kept row the other side of a join lacks
+        (
+            POPULATED,
+            "pop in (10, 20)",
+            ["tree", "city"],
+            ["(max(x) by *) - x", "sum(x) by *", "count_distinct(city) by *"],
+            {(1, 1, 0, 205, 2), (2, 1, 195, 205, 2), (None, 3, None, 205, 2)},
+        ),
+        (
+            NO_ROWS,
+            None,
+            ["city", "pop"],
+            ["(sum(x) by *) + sum(x)", "coalesce(sum(x) by *, 0)"],
+            {(None, None, None, 0)},
+        ),
+        (
+            POPULATED,
+            None,
+            ["city", "pop"],
+            ["(sum(x) by *) + sum(x)", "coalesce(sum(x) by *, 0)"],
+            {(1, 10, 710, 505), (2, 1, 805, 505), (3, 20, None, 505)},
+        ),
+    ],
+)
+def test_every_total_is_on_every_row(model, where, keys, values, rows, body, stored):
+    named = [*keys, *(f"{v} as v{i}" for i, v in enumerate(values))]
+    query = f"select {', '.join(named)};"
+    if where:
+        query = f"where {where} {query}"
+    if body:
+        read = [f"r.{c}" for c in [*keys, *(f"v{i}" for i in range(len(values)))]]
+        query = f"rowset r <- {query} select {', '.join(read)};"
+    got = _rows(model, query, stored)
+    assert len(got) == len(rows)
+    assert set(got) == rows
+
+
+@pytest.mark.parametrize("beside", ["", ", (sum(x) by *) as total"])
+def test_a_count_does_not_change_with_its_siblings(beside: str):
+    query = (
+        "where pop in (10, 20) "
+        f"select city, sum(x) as s, count(city) by * as n{beside};"
+    )
+    assert {(row[0], row[2]) for row in _rows(POPULATED, query)} == {(1, 2), (3, 2)}
+
+
+def test_a_renamed_constant_keeps_the_key():
+    query = "where fs > 40 select city, one as c;"
+    assert sorted(_rows(POPULATED, query)) == [(1, 1), (2, 1), (3, 1)]

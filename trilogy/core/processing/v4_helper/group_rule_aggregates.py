@@ -178,6 +178,29 @@ def _fold_distinct_rewritable_buckets(
     return distinct_by_key
 
 
+def _count_streams(
+    layer: list[NodeItem],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+) -> list[list[NodeItem]]:
+    """`layer`, less the counts of a key that a sibling's rows hold in part: a
+    total of another aggregate reads that aggregate's rows, which lack a key its
+    source binds `~` and has no row for (`count(city) by *` beside `sum(x) by *`
+    and `sum(x) by city`)."""
+    partial = {
+        address
+        for node, data in layer
+        for pred in lineage_predecessors(concept_graph, concept_edges, node)
+        if concept_attrs[pred].derivation == Derivation.AGGREGATE
+        for address in data.aggregate_partial_keys
+    }
+    counts = [(n, d) for n, d in layer if d.counted_key in partial]
+    if not counts or len(counts) == len(layer):
+        return [layer]
+    return [[(n, d) for n, d in layer if d.counted_key not in partial], counts]
+
+
 def _partition_standard_aggregates(
     items: list[NodeItem],
     concept_graph: nx.DiGraph,
@@ -202,7 +225,11 @@ def _partition_standard_aggregates(
         (key, layer_index, layer)
         for key, members in entries.items()
         for layer_index, layer in enumerate(
-            _lineage_layers(members, concept_graph, concept_edges)
+            stream
+            for whole in _lineage_layers(members, concept_graph, concept_edges)
+            for stream in _count_streams(
+                whole, concept_graph, concept_edges, concept_attrs
+            )
         )
     ]
     buckets: list[GroupBucket] = []

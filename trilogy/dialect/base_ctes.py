@@ -29,6 +29,7 @@ from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
 from trilogy.core.padding import (
+    one_row_side,
     past_total,
     scalar_side,
     tested_sources,
@@ -756,6 +757,15 @@ def _keeps_a_row(cte: CTE) -> bool:
     return kept
 
 
+def _joined_to(join: Join, joins: list[Join | UnnestJoin]) -> bool:
+    """Another join reads `join`'s right side as its left."""
+    return any(
+        other.left is join.right or any(p.node is join.right for p in other.pairs)
+        for other in joins
+        if other is not join and isinstance(other, Join)
+    )
+
+
 def _where_beside_total(
     cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
 ) -> tuple[list[Join | UnnestJoin], BoolExpr | None]:
@@ -770,15 +780,7 @@ def _where_beside_total(
         if not isinstance(join, Join) or not _pads_total(join):
             continue
         name = join.right.name
-        if any(
-            other is not join
-            and isinstance(other, Join)
-            and (
-                other.left is join.right
-                or any(p.node is join.right for p in other.pairs)
-            )
-            for other in joins
-        ):
+        if _joined_to(join, joins):
             continue
         tested = tested_sources(cte, joins, where)
         after = [
@@ -786,7 +788,20 @@ def _where_beside_total(
             for j in joins[joins.index(join) + 1 :]
             if past_total(j) and isinstance(j, Join) and j.right.name not in tested
         ]
-        rest = [j for j in joins if j is not join and j not in after]
+        totals = [
+            j
+            for j in joins
+            if isinstance(j, Join)
+            and j is not join
+            and j.join_type in (JoinType.FULL, JoinType.RIGHT_OUTER)
+            and one_row_side(j) is not None
+            and j.right.name not in tested
+            and not _joined_to(j, joins)
+        ]
+        rest = [j for j in joins if j is not join and j not in after + totals]
+        after += [
+            replace(j, join_type=JoinType.LEFT_OUTER) for j in totals if j not in after
+        ]
         if where is None or any(
             name in cte.source_map.get(a, [])
             for c in where.concept_arguments
