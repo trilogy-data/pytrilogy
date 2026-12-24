@@ -329,3 +329,27 @@ select
     assert row.total_quantity == 11
     assert row.any_premium == 1
     assert row.all_premium == 0
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("round(n, -1)", 20),
+        ("round(n, -2)", 0),
+        ("round(m, -1)", -20),
+        ("round(n + 8, -1)", 30),
+        ("round(f, digits)", 1300),
+        ("round(f, 0)", 1250),
+    ],
+)
+def test_round_negative_digits(expr: str, expected: int):
+    # half away from zero at the power of ten, as DuckDB returns
+    executor = Dialects.SQLITE.default_executor()
+    query = f"""
+const n <- 17;
+const m <- -15;
+const f <- 1250.0;
+const digits <- -2;
+select {expr} as r;
+"""
+    assert executor.execute_text(query)[-1].fetchall()[0].r == expected
