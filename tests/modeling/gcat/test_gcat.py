@@ -51,6 +51,7 @@ LIMIT (100)"""
 # cached snapshot does; the live one is backfilled), so each such dimension's
 # complete binding of its key fails containment.
 ORPHAN_KEYS = {
+    ("local.launch_tag", "launch_info"),
     ("org.code", "organizations"),
     ("payload.launch.org.code", "organizations"),
     ("payload.launch.platform.code", "platform_info"),
