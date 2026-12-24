@@ -54,7 +54,8 @@ column; the grain does.
   empty groups (`padded_value_is_evaluated`, `padded_row_values`): beside
   `count(x) by *`, `coalesce(sum(x), 0)` is 0 and `x is null` is true. No
   field removes that row or changes a key (`completed_survives_beside_total`,
-  `completed_same_keys`).
+  `completed_same_keys`). A column that reads a key is of the key's row,
+  whatever total it reads (`(count(x) by *) + x`), and stands no row.
 - HAVING filters result rows (`having_filters_results`); a WHERE's results
   need not satisfy it (`where_admits_unsatisfying_value`).
 
@@ -616,16 +617,18 @@ inductive Expr (C T κ : Type) where
   | app (f : Option Int → Option Int → Option Int) (a b : Expr C T κ)
 
 omit [DecidableEq C] [DecidableEq T] in
-def Expr.hasTotal {κ : Type} : Expr C T κ → Bool
-  | .item i => i.isTotal
-  | .app _ a b => a.hasTotal || b.hasTotal
+/-- The column reads totals and scalars alone: its grain is `<*>`, so it has a
+value with no group. One that reads a key too is the key's row's. -/
+def Expr.isSingle {κ : Type} : Expr C T κ → Bool
+  | .item _ => true
+  | .app _ a b => a.isSingle && b.isSingle
   | _ => false
 
 omit [DecidableEq C] [DecidableEq T] in
-/-- The column reads a total or a scalar, which has a value with no group. -/
-def Expr.hasItem {κ : Type} : Expr C T κ → Bool
-  | .item _ => true
-  | .app _ a b => a.hasItem || b.hasItem
+/-- A `<*>` column that reads a total. -/
+def Expr.isTotal {κ : Type} : Expr C T κ → Bool
+  | .item i => i.isTotal
+  | .app _ a b => a.isSingle && b.isSingle && (a.isTotal || b.isTotal)
   | _ => false
 
 /-- A column's value on the row of key `k`, whose group is `g`. -/
@@ -643,7 +646,7 @@ def completed {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
     List (Option κ × List (Option Int)) :=
   match dedup ((kept p rows).filterMap key) with
   | [] =>
-    if cols.any Expr.hasTotal || (cols.any Expr.hasItem && !(kept p rows).isEmpty) then
+    if cols.any Expr.isTotal || (cols.any Expr.isSingle && !(kept p rows).isEmpty) then
       [(none, cols.map (·.eval rows (kept p rows) [] none))]
     else []
   | ks => ks.map fun g =>
@@ -660,7 +663,7 @@ theorem padded_is_completed {κ : Type} [DecidableEq κ] (key : Row C T → Opti
   | nil =>
     cases items with
     | nil => simp
-    | cons _ _ => simp [List.any_map, Function.comp_def, Expr.hasTotal, Expr.hasItem, Expr.eval]
+    | cons _ _ => simp [List.any_map, Function.comp_def, Expr.isTotal, Expr.isSingle, Expr.eval]
   | cons _ _ => simp [List.map_map, Function.comp_def, Expr.eval]
 
 /-- **The padded row is evaluated, not blanked**: a column over leaves is the
@@ -674,7 +677,7 @@ theorem padded_value_is_evaluated {κ : Type} (all k : List (Row C T))
 and a bare aggregate included. -/
 theorem completed_survives_beside_total {κ : Type} [DecidableEq κ]
     (key : Row C T → Option κ) (cols more : List (Expr C T κ)) (p : Pred C T)
-    (rows : List (Row C T)) (h : cols.any Expr.hasTotal) :
+    (rows : List (Row C T)) (h : cols.any Expr.isTotal) :
     completed key (cols ++ more) p rows ≠ [] := by
   unfold completed
   cases dedup ((kept p rows).filterMap key) with
@@ -684,7 +687,7 @@ theorem completed_survives_beside_total {κ : Type} [DecidableEq κ]
 /-- **A field added beside a total changes no key.** -/
 theorem completed_same_keys {κ : Type} [DecidableEq κ] (key : Row C T → Option κ)
     (cols more : List (Expr C T κ)) (p : Pred C T) (rows : List (Row C T))
-    (h : cols.any Expr.hasTotal) :
+    (h : cols.any Expr.isTotal) :
     (completed key (cols ++ more) p rows).map Prod.fst
       = (completed key cols p rows).map Prod.fst := by
   unfold completed
@@ -862,6 +865,13 @@ theorem padded_row_values :
         .app plus (.item countX) xCol, .item countX] (xGt 100) (src x12)
       = [(none, [none, some 1, some (-1), some 0, some 1, none, some 0, none, some 0])] := by
   decide
+
+/-- A row's value over a total is the row's, however it is written: beside no
+total of its own there is no padded row. -/
+example : completed xKey [xCol, .app plus (.item countX) xCol] (xGt 100) (src x12) = [] := by
+  decide
+example : completed xKey [xCol, .app plus (.item countX) (.item (lit 1))] (xGt 100) (src x12)
+    = [(none, [none, some 1])] := by decide
 
 /-- With neither a total nor a scalar there is no padded row; a scalar's
 stands where the WHERE kept a row: `select x, count(id), 1`. -/

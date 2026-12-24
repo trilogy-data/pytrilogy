@@ -247,30 +247,11 @@ def is_total(text: str) -> bool:
     return rest != text and not NOT_TOTAL.search(rest)
 
 
-def _unfiltered(text: str) -> str:
-    """The text without its `x ? condition` conditions: they decide which rows
-    qualify, and are no part of the value."""
-    out, depth, skip = [], 0, None
-    for char in text:
-        depth += {"(": 1, ")": -1}.get(char, 0)
-        if skip is not None and depth < skip:
-            skip = None
-        if char == "?" and skip is None:
-            skip = depth
-        if skip is None:
-            out.append(char)
-    return "".join(out)
-
-
-def reads_total(text: str) -> bool:
-    return is_total(text) or TOTAL_AGG.search(_unfiltered(text)) is not None
-
-
 def padded(keys, texts: list[str]) -> dict[tuple, list[dict]]:
-    """No row kept beside a total, or a value over one: one row of NULL keys,
-    the total over nothing (`padded_survives_beside_total`). A HAVING filters
-    it like any other row (`having_filters_results`)."""
-    return {(None,) * len(keys): []} if any(map(reads_total, texts)) else {}
+    """No row kept beside a total: one row of NULL keys, the total over nothing
+    (`padded_survives_beside_total`). A HAVING filters it like any other row
+    (`having_filters_results`)."""
+    return {(None,) * len(keys): []} if any(map(is_total, texts)) else {}
 
 
 def oracle(keys, targets, where, having) -> list[tuple]:
