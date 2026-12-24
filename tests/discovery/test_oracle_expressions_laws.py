@@ -349,3 +349,49 @@ def test_two_lefts_met_on_another_key_each_keep_their_pair(
     sql = executor("summary").generate_sql(query)[-1]
     rows = executor("summary").execute_raw_sql(sql).fetchall()
     assert same_rows(rows, expected), f"{query}\n{sql}"
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize(
+    "where",
+    [
+        "count(tree_id) by * > 50",
+        "min(height) by * > 2 and height > 1",
+        "height > 100 and count(tree_id) by * > 2",
+    ],
+)
+@pytest.mark.parametrize("key", ["tree_id", "city"])
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (
+            ["count(tree_id) by city", "count(tree_id) by * + count(height) by *"],
+            (0, 0),
+        ),
+        (
+            ["count(tree_id) by city / count(tree_id) by *", "count(tree_id) by * + 1"],
+            (None, 1),
+        ),
+        (
+            ["count(tree_id) by city / count(tree_id) by *", "sum(height) by *"],
+            (None, None),
+        ),
+        (
+            [
+                "count(tree_id) by city / count(tree_id) by *",
+                "count_distinct(city) by * - 1",
+            ],
+            (None, -1),
+        ),
+        (["count(height) by tree_id + 1", "count(tree_id) by *"], (1, 0)),
+    ],
+)
+def test_a_gate_on_a_total_empties_every_total(
+    model: str, body: bool, where: str, key: str, values: list[str], expected: tuple
+) -> None:
+    query = f"where {where} select {key}, {values[0]} as v0, {values[1]} as v1;"
+    if body:
+        query = f"with r as {query} select r.{key}, r.v0, r.v1;"
+    rows = executor(model).execute_text(query)[-1].fetchall()
+    assert [tuple(row) for row in rows] == [(None, *expected)]

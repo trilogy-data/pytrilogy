@@ -1026,7 +1026,9 @@ def _padded_row(
 ) -> bool:
     keys = statement.grain.components
     values = {
-        c.address: c for c in _visible(final) if c.address not in keys or c.grain.total
+        c.address: c
+        for c in _visible(final)
+        if c.address not in keys or c.grain.total or c.lineage is not None
     }
     return _write_padded_row(final, values, ctes)
 
@@ -2160,7 +2162,7 @@ def _lift_totals(ctes: list[CTE | UnionCTE], final: CTE) -> None:
             final.parent_ctes = assume_unique([*final.parent_ctes, total])
             final.joins = [
                 *final.joins,
-                Join(right=total, join_type=JoinType.LEFT_OUTER),
+                Join(right=total, join_type=JoinType.FULL),
             ]
 
 
@@ -3192,9 +3194,17 @@ def _gate_joined_totals(cte: CTE, ctes: list[CTE | UnionCTE]) -> None:
         _add_atoms(total, gates[0], atoms)
 
 
-def _total_ungated(side: CTE, gates: set[str]) -> bool:
+def _gate_atoms(cte: CTE, seen: set[str]) -> list[BoolExpr]:
+    """The one-row tests `cte`, or a CTE it is computed from, makes."""
+    seen.add(cte.name)
+    below = [p for p in cte.parent_ctes if isinstance(p, CTE) and p.name not in seen]
+    return _one_row_tests(cte) + [a for p in below for a in _gate_atoms(p, seen)]
+
+
+def _total_ungated(side: CTE, gates: set[str], tested: set[str]) -> bool:
     """`side` shows a total over rows a gate in `gates` rejects: the gate is
-    its own CTE, or no CTE the total is computed in reads one."""
+    its own CTE, or no CTE the total is computed in makes its test, of the
+    values `tested`."""
     if side.name in gates:
         return True
     below = [
@@ -3206,27 +3216,77 @@ def _total_ungated(side: CTE, gates: set[str]) -> bool:
         and any(map(_shows_total, _visible(p)))
     ]
     if below:
-        return any(_total_ungated(p, gates) for p in below)
-    return not any(_reads_cte(side, gate, set()) for gate in gates)
+        return any(_total_ungated(p, gates, tested) for p in below)
+    return not any(
+        c.address in tested for a in _gate_atoms(side, set()) for c in a.row_arguments
+    )
+
+
+def _test(cte: CTE, atoms: list[BoolExpr], gate: CTE) -> None:
+    """`cte` makes the tests `atoms`, of values it reads off `gate`."""
+    where = decompose_condition(cte.condition) if cte.condition else []
+    cte.condition = combine_condition_atoms([*where, *atoms])
+    read = {c.address for atom in atoms for c in atom.row_arguments}
+    cte.source_map |= {address: [gate.name] for address in read}
+    gate.hidden_concepts = gate.hidden_concepts - read
+
+
+def _test_beside_total(end: CTE) -> None:
+    """A gate the rows of `end` were tested by below it is tested in `end`
+    too, where a total joined there holds the gate's value."""
+    for total in _padded_totals(end):
+        held = {c.address for c in _visible(total)}
+        for side in _row_sources(end):
+            if side is total:
+                continue
+            for atom in _gate_atoms(side, {total.name}):
+                read = {c.address for c in atom.row_arguments}
+                if read <= held:
+                    _test(end, [atom], total)
+
+
+def _totals_within(concept: BuildConcept) -> list[BuildConcept]:
+    """The totals `concept` is computed from, at any depth."""
+    arguments = concept.lineage.concept_arguments if concept.lineage else []
+    totals = [
+        a
+        for a in arguments
+        if a.grain.total and a.granularity == Granularity.SINGLE_ROW
+    ]
+    return totals + [t for a in arguments for t in _totals_within(a)]
 
 
 def _where_drops_total(final: CTE) -> None:
     """A total `final` shows is not over the rows its one-row gates keep, so
     where they fail its whole row is the padded one: the WHERE is set to drop
     the total's own, and the padded row is written out."""
-    tests = [c for a in _one_row_tests(final) for c in a.row_arguments]
-    gates = {n for c in tests for n in final.source_map.get(c.address, [])}
+    tests = _one_row_tests(final)
+    tested = {c.address for a in tests for c in a.row_arguments}
+    gates = {n for a in tested for n in final.source_map.get(a, [])}
+    joined = [
+        (gate, own)
+        for gate in _gates(final)
+        if (own := _one_row_tests(gate))
+        and {c.address for a in own for c in a.row_arguments}
+        <= {c.address for c in gate.output_columns}
+    ]
+    tested |= {c.address for _, own in joined for a in own for c in a.row_arguments}
+    if not tested:
+        return
     read = {
         n
         for c in _visible(final)
         if _shows_total(c)
-        for n in final.source_map.get(c.address, [])
+        for t in [c, *_totals_within(c)]
+        for n in final.source_map.get(t.address, [])
     }
     if not any(
-        p.name in read and isinstance(p, CTE) and _total_ungated(p, gates)
+        p.name in read and isinstance(p, CTE) and _total_ungated(p, gates, tested)
         for p in final.parent_ctes
     ):
         return
+    for gate, own in joined:
+        _test(final, own, gate)
     held = [j.condition for j in final.joins if isinstance(j, Join) and j.condition]
     final.joins = [
         (
@@ -3341,7 +3401,8 @@ def _pad_body_end(
     values = _body_values(end, name)
     if values is not None:
         end.pad_total = _write_padded_row(end, values, ctes)
-        if end.pad_total and _one_row_tests(end):
+        if end.pad_total:
+            _test_beside_total(end)
             _where_drops_total(end)
 
 
@@ -3462,7 +3523,7 @@ def mark_padding(
         )
     if pads and not final.pad_total and _may_lose_total(statement):
         final.pad_total = _padded_row(final, statement, ctes)
-        if final.pad_total and _one_row_tests(final):
+        if final.pad_total:
             _where_drops_total(final)
     if bodied:
         _pad_body_end(ctes, final, statement)

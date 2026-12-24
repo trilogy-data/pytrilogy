@@ -773,12 +773,12 @@ def _where_beside_total(
     total's own row (`Population.padded_survives_beside_total`): `A FULL JOIN
     t on 1=1 WHERE w` loses t's row once w passes none of A's. With t one row,
     `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone; t
-    joins last, so A's other joins filter A alone."""
+    joins last, so A's other joins filter A alone. Another total joins after t,
+    which has to have its row: a constant's side may not."""
     if cte.semi_join_filters or cte.where_filters_total:
         return joins, where
-    for join in joins:
-        if not isinstance(join, Join) or not _pads_total(join):
-            continue
+    pads = [j for j in joins if isinstance(j, Join) and _pads_total(j)]
+    for join in sorted(pads, key=lambda j: not _never_empty(j.right)):
         name = join.right.name
         if _joined_to(join, joins):
             continue
@@ -793,6 +793,7 @@ def _where_beside_total(
             for j in joins
             if isinstance(j, Join)
             and j is not join
+            and _never_empty(join.right)
             and j.join_type in (JoinType.FULL, JoinType.RIGHT_OUTER)
             and one_row_side(j) is not None
             and j.right.name not in tested
