@@ -88,12 +88,14 @@ class CTEFields(NamedSource):
     # FROM is joined onto one row, so an empty source still returns the
     # constants (`select tree_id, 1` is `(NULL, 1)` over no trees).
     pad_rows: bool = False
-    # The final CTE of a select with no keys whose WHERE tests a one-row
-    # value: one row is joined onto its result, so a WHERE keeping nothing
-    # still returns its aggregates over no rows.
+    # A select's or rowset body's last CTE that may be no row where the select
+    # still is one: its result is joined onto one row, which holds the
+    # aggregates over no rows.
     pad_total: bool = False
-    # What its one row holds where none is kept, for a value that is not NULL.
+    # What that row holds, for a value that is not NULL, and the unfiltered
+    # one-row CTEs its stored scalars are read off.
     padded_row: dict[str, Any] = field(default_factory=dict)
+    padded_scalars: list[NamedSource] = field(default_factory=list)
     # A CTE of a keyless select's aggregates alone over a one-row input that
     # may be none: it aggregates, so no input row is one row over no rows,
     # where a collapse to the row's own values is none.
@@ -118,6 +120,8 @@ class CTEFields(NamedSource):
     # Selects a `ROW_MARK` column for a reader's `row_marks`: a constant, or
     # the mark this CTE reads off its own.
     marks_rows: bool = False
+    # Its `ROW_MARK` is on every row it returns, one it padded itself too.
+    marks_result: bool = False
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

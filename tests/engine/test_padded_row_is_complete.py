@@ -1,0 +1,101 @@
+"""A select beside a `by *` total whose WHERE keeps nothing is one row, every
+value of it over no rows, in the select and in a rowset body alike."""
+
+import pytest
+
+from trilogy import Dialects
+
+TREES = """(1, 200, 7, 1), (2, 5, 8, 1), (3, 300, cast(null as int), 2)"""
+
+
+def _model(where: str = "") -> str:
+    return f"""
+key city int;
+property city.pop int;
+key tree int;
+property tree.x int;
+property tree.height int;
+const one <- 1;
+property <*>.fs int;
+property <*>.gs int;
+datasource c (city: city, pop: pop) grain (city)
+query '''select * from (values (1, 10), (2, 1), (3, 20)) as t(city, pop)''';
+datasource tr (tree: tree, x: x, height: height, city: ~city) grain (tree)
+query '''select * from (values {TREES}) as t(tree, x, height, city) {where}''';
+root datasource sc (fs: fs, gs: gs) query '''select 47 as fs, 5 as gs''';
+"""
+
+
+POPULATED = _model()
+NO_TREES = _model("where 1 = 0")
+
+CASES = [
+    (NO_TREES, "count(tree) by * > 5", "city", ["count(city) by *"], (0,)),
+    (POPULATED, "count(tree) by * > 5", "pop", ["avg(pop) by *", "one"], (None, 1)),
+    (POPULATED, "count(tree) by * > 5", "tree", ["(count(tree) by *) + fs"], (47,)),
+    (
+        NO_TREES,
+        "count(tree) by * > 2",
+        "pop",
+        ["sum(x) by *", "fs + 1"],
+        (None, 48),
+    ),
+    (POPULATED, "1 = 0", "pop", ["(count(tree) by *) + fs"], (47,)),
+    (POPULATED, "1 = 0", "pop", ["max(height) by *", "one"], (None, 1)),
+    (POPULATED, "fs < gs", "pop", ["one", "count(city) by *"], (1, 0)),
+    (
+        POPULATED,
+        "fs > 50",
+        "pop",
+        ["count(tree) = 0", "(count(tree) by *) + 1", "max(height) by *"],
+        (True, 1, None),
+    ),
+    (
+        POPULATED,
+        "x > 1000 and count(tree) by * > 2",
+        "city",
+        ["one + 1", "count_distinct(city) by *", "(count(tree) by *) + fs"],
+        (2, 0, 47),
+    ),
+    (
+        NO_TREES,
+        "count(tree) by * > 2",
+        "tree",
+        ["count(city) by *", "count(tree) = 0"],
+        (0, True),
+    ),
+]
+
+
+def _rows(model: str, query: str) -> list[tuple]:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(model)
+    return [tuple(row) for row in executor.execute_text(query)[-1].fetchall()]
+
+
+@pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize("model,where,key,values,expected", CASES)
+def test_every_value_is_on_the_padded_row(model, where, key, values, expected, body):
+    columns = ", ".join(f"{v} as v{i}" for i, v in enumerate(values))
+    query = f"where {where} select {key}, {columns};"
+    if body:
+        read = ", ".join(f"r.v{i}" for i in range(len(values)))
+        query = f"rowset r <- {query} select r.{key}, {read};"
+    assert _rows(model, query) == [(None, *expected)]
+
+
+def test_a_value_beside_a_total_of_kept_rows():
+    query = (
+        "where city = 3 select tree, avg(pop) by * as p, (count(tree) by *) + fs as t;"
+    )
+    assert _rows(POPULATED, query) == [(None, 20.0, 47)]
+
+
+def test_a_renamed_constant_in_a_rowset():
+    query = "rowset r <- select city, one as c; select r.c;"
+    assert set(_rows(POPULATED, query)) == {(1,)}
+
+
+def test_a_failed_gate_lets_no_row_through():
+    query = "where fs < gs select pop, avg(pop) by * as p, one as c;"
+    assert _rows(POPULATED, query) == [(None, None, 1)]

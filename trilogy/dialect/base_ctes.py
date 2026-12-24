@@ -28,7 +28,12 @@ from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
-from trilogy.core.padding import scalar_side, totals_by_all
+from trilogy.core.padding import (
+    past_total,
+    scalar_side,
+    tested_sources,
+    totals_by_all,
+)
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.core.utility import safe_quote
@@ -415,7 +420,8 @@ class CTERenderer(GroupByRenderer):
 
     def _row_mark(self, cte: CTE) -> str:
         mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
-        read = [f"{safe_quote(n, self.QUOTE_CHARACTER)}.{mark}" for n in cte.row_marks]
+        marks = [] if cte.marks_result else cte.row_marks
+        read = [f"{safe_quote(n, self.QUOTE_CHARACTER)}.{mark}" for n in marks]
         value = f"coalesce({', '.join(read)})" if len(read) > 1 else (read or ["1"])[0]
         if read and cte.group_to_grain:
             value = f"max({value})"
@@ -516,19 +522,20 @@ class CTERenderer(GroupByRenderer):
     ) -> list[CompiledCTE]:
         self._name_ctes(query.ctes)
         compiled = [
-            self.render_cte(self._expose_inline_unnests(cte)) for cte in query.ctes[:-1]
+            c
+            for cte in _read_ctes(query.ctes)[:-1]
+            for c in (
+                self._pad_total(cte, cte.name)
+                if isinstance(cte, CTE) and _needs_pad(cte)
+                else [self.render_cte(self._expose_inline_unnests(cte))]
+            )
         ]
         # last CTE needs to respect the user output order
         final = sort_select_output_processed(query.ctes[-1], query)
         if self._hidden_inline_unnests(final):
             assert isinstance(final, CTE)
             return compiled + self._project_over_hidden_unnest(final)
-        if (
-            isinstance(final, CTE)
-            and final.pad_total
-            and not _keeps_its_total(final)
-            and not _joins_a_kept_total_last(final)
-        ):
+        if isinstance(final, CTE) and _needs_pad(final):
             return compiled + self._pad_total(final)
         return compiled + [self.render_cte(final, auto_sort=False)]
 
@@ -546,29 +553,30 @@ class CTERenderer(GroupByRenderer):
         assert isinstance(cte, CTE)
         return replace(cte, hidden_concepts=cte.hidden_concepts - hidden)
 
-    def _pad_total(self, cte: CTE) -> list[CompiledCTE]:
-        """Select the final CTE's one row off one row: where its WHERE kept
-        none, its aggregates over no rows (a count 0)."""
+    def _pad_total(self, cte: CTE, reads_as: str = "") -> list[CompiledCTE]:
+        """Select the CTE's rows off one row: where it has none, that row holds
+        its aggregates over no rows (a count 0). A CTE other CTEs read keeps
+        its name for them (`reads_as`)."""
         q = self.QUOTE_CHARACTER
+        if reads_as:
+            cte = replace(cte, name=f"{cte.name}_kept")
         name = f'"{cte.name}"' if self.QUOTE_CTE_NAMES else cte.name
         pad = safe_quote("_pad", q)
-        columns = []
-        for c in cte.output_columns:
-            if c.address in cte.hidden_concepts:
-                continue
-            column = f"{name}.{q}{c.safe_address}{q}"
-            if c.address in cte.padded_row:
-                mark = f"{name}.{safe_quote(ROW_MARK, q)}"
-                padded = self.render_expr(cte.padded_row[c.address], cte)
-                value = f"CASE WHEN {mark} is null THEN {padded} ELSE {column} END"
-            else:
-                value = f"coalesce({column}, 0)" if c.zero_on_empty else column
-            columns.append(f"{value} as {q}{c.safe_address}{q}")
         shown = {
             c.address: c
             for c in cte.output_columns
             if c.address not in cte.hidden_concepts
         }
+        columns = []
+        for address, c in shown.items():
+            column = f"{name}.{q}{c.safe_address}{q}"
+            if address in cte.padded_row:
+                mark = f"{name}.{safe_quote(ROW_MARK, q)}"
+                padded = self._render_on_padded_row(cte, cte.padded_row[address])
+                value = f"CASE WHEN {mark} is null THEN {padded} ELSE {column} END"
+            else:
+                value = f"coalesce({column}, 0)" if c.zero_on_empty else column
+            columns.append(f"{value} as {q}{c.safe_address}{q}")
         order_by = [
             self.render_ordering(
                 f"{name}.{q}{shown[i.expr.address].safe_address}{q}", i.order
@@ -579,15 +587,36 @@ class CTERenderer(GroupByRenderer):
         outer = self.render_sql_template(
             select_columns=columns,
             base=f"(SELECT 1 as {pad}) as {pad}",
-            joins=[f"LEFT OUTER JOIN {name} on 1=1"],
+            joins=[
+                f"LEFT OUTER JOIN {side} on 1=1"
+                for side in [name, *self._scalar_names(cte)]
+            ],
             order_by=order_by or None,
             limit=None,
         )
-        marked = replace(cte, marks_rows=True) if cte.padded_row else cte
+        marked = cte
+        if cte.padded_row:
+            marked = replace(cte, marks_rows=True, marks_result=True)
         return [
             self.render_cte(marked, auto_sort=False),
-            CompiledCTE(name="", statement=outer),
+            CompiledCTE(name=reads_as, statement=outer),
         ]
+
+    def _scalar_names(self, cte: CTE) -> list[str]:
+        return [safe_quote(s.name, self.QUOTE_CHARACTER) for s in cte.padded_scalars]
+
+    def _render_on_padded_row(self, cte: CTE, value: Any) -> str:
+        """`value` over the one-row CTEs joined beside the padded row."""
+        scalars: list[CTE | UnionCTE] = [
+            s for s in cte.padded_scalars if isinstance(s, CTE)
+        ]
+        beside = replace(
+            cte,
+            parent_ctes=assume_unique(scalars),
+            source_map={c.address: [s.name] for s in scalars for c in s.output_columns},
+            padded_values={},
+        )
+        return self.render_expr(value, beside)
 
     def _project_over_hidden_unnest(self, cte: CTE) -> list[CompiledCTE]:
         """Render the final CTE with its hidden unnest projected, then select
@@ -630,6 +659,20 @@ class CTERenderer(GroupByRenderer):
         ]
 
 
+def _read_ctes(ctes: list[CTE | UnionCTE]) -> list[CTE | UnionCTE]:
+    """`ctes` less a stored scalar added for a padded row that is not needed."""
+    joins = [c for c in ctes if isinstance(c, CTE)]
+    unused = {s.name for c in joins if not _needs_pad(c) for s in c.padded_scalars}
+    read = {s.name for c in joins if _needs_pad(c) for s in c.padded_scalars}
+    read |= {p.name for c in ctes for p in c.parent_ctes} | {ctes[-1].name}
+    return [c for c in ctes if c.name not in unused or c.name in read]
+
+
+def _needs_pad(cte: CTE) -> bool:
+    """The CTE is to be one row at least, and its own joins may keep none."""
+    return cte.pad_total and not _keeps_a_row(cte)
+
+
 def _pads_total(join: Join | UnnestJoin) -> bool:
     return (
         isinstance(join, Join)
@@ -666,20 +709,51 @@ def _split_completed(
     )
 
 
-def _joins_a_kept_total_last(cte: CTE) -> bool:
-    """`A RIGHT JOIN t on w`: t's row is the CTE's, whatever w keeps of A."""
-    if cte.condition_placement.having is not None or cte.completed_atoms:
+def _never_empty(source: object) -> bool:
+    return isinstance(source, CTE) and (
+        source.pad_total or _keeps_a_row(source) or _reads_a_scalar(source)
+    )
+
+
+def _reads_a_scalar(cte: CTE) -> bool:
+    """A stored scalar's one row, with no filter on it."""
+    return (
+        cte.condition is None
+        and scalar_side(Join(right=cte, join_type=JoinType.INNER))
+        and all(map(_never_empty, cte.parent_ctes))
+    )
+
+
+def _keeps_a_row(cte: CTE) -> bool:
+    """The CTE is one row at least, whatever its WHERE keeps: it is a total,
+    or its joins keep the row of one (`A RIGHT JOIN t on w`)."""
+    if _keeps_its_total(cte):
+        return True
+    if (
+        cte.condition_placement.having is not None
+        or cte.completed_atoms
+        or cte.semi_join_filters
+        or not cte.parent_ctes
+    ):
         return False
     joins, where = _where_beside_total(cte, cte.joins, cte.condition_placement.where)
-    last = joins[-1] if joins else None
-    return (
-        where is None
-        and isinstance(last, Join)
-        and last.join_type == JoinType.RIGHT_OUTER
-        and isinstance(last.right, CTE)
-        and _one_total_row(last.right)
-        and _keeps_its_total(last.right)
+    if where is not None:
+        return False
+    kept = _never_empty(
+        next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
     )
+    for join in joins:
+        if not isinstance(join, Join):
+            return False
+        right = _never_empty(join.right)
+        if join.join_type == JoinType.FULL:
+            kept = kept or right
+        elif join.join_type == JoinType.RIGHT_OUTER:
+            kept = right
+        elif join.join_type != JoinType.LEFT_OUTER:
+            tested = join.pairs or join.concepts or join.guard or join.condition
+            kept = kept and right and not tested
+    return kept
 
 
 def _where_beside_total(
@@ -706,8 +780,12 @@ def _where_beside_total(
             for other in joins
         ):
             continue
-        # stored scalars joined past the total stay past it
-        after = [j for j in joins[joins.index(join) + 1 :] if scalar_side(j)]
+        tested = tested_sources(cte, joins, where)
+        after = [
+            j
+            for j in joins[joins.index(join) + 1 :]
+            if past_total(j) and isinstance(j, Join) and j.right.name not in tested
+        ]
         rest = [j for j in joins if j is not join and j not in after]
         if where is None or any(
             name in cte.source_map.get(a, [])

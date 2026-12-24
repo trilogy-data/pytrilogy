@@ -584,9 +584,11 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
                 ("completed_atoms", bool(c.completed_atoms)),
                 ("padded_values", bool(c.padded_values)),
                 ("padded_row", bool(c.padded_row)),
+                ("padded_scalars", bool(c.padded_scalars)),
                 ("row_marks", c.row_marks),
                 ("marks_base", c.marks_base),
                 ("marks_rows", c.marks_rows),
+                ("marks_result", c.marks_result),
             )
             if on
         ],
