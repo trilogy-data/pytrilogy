@@ -161,6 +161,13 @@ GATED = "count(tree) by * > 5"
             ["fs + 1", "(count(tree) by *) + fs", "count(city) by *"],
             {(None, None, 48, 47, 0)},
         ),
+        (
+            NO_TREES,
+            "fs > gs",
+            ["tree"],
+            ["count(city) by *", "(count(tree) by *) + fs"],
+            {(None, 3, 47)},
+        ),
         # and beside a kept row the other side of a join lacks
         (
             POPULATED,
@@ -199,12 +206,26 @@ def test_every_total_is_on_every_row(model, where, keys, values, rows, body, sto
 
 
 @pytest.mark.parametrize("beside", ["", ", (sum(x) by *) as total"])
-def test_a_count_does_not_change_with_its_siblings(beside: str):
+@pytest.mark.parametrize(
+    "value,expected",
+    [("count(city)", 2), ("count_distinct(city)", 2), ("max(city)", 3)],
+)
+def test_a_total_of_a_key_does_not_change_with_its_siblings(
+    value: str, expected: int, beside: str
+):
     query = (
-        "where pop in (10, 20) "
-        f"select city, sum(x) as s, count(city) by * as n{beside};"
+        f"where pop in (10, 20) select city, sum(x) as s, {value} by * as n{beside};"
     )
-    assert {(row[0], row[2]) for row in _rows(POPULATED, query)} == {(1, 2), (3, 2)}
+    got = {(row[0], row[2]) for row in _rows(POPULATED, query)}
+    assert got == {(1, expected), (3, expected)}
+
+
+def test_a_written_out_row_reads_each_scalar_where_it_is_shown():
+    query = (
+        "where pop > 5 and fs > 50 select tree, city, "
+        "count(city) by * as n, fs + 1 as f, x as v;"
+    )
+    assert _rows(POPULATED, query) == [(None, None, 0, 48, None)]
 
 
 def test_a_renamed_constant_keeps_the_key():

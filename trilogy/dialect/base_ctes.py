@@ -614,7 +614,12 @@ class CTERenderer(GroupByRenderer):
         beside = replace(
             cte,
             parent_ctes=assume_unique(scalars),
-            source_map={c.address: [s.name] for s in scalars for c in s.output_columns},
+            source_map={
+                c.address: [s.name]
+                for s in scalars
+                for c in s.output_columns
+                if c.address not in s.hidden_concepts
+            },
             padded_values={},
         )
         return self.render_expr(value, beside)

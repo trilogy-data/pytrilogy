@@ -2393,10 +2393,22 @@ def tested_sources(
     }
 
 
+def _always_a_row(total: CTE) -> bool:
+    """A `by *` total with no GROUP BY and no test of a one-row value, its own
+    or a gate's."""
+    tested = total.condition.concept_arguments if total.condition else []
+    return (
+        totals_by_all(total)
+        and _aggregates_rows(total)
+        and all(c.granularity != Granularity.SINGLE_ROW for c in tested)
+    )
+
+
 def _one_row_sides_last(cte: CTE) -> None:
     """A one-row side joined on nothing is beside every row, the padded one
-    too, once it joins after the total that pads it: LEFT where it was, or
-    padding beside a total whose own join tests the WHERE."""
+    too, once it joins after the total that pads it: LEFT where it was, INNER
+    to a total that has its row whatever it reads, or padding beside a total
+    whose own join tests the WHERE."""
     if not _padding_sides(cte):
         return
     tested = tested_sources(cte, cte.joins, cte.condition)
@@ -2412,8 +2424,11 @@ def _one_row_sides_last(cte: CTE) -> None:
         j
         for j in cte.joins
         if isinstance(j, Join)
-        and j.join_type in kinds
-        and one_row_side(j) is not None
+        and (side := one_row_side(j)) is not None
+        and (
+            j.join_type in kinds
+            or (j.join_type == JoinType.INNER and _always_a_row(side))
+        )
         and j.right.name not in tested
     ]
     cte.joins = [
