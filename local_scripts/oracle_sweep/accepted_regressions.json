@@ -38,6 +38,7 @@
     "1898": "open (#1366): a rowset body padded beside its total joins it once more than main's INNER plan",
     "1148": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row",
     "1480": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)",
+    "52": "#1366 a one-row WHERE gate beside a total read off a one-row body: when the gate fails the select still owes the total's row, so a constant pad row LEFT-joins the result; main returns no row there",
     "560": "#1366 a one-row WHERE gate beside a total read off a one-row body: when the gate fails the select still owes the total's row, so a constant pad row LEFT-joins the result; main returns no row there",
     "1120": "#1366 a rowset body's `by *` total keeps its row when the one-row WHERE beside it fails, so the body's rows join the gate themselves; main joined the filtered total INNER and lost the row (open: the reader's `is not null` drops that row here, so the body need not keep it)"
   },
